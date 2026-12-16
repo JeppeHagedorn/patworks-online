@@ -15,7 +15,7 @@
 
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
-use crate::svd::svd_econ;
+use crate::svd::svd_partial;
 
 #[derive(Clone, Debug)]
 pub struct Pca {
@@ -75,7 +75,8 @@ impl Pca {
                 *c = v - m;
             }
         }
-        let svd = svd_econ(&centered);
+        // Singular vectors for the kept components only; all singular values.
+        let svd = svd_partial(&centered, count);
 
         let variances: Vec<f64> = svd.s.iter().map(|s| s * s / (n - 1) as f64).collect();
         let total_variance: f64 = variances.iter().sum();

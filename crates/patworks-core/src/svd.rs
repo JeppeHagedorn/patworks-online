@@ -1,23 +1,26 @@
-//! Economy SVD by one-sided Jacobi rotations (Hestenes).
+//! Economy SVD by one-sided Jacobi rotations (Hestenes), preconditioned by a
+//! column-pivoted Householder QR (Drmač and Veselić 2008).
 //!
 //! PATworks calls LAPACK through MATLAB's `svd(X, 'econ')`. There is no
 //! LAPACK in the browser, so this is a self-contained replacement. One-sided
-//! Jacobi works on the data matrix itself (never on `X'X`, which would square
-//! the condition number) and computes singular values to high relative
-//! accuracy, which keeps PCA within PATworks' reference tolerances.
+//! Jacobi works on the data (never on `X'X`, which would square the condition
+//! number) and computes singular values to high relative accuracy, which
+//! keeps PCA within PATworks' reference tolerances.
 //!
-//! Cost is O(sweeps * k^2 * m) for an m-by-k problem (k the smaller
-//! dimension), fine for hundreds of samples; larger problems would want a
-//! bidiagonalisation-based solver.
+//! For an m-by-k problem (k the smaller dimension) the QR step reduces the
+//! work to Jacobi on the k-by-k factor `R'`, which also converges in far fewer
+//! sweeps; singular vectors on the tall side are formed only for the leading
+//! components asked for. Cost: about 2mk^2 for the QR plus a few sweeps of
+//! 1.5k^3, instead of about ten sweeps of 1.5mk^2.
 
 use crate::matrix::{dot, Mat};
 
 pub struct Svd {
-    /// m x k left singular vectors (columns).
+    /// m x keep left singular vectors (columns).
     pub u: Mat,
-    /// k singular values, descending.
+    /// All k = min(m, n) singular values, descending.
     pub s: Vec<f64>,
-    /// n x k right singular vectors (columns).
+    /// n x keep right singular vectors (columns).
     pub v: Mat,
     /// Jacobi sweeps used.
     pub sweeps: usize,
@@ -26,29 +29,162 @@ pub struct Svd {
 /// Economy SVD `a = u * diag(s) * v'` with `k = min(rows, cols)`.
 ///
 /// Singular vectors of numerically zero singular values (below
-/// `eps * ||a||_F`) on the tall side are returned as zero columns: they are
-/// arbitrary, and PATworks excludes such components from T2 as well.
+/// `eps * ||a||_F`) are returned as zero columns: they are arbitrary, and
+/// PATworks excludes such components from T2 as well.
 pub fn svd_econ(a: &Mat) -> Svd {
+    svd_partial(a, a.rows.min(a.cols))
+}
+
+/// All singular values of `a`, and the singular vectors of the leading
+/// `keep` of them (`keep <= min(rows, cols)`).
+pub fn svd_partial(a: &Mat, keep: usize) -> Svd {
     let (m, n) = (a.rows, a.cols);
+    let k = m.min(n);
+    let keep = keep.min(k);
+    // Columns of length `tall`: the columns of a, or of a' when a is wide.
+    let (columns, tall): (Vec<Vec<f64>>, usize) = if m >= n {
+        ((0..n).map(|j| a.column(j)).collect(), m)
+    } else {
+        ((0..m).map(|i| a.row(i).to_vec()).collect(), n)
+    };
+    let frobenius: f64 = columns.iter().map(|c| dot(c, c)).sum::<f64>().sqrt();
+    let floor = (f64::EPSILON * frobenius) * (f64::EPSILON * frobenius);
+
+    let (tall_vectors, s, short_vectors, sweeps) = if k < 2 {
+        let (left, s, right, sweeps) = jacobi(columns, tall);
+        (left[..keep].to_vec(), s, right[..keep].to_vec(), sweeps)
+    } else {
+        // G P = Q R. One-sided Jacobi on R': R' W = U_r S, so R = W S U_r'
+        // and G = (Q W) S (P U_r)': tall side Q W, short side P U_r.
+        let qr = qr_pivoted(columns, tall);
+        let rows_of_r: Vec<Vec<f64>> = (0..k)
+            .map(|i| {
+                (0..k)
+                    .map(|c| if c >= i { qr.columns[c][i] } else { 0.0 })
+                    .collect()
+            })
+            .collect();
+        let (u_r, s, w, sweeps) = jacobi(rows_of_r, k);
+        let mut tall_vectors = Vec::with_capacity(keep);
+        let mut short_vectors = Vec::with_capacity(keep);
+        for c in 0..keep {
+            if s[c] * s[c] > floor {
+                tall_vectors.push(qr.apply_q(&w[c], tall));
+            } else {
+                tall_vectors.push(vec![0.0; tall]);
+            }
+            let mut short = vec![0.0; k];
+            for (position, value) in u_r[c].iter().enumerate() {
+                short[qr.permutation[position]] = *value;
+            }
+            short_vectors.push(short);
+        }
+        (tall_vectors, s, short_vectors, sweeps)
+    };
+
     if m >= n {
-        let columns: Vec<Vec<f64>> = (0..n).map(|j| a.column(j)).collect();
-        let (left, s, right, sweeps) = jacobi(columns, m);
         Svd {
-            u: Mat::from_columns(m, &left),
+            u: Mat::from_columns(m, &tall_vectors),
             s,
-            v: Mat::from_columns(n, &right),
+            v: Mat::from_columns(n, &short_vectors),
             sweeps,
         }
     } else {
-        // Work on a': its columns are the rows of a.
-        let columns: Vec<Vec<f64>> = (0..m).map(|i| a.row(i).to_vec()).collect();
-        let (left, s, right, sweeps) = jacobi(columns, n);
         Svd {
-            u: Mat::from_columns(m, &right),
+            u: Mat::from_columns(m, &short_vectors),
             s,
-            v: Mat::from_columns(n, &left),
+            v: Mat::from_columns(n, &tall_vectors),
             sweeps,
         }
+    }
+}
+
+/// Householder QR with column pivoting of `k` columns of length `m >= k`.
+struct PivotedQr {
+    /// The columns after the reflections: R in rows `0..=c` of column `c`.
+    columns: Vec<Vec<f64>>,
+    /// `permutation[j]` is the original index of the column at position `j`.
+    permutation: Vec<usize>,
+    /// Reflector `j`: vector on rows `j..m` and its factor `2 / (v'v)`.
+    reflectors: Vec<(Vec<f64>, f64)>,
+}
+
+impl PivotedQr {
+    /// `Q * [w; 0]` for a vector `w` of length k.
+    fn apply_q(&self, w: &[f64], m: usize) -> Vec<f64> {
+        let mut y = vec![0.0; m];
+        y[..w.len()].copy_from_slice(w);
+        for (j, (v, beta)) in self.reflectors.iter().enumerate().rev() {
+            let segment = &mut y[j..];
+            let scale = beta * dot(v, segment);
+            if scale != 0.0 {
+                for (target, vi) in segment.iter_mut().zip(v) {
+                    *target -= scale * vi;
+                }
+            }
+        }
+        y
+    }
+}
+
+fn qr_pivoted(mut g: Vec<Vec<f64>>, m: usize) -> PivotedQr {
+    let k = g.len();
+    let mut permutation: Vec<usize> = (0..k).collect();
+    // Squared norms of the part of each column below the current row, with
+    // the value at the last recomputation (to catch cancellation).
+    let mut norms: Vec<f64> = g.iter().map(|c| dot(c, c)).collect();
+    let mut reference = norms.clone();
+    let mut reflectors = Vec::with_capacity(k);
+    for j in 0..k {
+        let mut pivot = j;
+        for c in j + 1..k {
+            if norms[c] > norms[pivot] {
+                pivot = c;
+            }
+        }
+        if pivot != j {
+            g.swap(j, pivot);
+            permutation.swap(j, pivot);
+            norms.swap(j, pivot);
+            reference.swap(j, pivot);
+        }
+        let x = &g[j][j..];
+        let norm = dot(x, x).sqrt();
+        let mut v = x.to_vec();
+        let (alpha, beta) = if norm == 0.0 {
+            (0.0, 0.0)
+        } else {
+            let alpha = if x[0] >= 0.0 { -norm } else { norm };
+            v[0] -= alpha;
+            let vv = dot(&v, &v);
+            (alpha, if vv > 0.0 { 2.0 / vv } else { 0.0 })
+        };
+        g[j][j] = alpha;
+        for value in &mut g[j][j + 1..m] {
+            *value = 0.0;
+        }
+        for c in j + 1..k {
+            let column = &mut g[c][j..];
+            let scale = beta * dot(&v, column);
+            if scale != 0.0 {
+                for (target, vi) in column.iter_mut().zip(&v) {
+                    *target -= scale * vi;
+                }
+            }
+            let head = g[c][j];
+            norms[c] = (norms[c] - head * head).max(0.0);
+            if norms[c] <= 1e-6 * reference[c] {
+                let rest = &g[c][j + 1..];
+                norms[c] = dot(rest, rest);
+                reference[c] = norms[c];
+            }
+        }
+        reflectors.push((v, beta));
+    }
+    PivotedQr {
+        columns: g,
+        permutation,
+        reflectors,
     }
 }
 
