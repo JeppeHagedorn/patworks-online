@@ -1,35 +1,120 @@
-# Publishes the static page in web/ to GitHub Pages.
-# The WebAssembly build in web/pkg is committed, so no toolchain is needed here.
-name: Deploy page
+# Builds the WebAssembly module from source, runs every check on that build,
+# and only then publishes web/ to GitHub Pages: what is served is what was
+# tested. Pull requests run the checks without deploying. The glucose study
+# (handoff Appendix A3) is checked on the same build in a separate job, with
+# the data from the public PATworks repository; it does not hold up a deploy.
+# Pushes to main run this only when they touch the paths listed below.
+name: Test and deploy page
 
 on:
   push:
     branches: [main]
     paths:
       - "web/**"
+      - "crates/**"
+      - "tools/**"
+      - "examples/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/pages.yml"
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  RUST_VERSION: "1.97.0"
+  WASM_BINDGEN_VERSION: "0.2.100"
+  PLAYWRIGHT_VERSION: "1.63.0"
+
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/registry
+            target
+          key: cargo-${{ env.RUST_VERSION }}-${{ env.WASM_BINDGEN_VERSION }}-${{ hashFiles('Cargo.lock') }}
+      - name: Native tests
+        run: cargo test --workspace
+      - name: Build the WebAssembly module
+        run: |
+          command -v wasm-bindgen >/dev/null || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+          cp -r web/pkg "$RUNNER_TEMP/committed-pkg"
+          ./tools/build.sh
+          for file in patworks_wasm_bg.wasm patworks_wasm.js; do
+            if ! cmp -s "web/pkg/$file" "$RUNNER_TEMP/committed-pkg/$file"; then
+              echo "::warning file=web/pkg/$file::The committed web/pkg/$file differs from this build of the source (Rust $RUST_VERSION, wasm-bindgen $WASM_BINDGEN_VERSION). The tested build is the one deployed; rebuild with tools/build.sh and commit web/pkg."
+            fi
+          done
+      - name: WebAssembly against the references
+        run: node tools/check_wasm.mjs
+      - name: Example script
+        run: node examples/beer_snv_pls4.mjs
+      - name: Page in Chromium, desktop and emulated iPad
+        run: |
+          npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps chromium
+          node tools/check_page.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-build
+          path: web/pkg
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+
+  glucose:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-build
+          path: web/pkg
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: PATworks studies
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/JeppeHagedorn/patworks "$RUNNER_TEMP/patworks"
+          git -C "$RUNNER_TEMP/patworks" sparse-checkout set "+patworks/+datasets/data/studies"
+          python -m pip install --quiet numpy scipy
+          python tools/convert_glucose.py "$RUNNER_TEMP/patworks"
+      - name: Glucose, each run held out, through WebAssembly
+        run: node tools/check_glucose.mjs
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: web
       - id: deployment
         uses: actions/deploy-pages@v5

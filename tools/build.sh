@@ -8,6 +8,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Panic-location strings in the module carry source paths. Map this machine's
+# paths to fixed ones so that the same source and toolchain give the same bytes
+# anywhere (CI compares its build with the committed web/pkg).
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTFLAGS="--remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$PWD=/src"
 cargo build -p patworks-wasm --release --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir web/pkg \
     target/wasm32-unknown-unknown/release/patworks_wasm.wasm
