@@ -78,6 +78,103 @@ for (const entry of reference.cases) {
   }
 }
 
+// ------------------------------------------------------------------
+// The public API (web/patworks.js) on the handoff fixtures, Appendix A.
+const pw = await import("../web/patworks.js");
+await pw.load({ module: bytes });
+console.log("patworks.js API, handoff Appendix A");
+
+// A1: a nonsymmetric 2 x 3 matrix through the bindings, cell by cell.
+const r = Math.sqrt(1.5);
+const s = wasm.snv(Float64Array.from([1, 2, 3, 4, 5, 6]), 2, 3);
+check("A1 SNV of [1 2 3; 4 5 6], cell by cell", maxAbs(s, [-r, 0, r, -r, 0, r]), 1e-15);
+const flat = wasm.snv(Float64Array.from([2, 2, 2]), 1, 3);
+check("A1 flat spectrum gives NaN (count of finite values)", flat.filter(Number.isFinite).length, 0);
+const [rmse, r2, bias] = wasm.regressionMetrics(Float64Array.from([1, 2, 3]), Float64Array.from([2, 3, 4]));
+check("A1 R2 is -0.5, not the squared correlation", Math.abs(r2 + 0.5) + Math.abs(rmse - 1) + Math.abs(bias - 1), 1e-15);
+
+// A2: the first iPad calculation through the API, row by row.
+const handoff = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/handoff_reference.json", "utf8")).beer;
+const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")));
+const cal = beer.role("calibration");
+const test = beer.role("test");
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+const cvApi = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+const fitted = await template.fit(cal);
+const evaluation = await pw.evaluate(test, await fitted.predict(test));
+check("A2 fold membership (row i in fold i mod 5)", maxAbs(cvApi.foldIds, handoff.foldIds), 0);
+check("A2 40 out-of-fold predictions (% Plato)", maxAbs(cvApi.predictions.values, handoff.outOfFoldPredictions), 1e-10);
+check("A2 20 test predictions in source order (% Plato)", maxAbs(evaluation.rows.map((row) => row.predicted), handoff.testPredictions), 1e-10);
+const shareFirstTwo = evaluation.rows[0].squaredErrorShare + evaluation.rows[1].squaredErrorShare;
+check("A2 RMSECV, RMSEP, bias, R2, share of T1+T2", maxAbs([cvApi.rmse, evaluation.rmse, evaluation.bias, evaluation.r2, shareFirstTwo], handoff.stats), 1e-12);
+check("A2 test ids in source order", evaluation.rows.slice(0, 3).map((row) => row.id).join() === "T1,T2,T3" ? 0 : 1, 0);
+const expectError = async (code, run) => {
+  try {
+    await run();
+    return `no error (expected ${code})`;
+  } catch (error) {
+    return error.code === code ? 0 : `${error.code}: ${error.message}`;
+  }
+};
+const typed = (what, outcome) => {
+  if (outcome !== 0) failures++;
+  console.log(`    ${outcome === 0 ? "ok  " : "FAIL"} ${what}${outcome === 0 ? "" : `: ${outcome}`}`);
+};
+typed("a model refuses another wavelength axis: AXIS_MISMATCH", await expectError("AXIS_MISMATCH", () => fitted.predict(test.window(1100, 1328))));
+const shifted = new pw.Dataset({ ...test, axis: test.axis.map((v) => v + 2) });
+typed("a shifted axis with the same column count: AXIS_MISMATCH", await expectError("AXIS_MISMATCH", () => fitted.predict(shifted)));
+const flatRow = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k < test.cols ? 1 : v)) });
+for (const level of [1, 0.1, 3.2]) {
+  // 0.1 and 3.2 are not exact in binary: SNV alone gives +-1 there, not NaN.
+  const flat = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k < test.cols ? level : v)) });
+  typed(`a flat spectrum at ${level} before SNV: FLAT_SPECTRUM`, await expectError("FLAT_SPECTRUM", () => fitted.predict(flat)));
+}
+const holed = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === test.cols + 5 ? NaN : v)) });
+typed("a missing value in T2: NON_FINITE, not FLAT_SPECTRUM", await expectError("NON_FINITE", () => fitted.predict(holed)));
+typed("a row position outside the data: UNKNOWN_ROW", await expectError("UNKNOWN_ROW", () => test.take([20])));
+typed("scoring no predictions: EMPTY", await expectError("EMPTY", () => pw.evaluate(test, { ids: [], values: new Float64Array(0) })));
+typed("2.5 folds: INVALID_SPLIT", await expectError("INVALID_SPLIT", () => pw.crossValidate(template, cal, { folds: 2.5 })));
+check("venetian options resolve with blockSize 1", JSON.stringify(pw.resolveSplit(40, { folds: 5 })) === JSON.stringify({ method: "venetian", folds: 5, blockSize: 1, seed: 0 }) ? 0 : 1, 0);
+
+// Test references cannot reach the fit: change every test reference in the
+// whole study, select the calibration role, fit again -> identical
+// coefficients. Changing one calibration reference must change them, or the
+// check could not fail.
+const coefBefore = fitted.coef.slice();
+const isTest = beer.roles.map((role) => role === "test");
+const testShifted = new pw.Dataset({ ...beer, y: beer.y.map((v, i) => (isTest[i] ? v + 100 : v)) });
+const refit = await template.fit(testShifted.role("calibration"));
+check("changing every test reference leaves the coefficients unchanged", maxAbs(refit.coef, coefBefore), 0);
+refit.dispose();
+const calShifted = new pw.Dataset({ ...beer, y: beer.y.map((v, i) => (i === 0 ? v + 1 : v)) });
+const moved = await template.fit(calShifted.role("calibration"));
+check("…while changing one calibration reference changes them", maxAbs(moved.coef, coefBefore) > 1e-6 ? 0 : 1, 0);
+moved.dispose();
+
+// coef and intercept reproduce predict on the transformed spectra, unscaled and scaled.
+const transformed = wasm.snv(test.X, test.rows, test.cols);
+const linear = (coef, intercept) => Array.from({ length: test.rows }, (_, i) => {
+  let total = intercept;
+  for (let j = 0; j < test.cols; j++) total += transformed[i * test.cols + j] * coef[j];
+  return total;
+});
+const direct = await fitted.predict(test);
+check("SNV rows . coef + intercept = predict (% Plato)", maxAbs(linear(fitted.coef, fitted.intercept), direct.values), 1e-10);
+const scaledModel = wasm.PlsModel.fit(wasm.snv(cal.X, cal.rows, cal.cols), cal.y, cal.rows, cal.cols, 4, true);
+check(
+  "with autoscaling too (scale = true)",
+  maxAbs(linear(scaledModel.coef(4), scaledModel.intercept(4)), scaledModel.predict(transformed, test.rows, 4)),
+  1e-10,
+);
+const calTransformed = wasm.snv(cal.X, cal.rows, cal.cols);
+let column100 = 0;
+for (let i = 0; i < cal.rows; i++) column100 += calTransformed[i * cal.cols + 100] / cal.rows;
+check("xMean is the calibration mean of the transformed spectra (column 101)", Math.abs(fitted.xMean[100] - column100), 1e-13);
+scaledModel.free();
+fitted.dispose();
+typed("a disposed model: STALE_HANDLE", await expectError("STALE_HANDLE", () => fitted.predict(test)));
+console.log("");
+
 if (failures) {
   console.error(`${failures} check(s) failed`);
   process.exit(1);

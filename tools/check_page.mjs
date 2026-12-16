@@ -83,7 +83,113 @@ check("dragging selects a window inside 400-2250 nm", from > 400 && to < 2250 &&
 // Hovering a spectrum names the beer.
 await page.mouse.move(spectra.x + spectra.width * 0.45, spectra.y + spectra.height * 0.5);
 const tip = await page.evaluate(() => (document.getElementById("tooltip").hidden ? "" : document.getElementById("tooltip").textContent));
-check("hovering a spectrum shows its beer and extract", /beer \d+.*% Plato/.test(tip), true);
+check("hovering a spectrum shows its beer and extract", /beer [CT]\d+.*% Plato/.test(tip), true);
+
+// ------------------------------------------------------------------
+// The first iPad calculation (handoff Appendix A2), with touch input on an
+// emulated iPad: SNV, full range, 4 LV fixed, five venetian blinds.
+const { devices } = createRequire(import.meta.url)("playwright");
+const tablet = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const ipad = await tablet.newPage();
+ipad.on("console", (message) => message.type() === "error" && errors.push(`iPad: ${message.text()}`));
+ipad.on("pageerror", (error) => errors.push(`iPad: ${error.message}`));
+ipad.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+const opened = Date.now();
+await ipad.goto(origin);
+await ipad.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+console.log(`     (iPad emulation: first result ${Date.now() - opened} ms after navigation; ${await ipad.textContent("#engine")})`);
+await ipad.selectOption("#lv", "4");
+check(
+  "iPad: SNV, full range, 4 LV: RMSECV, RMSEP, R², bias",
+  await ipad.evaluate(() => ["tile-rmsecv", "tile-rmsep", "tile-r2", "tile-bias"].map((id) => document.getElementById(id).textContent)),
+  ["1.186", "0.792", "0.895", "bias +0.004 % Plato"],
+);
+check("iPad: the error ranking starts with T2 and T1", await ipad.$$eval("#share-list .id", (ids) => ids.slice(0, 2).map((e) => e.textContent)), ["T2", "T1"]);
+check("iPad: T1 and T2 carry 70.3 % of the squared test error", /T2 and T1 carry 70\.3 %/.test(await ipad.textContent("#share-hint")), true);
+
+await ipad.locator("#share-list button").first().tap();
+check("iPad: tapping T2 in the ranking selects it", /Test beer T2.*36\.0 % of the squared test error/.test(await ipad.textContent("#selection-text")), true);
+check("iPad: the selected beer is marked in the ranking", await ipad.getAttribute("#share-list button >> nth=0", "aria-pressed"), "true");
+
+const tapAt = async (chart, set, index) => {
+  await ipad.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
+  const point = await ipad.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
+  await ipad.touchscreen.tap(point.x, point.y);
+  return ipad.evaluate(() => globalThis.patworksPage.state().selected);
+};
+check("iPad: tapping T1 in the residual plot selects it", await tapAt("residuals", "test", 0), { set: "test", index: 0 });
+check("iPad: the selection names T1's source row", /Test beer T1 \(test source row 1\)/.test(await ipad.textContent("#selection-text")), true);
+check("iPad: tapping T1 again clears the selection", await tapAt("residuals", "test", 0), null);
+check("iPad: tapping calibration beer C7 in predicted vs measured", await tapAt("predicted", "cal", 6), { set: "cal", index: 6 });
+check("iPad: tapping a spectrum selects that beer", await tapAt("spectra", "test", 4), { set: "test", index: 4 });
+check("iPad: tapping a PCA score selects that beer", await tapAt("scores", "cal", 11), { set: "cal", index: 11 });
+await ipad.locator("#selection-clear").tap();
+check("iPad: Clear selection", await ipad.evaluate(() => globalThis.patworksPage.state().selected), null);
+
+// Reproduce from code: the button makes the same API calls; then run the
+// generated text itself and compare with the A2 reference.
+await ipad.locator("#code-panel summary").tap();
+await ipad.locator("#code-run").tap();
+await ipad.waitForFunction(() => /results/.test(document.getElementById("code-status").textContent));
+const status = await ipad.textContent("#code-status");
+check("iPad: Run it here reproduces the plots through patworks.js", /^Same results: 40 cross-validation and 20 test predictions/.test(status), true);
+const code = await ipad.textContent("#code");
+const run = await ipad.evaluate(async (text) => {
+  const AsyncFunction = (async () => {}).constructor;
+  const body = text.replace(/\n\(\{ cv, evaluation \}\);$/, "\nreturn { cv, evaluation };");
+  const { cv, evaluation } = await new AsyncFunction(body)();
+  return { rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2, first: evaluation.rows.slice(0, 2).map((r) => r.predicted) };
+}, code);
+const a2 = [1.186414282, 0.792166593, 0.0042708778, 0.894648622, 6.3140472843, 9.2669280787];
+const worst = Math.max(...[run.rmsecv, run.rmsep, run.bias, run.r2, ...run.first].map((v, i) => Math.abs(v - a2[i])));
+check("iPad: the generated code, executed, matches Appendix A2 within 1e-9", worst < 1e-9, true);
+const refused = await ipad.evaluate(async () => {
+  const pw = await import("./patworks.js");
+  const beer = await pw.datasets.load("beer");
+  const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(beer.window(1100, 1328).role("calibration"));
+  try {
+    await fitted.predict(beer.role("test"));
+    return "accepted";
+  } catch (error) {
+    return error.code;
+  } finally {
+    fitted.dispose();
+  }
+});
+check("iPad: a model refuses spectra on another wavelength axis", refused, "AXIS_MISMATCH");
+// A link opens the first calculation directly, and the numbers download.
+await ipad.goto(`${origin}/?lv=4&pre=snv&from=400&to=2250`);
+await ipad.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+check("iPad: ?lv=4 opens the 4-LV calculation", await ipad.textContent("#tile-rmsep"), "0.792");
+await ipad.locator("summary", { hasText: "test set predictions" }).tap();
+const [download] = await Promise.all([ipad.waitForEvent("download"), ipad.locator("#download-csv").tap()]);
+const csv = (await readFile(await download.path(), "utf8")).trim().split("\n");
+const t2 = csv.find((line) => line.startsWith("T2,")).split(",");
+check("iPad: the CSV starts with its header, then 40 + 20 beers; T2's share", [csv.length, csv[0].split(",").length, csv[0].split(",")[0], Number(t2[8]).toFixed(4)], [61, 9, "id", "0.3604"]);
+check("iPad: the CSV file name carries the settings", download.suggestedFilename().startsWith("patworks-beer-snv-4lv-400-2250nm-venetian5"), true);
+
+// Selecting a test beer while the test set is hidden shows the test set again.
+await ipad.locator("#show-test").uncheck();
+await ipad.locator("#share-list button").first().tap();
+check(
+  "iPad: selecting T2 with the test set hidden shows it again",
+  await ipad.evaluate(() => [globalThis.patworksPage.state().showTest, document.getElementById("show-test").checked]),
+  [true, true],
+);
+
+// Empty values in the address are ignored rather than read as 0.
+await ipad.goto(`${origin}/?lv=4&from=&to=`);
+await ipad.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+check("iPad: ?from=&to= keeps the full window", [await ipad.inputValue("#window-from"), await ipad.inputValue("#window-to")], ["400", "2250"]);
+await tablet.close();
+
+// A file that fails to load must not leave a page stuck at "Starting".
+const broken = await browser.newPage();
+await broken.route("**/pkg/patworks_wasm.js", (route) => route.fulfill({ status: 404, body: "" }));
+await broken.goto(origin);
+await broken.waitForSelector("#error:not([hidden])", { timeout: 25000 });
+check("a missing module shows a diagnostic", /could not start/.test(await broken.textContent("#error")), true);
+await broken.close();
 
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);

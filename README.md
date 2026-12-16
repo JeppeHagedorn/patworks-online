@@ -17,7 +17,9 @@ interactive plots.
 | Does it reproduce an independent implementation on beer? | Yes. Predictions differ from IKPLS 6.1.2 (Python) by at most 1.3e-12 % Plato, PCA scores from scikit-learn by 1.3e-14 relative. |
 | Is WebAssembly the same as native? | The same checks pass through the built `.wasm` module with the same differences. |
 | Is it fast enough to be interactive? | On beer (40 × 926), SNV + 5-fold CV of 10 latent variables + PLS + PCA takes about 20 ms; a 115-variable window takes about 2 ms. |
-| How big is it? | 87 kB of WebAssembly (34 kB gzipped) and 35 kB of generated bindings. No runtime dependencies. |
+| Does it reproduce the handoff's first calculation? | Yes. SNV, full range, 4-LV PLS1: RMSECV 1.1864142820, RMSEP 0.7921665930, bias +0.0042708778, R² 0.8946486220, and T1 + T2 carry 70.32 % of the squared test error, as in Appendix A2. Row-level predictions agree with the handoff's independent deflation oracle to 3.0e-14 % Plato. |
+| A larger real study? | Glucose (786 × 2729, five runs held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus run-weighted RMSE reversal of Appendix A3 is reproduced. About 0.5 s in WebAssembly under Node. |
+| How big is it? | 88 kB of WebAssembly (34 kB gzipped) and 37 kB of generated bindings. No runtime dependencies. |
 | Where does it stop scaling? | PCA. The full Jacobi SVD takes 0.9 s at 200 × 2000 and 7.6 s at 500 × 2000. PLS cross-validation stays under 0.4 s at 1000 × 2000. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -35,15 +37,89 @@ python3 -m http.server 8080 --directory web
 Then open http://localhost:8080. The page cannot run from a `file://` address,
 because browsers refuse to load modules and WebAssembly that way.
 
-With GitHub Pages enabled on the repository (source: GitHub Actions), the
-workflow in `.github/workflows/pages.yml` publishes `web/` on every push to
-`main` that touches it, at https://jeppehagedorn.github.io/patworks-online/.
+It is also served at https://jeppehagedorn.github.io/patworks-online/.
+`.github/workflows/pages.yml` rebuilds the module from source on every push
+to `main` that touches the page, the crates, the tools or the examples, runs
+the native tests, `check_wasm`, the example and `check_page` on that build,
+and only then publishes it; pull requests run the same checks without
+publishing. A separate job runs the glucose check on the same build, with the
+data from the public PATworks repository. `tools/build.sh` maps machine paths
+out of the module, so a build from the same source and toolchain (Rust 1.97.0,
+wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
+warns when it does not. A link can set the analysis:
+https://jeppehagedorn.github.io/patworks-online/?lv=4 opens the 4-LV
+calculation of the handoff (`lv`, `from`, `to`, `pre=snv|none`,
+`cv=venetian|contiguous|kfold|loo`, `folds`).
 
 In the page: choose the preprocessing, drag across the spectra to select a
 wavelength window, pick a cross-validation design, and click a point on the
-RMSECV curve to set the number of latent variables. Hovering a sample in one
-plot highlights it in the others. Try the 1100–1328 nm preset: RMSECV falls
-from 1.09 to 0.16 % Plato, the interval result of the iPLS paper.
+RMSECV curve to set the number of latent variables. Tap or click any beer (a
+point, a spectrum, a row of the error ranking) to select it: it stays marked
+in every plot, and the bar under the tiles gives its id, source row,
+prediction, residual and share of the squared test error. *Which test beers
+drive the error* ranks the 20 test beers by that share. Try the 1100–1328 nm
+preset: RMSECV falls from 1.09 to 0.16 % Plato, the interval result of the
+iPLS paper.
+
+## From code
+
+`web/patworks.js` is the public API the page's code panel writes against; it
+runs in a browser and under Node with the same engine:
+
+```js
+const pw = await import("./patworks.js");
+await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration");
+const test = beer.role("test");
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false }));
+const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+const fitted = await template.fit(cal);
+const evaluation = await pw.evaluate(test, await fitted.predict(test));
+```
+
+```bash
+node examples/beer_snv_pls4.mjs
+```
+
+Rows carry stable ids (`C1`–`C40`, `T1`–`T20`: role and one-based source
+row; the source file has no sample names). A fitted pipeline keeps the exact
+wavelength axis it was trained on and refuses any other (`AXIS_MISMATCH`,
+including a shifted axis with the same column count); missing or infinite
+values are refused (`NON_FINITE`), and so are flat spectra before SNV
+(`FLAT_SPECTRUM`, spread at most 1e-12 of the largest value, which also
+catches a constant row such as 0.1 that SNV would turn into ±1 rather than
+NaN); a disposed model refuses to predict (`STALE_HANDLE`). `resolveSplit`
+fills every split default, and `crossValidate` and the recipe record the
+resolved values. `fitted.coef` and `fitted.intercept` apply to the
+preprocessed spectra.
+Calls return promises so the engine can move into a Web Worker without
+changing scripts; today they run on the calling thread. On the page,
+*Reproduce this analysis from code* shows the script and a versioned recipe
+for the current settings, and *Run it here* makes the same calls and reports
+the largest difference from the plots.
+
+## Checking on an iPad
+
+Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
+
+1. The line under the title names the engine version and a build id (the
+   first 12 hex digits of the SHA-256 of the WebAssembly file). Note it.
+2. The link sets SNV, Full and 4 latent variables. Expect RMSECV 1.186,
+   RMSEP 0.792, R² test 0.895, bias +0.004 % Plato.
+3. In *Which test beers drive the error*, T2 (36.0 %) and T1 (34.3 %) come
+   first. Tap T2: the bar under the tiles names it, and its spectrum is drawn
+   dark and labelled in *Spectra*. Tap T1 in the residual plot: the selection
+   moves. Tap it again to clear it.
+4. Open *Reproduce this analysis from code*, tap *Run it here*. Expect "Same
+   results" and a largest difference of 0.
+5. Turn the iPad between portrait and landscape; drag horizontally across the
+   spectra to choose a window, and use *Full* to reset it. Under *Table: test
+   set predictions*, *Download every prediction (CSV)* should save a file
+   with 60 beers to Files.
+
+Record the device, iPadOS version, Safari or home-screen mode, the build id
+and anything that differs.
 
 ## Build and test
 
@@ -68,15 +144,30 @@ node tools/check_wasm.mjs
 NODE_PATH=$(npm root -g) node tools/check_page.mjs
 ```
 
+```bash
+python3 tools/convert_glucose.py /path/to/patworks
+```
+
+```bash
+node tools/check_glucose.mjs
+```
+
 - `cargo test` runs the unit tests and both reference suites natively.
   Add `-- --nocapture` to print the observed differences.
 - `tools/build.sh` compiles the module and writes `web/pkg`.
 - `tools/check_wasm.mjs` runs the built module under Node, through the same
   `web/analysis.js` the page uses, against the Python reference, and prints
-  timings.
+  timings; then the public API on the handoff's Appendix A fixtures and its
+  typed errors.
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
-  errors and outside requests.
+  errors and outside requests; then, on an emulated iPad with touch input, the
+  4-LV calculation, the error ranking, selecting beers by tapping in every
+  plot, *Run it here*, and the generated code executed as text. This is
+  Chromium emulating an iPad, not Safari on one.
+- `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
+  module. It needs the PATworks checkout once, to write `local-data/` (not
+  committed) with `tools/convert_glucose.py`.
 - `tools/bench_wasm.mjs` times the kernels on synthetic spectra up to
   1000 × 2000.
 
@@ -86,7 +177,8 @@ NODE_PATH=$(npm root -g) node tools/check_page.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page: `analysis.js` (pipeline), `plot.js` (canvas charts), `app.js` (controls and linked plots), `pkg/` (built module), `data/beer.json`. |
+| `web/` | The page: `patworks.js` (public API), `analysis.js` (the page's pipeline), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, code panel), `pkg/` (built module), `data/beer.json`. |
+| `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |
 
@@ -100,7 +192,7 @@ NODE_PATH=$(npm root -g) node tools/check_page.mjs
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
 | `splits` | `modelSelection.makeSplits` | Venetian blinds, contiguous blocks, leave-one-out and shuffled k-fold, row-wise. |
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
-| `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. |
+| `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -117,8 +209,12 @@ identifiers. Indices and fold numbers are 0-based.
 - **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
   precision, missing-value handling, groups and stratification in the splits,
   `ScoreTolerance`, the `Pipeline` class, and every other PATworks method.
-- **No warnings.** Where PATworks warns (unstable components, flat spectra),
-  the port exposes the fact as a value.
+- **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
+  fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
+  API is stricter: it refuses flat and non-finite spectra with an error, and a
+  fitted pipeline lists unstable components in `warnings`. PATworks' SNV tests
+  `std == 0` exactly, so it likely shares the Rust `snv`'s blind spot for
+  constants such as 0.1 (not checked in MATLAB).
 
 ## Reference data
 
@@ -128,6 +224,10 @@ identifiers. Indices and fold numbers are 0-based.
   and the full-solver PCA case of `EcosystemCompanionTest`.
 - `crates/patworks-core/tests/fixtures/beer_reference.json` is written by
   `tools/make_beer_reference.py` (NumPy, scikit-learn, `ikpls==6.1.2`).
+- `crates/patworks-core/tests/fixtures/handoff_reference.json` is written by
+  `tools/make_handoff_reference.py`: the handoff's own NumPy oracle (PLS1 by
+  successive deflation, a different algorithm from the port's IKPLS), with
+  every beer and glucose prediction at full precision.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

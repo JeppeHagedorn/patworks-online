@@ -1,0 +1,503 @@
+// PATworks public JavaScript API, first cut.
+//
+// One way to run an analysis from code, in a browser or in Node, with the
+// same WebAssembly engine the page uses:
+//
+//   const pw = await import("./patworks.js");
+//   await pw.load();
+//   const beer = await pw.datasets.load("beer");
+//   const cal = beer.role("calibration"), test = beer.role("test");
+//   const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+//   const fitted = await template.fit(cal);
+//   const evaluation = await pw.evaluate(test, await fitted.predict(test));
+//
+// Conventions: rows are observations; matrices are Float64Array, row-major.
+// Every row has a stable id ("C1".."C40", "T1".."T20" for beer: role letter
+// and one-based source row, since the source file carries no sample names).
+// A fitted pipeline remembers the exact wavelength axis it was trained on and
+// refuses data on any other axis. Calls return promises so that the engine
+// can move to a Web Worker without changing scripts; today the work runs on
+// the calling thread. Errors are PatworksError with a stable `code`.
+
+import init, * as engine from "./pkg/patworks_wasm.js";
+
+export const API_VERSION = 1;
+
+export class PatworksError extends Error {
+  constructor(code, message, details) {
+    super(message);
+    this.name = "PatworksError";
+    this.code = code;
+    if (details !== undefined) this.details = details;
+  }
+}
+
+// ------------------------------------------------------------------ engine
+
+let loading = null;
+let wasmBytes = null;
+
+/**
+ * Start the WebAssembly engine once. In a browser call it with no argument;
+ * in Node pass the bytes of pkg/patworks_wasm_bg.wasm as `module`.
+ */
+export function load({ module } = {}) {
+  if (!loading) {
+    if (module) {
+      wasmBytes = module;
+      engine.initSync({ module });
+      loading = Promise.resolve();
+    } else {
+      loading = init().then(() => undefined);
+    }
+  }
+  return loading.then(() => ({ api: API_VERSION, engine: engine.version() }));
+}
+
+/** First 12 hex digits of the SHA-256 of the WebAssembly file in use. */
+export async function buildId() {
+  let bytes = wasmBytes;
+  if (!bytes) {
+    const response = await fetch(new URL("./pkg/patworks_wasm_bg.wasm", import.meta.url));
+    bytes = await response.arrayBuffer();
+  }
+  if (!globalThis.crypto?.subtle) return "unavailable";
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest.slice(0, 6), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function engineCall(code, run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof PatworksError) throw error;
+    throw new PatworksError(code, error?.message ?? String(error));
+  }
+}
+
+// ------------------------------------------------------------------ data
+
+const STUDIES = { beer: "./data/beer.json" };
+const ROLE_PREFIX = { calibration: "C", test: "T" };
+
+export class Dataset {
+  /**
+   * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
+   * responseUnit, X (Float64Array, rows x axis.length), y (Float64Array),
+   * ids, roles, sourceRows (arrays, one entry per row), source (provenance).
+   */
+  constructor(fields) {
+    Object.assign(this, fields);
+    const rows = this.ids.length;
+    if (this.X.length !== rows * this.axis.length || this.y.length !== rows) {
+      throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
+    }
+    if (new Set(this.ids).size !== rows) throw new PatworksError("DUPLICATE_ID", "Row ids must be unique.");
+    Object.freeze(this);
+  }
+
+  get rows() {
+    return this.ids.length;
+  }
+
+  get cols() {
+    return this.axis.length;
+  }
+
+  /** Build a dataset from the JSON written by tools/convert_beer.py. */
+  static fromStudy(json) {
+    const parts = [
+      ["calibration", json.calibration],
+      ["test", json.test],
+    ];
+    const axis = Float64Array.from(json.axis);
+    const rows = parts.reduce((total, [, part]) => total + part.X.length, 0);
+    const X = new Float64Array(rows * axis.length);
+    const y = new Float64Array(rows);
+    const ids = [];
+    const roles = [];
+    const sourceRows = [];
+    let r = 0;
+    for (const [role, part] of parts) {
+      part.X.forEach((spectrum, i) => {
+        if (spectrum.length !== axis.length) {
+          throw new PatworksError("AXIS_MISMATCH", `${role} row ${i + 1} has ${spectrum.length} values for ${axis.length} wavelengths.`);
+        }
+        X.set(spectrum, r * axis.length);
+        y[r] = part.y[i];
+        ids.push(`${ROLE_PREFIX[role]}${i + 1}`);
+        roles.push(role);
+        sourceRows.push(i);
+        r++;
+      });
+    }
+    return new Dataset({
+      name: json.name,
+      axis,
+      axisName: json.axisName,
+      axisUnit: json.axisUnit,
+      responseName: json.responseName,
+      responseUnit: json.responseUnit,
+      X,
+      y,
+      ids,
+      roles,
+      sourceRows,
+      source: { file: json.source, sha256: json.sourceSha256, credit: json.credit, citation: json.citation },
+    });
+  }
+
+  /** Rows by position, keeping their ids, roles and source rows. */
+  take(positions) {
+    for (const row of positions) {
+      if (!Number.isInteger(row) || row < 0 || row >= this.rows) {
+        throw new PatworksError("UNKNOWN_ROW", `Row position ${row} is outside 0-${this.rows - 1}.`);
+      }
+    }
+    const p = this.cols;
+    const X = new Float64Array(positions.length * p);
+    positions.forEach((row, k) => X.set(this.X.subarray(row * p, (row + 1) * p), k * p));
+    return new Dataset({
+      ...this,
+      X,
+      y: Float64Array.from(positions, (row) => this.y[row]),
+      ids: positions.map((row) => this.ids[row]),
+      roles: positions.map((row) => this.roles[row]),
+      sourceRows: positions.map((row) => this.sourceRows[row]),
+    });
+  }
+
+  /** The rows of one role, e.g. "calibration" or "test". */
+  role(name) {
+    const positions = [];
+    this.roles.forEach((role, i) => role === name && positions.push(i));
+    if (!positions.length) throw new PatworksError("UNKNOWN_ROLE", `No rows have the role "${name}".`);
+    return this.take(positions);
+  }
+
+  /** Rows with the given ids, in that order. */
+  select(ids) {
+    const index = new Map(this.ids.map((id, i) => [id, i]));
+    return this.take(
+      ids.map((id) => {
+        if (!index.has(id)) throw new PatworksError("UNKNOWN_ID", `No row has the id "${id}".`);
+        return index.get(id);
+      }),
+    );
+  }
+
+  /** Variables from `from` to `to` (axis units, inclusive, nearest points). */
+  window(from, to) {
+    const nearest = (value) => {
+      let best = 0;
+      for (let j = 1; j < this.axis.length; j++) {
+        if (Math.abs(this.axis[j] - value) < Math.abs(this.axis[best] - value)) best = j;
+      }
+      return best;
+    };
+    const a = nearest(Math.min(from, to));
+    const b = nearest(Math.max(from, to));
+    const first = Math.min(a, b);
+    const last = Math.max(a, b) + 1;
+    const p = this.cols;
+    const width = last - first;
+    const X = new Float64Array(this.rows * width);
+    for (let i = 0; i < this.rows; i++) X.set(this.X.subarray(i * p + first, i * p + last), i * width);
+    return new Dataset({ ...this, axis: this.axis.slice(first, last), X });
+  }
+
+  /** One row: id, role, source row, reference value and spectrum. */
+  row(id) {
+    const i = this.ids.indexOf(id);
+    if (i < 0) throw new PatworksError("UNKNOWN_ID", `No row has the id "${id}".`);
+    return {
+      id,
+      role: this.roles[i],
+      sourceRow: this.sourceRows[i],
+      reference: this.y[i],
+      spectrum: this.X.slice(i * this.cols, (i + 1) * this.cols),
+    };
+  }
+}
+
+export const datasets = {
+  /** Load a bundled study by name ("beer"). */
+  async load(name, { fetch: get = globalThis.fetch } = {}) {
+    if (!STUDIES[name]) throw new PatworksError("UNKNOWN_STUDY", `No bundled study is called "${name}".`);
+    const response = await get(new URL(STUDIES[name], import.meta.url));
+    if (!response.ok) throw new PatworksError("LOAD_FAILED", `${STUDIES[name]} answered HTTP ${response.status}.`);
+    return Dataset.fromStudy(await response.json());
+  },
+  /** The same, from JSON already read (Node, tests). */
+  fromJSON(json) {
+    return Dataset.fromStudy(json);
+  },
+};
+
+// ------------------------------------------------------------------ steps
+
+/** Standard normal variate: per row, population standard deviation. */
+export function snv() {
+  return Object.freeze({ op: "snv", version: 1, ddof: 0 });
+}
+
+/** PLS1 by Improved Kernel PLS, algorithm 1; mean-centred, scaling optional. */
+export function pls({ components, scale = false } = {}) {
+  if (!Number.isInteger(components) || components < 1) {
+    throw new PatworksError("INVALID_OPTION", "pls() needs a whole number of components, at least 1.");
+  }
+  return Object.freeze({ op: "pls1", version: 1, components, center: true, scale: Boolean(scale) });
+}
+
+const ROW_LOCAL = new Set(["snv"]);
+
+/** Refuse rows with NaN or infinite values, naming them. */
+function requireFinite(dataset, { response = false } = {}) {
+  const bad = [];
+  for (let i = 0; i < dataset.rows; i++) {
+    let finite = !response || Number.isFinite(dataset.y[i]);
+    for (let j = 0; finite && j < dataset.cols; j++) finite = Number.isFinite(dataset.X[i * dataset.cols + j]);
+    if (!finite) bad.push(dataset.ids[i]);
+  }
+  if (bad.length) {
+    const what = response ? "spectra or reference values" : "spectra";
+    throw new PatworksError("NON_FINITE", `These rows have missing or infinite ${what}: ${bad.join(", ")}.`, { ids: bad });
+  }
+}
+
+function applyRowLocal(steps, dataset) {
+  let X = dataset.X;
+  for (const step of steps) {
+    if (step.op === "snv") {
+      // Checked on the input: a constant row such as 0.1 does not always come
+      // out of SNV as NaN (its computed mean can be an ulp off), see snv::flat_rows.
+      const flat = Array.from(engine.flatRows(X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
+      if (flat.length) {
+        throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
+      }
+      X = engineCall("SNV_FAILED", () => engine.snv(X, dataset.rows, dataset.cols));
+    }
+  }
+  return X;
+}
+
+function sameAxis(a, b) {
+  if (a.length !== b.length) return false;
+  for (let j = 0; j < a.length; j++) if (a[j] !== b[j]) return false;
+  return true;
+}
+
+class Predictions {
+  constructor(ids, values, responseName, responseUnit) {
+    this.ids = ids;
+    this.values = values;
+    this.responseName = responseName;
+    this.responseUnit = responseUnit;
+    Object.freeze(this);
+  }
+}
+
+class FittedPipeline {
+  constructor(steps, model, dataset) {
+    const components = steps[steps.length - 1].components;
+    this.steps = steps;
+    this.components = components;
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.responseName = dataset.responseName;
+    this.responseUnit = dataset.responseUnit;
+    this.trainIds = dataset.ids.slice();
+    // coef, intercept and xMean apply to the output of the preprocessing
+    // steps (SNV-transformed spectra for an SNV pipeline), not to raw spectra:
+    // prediction = transformed row . coef + intercept.
+    this.coef = Float64Array.from(model.coef(components));
+    this.intercept = model.intercept(components);
+    this.xMean = Float64Array.from(model.xMean);
+    // PATworks keeps the requested count when the data support fewer
+    // components and repeats the last stable coefficients; say so.
+    this.maxStableComponents = model.maxStableComponents;
+    this.warnings =
+      this.maxStableComponents === 0
+        ? ["No component could be extracted (for example a constant response); the model predicts the training mean."]
+        : this.maxStableComponents < components
+          ? [`Only ${this.maxStableComponents} of ${components} components are numerically stable; later ones repeat the coefficients.`]
+          : [];
+    this.model = model;
+  }
+
+  /** Predict every row of `dataset`; it must be on the training axis. */
+  async predict(dataset) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError(
+        "AXIS_MISMATCH",
+        `The model was fitted on ${this.axis.length} variables, ${this.axis[0]}–${this.axis[this.axis.length - 1]} ${this.axisUnit}; ` +
+          `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
+      );
+    }
+    requireFinite(dataset);
+    const X = applyRowLocal(this.steps.slice(0, -1), dataset);
+    const values = engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows, this.components));
+    return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
+  }
+
+  /** Release the engine's copy of the model. */
+  dispose() {
+    this.model?.free();
+    this.model = null;
+  }
+}
+
+class Pipeline {
+  constructor(steps) {
+    if (!steps.length || steps[steps.length - 1].op !== "pls1") {
+      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with pls().");
+    }
+    for (const step of steps.slice(0, -1)) {
+      if (!ROW_LOCAL.has(step.op)) throw new PatworksError("UNSUPPORTED_METHOD", `Unsupported step "${step.op}".`);
+    }
+    this.steps = Object.freeze(steps.slice());
+    Object.freeze(this);
+  }
+
+  /** Fit on the rows of `dataset` alone and return a new fitted pipeline. */
+  async fit(dataset) {
+    const last = this.steps[this.steps.length - 1];
+    requireFinite(dataset, { response: true });
+    const X = applyRowLocal(this.steps.slice(0, -1), dataset);
+    const model = engineCall("FIT_FAILED", () => engine.PlsModel.fit(X, dataset.y, dataset.rows, dataset.cols, last.components, last.scale));
+    return new FittedPipeline(this.steps, model, dataset);
+  }
+
+  /** The steps with every parameter resolved, for a recipe. */
+  describe() {
+    return this.steps.map((step) => ({ ...step }));
+  }
+}
+
+/** A pipeline template: row-local preprocessing steps, then pls(). */
+export function pipeline(...steps) {
+  return new Pipeline(steps);
+}
+
+// ------------------------------------------------------------------ validation
+
+const SPLIT_METHODS = ["venetian", "contiguous", "kfold", "loo"];
+
+/**
+ * Validate split options and fill every default, so that a recipe can record
+ * exactly what ran. method: "venetian" (row i in fold floor(i / blockSize)
+ * mod folds), "contiguous", "kfold" (shuffled with `seed`) or "loo".
+ */
+export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize = 1, seed = 0 } = {}) {
+  if (!SPLIT_METHODS.includes(method)) throw new PatworksError("INVALID_SPLIT", `Unknown split method "${method}".`);
+  if (method === "loo") return { method, folds: rows, blockSize: 1, seed: 0 };
+  if (!Number.isInteger(folds) || folds < 2 || folds > rows) {
+    throw new PatworksError("INVALID_SPLIT", `folds must be a whole number from 2 to ${rows}; got ${folds}.`);
+  }
+  if (!Number.isInteger(blockSize) || blockSize < 1) throw new PatworksError("INVALID_SPLIT", `blockSize must be a whole number of at least 1; got ${blockSize}.`);
+  if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
+    throw new PatworksError("INVALID_SPLIT", `seed must be a whole number from 0 to 4294967295; got ${seed}.`);
+  }
+  return {
+    method,
+    folds,
+    blockSize: method === "venetian" ? blockSize : 1,
+    seed: method === "kfold" ? seed : 0,
+  };
+}
+
+/**
+ * Out-of-fold predictions for every row of `dataset` (see resolveSplit for
+ * the options). Centring and the model are fitted inside every training
+ * fold; SNV is row-local, so applying it once first is identical. Returns the
+ * resolved options with the predictions.
+ */
+export async function crossValidate(template, dataset, options = {}) {
+  const last = template.steps[template.steps.length - 1];
+  const split = resolveSplit(dataset.rows, options);
+  requireFinite(dataset, { response: true });
+  const X = applyRowLocal(template.steps.slice(0, -1), dataset);
+  const foldIds = engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+  const out = engineCall("CV_FAILED", () =>
+    engine.crossValidatePls(X, dataset.y, dataset.rows, dataset.cols, foldIds, last.components, last.scale),
+  );
+  try {
+    if (out.maxComponents < last.components) {
+      throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
+    }
+    const all = out.outOfFoldPredictions;
+    const values = Float64Array.from(all.subarray((last.components - 1) * dataset.rows, last.components * dataset.rows));
+    const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
+    return {
+      ...split,
+      numFolds: out.numFolds,
+      foldIds: Array.from(foldIds),
+      predictions,
+      rmse: out.rmsecv[last.components - 1],
+    };
+  } finally {
+    out.free();
+  }
+}
+
+/**
+ * Score predictions against the reference values of `dataset`, matched by
+ * row id. Error is prediction minus reference; R² is 1 - SSE/SST (not the
+ * squared correlation). Each row reports its share of the squared error.
+ */
+export async function evaluate(dataset, predictions) {
+  if (!predictions.ids.length) throw new PatworksError("EMPTY", "There are no predictions to score.");
+  const position = new Map(dataset.ids.map((id, i) => [id, i]));
+  const reference = new Float64Array(predictions.ids.length);
+  predictions.ids.forEach((id, k) => {
+    if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `Prediction for "${id}" has no reference row.`);
+    reference[k] = dataset.y[position.get(id)];
+  });
+  const [rmse, r2, bias] = engineCall("EVALUATE_FAILED", () => engine.regressionMetrics(reference, predictions.values));
+  const residual = Float64Array.from(predictions.values, (p, k) => p - reference[k]);
+  const sse = residual.reduce((total, e) => total + e * e, 0);
+  return {
+    n: residual.length,
+    unit: dataset.responseUnit,
+    rmse,
+    bias,
+    r2,
+    rows: predictions.ids.map((id, k) => ({
+      id,
+      reference: reference[k],
+      predicted: predictions.values[k],
+      residual: residual[k],
+      squaredErrorShare: sse > 0 ? (residual[k] * residual[k]) / sse : 0,
+    })),
+  };
+}
+
+/**
+ * A versioned recipe: every parameter resolved, so a later change of default
+ * cannot silently change an old analysis. It names the study and its source
+ * digest but is not itself the data.
+ */
+export function recipe({ study, window, template, validation = {}, evaluation = { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" } }) {
+  const fitRows = study.role("calibration").rows;
+  return {
+    schema: "patworks.recipe",
+    version: 1,
+    api: API_VERSION,
+    engine: engine.version(),
+    study: { name: study.name, sha256: study.source?.sha256 },
+    input: {
+      orientation: "samples_by_variables",
+      axisUnit: study.axisUnit,
+      window: { from: window[0], to: window[1] },
+      channels: study.cols,
+      response: study.responseName,
+      responseUnit: study.responseUnit,
+    },
+    selection: { fitRole: "calibration", externalRole: "test" },
+    steps: template.describe(),
+    // Split options with every default filled in (see resolveSplit).
+    validation: { role: "calibration", rows: fitRows, ...validation, ...resolveSplit(fitRows, validation) },
+    evaluation,
+  };
+}

@@ -6,6 +6,7 @@
 <title>PATworks Online beer calibration</title>
 <meta name="claude:search" content="PATworks Online is a browser chemometrics workbench running on the beer near-infrared study. Choose SNV preprocessing, a wavelength window and a cross-validation design, and it fits PCA and PLS models in WebAssembly and shows spectra, RMSECV curve, predicted versus measured, scores and regression coefficients as linked interactive plots. A PLS calibration tool, similar to a small PLS_Toolbox or Unscrambler session.">
 <link rel="stylesheet" href="style.css">
+<script src="boot.js"></script>
 </head>
 <body>
 <header class="masthead">
@@ -74,6 +75,11 @@
     <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span></div>
   </section>
 
+  <section class="selection" aria-label="Selected beer">
+    <p id="selection-text" aria-live="polite">Tap a point, a spectrum or a beer in the list to follow it through every plot.</p>
+    <button type="button" id="selection-clear" hidden>Clear selection</button>
+  </section>
+
   <section class="card wide">
     <div class="card-head">
       <div>
@@ -113,6 +119,21 @@
 
     <section class="card">
       <div class="card-head">
+        <div><h2>Residuals</h2><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div>
+        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span><i class="key key-3 diamond"></i>Test</span></div>
+      </div>
+      <canvas id="chart-residuals" class="chart" role="img" aria-label="Residuals, predicted minus measured original extract, against measured original extract"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div><h2>Which test beers drive the error</h2><p class="hint" id="share-hint"></p></div>
+      </div>
+      <ol class="share-list" id="share-list" aria-label="Test beers ranked by their share of the squared test error"></ol>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
         <div><h2>PCA scores</h2><p class="hint" id="pca-hint"></p></div>
         <div class="card-tools">
           <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
@@ -139,6 +160,21 @@
     <details>
       <summary>Table: test set predictions</summary>
       <div class="table-scroll"><table id="table-test"></table></div>
+      <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint">All 60 beers: id, role, source row, measured, predicted, residual and share of the squared test error, at full precision.</span></p>
+    </details>
+    <details id="code-panel">
+      <summary>Reproduce this analysis from code</summary>
+      <div class="code-body">
+        <p class="hint">The same analysis written against <code>patworks.js</code>, the page's public module, with the settings above and the number of latent variables fixed. Paste it into the browser console on this page. (<code>examples/beer_snv_pls4.mjs</code> in the repository runs the default 4-LV calculation under Node.) <em>Run it here</em> makes the same calls and compares every prediction with the plots.</p>
+        <div class="row">
+          <button type="button" id="code-run">Run it here</button>
+          <button type="button" id="code-copy">Copy code</button>
+          <span class="code-status" id="code-status" aria-live="polite"></span>
+        </div>
+        <pre class="code"><code id="code"></code></pre>
+        <p class="hint">Recipe: every parameter resolved, so a change of default cannot silently change it.</p>
+        <pre class="code"><code id="recipe"></code></pre>
+      </div>
     </details>
   </section>
 </main>

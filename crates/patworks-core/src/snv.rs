@@ -32,6 +32,30 @@ pub fn snv(x: &Mat) -> Result<Mat> {
     Ok(out)
 }
 
+/// Rows whose spread is numerically zero: population standard deviation at
+/// most `1e-12` times the largest absolute value in the row (or exactly zero).
+///
+/// Stricter than PATworks, which tests `std == 0`: a constant row of 0.1 has
+/// a computed mean one ulp away from 0.1, so its spread is about 1e-17, not
+/// zero, and SNV turns it into a row of +1 and -1 instead of NaN. Callers that
+/// must not let such a row through (the JavaScript API) use this list.
+/// Rows with a non-finite value are not reported here; check finiteness first.
+pub fn flat_rows(x: &Mat) -> Vec<usize> {
+    let p = x.cols as f64;
+    (0..x.rows)
+        .filter(|&i| {
+            let row = x.row(i);
+            if !row.iter().all(|v| v.is_finite()) {
+                return false;
+            }
+            let mean = row.iter().sum::<f64>() / p;
+            let spread = (row.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / p).sqrt();
+            let scale = row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            spread <= 1e-12 * scale || row.iter().all(|v| *v == row[0])
+        })
+        .collect()
+}
+
 /// Number of flat spectra (zero standard deviation) in `x`; SNV returns NaN
 /// for those rows (PATworks warns `patworks:preprocessing:FlatSpectrum`).
 pub fn count_flat_spectra(x: &Mat) -> usize {
@@ -76,6 +100,42 @@ mod tests {
         let x = Mat::new(1, 3, vec![2.0, 2.0, 2.0]).unwrap();
         assert!(snv(&x).unwrap().data.iter().all(|v| v.is_nan()));
         assert_eq!(count_flat_spectra(&x), 1);
+    }
+
+    #[test]
+    fn flat_rows_catch_constants_that_snv_turns_into_plus_minus_one() {
+        // 0.1 is not exact in binary: the computed mean differs by an ulp, so
+        // SNV gives finite +-1 values rather than NaN. flat_rows still flags it.
+        let x = Mat::new(
+            4,
+            4,
+            vec![
+                0.1,
+                0.1,
+                0.1,
+                0.1, //
+                1.0,
+                2.0,
+                3.0,
+                4.0, //
+                3.2,
+                3.2,
+                3.2,
+                3.2, //
+                f64::NAN,
+                1.0,
+                1.0,
+                1.0,
+            ],
+        )
+        .unwrap();
+        assert_eq!(flat_rows(&x), vec![0, 2]);
+        let near = Mat::new(1, 926, vec![0.1; 926]).unwrap();
+        assert!(
+            snv(&near).unwrap().row(0).iter().all(|v| v.is_finite()),
+            "the case PATworks misses"
+        );
+        assert_eq!(flat_rows(&near), vec![0]);
     }
 
     #[test]

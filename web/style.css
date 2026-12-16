@@ -160,6 +160,30 @@ th { color: var(--ink-2); font-weight: 500; border-bottom: 1px solid var(--grid)
 th:first-child, td:first-child { text-align: left; }
 tr.selected td { font-weight: 600; color: var(--accent); }
 
+.selection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 44px; padding: 6px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.selection p { margin: 0; flex: 1 1 320px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.selection.active { border-color: var(--accent); }
+.selection.active p { color: var(--ink); }
+.selection strong { font-weight: 600; }
+
+.share-list { list-style: none; margin: 0; padding: 0; height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.share-list button { width: 100%; height: auto; min-height: 32px; display: grid; grid-template-columns: 3.2em 4.8em minmax(40px, 1fr) 3.6em; align-items: center; gap: 10px; padding: 4px 8px; border-color: transparent; text-align: left; font-variant-numeric: tabular-nums; font-size: 13px; }
+.share-list button:hover { border-color: var(--axis); }
+.share-list button, .export { margin: 8px 0 4px; }
+td button.row-id { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.share-list button[aria-pressed="true"] { border-color: var(--accent); background: var(--wash); }
+.share-list .id { font-weight: 600; }
+.share-list .residual, .share-list .share { text-align: right; }
+.share-list .bar { height: 10px; border-radius: 0 4px 4px 0; background: var(--series-3); min-width: 2px; }
+
+.export { margin: 8px 0 4px; }
+td button.row-id { height: 26px; padding: 0 8px; font-weight: 600; }
+.code-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.code-status { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.code-status.ok { color: var(--ink); }
+.code-status.fail { color: var(--critical); }
+pre.code { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--page); border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.5; max-height: 360px; }
+
 footer { color: var(--ink-2); font-size: 12px; display: flex; flex-direction: column; gap: 6px; max-width: 110ch; }
 footer strong { color: var(--ink); font-weight: 600; }
 

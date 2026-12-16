@@ -31,6 +31,16 @@ pub fn snv(x: &[f64], rows: usize, cols: usize) -> Result<Vec<f64>, JsError> {
 
 /// Fold id (0-based) per row. `method` is "venetian", "contiguous", "loo" or
 /// "kfold". Port of `patworks.modelSelection.makeSplits`.
+/// Rows (0-based) whose spread is numerically zero, so that SNV is undefined
+/// for them; see `snv::flat_rows`. Rows with non-finite values are not listed.
+#[wasm_bindgen(js_name = flatRows)]
+pub fn flat_rows(x: &[f64], rows: usize, cols: usize) -> Result<Vec<u32>, JsError> {
+    Ok(core::snv::flat_rows(&matrix(x, rows, cols)?)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect())
+}
+
 #[wasm_bindgen(js_name = makeFoldIds)]
 pub fn make_fold_ids(
     n: usize,
@@ -206,6 +216,29 @@ impl PlsModel {
             return Err(JsError::new("Component count outside the fitted range."));
         }
         Ok(self.0.coef_with(components))
+    }
+
+    /// Intercept in original units using `components` LVs, so that
+    /// `prediction = x . coef(components) + intercept(components)`.
+    pub fn intercept(&self, components: usize) -> Result<f64, JsError> {
+        if components < 1 || components > self.0.num_components {
+            return Err(JsError::new("Component count outside the fitted range."));
+        }
+        let coef = self.0.coef_with(components);
+        Ok(self.0.y_mean
+            - self
+                .0
+                .x_mean
+                .iter()
+                .zip(&coef)
+                .map(|(m, c)| m * c)
+                .sum::<f64>())
+    }
+
+    /// Mean of each predictor in the training rows (the centring learned at fit).
+    #[wasm_bindgen(getter, js_name = xMean)]
+    pub fn x_mean(&self) -> Vec<f64> {
+        self.0.x_mean.clone()
     }
 
     /// Predictions of `rows` samples using `components` LVs.

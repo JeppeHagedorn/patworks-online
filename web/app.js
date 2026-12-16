@@ -1,8 +1,10 @@
 // PATworks Online: page logic. Numerical work happens in analysis.js, which
-// calls the WebAssembly module; this file owns the controls, the five linked
-// charts and the tables.
+// calls the WebAssembly module; this file owns the controls, the linked
+// charts, the selected beer, the tables and the code panel. patworks.js is
+// the public API the code panel writes against.
 
-import init, * as wasm from "./pkg/patworks_wasm.js";
+import * as wasm from "./pkg/patworks_wasm.js";
+import * as pw from "./patworks.js";
 import { analyze, prepareStudy, nearestIndex } from "./analysis.js";
 import { Chart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 
@@ -25,6 +27,7 @@ const state = {
   pcY: 2,
   view: "raw",
   showTest: true,
+  selected: null, // { set: "cal" | "test", index }: follows one beer through every plot
 };
 
 let study = null;
@@ -33,6 +36,8 @@ let hover = null; // { set: "cal" | "test", index, column? }
 let hoverLv = null;
 let hoverCoef = null;
 let extractRange = [0, 1];
+let buildId = "";
+let studyDataset = null; // the same study as a patworks.js Dataset, for the recipe
 const charts = {};
 
 // ---------------------------------------------------------------- helpers
@@ -40,6 +45,10 @@ const charts = {};
 const fixed = (value, digits = 3) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
 const signed = (value, digits = 3) => (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(digits);
 const setName = (set) => (set === "cal" ? "Calibration" : "Test");
+// Stable ids: role letter and one-based source row (the source has no names).
+const idOf = (set, index) => `${set === "cal" ? "C" : "T"}${index + 1}`;
+const beerName = (set, index) => `${setName(set)} beer ${idOf(set, index)}`;
+const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
 const extractOf = (set, index) => (set === "cal" ? study.cal.y[index] : study.test.y[index]);
 const extractFraction = (value) => (value - extractRange[0]) / (extractRange[1] - extractRange[0]);
 const visibleSets = () => (state.showTest ? ["cal", "test"] : ["cal"]);
@@ -111,6 +120,63 @@ function clearHover() {
   setHover(null);
 }
 
+/** Select a beer (or clear with null); selecting it again clears it. */
+function select(item) {
+  state.selected = item && !sameBeer(item, state.selected) ? { set: item.set, index: item.index } : null;
+  window.claude?.hot?.snapshot?.(() => ({ ...state }));
+  if (state.selected?.set === "test" && !state.showTest) {
+    // Selecting a test beer shows the test set: redraw everything.
+    state.showTest = true;
+    update();
+    return;
+  }
+  updateSelection();
+  for (const chart of Object.values(charts)) chart.paint();
+}
+
+function testShares() {
+  const lv = result.pls.numComponents;
+  const predicted = result.pls.predicted[lv - 1];
+  const residual = Array.from(result.yTest, (y, i) => predicted[i] - y);
+  const sse = residual.reduce((total, e) => total + e * e, 0);
+  return { predicted, residual, share: residual.map((e) => (sse > 0 ? (e * e) / sse : 0)) };
+}
+
+function updateSelection() {
+  const item = state.selected;
+  const bar = $("selection-text").parentElement;
+  bar.classList.toggle("active", Boolean(item));
+  $("selection-clear").hidden = !item;
+  for (const button of document.querySelectorAll("#share-list button")) {
+    button.setAttribute("aria-pressed", String(item?.set === "test" && Number(button.dataset.index) === item.index));
+  }
+  for (const row of document.querySelectorAll("#table-test tbody tr")) {
+    row.classList.toggle("selected", item?.set === "test" && Number(row.dataset.index) === item.index);
+  }
+  if (!item) {
+    $("selection-text").textContent = "Tap a point, a spectrum or a beer in the list to follow it through every plot.";
+    return;
+  }
+  const lv = result.pls.numComponents;
+  const strong = document.createElement("strong");
+  strong.textContent = beerName(item.set, item.index);
+  let detail;
+  if (item.set === "test") {
+    const { predicted, residual, share } = testShares();
+    detail =
+      ` (test source row ${item.index + 1}): measured ${result.yTest[item.index].toFixed(2)} % Plato, ` +
+      `predicted ${predicted[item.index].toFixed(3)} with ${lv} LV, residual ${signed(residual[item.index])}, ` +
+      `${(100 * share[item.index]).toFixed(1)} % of the squared test error.`;
+  } else {
+    const predicted = result.cv.outOfFold[lv - 1][item.index];
+    detail =
+      ` (calibration source row ${item.index + 1}, cross-validation fold ${result.cv.foldIds[item.index] + 1}): ` +
+      `measured ${result.y[item.index].toFixed(2)} % Plato, predicted ${predicted.toFixed(3)} by the ${lv}-LV model fitted without it, ` +
+      `residual ${signed(predicted - result.y[item.index])}.`;
+  }
+  $("selection-text").replaceChildren(strong, detail);
+}
+
 // ---------------------------------------------------------------- compute
 
 function compute() {
@@ -135,6 +201,158 @@ function compute() {
   window.claude?.hot?.snapshot?.(() => ({ ...state }));
 }
 
+// ---------------------------------------------------------------- reproduce from code
+
+/** The analysis on screen as a script against the public API. */
+function analysisCode() {
+  const lv = result.pls.numComponents;
+  const base = new URL("patworks.js", location.href).href;
+  const steps = [...(state.preprocess === "snv" ? ["pw.snv()"] : []), `pw.pls({ components: ${lv}, scale: false })`];
+  const cv =
+    state.cvMethod === "loo"
+      ? `{ method: "loo" }`
+      : state.cvMethod === "kfold"
+        ? `{ method: "kfold", folds: ${result.cv.numFolds}, seed: ${state.seed} }`
+        : `{ method: "${state.cvMethod}", folds: ${result.cv.numFolds}${state.cvMethod === "venetian" ? ", blockSize: 1" : ""} }`;
+  const chosen =
+    state.lv === "auto"
+      ? `// ${lv} latent variables: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
+      : `// ${lv} latent variables, chosen by hand.`;
+  return [
+    `// PATworks: ${state.preprocess === "snv" ? "SNV, " : ""}PLS1, ${state.from}-${state.to} nm, ${CV_LABELS[state.cvMethod]} cross-validation.`,
+    `const pw = await import(${JSON.stringify(base)});`,
+    `await pw.load();`,
+    `const beer = (await pw.datasets.load("beer")).window(${state.from}, ${state.to});`,
+    `const cal = beer.role("calibration");`,
+    `const test = beer.role("test");`,
+    ``,
+    chosen,
+    `const template = pw.pipeline(${steps.join(", ")});`,
+    `const cv = await pw.crossValidate(template, cal, ${cv});`,
+    `const fitted = await template.fit(cal);`,
+    `const evaluation = await pw.evaluate(test, await fitted.predict(test));`,
+    `fitted.dispose();`,
+    ``,
+    `console.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });`,
+    `console.table(evaluation.rows);`,
+    `({ cv, evaluation });`,
+  ].join("\n");
+}
+
+function templateFor(lv) {
+  const steps = [...(state.preprocess === "snv" ? [pw.snv()] : []), pw.pls({ components: lv, scale: false })];
+  return pw.pipeline(...steps);
+}
+
+function cvOptions() {
+  if (state.cvMethod === "loo") return { method: "loo" };
+  if (state.cvMethod === "kfold") return { method: "kfold", folds: result.cv.numFolds, seed: state.seed };
+  return { method: state.cvMethod, folds: result.cv.numFolds, blockSize: 1 };
+}
+
+function updateCode() {
+  $("code").textContent = analysisCode();
+  const beer = studyDataset.window(state.from, state.to);
+  const lv = result.pls.numComponents;
+  const recipe = pw.recipe({
+    study: beer,
+    window: [state.from, state.to],
+    template: templateFor(lv),
+    validation: { ...cvOptions(), selection: state.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
+  });
+  $("recipe").textContent = JSON.stringify(recipe, null, 2);
+  $("code-status").textContent = "";
+  $("code-status").className = "code-status";
+}
+
+/** Every prediction on screen, one row per beer, at full precision. */
+function predictionsCsv() {
+  const lv = result.pls.numComponents;
+  const { predicted, residual, share } = testShares();
+  const oof = result.cv.outOfFold[lv - 1];
+  // First line is the header, so any CSV reader parses it; the settings are
+  // in the file name.
+  const lines = ["id,role,source_row,fold,measured_pct_plato,predicted_pct_plato,prediction,residual_pct_plato,share_of_test_sse"];
+  for (let i = 0; i < result.n; i++) {
+    lines.push([idOf("cal", i), "calibration", i + 1, result.cv.foldIds[i] + 1, result.y[i], oof[i], "cross-validation", oof[i] - result.y[i], ""].join(","));
+  }
+  for (let i = 0; i < result.nTest; i++) {
+    lines.push([idOf("test", i), "test", i + 1, "", result.yTest[i], predicted[i], "external", residual[i], share[i]].join(","));
+  }
+  return lines.join("\n") + "\n";
+}
+
+function downloadCsv() {
+  const url = URL.createObjectURL(new Blob([predictionsCsv()], { type: "text/csv" }));
+  const link = document.createElement("a");
+  link.href = url;
+  const design = state.cvMethod === "loo" ? "loo" : `${state.cvMethod}${result.cv.numFolds}${state.cvMethod === "kfold" ? `-seed${state.seed}` : ""}`;
+  link.download =
+    `patworks-beer-${state.preprocess}-${result.pls.numComponents}lv-${state.from}-${state.to}nm-${design}` +
+    `${buildId ? `-build${buildId}` : ""}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Safari on iPad fetches the file only after the person confirms the download.
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+
+/** Settings from the address, e.g. ?lv=4&from=400&to=2250&pre=snv&cv=venetian&folds=5 */
+function settingsFromAddress() {
+  const query = new URLSearchParams(location.search);
+  const out = {};
+  const number = (key) => {
+    const raw = query.get(key);
+    return raw !== null && raw.trim() !== "" && Number.isFinite(Number(raw)) ? Number(raw) : undefined;
+  };
+  if (query.get("lv") === "auto") out.lv = "auto";
+  else if (Number.isInteger(number("lv")) && number("lv") >= 1 && number("lv") <= MAX_COMPONENTS) out.lv = number("lv");
+  if (number("from") !== undefined) out.from = number("from");
+  if (number("to") !== undefined) out.to = number("to");
+  if (["snv", "none"].includes(query.get("pre"))) out.preprocess = query.get("pre");
+  if (Object.hasOwn(CV_LABELS, query.get("cv") ?? "")) out.cvMethod = query.get("cv");
+  if (Number.isInteger(number("folds")) && number("folds") >= 2 && number("folds") <= 20) out.folds = number("folds");
+  return out;
+}
+
+/** Make the calls the code shows, through patworks.js, and compare. */
+async function runCode() {
+  const status = $("code-status");
+  status.className = "code-status";
+  status.textContent = "Running…";
+  const lv = result.pls.numComponents;
+  const shown = result;
+  try {
+    const start = performance.now();
+    const beer = (await pw.datasets.load("beer")).window(state.from, state.to);
+    const cal = beer.role("calibration");
+    const test = beer.role("test");
+    const template = templateFor(lv);
+    const cv = await pw.crossValidate(template, cal, cvOptions());
+    const fitted = await template.fit(cal);
+    const evaluation = await pw.evaluate(test, await fitted.predict(test));
+    fitted.dispose();
+    const elapsed = performance.now() - start;
+    if (shown !== result) return; // the settings changed meanwhile
+    let worst = 0;
+    const compare = (a, b) => {
+      for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+    };
+    compare(cv.predictions.values, shown.cv.outOfFold[lv - 1]);
+    compare(Float64Array.from(evaluation.rows, (row) => row.predicted), shown.pls.predicted[lv - 1]);
+    compare([cv.rmse, evaluation.rmse], [shown.cv.rmsecv[lv - 1], shown.pls.rmsep[lv - 1]]);
+    const ok = worst <= 1e-9;
+    status.className = `code-status ${ok ? "ok" : "fail"}`;
+    status.textContent =
+      `${ok ? "Same results" : "Different results"}: ${cv.predictions.values.length} cross-validation and ${evaluation.n} test predictions, ` +
+      `largest difference from the plots ${worst.toExponential(1)} % Plato. RMSECV ${cv.rmse.toFixed(4)}, RMSEP ${evaluation.rmse.toFixed(4)}. ` +
+      `${elapsed.toFixed(1)} ms.`;
+  } catch (error) {
+    status.className = "code-status fail";
+    status.textContent = `The API call failed: ${error.code ? `${error.code}: ` : ""}${error.message}`;
+  }
+}
+
 function setWindow(from, to) {
   let first = nearestIndex(study.axis, Math.min(from, to));
   let last = nearestIndex(study.axis, Math.max(from, to));
@@ -155,7 +373,8 @@ function update() {
   const lv = pls.numComponents;
   const t = (key) => timings[key].toFixed(1);
   $("engine").textContent =
-    `Computed in ${t("total")} ms: CV ${t("crossValidation")}, PLS ${t("pls")}, PCA ${t("pca")} · patworks-wasm ${wasm.version()}`;
+    `Computed in ${t("total")} ms: CV ${t("crossValidation")}, PLS ${t("pls")}, PCA ${t("pca")} · patworks-wasm ${wasm.version()}` +
+    (buildId ? ` · build ${buildId}` : "");
 
   $("tile-lv").textContent = String(lv);
   $("tile-lv-note").textContent =
@@ -181,8 +400,48 @@ function update() {
       ? "Drag across the plot to choose the wavelength window. Double-click for the full range. Above about 1330 nm water absorbs nearly all the light."
       : `What the model sees: ${result.p} variables, ${state.from}–${state.to} nm, ${corrected}. Drag to narrow the window; double-click for the full range.`;
 
+  const { residual, share: shares } = testShares();
+  const ranked = shares.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
+  const top = ranked[0].value + ranked[1].value;
+  $("share-hint").textContent =
+    `${lv} latent variable${lv > 1 ? "s" : ""}. ${idOf("test", ranked[0].index)} and ${idOf("test", ranked[1].index)} carry ` +
+    `${(100 * top).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${signed(pls.biasTest[lv - 1])} % Plato. Tap a beer to see its spectrum.`;
+  const list = $("share-list");
+  list.replaceChildren();
+  const largest = ranked[0].value || 1;
+  for (const { value, index } of ranked) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.index = String(index);
+    const id = document.createElement("span");
+    id.className = "id";
+    id.textContent = idOf("test", index);
+    const res = document.createElement("span");
+    res.className = "residual";
+    res.textContent = signed(residual[index]);
+    const track = document.createElement("span");
+    const fill = document.createElement("span");
+    fill.className = "bar";
+    fill.style.display = "block";
+    fill.style.width = `${(100 * value) / largest}%`;
+    track.append(fill);
+    const pct = document.createElement("span");
+    pct.className = "share";
+    pct.textContent = `${(100 * value).toFixed(1)} %`;
+    button.append(id, res, track, pct);
+    button.setAttribute("aria-label", `${idOf("test", index)}: residual ${signed(residual[index])} % Plato, ${(100 * value).toFixed(1)} % of the squared test error`);
+    button.addEventListener("click", () => select({ set: "test", index }));
+    const item = document.createElement("li");
+    item.append(button);
+    list.append(item);
+  }
+  $("residual-hint").textContent =
+    `Predicted minus measured, ${lv} latent variable${lv > 1 ? "s" : ""}; calibration beers from the models that did not see them. Tap a point to select that beer.`;
+
   syncControls();
   updateTables();
+  updateSelection();
+  updateCode();
   renderAll();
 }
 
@@ -223,6 +482,7 @@ function syncControls() {
 }
 
 function fillTable(table, header, rows, selected = -1) {
+  // A cell is text, or a DOM node (a button) appended as is.
   table.replaceChildren();
   const head = table.createTHead().insertRow();
   for (const text of header) {
@@ -234,7 +494,11 @@ function fillTable(table, header, rows, selected = -1) {
   rows.forEach((cells, index) => {
     const row = body.insertRow();
     if (index === selected) row.className = "selected";
-    for (const text of cells) row.insertCell().textContent = text;
+    row.dataset.index = String(index);
+    for (const cell of cells) {
+      if (cell instanceof Node) row.insertCell().append(cell);
+      else row.insertCell().textContent = cell;
+    }
   });
 }
 
@@ -263,11 +527,19 @@ function updateTables() {
     rows,
     lv - 1,
   );
-  const predicted = pls.predicted[lv - 1];
+  const { predicted, share } = testShares();
+  const idButton = (i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "row-id";
+    button.textContent = idOf("test", i);
+    button.addEventListener("click", () => select({ set: "test", index: i }));
+    return button;
+  };
   fillTable(
     $("table-test"),
-    ["Test beer", "Measured, % Plato", "Predicted, % Plato", "Residual"],
-    Array.from(result.yTest, (y, i) => [String(i + 1), y.toFixed(2), predicted[i].toFixed(3), signed(predicted[i] - y)]),
+    ["Test beer", "Measured, % Plato", "Predicted, % Plato", "Residual", "Share of squared error"],
+    Array.from(result.yTest, (y, i) => [idButton(i), y.toFixed(2), predicted[i].toFixed(3), signed(predicted[i] - y), `${(100 * share[i]).toFixed(1)} %`]),
   );
 }
 
@@ -331,7 +603,10 @@ function drawSpectra(ctx, chart) {
 }
 
 function overlaySpectra(ctx, chart) {
-  if (!hover || (hover.set === "test" && !state.showTest)) return;
+  const visible = (item) => item && (item.set !== "test" || state.showTest);
+  const showSelected = visible(state.selected);
+  const showHover = visible(hover) && !sameBeer(hover, state.selected);
+  if (!showSelected && !showHover && !visible(hover)) return;
   const source = spectraSource();
   const p = chart.plot;
   ctx.save();
@@ -339,21 +614,41 @@ function overlaySpectra(ctx, chart) {
   ctx.rect(p.x, p.y, p.w, p.h);
   ctx.clip();
   ctx.lineJoin = "round";
-  ctx.strokeStyle = chart.theme.surface;
-  ctx.lineWidth = 5;
-  strokeSpectrum(ctx, chart, source, hover.set, hover.index);
-  ctx.strokeStyle = chart.theme.ink;
-  ctx.lineWidth = 2;
-  strokeSpectrum(ctx, chart, source, hover.set, hover.index);
-  if (hover.column !== undefined && hover.column < source.cols) {
+  const emphasise = (item, width) => {
+    ctx.strokeStyle = chart.theme.surface;
+    ctx.lineWidth = width + 3;
+    strokeSpectrum(ctx, chart, source, item.set, item.index);
+    ctx.strokeStyle = chart.theme.ink;
+    ctx.lineWidth = width;
+    strokeSpectrum(ctx, chart, source, item.set, item.index);
+  };
+  if (showHover) emphasise(hover, 1.5);
+  if (showSelected) {
+    const item = state.selected;
+    emphasise(item, 2.5);
+    // Label the selected spectrum at its right end.
+    const last = source.cols - 1;
+    const x = chart.sx(source.axis[last]) - 6;
+    const y = chart.sy(source[item.set][item.index * source.cols + last]) - 8;
+    ctx.font = `600 12px ${chart.theme.font}`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = chart.theme.surface;
+    ctx.strokeText(idOf(item.set, item.index), x, Math.max(p.y + 14, y));
+    ctx.fillStyle = chart.theme.ink;
+    ctx.fillText(idOf(item.set, item.index), x, Math.max(p.y + 14, y));
+  }
+  if (visible(hover) && hover.column !== undefined && hover.column < source.cols) {
     const value = source[hover.set][hover.index * source.cols + hover.column];
     marker(ctx, "circle", chart.sx(source.axis[hover.column]), chart.sy(value), 4, chart.theme.ink, chart.theme.surface);
   }
   ctx.restore();
 }
 
-function hoverSpectra(position, chart) {
-  if (!position.inside) return clearHover();
+/** The spectrum nearest to the pointer at its wavelength, within 28 px. */
+function nearestSpectrum(position, chart) {
+  if (!position.inside) return null;
   const source = spectraSource();
   const column = nearestIndex(source.axis, position.x);
   let best = null;
@@ -361,13 +656,20 @@ function hoverSpectra(position, chart) {
     const count = set === "cal" ? result.n : result.nTest;
     for (let i = 0; i < count; i++) {
       const distance = Math.abs(chart.sy(source[set][i * source.cols + column]) - position.py);
-      if (!best || distance < best.distance) best = { set, index: i, distance };
+      if (!best || distance < best.distance) best = { set, index: i, distance, column };
     }
   }
-  if (!best || best.distance > 28) return clearHover();
+  return best && best.distance <= 28 ? best : null;
+}
+
+function hoverSpectra(position, chart) {
+  const best = nearestSpectrum(position, chart);
+  if (!best) return clearHover();
+  const source = spectraSource();
+  const column = best.column;
   const value = source[best.set][best.index * source.cols + column];
   const modelled = state.view === "model" && state.preprocess === "snv";
-  showTip(position, `${setName(best.set)} beer ${best.index + 1}`, [
+  showTip(position, beerName(best.set, best.index), [
     ["Original extract", `${extractOf(best.set, best.index).toFixed(2)} % Plato`],
     ["Wavelength", `${source.axis[column]} nm`],
     [modelled ? "SNV intensity" : "Absorbance", value.toFixed(4)],
@@ -494,18 +796,41 @@ function nearestPoint(points, sets, position, chart) {
   return best && best.distance <= 24 ? best : null;
 }
 
-function ringHovered(ctx, chart, points, sets) {
-  if (!hover || !sets.includes(hover.set)) return;
-  const { x, y } = points[hover.set];
-  const px = chart.sx(x[hover.index]);
-  const py = chart.sy(y[hover.index]);
+function ringMarked(ctx, chart, points, sets) {
   const p = chart.plot;
-  if (px < p.x || px > p.x + p.w || py < p.y || py > p.y + p.h) return;
-  ctx.beginPath();
-  ctx.arc(px, py, 8, 0, 2 * Math.PI);
-  ctx.strokeStyle = chart.theme.ink;
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  const ring = (item, radius, width, label) => {
+    if (!item || !sets.includes(item.set)) return;
+    const { x, y } = points[item.set];
+    const px = chart.sx(x[item.index]);
+    const py = chart.sy(y[item.index]);
+    if (px < p.x || px > p.x + p.w || py < p.y || py > p.y + p.h) return;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, 2 * Math.PI);
+    ctx.strokeStyle = chart.theme.ink;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    if (label) {
+      const text = idOf(item.set, item.index);
+      const right = px > p.x + p.w - 40;
+      ctx.font = `600 12px ${chart.theme.font}`;
+      ctx.textAlign = right ? "right" : "left";
+      ctx.textBaseline = "middle";
+      const tx = right ? px - radius - 4 : px + radius + 4;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = chart.theme.surface;
+      ctx.strokeText(text, tx, py);
+      ctx.fillStyle = chart.theme.ink;
+      ctx.fillText(text, tx, py);
+    }
+  };
+  if (!sameBeer(hover, state.selected)) ring(hover, 8, 1.5, false);
+  ring(state.selected, 9, 2.5, true);
+}
+
+/** Select the point nearest to a click or tap, if any is within reach. */
+function selectNearest(points, sets, position, chart) {
+  const best = nearestPoint(points, sets, position, chart);
+  if (best) select(best);
 }
 
 function drawPredicted(ctx, chart) {
@@ -531,11 +856,53 @@ function hoverPredicted(position, chart) {
   if (!best) return clearHover();
   const measured = points[best.set].x[best.index];
   const predicted = points[best.set].y[best.index];
-  showTip(position, `${setName(best.set)} beer ${best.index + 1}`, [
+  showTip(position, beerName(best.set, best.index), [
     ["Measured", `${measured.toFixed(2)} % Plato`],
     [best.set === "cal" ? "Predicted in CV" : "Predicted", `${predicted.toFixed(3)} % Plato`],
     ["Residual", signed(predicted - measured)],
   ]);
+  setHover({ set: best.set, index: best.index });
+}
+
+function residualPoints() {
+  const lv = result.pls.numComponents;
+  const oof = result.cv.outOfFold[lv - 1];
+  const predicted = result.pls.predicted[lv - 1];
+  return {
+    cal: { x: result.y, y: Float64Array.from(result.y, (y, i) => oof[i] - y) },
+    test: { x: result.yTest, y: Float64Array.from(result.yTest, (y, i) => predicted[i] - y) },
+  };
+}
+
+function drawResiduals(ctx, chart) {
+  const theme = chart.theme;
+  const p = chart.plot;
+  ctx.strokeStyle = theme.axis;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const zero = Math.round(chart.sy(0)) + 0.5;
+  ctx.moveTo(p.x, zero);
+  ctx.lineTo(p.x + p.w, zero);
+  ctx.stroke();
+  const points = residualPoints();
+  for (let i = 0; i < result.n; i++) {
+    marker(ctx, "circle", chart.sx(points.cal.x[i]), chart.sy(points.cal.y[i]), 4, theme.series2, theme.surface);
+  }
+  for (let i = 0; i < result.nTest; i++) {
+    marker(ctx, "diamond", chart.sx(points.test.x[i]), chart.sy(points.test.y[i]), 4, theme.series3, theme.surface);
+  }
+}
+
+function hoverResiduals(position, chart) {
+  const points = residualPoints();
+  const best = position.inside ? nearestPoint(points, ["cal", "test"], position, chart) : null;
+  if (!best) return clearHover();
+  const rows = [
+    ["Measured", `${points[best.set].x[best.index].toFixed(2)} % Plato`],
+    [best.set === "cal" ? "Residual in CV" : "Residual", signed(points[best.set].y[best.index])],
+  ];
+  if (best.set === "test") rows.push(["Share of squared test error", `${(100 * testShares().share[best.index]).toFixed(1)} %`]);
+  showTip(position, beerName(best.set, best.index), rows);
   setHover({ set: best.set, index: best.index });
 }
 
@@ -568,7 +935,7 @@ function hoverScores(position, chart) {
   if (!best) return clearHover();
   const t2 = best.set === "cal" ? result.pca.calT2 : result.pca.testT2;
   const q = best.set === "cal" ? result.pca.calQ : result.pca.testQ;
-  showTip(position, `${setName(best.set)} beer ${best.index + 1}`, [
+  showTip(position, beerName(best.set, best.index), [
     ["Original extract", `${extractOf(best.set, best.index).toFixed(2)} % Plato`],
     [`PC${state.pcX}`, points[best.set].x[best.index].toPrecision(4)],
     [`PC${state.pcY}`, points[best.set].y[best.index].toPrecision(4)],
@@ -654,6 +1021,10 @@ function renderAll() {
   const range = padded(...extent([predicted.cal.x, predicted.cal.y, predicted.test.x, predicted.test.y]), 0.05);
   charts.predicted.setDomain(range, range);
 
+  const residuals = residualPoints();
+  const reach = Math.max(...extent([residuals.cal.y, residuals.test.y]).map(Math.abs)) * 1.1 || 1;
+  charts.residuals.setDomain(padded(...extent([residuals.cal.x, residuals.test.x]), 0.05), [-reach, reach]);
+
   const scores = scorePoints();
   const sets = visibleSets();
   charts.scores.setDomain(
@@ -676,6 +1047,10 @@ function createCharts() {
     onMove: (position) => hoverSpectra(position, charts.spectra),
     onLeave: clearHover,
     onBrush: (from, to) => setWindow(from, to),
+    onClick: (position) => {
+      const best = nearestSpectrum(position, charts.spectra);
+      if (best) select(best);
+    },
     onDoubleClick: () => setWindow(study.axis[0], study.axis[study.axis.length - 1]),
   });
   charts.rmse = new Chart($("chart-rmse"), {
@@ -696,18 +1071,29 @@ function createCharts() {
     xLabel: `Measured original extract (${unit})`,
     yLabel: `Predicted (${unit})`,
     draw: drawPredicted,
-    overlay: (ctx, chart) => ringHovered(ctx, chart, predictedPoints(), ["cal", "test"]),
+    overlay: (ctx, chart) => ringMarked(ctx, chart, predictedPoints(), ["cal", "test"]),
     onMove: (position) => hoverPredicted(position, charts.predicted),
     onLeave: clearHover,
+    onClick: (position) => selectNearest(predictedPoints(), ["cal", "test"], position, charts.predicted),
+  });
+  charts.residuals = new Chart($("chart-residuals"), {
+    xLabel: `Measured original extract (${unit})`,
+    yLabel: `Residual (${unit})`,
+    draw: drawResiduals,
+    overlay: (ctx, chart) => ringMarked(ctx, chart, residualPoints(), ["cal", "test"]),
+    onMove: (position) => hoverResiduals(position, charts.residuals),
+    onLeave: clearHover,
+    onClick: (position) => selectNearest(residualPoints(), ["cal", "test"], position, charts.residuals),
   });
   const pcLabel = (pc) => `PC${pc} (${(100 * result.pca.explainedVarianceRatio[pc - 1]).toFixed(1)} %)`;
   charts.scores = new Chart($("chart-scores"), {
     xLabel: () => pcLabel(state.pcX),
     yLabel: () => pcLabel(state.pcY),
     draw: drawScores,
-    overlay: (ctx, chart) => ringHovered(ctx, chart, scorePoints(), visibleSets()),
+    overlay: (ctx, chart) => ringMarked(ctx, chart, scorePoints(), visibleSets()),
     onMove: (position) => hoverScores(position, charts.scores),
     onLeave: clearHover,
+    onClick: (position) => selectNearest(scorePoints(), visibleSets(), position, charts.scores),
   });
   charts.coef = new Chart($("chart-coef"), {
     xLabel: "Wavelength (nm)",
@@ -771,7 +1157,22 @@ function bindControls() {
   }
   $("show-test").addEventListener("change", (event) => {
     state.showTest = event.target.checked;
+    if (!state.showTest && state.selected?.set === "test") state.selected = null;
     update();
+  });
+  $("selection-clear").addEventListener("click", () => select(null));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.selected) select(null);
+  });
+  $("code-run").addEventListener("click", runCode);
+  $("download-csv").addEventListener("click", downloadCsv);
+  $("code-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("code").textContent);
+      $("code-status").textContent = "Copied.";
+    } catch {
+      $("code-status").textContent = "Copying is blocked here; select the code and copy it by hand.";
+    }
   });
 
   // Charts read their colours from CSS: redraw when the theme changes.
@@ -791,9 +1192,10 @@ async function start(saved) {
         if (!response.ok) throw new Error(`data/beer.json answered HTTP ${response.status}`);
         return response.json();
       }),
-      init(),
+      pw.load(),
     ]);
     study = prepareStudy(json);
+    studyDataset = pw.datasets.fromJSON(json);
   } catch (error) {
     $("engine").textContent = "Not running";
     $("app").hidden = true;
@@ -807,13 +1209,47 @@ async function start(saved) {
     Math.min(...study.cal.y, ...study.test.y),
     Math.max(...study.cal.y, ...study.test.y),
   ];
+  // The address wins over a saved session: a link opens what it names.
+  saved = { ...saved, ...settingsFromAddress() };
   for (const key of Object.keys(state)) {
+    if (key === "selected") continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
   }
-  createCharts();
-  bindControls();
-  compute();
+  const pick = saved?.selected;
+  const size = { cal: study.cal.y.length, test: study.test.y.length };
+  if (pick && size[pick.set] && Number.isInteger(pick.index) && pick.index >= 0 && pick.index < size[pick.set]) {
+    state.selected = { set: pick.set, index: pick.index };
+  }
+  try {
+    createCharts();
+    bindControls();
+    setWindow(state.from, state.to); // snaps the window to the axis, then fits
+  } catch (error) {
+    $("engine").textContent = "Not running";
+    showError("PATworks Online stopped while starting.", ` ${error.message}`);
+    return;
+  }
+  // Read-only handle for automated checks (tools/check_page.mjs): where a
+  // beer is drawn in a chart, and what is on screen.
+  globalThis.patworksPage = {
+    state: () => structuredClone(state),
+    point(chartName, set, index) {
+      const chart = charts[chartName];
+      const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints }[chartName]?.();
+      const rect = chart.canvas.getBoundingClientRect();
+      if (points) return { x: rect.left + chart.sx(points[set].x[index]), y: rect.top + chart.sy(points[set].y[index]) };
+      const source = spectraSource();
+      const column = Math.round(source.cols * 0.4);
+      return { x: rect.left + chart.sx(source.axis[column]), y: rect.top + chart.sy(source[set][index * source.cols + column]) };
+    },
+  };
+  pw.buildId()
+    .then((id) => {
+      buildId = id;
+      if (result) update();
+    })
+    .catch(() => {});
 }
 
 const hot = window.claude?.hot;
