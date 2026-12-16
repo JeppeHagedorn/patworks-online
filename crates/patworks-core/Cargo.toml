@@ -1,0 +1,12 @@
+[package]
+name = "patworks-core"
+description = "Chemometric kernels ported from PATworks (MATLAB): SNV, PCA, PLS and cross-validation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"

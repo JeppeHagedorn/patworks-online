@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Build the WebAssembly module and its JS bindings into web/pkg.
+#
+# Needs the wasm32 target and a wasm-bindgen CLI of the same version as the
+# wasm-bindgen crate pinned in crates/patworks-wasm/Cargo.toml:
+#   rustup target add wasm32-unknown-unknown
+#   cargo install wasm-bindgen-cli --version 0.2.100 --locked
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo build -p patworks-wasm --release --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --out-dir web/pkg \
+    target/wasm32-unknown-unknown/release/patworks_wasm.wasm
+ls -l web/pkg

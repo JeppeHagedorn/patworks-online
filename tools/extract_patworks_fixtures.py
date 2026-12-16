@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Copy the PATworks reference cases this port covers into one small JSON.
+
+    python3 tools/extract_patworks_fixtures.py /path/to/patworks
+
+PATworks checks its MATLAB code against these Python-generated oracles
+(chemotools, IKPLS 6.1.2, scikit-learn). Running the Rust port against the
+same cases, with the tolerances of the PATworks tests, shows parity with
+PATworks' own conformance suite without needing MATLAB.
+
+Sources in the PATworks repository:
+  tests/fixtures/upstream_reference.json   case "snv"        (ReferenceTest.m)
+  tests/fixtures/models_reference.json     PLS1 cases        (ModelsReferenceTest.m)
+  tests/fixtures/ecosystem_reference.json  PCA, Solver=full  (EcosystemCompanionTest.m)
+"""
+import json
+import pathlib
+import subprocess
+import sys
+
+import numpy as np
+
+PLS_CASES = [
+    "univariate_alg1_centered",
+    "univariate_alg1_scaled",
+    "univariate_alg2_centered",
+    "univariate_alg2_scaled",
+    "rank_deficient_alg1",
+    "constant_response",
+    "constant_predictors",
+]
+PLS_FIELDS = [
+    "Xtrain", "Ytrain", "Xtest", "prediction", "allPredictions", "trainXScores", "testXScores",
+    "xWeights", "xLoadings", "xRotations", "yLoadings", "coef", "xMean", "yMean", "xStd", "yStd",
+    "componentCoefficients", "explainedX", "explainedY",
+]
+
+
+def unpack(packed):
+    """MATLAB-style unpack: column-major data, 1-based special-value indices."""
+    values = np.array(packed["data"], dtype=float)
+    for key, special in (("nanIndices", np.nan), ("positiveInfIndices", np.inf), ("negativeInfIndices", -np.inf)):
+        index = np.array(packed[key], dtype=int).ravel()
+        if index.size:
+            values[index - 1] = special
+    shape = packed["shape"] or [1]
+    return values.reshape(shape, order="F")
+
+
+def encode(array):
+    """Nested lists with NaN written as null (JSON has no NaN)."""
+    array = np.asarray(array, dtype=float)
+    return json.loads(json.dumps(np.where(np.isnan(array), None, array).tolist()))
+
+
+def main() -> None:
+    patworks = pathlib.Path(sys.argv[1])
+    fixtures = patworks / "tests/fixtures"
+    commit = subprocess.run(["git", "-C", str(patworks), "rev-parse", "HEAD"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+
+    upstream = json.loads((fixtures / "upstream_reference.json").read_text())
+    snv = next(case for case in upstream["cases"] if case["name"] == "snv")
+
+    models = json.loads((fixtures / "models_reference.json").read_text())
+    pls = []
+    for case in models["cases"]:
+        if case["name"] not in PLS_CASES:
+            continue
+        options = json.loads(case["optionsJson"])
+        entry = {
+            "name": case["name"],
+            "numComponents": options["NumComponents"],
+            # ModelsReferenceTest: fixtures without Scale were generated with autoscaling.
+            "scale": options.get("Scale", True),
+            "maxStableComponents": case["maxStableComponents"],
+        }
+        for field in PLS_FIELDS:
+            entry[field] = encode(np.squeeze(unpack(case[field])) if field == "componentCoefficients"
+                                  else unpack(case[field]))
+        pls.append(entry)
+
+    ecosystem = json.loads((fixtures / "ecosystem_reference.json").read_text())
+    pca = next(case for case in ecosystem["pcaCases"] if case["solver"] == "full" and not case["whiten"])
+
+    out = {
+        "source": "https://github.com/JeppeHagedorn/patworks",
+        "patworksCommit": commit,
+        "generators": {
+            "models": models["metadata"],
+            "upstream": {k: v for k, v in upstream["metadata"].items() if k != "caseCount"},
+            "ecosystem": ecosystem["pythonDependencies"],
+        },
+        "snv": {
+            "absoluteTolerance": snv["absoluteTolerance"],
+            "Xtrain": snv["Xtrain"], "Xtest": snv["Xtest"],
+            "expectedTrain": snv["expectedTrain"], "expectedTest": snv["expectedTest"],
+        },
+        "pls": {"absoluteTolerance": 2e-10, "relativeTolerance": 2e-9, "cases": pls},
+        "pca": {
+            "numComponents": 3,
+            "X": ecosystem["X"], "XTest": ecosystem["XTest"],
+            "components": pca["components"], "variance": pca["variance"], "ratio": pca["ratio"],
+            "noise": pca["noise"], "transformed": pca["transformed"], "reconstructed": pca["reconstructed"],
+        },
+    }
+    target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/patworks_reference.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(out, separators=(",", ":")))
+    print(f"wrote {target} ({target.stat().st_size} bytes): {len(pls)} PLS cases, PATworks {commit[:7]}")
+
+
+if __name__ == "__main__":
+    main()

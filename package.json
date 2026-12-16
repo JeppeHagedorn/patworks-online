@@ -1,0 +1,10 @@
+{
+  "name": "patworks-online",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "./tools/build.sh",
+    "check": "node tools/check_wasm.mjs",
+    "serve": "python3 -m http.server 8080 --directory web"
+  }
+}
