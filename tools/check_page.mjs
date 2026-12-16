@@ -219,12 +219,165 @@ check("blind: Blind again hides the outcomes and keeps the log", [await blind.te
 await blind.reload();
 await blind.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 check("blind: the log survives a reload", (await blind.$$("#blind-status li")).length, 2);
+await blind.fill("#script", 'print("hello")');
+await blind.locator("#script-run").tap();
+await blind.waitForFunction(() => /^Done/.test(document.getElementById("script-status").textContent));
+check("blind: running a script while blind is logged", /script run while blind/.test(await blind.textContent("#blind-status")), true);
 await blind.locator("summary", { hasText: "test set predictions" }).tap();
 const [blindDownload] = await Promise.all([blind.waitForEvent("download"), blind.locator("#download-csv").tap()]);
 const blindCsv = (await readFile(await blindDownload.path(), "utf8")).trim().split("\n");
 const blindT2 = blindCsv.find((line) => line.startsWith("T2,")).split(",");
 check("blind: the CSV leaves test references, residuals and shares empty", [blindT2[4], blindT2[7], blindT2[8], blindDownload.suggestedFilename().includes("-blind")], ["", "", "", true]);
 await blindContext.close();
+
+// The script cell: the generated script runs in a worker and matches the
+// page; helpers print, tabulate, plot and select; errors give the line; Stop
+// ends an endless loop while the page keeps working; Save and Open restore
+// the analysis in a fresh browser and compare every prediction.
+const scriptContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const cell = await scriptContext.newPage();
+cell.on("console", (message) => message.type() === "error" && errors.push(`script: ${message.text()}`));
+cell.on("pageerror", (error) => errors.push(`script: ${error.message}`));
+cell.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+await cell.goto(`${origin}/?lv=4`);
+await cell.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+const runCell = async (code) => {
+  if (code !== undefined) await cell.fill("#script", code);
+  await cell.locator("#script-run").tap();
+  await cell.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 20000 });
+  return cell.textContent("#script-status");
+};
+check("script: the cell starts with the settings as code", (await cell.inputValue("#script")).includes("pw.pls({ components: 4, scale: false })"), true);
+check("script: the generated script runs in the worker", /^Done in/.test(await runCell()), true);
+const printed = JSON.parse(await cell.locator("#script-output pre").first().textContent());
+check(
+  "script: its RMSECV and RMSEP match Appendix A2",
+  Math.max(Math.abs(printed.rmsecv - 1.186414282), Math.abs(printed.rmsep - 0.792166593)) < 1e-9,
+  true,
+);
+check("script: console.table shows the 20 test rows", await cell.locator("#script-output table tbody tr").count(), 20);
+await runCell(
+  'const pw = await import("./patworks.js");\nawait pw.load();\nconst test = (await pw.datasets.load("beer")).role("test");\n' +
+    'plot.scatter({ x: Array.from(test.y), y: Array.from(test.y), labels: test.ids });\nplot.line({ x: [1, 2, 3], ys: [[1, 2, 3], [3, 2, 1]], names: ["a", "b"] });\n' +
+    'select("T2");\nprint(1 / 3);\nthrow new Error("boom");',
+);
+check(
+  "script: plots, select, print at full precision, error with its line",
+  [
+    await cell.locator("#script-output canvas").count(),
+    await cell.evaluate(() => JSON.stringify(globalThis.patworksPage.state().selected)),
+    await cell.locator("#script-output pre").first().textContent(),
+    await cell.locator("#script-output pre.error").textContent(),
+  ],
+  [2, '{"set":"test","index":1}', "0.3333333333333333", "Error: boom (line 8)"],
+);
+await cell.fill("#script", "while (true) {}");
+await cell.locator("#script-run").tap();
+await cell.waitForTimeout(500);
+await cell.selectOption("#lv", "5");
+check("script: the page keeps working during an endless script", await cell.textContent("#tile-lv"), "5");
+await cell.locator("#script-stop").tap();
+check("script: Stop ends it", /^Stopped after/.test(await cell.textContent("#script-status")), true);
+await cell.fill("#script", "for (let i = 0; ; i++) print('step ' + i);");
+await cell.locator("#script-run").tap();
+await cell.waitForTimeout(800);
+await cell.selectOption("#lv", "6");
+check("script: an endless print loop leaves the page working", await cell.textContent("#tile-lv"), "6");
+await cell.locator("#script-stop").tap();
+check(
+  "script: …and its output is capped at 200 lines plus a notice",
+  [await cell.locator("#script-output pre").count(), /^Stopped after/.test(await cell.textContent("#script-status"))],
+  [201, true],
+);
+await cell.fill("#script", "print({ r2: NaN, fit: [1, Infinity], when: new Date(0) });\nthrow Symbol('odd');");
+check("script: a thrown Symbol still ends the run", /^Stopped with an error/.test(await runCell()), true);
+check(
+  "script: NaN, Infinity and dates print as themselves",
+  /"r2": "NaN"[\s\S]*"Infinity"[\s\S]*"1970-01-01T00:00:00.000Z"/.test(await cell.locator("#script-output pre").first().textContent()),
+  true,
+);
+await cell.fill("#script", 'print("saved script")');
+// Save something far from the defaults: no preprocessing, a window, shuffled k-fold with a seed.
+await cell.locator('label[for="preprocess-none"]').tap();
+await cell.locator('button.preset[data-from="1100"]').tap();
+await cell.selectOption("#cv-method", "kfold");
+await cell.fill("#cv-seed", "123");
+await cell.locator("#cv-seed").press("Enter");
+await cell.locator("#cv-seed").dispatchEvent("change");
+await cell.selectOption("#lv", "5");
+const [saved] = await Promise.all([cell.waitForEvent("download"), cell.locator("#analysis-save").tap()]);
+const savedJson = JSON.parse(await readFile(await saved.path(), "utf8"));
+check(
+  "save: the file holds settings, script and every prediction",
+  [savedJson.schema, savedJson.settings.numComponents, savedJson.settings.cvMethod, savedJson.settings.seed, savedJson.script, savedJson.results.testPredictions.length, savedJson.results.outOfFoldPredictions.length],
+  ["patworks.analysis", 5, "kfold", 123, 'print("saved script")', 20, 40],
+);
+const reopenContext = await browser.newContext({ ...devices["iPad (gen 7)"] });
+const reopened = await reopenContext.newPage();
+reopened.on("pageerror", (error) => errors.push(`reopen: ${error.message}`));
+await reopened.goto(`${origin}/?lv=7`);
+await reopened.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+await reopened.setInputFiles("#analysis-open", await saved.path());
+await reopened.waitForFunction(() => /^Opened/.test(document.getElementById("file-status").textContent));
+check(
+  "open: a fresh browser restores every setting and every prediction matches",
+  [
+    /all 60 saved predictions match, largest difference 0\.0e\+0/.test(await reopened.textContent("#file-status")),
+    await reopened.textContent("#tile-lv"),
+    await reopened.evaluate(() => {
+      const s = globalThis.patworksPage.state();
+      return [s.preprocess, s.from, s.to, s.cvMethod, s.seed];
+    }),
+    await reopened.inputValue("#script"),
+  ],
+  [true, "5", ["none", 1100, 1328, "kfold", 123], 'print("saved script")'],
+);
+check("open: the opened script is not run", await reopened.textContent("#script-output"), "");
+// Malformed and hostile files: refused or cleaned, never an exception.
+const odd = async (name, content) => {
+  await reopened.setInputFiles("#analysis-open", { name, mimeType: "application/json", buffer: Buffer.from(content) });
+  await reopened.waitForFunction((n) => document.getElementById("file-status").textContent.includes(n), name);
+  return reopened.textContent("#file-status");
+};
+check("open: a file that is not JSON is refused", /not a saved analysis \(not JSON\)/.test(await odd("junk.json", "{nope")), true);
+const hostile = { ...savedJson, selected: "T999", settings: { ...savedJson.settings, cvMethod: ["kfold"], pcX: 99 } };
+check(
+  "open: invalid fields are ignored and named",
+  /Ignored as invalid: cvMethod, pcX, selected/.test(await odd("hostile.json", JSON.stringify(hostile))),
+  true,
+);
+await reopenContext.close();
+
+// A blind session: opening a file saved without blind mode keeps the test set hidden.
+const guardContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const guard = await guardContext.newPage();
+guard.on("pageerror", (error) => errors.push(`guard: ${error.message}`));
+await guard.goto(`${origin}/?lv=4`);
+await guard.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+await guard.locator("#script-run").tap();
+await guard.waitForFunction(() => /^Done/.test(document.getElementById("script-status").textContent));
+await guard.locator("#blind").check();
+check("blind: ticking Blind clears script output that showed RMSEP", [await guard.textContent("#script-output"), /0\.792/.test(await guard.textContent("body"))], ["", false]);
+await guard.reload();
+await guard.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+check("blind: Blind (without ?blind=1) survives a reload", [await guard.textContent("#tile-rmsep"), await guard.isChecked("#blind")], ["hidden", true]);
+await guard.setInputFiles("#analysis-open", await saved.path());
+await guard.waitForFunction(() => /^Opened/.test(document.getElementById("file-status").textContent));
+check(
+  "blind: opening a file saved without blind mode keeps the test set hidden",
+  [await guard.textContent("#tile-rmsep"), /stays blind here/.test(await guard.textContent("#file-status"))],
+  ["hidden", true],
+);
+await guard.locator("#blind").uncheck();
+await guard.selectOption("#lv", "6");
+const guardLog = await guard.$$eval("#blind-status li", (items) => items.map((item) => item.textContent));
+check(
+  "blind: switching off without a lock is not labelled as after locking",
+  [guardLog.some((t) => /blind mode switched off/.test(t)), guardLog.some((t) => /seen after locking/.test(t)), guardLog.some((t) => /6 LV.*seen without locking/.test(t))],
+  [true, false, true],
+);
+await guardContext.close();
+await scriptContext.close();
 
 // A file that fails to load must not leave a page stuck at "Starting".
 const broken = await browser.newPage();

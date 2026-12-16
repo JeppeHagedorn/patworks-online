@@ -7,6 +7,7 @@ import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { analyze, prepareStudy, nearestIndex } from "./analysis.js";
 import { Chart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
+import { attachScriptCell } from "./script-cell.js";
 
 const MAX_COMPONENTS = 10;
 const PCA_COMPONENTS = 6;
@@ -35,6 +36,7 @@ const state = {
   revealed: false,
   exposures: [], // { at, how: "locked" | "seen after locking" | "blind mode switched off", model, key }
   audit: false, // true from the first time blind mode is switched on: from then on every exposure is logged
+  script: "", // the script cell's text
 };
 
 let study = null;
@@ -169,12 +171,63 @@ function outcomeRange() {
   return [Math.min(...values), Math.max(...values)];
 }
 
-function saveExposures() {
+const EXPOSURE_KINDS = new Set([
+  "locked",
+  "seen after locking",
+  "seen without locking",
+  "blind mode switched off",
+  "script run while blind (a script can read test results)",
+  "shown by opening a saved analysis",
+]);
+const MAX_EXPOSURES = 1000;
+
+/** A log entry as stored, or null when it is malformed. */
+function cleanEntry(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const at = typeof entry.at === "string" && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null;
+  const how = typeof entry.how === "string" && EXPOSURE_KINDS.has(entry.how) ? entry.how : null;
+  const model = typeof entry.model === "string" && entry.model.length <= 300 ? entry.model : null;
+  const key = typeof entry.key === "string" && entry.key.length <= 300 ? entry.key : "";
+  return at && how && model ? { at, how, model, key } : null;
+}
+
+/** The union of exposure logs, one entry per (time, model, kind), oldest first. */
+function mergeLogs(...logs) {
+  const byIdentity = new Map();
+  for (const log of logs) {
+    for (const raw of Array.isArray(log) ? log : []) {
+      const entry = cleanEntry(raw);
+      if (entry) byIdentity.set(`${entry.at}|${entry.key}|${entry.how}`, entry);
+    }
+  }
+  return [...byIdentity.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_EXPOSURES);
+}
+
+function readStore() {
   try {
-    localStorage.setItem(STORE, JSON.stringify({ audit: state.audit, exposures: state.exposures }));
+    const stored = JSON.parse(localStorage.getItem(STORE) ?? "null");
+    return stored && typeof stored === "object" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write the blind state and the log. The stored log is merged in first, so
+ * another tab or an older session can add to it but never shorten it.
+ */
+function saveExposures() {
+  const stored = readStore();
+  state.exposures = mergeLogs(stored?.exposures, state.exposures);
+  state.audit = state.audit || Boolean(stored?.audit);
+  try {
+    localStorage.setItem(
+      STORE,
+      JSON.stringify({ audit: state.audit, blind: state.blind, revealed: state.revealed, exposures: state.exposures }),
+    );
   } catch {
     // Storage can be unavailable (private browsing, embedded frames); the
-    // session snapshot still carries the log.
+    // session snapshot and saved analyses still carry the log.
   }
   window.claude?.hot?.snapshot?.(() => ({ ...state }));
 }
@@ -185,16 +238,29 @@ function logExposure(how) {
 }
 
 /** Once a blind session has begun, log every model whose test results are shown. */
+let exposureReason = null; // set while a saved analysis is being opened
+
 function recordExposure() {
   if (!state.audit || testHidden()) return;
   const last = state.exposures[state.exposures.length - 1];
-  if (!last || last.key !== modelKey()) logExposure(last ? "seen after locking" : "seen without locking");
+  if (last && last.key === modelKey()) return;
+  logExposure(exposureReason ?? (state.exposures.some((entry) => entry.how === "locked") ? "seen after locking" : "seen without locking"));
 }
 
 function lockAndReveal() {
-  logExposure("locked");
   state.revealed = true;
+  logExposure("locked");
   update();
+}
+
+/**
+ * Entering the hidden state: clear what earlier script runs and API checks
+ * printed, since it can hold test outcomes.
+ */
+function concealOutputs() {
+  scriptCell?.clear("Output cleared: the test set is blind.");
+  $("code-status").textContent = "";
+  $("code-status").className = "code-status";
 }
 
 function setBlind(on) {
@@ -204,9 +270,11 @@ function setBlind(on) {
     state.revealed = false;
     if (state.selected?.set === "test") state.selected = null;
     saveExposures();
+    concealOutputs();
   } else {
     if (testHidden()) logExposure("blind mode switched off");
     state.blind = false;
+    saveExposures();
   }
   update();
 }
@@ -229,7 +297,7 @@ function updateBlind() {
   const parts = [lead];
   if (hidden) parts.push(" Choose the model on the calibration data, then Lock and show test results.");
   if (state.exposures.length) {
-    parts.push(` Test results seen for ${state.exposures.length} model${state.exposures.length > 1 ? "s" : ""}:`);
+    parts.push(` Exposure log, ${state.exposures.length} entr${state.exposures.length > 1 ? "ies" : "y"}:`);
     const list = document.createElement("ol");
     for (const entry of state.exposures) {
       const item = document.createElement("li");
@@ -308,18 +376,24 @@ function compute() {
     showError(null);
   } catch (error) {
     showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
-    return;
+    return false;
   }
   update();
   window.claude?.hot?.snapshot?.(() => ({ ...state }));
+  return true;
 }
 
 // ---------------------------------------------------------------- reproduce from code
 
 /** The analysis on screen as a script against the public API. */
-function analysisCode() {
+/**
+ * The analysis on screen as a script against the public API. With
+ * `relative`, it imports "./patworks.js" (for the script cell, whose worker
+ * sits next to it); otherwise the absolute address (for a browser console).
+ */
+function analysisCode({ relative = false } = {}) {
   const lv = result.pls.numComponents;
-  const base = new URL("patworks.js", location.href).href;
+  const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
   const steps = [...(state.preprocess === "snv" ? ["pw.snv()"] : []), `pw.pls({ components: ${lv}, scale: false })`];
   const cv =
     state.cvMethod === "loo"
@@ -385,6 +459,212 @@ function updateCode() {
   $("code-status").className = "code-status";
 }
 
+// ---------------------------------------------------------------- script cell
+
+const SCRIPT_STORE = "patworks-online:beer:script";
+let scriptCell = null;
+
+function setScript(text) {
+  state.script = text;
+  scriptCell?.setText(text);
+  try {
+    localStorage.setItem(SCRIPT_STORE, text);
+  } catch {
+    // no storage: the session snapshot and saved analyses still carry it
+  }
+}
+
+/** A beer id from a script ("T2", "C15") to a page selection. */
+function selectById(id) {
+  const match = /^([CT])(\d+)$/.exec(id);
+  const set = match?.[1] === "C" ? "cal" : "test";
+  const index = match ? Number(match[2]) - 1 : -1;
+  const count = set === "cal" ? result.n : result.nTest;
+  if (index < 0 || index >= count) return `No beer is called "${id}".`;
+  if (!sameBeer(state.selected, { set, index })) select({ set, index });
+  return null;
+}
+
+// ---------------------------------------------------------------- save and open
+
+const ANALYSIS_SCHEMA = "patworks.analysis";
+
+/** Everything needed to rebuild the analysis on screen, and its results. */
+function analysisFile() {
+  const lv = result.pls.numComponents;
+  const hidden = testHidden();
+  return {
+    schema: ANALYSIS_SCHEMA,
+    version: 1,
+    savedAt: new Date().toISOString(),
+    app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
+    study: { name: studyDataset.name, sha256: studyDataset.source.sha256 },
+    settings: {
+      preprocess: state.preprocess,
+      from: state.from,
+      to: state.to,
+      cvMethod: state.cvMethod,
+      folds: state.folds,
+      seed: state.seed,
+      lv: state.lv,
+      numComponents: lv,
+      pcX: state.pcX,
+      pcY: state.pcY,
+      view: state.view,
+      showTest: state.showTest,
+    },
+    selected: state.selected ? idOf(state.selected.set, state.selected.index) : null,
+    script: state.script,
+    blind: { blind: state.blind, revealed: state.revealed, audit: state.audit, exposures: state.exposures },
+    // Predictions are not outcomes; the test RMSEP, bias and R² are left out
+    // while the test set is blind.
+    results: {
+      rmsecv: result.cv.rmsecv[lv - 1],
+      foldIds: Array.from(result.cv.foldIds),
+      outOfFoldPredictions: Array.from(result.cv.outOfFold[lv - 1]),
+      testPredictions: Array.from(result.pls.predicted[lv - 1]),
+      ...(hidden ? {} : { rmsep: result.pls.rmsep[lv - 1], biasTest: result.pls.biasTest[lv - 1], r2Test: result.pls.r2Test[lv - 1] }),
+    },
+  };
+}
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Safari on iPad fetches the file only after the person confirms the download.
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+
+function saveAnalysis() {
+  const now = new Date();
+  const two = (value) => String(value).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
+  download(`patworks-beer-analysis-${stamp}.json`, JSON.stringify(analysisFile(), null, 1) + "\n", "application/json");
+  $("file-status").textContent = "Download offered. On an iPad, Safari asks before saving it (by default to Downloads in Files).";
+}
+
+/** Open a saved analysis: restore it, recompute, compare with the saved results. */
+async function openAnalysis(file) {
+  const status = $("file-status");
+  if (file.size > 20e6) {
+    status.textContent = `${file.name} is ${(file.size / 1e6).toFixed(0)} MB; a saved analysis is far smaller. Not opened.`;
+    return;
+  }
+  let saved;
+  try {
+    saved = JSON.parse(await file.text());
+  } catch {
+    status.textContent = `${file.name} is not a saved analysis (not JSON).`;
+    return;
+  }
+  if (saved?.schema !== ANALYSIS_SCHEMA || saved.version !== 1) {
+    status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
+    return;
+  }
+  if (saved.study?.sha256 !== studyDataset.source.sha256) {
+    status.textContent = `${file.name} was made from a different revision of the ${saved.study?.name ?? "?"} data; not opened.`;
+    return;
+  }
+  const s = saved.settings && typeof saved.settings === "object" ? saved.settings : {};
+  const isInteger = (low, high) => (v) => Number.isInteger(v) && v >= low && v <= high;
+  const rules = {
+    preprocess: (v) => v === "snv" || v === "none",
+    from: Number.isFinite,
+    to: Number.isFinite,
+    cvMethod: (v) => typeof v === "string" && Object.hasOwn(CV_LABELS, v),
+    folds: isInteger(2, 20),
+    seed: isInteger(0, 4294967295),
+    lv: (v) => v === "auto" || isInteger(1, MAX_COMPONENTS)(v),
+    pcX: isInteger(1, PCA_COMPONENTS),
+    pcY: isInteger(1, PCA_COMPONENTS),
+    view: (v) => v === "raw" || v === "model",
+    showTest: (v) => typeof v === "boolean",
+  };
+  const ignored = [];
+  const previous = structuredClone(state);
+  for (const [key, ok] of Object.entries(rules)) {
+    if (!Object.hasOwn(s, key)) continue;
+    if (ok(s[key])) state[key] = s[key];
+    else ignored.push(key);
+  }
+
+  // Blind state. While the test set is hidden here, opening a file keeps it
+  // hidden: only Lock shows results. Otherwise a file can switch blind mode on
+  // (and start the log); a file whose results were shown is logged as such.
+  const b = saved.blind && typeof saved.blind === "object" ? saved.blind : {};
+  const wasHidden = testHidden();
+  state.exposures = mergeLogs(state.exposures, b.exposures);
+  if (!wasHidden && b.blind === true) {
+    state.blind = true;
+    state.audit = true;
+    state.revealed = b.revealed === true;
+  }
+  if (state.blind) state.audit = true;
+  state.audit = state.audit || Boolean(b.audit) || state.exposures.length > 0;
+
+  const id = typeof saved.selected === "string" ? /^([CT])(\d{1,3})$/.exec(saved.selected) : null;
+  const pick = id ? { set: id[1] === "C" ? "cal" : "test", index: Number(id[2]) - 1 } : null;
+  const size = { cal: study.cal.y.length, test: study.test.y.length };
+  state.selected = pick && pick.index >= 0 && pick.index < size[pick.set] && !(pick.set === "test" && testHidden()) ? pick : null;
+  if (saved.selected != null && !state.selected) ignored.push("selected");
+  if (typeof saved.script === "string" && saved.script.length <= 200000) setScript(saved.script);
+  else if (saved.script != null) ignored.push("script");
+
+  exposureReason = "shown by opening a saved analysis";
+  let fitted;
+  try {
+    fitted = setWindow(state.from, state.to);
+  } finally {
+    exposureReason = null;
+  }
+  if (!fitted) {
+    // The saved settings could not be fitted: go back to what was on screen.
+    Object.assign(state, previous);
+    setWindow(state.from, state.to);
+    status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
+    return;
+  }
+  if (testHidden()) concealOutputs();
+  saveExposures();
+  updateBlind();
+
+  // Same numbers? Compare every saved prediction with the recomputed one.
+  const lv = result.pls.numComponents;
+  const r = saved.results && typeof saved.results === "object" ? saved.results : {};
+  let worst = 0;
+  let compared = 0;
+  let mismatchedShape = false;
+  const compare = (savedValues, now) => {
+    if (savedValues === undefined) return;
+    if (!Array.isArray(savedValues) || savedValues.length !== now.length || !savedValues.every(Number.isFinite)) {
+      mismatchedShape = true;
+      return;
+    }
+    for (let i = 0; i < now.length; i++) worst = Math.max(worst, Math.abs(savedValues[i] - now[i]));
+    compared += now.length;
+  };
+  compare(r.outOfFoldPredictions, result.cv.outOfFold[lv - 1]);
+  compare(r.testPredictions, result.pls.predicted[lv - 1]);
+  const savedLv = Number.isInteger(s.numComponents) ? s.numComponents : null;
+  const notes = [];
+  if (ignored.length) notes.push(`Ignored as invalid: ${ignored.join(", ")}.`);
+  if (wasHidden && (b.blind === false || b.revealed === true)) notes.push("The test set stays blind here; use Lock to see test results.");
+  const builds = typeof saved.app?.build === "string" && buildId && saved.app.build !== buildId ? `Saved with build ${saved.app.build}; this is ${buildId}.` : "";
+  if (builds) notes.push(builds);
+  let verdict;
+  if (savedLv !== null && savedLv !== lv) verdict = `the saved model had ${savedLv} LV, this one has ${lv}`;
+  else if (mismatchedShape) verdict = "the saved predictions do not fit this model";
+  else if (!compared) verdict = "it holds no predictions to compare";
+  else if (worst <= 1e-9) verdict = `all ${compared} saved predictions match, largest difference ${worst.toExponential(1)} % Plato`;
+  else verdict = `the predictions differ from the saved ones by up to ${worst.toExponential(1)} % Plato`;
+  status.textContent = [`Opened ${file.name}: ${verdict}.`, ...notes].join(" ");
+}
+
 /** Every prediction on screen, one row per beer, at full precision. */
 function predictionsCsv() {
   const lv = result.pls.numComponents;
@@ -404,18 +684,13 @@ function predictionsCsv() {
 }
 
 function downloadCsv() {
-  const url = URL.createObjectURL(new Blob([predictionsCsv()], { type: "text/csv" }));
-  const link = document.createElement("a");
-  link.href = url;
   const design = state.cvMethod === "loo" ? "loo" : `${state.cvMethod}${result.cv.numFolds}${state.cvMethod === "kfold" ? `-seed${state.seed}` : ""}`;
-  link.download =
+  download(
     `patworks-beer-${state.preprocess}-${result.pls.numComponents}lv-${state.from}-${state.to}nm-${design}` +
-    `${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}.csv`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  // Safari on iPad fetches the file only after the person confirms the download.
-  setTimeout(() => URL.revokeObjectURL(url), 120000);
+      `${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}.csv`,
+    predictionsCsv(),
+    "text/csv",
+  );
 }
 
 /** Settings from the address, e.g. ?lv=4&from=400&to=2250&pre=snv&cv=venetian&folds=5 */
@@ -490,7 +765,7 @@ function setWindow(from, to) {
   }
   state.from = study.axis[first];
   state.to = study.axis[last];
-  compute();
+  return compute();
 }
 
 // ---------------------------------------------------------------- update
@@ -1313,6 +1588,7 @@ function bindControls() {
     state.revealed = false;
     if (state.selected?.set === "test") state.selected = null;
     saveExposures();
+    concealOutputs();
     update();
   });
   document.addEventListener("keydown", (event) => {
@@ -1320,6 +1596,12 @@ function bindControls() {
   });
   $("code-run").addEventListener("click", runCode);
   $("download-csv").addEventListener("click", downloadCsv);
+  $("analysis-save").addEventListener("click", saveAnalysis);
+  $("analysis-open").addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) openAnalysis(file);
+  });
   $("code-copy").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText($("code").textContent);
@@ -1330,8 +1612,14 @@ function bindControls() {
   });
 
   // Charts read their colours from CSS: redraw when the theme changes.
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => result && update());
-  new MutationObserver(() => result && update()).observe(document.documentElement, {
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (result) update();
+    scriptCell?.redraw();
+  });
+  new MutationObserver(() => {
+    if (result) update();
+    scriptCell?.redraw();
+  }).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["data-theme"],
   });
@@ -1362,21 +1650,21 @@ async function start(saved) {
   // The address wins over a saved session: a link opens what it names.
   saved = { ...saved, ...settingsFromAddress() };
   for (const key of Object.keys(state)) {
-    if (key === "selected" || key === "exposures") continue;
+    if (key === "selected" || key === "exposures" || key === "script") continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
   }
-  // The exposure log: the longer of the session snapshot and local storage.
-  let stored = null;
-  try {
-    stored = JSON.parse(localStorage.getItem(STORE) ?? "null");
-  } catch {
-    stored = null;
-  }
-  const valid = (list) => Array.isArray(list) && list.every((e) => e && typeof e.at === "string" && typeof e.model === "string");
-  const logs = [saved?.exposures, stored?.exposures].filter(valid);
-  state.exposures = logs.reduce((longest, list) => (list.length > longest.length ? list : longest), []).slice();
+  // The exposure log: the union of the session snapshot and local storage.
+  // Blind mode survives a reload: an address with ?blind=1 starts blind and
+  // hidden; otherwise the stored state (or the session's) is restored.
+  const stored = readStore();
+  state.exposures = mergeLogs(saved?.exposures, stored?.exposures);
   state.audit = state.audit || Boolean(stored?.audit) || state.exposures.length > 0;
+  if (!new URLSearchParams(location.search).has("blind") && stored && typeof stored.blind === "boolean") {
+    state.blind = stored.blind;
+    state.revealed = state.blind && stored.revealed === true;
+  }
+  if (state.blind) state.audit = true;
   const pick = saved?.selected;
   const size = { cal: study.cal.y.length, test: study.test.y.length };
   if (pick && size[pick.set] && Number.isInteger(pick.index) && pick.index >= 0 && pick.index < size[pick.set]) {
@@ -1386,6 +1674,32 @@ async function start(saved) {
     createCharts();
     bindControls();
     setWindow(state.from, state.to); // snaps the window to the axis, then fits
+    let storedScript = null;
+    try {
+      storedScript = localStorage.getItem(SCRIPT_STORE);
+    } catch {
+      storedScript = null;
+    }
+    state.script = [saved?.script, storedScript].find((text) => typeof text === "string" && text.trim()) ?? analysisCode({ relative: true });
+    scriptCell = attachScriptCell({
+      textarea: $("script"),
+      run: $("script-run"),
+      stop: $("script-stop"),
+      status: $("script-status"),
+      output: $("script-output"),
+      worker: new URL("script-worker.js", import.meta.url),
+      onChange: (text) => setScript(text),
+      onSelect: selectById,
+      beforeRun: () => {
+        // A script can read the test references; while blind, say so in the log.
+        if (testHidden()) {
+          logExposure("script run while blind (a script can read test results)");
+          updateBlind();
+        }
+      },
+    });
+    scriptCell.setText(state.script);
+    $("script-insert").addEventListener("click", () => scriptCell.replace(analysisCode({ relative: true })));
   } catch (error) {
     $("engine").textContent = "Not running";
     showError("PATworks Online stopped while starting.", ` ${error.message}`);

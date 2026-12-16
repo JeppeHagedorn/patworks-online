@@ -19,12 +19,15 @@ interactive plots.
 | Is it fast enough to be interactive? | On beer (40 × 926), SNV + 5-fold CV of 10 latent variables + PLS + PCA takes about 20 ms; a 115-variable window takes about 2 ms. |
 | Does it reproduce the handoff's first calculation? | Yes. SNV, full range, 4-LV PLS1: RMSECV 1.1864142820, RMSEP 0.7921665930, bias +0.0042708778, R² 0.8946486220, and T1 + T2 carry 70.32 % of the squared test error, as in Appendix A2. Row-level predictions agree with the handoff's independent deflation oracle to 3.0e-14 % Plato. |
 | A larger real study? | Glucose (786 × 2729, five runs held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus run-weighted RMSE reversal of Appendix A3 is reproduced. About 0.5 s in WebAssembly under Node. |
+| Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
 | How big is it? | 88 kB of WebAssembly (34 kB gzipped) and 37 kB of generated bindings. No runtime dependencies. |
 | Where does it stop scaling? | PCA. The full Jacobi SVD takes 0.9 s at 200 × 2000 and 7.6 s at 500 × 2000. PLS cross-validation stays under 0.4 s at 1000 × 2000. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
 reference fixtures (the oracles its own test suite uses) and on reading the
-MATLAB source; a direct comparison of MATLAB output on beer is still to do.
+MATLAB source. A direct comparison with MATLAB output is not planned for
+now; the independent Python references (IKPLS, scikit-learn and the handoff's
+deflation oracle) stand in for it.
 
 ## Run it
 
@@ -73,12 +76,20 @@ preprocessing can be chosen as usual.
 
 *Lock and show test results* records the model it was locked for and reveals
 the test results. From then on every further model whose test results are
-shown is logged as "seen after locking"; switching blind mode off while the
-results are hidden is logged too. *Blind again* hides them, but the log stays:
-it is kept in the browser's local storage and in the recipe of the code panel,
-so a reload does not clear it. This is a record, not a lock: the data, the
-code panel and the browser console can still be used to compute test
-results, and clearing site data clears the log.
+shown is logged as "seen after locking" (or "seen without locking" if nothing
+was ever locked); switching blind mode off while the results are hidden,
+running a script while blind and opening a saved analysis that shows results
+are logged too. *Blind again* hides them again and clears earlier script
+output, but the log stays. Blind mode and the log survive a reload; the log is
+merged, never shortened, across tabs and with the log of any saved analysis
+that is opened, and it is written into the recipe and into saved analyses.
+Opening a saved analysis while the test set is hidden keeps it hidden.
+
+This is a record, not a lock: the data, the script cell and the browser
+console can still be used to compute test results. The log lives in the
+browser's local storage, which clearing site data removes, which a private tab
+forgets when it closes, and which Safari deletes after seven days of use
+without a visit to the site. Saved analysis files are the durable record.
 
 ## From code
 
@@ -118,6 +129,42 @@ changing scripts; today they run on the calling thread. On the page,
 for the current settings, and *Run it here* makes the same calls and reports
 the largest difference from the plots.
 
+## Script cell
+
+The *Script* card runs JavaScript on the device, so an analysis can be changed
+from code on an iPad without a browser console. It starts with the script
+for the current settings (*Use the settings above* writes it again). A run
+happens in a fresh module Web Worker: the page stays usable, *Stop* ends any
+script, and nothing carries over between runs. Inside a script:
+
+- `const pw = await import("./patworks.js"); await pw.load();` gives the API;
+- `console.log`, `print` and `console.table` (or `table`) write below the
+  editor, numbers at full precision;
+- `plot.scatter({ x, y, labels, xLabel, yLabel, title })` and
+  `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
+- `select("T2")` selects a beer on the page.
+
+Runtime errors show the line (syntax errors cannot, as the browser reports
+them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
+the editor). The script is kept in the browser and in saved analyses. It is
+your code running with the page's access, not a sandbox: run only scripts you
+trust. In blind mode, running a script is logged, because a script can read
+the test references.
+
+## Save and open
+
+*Save analysis* offers a JSON file for download (on an iPad, Safari asks
+first and saves to Downloads in Files by default):
+the settings, the script, the selected beer, the blind-mode log, the study's
+SHA-256, the app and build ids, and every cross-validation and test
+prediction at full precision (while blind, without the test RMSEP, bias and
+R²). *Open analysis…* restores it, refits, and reports whether every saved
+prediction still matches, naming both builds if they differ, and lists any
+setting it ignored as invalid. A file made from another revision of the data
+is refused, and so is one whose settings cannot be fitted (nothing changes).
+An opened script is not run until you press *Run*. The blind-mode log of a
+file is merged with the browser's; it only grows.
+
 ## Checking on an iPad
 
 Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
@@ -136,6 +183,13 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
    spectra to choose a window, and use *Full* to reset it. Under *Table: test
    set predictions*, *Download every prediction (CSV)* should save a file
    with 60 beers to Files.
+6. In *Script*, tap *Run*: the RMSECV and RMSEP of step 2 are printed, with
+   a table of the 20 test beers. Change `components: 4` to `components: 6`
+   and run again. Then type `while (true) {}`, run it, scroll the page, and
+   tap *Stop*.
+7. Tap *Save analysis* and keep the file in Files. Reload the page, tap
+   *Open analysis…* and pick the file: expect "all 60 saved predictions
+   match".
 
 Record the device, iPadOS version, Safari or home-screen mode, the build id
 and anything that differs.
@@ -182,8 +236,10 @@ node tools/check_glucose.mjs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
   4-LV calculation, the error ranking, selecting beers by tapping in every
-  plot, *Run it here*, the generated code executed as text, and blind mode
-  (nothing of the test outcome in the page text, lock, log, reload, CSV). This is
+  plot, *Run it here*, the generated code executed as text, blind mode
+  (nothing of the test outcome in the page text, lock, log, reload, CSV), the
+  script cell (results, tables, plots, `select`, error lines, Stop on an
+  endless loop while the page keeps working) and Save/Open in a fresh browser. This is
   Chromium emulating an iPad, not Safari on one.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
@@ -197,7 +253,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page: `patworks.js` (public API), `analysis.js` (the page's pipeline), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, code panel), `pkg/` (built module), `data/beer.json`. |
+| `web/` | The page: `patworks.js` (public API), `analysis.js` (the page's pipeline), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

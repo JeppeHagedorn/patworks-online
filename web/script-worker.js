@@ -1,0 +1,138 @@
+// Runs a script from the page's script cell in a module Web Worker, away from
+// the page: a long or endless script cannot freeze the page, and Stop ends it
+// by terminating this worker. This is not a security sandbox: the worker has
+// the page's origin and network access. Run only scripts you trust.
+//
+// The script is the body of an async function. It can `await import(...)` the
+// public API (patworks.js) and gets these names:
+//   console.log / info / warn / error / table   write into the cell's output
+//   print(...values)                            the same as console.log
+//   table(rows, columns?)                       an array of objects as a table
+//   plot.scatter({ x, y, labels?, xLabel?, yLabel?, title? })
+//   plot.line({ x, ys: [[...], ...], names?, xLabel?, yLabel?, title? })
+//   select(id)                                  select a beer on the page, e.g. "T2"
+
+// At most this many outputs per run: an endless print loop must not flood
+// the page, or Stop could not be pressed.
+const MAX_OUTPUTS = 200;
+let outputs = 0;
+const post = (message) => self.postMessage(message);
+const send = (message) => {
+  outputs++;
+  if (outputs <= MAX_OUTPUTS) post(message);
+  else if (outputs === MAX_OUTPUTS + 1) post({ type: "print", level: "warn", text: `Only the first ${MAX_OUTPUTS} outputs are shown; later ones are dropped.` });
+};
+
+/** Plain, cloneable data: typed arrays to arrays, class instances to objects. */
+function plain(value, depth = 0) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : String(value); // NaN, Infinity survive JSON
+  if (typeof value === "bigint" || typeof value === "symbol") return String(value);
+  if (value === null || typeof value !== "object") return value;
+  if (depth > 6) return "…";
+  if (ArrayBuffer.isView(value)) return Array.from(value, (item) => plain(item, depth + 1));
+  if (Array.isArray(value)) return value.map((item) => plain(item, depth + 1));
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : "Invalid Date";
+  if (value instanceof Map) return Array.from(value, ([key, item]) => [plain(key, depth + 1), plain(item, depth + 1)]);
+  if (value instanceof Set) return Array.from(value, (item) => plain(item, depth + 1));
+  if (value instanceof Error) return { error: value.name, code: value.code, message: value.message };
+  const out = {};
+  for (const [key, item] of Object.entries(value)) if (typeof item !== "function") out[key] = plain(item, depth + 1);
+  return out;
+}
+
+/** Text for any thrown or printed value, without ever throwing. */
+function safeString(value) {
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+/** One value as text: numbers at full precision, long arrays shortened. */
+function text(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  if (value instanceof Error) return `${value.name}${value.code ? ` ${value.code}` : ""}: ${value.message}`;
+  if (ArrayBuffer.isView(value)) {
+    const items = Array.from(value.slice(0, 8), String).join(", ");
+    return `${value.constructor.name}(${value.length}) [${items}${value.length > 8 ? ", …" : ""}]`;
+  }
+  try {
+    const json = JSON.stringify(plain(value), (key, item) => (Array.isArray(item) && item.length > 12 ? [...item.slice(0, 12), `… ${item.length - 12} more`] : item), 2);
+    return json === undefined ? String(value) : json.length > 4000 ? `${json.slice(0, 4000)} …` : json;
+  } catch {
+    return safeString(value);
+  }
+}
+
+const say = (level) => (...values) => send({ type: "print", level, text: values.map(text).join(" ") });
+const table = (rows, columns) => {
+  const list = plain(Array.isArray(rows) || ArrayBuffer.isView(rows) ? Array.from(rows) : Object.values(rows ?? {}));
+  const names = Array.isArray(columns) ? columns.map(safeString) : null;
+  send({ type: "table", rows: list.slice(0, 500), more: Math.max(0, list.length - 500), columns: names });
+};
+const cell = {
+  console: { log: say("log"), info: say("log"), warn: say("warn"), error: say("error"), table },
+  print: say("log"),
+  table,
+  plot: {
+    scatter: (spec) => send({ type: "plot", kind: "scatter", spec: plain(spec) }),
+    line: (spec) => send({ type: "plot", kind: "line", spec: plain(spec) }),
+  },
+  select: (id) => send({ type: "select", id: String(id) }),
+};
+const NAMES = Object.keys(cell);
+const AsyncFunction = (async () => {}).constructor;
+
+// Line numbers in a stack trace include the lines the Function constructor
+// adds before the body; measure how many on this engine.
+let lineOffset = null;
+try {
+  new AsyncFunction(...NAMES, "throw new Error('probe');\n//# sourceURL=script.js")().catch((probe) => {
+    const match = /script\.js:(\d+):\d+|<anonymous>:(\d+):\d+/.exec(probe.stack ?? "");
+    lineOffset = match ? Number(match[1] ?? match[2]) - 1 : null;
+  });
+} catch {
+  lineOffset = null;
+}
+
+function lineOf(error) {
+  let stack = "";
+  try {
+    stack = typeof error?.stack === "string" ? error.stack : "";
+  } catch {
+    stack = "";
+  }
+  const match = /script\.js:(\d+):\d+|<anonymous>:(\d+):\d+/.exec(stack);
+  if (match && lineOffset !== null) return Number(match[1] ?? match[2]) - lineOffset;
+  return null;
+}
+
+self.onmessage = async ({ data }) => {
+  if (data?.type !== "run") return;
+  outputs = 0;
+  const started = performance.now();
+  let run;
+  try {
+    run = new AsyncFunction(...NAMES, `${data.code}\n//# sourceURL=script.js`);
+  } catch (error) {
+    // A syntax error: the Function constructor gives no line number.
+    post({ type: "failed", message: `${error.name}: ${error.message}`, line: null, ms: performance.now() - started });
+    return;
+  }
+  try {
+    const value = await run(...NAMES.map((name) => cell[name]));
+    post({ type: "done", ms: performance.now() - started, value: value === undefined ? null : text(value) });
+  } catch (error) {
+    let message;
+    try {
+      message = error instanceof Error ? (error.code ? `${error.code}: ${error.message}` : `${error.name}: ${error.message}`) : `Thrown: ${text(error)}`;
+    } catch {
+      message = `Thrown: ${safeString(error)}`;
+    }
+    post({ type: "failed", message, line: lineOf(error), ms: performance.now() - started });
+  }
+};
+
+post({ type: "ready" });
