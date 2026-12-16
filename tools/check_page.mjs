@@ -183,6 +183,49 @@ await ipad.waitForFunction(() => document.getElementById("tile-rmsep").textConte
 check("iPad: ?from=&to= keeps the full window", [await ipad.inputValue("#window-from"), await ipad.inputValue("#window-to")], ["400", "2250"]);
 await tablet.close();
 
+// Blind mode: test outcomes stay hidden until the model is locked, and every
+// model whose test results are then seen is logged, across reloads.
+const blindContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const blind = await blindContext.newPage();
+blind.on("console", (message) => message.type() === "error" && errors.push(`blind: ${message.text()}`));
+blind.on("pageerror", (error) => errors.push(`blind: ${error.message}`));
+await blind.goto(`${origin}/?blind=1&lv=4`);
+await blind.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+const shown = () =>
+  blind.evaluate(() => ({
+    rmsecv: document.getElementById("tile-rmsecv").textContent,
+    rmsep: document.getElementById("tile-rmsep").textContent,
+    r2: document.getElementById("tile-r2").textContent,
+    ranking: document.querySelectorAll("#share-list button").length,
+    measuredT1: document.querySelector("#table-test tbody tr td:nth-child(2)").textContent,
+  }));
+check("blind: RMSECV shown, test outcomes hidden", await shown(), { rmsecv: "1.186", rmsep: "hidden", r2: "hidden", ranking: 0, measuredT1: "hidden" });
+const blindBody = await blind.textContent("body");
+check("blind: no test outcome (RMSEP 0.792, T2's 36.0 %) anywhere in the page text", /0\.792|36\.0 %/.test(blindBody), false);
+const tapBlind = async (chart, set, index) => {
+  await blind.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
+  const point = await blind.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
+  await blind.touchscreen.tap(point.x, point.y);
+  return blind.evaluate(() => globalThis.patworksPage.state().selected?.set ?? null);
+};
+check("blind: tapping where T1's residual would be does not select a test beer", (await tapBlind("residuals", "test", 0)) === "test", false);
+await blind.locator("#reveal").tap();
+check("blind: Lock and show test results reveals RMSEP", await blind.textContent("#tile-rmsep"), "0.792");
+check("blind: the lock is logged with its model", /SNV, 400–2250 nm, 4 LV, venetian blinds \(5 folds\): locked/.test(await blind.textContent("#blind-status")), true);
+await blind.selectOption("#lv", "7");
+check("blind: a model seen after locking is logged too", /7 LV, venetian blinds \(5 folds\): seen after locking/.test(await blind.textContent("#blind-status")), true);
+await blind.locator("#reblind").tap();
+check("blind: Blind again hides the outcomes and keeps the log", [await blind.textContent("#tile-rmsep"), (await blind.$$("#blind-status li")).length], ["hidden", 2]);
+await blind.reload();
+await blind.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+check("blind: the log survives a reload", (await blind.$$("#blind-status li")).length, 2);
+await blind.locator("summary", { hasText: "test set predictions" }).tap();
+const [blindDownload] = await Promise.all([blind.waitForEvent("download"), blind.locator("#download-csv").tap()]);
+const blindCsv = (await readFile(await blindDownload.path(), "utf8")).trim().split("\n");
+const blindT2 = blindCsv.find((line) => line.startsWith("T2,")).split(",");
+check("blind: the CSV leaves test references, residuals and shares empty", [blindT2[4], blindT2[7], blindT2[8], blindDownload.suggestedFilename().includes("-blind")], ["", "", "", true]);
+await blindContext.close();
+
 // A file that fails to load must not leave a page stuck at "Starting".
 const broken = await browser.newPage();
 await broken.route("**/pkg/patworks_wasm.js", (route) => route.fulfill({ status: 404, body: "" }));

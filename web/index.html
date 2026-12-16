@@ -65,6 +65,15 @@
       <legend>Latent variables</legend>
       <select id="lv" aria-label="Number of latent variables"></select>
     </fieldset>
+
+    <fieldset>
+      <legend>Test set</legend>
+      <div class="row">
+        <label class="check" for="blind"><input type="checkbox" id="blind"> Blind</label>
+        <button type="button" id="reveal" hidden>Lock and show test results</button>
+        <button type="button" id="reblind" hidden>Blind again</button>
+      </div>
+    </fieldset>
   </form>
 
   <section class="tiles" aria-label="Model summary">
@@ -74,6 +83,8 @@
     <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note">% Plato, 20 test beers</span></div>
     <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span></div>
   </section>
+
+  <section class="blind-status" id="blind-status" aria-live="polite" hidden></section>
 
   <section class="selection" aria-label="Selected beer">
     <p id="selection-text" aria-live="polite">Tap a point, a spectrum or a beer in the list to follow it through every plot.</p>

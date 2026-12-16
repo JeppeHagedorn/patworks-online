@@ -160,6 +160,11 @@ th { color: var(--ink-2); font-weight: 500; border-bottom: 1px solid var(--grid)
 th:first-child, td:first-child { text-align: left; }
 tr.selected td { font-weight: 600; color: var(--accent); }
 
+.blind-status { padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--ink-2); }
+.blind-status.active { border-color: var(--accent); }
+.blind-status strong { color: var(--ink); font-weight: 600; }
+.blind-status ol { margin: 6px 0 0; padding-left: 20px; font-variant-numeric: tabular-nums; }
+#reveal { border-color: var(--accent); color: var(--accent); }
 .selection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 44px; padding: 6px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
 .selection p { margin: 0; flex: 1 1 320px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .selection.active { border-color: var(--accent); }

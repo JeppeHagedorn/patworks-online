@@ -61,6 +61,25 @@ drive the error* ranks the 20 test beers by that share. Try the 1100–1328 nm
 preset: RMSECV falls from 1.09 to 0.16 % Plato, the interval result of the
 iPLS paper.
 
+## Blind mode
+
+Tick *Blind* under *Test set* (or open the page with `?blind=1`) to choose the
+model without seeing the test set. RMSEP, R², bias, test residuals, the error
+ranking, test reference values (in tooltips, tables and the CSV) and the
+extract colouring of the test spectra and scores are hidden; the axes and the
+colour scale are computed from the calibration beers alone. Cross-validation
+results stay visible, so the number of latent variables, the window and the
+preprocessing can be chosen as usual.
+
+*Lock and show test results* records the model it was locked for and reveals
+the test results. From then on every further model whose test results are
+shown is logged as "seen after locking"; switching blind mode off while the
+results are hidden is logged too. *Blind again* hides them, but the log stays:
+it is kept in the browser's local storage and in the recipe of the code panel,
+so a reload does not clear it. This is a record, not a lock: the data, the
+code panel and the browser console can still be used to compute test
+results, and clearing site data clears the log.
+
 ## From code
 
 `web/patworks.js` is the public API the page's code panel writes against; it
@@ -163,7 +182,8 @@ node tools/check_glucose.mjs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
   4-LV calculation, the error ranking, selecting beers by tapping in every
-  plot, *Run it here*, and the generated code executed as text. This is
+  plot, *Run it here*, the generated code executed as text, and blind mode
+  (nothing of the test outcome in the page text, lock, log, reload, CSV). This is
   Chromium emulating an iPad, not Safari on one.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not

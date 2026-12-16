@@ -28,6 +28,13 @@ const state = {
   view: "raw",
   showTest: true,
   selected: null, // { set: "cal" | "test", index }: follows one beer through every plot
+  // Blind mode: test outcomes stay hidden until the model is locked. Every
+  // model whose test results were then seen is logged in `exposures`, which
+  // survives "Blind again", reloads and further edits.
+  blind: false,
+  revealed: false,
+  exposures: [], // { at, how: "locked" | "seen after locking" | "blind mode switched off", model, key }
+  audit: false, // true from the first time blind mode is switched on: from then on every exposure is logged
 };
 
 let study = null;
@@ -49,8 +56,18 @@ const setName = (set) => (set === "cal" ? "Calibration" : "Test");
 const idOf = (set, index) => `${set === "cal" ? "C" : "T"}${index + 1}`;
 const beerName = (set, index) => `${setName(set)} beer ${idOf(set, index)}`;
 const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
-const extractOf = (set, index) => (set === "cal" ? study.cal.y[index] : study.test.y[index]);
+const testHidden = () => state.blind && !state.revealed;
+// Sets whose reference values (outcomes) may be shown.
+const outcomeSets = () => (testHidden() ? ["cal"] : ["cal", "test"]);
+const extractOf = (set, index) => (set === "cal" ? study.cal.y[index] : testHidden() ? NaN : study.test.y[index]);
 const extractFraction = (value) => (value - extractRange[0]) / (extractRange[1] - extractRange[0]);
+const extractText = (set, index) => (Number.isFinite(extractOf(set, index)) ? `${extractOf(set, index).toFixed(2)} % Plato` : "hidden (blind)");
+/** Colour by original extract; grey where the extract is hidden. */
+const extractColour = (set, index, theme) => {
+  const value = extractOf(set, index);
+  return Number.isFinite(value) ? rampColor(extractFraction(value), theme.dark) : theme.ink2;
+};
+const STORE = "patworks-online:beer:exposures";
 const visibleSets = () => (state.showTest ? ["cal", "test"] : ["cal"]);
 
 function showError(title, detail) {
@@ -134,6 +151,99 @@ function select(item) {
   for (const chart of Object.values(charts)) chart.paint();
 }
 
+// ---------------------------------------------------------------- blind mode
+
+function modelKey() {
+  return [state.preprocess, state.from, state.to, state.cvMethod, result.cv.numFolds, state.cvMethod === "kfold" ? state.seed : "", result.pls.numComponents].join("|");
+}
+
+function modelText() {
+  const lv = result.pls.numComponents;
+  const design = state.cvMethod === "loo" ? "leave-one-out" : `${CV_LABELS[state.cvMethod]} (${result.cv.numFolds} folds)`;
+  return `${state.preprocess === "snv" ? "SNV" : "no preprocessing"}, ${state.from}–${state.to} nm, ${lv} LV, ${design}`;
+}
+
+/** Range of the extract colour scale: calibration only while the test set is blind. */
+function outcomeRange() {
+  const values = testHidden() ? [...study.cal.y] : [...study.cal.y, ...study.test.y];
+  return [Math.min(...values), Math.max(...values)];
+}
+
+function saveExposures() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({ audit: state.audit, exposures: state.exposures }));
+  } catch {
+    // Storage can be unavailable (private browsing, embedded frames); the
+    // session snapshot still carries the log.
+  }
+  window.claude?.hot?.snapshot?.(() => ({ ...state }));
+}
+
+function logExposure(how) {
+  state.exposures.push({ at: new Date().toISOString(), how, model: modelText(), key: modelKey() });
+  saveExposures();
+}
+
+/** Once a blind session has begun, log every model whose test results are shown. */
+function recordExposure() {
+  if (!state.audit || testHidden()) return;
+  const last = state.exposures[state.exposures.length - 1];
+  if (!last || last.key !== modelKey()) logExposure(last ? "seen after locking" : "seen without locking");
+}
+
+function lockAndReveal() {
+  logExposure("locked");
+  state.revealed = true;
+  update();
+}
+
+function setBlind(on) {
+  if (on) {
+    state.blind = true;
+    state.audit = true;
+    state.revealed = false;
+    if (state.selected?.set === "test") state.selected = null;
+    saveExposures();
+  } else {
+    if (testHidden()) logExposure("blind mode switched off");
+    state.blind = false;
+  }
+  update();
+}
+
+function updateBlind() {
+  const hidden = testHidden();
+  $("blind").checked = state.blind;
+  $("reveal").hidden = !hidden;
+  $("reblind").hidden = !(state.blind && state.revealed);
+  const status = $("blind-status");
+  status.hidden = !state.audit;
+  if (!state.audit) return;
+  status.classList.toggle("active", hidden);
+  const lead = document.createElement("strong");
+  lead.textContent = hidden
+    ? "Blind: test outcomes are hidden."
+    : state.blind
+      ? "Unblinded."
+      : "Blind mode is off.";
+  const parts = [lead];
+  if (hidden) parts.push(" Choose the model on the calibration data, then Lock and show test results.");
+  if (state.exposures.length) {
+    parts.push(` Test results seen for ${state.exposures.length} model${state.exposures.length > 1 ? "s" : ""}:`);
+    const list = document.createElement("ol");
+    for (const entry of state.exposures) {
+      const item = document.createElement("li");
+      const time = new Date(entry.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+      item.textContent = `${entry.model}: ${entry.how}, ${time}`;
+      list.append(item);
+    }
+    parts.push(list);
+  } else {
+    parts.push(" No test results seen yet.");
+  }
+  status.replaceChildren(...parts);
+}
+
 function testShares() {
   const lv = result.pls.numComponents;
   const predicted = result.pls.predicted[lv - 1];
@@ -161,7 +271,10 @@ function updateSelection() {
   const strong = document.createElement("strong");
   strong.textContent = beerName(item.set, item.index);
   let detail;
-  if (item.set === "test") {
+  if (item.set === "test" && testHidden()) {
+    const predicted = result.pls.predicted[lv - 1];
+    detail = ` (test source row ${item.index + 1}): predicted ${predicted[item.index].toFixed(3)} % Plato with ${lv} LV; measured value hidden (blind).`;
+  } else if (item.set === "test") {
     const { predicted, residual, share } = testShares();
     detail =
       ` (test source row ${item.index + 1}): measured ${result.yTest[item.index].toFixed(2)} % Plato, ` +
@@ -260,6 +373,13 @@ function updateCode() {
     template: templateFor(lv),
     validation: { ...cvOptions(), selection: state.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
   });
+  if (state.audit) {
+    recipe.confirmation = {
+      blind: state.blind,
+      testResultsShown: !testHidden(),
+      exposures: state.exposures.map(({ at, how, model }) => ({ at, how, model })),
+    };
+  }
   $("recipe").textContent = JSON.stringify(recipe, null, 2);
   $("code-status").textContent = "";
   $("code-status").className = "code-status";
@@ -277,7 +397,8 @@ function predictionsCsv() {
     lines.push([idOf("cal", i), "calibration", i + 1, result.cv.foldIds[i] + 1, result.y[i], oof[i], "cross-validation", oof[i] - result.y[i], ""].join(","));
   }
   for (let i = 0; i < result.nTest; i++) {
-    lines.push([idOf("test", i), "test", i + 1, "", result.yTest[i], predicted[i], "external", residual[i], share[i]].join(","));
+    const hidden = testHidden();
+    lines.push([idOf("test", i), "test", i + 1, "", hidden ? "" : result.yTest[i], predicted[i], "external", hidden ? "" : residual[i], hidden ? "" : share[i]].join(","));
   }
   return lines.join("\n") + "\n";
 }
@@ -289,7 +410,7 @@ function downloadCsv() {
   const design = state.cvMethod === "loo" ? "loo" : `${state.cvMethod}${result.cv.numFolds}${state.cvMethod === "kfold" ? `-seed${state.seed}` : ""}`;
   link.download =
     `patworks-beer-${state.preprocess}-${result.pls.numComponents}lv-${state.from}-${state.to}nm-${design}` +
-    `${buildId ? `-build${buildId}` : ""}.csv`;
+    `${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}.csv`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -312,6 +433,11 @@ function settingsFromAddress() {
   if (["snv", "none"].includes(query.get("pre"))) out.preprocess = query.get("pre");
   if (Object.hasOwn(CV_LABELS, query.get("cv") ?? "")) out.cvMethod = query.get("cv");
   if (Number.isInteger(number("folds")) && number("folds") >= 2 && number("folds") <= 20) out.folds = number("folds");
+  if (query.get("blind") === "1") {
+    out.blind = true;
+    out.revealed = false;
+    out.audit = true;
+  }
   return out;
 }
 
@@ -345,7 +471,8 @@ async function runCode() {
     status.className = `code-status ${ok ? "ok" : "fail"}`;
     status.textContent =
       `${ok ? "Same results" : "Different results"}: ${cv.predictions.values.length} cross-validation and ${evaluation.n} test predictions, ` +
-      `largest difference from the plots ${worst.toExponential(1)} % Plato. RMSECV ${cv.rmse.toFixed(4)}, RMSEP ${evaluation.rmse.toFixed(4)}. ` +
+      `largest difference from the plots ${worst.toExponential(1)} % Plato. RMSECV ${cv.rmse.toFixed(4)}` +
+      `${testHidden() ? " (RMSEP hidden: blind)" : `, RMSEP ${evaluation.rmse.toFixed(4)}`}. ` +
       `${elapsed.toFixed(1)} ms.`;
   } catch (error) {
     status.className = "code-status fail";
@@ -383,9 +510,13 @@ function update() {
   $("tile-rmsecv").textContent = fixed(cv.rmsecv[lv - 1]);
   $("tile-rmsecv-note").textContent =
     state.cvMethod === "loo" ? "% Plato, leave-one-out" : `% Plato, ${cv.numFolds} ${CV_LABELS[state.cvMethod]}`;
-  $("tile-rmsep").textContent = fixed(pls.rmsep[lv - 1]);
-  $("tile-r2").textContent = fixed(pls.r2Test[lv - 1]);
-  $("tile-bias").textContent = `bias ${signed(pls.biasTest[lv - 1])} % Plato`;
+  recordExposure();
+  extractRange = outcomeRange();
+  const hidden = testHidden();
+  $("tile-rmsep").textContent = hidden ? "hidden" : fixed(pls.rmsep[lv - 1]);
+  $("tile-r2").textContent = hidden ? "hidden" : fixed(pls.r2Test[lv - 1]);
+  $("tile-bias").textContent = hidden ? "blind: lock the model to see" : `bias ${signed(pls.biasTest[lv - 1])} % Plato`;
+  updateBlind();
 
   const corrected = state.preprocess === "snv" ? "SNV-corrected" : "raw";
   $("predicted-hint").textContent =
@@ -400,43 +531,49 @@ function update() {
       ? "Drag across the plot to choose the wavelength window. Double-click for the full range. Above about 1330 nm water absorbs nearly all the light."
       : `What the model sees: ${result.p} variables, ${state.from}–${state.to} nm, ${corrected}. Drag to narrow the window; double-click for the full range.`;
 
-  const { residual, share: shares } = testShares();
-  const ranked = shares.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
-  const top = ranked[0].value + ranked[1].value;
-  $("share-hint").textContent =
-    `${lv} latent variable${lv > 1 ? "s" : ""}. ${idOf("test", ranked[0].index)} and ${idOf("test", ranked[1].index)} carry ` +
-    `${(100 * top).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${signed(pls.biasTest[lv - 1])} % Plato. Tap a beer to see its spectrum.`;
-  const list = $("share-list");
-  list.replaceChildren();
-  const largest = ranked[0].value || 1;
-  for (const { value, index } of ranked) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.index = String(index);
-    const id = document.createElement("span");
-    id.className = "id";
-    id.textContent = idOf("test", index);
-    const res = document.createElement("span");
-    res.className = "residual";
-    res.textContent = signed(residual[index]);
-    const track = document.createElement("span");
-    const fill = document.createElement("span");
-    fill.className = "bar";
-    fill.style.display = "block";
-    fill.style.width = `${(100 * value) / largest}%`;
-    track.append(fill);
-    const pct = document.createElement("span");
-    pct.className = "share";
-    pct.textContent = `${(100 * value).toFixed(1)} %`;
-    button.append(id, res, track, pct);
-    button.setAttribute("aria-label", `${idOf("test", index)}: residual ${signed(residual[index])} % Plato, ${(100 * value).toFixed(1)} % of the squared test error`);
-    button.addEventListener("click", () => select({ set: "test", index }));
-    const item = document.createElement("li");
-    item.append(button);
-    list.append(item);
+  if (hidden) {
+    $("share-hint").textContent = "Blind: which test beers drive the error is hidden until you lock the model.";
+    $("share-list").replaceChildren();
+  } else {
+    const { residual, share: shares } = testShares();
+    const ranked = shares.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
+    const top = ranked[0].value + ranked[1].value;
+    $("share-hint").textContent =
+      `${lv} latent variable${lv > 1 ? "s" : ""}. ${idOf("test", ranked[0].index)} and ${idOf("test", ranked[1].index)} carry ` +
+      `${(100 * top).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${signed(pls.biasTest[lv - 1])} % Plato. Tap a beer to see its spectrum.`;
+    const list = $("share-list");
+    list.replaceChildren();
+    const largest = ranked[0].value || 1;
+    for (const { value, index } of ranked) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.index = String(index);
+      const id = document.createElement("span");
+      id.className = "id";
+      id.textContent = idOf("test", index);
+      const res = document.createElement("span");
+      res.className = "residual";
+      res.textContent = signed(residual[index]);
+      const track = document.createElement("span");
+      const fill = document.createElement("span");
+      fill.className = "bar";
+      fill.style.display = "block";
+      fill.style.width = `${(100 * value) / largest}%`;
+      track.append(fill);
+      const pct = document.createElement("span");
+      pct.className = "share";
+      pct.textContent = `${(100 * value).toFixed(1)} %`;
+      button.append(id, res, track, pct);
+      button.setAttribute("aria-label", `${idOf("test", index)}: residual ${signed(residual[index])} % Plato, ${(100 * value).toFixed(1)} % of the squared test error`);
+      button.addEventListener("click", () => select({ set: "test", index }));
+      const item = document.createElement("li");
+      item.append(button);
+      list.append(item);
+    }
   }
   $("residual-hint").textContent =
-    `Predicted minus measured, ${lv} latent variable${lv > 1 ? "s" : ""}; calibration beers from the models that did not see them. Tap a point to select that beer.`;
+    `Predicted minus measured, ${lv} latent variable${lv > 1 ? "s" : ""}; calibration beers from the models that did not see them.` +
+    (hidden ? " Test beers are hidden (blind)." : " Tap a point to select that beer.");
 
   syncControls();
   updateTables();
@@ -536,10 +673,15 @@ function updateTables() {
     button.addEventListener("click", () => select({ set: "test", index: i }));
     return button;
   };
+  const hidden = testHidden();
   fillTable(
     $("table-test"),
     ["Test beer", "Measured, % Plato", "Predicted, % Plato", "Residual", "Share of squared error"],
-    Array.from(result.yTest, (y, i) => [idButton(i), y.toFixed(2), predicted[i].toFixed(3), signed(predicted[i] - y), `${(100 * share[i]).toFixed(1)} %`]),
+    Array.from(result.yTest, (y, i) =>
+      hidden
+        ? [idButton(i), "hidden", predicted[i].toFixed(3), "hidden", "hidden"]
+        : [idButton(i), y.toFixed(2), predicted[i].toFixed(3), signed(predicted[i] - y), `${(100 * share[i]).toFixed(1)} %`],
+    ),
   );
 }
 
@@ -575,7 +717,7 @@ function drawSpectra(ctx, chart) {
     const count = set === "cal" ? result.n : result.nTest;
     ctx.setLineDash(set === "test" ? [5, 3] : []);
     for (let i = 0; i < count; i++) {
-      ctx.strokeStyle = rampColor(extractFraction(extractOf(set, i)), theme.dark);
+      ctx.strokeStyle = extractColour(set, i, theme);
       strokeSpectrum(ctx, chart, source, set, i);
     }
   }
@@ -670,7 +812,7 @@ function hoverSpectra(position, chart) {
   const value = source[best.set][best.index * source.cols + column];
   const modelled = state.view === "model" && state.preprocess === "snv";
   showTip(position, beerName(best.set, best.index), [
-    ["Original extract", `${extractOf(best.set, best.index).toFixed(2)} % Plato`],
+    ["Original extract", extractText(best.set, best.index)],
     ["Wavelength", `${source.axis[column]} nm`],
     [modelled ? "SNV intensity" : "Absorbance", value.toFixed(4)],
   ]);
@@ -845,6 +987,7 @@ function drawPredicted(ctx, chart) {
   for (let i = 0; i < result.n; i++) {
     marker(ctx, "circle", chart.sx(points.cal.x[i]), chart.sy(points.cal.y[i]), 4, theme.series2, theme.surface);
   }
+  if (testHidden()) return;
   for (let i = 0; i < result.nTest; i++) {
     marker(ctx, "diamond", chart.sx(points.test.x[i]), chart.sy(points.test.y[i]), 4, theme.series3, theme.surface);
   }
@@ -852,7 +995,7 @@ function drawPredicted(ctx, chart) {
 
 function hoverPredicted(position, chart) {
   const points = predictedPoints();
-  const best = position.inside ? nearestPoint(points, ["cal", "test"], position, chart) : null;
+  const best = position.inside ? nearestPoint(points, outcomeSets(), position, chart) : null;
   if (!best) return clearHover();
   const measured = points[best.set].x[best.index];
   const predicted = points[best.set].y[best.index];
@@ -888,6 +1031,7 @@ function drawResiduals(ctx, chart) {
   for (let i = 0; i < result.n; i++) {
     marker(ctx, "circle", chart.sx(points.cal.x[i]), chart.sy(points.cal.y[i]), 4, theme.series2, theme.surface);
   }
+  if (testHidden()) return;
   for (let i = 0; i < result.nTest; i++) {
     marker(ctx, "diamond", chart.sx(points.test.x[i]), chart.sy(points.test.y[i]), 4, theme.series3, theme.surface);
   }
@@ -895,7 +1039,7 @@ function drawResiduals(ctx, chart) {
 
 function hoverResiduals(position, chart) {
   const points = residualPoints();
-  const best = position.inside ? nearestPoint(points, ["cal", "test"], position, chart) : null;
+  const best = position.inside ? nearestPoint(points, outcomeSets(), position, chart) : null;
   if (!best) return clearHover();
   const rows = [
     ["Measured", `${points[best.set].x[best.index].toFixed(2)} % Plato`],
@@ -923,7 +1067,7 @@ function drawScores(ctx, chart) {
   for (const set of visibleSets()) {
     const { x, y } = points[set];
     for (let i = 0; i < x.length; i++) {
-      const colour = rampColor(extractFraction(extractOf(set, i)), theme.dark);
+      const colour = extractColour(set, i, theme);
       marker(ctx, set === "cal" ? "circle" : "diamond", chart.sx(x[i]), chart.sy(y[i]), 4.5, colour, theme.surface);
     }
   }
@@ -936,7 +1080,7 @@ function hoverScores(position, chart) {
   const t2 = best.set === "cal" ? result.pca.calT2 : result.pca.testT2;
   const q = best.set === "cal" ? result.pca.calQ : result.pca.testQ;
   showTip(position, beerName(best.set, best.index), [
-    ["Original extract", `${extractOf(best.set, best.index).toFixed(2)} % Plato`],
+    ["Original extract", extractText(best.set, best.index)],
     [`PC${state.pcX}`, points[best.set].x[best.index].toPrecision(4)],
     [`PC${state.pcY}`, points[best.set].y[best.index].toPrecision(4)],
     [`Hotelling T² (${result.pca.numComponents} PCs)`, t2[best.index].toFixed(2)],
@@ -1017,13 +1161,15 @@ function renderAll() {
   const { cv, pls } = result;
   charts.rmse.setDomain([0.5, pls.maxComponents + 0.5], [0, extent([cv.rmsec, cv.rmsecv])[1] * 1.08]);
 
+  // While the test set is blind its outcomes stay out of the axes too.
+  const outcomes = outcomeSets();
   const predicted = predictedPoints();
-  const range = padded(...extent([predicted.cal.x, predicted.cal.y, predicted.test.x, predicted.test.y]), 0.05);
+  const range = padded(...extent(outcomes.flatMap((set) => [predicted[set].x, predicted[set].y])), 0.05);
   charts.predicted.setDomain(range, range);
 
   const residuals = residualPoints();
-  const reach = Math.max(...extent([residuals.cal.y, residuals.test.y]).map(Math.abs)) * 1.1 || 1;
-  charts.residuals.setDomain(padded(...extent([residuals.cal.x, residuals.test.x]), 0.05), [-reach, reach]);
+  const reach = Math.max(...extent(outcomes.map((set) => residuals[set].y)).map(Math.abs)) * 1.1 || 1;
+  charts.residuals.setDomain(padded(...extent(outcomes.map((set) => residuals[set].x)), 0.05), [-reach, reach]);
 
   const scores = scorePoints();
   const sets = visibleSets();
@@ -1071,19 +1217,19 @@ function createCharts() {
     xLabel: `Measured original extract (${unit})`,
     yLabel: `Predicted (${unit})`,
     draw: drawPredicted,
-    overlay: (ctx, chart) => ringMarked(ctx, chart, predictedPoints(), ["cal", "test"]),
+    overlay: (ctx, chart) => ringMarked(ctx, chart, predictedPoints(), outcomeSets()),
     onMove: (position) => hoverPredicted(position, charts.predicted),
     onLeave: clearHover,
-    onClick: (position) => selectNearest(predictedPoints(), ["cal", "test"], position, charts.predicted),
+    onClick: (position) => selectNearest(predictedPoints(), outcomeSets(), position, charts.predicted),
   });
   charts.residuals = new Chart($("chart-residuals"), {
     xLabel: `Measured original extract (${unit})`,
     yLabel: `Residual (${unit})`,
     draw: drawResiduals,
-    overlay: (ctx, chart) => ringMarked(ctx, chart, residualPoints(), ["cal", "test"]),
+    overlay: (ctx, chart) => ringMarked(ctx, chart, residualPoints(), outcomeSets()),
     onMove: (position) => hoverResiduals(position, charts.residuals),
     onLeave: clearHover,
-    onClick: (position) => selectNearest(residualPoints(), ["cal", "test"], position, charts.residuals),
+    onClick: (position) => selectNearest(residualPoints(), outcomeSets(), position, charts.residuals),
   });
   const pcLabel = (pc) => `PC${pc} (${(100 * result.pca.explainedVarianceRatio[pc - 1]).toFixed(1)} %)`;
   charts.scores = new Chart($("chart-scores"), {
@@ -1161,6 +1307,14 @@ function bindControls() {
     update();
   });
   $("selection-clear").addEventListener("click", () => select(null));
+  $("blind").addEventListener("change", (event) => setBlind(event.target.checked));
+  $("reveal").addEventListener("click", lockAndReveal);
+  $("reblind").addEventListener("click", () => {
+    state.revealed = false;
+    if (state.selected?.set === "test") state.selected = null;
+    saveExposures();
+    update();
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.selected) select(null);
   });
@@ -1205,17 +1359,24 @@ async function start(saved) {
     );
     return;
   }
-  extractRange = [
-    Math.min(...study.cal.y, ...study.test.y),
-    Math.max(...study.cal.y, ...study.test.y),
-  ];
   // The address wins over a saved session: a link opens what it names.
   saved = { ...saved, ...settingsFromAddress() };
   for (const key of Object.keys(state)) {
-    if (key === "selected") continue;
+    if (key === "selected" || key === "exposures") continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
   }
+  // The exposure log: the longer of the session snapshot and local storage.
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(STORE) ?? "null");
+  } catch {
+    stored = null;
+  }
+  const valid = (list) => Array.isArray(list) && list.every((e) => e && typeof e.at === "string" && typeof e.model === "string");
+  const logs = [saved?.exposures, stored?.exposures].filter(valid);
+  state.exposures = logs.reduce((longest, list) => (list.length > longest.length ? list : longest), []).slice();
+  state.audit = state.audit || Boolean(stored?.audit) || state.exposures.length > 0;
   const pick = saved?.selected;
   const size = { cal: study.cal.y.length, test: study.test.y.length };
   if (pick && size[pick.set] && Number.isInteger(pick.index) && pick.index >= 0 && pick.index < size[pick.set]) {
