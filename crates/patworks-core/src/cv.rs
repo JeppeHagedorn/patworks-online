@@ -98,7 +98,9 @@ pub fn cross_validate_pls(
     let full = Pls::fit(x, y, max_components, scale)?;
     let fitted = full.predict_all_components(x)?;
     let rmsecv: Vec<f64> = (0..max_components).map(|a| rmse(y, oof.row(a))).collect();
-    let rmsec = (0..max_components).map(|a| rmse(y, fitted.row(a))).collect();
+    let rmsec = (0..max_components)
+        .map(|a| rmse(y, fitted.row(a)))
+        .collect();
     let r2cv = (0..max_components).map(|a| r2(y, oof.row(a))).collect();
     let bias_cv = (0..max_components).map(|a| bias(y, oof.row(a))).collect();
     let mut best = 0;
@@ -131,7 +133,9 @@ mod tests {
         let p = 6;
         let mut state = 99u64;
         let mut next = || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5
         };
         let mut values = Vec::with_capacity(n * p);
@@ -174,7 +178,9 @@ mod tests {
         assert_eq!(cv.rmsecv[cv.best_num_components - 1], minimum);
         // Pooled RMSECV is the size-weighted root mean of the fold MSEs.
         let pooled: f64 = (0..5)
-            .map(|f| cv.fold_rmse.get(f, 2).powi(2) * folds.iter().filter(|x| **x == f).count() as f64)
+            .map(|f| {
+                cv.fold_rmse.get(f, 2).powi(2) * folds.iter().filter(|x| **x == f).count() as f64
+            })
             .sum::<f64>()
             / 20.0;
         assert!((pooled.sqrt() - cv.rmsecv[2]).abs() < 1e-13);

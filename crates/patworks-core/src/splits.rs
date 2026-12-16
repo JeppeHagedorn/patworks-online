@@ -27,7 +27,8 @@ pub enum SplitMethod {
 
 /// Fold id (0-based) of each of the `n` rows.
 pub fn make_fold_ids(n: usize, method: SplitMethod, num_folds: usize) -> Result<Vec<usize>> {
-    let invalid = |message: &str| Error::new("patworks:modelSelection:InvalidSplitSettings", message);
+    let invalid =
+        |message: &str| Error::new("patworks:modelSelection:InvalidSplitSettings", message);
     if n < 2 {
         return Err(invalid("At least two samples are required."));
     }
@@ -38,7 +39,9 @@ pub fn make_fold_ids(n: usize, method: SplitMethod, num_folds: usize) -> Result<
         return Err(invalid("NumFolds must be at least two."));
     }
     if n < num_folds {
-        return Err(invalid("NumFolds cannot exceed the number of samples or distinct groups."));
+        return Err(invalid(
+            "NumFolds cannot exceed the number of samples or distinct groups.",
+        ));
     }
     match method {
         SplitMethod::Venetian { block_size } => {
@@ -132,7 +135,10 @@ mod tests {
 
     #[test]
     fn loo_gives_every_row_its_own_fold() {
-        assert_eq!(make_fold_ids(4, SplitMethod::Loo, 0).unwrap(), vec![0, 1, 2, 3]);
+        assert_eq!(
+            make_fold_ids(4, SplitMethod::Loo, 0).unwrap(),
+            vec![0, 1, 2, 3]
+        );
     }
 
     #[test]
@@ -146,7 +152,9 @@ mod tests {
             assert_eq!(a.iter().filter(|f| **f == fold).count(), 8);
         }
         let uneven = make_fold_ids(11, SplitMethod::KFold { seed: 1 }, 4).unwrap();
-        let mut sizes: Vec<usize> = (0..4).map(|f| uneven.iter().filter(|x| **x == f).count()).collect();
+        let mut sizes: Vec<usize> = (0..4)
+            .map(|f| uneven.iter().filter(|x| **x == f).count())
+            .collect();
         sizes.sort();
         assert_eq!(sizes, vec![2, 3, 3, 3]);
     }
@@ -154,7 +162,15 @@ mod tests {
     #[test]
     fn invalid_settings_use_the_patworks_id() {
         let id = "patworks:modelSelection:InvalidSplitSettings";
-        assert_eq!(make_fold_ids(3, SplitMethod::Contiguous, 4).unwrap_err().id, id);
-        assert_eq!(make_fold_ids(6, SplitMethod::Venetian { block_size: 3 }, 3).unwrap_err().id, id);
+        assert_eq!(
+            make_fold_ids(3, SplitMethod::Contiguous, 4).unwrap_err().id,
+            id
+        );
+        assert_eq!(
+            make_fold_ids(6, SplitMethod::Venetian { block_size: 3 }, 3)
+                .unwrap_err()
+                .id,
+            id
+        );
     }
 }

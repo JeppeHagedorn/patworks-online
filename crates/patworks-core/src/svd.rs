@@ -33,12 +33,22 @@ pub fn svd_econ(a: &Mat) -> Svd {
     if m >= n {
         let columns: Vec<Vec<f64>> = (0..n).map(|j| a.column(j)).collect();
         let (left, s, right, sweeps) = jacobi(columns, m);
-        Svd { u: Mat::from_columns(m, &left), s, v: Mat::from_columns(n, &right), sweeps }
+        Svd {
+            u: Mat::from_columns(m, &left),
+            s,
+            v: Mat::from_columns(n, &right),
+            sweeps,
+        }
     } else {
         // Work on a': its columns are the rows of a.
         let columns: Vec<Vec<f64>> = (0..m).map(|i| a.row(i).to_vec()).collect();
         let (left, s, right, sweeps) = jacobi(columns, n);
-        Svd { u: Mat::from_columns(m, &right), s, v: Mat::from_columns(n, &left), sweeps }
+        Svd {
+            u: Mat::from_columns(m, &right),
+            s,
+            v: Mat::from_columns(n, &left),
+            sweeps,
+        }
     }
 }
 
@@ -100,7 +110,11 @@ fn jacobi(mut g: Vec<Vec<f64>>, m: usize) -> (Vec<Vec<f64>>, Vec<f64>, Vec<Vec<f
 
     let values: Vec<f64> = g.iter().map(|c| dot(c, c).sqrt()).collect();
     let mut order: Vec<usize> = (0..k).collect();
-    order.sort_by(|a, b| values[*b].partial_cmp(&values[*a]).unwrap_or(std::cmp::Ordering::Equal));
+    order.sort_by(|a, b| {
+        values[*b]
+            .partial_cmp(&values[*a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut left = Vec::with_capacity(k);
     let mut singular = Vec::with_capacity(k);
@@ -136,7 +150,9 @@ mod tests {
         let mut state = seed;
         let data = (0..rows * cols)
             .map(|_| {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5
             })
             .collect();
@@ -153,8 +169,13 @@ mod tests {
         // Reconstruction.
         for i in 0..a.rows {
             for j in 0..a.cols {
-                let value: f64 = (0..k).map(|c| svd.u.get(i, c) * svd.s[c] * svd.v.get(j, c)).sum();
-                assert!((value - a.get(i, j)).abs() < 1e-13, "reconstruction at ({i},{j})");
+                let value: f64 = (0..k)
+                    .map(|c| svd.u.get(i, c) * svd.s[c] * svd.v.get(j, c))
+                    .sum();
+                assert!(
+                    (value - a.get(i, j)).abs() < 1e-13,
+                    "reconstruction at ({i},{j})"
+                );
             }
         }
         // Orthonormal singular vectors.

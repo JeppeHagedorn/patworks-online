@@ -43,7 +43,9 @@ pub fn make_fold_ids(
         "venetian" => core::SplitMethod::Venetian { block_size },
         "contiguous" => core::SplitMethod::Contiguous,
         "loo" => core::SplitMethod::Loo,
-        "kfold" => core::SplitMethod::KFold { seed: u64::from(seed) },
+        "kfold" => core::SplitMethod::KFold {
+            seed: u64::from(seed),
+        },
         other => return Err(JsError::new(&format!("Unknown split method \"{other}\"."))),
     };
     let ids = core::make_fold_ids(n, method, num_folds).map_err(js_error)?;
@@ -55,7 +57,9 @@ pub fn make_fold_ids(
 #[wasm_bindgen(js_name = regressionMetrics)]
 pub fn regression_metrics(y: &[f64], prediction: &[f64]) -> Result<Vec<f64>, JsError> {
     if y.len() != prediction.len() || y.is_empty() {
-        return Err(JsError::new("Reference values and predictions must have the same, non-zero length."));
+        return Err(JsError::new(
+            "Reference values and predictions must have the same, non-zero length.",
+        ));
     }
     Ok(vec![
         core::metrics::rmse(y, prediction),
@@ -71,8 +75,15 @@ pub struct PcaModel(core::Pca);
 #[wasm_bindgen]
 impl PcaModel {
     /// Fit `num_components` principal components to the rows of `x`.
-    pub fn fit(x: &[f64], rows: usize, cols: usize, num_components: usize) -> Result<PcaModel, JsError> {
-        core::Pca::fit(&matrix(x, rows, cols)?, Some(num_components)).map(PcaModel).map_err(js_error)
+    pub fn fit(
+        x: &[f64],
+        rows: usize,
+        cols: usize,
+        num_components: usize,
+    ) -> Result<PcaModel, JsError> {
+        core::Pca::fit(&matrix(x, rows, cols)?, Some(num_components))
+            .map(PcaModel)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(getter, js_name = numComponents)]
@@ -110,13 +121,20 @@ impl PcaModel {
     /// Scores of new samples, rows x A row-major.
     pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let cols = self.0.mean.len();
-        Ok(self.0.transform(&matrix(x, rows, cols)?).map_err(js_error)?.data)
+        Ok(self
+            .0
+            .transform(&matrix(x, rows, cols)?)
+            .map_err(js_error)?
+            .data)
     }
 
     /// Hotelling T2 then Q residuals of the samples: `[t2 (rows), q (rows)]`.
     pub fn diagnostics(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let cols = self.0.mean.len();
-        let d = self.0.diagnostics(&matrix(x, rows, cols)?).map_err(js_error)?;
+        let d = self
+            .0
+            .diagnostics(&matrix(x, rows, cols)?)
+            .map_err(js_error)?;
         let mut out = d.hotelling_t2;
         out.extend(d.q_residuals);
         Ok(out)
@@ -138,7 +156,9 @@ impl PlsModel {
         num_components: usize,
         scale: bool,
     ) -> Result<PlsModel, JsError> {
-        core::Pls::fit(&matrix(x, rows, cols)?, y, num_components, scale).map(PlsModel).map_err(js_error)
+        core::Pls::fit(&matrix(x, rows, cols)?, y, num_components, scale)
+            .map(PlsModel)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(getter, js_name = numComponents)]
@@ -191,20 +211,30 @@ impl PlsModel {
     /// Predictions of `rows` samples using `components` LVs.
     pub fn predict(&self, x: &[f64], rows: usize, components: usize) -> Result<Vec<f64>, JsError> {
         let cols = self.0.x_mean.len();
-        self.0.predict_with(&matrix(x, rows, cols)?, components).map_err(js_error)
+        self.0
+            .predict_with(&matrix(x, rows, cols)?, components)
+            .map_err(js_error)
     }
 
     /// A x rows predictions, row `a` using `a + 1` LVs, row-major.
     #[wasm_bindgen(js_name = predictAll)]
     pub fn predict_all(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let cols = self.0.x_mean.len();
-        Ok(self.0.predict_all_components(&matrix(x, rows, cols)?).map_err(js_error)?.data)
+        Ok(self
+            .0
+            .predict_all_components(&matrix(x, rows, cols)?)
+            .map_err(js_error)?
+            .data)
     }
 
     /// Scores of new samples, rows x A row-major.
     pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let cols = self.0.x_mean.len();
-        Ok(self.0.transform(&matrix(x, rows, cols)?).map_err(js_error)?.data)
+        Ok(self
+            .0
+            .transform(&matrix(x, rows, cols)?)
+            .map_err(js_error)?
+            .data)
     }
 }
 

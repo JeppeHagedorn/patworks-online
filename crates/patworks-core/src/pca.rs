@@ -113,7 +113,10 @@ impl Pca {
             components,
             singular_values: svd.s[..count].to_vec(),
             explained_variance: variances[..count].to_vec(),
-            explained_variance_ratio: variances[..count].iter().map(|v| v / total_variance).collect(),
+            explained_variance_ratio: variances[..count]
+                .iter()
+                .map(|v| v / total_variance)
+                .collect(),
             noise_variance,
             x_scores,
         })
@@ -123,7 +126,11 @@ impl Pca {
         if x.cols != self.mean.len() {
             return Err(Error::new(
                 "patworks:estimator:FeatureMismatch",
-                format!("Expected {} variables, received {}.", self.mean.len(), x.cols),
+                format!(
+                    "Expected {} variables, received {}.",
+                    self.mean.len(),
+                    x.cols
+                ),
             ));
         }
         Ok(())
@@ -133,7 +140,9 @@ impl Pca {
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
         self.check_features(x)?;
         let count = self.num_components;
-        let offsets: Vec<f64> = (0..count).map(|a| dot(&self.mean, self.components.row(a))).collect();
+        let offsets: Vec<f64> = (0..count)
+            .map(|a| dot(&self.mean, self.components.row(a)))
+            .collect();
         let mut out = Mat::zeros(x.rows, count);
         for i in 0..x.rows {
             for a in 0..count {
@@ -171,7 +180,13 @@ impl Pca {
         let scores = self.transform(x)?;
         let rebuilt = self.inverse_transform(&scores)?;
         let q_residuals = (0..x.rows)
-            .map(|i| x.row(i).iter().zip(rebuilt.row(i)).map(|(a, b)| (a - b) * (a - b)).sum())
+            .map(|i| {
+                x.row(i)
+                    .iter()
+                    .zip(rebuilt.row(i))
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum()
+            })
             .collect();
         let scale: Vec<f64> = self.explained_variance.iter().map(|v| v.sqrt()).collect();
         let largest = scale.iter().cloned().fold(0.0, f64::max);
@@ -187,7 +202,11 @@ impl Pca {
                     .sum()
             })
             .collect();
-        Ok(PcaDiagnostics { scores, q_residuals, hotelling_t2 })
+        Ok(PcaDiagnostics {
+            scores,
+            q_residuals,
+            hotelling_t2,
+        })
     }
 }
 
@@ -209,7 +228,9 @@ mod tests {
         }
         let x = Mat::new(30, 5, data).unwrap();
         let model = Pca::fit(&x, Some(2)).unwrap();
-        let rebuilt = model.inverse_transform(&model.transform(&x).unwrap()).unwrap();
+        let rebuilt = model
+            .inverse_transform(&model.transform(&x).unwrap())
+            .unwrap();
         for (a, b) in rebuilt.data.iter().zip(&x.data) {
             assert!((a - b).abs() < 3e-12);
         }
@@ -221,7 +242,9 @@ mod tests {
         let x = Mat::new(
             5,
             3,
-            vec![2.0, 0.1, 1.0, 4.1, 0.3, 0.8, 6.2, 0.2, 1.1, 7.9, 0.5, 0.7, 10.1, 0.4, 0.9],
+            vec![
+                2.0, 0.1, 1.0, 4.1, 0.3, 0.8, 6.2, 0.2, 1.1, 7.9, 0.5, 0.7, 10.1, 0.4, 0.9,
+            ],
         )
         .unwrap();
         let model = Pca::fit(&x, None).unwrap();
@@ -231,7 +254,10 @@ mod tests {
         }
         for a in 0..model.num_components {
             let row = model.components.row(a);
-            let largest = row.iter().cloned().fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m });
+            let largest = row
+                .iter()
+                .cloned()
+                .fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m });
             assert!(largest > 0.0);
             // Score variance equals the explained variance.
             let column = model.x_scores.column(a);
@@ -246,7 +272,8 @@ mod tests {
             6,
             3,
             vec![
-                1.0, 0.2, 3.0, 2.0, 0.1, 2.5, 3.5, 0.4, 2.0, 4.0, 0.3, 1.0, 5.5, 0.6, 0.5, 6.0, 0.5, 0.1,
+                1.0, 0.2, 3.0, 2.0, 0.1, 2.5, 3.5, 0.4, 2.0, 4.0, 0.3, 1.0, 5.5, 0.6, 0.5, 6.0,
+                0.5, 0.1,
             ],
         )
         .unwrap();
@@ -254,6 +281,11 @@ mod tests {
         let d = model.diagnostics(&x).unwrap();
         assert!((d.hotelling_t2.iter().sum::<f64>() - 2.0 * 5.0).abs() < 1e-10);
         let all = Pca::fit(&x, None).unwrap();
-        assert!(all.diagnostics(&x).unwrap().q_residuals.iter().all(|q| *q < 1e-20));
+        assert!(all
+            .diagnostics(&x)
+            .unwrap()
+            .q_residuals
+            .iter()
+            .all(|q| *q < 1e-20));
     }
 }

@@ -4,7 +4,8 @@
 //! PATworks default) for one response, i.e. of
 //! `+patworks/+regression/+internal/fitIKPLS.m`, `preparePLSBlocks.m` and
 //! `finalizePLSState.m`. PATworks adapted that kernel from IKPLS 6.1.2 by
-//! Ole-Christian Galbo Engstrøm (MIT licence).
+//! Ole-Christian Galbo Engstrøm (Apache License 2.0); see
+//! `third_party/NOTICE.md` and `third_party/IKPLS_LICENSE.txt`.
 //!
 //! The recurrence (Dayal & MacGregor 1997), per component `a`:
 //!
@@ -73,7 +74,10 @@ impl Pls {
         if y.len() != n {
             return Err(Error::new(
                 "patworks:regression:ResponseSize",
-                format!("Responses must have one value per sample: {n} rows, {} responses.", y.len()),
+                format!(
+                    "Responses must have one value per sample: {n} rows, {} responses.",
+                    y.len()
+                ),
             ));
         }
         if n < 2 {
@@ -85,7 +89,10 @@ impl Pls {
         if num_components < 1 || num_components > n.min(p) {
             return Err(Error::new(
                 "patworks:regression:TooManyComponents",
-                format!("NumComponents must be between 1 and min(samples, features) = {}.", n.min(p)),
+                format!(
+                    "NumComponents must be between 1 and min(samples, features) = {}.",
+                    n.min(p)
+                ),
             ));
         }
         if !x.is_finite() || !y.iter().all(|v| v.is_finite()) {
@@ -130,7 +137,8 @@ impl Pls {
         // s = X'y of the centred data; only this vector is deflated.
         let mut cross = xt_times(&xc, &yc);
         let cross_norm = norm(&cross);
-        let initial_norm = cross_norm.max(4.0 * (n as f64).sqrt() * norm(&xc.data) * (y_mean / y_std).abs());
+        let initial_norm =
+            cross_norm.max(4.0 * (n as f64).sqrt() * norm(&xc.data) * (y_mean / y_std).abs());
 
         let mut weights: Vec<Vec<f64>> = Vec::with_capacity(count);
         let mut loadings: Vec<Vec<f64>> = Vec::with_capacity(count);
@@ -182,7 +190,9 @@ impl Pls {
             for (b, r) in coefficients.iter_mut().zip(&rotation) {
                 *b += r * response_loading;
             }
-            component_coefficients.row_mut(component).copy_from_slice(&coefficients);
+            component_coefficients
+                .row_mut(component)
+                .copy_from_slice(&coefficients);
 
             weights.push(weight);
             loadings.push(loading);
@@ -200,13 +210,19 @@ impl Pls {
             }
         }
 
-        let explained_x = explained_variance_ratio(&xc.data, n, p, &scores, &loadings, &hx_all, stable, count);
+        let explained_x =
+            explained_variance_ratio(&xc.data, n, p, &scores, &loadings, &hx_all, stable, count);
         let hy: Vec<Vec<f64>> = scores.iter().map(|t| vec![dot(&yc, t)]).collect();
         let q_columns: Vec<Vec<f64>> = y_loadings.iter().map(|q| vec![*q]).collect();
-        let explained_y = explained_variance_ratio(&yc, n, 1, &scores, &q_columns, &hy, stable, count);
+        let explained_y =
+            explained_variance_ratio(&yc, n, 1, &scores, &q_columns, &hy, stable, count);
 
         let coef: Vec<f64> = if scale {
-            coefficients.iter().zip(&x_std).map(|(b, sd)| (b / sd) * y_std).collect()
+            coefficients
+                .iter()
+                .zip(&x_std)
+                .map(|(b, sd)| (b / sd) * y_std)
+                .collect()
         } else {
             coefficients
         };
@@ -248,7 +264,11 @@ impl Pls {
         if x.cols != self.x_mean.len() {
             return Err(Error::new(
                 "patworks:estimator:FeatureMismatch",
-                format!("Expected {} variables, received {}.", self.x_mean.len(), x.cols),
+                format!(
+                    "Expected {} variables, received {}.",
+                    self.x_mean.len(),
+                    x.cols
+                ),
             ));
         }
         Ok(())
@@ -380,7 +400,8 @@ fn explained_variance_ratio(
         for j in 0..a {
             cross_term -= dot(&scores[a], &scores[j]) * dot(&loadings[j], &loadings[a]);
         }
-        let delta = 2.0 * cross_term - dot(&scores[a], &scores[a]) * dot(&loadings[a], &loadings[a]);
+        let delta =
+            2.0 * cross_term - dot(&scores[a], &scores[a]) * dot(&loadings[a], &loadings[a]);
         frob_after -= delta;
         let score_sum: f64 = scores[a].iter().sum();
         for (s, l) in running_sum.iter_mut().zip(&loadings[a]) {
@@ -460,15 +481,18 @@ mod tests {
             let model = Pls::fit(&x, &y, 3, scale).unwrap();
             let all = model.predict_all_components(&x).unwrap();
             let direct = model.predict(&x).unwrap();
-            let via_coef: Vec<f64> =
-                (0..x.rows).map(|i| dot(x.row(i), &model.coef) + model.intercept).collect();
+            let via_coef: Vec<f64> = (0..x.rows)
+                .map(|i| dot(x.row(i), &model.coef) + model.intercept)
+                .collect();
             let scores = model.transform(&x).unwrap();
             for i in 0..x.rows {
                 assert!((all.get(2, i) - direct[i]).abs() < 1e-12);
                 assert!((via_coef[i] - direct[i]).abs() < 1e-11);
-                let from_scores: f64 =
-                    (0..3).map(|a| scores.get(i, a) * model.y_loadings[a]).sum::<f64>() * model.y_std
-                        + model.y_mean;
+                let from_scores: f64 = (0..3)
+                    .map(|a| scores.get(i, a) * model.y_loadings[a])
+                    .sum::<f64>()
+                    * model.y_std
+                    + model.y_mean;
                 assert!((from_scores - direct[i]).abs() < 1e-11);
                 for a in 0..3 {
                     assert!((scores.get(i, a) - model.x_scores.get(i, a)).abs() < 1e-11);
@@ -509,11 +533,19 @@ mod tests {
     #[test]
     fn rank_deficiency_stops_early_and_repeats_coefficients() {
         // Column 2 = 2 * column 1 and y depends on them only: one component.
-        let x = Mat::new(5, 2, vec![1.0, 2.0, 2.0, 4.0, 3.0, 6.0, 5.0, 10.0, 8.0, 16.0]).unwrap();
+        let x = Mat::new(
+            5,
+            2,
+            vec![1.0, 2.0, 2.0, 4.0, 3.0, 6.0, 5.0, 10.0, 8.0, 16.0],
+        )
+        .unwrap();
         let y = [1.1, 2.3, 2.9, 5.2, 7.9];
         let model = Pls::fit(&x, &y, 2, false).unwrap();
         assert_eq!(model.max_stable_components, 1);
-        assert_eq!(model.component_coefficients.row(0), model.component_coefficients.row(1));
+        assert_eq!(
+            model.component_coefficients.row(0),
+            model.component_coefficients.row(1)
+        );
         assert!(model.x_scores.column(1).iter().all(|v| *v == 0.0));
     }
 
@@ -522,16 +554,29 @@ mod tests {
         let (x, _) = toy();
         let model = Pls::fit(&x, &[3.0; 8], 2, false).unwrap();
         assert_eq!(model.max_stable_components, 0);
-        assert!(model.predict(&x).unwrap().iter().all(|v| (*v - 3.0).abs() < 1e-15));
+        assert!(model
+            .predict(&x)
+            .unwrap()
+            .iter()
+            .all(|v| (*v - 3.0).abs() < 1e-15));
     }
 
     #[test]
     fn argument_errors_use_patworks_ids() {
         let (x, y) = toy();
-        assert_eq!(Pls::fit(&x, &y, 6, false).unwrap_err().id, "patworks:regression:TooManyComponents");
-        assert_eq!(Pls::fit(&x, &y[..7], 2, false).unwrap_err().id, "patworks:regression:ResponseSize");
+        assert_eq!(
+            Pls::fit(&x, &y, 6, false).unwrap_err().id,
+            "patworks:regression:TooManyComponents"
+        );
+        assert_eq!(
+            Pls::fit(&x, &y[..7], 2, false).unwrap_err().id,
+            "patworks:regression:ResponseSize"
+        );
         let model = Pls::fit(&x, &y, 2, false).unwrap();
         let narrow = x.select_columns(0, 4);
-        assert_eq!(model.predict(&narrow).unwrap_err().id, "patworks:estimator:FeatureMismatch");
+        assert_eq!(
+            model.predict(&narrow).unwrap_err().id,
+            "patworks:estimator:FeatureMismatch"
+        );
     }
 }

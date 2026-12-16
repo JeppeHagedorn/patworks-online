@@ -81,6 +81,9 @@ mod tests {
     #[test]
     fn one_variable_is_an_error() {
         let x = Mat::new(2, 1, vec![1.0, 2.0]).unwrap();
-        assert_eq!(snv(&x).unwrap_err().id, "patworks:preprocessing:TooFewFeatures");
+        assert_eq!(
+            snv(&x).unwrap_err().id,
+            "patworks:preprocessing:TooFewFeatures"
+        );
     }
 }

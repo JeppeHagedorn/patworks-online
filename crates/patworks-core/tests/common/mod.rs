@@ -48,7 +48,13 @@ pub fn max_abs_diff(actual: &[f64], expected: &[f64]) -> f64 {
 
 /// MATLAB `verifyEqual(..., AbsTol, RelTol)`: each element must satisfy
 /// either tolerance. Returns the largest absolute difference.
-pub fn assert_close(what: &str, actual: &[f64], expected: &[f64], abs_tol: f64, rel_tol: f64) -> f64 {
+pub fn assert_close(
+    what: &str,
+    actual: &[f64],
+    expected: &[f64],
+    abs_tol: f64,
+    rel_tol: f64,
+) -> f64 {
     assert_eq!(actual.len(), expected.len(), "{what}: length");
     let mut worst = 0.0f64;
     for (k, (a, e)) in actual.iter().zip(expected).enumerate() {

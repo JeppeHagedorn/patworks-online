@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PATworks Online beer calibration</title>
+<meta name="claude:search" content="PATworks Online is a browser chemometrics workbench running on the beer near-infrared study. Choose SNV preprocessing, a wavelength window and a cross-validation design, and it fits PCA and PLS models in WebAssembly and shows spectra, RMSECV curve, predicted versus measured, scores and regression coefficients as linked interactive plots. A PLS calibration tool, similar to a small PLS_Toolbox or Unscrambler session.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="masthead">
+  <div>
+    <h1>PATworks Online</h1>
+    <p class="lede">Beer study: 60 visible/NIR spectra, original extract in % Plato. SNV, PCA, PLS and cross-validation run in your browser, in Rust compiled to WebAssembly. Nothing is uploaded.</p>
+  </div>
+  <p class="engine" id="engine" aria-live="polite">Starting WebAssembly…</p>
+</header>
+
+<div class="error" id="error" hidden></div>
+
+<main id="app">
+  <form class="controls" id="controls" aria-label="Model settings">
+    <fieldset>
+      <legend>Preprocessing</legend>
+      <div class="segmented">
+        <input type="radio" name="preprocess" id="preprocess-none" value="none">
+        <label for="preprocess-none">None</label>
+        <input type="radio" name="preprocess" id="preprocess-snv" value="snv" checked>
+        <label for="preprocess-snv">SNV</label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Wavelength window (nm)</legend>
+      <div class="row">
+        <input type="number" id="window-from" min="400" max="2250" step="2" value="400" aria-label="Window start in nm">
+        <span class="dash">to</span>
+        <input type="number" id="window-to" min="400" max="2250" step="2" value="2250" aria-label="Window end in nm">
+        <button type="button" class="preset" data-from="400" data-to="2250">Full</button>
+        <button type="button" class="preset" data-from="400" data-to="1328">400–1328</button>
+        <button type="button" class="preset" data-from="1100" data-to="1328">1100–1328</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Cross-validation</legend>
+      <div class="row">
+        <select id="cv-method" aria-label="Cross-validation design">
+          <option value="venetian">Venetian blinds</option>
+          <option value="contiguous">Contiguous blocks</option>
+          <option value="kfold">Shuffled k-fold</option>
+          <option value="loo">Leave-one-out</option>
+        </select>
+        <label class="inline" for="cv-folds">Folds
+          <input type="number" id="cv-folds" min="2" max="20" step="1" value="5">
+        </label>
+        <label class="inline" for="cv-seed" id="cv-seed-label">Seed
+          <input type="number" id="cv-seed" min="0" max="4294967295" step="1" value="7201">
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Latent variables</legend>
+      <select id="lv" aria-label="Number of latent variables"></select>
+    </fieldset>
+  </form>
+
+  <section class="tiles" aria-label="Model summary">
+    <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="tile-lv">–</span><span class="tile-note" id="tile-lv-note"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note">% Plato, calibration fit</span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="tile-note" id="tile-rmsecv-note">% Plato</span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note">% Plato, 20 test beers</span></div>
+    <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span></div>
+  </section>
+
+  <section class="card wide">
+    <div class="card-head">
+      <div>
+        <h2>Spectra</h2>
+        <p class="hint" id="spectra-hint">Drag across the plot to choose the wavelength window. Double-click for the full range.</p>
+      </div>
+      <div class="card-tools">
+        <div class="segmented small">
+          <input type="radio" name="view" id="view-raw" value="raw" checked>
+          <label for="view-raw">Raw</label>
+          <input type="radio" name="view" id="view-model" value="model">
+          <label for="view-model">As modelled</label>
+        </div>
+        <label class="check" for="show-test"><input type="checkbox" id="show-test" checked> Test set</label>
+        <div class="legend"><span id="ramp-min"></span><i class="ramp" id="ramp"></i><span id="ramp-max"></span><span class="legend-unit">% Plato</span></div>
+      </div>
+    </div>
+    <canvas id="chart-spectra" class="chart tall" role="img" aria-label="Spectra of the calibration and test beers, coloured by original extract"></canvas>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <div class="card-head">
+        <div><h2>Choosing the latent variables</h2><p class="hint">Click a point to use that many latent variables.</p></div>
+        <div class="legend"><span><i class="key key-1 line"></i>RMSEC</span><span><i class="key key-2 line"></i>RMSECV</span></div>
+      </div>
+      <canvas id="chart-rmse" class="chart" role="img" aria-label="RMSEC and RMSECV against the number of latent variables"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div><h2>Predicted against measured</h2><p class="hint" id="predicted-hint"></p></div>
+        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span><i class="key key-3 diamond"></i>Test</span></div>
+      </div>
+      <canvas id="chart-predicted" class="chart" role="img" aria-label="Predicted against measured original extract for cross-validation and test samples"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div><h2>PCA scores</h2><p class="hint" id="pca-hint"></p></div>
+        <div class="card-tools">
+          <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
+          <label class="inline" for="pc-y">y <select id="pc-y"></select></label>
+          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span><i class="key diamond ink"></i>Test</span></div>
+        </div>
+      </div>
+      <canvas id="chart-scores" class="chart" role="img" aria-label="PCA score plot of calibration and test spectra, coloured by original extract"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div><h2>Regression coefficients</h2><p class="hint" id="coef-hint"></p></div>
+      </div>
+      <canvas id="chart-coef" class="chart" role="img" aria-label="PLS regression coefficients against wavelength"></canvas>
+    </section>
+  </div>
+
+  <section class="tables">
+    <details>
+      <summary>Table: errors by number of latent variables</summary>
+      <div class="table-scroll"><table id="table-lv"></table></div>
+    </details>
+    <details>
+      <summary>Table: test set predictions</summary>
+      <div class="table-scroll"><table id="table-test"></table></div>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <p><strong>Data.</strong> L. Nørgaard, A. Saudland, J. Wagner, J. P. Nielsen, L. Munck and S. B. Engelsen (2000). Interval Partial Least-Squares Regression (iPLS): A Comparative Chemometric Study with an Example from Near-Infrared Spectroscopy. <em>Applied Spectroscopy</em> 54(3), 413–419. <a href="https://doi.org/10.1366/0003702001949500">doi:10.1366/0003702001949500</a>. Spectra: Lars Nørgaard, University of Copenhagen Chemometrics (formerly KVL). Extract reference values: Carlsberg A/S. 40 calibration and 20 test beers, the authors' split.</p>
+  <p><strong>Method.</strong> A port of the PATworks MATLAB toolbox: SNV with the population standard deviation, PLS by Improved Kernel PLS algorithm 1 (mean-centred, unscaled), PCA by singular value decomposition, pooled RMSECV. Centring is learned inside every training fold.</p>
+</footer>
+
+<div class="tooltip" id="tooltip" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

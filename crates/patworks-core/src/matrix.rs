@@ -15,14 +15,22 @@ impl Mat {
         if data.len() != rows * cols {
             return Err(Error::new(
                 "patworks:arguments:Size",
-                format!("Expected {rows} x {cols} = {} values, received {}.", rows * cols, data.len()),
+                format!(
+                    "Expected {rows} x {cols} = {} values, received {}.",
+                    rows * cols,
+                    data.len()
+                ),
             ));
         }
         Ok(Self { rows, cols, data })
     }
 
     pub fn zeros(rows: usize, cols: usize) -> Self {
-        Self { rows, cols, data: vec![0.0; rows * cols] }
+        Self {
+            rows,
+            cols,
+            data: vec![0.0; rows * cols],
+        }
     }
 
     /// Build from column vectors of equal length.
@@ -53,7 +61,9 @@ impl Mat {
     }
 
     pub fn column(&self, j: usize) -> Vec<f64> {
-        (0..self.rows).map(|i| self.data[i * self.cols + j]).collect()
+        (0..self.rows)
+            .map(|i| self.data[i * self.cols + j])
+            .collect()
     }
 
     pub fn select_rows(&self, rows: &[usize]) -> Self {
@@ -61,7 +71,11 @@ impl Mat {
         for &i in rows {
             data.extend_from_slice(self.row(i));
         }
-        Self { rows: rows.len(), cols: self.cols, data }
+        Self {
+            rows: rows.len(),
+            cols: self.cols,
+            data,
+        }
     }
 
     /// Columns `start..end` (half-open, 0-based).
@@ -70,7 +84,11 @@ impl Mat {
         for i in 0..self.rows {
             data.extend_from_slice(&self.row(i)[start..end]);
         }
-        Self { rows: self.rows, cols: end - start, data }
+        Self {
+            rows: self.rows,
+            cols: end - start,
+            data,
+        }
     }
 
     pub fn column_means(&self) -> Vec<f64> {

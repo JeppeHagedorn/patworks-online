@@ -3,14 +3,23 @@
 /// Root mean squared error, `sqrt(mean((y - prediction)^2))`.
 pub fn rmse(y: &[f64], prediction: &[f64]) -> f64 {
     let n = y.len() as f64;
-    (y.iter().zip(prediction).map(|(a, b)| (a - b) * (a - b)).sum::<f64>() / n).sqrt()
+    (y.iter()
+        .zip(prediction)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f64>()
+        / n)
+        .sqrt()
 }
 
 /// Coefficient of determination, `1 - SS_res / SS_tot` about the mean of `y`.
 pub fn r2(y: &[f64], prediction: &[f64]) -> f64 {
     let n = y.len() as f64;
     let mean = y.iter().sum::<f64>() / n;
-    let residual: f64 = y.iter().zip(prediction).map(|(a, b)| (a - b) * (a - b)).sum();
+    let residual: f64 = y
+        .iter()
+        .zip(prediction)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum();
     let total: f64 = y.iter().map(|a| (a - mean) * (a - mean)).sum();
     1.0 - residual / total
 }

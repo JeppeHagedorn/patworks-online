@@ -1,0 +1,58 @@
+# Third-party notices
+
+The MIT licence in `LICENSE` covers the code written for this repository. It
+does not relicense the material below, which keeps its original terms.
+
+## PATworks
+
+The Rust code in `crates/patworks-core` is a port of parts of
+[PATworks](https://github.com/JeppeHagedorn/patworks) (MIT licence, same
+author), at commit `987286cd818391c054dcce38a0b74b59a87ae216`. The reference
+cases in `crates/patworks-core/tests/fixtures/patworks_reference.json` are
+copied from its `tests/fixtures/` folder by
+`tools/extract_patworks_fixtures.py`.
+
+## IKPLS
+
+`crates/patworks-core/src/pls.rs` implements the Improved Kernel PLS
+recurrence, algorithm 1. It is a Rust port of PATworks' `fitIKPLS.m`, which
+was adapted from IKPLS 6.1.2.
+
+- Upstream author: Ole-Christian Galbo Engstrøm
+- Upstream project: https://github.com/sm00thix/ikpls
+- Upstream version: 6.1.2
+- Licence: Apache License, Version 2.0; see `IKPLS_LICENSE.txt`.
+
+Changes from upstream: rewritten in Rust for one response, with row-major
+storage, the PATworks stopping rule for unstable components, and explained
+variance computed from scores and loadings. The Python package itself is used
+only by `tools/make_beer_reference.py` to produce independent reference values.
+
+## chemotools
+
+PATworks began as a MATLAB port of
+[chemotools](https://github.com/paucablop/chemotools) (MIT licence,
+Copyright (c) Pau Cabaneros). The SNV reference case comes from chemotools at
+commit `d6e26c5bd5e652722e74d242021f8b327de34599`.
+
+## Beer data
+
+`web/data/beer.json` holds the beer study: visible/near-infrared spectra of 60
+beers (400–2250 nm in 2 nm steps) and their original extract in % Plato, with
+the authors' split into 40 calibration and 20 test samples. The values are
+unchanged from the public iToolbox file `nirbeer.mat`, by way of PATworks'
+`beer.mat` (SHA-256
+`a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f`).
+
+Credit: Lars Nørgaard and the Chemometrics Group at KVL, now the University of
+Copenhagen. The reference extract measurements are credited to Carlsberg A/S.
+
+Cite: L. Nørgaard, A. Saudland, J. Wagner, J. P. Nielsen, L. Munck and
+S. B. Engelsen (2000). Interval Partial Least-Squares Regression (iPLS): A
+Comparative Chemometric Study with an Example from Near-Infrared Spectroscopy.
+*Applied Spectroscopy* 54(3), 413–419.
+[doi:10.1366/0003702001949500](https://doi.org/10.1366/0003702001949500).
+
+The author distribution permits public use with its citation and as-is terms.
+Its original README is kept in `BEER_PUBLIC_README.html.txt`; the source page
+is https://ucphchemometrics.com/186-2/algorithms/.

@@ -45,7 +45,10 @@ fn prepare(beer: &Beer, case: &Value) -> (Mat, Mat) {
 
 fn limit(what: &str, observed: f64, tolerance: f64) {
     println!("    {what:<34} max |difference| {observed:.2e}  (limit {tolerance:.0e})");
-    assert!(observed <= tolerance, "{what}: {observed:e} exceeds {tolerance:e}");
+    assert!(
+        observed <= tolerance,
+        "{what}: {observed:e} exceeds {tolerance:e}"
+    );
 }
 
 #[test]
@@ -73,30 +76,67 @@ fn pls_matches_ikpls_on_beer() {
 
         let fitted = model.predict_all_components(&x).unwrap();
         let predicted = model.predict_all_components(&x_test).unwrap();
-        limit("fitted, 1-10 LV (% Plato)", max_abs_diff(&fitted.data, &flat(&expected["fitted"])), 1e-10);
-        limit("test predictions, 1-10 LV (% Plato)", max_abs_diff(&predicted.data, &flat(&expected["testPredictions"])), 1e-10);
-        let rmsec: Vec<f64> = (0..count).map(|a| metrics::rmse(&beer.y, fitted.row(a))).collect();
-        let rmsep: Vec<f64> = (0..count).map(|a| metrics::rmse(&beer.y_test, predicted.row(a))).collect();
-        limit("RMSEC, 1-10 LV", max_abs_diff(&rmsec, &flat(&expected["rmsec"])), 1e-11);
-        limit("RMSEP, 1-10 LV", max_abs_diff(&rmsep, &flat(&expected["rmsep"])), 1e-11);
+        limit(
+            "fitted, 1-10 LV (% Plato)",
+            max_abs_diff(&fitted.data, &flat(&expected["fitted"])),
+            1e-10,
+        );
+        limit(
+            "test predictions, 1-10 LV (% Plato)",
+            max_abs_diff(&predicted.data, &flat(&expected["testPredictions"])),
+            1e-10,
+        );
+        let rmsec: Vec<f64> = (0..count)
+            .map(|a| metrics::rmse(&beer.y, fitted.row(a)))
+            .collect();
+        let rmsep: Vec<f64> = (0..count)
+            .map(|a| metrics::rmse(&beer.y_test, predicted.row(a)))
+            .collect();
+        limit(
+            "RMSEC, 1-10 LV",
+            max_abs_diff(&rmsec, &flat(&expected["rmsec"])),
+            1e-11,
+        );
+        limit(
+            "RMSEP, 1-10 LV",
+            max_abs_diff(&rmsep, &flat(&expected["rmsep"])),
+            1e-11,
+        );
 
         // Scores and loadings relative to their own scale.
         let scores = flat(&expected["scores"]);
         let scale = scores.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        limit("scores / max |score|", max_abs_diff(&model.x_scores.data, &scores) / scale, 1e-12);
+        limit(
+            "scores / max |score|",
+            max_abs_diff(&model.x_scores.data, &scores) / scale,
+            1e-12,
+        );
         let q = flat(&expected["yLoadings"]);
-        let relative = model.y_loadings.iter().zip(&q).map(|(a, e)| ((a - e) / e).abs()).fold(0.0, f64::max);
+        let relative = model
+            .y_loadings
+            .iter()
+            .zip(&q)
+            .map(|(a, e)| ((a - e) / e).abs())
+            .fold(0.0, f64::max);
         limit("Y loadings, relative", relative, 1e-10);
         for (key, lv) in [("coef2", 2), ("coef6", 6)] {
             let coef = flat(&expected[key]);
             let size = coef.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-            limit(&format!("coefficients, {lv} LV / max |b|"), max_abs_diff(&model.coef_with(lv), &coef) / size, 1e-10);
+            limit(
+                &format!("coefficients, {lv} LV / max |b|"),
+                max_abs_diff(&model.coef_with(lv), &coef) / size,
+                1e-10,
+            );
         }
 
         // Second opinion: scikit-learn's NIPALS reaches the same model by another route.
         let nipals = flat(&expected["sklearnTestPredictions"]);
         let ours: Vec<f64> = (0..6).flat_map(|a| predicted.row(a).to_vec()).collect();
-        limit("vs scikit-learn NIPALS, 1-6 LV", max_abs_diff(&ours, &nipals), 1e-10);
+        limit(
+            "vs scikit-learn NIPALS, 1-6 LV",
+            max_abs_diff(&ours, &nipals),
+            1e-10,
+        );
     }
 }
 
@@ -118,17 +158,31 @@ fn cross_validation_matches_reference_on_beer() {
                 other => panic!("unknown design {other}"),
             };
             let ids = make_fold_ids(x.rows, method, folds).unwrap();
-            let expected_ids: Vec<usize> = flat(&design["foldIds"]).iter().map(|v| *v as usize).collect();
+            let expected_ids: Vec<usize> = flat(&design["foldIds"])
+                .iter()
+                .map(|v| *v as usize)
+                .collect();
             assert_eq!(ids, expected_ids, "fold ids");
 
             let cv = cross_validate_pls(&x, &beer.y, &ids, count, false).unwrap();
             limit(
                 "out-of-fold predictions (% Plato)",
-                max_abs_diff(&cv.out_of_fold_predictions.data, &flat(&design["outOfFoldPredictions"])),
+                max_abs_diff(
+                    &cv.out_of_fold_predictions.data,
+                    &flat(&design["outOfFoldPredictions"]),
+                ),
                 1e-10,
             );
-            limit("RMSECV, 1-10 LV", max_abs_diff(&cv.rmsecv, &flat(&design["rmsecv"])), 1e-11);
-            assert_eq!(cv.best_num_components, number(&design["bestNumComponents"]) as usize, "selected LVs");
+            limit(
+                "RMSECV, 1-10 LV",
+                max_abs_diff(&cv.rmsecv, &flat(&design["rmsecv"])),
+                1e-11,
+            );
+            assert_eq!(
+                cv.best_num_components,
+                number(&design["bestNumComponents"]) as usize,
+                "selected LVs"
+            );
         }
     }
 }
@@ -145,27 +199,56 @@ fn pca_matches_scikit_learn_on_beer() {
         let model = Pca::fit(&x, Some(count)).unwrap();
         let scores = flat(&expected["scores"]);
         let scale = scores.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        limit("scores / max |score|", max_abs_diff(&model.x_scores.data, &scores) / scale, 1e-12);
+        limit(
+            "scores / max |score|",
+            max_abs_diff(&model.x_scores.data, &scores) / scale,
+            1e-12,
+        );
         limit(
             "test scores / max |score|",
-            max_abs_diff(&model.transform(&x_test).unwrap().data, &flat(&expected["testScores"])) / scale,
+            max_abs_diff(
+                &model.transform(&x_test).unwrap().data,
+                &flat(&expected["testScores"]),
+            ) / scale,
             1e-12,
         );
         limit(
             "explained variance ratio",
-            max_abs_diff(&model.explained_variance_ratio, &flat(&expected["explainedVarianceRatio"])),
+            max_abs_diff(
+                &model.explained_variance_ratio,
+                &flat(&expected["explainedVarianceRatio"]),
+            ),
             1e-13,
         );
         let variance = flat(&expected["explainedVariance"]);
-        let relative = model.explained_variance.iter().zip(&variance).map(|(a, e)| ((a - e) / e).abs()).fold(0.0, f64::max);
+        let relative = model
+            .explained_variance
+            .iter()
+            .zip(&variance)
+            .map(|(a, e)| ((a - e) / e).abs())
+            .fold(0.0, f64::max);
         limit("explained variance, relative", relative, 1e-11);
-        limit("first loading", max_abs_diff(model.components.row(0), &flat(&expected["firstComponent"])), 1e-13);
+        limit(
+            "first loading",
+            max_abs_diff(model.components.row(0), &flat(&expected["firstComponent"])),
+            1e-13,
+        );
         let diagnostics = model.diagnostics(&x_test).unwrap();
         let t2 = flat(&expected["testHotellingT2"]);
-        let relative = diagnostics.hotelling_t2.iter().zip(&t2).map(|(a, e)| ((a - e) / e).abs()).fold(0.0, f64::max);
+        let relative = diagnostics
+            .hotelling_t2
+            .iter()
+            .zip(&t2)
+            .map(|(a, e)| ((a - e) / e).abs())
+            .fold(0.0, f64::max);
         limit("test Hotelling T2, relative", relative, 1e-10);
         let q = flat(&expected["testQResiduals"]);
-        let relative = diagnostics.q_residuals.iter().zip(&q).map(|(a, e)| ((a - e) / e).abs()).fold(0.0, f64::max);
+        let relative = diagnostics
+            .q_residuals
+            .iter()
+            .zip(&q)
+            .map(|(a, e)| ((a - e) / e).abs())
+            .fold(0.0, f64::max);
         limit("test Q residuals, relative", relative, 1e-10);
     }
 }
