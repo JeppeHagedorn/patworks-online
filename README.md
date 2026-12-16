@@ -35,6 +35,10 @@ python3 -m http.server 8080 --directory web
 Then open http://localhost:8080. The page cannot run from a `file://` address,
 because browsers refuse to load modules and WebAssembly that way.
 
+With GitHub Pages enabled on the repository (source: GitHub Actions), the
+workflow in `.github/workflows/pages.yml` publishes `web/` on every push to
+`main` that touches it, at https://jeppehagedorn.github.io/patworks-online/.
+
 In the page: choose the preprocessing, drag across the spectra to select a
 wavelength window, pick a cross-validation design, and click a point on the
 RMSECV curve to set the number of latent variables. Hovering a sample in one
