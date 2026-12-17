@@ -15,18 +15,21 @@ copied from its `tests/fixtures/` folder by
 ## IKPLS
 
 `crates/patworks-core/src/pls.rs` implements the Improved Kernel PLS
-recurrence, algorithm 1. It is a Rust port of PATworks' `fitIKPLS.m`, which
-was adapted from IKPLS 6.1.2.
+recurrence, algorithm 1, and `crates/patworks-core/src/pls2.rs` algorithms 1
+and 2 for several responses. Both are Rust ports of PATworks' `fitIKPLS.m`,
+which was adapted from IKPLS 6.1.2.
 
 - Upstream author: Ole-Christian Galbo Engstrøm
 - Upstream project: https://github.com/sm00thix/ikpls
 - Upstream version: 6.1.2
 - Licence: Apache License, Version 2.0; see `IKPLS_LICENSE.txt`.
 
-Changes from upstream: rewritten in Rust for one response, with row-major
+Changes from upstream: rewritten in Rust (`pls.rs` for one response), with row-major
 storage, the PATworks stopping rule for unstable components, and explained
 variance computed from scores and loadings. The Python package itself is used
-only by `tools/make_beer_reference.py` to produce independent reference values.
+only by the tools under `tools/`: `make_beer_reference.py` and
+`make_pls2_reference.py` to produce independent reference values, and
+`bench_python.py` as the benchmark reference.
 
 ## chemotools
 
