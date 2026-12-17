@@ -503,5 +503,25 @@ for (const [reader, names] of [
   check('withReferences refuses the role "constructor" (UNKNOWN_ROLE)', error?.code === "UNKNOWN_ROLE", error?.code ?? "accepted");
 }
 
+// Times are whole milliseconds with the rest cut off, never rounded up, in
+// every reader (isoTime, shared by JCAMP-DX, SPC and OPUS): an SPC Z offset
+// just under a whole second and an OPUS TIM of the same instant agree.
+{
+  const { isoTime } = await import("../web/jcamp.js");
+  const { opusFile } = await import("./page_fixtures.mjs");
+  const day = Date.UTC(2026, 10, 15);
+  const times = [isoTime(day + 0.9996), isoTime(day - 0.0004), isoTime(day + 86399999.9996), isoTime(day + 12.5)].join();
+  check(
+    "isoTime cuts sub-millisecond times off (toward the earlier time), never rounding up",
+    times === ["2026-11-15T00:00:00.000", "2026-11-14T23:59:59.999", "2026-11-15T23:59:59.999", "2026-11-15T00:00:00.012"].join(),
+    times,
+  );
+  const spc = pw.datasets.fromSPC({ name: "z_minutes.spc", bytes: bytesOf("z_minutes.spc") });
+  const spcTime = spc.source.spectra[0].timestamp;
+  const opus = pw.datasets.fromOPUS({ name: "t.0", bytes: opusFile({ first: 2, last: 1, values: [1, 2], date: "15/11/2026", time: "09:37:41.99999928" }) });
+  const opusTime = opus.source.spectra[0].timestamp;
+  check(`an SPC time 0.7 min (float32) after 09:37 and an OPUS TIM 09:37:41.99999928 both read ${spcTime}`, spcTime === "2026-11-15T09:37:41.999" && opusTime === spcTime, `SPC ${spcTime}, OPUS ${opusTime}`);
+}
+
 console.log(failures ? `\n${failures} check(s) failed.` : "\nEvery JCAMP-DX and SPC check passed.");
 process.exit(failures ? 1 : 0);
