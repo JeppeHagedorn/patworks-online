@@ -20,6 +20,7 @@
 // the calling thread. Errors are PatworksError with a stable `code`.
 
 import init, * as engine from "./pkg/patworks_wasm.js";
+import { readSpectraCsv } from "./csv.js";
 
 export const API_VERSION = 1;
 
@@ -231,6 +232,48 @@ export const datasets = {
   /** The same, from JSON already read (Node, tests). */
   fromJSON(json) {
     return Dataset.fromStudy(json);
+  },
+  /**
+   * Spectra from CSV text: one row per spectrum, columns "id", "role"
+   * (calibration/test) and one response column (all optional), then one
+   * column per wavelength with the wavelength as its header. Comma, semicolon
+   * (with decimal comma) or tab. Missing values (empty, NA) are kept as NaN;
+   * fitting refuses them by row id. See csv.js for every rule.
+   * options: { name, response, axisName, axisUnit, delimiter }
+   */
+  fromCSV(text, options = {}) {
+    if (typeof text !== "string") {
+      throw new PatworksError("NO_TEXT", `fromCSV needs the text of a file; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : typeof text}.`);
+    }
+    try {
+      return new Dataset(readSpectraCsv(text, options));
+    } catch (error) {
+      if (error instanceof PatworksError || error?.code) throw new PatworksError(error.code ?? "INVALID_CSV", error.message, error.details);
+      throw new PatworksError("INVALID_CSV", error?.message ?? String(error));
+    }
+  },
+  /** CSV text of a dataset in the layout fromCSV reads (numbers at full precision). */
+  toCSV(dataset) {
+    const quote = (text) => (/[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+    // A unit goes in brackets; a name that itself ends in brackets gets an
+    // empty unit, so that it reads back unchanged.
+    const unit = dataset.responseUnit;
+    const response = !dataset.responseName
+      ? ""
+      : unit
+        ? `${dataset.responseName} ${/[()]/.test(unit) ? `[${unit}]` : `(${unit})`}`
+        : /[)\]]\s*$/.test(dataset.responseName)
+          ? `${dataset.responseName} ()`
+          : dataset.responseName;
+    const header = ["id", "role", ...(response ? [response] : []), ...Array.from(dataset.axis, String)].map(quote).join(",");
+    const lines = [header];
+    for (let i = 0; i < dataset.rows; i++) {
+      const cell = (v) => (Number.isNaN(v) ? "" : String(v)); // Infinity and -Infinity are written as such
+      const values = Array.from(dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols), cell);
+      const y = cell(dataset.y[i]);
+      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...(response ? [y] : []), ...values].join(","));
+    }
+    return lines.join("\n") + "\n";
   },
 };
 

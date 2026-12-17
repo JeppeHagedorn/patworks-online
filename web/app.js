@@ -620,6 +620,60 @@ function updateCode() {
 
 const SCRIPT_STORE = "patworks-online:beer:script";
 let scriptCell = null;
+// Files attached to the script cell: name -> text. Kept in memory only (not
+// in the browser's storage or in saved analyses); they stay on this device.
+const attachedFiles = new Map();
+const MAX_FILE_BYTES = 32e6;
+const MAX_ATTACHED_BYTES = 64e6;
+let attachNotes = [];
+
+/** Text of a file: UTF-8, UTF-16 (with a byte-order mark), or else Windows-1252, which is said. */
+async function readText(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder("utf-16le").decode(bytes) };
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder("utf-16be").decode(bytes) };
+  try {
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+  } catch {
+    return { text: new TextDecoder("windows-1252").decode(bytes), note: `${file.name} is not UTF-8; it was read as Windows-1252.` };
+  }
+}
+
+async function attachFiles(list) {
+  attachNotes = [];
+  for (const file of list) {
+    const total = [...attachedFiles.values()].reduce((sum, text) => sum + text.length, 0);
+    if (file.size > MAX_FILE_BYTES || total + file.size > MAX_ATTACHED_BYTES) {
+      attachNotes.push(`${file.name} (${(file.size / 1e6).toFixed(1)} MB) was not attached: files may be up to ${MAX_FILE_BYTES / 1e6} MB, ${MAX_ATTACHED_BYTES / 1e6} MB in all.`);
+      continue;
+    }
+    try {
+      const { text, note } = await readText(file);
+      attachedFiles.set(file.name, text);
+      if (note) attachNotes.push(note);
+    } catch (error) {
+      attachNotes.push(`${file.name} could not be read: ${error.message}`);
+    }
+  }
+  showAttached();
+}
+
+function showAttached() {
+  const note = $("script-files");
+  note.replaceChildren();
+  if (attachNotes.length) note.append(`${attachNotes.join(" ")} `);
+  if (!attachedFiles.size) return;
+  const names = [...attachedFiles].map(([name, text]) => `${name} (${text.length < 1e6 ? `${Math.ceil(text.length / 1e3)} kB` : `${(text.length / 1e6).toFixed(1)} MB`})`);
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.textContent = "Remove files";
+  clear.addEventListener("click", () => {
+    attachedFiles.clear();
+    attachNotes = [];
+    showAttached();
+  });
+  note.append(`Attached, as files["…"]: ${names.join(", ")}. `, clear);
+}
 
 function setScript(text) {
   state.script = text;
@@ -1881,6 +1935,7 @@ async function start(saved) {
       worker: new URL("script-worker.js", import.meta.url),
       onChange: (text) => setScript(text),
       onSelect: selectById,
+      files: () => Object.fromEntries(attachedFiles),
       beforeRun: () => {
         // A script can read the test references; while blind, say so in the log.
         if (testHidden()) {
@@ -1891,6 +1946,18 @@ async function start(saved) {
     });
     scriptCell.setText(state.script);
     $("script-insert").addEventListener("click", () => scriptCell.replace(analysisCode({ relative: true })));
+    $("script-files-input").addEventListener("change", async (event) => {
+      const list = [...(event.target.files ?? [])];
+      event.target.value = "";
+      await attachFiles(list);
+    });
+    $("script-example").addEventListener("click", () => {
+      // While blind, the example leaves the test references empty.
+      const example = testHidden()
+        ? new pw.Dataset({ ...studyDataset, y: studyDataset.y.map((v, i) => (studyDataset.roles[i] === "test" ? NaN : v)) })
+        : studyDataset;
+      download(testHidden() ? "beer-blind.csv" : "beer.csv", pw.datasets.toCSV(example), "text/csv");
+    });
   } catch (error) {
     $("engine").textContent = "Not running";
     showError("PATworks Online stopped while starting.", ` ${error.message}`);

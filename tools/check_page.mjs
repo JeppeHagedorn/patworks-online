@@ -355,6 +355,27 @@ check(
   /"r2": "NaN"[\s\S]*"Infinity"[\s\S]*"1970-01-01T00:00:00.000Z"/.test(await cell.locator("#script-output pre").first().textContent()),
   true,
 );
+// Attach a CSV (beer, as Example CSV writes it) and analyse it from the script.
+const [example] = await Promise.all([cell.waitForEvent("download"), cell.locator("#script-example").tap()]);
+await cell.setInputFiles("#script-files-input", await example.path());
+await cell.waitForFunction(() => /Attached, as files/.test(document.getElementById("script-files").textContent));
+check("script: an attached file is listed", /Attached, as files\["…"\]: /.test(await cell.textContent("#script-files")), true);
+const attachedName = (await cell.textContent("#script-files")).match(/: (.+?) \(/)[1];
+check(
+  "script: a script fits the attached CSV and gets Appendix A2's RMSEP",
+  await runCell(
+    `const pw = await import("./patworks.js");\nawait pw.load();\nconst data = pw.datasets.fromCSV(files[${JSON.stringify(attachedName)}]);\n` +
+      `const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(data.role("calibration"));\n` +
+      `const e = await pw.evaluate(data.role("test"), await fitted.predict(data.role("test")));\nprint(e.rmse);`,
+  ).then(async (status) => [/^Done/.test(status), Math.abs(Number(await cell.locator("#script-output pre").first().textContent()) - 0.792166593) < 1e-9]),
+  [true, true],
+);
+await runCell('files["not-attached.csv"]');
+check(
+  "script: asking for a file that is not attached names the ones that are",
+  /No attached file is called "not-attached\.csv"\. Attached: "/.test(await cell.locator("#script-output pre.error").textContent()),
+  true,
+);
 await cell.fill("#script", 'print("saved script")');
 // Save something far from the defaults: no preprocessing, a window, shuffled k-fold with a seed.
 await cell.locator('label[for="preprocess-none"]').tap();

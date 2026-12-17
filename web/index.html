@@ -175,15 +175,19 @@
     <div class="card-head">
       <div>
         <h2 id="script-title">Script</h2>
-        <p class="hint">JavaScript against <code>patworks.js</code>, run on this device in a Web Worker, so Stop always works and the page stays usable. <code>console.log</code>, <code>console.table</code>, <code>plot.scatter({x, y})</code> and <code>plot.line({x, ys})</code> write below; <code>select("T2")</code> selects a beer on the page. Each run starts fresh. It is your code running with this page's access, not a sandbox: run only scripts you trust.</p>
+        <p class="hint">JavaScript against <code>patworks.js</code>, run on this device in a Web Worker, so Stop always works and the page stays usable. <code>console.log</code>, <code>console.table</code>, <code>plot.scatter({x, y})</code> and <code>plot.line({x, ys})</code> write below; <code>select("T2")</code> selects a beer on the page. Attached files are in <code>files["name.csv"]</code>; <code>pw.datasets.fromCSV(text)</code> reads spectra from one (<em>Example CSV</em> shows the layout). Each run starts fresh. It is your code running with this page's access, not a sandbox: run only scripts you trust.</p>
       </div>
       <div class="card-tools">
         <button type="button" id="script-run" class="primary">Run</button>
         <button type="button" id="script-stop" disabled>Stop</button>
         <button type="button" id="script-insert">Use the settings above</button>
+        <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,text/csv,text/plain">
+        <label class="button" for="script-files-input">Attach files…</label>
+        <button type="button" id="script-example">Example CSV</button>
       </div>
     </div>
     <textarea id="script" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Script"></textarea>
+    <p class="code-status" id="script-files" aria-live="polite"></p>
     <p class="code-status" id="script-status" aria-live="polite"></p>
     <div class="script-output" id="script-output"></div>
   </section>

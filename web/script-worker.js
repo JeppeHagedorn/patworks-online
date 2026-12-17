@@ -11,6 +11,7 @@
 //   plot.scatter({ x, y, labels?, xLabel?, yLabel?, title? })
 //   plot.line({ x, ys: [[...], ...], names?, xLabel?, yLabel?, title? })
 //   select(id)                                  select a beer on the page, e.g. "T2"
+//   files                                       attached files, name -> text
 
 // At most this many outputs per run: an endless print loop must not flood
 // the page, or Stop could not be pressed.
@@ -81,6 +82,7 @@ const cell = {
     line: (spec) => send({ type: "plot", kind: "line", spec: plain(spec) }),
   },
   select: (id) => send({ type: "select", id: String(id) }),
+  files: Object.freeze({}),
 };
 const NAMES = Object.keys(cell);
 const AsyncFunction = (async () => {}).constructor;
@@ -112,6 +114,16 @@ function lineOf(error) {
 self.onmessage = async ({ data }) => {
   if (data?.type !== "run") return;
   outputs = 0;
+  // Attached files by name; asking for a name that is not attached is an
+  // error that lists the names that are.
+  const attached = Object.freeze(Object.assign(Object.create(null), data.files ?? {}));
+  cell.files = new Proxy(attached, {
+    get(target, name) {
+      if (typeof name !== "string" || name in target || name === "then" || name === "toJSON") return target[name];
+      const names = Object.keys(target);
+      throw new Error(`No attached file is called "${name}". ${names.length ? `Attached: ${names.map((n) => `"${n}"`).join(", ")}.` : "No files are attached: use Attach files…"}`);
+    },
+  });
   const started = performance.now();
   let run;
   try {

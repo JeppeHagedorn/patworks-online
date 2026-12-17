@@ -168,6 +168,70 @@ your code running with the page's access, not a sandbox: run only scripts you
 trust. In blind mode, running a script is logged, because a script can read
 the test references.
 
+## Your own spectra (CSV)
+
+`pw.datasets.fromCSV(text)` reads spectra in this layout, one row per
+spectrum:
+
+```
+id,role,original extract (% Plato),400,402,404,…
+C1,calibration,8.89,0.2513,0.2468,0.2433,…
+T1,test,4.24,0.1786,0.1772,0.1763,…
+```
+
+- Every column whose header is a number is a point on the axis (wavelength or
+  wavenumber), in file order; the axis must be strictly increasing or
+  decreasing, and those columns must be next to each other.
+- The id column (`id`, `sample`, `sample id` or `name`), `role` and one
+  response column are optional. Without an id, rows are named `R1`, `R2`, …;
+  without `role`, every row is calibration (roles: calibration, cal, train,
+  training; test, validation, val, prediction). A column with an empty
+  header, such as the row index pandas or R write, is ignored. The response
+  header can carry its unit as `name (unit)` or `name [unit]`. With more than
+  one candidate response column, name it: `fromCSV(text, { response: "glucose" })`;
+  a candidate that merely counts the rows (1, 2, 3, …) is refused as a
+  likely sample number.
+- One spectrum per column, as many instruments export (first column the
+  axis, then one column per spectrum headed by its id): read it with
+  `fromCSV(text, { layout: "columns" })`. A file in that shape read the
+  default way is refused (`TRANSPOSED`) rather than misread.
+- Comma, semicolon or tab delimited, detected from the header (a semicolon
+  or tab wins over commas, which may be decimal commas). With commas as
+  delimiter the decimal mark is a point; with semicolons or tabs it is
+  decided from the spectral and response cells of the whole file (as Excel
+  writes in Denmark, `0,25`), and a file that mixes `0,25` and `0.25`, or has
+  thousands separators such as `1.234`, is refused (`MIXED_DECIMALS`) rather
+  than guessed. Quoted cells follow RFC 4180; rows that hold only delimiters
+  (as Excel writes below the data) are skipped.
+- Empty cells, `NA` and `NaN` are missing values: kept as NaN, and refused
+  by `fit` and `predict` with the ids of the rows (`NON_FINITE`). Anything
+  else that is not a number is an error naming the line and column
+  (`INVALID_NUMBER`); so are a duplicate id (`DUPLICATE_ID`), an unsorted
+  axis (`AXIS_NOT_MONOTONIC`), an unknown role (`UNKNOWN_ROLE`) and text that
+  is not a file (`NO_TEXT`).
+- Files in the script cell are read as UTF-8, as UTF-16 when they start with
+  a byte-order mark (Excel's "Unicode Text"), and otherwise as Windows-1252,
+  which the cell then says. Files may be up to 32 MB, 64 MB in all.
+
+`pw.datasets.toCSV(dataset)` writes the same layout at full precision. In the
+script cell, *Attach files…* picks files (on an iPad, from Files); a script
+reads them as text from `files["name.csv"]`. *Example CSV* downloads the beer
+study in this layout (while blind, without the test references). Attached
+files stay in memory on the device: they are not stored by the browser, not
+put in saved analyses, and gone after a reload.
+
+```js
+const pw = await import("./patworks.js");
+await pw.load();
+const data = pw.datasets.fromCSV(files["my-spectra.csv"], { axisUnit: "nm" });
+const cal = data.role("calibration");
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 5 })), cal, { folds: 5 });
+console.log(cv.rmse);
+```
+
+The rest of the page (charts, tiles, blind mode) still shows the beer study;
+analysing your own data happens in the script cell for now.
+
 ## Save and open
 
 *Save analysis* offers a JSON file for download (on an iPad, Safari asks
@@ -207,6 +271,10 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
 7. Tap *Save analysis* and keep the file in Files. Reload the page, tap
    *Open analysis…* and pick the file: expect "all 60 saved predictions
    match".
+8. Tap *Example CSV* and keep `beer.csv` in Files. Tap *Attach files…*, pick
+   it, and run
+   `const pw = await import("./patworks.js"); await pw.load(); const d = pw.datasets.fromCSV(files["beer.csv"]); print(d.rows, d.cols);`
+   expecting `60 926`. Then try a CSV of your own.
 
 Record the device, iPadOS version, Safari or home-screen mode, the build id
 and anything that differs.
@@ -270,7 +338,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page: `patworks.js` (public API), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
+| `web/` | The page: `patworks.js` (public API), `csv.js` (CSV reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

@@ -173,6 +173,76 @@ check("xMean is the calibration mean of the transformed spectra (column 101)", M
 scaledModel.free();
 fitted.dispose();
 typed("a disposed model: STALE_HANDLE", await expectError("STALE_HANDLE", () => fitted.predict(test)));
+// CSV: beer written by toCSV and read back by fromCSV gives the same data
+// and bit-identical predictions; the Danish layout (semicolon, decimal comma)
+// too; malformed files give typed errors.
+const csvText = pw.datasets.toCSV(beer);
+const fromCsv = pw.datasets.fromCSV(csvText, { axisUnit: "nm" });
+const same = (a, b) => a.length === b.length && Array.from(a).every((v, i) => Object.is(v, b[i]));
+check(
+  "CSV round trip: ids, roles, axis, spectra and references identical",
+  [same(fromCsv.ids, beer.ids), same(fromCsv.roles, beer.roles), same(fromCsv.axis, beer.axis), same(fromCsv.X, beer.X), same(fromCsv.y, beer.y)].every(Boolean) ? 0 : 1,
+  0,
+);
+const csvFit = await template.fit(fromCsv.role("calibration"));
+const csvPredictions = await csvFit.predict(fromCsv.role("test"));
+csvFit.dispose();
+check("CSV round trip: SNV-PLS4 test predictions bit-identical", maxAbs(csvPredictions.values, handoff.testPredictions) <= 1e-10 && same(csvPredictions.values, (await (async () => {
+  const f = await template.fit(cal);
+  const v = (await f.predict(test)).values;
+  f.dispose();
+  return v;
+})())) ? 0 : 1, 0);
+const danish = csvText
+  .trim()
+  .split("\n")
+  .map((line, k) => (k === 0 ? line.replaceAll(",", ";") : line.split(",").map((cell) => cell.replace(".", ",")).join(";")))
+  .join("\r\n");
+const fromDanish = pw.datasets.fromCSV(danish);
+check("CSV with semicolons and decimal commas reads the same numbers", same(fromDanish.X, beer.X) && same(fromDanish.y, beer.y) ? 0 : 1, 0);
+const csvError = (text, options) => {
+  try {
+    pw.datasets.fromCSV(text, options);
+    return "no error";
+  } catch (error) {
+    return error instanceof pw.PatworksError ? error.code : `untyped ${error}`;
+  }
+};
+check(
+  "CSV errors: no axis, unsorted axis, duplicate id, bad number, two candidate responses, unknown role",
+  JSON.stringify([
+    csvError("id,y\na,1\n"),
+    csvError("id,y,1,3,2\na,1,1,2,3\n"),
+    csvError("id,y,1,2\na,1,1,2\na,2,2,3\n"),
+    csvError("id,y,1,2\na,1,x,2\n"),
+    csvError("id,y,z,1,2\na,1,2,1,2\n"),
+    csvError("id,role,y,1,2\na,training,1,1,2\nb,maybe,1,1,2\n"),
+  ]) === JSON.stringify(["NO_AXIS", "AXIS_NOT_MONOTONIC", "DUPLICATE_ID", "INVALID_NUMBER", "AMBIGUOUS_RESPONSE", "UNKNOWN_ROLE"])
+    ? 0
+    : 1,
+  0,
+);
+check(
+  "CSV real-world variants: pandas index, transposed refused, decimal-comma axis, ids with dots, thousands refused, Excel blank rows",
+  JSON.stringify([
+    pw.datasets.fromCSV(",y,400,402\n0,5.1,0.1,0.2\n1,6.2,0.3,0.4\n2,7,0.5,0.6\n").y[1],
+    csvError("nm,1,2,3\n400,0.1,0.2,0.3\n402,0.1,0.2,0.3\n404,0.1,0.2,0.3\n"),
+    pw.datasets.fromCSV("nm,1,2,3\n400,0.1,0.2,0.3\n402,0.4,0.5,0.6\n", { layout: "columns" }).X[1],
+    Array.from(pw.datasets.fromCSV("id;3999,64;4003,49\na;0,25;0,26\n").axis),
+    pw.datasets.fromCSV("id;y;400;402\nLot 1.2;5,1;0,25;0,26\n").ids[0],
+    csvError("id;y;400;402\na;1.234;0,25;0,26\n"),
+    pw.datasets.fromCSV("id;y;400;402\na;5;0,1;0,2\n;;;\n;;;\n").rows,
+    csvError(undefined),
+  ]) === JSON.stringify([6.2, "TRANSPOSED", 0.4, [3999.64, 4003.49], "Lot 1.2", "MIXED_DECIMALS", 1, "NO_TEXT"])
+    ? 0
+    : 1,
+  0,
+);
+const odd = new pw.Dataset({ ...pw.datasets.fromCSV("id,glucose (enzymatic),1,2\na,1,Infinity,2\n", { response: "glucose (enzymatic)" }) });
+const oddBack = pw.datasets.fromCSV(pw.datasets.toCSV(odd));
+check("CSV round trip keeps a bracketed name and Infinity", oddBack.responseName === odd.responseName && oddBack.X[0] === Infinity ? 0 : 1, 0);
+const gappy = pw.datasets.fromCSV("id,y,1,2,3\na,1.5,1,2,3\nb,2.5,2,NA,1\nc,3.1,3,1,2\n");
+typed("a missing value read from CSV is refused at fit, naming the row: NON_FINITE", await expectError("NON_FINITE", () => pw.pipeline(pw.pls({ components: 1 })).fit(gappy)));
 console.log("");
 
 if (failures) {

@@ -1,0 +1,370 @@
+// Reading spectra from CSV text. No DOM, no engine: used by patworks.js in a
+// page, in the script cell's worker and under Node.
+//
+// Layout "rows" (the default), one row per spectrum, one header row:
+//   id, role, <response name (unit)>, <axis value>, <axis value>, ...
+// Columns whose header is a number form the spectral axis, in file order
+// (strictly increasing or decreasing, next to each other). Of the other
+// columns, the id ("id", "sample", "sample id", "name"), "role"
+// (calibration/test) and one response column are optional; a column with an
+// empty header (a pandas or R row index) is ignored. Layout "columns" reads
+// the transposed export of many instruments: the first column is the axis,
+// every other column one spectrum, its header the spectrum's id.
+//
+// Delimiter: comma, semicolon or tab, detected from the header (semicolon or
+// tab wins over comma when present). Decimal mark: always "." with commas as
+// delimiter; with semicolons or tabs it is decided from the numbers of the
+// whole file, and a file that mixes "1,5" and "1.5" is refused rather than
+// guessed. Empty cells, NA and NaN are missing values (NaN): fitting refuses
+// them, naming the rows. Anything else that is not a number is an error with
+// its line and column.
+
+export class CsvError extends Error {
+  constructor(code, message, details) {
+    super(message);
+    this.name = "PatworksError";
+    this.code = code;
+    if (details !== undefined) this.details = details;
+  }
+}
+
+export const LIMITS = Object.freeze({ characters: 64e6, rows: 200000, cells: 50e6 });
+
+/**
+ * Split CSV text into rows of cells (RFC 4180 quoting; CRLF, LF or CR).
+ * Each row carries the physical line it starts on. Rows whose cells are all
+ * blank (as Excel writes for formatted empty rows) are skipped.
+ */
+export function splitCsv(text, delimiter) {
+  if (text.length > LIMITS.characters) {
+    throw new CsvError("TOO_LARGE", `The file has ${text.length} characters; the limit is ${LIMITS.characters}.`);
+  }
+  if (text.includes("\u0000")) {
+    throw new CsvError("ENCODING", "The file contains NUL characters: it is probably UTF-16 (Excel 'Unicode Text'). Save it as 'CSV UTF-8'.");
+  }
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  let cells = 0;
+  let line = 1;
+  let rowLine = 1;
+  const finishRow = () => {
+    row.push(cell);
+    cell = "";
+    if (row.some((c) => c.trim() !== "")) {
+      rows.push({ cells: row, line: rowLine });
+      cells += row.length;
+      if (rows.length > LIMITS.rows) throw new CsvError("TOO_LARGE", `More than ${LIMITS.rows} rows.`);
+      if (cells > LIMITS.cells) throw new CsvError("TOO_LARGE", `More than ${LIMITS.cells} cells.`);
+    }
+    row = [];
+  };
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0; // byte-order mark
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else {
+        if (c === "\n" || (c === "\r" && text[i + 1] !== "\n")) line++;
+        cell += c;
+      }
+    } else if (c === '"' && cell.trim() === "") {
+      quoted = true;
+      cell = "";
+    } else if (c === delimiter) {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      finishRow();
+      line++;
+      rowLine = line;
+    } else cell += c;
+  }
+  if (quoted) throw new CsvError("INVALID_CSV", `A quoted cell that starts on line ${rowLine} is not closed.`, { line: rowLine });
+  finishRow();
+  return rows;
+}
+
+/** The delimiter of the header line: semicolon or tab if either appears outside quotes, else comma. */
+export function detectDelimiter(text) {
+  const end = text.search(/\r|\n/);
+  const header = end < 0 ? text : text.slice(0, end);
+  const counts = { ",": 0, ";": 0, "\t": 0 };
+  let quoted = false;
+  for (const c of header) {
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && c in counts) counts[c]++;
+  }
+  // Commas can be decimal marks in a semicolon or tab file; the reverse
+  // does not happen, so the rarer separators win when present.
+  if (counts[";"] || counts["\t"]) return counts[";"] >= counts["\t"] ? ";" : "\t";
+  if (counts[","]) return ",";
+  throw new CsvError("INVALID_CSV", "The header has no comma, semicolon or tab between columns.");
+}
+
+const COMMA_DECIMAL = /^[+-]?(\d+,\d*|,\d+)([eE][+-]?\d+)?$/;
+const DOT_DECIMAL = /^[+-]?(\d+\.\d*|\.\d+)([eE][+-]?\d+)?$/;
+const INTEGER = /^[+-]?\d+([eE][+-]?\d+)?$/;
+const MISSING = /^(|na|nan|n\/a)$/i;
+const INFINITE = /^[+-]?inf(inity)?$/i;
+
+/** A number parser for one decimal mark; undefined for text that is not a number. */
+function numberParser(mark) {
+  return (raw) => {
+    const text = raw.trim();
+    if (MISSING.test(text)) return NaN;
+    if (INFINITE.test(text)) return text.startsWith("-") ? -Infinity : Infinity;
+    if (INTEGER.test(text)) return Number(text);
+    if (mark === "," ? COMMA_DECIMAL.test(text) : DOT_DECIMAL.test(text)) return Number(text.replace(",", "."));
+    return undefined;
+  };
+}
+
+/** True when a header could be a number with either decimal mark. */
+const looksNumeric = (text) => {
+  const t = text.trim();
+  return t !== "" && (INTEGER.test(t) || COMMA_DECIMAL.test(t) || DOT_DECIMAL.test(t));
+};
+
+/**
+ * The decimal mark of a semicolon or tab file, from its numeric cells. A
+ * comma-delimited file always uses ".". Mixed marks are refused.
+ */
+function decimalMark(delimiter, tokens) {
+  if (delimiter === ",") return ".";
+  let commas = 0;
+  let dots = 0;
+  for (const token of tokens) {
+    const t = token.trim();
+    if (COMMA_DECIMAL.test(t)) commas++;
+    else if (DOT_DECIMAL.test(t)) dots++;
+  }
+  if (commas && dots) {
+    throw new CsvError(
+      "MIXED_DECIMALS",
+      `The numbers use both "," (${commas} cells) and "." (${dots} cells) as decimal mark; thousands separators such as 1.234 are not supported. Export the numbers without thousands separators.`,
+    );
+  }
+  return commas ? "," : ".";
+}
+
+const ROLES = {
+  calibration: "calibration",
+  cal: "calibration",
+  train: "calibration",
+  training: "calibration",
+  test: "test",
+  validation: "test",
+  val: "test",
+  prediction: "test",
+};
+const ID_NAMES = new Set(["id", "sample", "sample id", "sample_id", "sampleid", "name"]);
+
+/** "original extract (% Plato)" -> name and unit; "extract (orig) ()" keeps the parentheses in the name. */
+export function nameAndUnit(header) {
+  const match = /^(.*?)\s*\[([^[\]]*)\]\s*$/.exec(header) ?? /^(.*?)\s*\(([^()]*)\)\s*$/.exec(header);
+  return match ? { name: match[1].trim() || header.trim(), unit: match[2].trim() } : { name: header.trim(), unit: "" };
+}
+
+function checkAxis(axis, names) {
+  if (axis.length < 2) return;
+  const step = Math.sign(axis[1] - axis[0]);
+  for (let k = 1; k < axis.length; k++) {
+    if (step === 0 || Math.sign(axis[k] - axis[k - 1]) !== step) {
+      throw new CsvError("AXIS_NOT_MONOTONIC", `The axis must be strictly increasing or decreasing; it is not at ${names(k)}.`);
+    }
+  }
+}
+
+/** 0, 1, 2, ... or 1, 2, 3, ...: row numbers, not a measured quantity. */
+const isCounter = (values) => values.length > 2 && values.every((v, i) => v === i + values[0]) && (values[0] === 0 || values[0] === 1);
+
+function readRows(rows, delimiter, options) {
+  const header = rows[0].cells.map((h) => h.trim());
+  const axisColumns = [];
+  const otherColumns = [];
+  header.forEach((h, j) => (looksNumeric(h) ? axisColumns : otherColumns).push(j));
+  if (axisColumns.length < 2) {
+    throw new CsvError("NO_AXIS", "At least two columns must have numbers as headers (the wavelengths or wavenumbers). For one spectrum per column, use { layout: \"columns\" }.");
+  }
+  const first = axisColumns[0];
+  const last = axisColumns[axisColumns.length - 1];
+  if (last - first + 1 !== axisColumns.length) {
+    throw new CsvError("INVALID_CSV", "The columns with numbers as headers must be next to each other (the spectrum), with id, role and response columns before or after them.");
+  }
+
+  const lower = (j) => header[j].toLowerCase();
+  const idColumn = otherColumns.find((j) => ID_NAMES.has(lower(j)));
+  const roleColumn = otherColumns.find((j) => lower(j) === "role");
+  const unnamed = otherColumns.filter((j) => header[j] === "");
+  const rest = otherColumns.filter((j) => j !== idColumn && j !== roleColumn && header[j] !== "");
+  let responseColumn;
+  if (options.response !== undefined) {
+    responseColumn = rest.find((j) => header[j] === options.response || nameAndUnit(header[j]).name === options.response);
+    if (responseColumn === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
+  } else if (rest.length === 1) {
+    responseColumn = rest[0];
+  } else if (rest.length > 1) {
+    throw new CsvError(
+      "AMBIGUOUS_RESPONSE",
+      `Several columns could be the response (${rest.map((j) => `"${header[j]}"`).join(", ")}); name one with { response: "..." }.`,
+    );
+  }
+
+  const body = rows.slice(1);
+  const mark = decimalMark(delimiter, [
+    ...axisColumns.map((j) => header[j]),
+    ...body.flatMap(({ cells }) => [...axisColumns.map((j) => cells[j] ?? ""), ...(responseColumn !== undefined ? [cells[responseColumn] ?? ""] : [])]),
+  ]);
+  const parse = numberParser(mark);
+  const where = (line, j) => `Line ${line}, column "${header[j]}"`;
+  const number = (cells, j, line) => {
+    const value = parse(cells[j]);
+    if (value === undefined) {
+      const hint = mark === "," && DOT_DECIMAL.test(cells[j].trim()) ? ' (this file uses "," as decimal mark)' : mark === "." && COMMA_DECIMAL.test(cells[j].trim()) ? ' (this file uses "." as decimal mark)' : "";
+      throw new CsvError("INVALID_NUMBER", `${where(line, j)}: "${cells[j]}" is not a number${hint}.`, { line, column: header[j] });
+    }
+    return value;
+  };
+
+  const axis = Float64Array.from(axisColumns, (j) => parse(header[j]));
+  checkAxis(axis, (k) => `"${header[axisColumns[k]]}"`);
+
+  const n = body.length;
+  const p = axis.length;
+  const X = new Float64Array(n * p);
+  const y = new Float64Array(n).fill(NaN);
+  const ids = [];
+  const roles = [];
+  const sourceRows = [];
+  const lines = [];
+  body.forEach(({ cells, line }, i) => {
+    if (cells.length !== header.length) {
+      throw new CsvError("INVALID_CSV", `Line ${line} has ${cells.length} cells; the header has ${header.length}.`, { line });
+    }
+    for (let k = 0; k < p; k++) X[i * p + k] = number(cells, axisColumns[k], line);
+    if (responseColumn !== undefined) y[i] = number(cells, responseColumn, line);
+    const id = idColumn !== undefined ? cells[idColumn].trim() : `R${i + 1}`;
+    if (id === "") throw new CsvError("INVALID_CSV", `Line ${line} has no id.`, { line });
+    ids.push(id);
+    if (roleColumn !== undefined) {
+      const role = ROLES[cells[roleColumn].trim().toLowerCase()];
+      if (!role) throw new CsvError("UNKNOWN_ROLE", `Line ${line}: role "${cells[roleColumn]}" is not calibration or test.`, { line });
+      roles.push(role);
+    } else roles.push("calibration");
+    sourceRows.push(i);
+    lines.push(line);
+  });
+
+  // A response that counts rows (1, 2, 3, ...) is a sample number, not a
+  // measurement; so is a transposed file's sample axis. Refuse, explaining.
+  if (responseColumn !== undefined && options.response === undefined && isCounter(Array.from(y))) {
+    throw new CsvError(
+      "AMBIGUOUS_RESPONSE",
+      `The column "${header[responseColumn]}" counts the rows (${y[0]}, ${y[1]}, ${y[2]}, ...): is it a sample number? Name the response with { response: "..." }, or call that column "id".`,
+    );
+  }
+  // A transposed export: numbered columns (1, 2, 3, ...) and one column named
+  // like an axis whose values run monotonically. Channel-numbered spectra
+  // with a real response (even sorted by it) do not match: their response
+  // column is not named like an axis.
+  const axisName = /^(nm|wavelength|wave length|wavenumber|wave number|wavenumbers|cm-1|cm\^-1|cm⁻¹|1\/cm|lambda|λ|x|axis|channel|pixel)\b/i;
+  if (isCounter(Array.from(axis)) && responseColumn !== undefined && n > 2 && axisName.test(header[responseColumn])) {
+    const values = Array.from(y);
+    const monotonic = values.every((v, i) => i === 0 || v > values[i - 1]) || values.every((v, i) => i === 0 || v < values[i - 1]);
+    if (monotonic) {
+      throw new CsvError(
+        "TRANSPOSED",
+        `The headers ${axis[0]}, ${axis[1]}, ${axis[2]}, ... look like sample numbers and "${header[responseColumn]}" like wavelengths: is there one spectrum per column? Then use { layout: "columns" }.`,
+      );
+    }
+  }
+
+  const seen = new Map();
+  ids.forEach((id, i) => {
+    if (seen.has(id)) throw new CsvError("DUPLICATE_ID", `The id "${id}" appears on line ${seen.get(id)} and line ${lines[i]}.`, { id });
+    seen.set(id, lines[i]);
+  });
+  const response = responseColumn !== undefined ? nameAndUnit(header[responseColumn]) : { name: "", unit: "" };
+  return {
+    axis,
+    responseName: response.name,
+    responseUnit: response.unit,
+    X,
+    y,
+    ids,
+    roles,
+    sourceRows,
+    source: { file: options.name ?? null, layout: "rows", delimiter, decimalMark: mark, ignoredColumns: unnamed.length },
+  };
+}
+
+function readColumns(rows, delimiter, options) {
+  const header = rows[0].cells.map((h) => h.trim());
+  if (header.length < 2) throw new CsvError("INVALID_CSV", "With one spectrum per column, there must be an axis column and at least one spectrum column.");
+  const body = rows.slice(1);
+  const mark = decimalMark(delimiter, body.flatMap(({ cells }) => cells));
+  const parse = numberParser(mark);
+  const p = body.length;
+  const n = header.length - 1;
+  const axis = new Float64Array(p);
+  const X = new Float64Array(n * p);
+  body.forEach(({ cells, line }, k) => {
+    if (cells.length !== header.length) throw new CsvError("INVALID_CSV", `Line ${line} has ${cells.length} cells; the header has ${header.length}.`, { line });
+    const value = parse(cells[0]);
+    if (value === undefined || !Number.isFinite(value)) {
+      throw new CsvError("INVALID_NUMBER", `Line ${line}, first column: "${cells[0]}" is not an axis value.`, { line });
+    }
+    axis[k] = value;
+    for (let i = 0; i < n; i++) {
+      const v = parse(cells[i + 1]);
+      if (v === undefined) throw new CsvError("INVALID_NUMBER", `Line ${line}, column "${header[i + 1]}": "${cells[i + 1]}" is not a number.`, { line, column: header[i + 1] });
+      X[i * p + k] = v;
+    }
+  });
+  if (p < 2) throw new CsvError("NO_AXIS", "There must be at least two axis values (rows).");
+  checkAxis(axis, (k) => `line ${body[k].line}`);
+  const ids = header.slice(1).map((h, i) => h || `R${i + 1}`);
+  const seen = new Set();
+  for (const id of ids) {
+    if (seen.has(id)) throw new CsvError("DUPLICATE_ID", `The spectrum "${id}" appears twice in the header.`, { id });
+    seen.add(id);
+  }
+  return {
+    axis,
+    responseName: "",
+    responseUnit: "",
+    X,
+    y: new Float64Array(n).fill(NaN),
+    ids,
+    roles: ids.map(() => "calibration"),
+    sourceRows: ids.map((_, i) => i),
+    source: { file: options.name ?? null, layout: "columns", delimiter, decimalMark: mark, ignoredColumns: 0 },
+  };
+}
+
+/**
+ * Parse spectra from CSV text into the fields of a patworks.js Dataset.
+ * options: { layout: "rows" | "columns", delimiter, response, name,
+ *            axisName, axisUnit }
+ */
+export function readSpectraCsv(text, options = {}) {
+  const delimiter = options.delimiter ?? detectDelimiter(text);
+  const rows = splitCsv(text, delimiter);
+  if (rows.length < 2) throw new CsvError("INVALID_CSV", "There must be a header row and at least one more row.");
+  const layout = options.layout ?? "rows";
+  if (layout !== "rows" && layout !== "columns") throw new CsvError("INVALID_OPTION", `layout must be "rows" or "columns", not "${layout}".`);
+  const fields = layout === "rows" ? readRows(rows, delimiter, options) : readColumns(rows, delimiter, options);
+  return {
+    name: options.name ?? "imported",
+    axisName: options.axisName ?? "Axis",
+    axisUnit: options.axisUnit ?? "",
+    ...fields,
+  };
+}

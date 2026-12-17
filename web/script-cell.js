@@ -154,7 +154,7 @@ function renderPlot(kind, spec, charts) {
  * worker (URL of script-worker.js), onChange(text), onSelect(id) -> error
  * text or null, beforeRun().
  */
-export function attachScriptCell({ textarea, run, stop, status, output, worker: workerUrl, onChange, onSelect, beforeRun }) {
+export function attachScriptCell({ textarea, run, stop, status, output, worker: workerUrl, onChange, onSelect, beforeRun, files = () => ({}) }) {
   let worker = null;
   let workerReady = false;
   let started = 0;
@@ -260,7 +260,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
     run.disabled = true;
     stop.disabled = false;
     setStatus("Running…");
-    worker.postMessage({ type: "run", code: textarea.value });
+    worker.postMessage({ type: "run", code: textarea.value, files: files() });
   };
 
   run.addEventListener("click", start);
