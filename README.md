@@ -1748,9 +1748,11 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `modelSelection.permutationTest`: a pipeline template is cross-validated
   with `cv` (split, `scoring`, `aggregation`, `weights`), or a function
   `(dataset) => number | { score, scoring }` does everything that learns
-  itself (a gridSearch or nestedValidate result can be returned as it is;
-  its fitted pipelines are disposed once its score is read, so memory stays
-  flat over the shuffles). The responses are shuffled `numPermutations`
+  itself (a nestedValidate result can be returned as it is; a gridSearch
+  result has `bestScore`, not `score`, so return `{ score: search.bestScore,
+  scoring: search.scoring }`, as PATworks reads only `Score`; fitted
+  pipelines of a returned result are disposed once its score is read, so
+  memory stays flat over the shuffles). The responses are shuffled `numPermutations`
   times (199; at most 100000, `pw.MAX_PERMUTATIONS`, which also bounds
   supplied orders) on MATLAB's `mt19937ar` stream from `seed` (2300),
   within `exchangeabilityBlocks` and moving whole `groups` (`true`: the
