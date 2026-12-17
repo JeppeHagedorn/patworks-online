@@ -1,0 +1,98 @@
+//! MATLAB's `RandStream('mt19937ar', 'Seed', s)`: the Mersenne Twister of
+//! Matsumoto and Nishimura (1998), `init_genrand` seeding, and `rand` as
+//! `genrand_res53` (53-bit doubles from two 32-bit outputs). MATLAB maps seed
+//! 0 to the reference default 5489, so `rng default; rand` gives
+//! 0.8147236863931789, as NumPy's `RandomState(5489).random_sample()`.
+//!
+//! `randi(imax)` is `ceil(imax * rand)`, which reproduces MATLAB's
+//! documented `rng default; randi(10, 1, 5)` = `9 10 2 10 7`. Used for the
+//! batch bootstrap of `regressionStatistics`, whose upstream test resamples
+//! by hand with the same stream.
+
+const N: usize = 624;
+const M: usize = 397;
+
+pub struct Mt19937 {
+    state: [u32; N],
+    index: usize,
+}
+
+impl Mt19937 {
+    /// The stream MATLAB creates for `Seed` (0 means 5489).
+    pub fn matlab(seed: u32) -> Self {
+        Self::init_genrand(if seed == 0 { 5489 } else { seed })
+    }
+
+    /// Reference `init_genrand`.
+    pub fn init_genrand(seed: u32) -> Self {
+        let mut state = [0u32; N];
+        state[0] = seed;
+        for i in 1..N {
+            let prev = state[i - 1];
+            state[i] = 1812433253u32
+                .wrapping_mul(prev ^ (prev >> 30))
+                .wrapping_add(i as u32);
+        }
+        Self { state, index: N }
+    }
+
+    /// Reference `genrand_int32`.
+    pub fn next_u32(&mut self) -> u32 {
+        const UPPER: u32 = 0x8000_0000;
+        const LOWER: u32 = 0x7fff_ffff;
+        const MATRIX_A: u32 = 0x9908_b0df;
+        if self.index >= N {
+            for k in 0..N {
+                let y = (self.state[k] & UPPER) | (self.state[(k + 1) % N] & LOWER);
+                let mag = if y & 1 == 1 { MATRIX_A } else { 0 };
+                self.state[k] = self.state[(k + M) % N] ^ (y >> 1) ^ mag;
+            }
+            self.index = 0;
+        }
+        let mut y = self.state[self.index];
+        self.index += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c_5680;
+        y ^= (y << 15) & 0xefc6_0000;
+        y ^ (y >> 18)
+    }
+
+    /// `rand`: reference `genrand_res53`, in [0, 1).
+    pub fn rand(&mut self) -> f64 {
+        let a = (self.next_u32() >> 5) as f64;
+        let b = (self.next_u32() >> 6) as f64;
+        (a * 67108864.0 + b) / 9007199254740992.0
+    }
+
+    /// `randi(imax)`: an integer in 1..=imax.
+    pub fn randi(&mut self, imax: usize) -> usize {
+        ((self.rand() * imax as f64).ceil() as usize).clamp(1, imax)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_matlab_default_stream() {
+        // rng default; rand(1, 5) (NumPy RandomState(5489) gives the same bits).
+        let mut s = Mt19937::matlab(0);
+        let expected = [
+            0.8147236863931789,
+            0.9057919370756192,
+            0.12698681629350606,
+            0.9133758561390194,
+            0.6323592462254095,
+        ];
+        for e in expected {
+            assert_eq!(s.rand(), e);
+        }
+        // rng default; randi(10, 1, 5) in MATLAB's documentation.
+        let mut s = Mt19937::matlab(0);
+        let draws: Vec<usize> = (0..5).map(|_| s.randi(10)).collect();
+        assert_eq!(draws, [9, 10, 2, 10, 7]);
+        // rng(1); rand
+        assert_eq!(Mt19937::matlab(1).rand(), 0.417022004702574);
+    }
+}

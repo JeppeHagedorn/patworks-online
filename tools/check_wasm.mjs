@@ -8,6 +8,7 @@
 // Exits non-zero when a difference exceeds its limit.
 
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as wasm from "../web/pkg/patworks_wasm.js";
 import { analyze, prepareStudy, nearestIndex } from "../web/analysis.js";
@@ -853,6 +854,371 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
   fitSplit.dispose();
   console.log(`      SNV-PLS4 on the DUPLEX split: RMSEP ${scoredSplit.rmse.toFixed(4)} % Plato over ${scoredSplit.n} test beers`);
   typed("assignRoles to an unknown role: INVALID_OPTION", await expectError("INVALID_OPTION", () => beer.assignRoles(split, { rest: "validation" })));
+}
+// Regression metrics (patworks.metrics.evaluate) and regressionStatistics
+// through the API: the cases of PATworks' MATLAB tests
+// (tools/extract_metrics_fixtures.py) and the independent scikit-learn /
+// SciPy / pandas reference (tools/make_metrics_reference.py).
+console.log("\npatworks.js API, regression metrics and regressionStatistics");
+{
+  const fixture = (name) => JSON.parse(readFileSync(root + `crates/patworks-core/tests/fixtures/${name}`, "utf8"), (key, value) => (value === null && key !== "weights" && key !== "error" ? NaN : value));
+  const upstream = fixture("metrics_patworks.json");
+  const independent = fixture("metrics_reference.json");
+  // Worst difference relative to max(1, |expected|); NaN must match NaN.
+  const worstOf = (pairs) => {
+    let worst = 0;
+    for (const [a, e] of pairs) {
+      if (Number.isNaN(e) || Number.isNaN(a)) {
+        if (!(Number.isNaN(e) && Number.isNaN(a))) return Infinity;
+        continue;
+      }
+      worst = Math.max(worst, Math.abs(a - e) / Math.max(1, Math.abs(e)));
+    }
+    return worst;
+  };
+  const SCORES = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias"];
+  const scoresOf = (t, p, w) => {
+    const out = wasm.regressionScores(Float64Array.from(t), Float64Array.from(p), w ? Float64Array.from(w) : new Float64Array(0));
+    return Object.fromEntries(SCORES.map((key, k) => [key, out[k]]));
+  };
+  const columnOf = (rows, j) => rows.map((row) => row[j]);
+  // A one-column dataset to score through pw.evaluate.
+  const scoringData = (truth, groups) =>
+    new pw.Dataset({
+      name: "metrics",
+      axis: Float64Array.from([1]),
+      axisName: "x",
+      axisUnit: "",
+      responseName: "y",
+      responseUnit: "",
+      X: new Float64Array(truth.length),
+      y: Float64Array.from(truth),
+      ids: truth.map((_, i) => `r${i}`),
+      roles: truth.map(() => "calibration"),
+      sourceRows: truth.map((_, i) => i),
+      ...(groups ? { groups } : {}),
+    });
+
+  // PATworks' evaluate cases through the engine (each response separately, then the mean).
+  let worst = 0;
+  let errors = 0;
+  let cases = 0;
+  // PredictionSize needs matrices of different widths, which pw.evaluate
+  // (one response) cannot receive; Rust checks it (tests/metrics_reference.rs).
+  for (const c of upstream.evaluate.filter((c) => c.error !== "patworks:metrics:PredictionSize")) {
+    const cols = c.truth[0].length;
+    try {
+      const per = Array.from({ length: cols }, (_, j) => scoresOf(columnOf(c.truth, j), columnOf(c.prediction, j), c.weights)[c.metric]);
+      if (c.error) {
+        errors++;
+        continue;
+      }
+      const value = per.reduce((a, b) => a + b, 0) / cols;
+      const diff = Number.isNaN(c.expected) ? (Number.isNaN(value) ? 0 : Infinity) : Math.abs(value - c.expected);
+      const ok = diff <= c.absTol || diff <= c.relTol * Math.abs(c.expected);
+      if (!ok) {
+        errors++;
+        console.log(`      ${c.name}: ${value} vs ${c.expected}`);
+      }
+      if (c.perOutput) worst = Math.max(worst, worstOf(per.map((v, j) => [v, c.perOutput[j]])));
+      cases++;
+    } catch (error) {
+      if (!c.error || !error.message.includes(c.error)) {
+        errors++;
+        console.log(`      ${c.name}: ${error.message}`);
+      }
+      cases++;
+    }
+  }
+  check(`PATworks metric tests (${cases} cases, their tolerances)`, errors, 0);
+  const definitions = upstream.definition.map((c) => {
+    try {
+      const d = pw.metricDefinition(c.name);
+      return !c.error && Object.entries(c.expected).every(([k, v]) => d[k] === v) ? 0 : 1;
+    } catch (error) {
+      return c.error && error.code === "UNKNOWN_METRIC" && error.message.includes(c.error) ? 0 : 1;
+    }
+  });
+  check(`PATworks definition cases (${definitions.length})`, definitions.reduce((a, b) => a + b, 0), 0);
+
+  // regressionStatistics: PATworks' cases (checks, row counts, errors).
+  const statistics = async (c) => pw.regressionStatistics(c.observed, c.predicted, c.options);
+  let failed = 0;
+  for (const c of upstream.regressionStatistics) {
+    let r;
+    try {
+      r = await statistics(c);
+    } catch (error) {
+      if (!c.error || !error.message.includes(c.error)) {
+        failed++;
+        console.log(`      ${c.name}: ${error.message}`);
+      }
+      continue;
+    }
+    if (c.error) {
+      failed++;
+      console.log(`      ${c.name}: no error (expected ${c.error})`);
+      continue;
+    }
+    for (const k of c.checks ?? []) {
+      const rows = r[k.table].filter((row) => Object.entries(k.where ?? {}).every(([key, v]) => row[key] === v));
+      const bad =
+        rows.length !== k.expected.length ||
+        rows.some((row, i) => {
+          const [a, e] = [row[k.column], k.expected[i]];
+          if (typeof e === "string") return a !== e;
+          if (Number.isNaN(e)) return !Number.isNaN(a);
+          const d = Math.abs(a - e);
+          return !(d <= k.absTol || d <= (k.relTol ?? 0) * Math.abs(e));
+        });
+      if (bad) {
+        failed++;
+        console.log(`      ${c.name}: ${k.table}.${k.column} ${JSON.stringify(rows.map((row) => row[k.column]))} vs ${JSON.stringify(k.expected)}`);
+      }
+    }
+    for (const [table, count] of Object.entries(c.rows ?? {})) if (r[table].length !== count) failed++;
+    if (c.rmseIdentity && r.summary.some((s) => Math.abs(s.rmse ** 2 - (s.bias ** 2 + ((s.n - 1) / s.n) * s.sep ** 2)) > c.rmseIdentity)) failed++;
+    if (c.residuals && worstOf(Array.from(r.residuals, (v, i) => [v, c.residuals[i]])) !== 0) failed++;
+  }
+  check(`PATworks regressionStatistics tests (${upstream.regressionStatistics.length} cases)`, failed, 0);
+
+  // Independent reference: every metric, weighted and not, n = 1 and 2, constant references.
+  const pairs = [];
+  for (const c of independent.evaluate) {
+    const cols = c.truth[0].length;
+    for (let j = 0; j < cols; j++) {
+      const s = scoresOf(columnOf(c.truth, j), columnOf(c.prediction, j), c.weights);
+      for (const key of SCORES) pairs.push([s[key], c.expected[key].perOutput[j]]);
+    }
+    if (cols === 1) {
+      // The same through pw.evaluate (one response).
+      const data = scoringData(columnOf(c.truth, 0));
+      const scored = await pw.evaluate(data, { ids: data.ids, values: Float64Array.from(columnOf(c.prediction, 0)) }, c.weights ? { weights: c.weights } : {});
+      for (const key of SCORES) pairs.push([scored[key], c.expected[key].perOutput[0]]);
+    }
+  }
+  check(`evaluate metrics vs scikit-learn/SciPy (${independent.evaluate.length} cases), relative`, worstOf(pairs), 1e-12);
+
+  // Groups and weights through pw.evaluate: pooled, per group, and the three summaries.
+  const groupPairs = [];
+  let groupShape = 0;
+  for (const c of independent.grouped) {
+    const data = scoringData(c.truth, c.groups);
+    const scored = await pw.evaluate(data, { ids: data.ids, values: Float64Array.from(c.prediction) }, { by: "group", ...(c.weights ? { weights: c.weights } : {}) });
+    for (const key of SCORES) groupPairs.push([scored[key], c.pooled[key]]);
+    for (const g of scored.byGroup) {
+      const e = c.byGroup[g.group];
+      for (const key of SCORES) groupPairs.push([g[key], e ? e[key] : NaN]);
+    }
+    for (const key of ["pooled", "equalGroup", "meanGroup"]) groupPairs.push([scored.rmseByGroup[key], c.rmseByGroup[key]]);
+    if (scored.rmseByGroup.groups !== c.rmseByGroup.groups || scored.byGroup.length !== Object.keys(c.byGroup).length) groupShape++;
+    if (c.weights && Math.abs(scored.rows.reduce((t, row) => t + row.squaredErrorShare, 0) - 1) > 1e-12) groupShape++;
+  }
+  check(`evaluate by group with weights (${independent.grouped.length} cases), relative`, Math.max(worstOf(groupPairs), groupShape ? Infinity : 0), 1e-12);
+  check("byGroup ordered B1, B2, B10 (numeric order)", (await pw.evaluate(scoringData(independent.grouped[0].truth, independent.grouped[0].groups), { ids: independent.grouped[0].truth.map((_, i) => `r${i}`), values: Float64Array.from(independent.grouped[0].prediction) }, { by: "group" })).byGroup.map((g) => g.group).join() === "B1,B2,B10" ? 0 : 1, 0);
+
+  // regressionStatistics: every table of the independent reference.
+  const tablePairs = [];
+  let tableShape = 0;
+  for (const c of independent.regressionStatistics) {
+    const r = await statistics(c);
+    for (const [table, rows] of Object.entries(c.expected)) {
+      if (r[table].length !== rows.length) tableShape++;
+      rows.forEach((row, i) => {
+        for (const [key, e] of Object.entries(row)) {
+          const a = r[table][i]?.[key];
+          if (typeof e === "string") tableShape += a === e ? 0 : 1;
+          else tablePairs.push([a, e]);
+        }
+      });
+    }
+  }
+  check(`regressionStatistics vs pandas/SciPy (${independent.regressionStatistics.length} cases, bootstrap), relative`, Math.max(worstOf(tablePairs), tableShape ? Infinity : 0), 1e-12);
+
+  // Typed errors and the shape of the output.
+  const test20 = beer.role("test");
+  const fitted4 = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(beer.role("calibration"));
+  const predicted20 = await fitted4.predict(test20);
+  fitted4.dispose();
+  typed("evaluate weights of the wrong length: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { weights: [1, 2] })));
+  typed("evaluate negative weight: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { weights: predicted20.ids.map((_, i) => (i ? 1 : -1)) })));
+  typed("regressionStatistics duplicate scan: DUPLICATE_SCAN", await expectError("DUPLICATE_SCAN", () => pw.regressionStatistics([1, 1], [1, 2], { specimenIds: ["A", "A"], scanIds: [7, 7] })));
+  typed("regressionStatistics mixed label types: INVALID_LABELS", await expectError("INVALID_LABELS", () => pw.regressionStatistics([1, 2], [1, 2], { batches: [1, "1"] })));
+  typed("regressionStatistics unknown option: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.regressionStatistics([1, 2], [1, 2], { batch: ["a", "b"] })));
+  typed("regressionStatistics shapes differ: SHAPE_MISMATCH", await expectError("SHAPE_MISMATCH", () => pw.regressionStatistics([1, 2, 3], [1, 2])));
+
+  // Review of c395853: each check below failed on that commit.
+  const ms = (run) => {
+    const start = performance.now();
+    return run().then((value) => ({ value, ms: performance.now() - start }));
+  };
+  const outcome = async (run) => {
+    try {
+      return { value: await run() };
+    } catch (error) {
+      return { error };
+    }
+  };
+  // A check that throws counts as failed (on c395853 several threw).
+  const guard = async (what, run) => {
+    try {
+      await run();
+    } catch (error) {
+      failures++;
+      console.log(`    FAIL ${what}: ${error?.code ?? ""} ${error?.message ?? error}`);
+    }
+  };
+  const plain = await pw.evaluate(test20, predicted20);
+  const y8 = [1, 2, 3, 4, 5, 6, 7, 8];
+  const p8 = [1.5, 1.8, 3.3, 4.6, 4.7, 6.2, 7.4, 7.7];
+  const b8 = ["a", "a", "b", "b", "c", "c", "d", "d"];
+  const holedY = new pw.Dataset({ ...test20, y: test20.y.map((v, i) => (i === 3 ? NaN : v)) });
+  // (1) A huge bootstrap is refused at once and leaves the engine working.
+  await guard("review check 1", async () => {
+    const huge = await ms(() => outcome(() => pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 1e8 })));
+    const wide = await ms(() =>
+      outcome(() => pw.regressionStatistics(y8.map((v) => Array(10).fill(v)), p8.map((v) => Array(10).fill(v)), { batches: b8, numBootstraps: 1e7 })),
+    );
+    const after = await pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 2000, seed: 3 });
+    check(
+      "numBootstraps 1e8 (and 1e7 x 10 responses) refused at once: INVALID_OPTION; the engine still works",
+      huge.value.error?.code === "INVALID_OPTION" && wide.value.error?.code === "INVALID_OPTION" && huge.ms + wide.ms < 2000 && after.intervals.every((row) => row.validReplicates === 2000) && pw.metricDefinition("rmse").name === "rmse" ? 0 : 1,
+      0,
+    );
+  });
+  // (2) A missing reference or prediction gives NaN metrics and every row, as before.
+  await guard("review check 2", async () => {
+    const holed = await pw.evaluate(holedY, predicted20);
+    const infinite = await pw.evaluate(test20, { ids: predicted20.ids, values: predicted20.values.map((v, i) => (i === 0 ? Infinity : v)) });
+    check(
+      "evaluate with a missing reference: NaN metrics, all 20 rows, shares 0 (as before); an infinite prediction: RMSE Infinity",
+      [holed.rmse, holed.bias, holed.r2, holed.sep, holed.slope].every(Number.isNaN) && holed.rows.length === 20 && holed.rows.every((row) => row.squaredErrorShare === 0) && worstOf(holed.rows.map((row, i) => [row.predicted, predicted20.values[i]])) === 0 && infinite.rmse === Infinity && infinite.bias === Infinity
+        ? 0
+        : 1,
+      0,
+    );
+    const grouped4 = new pw.Dataset({ ...scoringData([1, NaN, 3, 4], ["a", "a", "b", "b"]) });
+    const byGroup4 = await pw.evaluate(grouped4, { ids: grouped4.ids, values: Float64Array.from([1, 2, 3, 5]) }, { by: "group" });
+    check(
+      "evaluate by group with a missing reference in group a: group b keeps RMSE sqrt(1/2), bias 1/2",
+      Number.isNaN(byGroup4.byGroup[0].rmse) ? worstOf([[byGroup4.byGroup[1].rmse, Math.SQRT1_2], [byGroup4.byGroup[1].bias, 0.5]]) : 1,
+      1e-15,
+    );
+    typed("weighted evaluate with a missing reference: NON_FINITE naming T4", await expectError("NON_FINITE", async () => {
+      try {
+        await pw.evaluate(holedY, predicted20, { weights: predicted20.ids.map(() => 1) });
+      } catch (error) {
+        if (error.details?.ids?.join() === "T4") throw error;
+        throw new pw.PatworksError("WRONG_IDS", error.message);
+      }
+    }));
+  });
+  // (3) Scoring by group is linear in the group size.
+  await guard("review check 3", async () => {
+    const bigN = 60000;
+    const big = scoringData(Array.from({ length: bigN }, (_, i) => i % 97), Array(bigN).fill("only"));
+    const bigScored = await ms(() => pw.evaluate(big, { ids: big.ids, values: Float64Array.from(big.y, (v, i) => v + Math.sin(i)) }, { by: "group" }));
+    check(`evaluate by group, ${bigN} rows in one group, under 2 s (${bigScored.ms.toFixed(0)} ms)`, bigScored.ms < 2000 && bigScored.value.byGroup[0].n === bigN ? 0 : 1, 0);
+  });
+  // (4) Unknown option keys are ignored, as before; sampleWeights is PATworks' name for weights.
+  await guard("review check 4", async () => {
+    const lenient = await pw.evaluate(test20, predicted20, { by: undefined, metrics: ["rmse"] });
+    const alias = await pw.evaluate(test20, predicted20, { sampleWeights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
+    const named = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
+    check("evaluate ignores unknown option keys (a recipe's evaluation object); sampleWeights = weights", lenient.rmse === plain.rmse && alias.sep === named.sep && alias.totalWeight === 39 && named.totalWeight === 39 ? 0 : 1, 0);
+  });
+  // (5) Numeric labels as MATLAB's string() writes them, and its distinguishable-labels error.
+  await guard("review check 5", async () => {
+    const numericBatches = await pw.regressionStatistics([1, 2, 3, 4], [1.1, 2.2, 2.9, 4.1], { batches: [1 / 3, 1 / 3, 2.5, 1.00001] });
+    const written = [Math.PI, 123.456, 1.5e-5, -0.5, 1234567, 99999.95, 0.1 + 0.2].map(pw.matlabNumberLabel);
+    check(
+      "numeric labels: 1/3 -> 0.33333, 1.00001 -> 1, pi -> 3.1416, 1.5e-5 -> 1.5e-05, ...",
+      numericBatches.byBatch.map((row) => row.batch).join() === "0.33333,2.5,1" && written.join() === "3.1416,123.456,1.5e-05,-0.5,1234567,99999.95,0.3" ? 0 : 1,
+      0,
+    );
+    typed("labels 1.00001 and 1.00002 (both \"1\" in MATLAB): INVALID_LABELS", await expectError("INVALID_LABELS", () => pw.regressionStatistics([1, 2, 3, 4], [1, 2, 3, 4], { batches: [1.00001, 1.00001, 1.00002, 1.00002] })));
+  });
+  // (6) strtrim keeps significant whitespace: a no-break space is a label.
+  await guard("review check 6", async () => {
+    const nbsp = await pw.regressionStatistics([1, 2, 3, 4], [1.1, 2.2, 2.9, 4.1], { cohorts: ["\u00a0", "\u00a0", "a", "a"] });
+    check("a cohort named U+00A0 is accepted, as MATLAB's strtrim keeps it", nbsp.summary[0].cohort === "\u00a0" ? 0 : 1, 0);
+  });
+  // (7) Shares of the squared error do not depend on the scale of the weights.
+  await guard("review check 7", async () => {
+    const tiny = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map(() => 5e-324) });
+    check("squared-error shares with subnormal weights = unweighted shares", worstOf(tiny.rows.map((row, i) => [row.squaredErrorShare, plain.rows[i].squaredErrorShare])), 1e-12);
+  });
+  // (8) Lone surrogates are refused rather than merged.
+  await guard("review check 8", async () => {
+    typed("labels with lone surrogates: INVALID_LABELS", await expectError("INVALID_LABELS", () => pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6], { batches: ["\ud800", "\ud800", "\udc00", "\udc00"] })));
+  });
+  // (9) Error codes and messages.
+  await guard("review check 9", async () => {
+    // A fresh process: this one initialised the module directly (initSync).
+    const probe = `const pw = await import(${JSON.stringify(root + "web/patworks.js")}); try { pw.metricDefinition("rmse"); console.log("no error"); } catch (e) { console.log(e.code); }`;
+    const unloadedCode = execFileSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" }).trim();
+    typed("metricDefinition before any initialisation: NOT_LOADED", unloadedCode === "NOT_LOADED" ? 0 : unloadedCode);
+    const sixIds = Array.from({ length: 6 }, (_, i) => `r${i}`);
+    const sixData = scoringData([1, 2, 3, 4, 5, 6]);
+    const shortIds = await outcome(() => pw.regressionStatistics(sixData, { ids: ["r0"], values: new Float64Array(6) }));
+    const half = await outcome(() => pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 1.5 }));
+    const shortBatches = await outcome(() => pw.regressionStatistics(y8, p8, { Batches: ["a"] }));
+    check(
+      "messages: id count named; JavaScript option names (numBootstraps, batches)",
+      shortIds.error?.code === "SHAPE_MISMATCH" && /1 ids for 6 rows/.test(shortIds.error.message) && /numBootstraps/.test(half.error?.message) && /^batches/.test(shortBatches.error?.message) && sixIds.length === 6 ? 0 : 1,
+      0,
+    );
+  });
+  // (10) The PcaModel class keeps its doc comment in the bindings.
+  await guard("review check 10", async () => {
+    const glue = readFileSync(root + "web/pkg/patworks_wasm.js", "utf8");
+    check("bindings: PcaModel documented, regressionScores not described as a PCA model", /Fitted PCA model[^/]*\*\/\s*export class PcaModel/.test(glue) && !/Fitted PCA model[\s\S]{0,400}export function regressionScores/.test(glue) ? 0 : 1, 0);
+  });
+  // Review of f98456c: each check below failed on that commit.
+  await guard("review check 11", async () => {
+    // initSync on web/pkg (as this script does at the top), without pw.load(),
+    // is enough for the metrics, as for fit and predict.
+    const direct = await import("../web/patworks.js?direct");
+    const scored = await direct.evaluate(test20, predicted20);
+    const table = await direct.regressionStatistics([1, 2, 3], [1, 2, 4]);
+    check("engine initialised by initSync, not pw.load(): evaluate, regressionStatistics, metricDefinition work", scored.rmse === plain.rmse && table.summary.length === 1 && direct.metricDefinition("sep").direction === "minimize" ? 0 : 1, 0);
+  });
+  await guard("review check 12", async () => {
+    // Labels that spell option names stay as the user wrote them.
+    const { error } = await outcome(() => pw.regressionStatistics([1, 2, 3, 3], [1.1, 2.2, 2.9, 4.1], { specimenIds: ["Seed", "Seed", "x", "x"], responseNames: ["Batches"] }));
+    check("an error quoting labels Seed and Batches keeps them as written", error?.code === "INCONSISTENT_REFERENCE" && error.message.includes("specimen Seed, response Batches") ? 0 : 1, 0);
+  });
+  await guard("review check 13", async () => {
+    const { error } = await outcome(() => pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 1e9 }));
+    check("numBootstraps 1e9 refused naming the true 8000000000 kept values", error?.code === "INVALID_OPTION" && error.message.includes("would keep 8000000000 values") ? 0 : 1, 0);
+  });
+  await guard("review check 14", async () => {
+    // C's %g rounds exact ties half to even; Inf, -Inf and NaN as MATLAB writes them.
+    const labels = independent.numberLabels.map(([x, text]) => [typeof x === "string" ? Number(x) : x, text]);
+    const wrong = labels.filter(([x, text]) => pw.matlabNumberLabel(x) !== text);
+    for (const [x, text] of wrong.slice(0, 5)) console.log(`      ${x}: ${pw.matlabNumberLabel(x)} vs ${text}`);
+    check(`numeric labels vs Python's %g with num2str's digits (${labels.length} values, ties included)`, wrong.length, 0);
+  });
+
+  const weighted = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map(() => 2) });
+  check(
+    "evaluate keeps its fields; uniform weights equal no weights",
+    Math.max(
+      Object.keys(plain).slice(0, 5).join() === "n,unit,rmse,bias,r2" && Object.keys(plain.rows[0]).join() === "id,reference,predicted,residual,squaredErrorShare" ? 0 : 1,
+      worstOf(SCORES.map((key) => [weighted[key], plain[key]])),
+    ),
+    1e-14,
+  );
+  const beerStats = await pw.regressionStatistics(test20, predicted20);
+  check(
+    "regressionStatistics of beer test = evaluate (RMSE, bias, SEP, slope, Syx)",
+    worstOf(["rmse", "bias", "sep", "slope", "syx"].map((key) => [beerStats.summary[0][key], plain[key]])),
+    1e-13,
+  );
+  console.log(
+    `      beer SNV-PLS4 test set: RMSEP ${plain.rmse.toFixed(4)}, bias ${plain.bias.toFixed(4)}, SEP ${plain.sep.toFixed(4)}, slope ${plain.slope.toFixed(4)}, ` +
+      `intercept ${beerStats.summary[0].intercept.toFixed(4)}, Syx ${plain.syx.toFixed(4)} % Plato`,
+  );
 }
 console.log("");
 

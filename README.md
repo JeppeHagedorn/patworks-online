@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 478 kB of WebAssembly (183 kB gzipped) and 111 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB.) |
+| How big is it? | 550 kB of WebAssembly (208 kB gzipped) and 116 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -495,11 +495,13 @@ dataset's groups (`dataset.groups`, `dataset.groupNames()`), and:
   normalisation; a file with more than one group-like column needs
   `fromCSV(text, { group: "batch" })`, and a group-named column is never
   taken as the response unless `{ response: "run" }` says so;
-- `pw.evaluate(data, predictions, { by: "group" })` adds `byGroup` (n, RMSE
-  and bias of each group) and `rmseByGroup` with three summaries that can
-  rank models differently: `pooled` (every spectrum weighs the same),
-  `equalGroup` (the square root of the mean of the groups' mean squared
-  errors) and `meanGroup` (the mean of the groups' RMSEs).
+- `pw.evaluate(data, predictions, { by: "group" })` adds `byGroup` (n and
+  every metric of each group: RMSE, bias, MSE, MAE, R², SEP, slope, Syx) and
+  `rmseByGroup` with three summaries that can rank models differently:
+  `pooled` (every spectrum weighs the same), `equalGroup` (the square root of
+  the mean of the groups' mean squared errors) and `meanGroup` (the mean of
+  the groups' RMSEs). With `weights`, each group is weighted within itself
+  and a group whose weights are all 0 is left out of the summaries.
 
 Checked against the handoff: the hand example of Appendix A1.5 (pooled √3,
 equal-batch √2, mean batch RMSE 1, and duplicating a batch moves the pooled
@@ -514,6 +516,76 @@ const scored = await pw.evaluate(data, cv.predictions, { by: "group" });
 console.table(scored.byGroup);
 console.log(scored.rmseByGroup);
 ```
+
+## Validation statistics: metrics and regressionStatistics
+
+`pw.evaluate(data, predictions)` scores one response with every regression
+metric of PATworks' `metrics.evaluate`, by the same formulas: `rmse`, `mse`,
+`mae`, `bias`, `r2`, `sep`, `slope` and `syx`. `{ weights }` (one
+nonnegative weight per prediction, in `predictions.ids` order: PATworks'
+`SampleWeights`) weights every metric, the bias and each row's share of the
+squared error, and adds `totalWeight` and `positiveWeightCount`; rows of
+weight 0 take no part (`sampleWeights` is accepted too; other option keys
+are ignored, as before). A missing or infinite reference or prediction is
+not refused, as before these metrics: the metrics come out NaN (or
+infinite), every row is listed, and a group without such values keeps its
+own metrics. PATworks' `evaluate` refuses them, and so does `evaluate` with
+weights (`NON_FINITE`, naming the rows). `pw.metricDefinition(name)` gives
+a metric's canonical name, task and direction (`"none"` for the slope,
+whose target is 1).
+
+`pw.regressionStatistics(reference, predicted, options)` ports
+`metrics.regressionStatistics`, the full validation table: per response and
+cohort (`cohorts`), per batch (`batches`, with `numBatches`), RMSE, MAE,
+bias, SEP, Syx, R², slope and intercept, with the count of complete pairs
+(`n`) and of pairs skipped for a missing value (`missingPairs`, NaN or null
+in either value). With `numBootstraps` it resamples whole batches within each
+cohort for percentile intervals (`confidence`, `seed`), drawn from MATLAB's
+`mt19937ar` stream, so a seed gives PATworks' intervals. Every replicate
+is kept to take the percentiles (as PATworks does), so replicates ×
+responses × 8 metrics may not exceed 2²⁴ values (128 MiB: two million
+replicates of one response); a larger request is refused at once
+(`INVALID_OPTION`) instead of exhausting the browser's memory. With `specimenIds`
+it adds the statistics of the equally weighted specimen means and the pooled
+within-specimen SD (`repeatability`, split by `conditions` and batch);
+`scanIds` must be unique within a cohort. Labels are strings, true/false
+or numbers, which are named as MATLAB's `string` writes them (1/3 is
+`"0.33333"`), so numbers that it writes alike, such as 1.00001 and
+1.00002, are refused as indistinguishable, as in PATworks. Inputs are numbers (one response),
+rows of numbers (several), `{ values, rows, cols }`, a dataset (its
+reference values) or predictions; option names follow PATworks in any case.
+
+```js
+const scored = await pw.evaluate(test, predictions, { weights });   // weights: one per prediction
+scored.sep; scored.slope; scored.syx;
+// data with a batch/run column; cv from pw.crossValidate(template, data, { method: "groups" })
+const stats = await pw.regressionStatistics(data, cv.predictions, { batches: data.groups, numBootstraps: 999, seed: 1 });
+console.table(stats.summary);      // also byBatch, intervals, residuals
+```
+
+PATworks' conventions, kept: the error, the bias and the residuals are
+prediction minus reference; SEP is the standard deviation of the errors
+about their mean (n − 1, so RMSE² = bias² + (n − 1)/n · SEP²; with weights
+the effective sample size 1/Σw̃ᵢ² of the normalised weights replaces n);
+the slope and intercept are of predicted on reference (`ŷ = a + b·y`, not
+the reverse) and Syx is the SD about that line (n − 2); R² is 1 − SSE/SST,
+not the squared correlation. Fewer than two pairs give NaN SEP, slope and
+R², fewer than three NaN Syx. A constant reference gives NaN slope and Syx;
+its R² is 1 for exact predictions and 0 otherwise in `evaluate`, but NaN in
+`regressionStatistics` (PATworks differs between the two). With several
+responses `evaluate`'s value is the mean of the per-response values (the
+Rust `metrics::evaluate` takes matrices; the JavaScript one scores one
+response).
+
+Checked against two references: every numeric case of PATworks' tests of
+these functions (`RegressionStatisticsTest`, `SpecimenRegressionTest`,
+`SepSyxSlopeReportingTest`, `MetricsTest`: 16 `regressionStatistics`, 32
+metric and 6 definition cases, with their tolerances and error identifiers,
+including the two whose expectation is a hand resampling of the MATLAB
+stream), and an independent recomputation with scikit-learn, SciPy, NumPy
+and pandas (weights, groups, NaN pairs, n = 1 and 2, constant references,
+specimens, bootstrap intervals): metrics agree to 6·10⁻¹⁶ and the tables,
+intervals included, to 1.5·10⁻¹⁴ relative, natively and in WebAssembly.
 
 ## Save and open
 
@@ -658,7 +730,9 @@ node tools/check_glucose.mjs
 | `linear` | `regression.internal.LinearRegressor` | Centring, scaling and prediction shared by PCR and MLR. |
 | `feature_selection` | `featureSelection.VIPSelector`, `SRSelector` | VIP and selectivity ratio of a PLS1 model, strictly-above-threshold selection. JS: `fitted.vip()`, `fitted.selectivityRatio()`. |
 | `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
-| `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
+| `metrics` | `metrics.evaluate`, `metrics.definition` (with `rmse`, `mse`, `mae`, `r2`, `sep`, `slope`, `syx`) | Every regression metric with `SampleWeights`, matrices of responses, PATworks' special cases and error identifiers; plus bias. Classification metrics are named by `definition` but not computed. |
+| `regression_statistics` | `metrics.regressionStatistics` | Summary per cohort and response, per batch, whole-batch bootstrap intervals, specimen means and repeatability, NaN pairs skipped. |
+| `mt19937` | MATLAB `RandStream('mt19937ar')` | `rand` and `randi` bit for bit (the bootstrap's stream). |
 | `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA, PLS (one or more responses) and PCR models (PCR read as the PCA of its X); limits as above. |
 | `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
@@ -706,6 +780,21 @@ identifiers. Indices and fold numbers are 0-based.
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as
   AsLS/arPLS, EMSC, RNV, OSC/EPO, filters such as the modified sinc), and
   every other PATworks method.
+- **Labels.** Numeric labels of `regressionStatistics` are written as
+  MATLAB's `string` does for a scalar double (num2str's digit count:
+  integers in full, otherwise max(1, ⌊log₁₀|x|⌋ + 1) + 4 significant digits
+  in C's `%g` form, rounded half to even on the exact binary value as glibc
+  does; checked against Python's `%g` on 324 values, ties included), as read
+  from MATLAB's documentation; MATLAB was not run. Integers of 10¹⁵ and more
+  may be written differently. Labels mixing strings
+  and numbers, and text with lone surrogates, are refused. Whitespace-only
+  labels are refused as MATLAB's `strtrim` decides (a no-break space is a
+  label). Bootstraps are limited to 2²⁴ kept values (above).
+- **`evaluate` in JavaScript keeps missing values.** Unweighted, a NaN or
+  infinite reference or prediction gives NaN or infinite metrics rather
+  than PATworks' `InvalidResponses` error (the page and scripts relied on
+  this before the metrics were ported); the Rust `metrics::evaluate` refuses
+  them as PATworks does.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -748,6 +837,14 @@ identifiers. Indices and fold numbers are 0-based.
   every fold, VIP and selectivity ratio after SNV and a 1100–1700 nm window,
   PCR outlier statistics, and PLS2 with three responses; read by
   `tools/check_wasm.mjs`.
+- `crates/patworks-core/tests/fixtures/metrics_patworks.json` is transcribed
+  by `tools/extract_metrics_fixtures.py` from PATworks' MATLAB tests of the
+  metrics (which have no JSON oracle): each case quotes the MATLAB lines it
+  comes from, and the script stops if one is no longer in the test file.
+- `crates/patworks-core/tests/fixtures/metrics_reference.json` is written by
+  `tools/make_metrics_reference.py` (scikit-learn, SciPy, NumPy, pandas):
+  the metrics with and without weights, by group, and `regressionStatistics`
+  with cohorts, batches, NaN pairs, specimens and bootstrap intervals.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

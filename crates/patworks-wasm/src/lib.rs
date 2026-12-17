@@ -121,6 +121,79 @@ pub fn regression_metrics(y: &[f64], prediction: &[f64]) -> Result<Vec<f64>, JsE
     ])
 }
 
+/// Every regression metric of `patworks.metrics.evaluate` for one response:
+/// `[mse, rmse, mae, r2, sep, slope, syx, bias, sampleCount,
+/// positiveWeightCount, totalWeight]`. `weights` holds one nonnegative
+/// weight per sample (`SampleWeights`), or is empty for none. With
+/// `unchecked` (and no weights) NaN and infinite values are not refused:
+/// they propagate into the metrics.
+#[wasm_bindgen(js_name = regressionScores)]
+pub fn regression_scores(
+    y: &[f64],
+    prediction: &[f64],
+    weights: &[f64],
+    unchecked: bool,
+) -> Result<Vec<f64>, JsError> {
+    let s = if unchecked && weights.is_empty() {
+        core::metrics::regression_scores_unchecked(y, prediction)
+    } else {
+        let weights = (!weights.is_empty()).then_some(weights);
+        core::metrics::regression_scores(y, prediction, weights)
+    }
+    .map_err(js_error)?;
+    Ok(vec![
+        s.mse,
+        s.rmse,
+        s.mae,
+        s.r2,
+        s.sep,
+        s.slope,
+        s.syx,
+        s.bias,
+        s.sample_count as f64,
+        s.positive_weight_count as f64,
+        s.total_weight,
+    ])
+}
+
+/// `patworks.metrics.definition(name)` as JSON: `{"name", "task", "direction"}`.
+#[wasm_bindgen(js_name = metricDefinition)]
+pub fn metric_definition(name: &str) -> Result<String, JsError> {
+    let d = core::metrics::definition(name).map_err(js_error)?;
+    let text = |s: &str| core::json::Value::String(s.to_string());
+    Ok(core::json::Value::Object(vec![
+        ("name".into(), text(d.name)),
+        ("task".into(), text(d.task)),
+        ("direction".into(), text(d.direction)),
+    ])
+    .to_json())
+}
+
+/// `patworks.metrics.regressionStatistics` of `observed` and `predicted`
+/// (rows x cols, row-major; NaN marks a missing value). `options_json` is a
+/// JSON object with `cohorts`, `batches`, `specimenIds`, `scanIds`,
+/// `conditions`, `responseNames` (lists of strings), `numBootstraps`,
+/// `confidence` and `seed`. Returns the tables as JSON (NaN as null).
+#[wasm_bindgen(js_name = regressionStatistics)]
+pub fn regression_statistics(
+    observed: &[f64],
+    predicted: &[f64],
+    rows: usize,
+    cols: usize,
+    options_json: &str,
+) -> Result<String, JsError> {
+    let options = core::json::Value::parse(options_json)
+        .and_then(|value| core::RegressionStatisticsOptions::from_json(&value))
+        .map_err(js_error)?;
+    let result = core::regression_statistics(
+        &matrix(observed, rows, cols)?,
+        &matrix(predicted, rows, cols)?,
+        &options,
+    )
+    .map_err(js_error)?;
+    Ok(result.to_json().to_json())
+}
+
 /// Fitted PCA model. Port of `patworks.decomposition.PCA`.
 #[wasm_bindgen]
 pub struct PcaModel(core::Pca);

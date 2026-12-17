@@ -41,6 +41,7 @@ export class PatworksError extends Error {
 // ------------------------------------------------------------------ engine
 
 let loading = null;
+let ready = false;
 let wasmBytes = null;
 
 /**
@@ -52,9 +53,12 @@ export function load({ module } = {}) {
     if (module) {
       wasmBytes = module;
       engine.initSync({ module });
+      ready = true;
       loading = Promise.resolve();
     } else {
-      loading = init().then(() => undefined);
+      loading = init().then(() => {
+        ready = true;
+      });
     }
   }
   return loading.then(() => ({ api: API_VERSION, engine: engine.version() }));
@@ -1058,36 +1062,231 @@ export async function crossValidate(template, dataset, options = {}) {
   }
 }
 
+// ------------------------------------------------------------------ metrics
+
+const SCORE_KEYS = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias", "sampleCount", "positiveWeightCount", "totalWeight"];
+
+// PATworks option names, as the JavaScript API spells them.
+const JS_OPTION_NAMES = {
+  NumBootstraps: "numBootstraps",
+  Confidence: "confidence",
+  Seed: "seed",
+  Cohorts: "cohorts",
+  Batches: "batches",
+  SpecimenIDs: "specimenIds",
+  ScanIDs: "scanIds",
+  Conditions: "conditions",
+  ResponseNames: "responseNames",
+  SampleWeights: "weights",
+};
+const OPTION_NAME = Object.keys(JS_OPTION_NAMES).join("|");
+
+// The engine's message for an error id, in the JavaScript API's words. Only
+// the engine's own fixed wording is rewritten (option names at known places);
+// messages that quote the user's labels, such as SpecimenReference's, pass
+// through unchanged.
+function jsMessage(id, message) {
+  const rename = (name) => JS_OPTION_NAMES[name];
+  const templates = {
+    "patworks:metrics:ValidationLabels": [
+      [new RegExp(`^(${OPTION_NAME}) requires one valid label per entry\\.`), (_, name) => `${rename(name)} requires one valid label per entry.`],
+      [new RegExp(`^Use nonempty, distinguishable labels for (${OPTION_NAME})\\.`), (_, name) => `Use nonempty, distinguishable labels for ${rename(name)}.`],
+    ],
+    "patworks:metrics:ValidationSpecimens": [[/^Conditions require SpecimenIDs\./, () => "conditions require specimenIds."]],
+    "patworks:metrics:DuplicateScans": [[/^Each cohort must contain at most one prediction per physical ScanID\./, () => "Each cohort must contain at most one prediction per physical scan id (scanIds)."]],
+    "patworks:metrics:InvalidWeights": [[/^SampleWeights /, () => "weights "]],
+  };
+  const generic = [[new RegExp(`^(${OPTION_NAME}) must `), (_, name) => `${rename(name)} must `]];
+  for (const [pattern, replace] of templates[id] ?? (id.startsWith("MATLAB:validators:") ? generic : [])) {
+    if (pattern.test(message)) return message.replace(pattern, replace);
+  }
+  return message;
+}
+
+// Whether the WebAssembly module is instantiated, by pw.load() or by
+// initSync on web/pkg directly: the bindings throw before that.
+function requireEngine() {
+  if (ready) return;
+  try {
+    engine.version();
+    ready = true;
+  } catch {
+    throw new PatworksError("NOT_LOADED", "The engine is not loaded: await pw.load() first.");
+  }
+}
+
+// An engine error as a PatworksError: the PATworks identifier at the end of
+// the message chooses the code (and is kept in details.id); an error without
+// one (a trap in the WebAssembly module) is ENGINE_FAILED.
+function metricsError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  let message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) {
+    const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    return new PatworksError("ENGINE_FAILED", trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
+  }
+  message = jsMessage(id, message);
+  const code =
+    {
+      "patworks:metrics:InvalidResponses": "NON_FINITE",
+      "patworks:metrics:ValidationMatrices": "NON_FINITE",
+      "patworks:metrics:InvalidWeights": "INVALID_OPTION",
+      "patworks:metrics:ValidationLabels": "INVALID_LABELS",
+      "patworks:metrics:DuplicateScans": "DUPLICATE_SCAN",
+      "patworks:metrics:SpecimenReference": "INCONSISTENT_REFERENCE",
+      "patworks:metrics:ValidationSpecimens": "INVALID_OPTION",
+      "patworks:metrics:ValidationBootstrap": "INVALID_OPTION",
+      "patworks:metrics:BootstrapSize": "INVALID_OPTION",
+      "patworks:metrics:InvalidOption": "INVALID_OPTION",
+      "patworks:metrics:UnknownMetric": "UNKNOWN_METRIC",
+    }[id] ?? (id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback);
+  return new PatworksError(code, message, { id });
+}
+
+// Every regression metric of one response (Rust: metrics::regression_scores;
+// `unchecked`: without the finiteness check, so NaN and infinities propagate).
+function scoreResponse(reference, predicted, weights, unchecked = false) {
+  try {
+    const out = engine.regressionScores(reference, predicted, weights ?? new Float64Array(0), unchecked);
+    return Object.fromEntries(SCORE_KEYS.map((key, k) => [key, out[k]]));
+  } catch (error) {
+    throw metricsError(error, "EVALUATE_FAILED");
+  }
+}
+
+/**
+ * What a metric is: `{ name, task, direction }` from
+ * patworks.metrics.definition. Names in any case, with "-", "_" and spaces
+ * ignored: "rmse", "mse", "mae", "r2", "sep", "syx", "slope" (regression)
+ * and "accuracy", "balancedAccuracy", "mcc" (classification, not yet
+ * computed here). direction is "minimize", "maximize" or "none" (the slope,
+ * whose target is 1). An unknown name is UNKNOWN_METRIC.
+ */
+export function metricDefinition(name) {
+  if (typeof name !== "string") throw new PatworksError("UNKNOWN_METRIC", "A metric name must be a string.");
+  requireEngine();
+  try {
+    return JSON.parse(engine.metricDefinition(name));
+  } catch (error) {
+    throw metricsError(error, "ENGINE_FAILED");
+  }
+}
+
 /**
  * Score predictions against the reference values of `dataset`, matched by
- * row id. Error is prediction minus reference; R² is 1 - SSE/SST (not the
- * squared correlation). Each row reports its share of the squared error.
+ * row id, with every regression metric of patworks.metrics.evaluate:
+ *
+ *   rmse, mse, mae   error is prediction minus reference
+ *   bias             mean error
+ *   r2               1 - SSE/SST (not the squared correlation); NaN below
+ *                    two rows; a constant reference gives 1 (exact) or 0
+ *   sep              SD of the errors about the bias (divides by n - 1)
+ *   slope            of predicted on reference (target 1); NaN below two
+ *                    rows or for a constant reference
+ *   syx              SD about the predicted-vs-reference line (n - 2);
+ *                    NaN below three rows
+ *
+ * Each row reports its share of the squared error. A missing (NaN) or
+ * infinite reference or prediction is not refused: the metrics then come
+ * out NaN (or infinite) and every row is still listed, as before these
+ * metrics were added; a group without such values keeps finite metrics.
+ * (PATworks' evaluate refuses them; regressionStatistics skips them.)
+ * options (other keys are ignored):
+ *   by       "group": also score each group of the dataset (byGroup) and
+ *            summarise them (rmseByGroup)
+ *   weights  one nonnegative weight per prediction, in predictions.ids
+ *            order (PATworks' SampleWeights, also accepted as
+ *            sampleWeights): every metric, the bias and the shares are
+ *            weighted, the n - 1 of SEP and n - 2 of Syx use the effective
+ *            sample size 1/sum(w_i^2) of the normalised weights, and rows of
+ *            weight 0 take no part. Adds totalWeight, positiveWeightCount and
+ *            each row's weight. With weights, missing or infinite values are
+ *            refused (NON_FINITE, naming the rows), as in PATworks.
  */
-export async function evaluate(dataset, predictions, { by } = {}) {
+export async function evaluate(dataset, predictions, options = {}) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", 'evaluate options must be an object, e.g. { by: "group" }.');
+  }
+  const weightKeys = Object.keys(options).filter((key) => ["weights", "sampleweights"].includes(key.toLowerCase()) && options[key] !== undefined);
+  if (weightKeys.length > 1) throw new PatworksError("INVALID_OPTION", `Give the weights once, not as ${weightKeys.join(" and ")}.`);
+  const { by } = options;
+  const weights = weightKeys.length ? options[weightKeys[0]] : undefined;
   if (!predictions.ids.length) throw new PatworksError("EMPTY", "There are no predictions to score.");
   if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `evaluate can score by "group" only, not "${by}".`);
   if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Scoring by group needs a dataset with groups.");
+  requireEngine();
+  const count = predictions.ids.length;
+  let w = null;
+  if (weights !== undefined) {
+    if (typeof weights !== "object" || weights === null || weights.length !== count || !Array.from(weights).every((v) => typeof v === "number")) {
+      throw new PatworksError("INVALID_OPTION", `weights must hold one number per prediction (${count}), in the order of predictions.ids.`);
+    }
+    w = Float64Array.from(weights);
+    if (w.some((v) => !Number.isFinite(v) || v < 0)) throw new PatworksError("INVALID_OPTION", "weights must be finite and nonnegative. (patworks:metrics:InvalidWeights)", { id: "patworks:metrics:InvalidWeights" });
+    const total = w.reduce((a, b) => a + b, 0);
+    if (!(total > 0) || !Number.isFinite(total)) throw new PatworksError("INVALID_OPTION", "weights must have a finite positive sum. (patworks:metrics:InvalidWeights)", { id: "patworks:metrics:InvalidWeights" });
+  }
   const position = new Map(dataset.ids.map((id, i) => [id, i]));
-  const reference = new Float64Array(predictions.ids.length);
+  const reference = new Float64Array(count);
   predictions.ids.forEach((id, k) => {
     if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `Prediction for "${id}" has no reference row.`);
     reference[k] = dataset.y[position.get(id)];
   });
-  const [rmse, r2, bias] = engineCall("EVALUATE_FAILED", () => engine.regressionMetrics(reference, predictions.values));
-  const residual = Float64Array.from(predictions.values, (p, k) => p - reference[k]);
-  const sse = residual.reduce((total, e) => total + e * e, 0);
+  const values = predictions.values;
+  const isFinitePair = (k) => Number.isFinite(reference[k]) && Number.isFinite(values[k]);
+  const missing = predictions.ids.filter((_, k) => !isFinitePair(k));
+  if (missing.length && w) {
+    throw new PatworksError(
+      "NON_FINITE",
+      `Weighted scoring needs finite reference values and predictions; these rows have a missing or infinite value: ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? ", …" : ""}.`,
+      { ids: missing },
+    );
+  }
+  // Scores of the rows `rows` (positions), in that order. Without missing
+  // values, PATworks' formulas; with them, the same formulas unchecked, and
+  // RMSE, bias and R² by the plain formulas used before (NaN or infinite).
+  const score = (rows) => {
+    const pick = (array) => (rows ? Float64Array.from(rows, (k) => array[k]) : array);
+    const [t, p, gw] = [pick(reference), pick(values), w && pick(w)];
+    if (!(rows ?? t).every((_, i) => Number.isFinite(t[i]) && Number.isFinite(p[i]))) {
+      const s = scoreResponse(t, p, null, true);
+      let sse = 0;
+      let sum = 0;
+      for (let i = 0; i < t.length; i++) {
+        sse += (p[i] - t[i]) * (p[i] - t[i]);
+        sum += p[i] - t[i];
+      }
+      return { ...s, rmse: Math.sqrt(sse / t.length), bias: sum / t.length };
+    }
+    return scoreResponse(t, p, gw);
+  };
+  const s = score(null);
+  if (missing.length) [s.rmse, s.r2, s.bias] = engineCall("EVALUATE_FAILED", () => engine.regressionMetrics(reference, values));
+  const residual = Float64Array.from(values, (p, k) => p - reference[k]);
+  // Shares of the squared error, with normalised weights (scale-free).
+  const total = w ? w.reduce((a, b) => a + b, 0) : 1;
+  const weightOf = (k) => (w ? w[k] / total : 1);
+  const sse = residual.reduce((sum, e, k) => sum + weightOf(k) * e * e, 0);
   const scored = {
     n: residual.length,
     unit: dataset.responseUnit,
-    rmse,
-    bias,
-    r2,
+    rmse: s.rmse,
+    bias: s.bias,
+    r2: s.r2,
+    mse: s.mse,
+    mae: s.mae,
+    sep: s.sep,
+    slope: s.slope,
+    syx: s.syx,
+    ...(w ? { totalWeight: s.totalWeight, positiveWeightCount: s.positiveWeightCount } : {}),
     rows: predictions.ids.map((id, k) => ({
       id,
       reference: reference[k],
-      predicted: predictions.values[k],
+      predicted: values[k],
       residual: residual[k],
-      squaredErrorShare: sse > 0 ? (residual[k] * residual[k]) / sse : 0,
+      ...(w ? { weight: w[k] } : {}),
+      squaredErrorShare: sse > 0 ? (weightOf(k) * residual[k] * residual[k]) / sse : 0,
     })),
   };
   if (by !== "group") return scored;
@@ -1096,26 +1295,242 @@ export async function evaluate(dataset, predictions, { by } = {}) {
   //   pooled       sqrt(mean of all squared errors): rows weigh equally
   //   equalGroup   sqrt(mean of the groups' mean squared errors)
   //   meanGroup    mean of the groups' RMSEs
-  const byGroup = new Map();
+  // With weights, each group's metrics are weighted within the group; a
+  // group whose weights are all 0 has NaN metrics and is left out of the
+  // summaries (rmseByGroup.groups counts the groups that take part).
+  const rowsOf = new Map();
   predictions.ids.forEach((id, k) => {
     const group = dataset.groups[position.get(id)];
-    const entry = byGroup.get(group) ?? { group, n: 0, sse: 0, sum: 0 };
-    entry.n++;
-    entry.sse += residual[k] * residual[k];
-    entry.sum += residual[k];
-    byGroup.set(group, entry);
+    let rows = rowsOf.get(group);
+    if (!rows) rowsOf.set(group, (rows = []));
+    rows.push(k);
   });
-  const groups = [...byGroup.values()]
-    .sort((a, b) => a.group.localeCompare(b.group, undefined, { numeric: true }))
-    .map(({ group, n, sse: groupSse, sum }) => ({ group, n, rmse: Math.sqrt(groupSse / n), bias: sum / n }));
+  const groups = [...rowsOf.keys()]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map((group) => {
+      const rows = rowsOf.get(group);
+      const weight = w ? rows.reduce((sum, k) => sum + w[k], 0) : rows.length;
+      const g = weight > 0 ? score(rows) : Object.fromEntries(SCORE_KEYS.map((key) => [key, NaN]));
+      return { group, n: rows.length, rmse: g.rmse, bias: g.bias, mse: g.mse, mae: g.mae, r2: g.r2, sep: g.sep, slope: g.slope, syx: g.syx, ...(w ? { weight } : {}) };
+    });
+  const counted = groups.filter((g) => !w || g.weight > 0);
   scored.byGroup = groups;
   scored.rmseByGroup = {
-    pooled: rmse,
-    equalGroup: Math.sqrt(groups.reduce((total, g) => total + g.rmse * g.rmse, 0) / groups.length),
-    meanGroup: groups.reduce((total, g) => total + g.rmse, 0) / groups.length,
-    groups: groups.length,
+    pooled: s.rmse,
+    equalGroup: Math.sqrt(counted.reduce((sum, g) => sum + g.mse, 0) / counted.length),
+    meanGroup: counted.reduce((sum, g) => sum + g.rmse, 0) / counted.length,
+    groups: counted.length,
   };
   return scored;
+}
+
+// Reference or predicted values as a row-major matrix (rows x cols).
+function responseMatrix(input, what) {
+  const numbers = (values) =>
+    Float64Array.from(values, (v) => {
+      if (v === null || v === undefined) return NaN;
+      if (typeof v !== "number") throw new PatworksError("INVALID_OPTION", `${what} must hold numbers (NaN or null for a missing value).`);
+      return v;
+    });
+  const withIds = (matrix, ids) => {
+    if (ids === undefined) return matrix;
+    if (!Array.isArray(ids) || ids.length !== matrix.rows) {
+      throw new PatworksError("SHAPE_MISMATCH", `${what} carries ${Array.isArray(ids) ? ids.length : "no list of"} ids for ${matrix.rows} rows.`);
+    }
+    return { ...matrix, ids };
+  };
+  if (input instanceof Dataset) return withIds({ values: Float64Array.from(input.y), rows: input.rows, cols: 1 }, input.ids);
+  if (input && typeof input === "object" && !Array.isArray(input) && !ArrayBuffer.isView(input) && "values" in input) {
+    const values = numbers(input.values);
+    const cols = input.cols ?? 1;
+    const rows = input.rows ?? values.length / cols;
+    if (!Number.isInteger(cols) || cols < 1 || !Number.isInteger(rows) || rows * cols !== values.length) {
+      throw new PatworksError("SHAPE_MISMATCH", `${what}: ${values.length} values do not fill ${rows} rows of ${cols} responses.`);
+    }
+    return withIds({ values, rows, cols }, input.ids);
+  }
+  if (!input || typeof input.length !== "number") throw new PatworksError("INVALID_OPTION", `${what} must be numbers, rows of numbers, or { values, rows, cols }.`);
+  const list = Array.from(input);
+  if (list.length && list.every((row) => Array.isArray(row) || ArrayBuffer.isView(row))) {
+    const cols = list[0].length;
+    if (!cols || list.some((row) => row.length !== cols)) throw new PatworksError("SHAPE_MISMATCH", `${what}: every row must have the same, non-zero number of responses.`);
+    return { values: numbers(list.flatMap((row) => Array.from(row))), rows: list.length, cols };
+  }
+  const values = numbers(list);
+  return { values, rows: values.length, cols: 1 };
+}
+
+const STATISTICS_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames", "numBootstraps", "confidence", "seed"];
+const LABEL_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames"];
+
+// The exact decimal value of a finite double: digits (no leading zeros)
+// and the power of ten of the last one, |x| = digits x 10^last.
+function exactDecimal(x) {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, Math.abs(x));
+  const bits = view.getBigUint64(0);
+  const biased = Number(bits >> 52n);
+  const fraction = bits & ((1n << 52n) - 1n);
+  const mantissa = biased ? fraction | (1n << 52n) : fraction;
+  const power = (biased || 1) - 1075; // |x| = mantissa x 2^power
+  if (power >= 0) return { digits: (mantissa << BigInt(power)).toString(), last: 0 };
+  // mantissa / 2^k = mantissa x 5^k / 10^k
+  const digits = (mantissa * 5n ** BigInt(-power)).toString();
+  return { digits, last: power };
+}
+
+// C's printf("%.<precision>g", x) as glibc writes it: rounded half to even on
+// the exact binary value, trailing zeros removed, exponent of two digits at
+// least.
+function formatG(x, precision) {
+  const { digits, last } = exactDecimal(x);
+  let exponent = digits.length - 1 + last; // of the leading digit
+  let head = digits.slice(0, precision).padEnd(precision, "0");
+  const rest = digits.slice(precision);
+  const above = rest.length > 0 && (rest[0] > "5" || (rest[0] === "5" && /[1-9]/.test(rest.slice(1))));
+  const tie = rest.length > 0 && rest[0] === "5" && !/[1-9]/.test(rest.slice(1));
+  if (above || (tie && Number(head[head.length - 1]) % 2 === 1)) {
+    const up = (BigInt(head) + 1n).toString();
+    if (up.length > precision) {
+      exponent += 1;
+      head = up.slice(0, precision);
+    } else {
+      head = up;
+    }
+  }
+  const sign = x < 0 ? "-" : "";
+  const strip = (text) => (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text);
+  if (exponent < -4 || exponent >= precision) {
+    const mantissa = strip(`${head[0]}.${head.slice(1)}`);
+    return `${sign}${mantissa}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+  }
+  if (exponent >= 0) return sign + strip(`${head.slice(0, exponent + 1)}.${head.slice(exponent + 1)}`);
+  return sign + strip(`0.${"0".repeat(-exponent - 1)}${head}`);
+}
+
+/**
+ * MATLAB's string() of a double label, as regressionStatistics names its
+ * groups: integers (below 1e15) in full; other values to num2str's number of
+ * significant digits, max(1, floor(log10|x|) + 1) + 4 (5 below 10), as C's
+ * %g writes them (rounded half to even on the exact binary value), so 1/3
+ * is "0.33333", 1.00001 is "1" and 0.828125 is "0.82812"; Inf, -Inf, NaN.
+ */
+export function matlabNumberLabel(x) {
+  if (Number.isNaN(x)) return "NaN";
+  if (!Number.isFinite(x)) return x > 0 ? "Inf" : "-Inf";
+  if (Number.isInteger(x) && Math.abs(x) < 1e15) return String(x === 0 ? 0 : x);
+  const { digits, last } = exactDecimal(x);
+  const magnitude = digits.length - 1 + last; // floor(log10|x|), exactly
+  return formatG(x, Math.min(16, Math.max(1, magnitude + 1) + 4));
+}
+
+const wellFormed = (text) => (typeof text.isWellFormed === "function" ? text.isWellFormed() : !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text));
+
+// Labels as strings, as PATworks' labels(): all strings, all finite numbers
+// (written as MATLAB's string() does) or all booleans; `count` per entry.
+function labelList(value, name, count) {
+  if (typeof value === "string") value = [value];
+  if (!value || typeof value.length !== "number") throw new PatworksError("INVALID_LABELS", `${name} must be a list of labels.`);
+  const list = Array.from(value);
+  if (!list.length) return null; // empty: the option is left out, as in PATworks
+  const kinds = new Set(list.map((v) => typeof v));
+  if (kinds.size > 1 || !["string", "number", "boolean"].includes([...kinds][0]) || list.some((v) => typeof v === "number" && !Number.isFinite(v))) {
+    throw new PatworksError("INVALID_LABELS", `${name} requires one valid label per entry: all strings, all finite numbers or all true/false.`);
+  }
+  const id = "patworks:metrics:ValidationLabels";
+  if (list.length !== count) {
+    throw new PatworksError("INVALID_LABELS", `${name} requires one label per ${name === "responseNames" ? "response" : "row"} (${count}); got ${list.length}. (${id})`, { id });
+  }
+  if (list.some((v) => typeof v === "string" && !wellFormed(v))) {
+    throw new PatworksError("INVALID_LABELS", `${name} contains text that is not well-formed (a lone surrogate), which would merge with other labels.`);
+  }
+  const text = list.map((v) => (typeof v === "number" ? matlabNumberLabel(v) : String(v)));
+  if (new Set(text).size !== new Set(list).size) {
+    throw new PatworksError("INVALID_LABELS", `Use nonempty, distinguishable labels for ${name}: numbers that MATLAB writes alike (to about 5 significant digits) would merge. (${id})`, { id });
+  }
+  return text;
+}
+
+/**
+ * Port of patworks.metrics.regressionStatistics: the validation table of
+ * predictions against reference values, per response, cohort and batch.
+ * `reference` and `predicted` are numbers (one response), rows of numbers
+ * (rows = samples, columns = responses), { values, rows, cols } (row-major),
+ * a Dataset (its y) or a Predictions object; NaN or null marks a missing
+ * value, and a pair with a missing value is skipped and counted in
+ * missingPairs. options (PATworks' names, any case):
+ *   cohorts        label per row (default: one cohort, "all")
+ *   batches        batch label per row: adds byBatch and numBatches
+ *   numBootstraps  whole-batch bootstrap replicates for intervals (default
+ *                  0; needs batches; MATLAB's mt19937ar stream, so a seed
+ *                  gives PATworks' intervals). Every replicate is kept to
+ *                  take percentiles, so replicates x responses x 8 may not
+ *                  exceed 2^24 (2 million replicates of one response)
+ *   confidence     interval level (default 0.95)
+ *   seed           seed of the bootstrap stream (default 2300)
+ *   specimenIds    physical specimen of each row: adds specimenMeans,
+ *                  specimenSummary (equally weighted specimen means) and
+ *                  repeatability (pooled within-specimen SD)
+ *   scanIds        scan id per row, unique within a cohort
+ *   conditions     acquisition condition per row (needs specimenIds)
+ *   responseNames  one name per response (default "Response 1", ...)
+ * Labels are strings, numbers (named as MATLAB's string() writes them:
+ * 1/3 is "0.33333") or true/false.
+ * Returns summary, byBatch, intervals, specimenSummary, specimenMeans and
+ * repeatability (arrays of row objects with rmse, mae, bias, sep, syx, r2,
+ * slope, intercept), residuals (predicted - reference, row-major), observed,
+ * predicted, rows, responses, responseNames, cohorts, batches and the
+ * resolved numBootstraps, confidence and seed. Bias is prediction minus
+ * reference; SEP divides by n - 1 and Syx by n - 2; slope and intercept are
+ * of predicted on reference; a constant reference gives NaN R², slope,
+ * intercept and Syx (patworks.metrics.evaluate's R² gives 1 or 0 there).
+ */
+export async function regressionStatistics(reference, predicted, options = {}) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", "regressionStatistics options must be an object, e.g. { batches }.");
+  }
+  const observed = responseMatrix(reference, "reference");
+  const estimate = responseMatrix(predicted, "predicted");
+  if (!observed.values.length) throw new PatworksError("EMPTY", "There are no reference values.");
+  if (observed.rows !== estimate.rows || observed.cols !== estimate.cols) {
+    throw new PatworksError("SHAPE_MISMATCH", `reference is ${observed.rows} x ${observed.cols} but predicted is ${estimate.rows} x ${estimate.cols}.`);
+  }
+  if (observed.ids && estimate.ids && observed.ids.some((id, i) => id !== estimate.ids[i])) {
+    throw new PatworksError("SHAPE_MISMATCH", "reference and predicted carry the same ids in a different order, or different ids; score the same rows in the same order.");
+  }
+  const resolved = {};
+  for (const [key, value] of Object.entries(options)) {
+    const name = STATISTICS_OPTIONS.find((option) => option.toLowerCase() === key.toLowerCase());
+    if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of regressionStatistics (${STATISTICS_OPTIONS.join(", ")}).`);
+    if (value === undefined || value === null) continue;
+    if (LABEL_OPTIONS.includes(name)) {
+      const labels = labelList(value, name, name === "responseNames" ? observed.cols : observed.rows);
+      if (labels) resolved[name] = labels;
+    } else if (name === "confidence") {
+      if (typeof value !== "number" || !(value > 0 && value < 1)) throw new PatworksError("INVALID_OPTION", `confidence must be a number between 0 and 1 (exclusive); got ${value}.`);
+      resolved[name] = value;
+    } else {
+      const max = name === "seed" ? 4294967295 : 1e9;
+      if (!Number.isInteger(value) || value < 0 || value > max) throw new PatworksError("INVALID_OPTION", `${name} must be a whole number from 0 to ${max}; got ${value}.`);
+      resolved[name] = value;
+    }
+  }
+  requireEngine();
+  let text;
+  try {
+    text = engine.regressionStatistics(observed.values, estimate.values, observed.rows, observed.cols, JSON.stringify(resolved));
+  } catch (error) {
+    throw metricsError(error, "STATISTICS_FAILED");
+  }
+  const result = JSON.parse(text, (key, value) => (value === null && key !== "batches" ? NaN : value));
+  return {
+    ...result,
+    rows: observed.rows,
+    responses: observed.cols,
+    observed: observed.values,
+    predicted: estimate.values,
+    residuals: Float64Array.from(estimate.values, (p, k) => p - observed.values[k]),
+  };
 }
 
 // ------------------------------------------------------------------ sample selection
