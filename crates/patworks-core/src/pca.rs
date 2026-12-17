@@ -38,23 +38,52 @@ pub struct Decomposition {
     pub s: Vec<f64>,
     pub v: Mat,
     pub total_square: f64,
-    /// Sum of the discarded squared singular values when known exactly (the
-    /// exact route); else it is `total_square` minus the kept ones.
-    pub discarded_square: Option<f64>,
+    /// Sum of the discarded squared singular values (exact route), or the
+    /// squared residual of the kept components (leading-triplet route).
+    pub discarded_square: f64,
 }
 
 /// Smallest `min(n, p)` for the leading-triplet route, and the largest share
 /// of it the kept components may be.
 const TOP_MIN_RANK: usize = 64;
 const TOP_MAX_SHARE: usize = 4;
-/// The route squares the condition number of the kept spectrum: below this
-/// `s_count / s_1` the exact route is used instead (see BENCHMARKS.md).
-const TOP_MIN_RATIO: f64 = 1e-4;
+/// The route's subspace error is bounded by about
+/// `eps * s_1^2 / (s_count^2 - s_{count+1}^2)`; above this bound the exact
+/// route is used instead. Measured errors sit about 1000 times below the
+/// bound (examples/pca_routes.rs), so loadings stay near 1e-11 or better.
+const TOP_MAX_BOUND: f64 = 1e-8;
 
 #[doc(hidden)]
 pub fn decompose(centered: &Mat, count: usize, route: Route) -> Decomposition {
+    // Work on the data scaled by a power of two near its largest magnitude
+    // (exact, so ordinary data give bit-identical results): squared norms
+    // then neither overflow (data near 1e155) nor underflow.
+    let largest = centered.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let exponent = if largest > 0.0 && largest.is_finite() {
+        largest.log2().round() as i32
+    } else {
+        0
+    };
+    if exponent.abs() > 64 {
+        let factor = 2f64.powi(-exponent);
+        let scaled = Mat::new(
+            centered.rows,
+            centered.cols,
+            centered.data.iter().map(|v| v * factor).collect(),
+        )
+        .unwrap();
+        let mut out = decompose_scaled(&scaled, count, route);
+        let back = 2f64.powi(exponent);
+        out.s.iter_mut().for_each(|s| *s *= back);
+        out.total_square *= back * back;
+        out.discarded_square *= back * back;
+        return out;
+    }
+    decompose_scaled(centered, count, route)
+}
+
+fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition {
     let max_rank = centered.rows.min(centered.cols);
-    let total_square: f64 = centered.data.iter().map(|v| v * v).sum();
     let wants_top = match route {
         Route::Exact => false,
         Route::Top => true,
@@ -62,14 +91,44 @@ pub fn decompose(centered: &Mat, count: usize, route: Route) -> Decomposition {
     };
     if wants_top {
         let top = svd_top(centered, count);
-        let well_conditioned = top.s[0] > 0.0 && top.s[count - 1] >= TOP_MIN_RATIO * top.s[0];
-        if route == Route::Top || well_conditioned {
+        let lambda = &top.gram_values;
+        let next = lambda.get(count).copied().unwrap_or(0.0).max(0.0);
+        let bound = f64::EPSILON * lambda[0] / (lambda[count - 1] - next);
+        let accurate = top.s.iter().all(|s| s.is_finite())
+            && top.s[count - 1] > 0.0
+            && bound.is_finite()
+            && bound > 0.0
+            && bound <= TOP_MAX_BOUND;
+        if route == Route::Top || accurate {
+            // The discarded share as the residual of the kept components,
+            // summed directly: total minus kept would cancel when the noise is
+            // small next to the signal.
+            let mut discarded_square = 0.0;
+            let mut total_square = 0.0;
+            let us: Vec<Vec<f64>> = (0..count)
+                .map(|a| top.u.column(a).iter().map(|u| u * top.s[a]).collect())
+                .collect();
+            let vt: Vec<Vec<f64>> = (0..count).map(|a| top.v.column(a)).collect();
+            let mut fitted = vec![0.0; centered.cols];
+            for i in 0..centered.rows {
+                fitted.fill(0.0);
+                for a in 0..count {
+                    let weight = us[a][i];
+                    for (f, v) in fitted.iter_mut().zip(&vt[a]) {
+                        *f += weight * v;
+                    }
+                }
+                for (x, f) in centered.row(i).iter().zip(&fitted) {
+                    discarded_square += (x - f) * (x - f);
+                    total_square += x * x;
+                }
+            }
             return Decomposition {
                 u: top.u,
                 s: top.s,
                 v: top.v,
                 total_square,
-                discarded_square: None,
+                discarded_square,
             };
         }
     }
@@ -80,7 +139,7 @@ pub fn decompose(centered: &Mat, count: usize, route: Route) -> Decomposition {
         v: svd.v,
         // As PATworks: the total and the discarded share from the singular values.
         total_square: svd.s.iter().map(|s| s * s).sum(),
-        discarded_square: Some(svd.s[count..].iter().map(|s| s * s).sum()),
+        discarded_square: svd.s[count..].iter().map(|s| s * s).sum(),
     }
 }
 
@@ -166,11 +225,9 @@ impl Pca {
             }
         }
 
-        // Mean variance of the discarded components: (total - kept) spread
-        // over the min(n, p) - count components PATworks averages.
+        // Mean variance of the min(n, p) - count discarded components.
         let noise_variance = if count < max_rank {
-            (total_variance - variances[..count].iter().sum::<f64>()).max(0.0)
-                / (max_rank - count) as f64
+            svd.discarded_square / (n - 1) as f64 / (max_rank - count) as f64
         } else {
             0.0
         };
@@ -402,8 +459,7 @@ mod tests {
             .map(|s| s * s / (n - 1) as f64)
             .sum::<f64>()
             / (n.min(p) - 6) as f64;
-        // Known as a difference on this route: an absolute error of order eps * total.
-        assert!((model.noise_variance - discarded).abs() < 1e-13 * total);
+        assert!((model.noise_variance - discarded).abs() < 1e-9 * discarded);
         for a in 0..6 {
             assert!((model.singular_values[a] - exact.s[a]).abs() < 1e-12 * exact.s[0]);
             let ratio = exact.s[a] * exact.s[a] / (n - 1) as f64 / total;
@@ -413,6 +469,99 @@ mod tests {
             for (c, e) in model.components.row(a).iter().zip(&column) {
                 assert!((c - sign * e).abs() < 1e-10);
             }
+        }
+    }
+
+    fn low_rank_plus_noise(n: usize, p: usize, noise: f64, seed: u64) -> Mat {
+        let mut state = seed;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5
+        };
+        let f: Vec<f64> = (0..n * 3).map(|_| next()).collect();
+        let l: Vec<f64> = (0..3 * p).map(|_| next()).collect();
+        let mut data = vec![0.0; n * p];
+        for i in 0..n {
+            for j in 0..p {
+                data[i * p + j] =
+                    (0..3).map(|c| f[i * 3 + c] * l[c * p + j]).sum::<f64>() + noise * next();
+            }
+        }
+        Mat::new(n, p, data).unwrap()
+    }
+
+    #[test]
+    fn noise_variance_stays_accurate_when_noise_is_tiny() {
+        // Total minus kept would cancel here (the review's case).
+        for (n, p, noise) in [(10, 20, 1e-8), (40, 926, 1e-7), (200, 500, 1e-7)] {
+            let x = low_rank_plus_noise(n, p, noise, 3);
+            let model = Pca::fit(&x, Some(3)).unwrap();
+            let mean = x.column_means();
+            let mut c = x.clone();
+            for i in 0..n {
+                for (v, m) in c.row_mut(i).iter_mut().zip(&mean) {
+                    *v -= m;
+                }
+            }
+            let full = crate::svd::svd_econ(&c);
+            let expected = full.s[3..].iter().map(|s| s * s).sum::<f64>()
+                / (n - 1) as f64
+                / (n.min(p) - 3) as f64;
+            let relative = (model.noise_variance - expected).abs() / expected;
+            assert!(
+                relative < 1e-6,
+                "{n}x{p}: {} vs {expected} ({relative:.1e})",
+                model.noise_variance
+            );
+        }
+    }
+
+    #[test]
+    fn extreme_scales_give_scaled_singular_values() {
+        let x = low_rank_plus_noise(80, 200, 1e-2, 1);
+        let base = Pca::fit(&x, Some(5)).unwrap();
+        for scale in [1e-170, 1e-80, 1e80, 1e150] {
+            let scaled = Mat::new(80, 200, x.data.iter().map(|v| v * scale).collect()).unwrap();
+            let model = Pca::fit(&scaled, Some(5)).unwrap();
+            for (a, b) in model.singular_values.iter().zip(&base.singular_values) {
+                assert!(
+                    (a / scale / b - 1.0).abs() < 1e-12,
+                    "scale {scale:e}: {a:e} vs {:e}",
+                    b * scale
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_gap_at_the_cut_falls_back_to_the_exact_route() {
+        // s_6 / s_1 = 1.01e-4 with s_7 = 0.999 s_6: the leading-triplet
+        // route's bound is far above the threshold.
+        let (n, p) = (100, 300);
+        let mut values: Vec<f64> = (0..6).map(|i| (1.01e-4f64).powf(i as f64 / 5.0)).collect();
+        values.extend((0..94).map(|i| 1.01e-4 * 0.999 * (1e-3f64).powf(i as f64 / 93.0)));
+        let u = crate::svd::svd_econ(&low_rank_plus_noise(n, n, 1.0, 5)).u;
+        let v = crate::svd::svd_econ(&low_rank_plus_noise(p, n, 1.0, 6)).u;
+        let mut data = vec![0.0; n * p];
+        for i in 0..n {
+            for j in 0..p {
+                data[i * p + j] = (0..n).map(|c| u.get(i, c) * values[c] * v.get(j, c)).sum();
+            }
+        }
+        let a = Mat::new(n, p, data).unwrap();
+        let auto = decompose(&a, 6, Route::Auto);
+        let exact = decompose(&a, 6, Route::Exact);
+        for c in 0..6 {
+            let (x, y) = (auto.v.column(c), exact.v.column(c));
+            let sign = dot(&x, &y).signum();
+            let error = x
+                .iter()
+                .zip(&y)
+                .map(|(p, q)| (p - sign * q).abs())
+                .fold(0.0, f64::max);
+            assert!(error < 1e-11, "component {c}: {error:.1e}");
         }
     }
 }

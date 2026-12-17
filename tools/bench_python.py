@@ -7,14 +7,19 @@ The same problems as web/bench-core.js and crates/patworks-core/examples/
 bench.rs (the synthetic-spectra generator is reproduced draw for draw). The
 operations use established implementations: NumPy for SNV, ikpls 6.1.2
 (Improved Kernel PLS, NumPy backend, algorithm 1, the algorithm the port
-uses) for PLS, scikit-learn PCA with the full LAPACK solver. BLAS is held to
-one thread, as WebAssembly in a browser runs on one: the comparison is of
-implementations, not of core counts.
+uses) for PLS, centred and not scaled as the port's runners fit it;
+scikit-learn PCA with the full LAPACK solver (the same decomposition as the
+port's exact route) and, as `pca6_sklearn_default`, scikit-learn's default
+solver for 6 components (ARPACK or randomized). The CV includes the refit
+on all rows that the port's cross-validation also does (for RMSEC). BLAS is
+held to one thread, as WebAssembly in a browser runs on one: the comparison
+is of implementations, not of core counts.
 """
 import os
 
+# One thread, whatever the caller's environment says (set before NumPy loads).
 for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ.setdefault(name, "1")
+    os.environ[name] = "1"
 
 import json  # noqa: E402
 import math  # noqa: E402
@@ -25,6 +30,7 @@ import time  # noqa: E402
 
 import numpy as np  # noqa: E402
 import sklearn  # noqa: E402
+import threadpoolctl  # noqa: E402
 from ikpls.numpy import PLS  # noqa: E402
 from sklearn.decomposition import PCA  # noqa: E402
 
@@ -99,6 +105,14 @@ def timed(fn):
     return {"median": samples[len(samples) // 2], "min": samples[0], "max": samples[-1], "runs": len(samples), "batch": batch}
 
 
+def checksum(X, y):
+    """As web/bench-core.js: n, p, sum X, sum y, and X weighted by row and by
+    column number (so a permuted or transposed matrix is told apart)."""
+    n, p = X.shape
+    return [n, p, float(X.sum()), float(y.sum()),
+            float((X.sum(axis=1) * np.arange(1, n + 1)).sum()), float((X.sum(axis=0) * np.arange(1, p + 1)).sum())]
+
+
 def snv(X):
     return (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, ddof=0, keepdims=True)
 
@@ -108,10 +122,13 @@ def cv5(X, y):
     out = np.empty((10, len(y)))
     for f in range(5):
         hold = folds == f
-        model = PLS(algorithm=1)
+        model = PLS(algorithm=1, scale_X=False, scale_Y=False)
         model.fit(X[~hold], y[~hold], 10)
         out[:, hold] = model.predict(X[hold]).reshape(10, -1)
-    return out
+    # As the port: the model refitted on all rows, predicting them (RMSEC).
+    full = PLS(algorithm=1, scale_X=False, scale_Y=False)
+    full.fit(X, y, 10)
+    return out, full.predict(X)
 
 
 def main():
@@ -123,18 +140,19 @@ def main():
         if is_large and not large:
             continue
         X, y = beer() if name == "beer" else synthetic(n, p)
-        fitted = PLS(algorithm=1)
+        fitted = PLS(algorithm=1, scale_X=False, scale_Y=False)
         fitted.fit(X, y, 10)
         timings = {
             "snv": timed(lambda: snv(X)),
-            "pls10_fit": timed(lambda: PLS(algorithm=1).fit(X, y, 10)),
+            "pls10_fit": timed(lambda: PLS(algorithm=1, scale_X=False, scale_Y=False).fit(X, y, 10)),
             "pls10_predict": timed(lambda: fitted.predict(X, n_components=10)),
             "cv5_pls10": timed(lambda: cv5(X, y)),
             "pca6": None if n * n * p > 3e9 else timed(lambda: PCA(n_components=6, svd_solver="full").fit(X)),
+            "pca6_sklearn_default": None if n * n * p > 3e9 else timed(lambda: PCA(n_components=6).fit(X)),
         }
         cell = lambda t: f"{'skipped':>14}" if t is None else f"{t['median']:>14.2f}" if t["median"] < 10 else f"{t['median']:>14.0f}"  # noqa: E731
         print(f"{name:<12}" + "".join(cell(timings[k]) for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6")))
-        results.append({"workload": name, "n": n, "p": p, "timings": timings, "checksum": [float(X.sum()), float(y.sum())]})
+        results.append({"workload": name, "n": n, "p": p, "timings": timings, "checksum": checksum(X, y)})
     if out:
         cpu = next((line.split(":", 1)[1].strip() for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")), platform.processor())
         path = pathlib.Path(out)
@@ -142,7 +160,7 @@ def main():
         path.write_text(json.dumps({
             "runner": "numpy",
             "date": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(timespec="seconds"),
-            "environment": {"python": platform.python_version(), "numpy": np.__version__, "sklearn": sklearn.__version__, "ikpls": "6.1.2", "cpu": cpu, "threads": 1, "platform": f"{platform.system()} {platform.machine()}"},
+            "environment": {"python": platform.python_version(), "numpy": np.__version__, "sklearn": sklearn.__version__, "ikpls": "6.1.2", "cpu": cpu, "threads": max((pool["num_threads"] for pool in threadpoolctl.threadpool_info()), default=1), "platform": f"{platform.system()} {platform.machine()}"},
             "results": results,
         }, indent=1) + "\n")
         print(f"wrote {out}")

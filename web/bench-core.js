@@ -23,8 +23,10 @@ export const OPERATIONS = [
   { name: "snv", label: "SNV" },
   { name: "pls10_fit", label: "PLS1 fit, 10 LV" },
   { name: "pls10_predict", label: "PLS1 predict n rows, 10 LV" },
-  { name: "cv5_pls10", label: "5-fold venetian CV, PLS1 1-10 LV" },
+  { name: "cv5_pls10", label: "5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows" },
   { name: "pca6", label: "PCA, 6 components", skip: (w) => w.n * w.n * w.p > 3e9 },
+  // Reference only: scikit-learn's default solver for few components.
+  { name: "pca6_sklearn_default", label: "PCA, 6 components, scikit-learn default solver", referenceOnly: true, skip: (w) => w.n * w.n * w.p > 3e9 },
 ];
 
 export const SEED = 12345;
@@ -98,13 +100,29 @@ export function time(fn, { minMs = 1000, minRuns = 5, maxRuns = 50, oneShotMs = 
   return { median: samples[Math.floor(samples.length / 2)], min: samples[0], max: samples[samples.length - 1], runs: samples.length, batch };
 }
 
-/** Sums of X and y: every runner reports them, so the report can check that all timed the same data. */
-export function checksum({ X, y }) {
+/**
+ * Every runner reports [n, p, sum X, sum y, sum_i (i+1) rowsum_i,
+ * sum_j (j+1) colsum_j], so the report can check that all timed the same
+ * data (the weighted sums tell a permuted or transposed matrix apart).
+ */
+export function checksum({ X, y }, n = y.length) {
+  const p = X.length / n;
   let sx = 0;
-  for (const v of X) sx += v;
+  let byRow = 0;
+  let byColumn = 0;
+  for (let i = 0; i < n; i++) {
+    let row = 0;
+    for (let j = 0; j < p; j++) {
+      const v = X[i * p + j];
+      row += v;
+      byColumn += (j + 1) * v;
+    }
+    sx += row;
+    byRow += (i + 1) * row;
+  }
   let sy = 0;
   for (const v of y) sy += v;
-  return [sx, sy];
+  return [n, p, sx, sy, byRow, byColumn];
 }
 
 /** Run every operation on one workload with the WebAssembly module `wasm`. */
@@ -122,6 +140,7 @@ export function runWorkload(wasm, workload, data, options = {}) {
   };
   const results = {};
   for (const op of OPERATIONS) {
+    if (op.referenceOnly) continue;
     if (op.skip?.(workload)) {
       results[op.name] = null;
       continue;

@@ -23,7 +23,7 @@ interactive plots.
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
 | How big is it? | 88 kB of WebAssembly (34 kB gzipped) and 37 kB of generated bindings. No runtime dependencies. |
-| Where does it stop scaling? | Nowhere yet at spectroscopy sizes. At the glucose study's shape (786 × 2729), in Chromium on one core of a 2.1 GHz cloud VM: SNV 20 ms, PLS fit 48 ms, 5-fold CV of 10 LV 0.29 s, PCA of 6 components 0.95 s. WebAssembly runs 1.5–3.9× slower than native Rust; native PLS, CV and PCA take 0.6–1.4× the time of ikpls, NumPy and LAPACK on one thread. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and the history (PCA there took 8.9 s before its leading-triplet route). Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
+| Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a 2.1 GHz cloud VM: SNV 20 ms, PLS fit 49 ms, 5-fold CV of 10 LV 0.29 s, PCA of 6 components 1.0 s (8.9 s before its leading-triplet route). WebAssembly runs 1.5–3.6× slower than native Rust; native PLS takes 0.9–1.5× the time of ikpls on NumPy, and native PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method and all workloads. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
 reference fixtures (the oracles its own test suite uses) and on reading the
@@ -459,9 +459,10 @@ identifiers. Indices and fold numbers are 0-based.
 - **PCA of few components on large data takes a different route** from
   LAPACK's full SVD: the leading triplets only, with a Rayleigh–Ritz step on
   the data (`topsvd.rs`). It agrees with the exact SVD to about 10⁻¹³ on
-  singular values and scores and 2·10⁻¹¹ on loadings in the measured cases.
-  The noise variance on this route is a difference (total minus kept), exact
-  to about ε times the total variance.
+  singular values and scores and 2·10⁻¹¹ on loadings in the measured cases,
+  and is used only when its error bound (set by the gap between the last kept
+  and the first discarded singular value) is below 10⁻⁸. On this route the
+  noise variance is the summed squared residual of the kept components.
 - **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
   precision, missing-value handling, groups and stratification in the splits,
   `ScoreTolerance`, the `Pipeline` class, and every other PATworks method.

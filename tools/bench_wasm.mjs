@@ -26,13 +26,14 @@ const dataFor = (w) =>
 const results = [];
 const cell = (r) => (r ? (r.median < 10 ? r.median.toFixed(2) : r.median.toFixed(0)).padStart(10) : "skipped".padStart(10));
 console.log(`patworks-wasm ${wasm.version()}, ${bytes.length} bytes, Node ${process.version}, ${os.cpus()[0].model}`);
-console.log(`${"workload".padEnd(12)}${OPERATIONS.map((o) => o.name.padStart(14)).join("")}   (median ms)`);
+const ops = OPERATIONS.filter((o) => !o.referenceOnly);
+console.log(`${"workload".padEnd(12)}${ops.map((o) => o.name.padStart(14)).join("")}   (median ms)`);
 for (const workload of WORKLOADS) {
   if (workload.large && !large) continue;
   const data = dataFor(workload);
   const timings = runWorkload(wasm, workload, data);
   results.push({ workload: workload.name, n: workload.n, p: workload.p, timings, checksum: checksum(data) });
-  console.log(`${workload.name.padEnd(12)}${OPERATIONS.map((o) => cell(timings[o.name]).padStart(14)).join("")}`);
+  console.log(`${workload.name.padEnd(12)}${ops.map((o) => cell(timings[o.name]).padStart(14)).join("")}`);
 }
 if (out) {
   mkdirSync(dirname(out), { recursive: true });

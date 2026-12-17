@@ -199,10 +199,13 @@ fn main() {
                 None => format!("\"{op}\":null"),
             })
             .collect();
+        // As web/bench-core.js: n, p, sums, and row- and column-weighted sums.
         let sum_x: f64 = x.data.iter().sum();
         let sum_y: f64 = y.iter().sum();
+        let by_row: f64 = (0..n).map(|i| (i + 1) as f64 * x.row(i).iter().sum::<f64>()).sum();
+        let by_column: f64 = (0..n).map(|i| x.row(i).iter().enumerate().map(|(j, v)| (j + 1) as f64 * v).sum::<f64>()).sum();
         json.push(format!(
-            "{{\"workload\":\"{name}\",\"n\":{n},\"p\":{p},\"timings\":{{{}}},\"checksum\":[{sum_x},{sum_y}]}}",
+            "{{\"workload\":\"{name}\",\"n\":{n},\"p\":{p},\"timings\":{{{}}},\"checksum\":[{n},{p},{sum_x},{sum_y},{by_row},{by_column}]}}",
             entries.join(",")
         ));
     }

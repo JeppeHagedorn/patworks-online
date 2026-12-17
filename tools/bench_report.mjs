@@ -25,14 +25,23 @@ const runs = Object.fromEntries(
 const row = (key, workload) => runs[key]?.results.find((r) => r.workload === workload);
 const median = (key, workload, op) => row(key, workload)?.timings[op]?.median ?? null;
 
-// Same data everywhere: sums agree to 1e-9 relative (summation order differs).
+// Same data everywhere: every runner must report the checksum of web/bench-core.js
+// ([n, p, sum X, sum y, row-weighted, column-weighted]); sums agree to 1e-9
+// relative (summation order differs), n and p exactly.
 for (const w of WORKLOADS) {
-  const sums = Object.keys(runs).map((key) => [key, row(key, w.name)?.checksum]).filter(([, c]) => c);
-  for (const [key, c] of sums.slice(1)) {
-    c.forEach((value, i) => {
-      const ref = sums[0][1][i];
+  const sums = Object.keys(runs)
+    .map((key) => [key, row(key, w.name)])
+    .filter(([, r]) => r);
+  for (const [key, r] of sums) {
+    if (!Array.isArray(r.checksum) || r.checksum.length !== 6) throw new Error(`${w.name}: ${key} reports no six-value checksum; rerun it`);
+    if (r.checksum[0] !== w.n || r.checksum[1] !== w.p) throw new Error(`${w.name}: ${key} timed ${r.checksum[0]} x ${r.checksum[1]}, not ${w.n} x ${w.p}`);
+  }
+  const [firstKey, first] = sums[0] ?? [];
+  for (const [key, r] of sums.slice(1)) {
+    r.checksum.forEach((value, i) => {
+      const ref = first.checksum[i];
       if (Math.abs(value - ref) > 1e-9 * Math.max(1, Math.abs(ref))) {
-        throw new Error(`${w.name}: ${key} timed different data from ${sums[0][0]} (sum ${i ? "y" : "X"} ${value} vs ${ref})`);
+        throw new Error(`${w.name}: ${key} timed different data from ${firstKey} (checksum entry ${i}: ${value} vs ${ref})`);
       }
     });
   }

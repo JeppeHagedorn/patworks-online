@@ -17,9 +17,10 @@
 //! reduction, `4 k l keep` for the Ritz step.
 //!
 //! Accuracy: a subspace from `G` carries errors of about
-//! `eps * s_1^2 / (s_keep^2 - s_{keep+1}^2)` (the squared condition number).
-//! The caller falls back to the exact route when `s_keep / s_1` is too small
-//! for that to be negligible (see `Pca::fit`).
+//! `eps * s_1^2 / (s_keep^2 - s_{keep+1}^2)` (the squared condition number
+//! over the gap at the cut). Within the subspace the Ritz step works on `A`,
+//! so only that one gap matters. `gram_values` returns the eigenvalues the
+//! caller needs to check it (see `pca::decompose`).
 
 use crate::matrix::{dot, Mat};
 
@@ -30,6 +31,10 @@ pub struct TopSvd {
     pub s: Vec<f64>,
     /// n x keep right singular vectors (columns).
     pub v: Mat,
+    /// The `keep + 1` largest eigenvalues of the cross-product (squared
+    /// singular values; `keep` of them when there is no next one), for the
+    /// caller's accuracy check.
+    pub gram_values: Vec<f64>,
 }
 
 /// The `keep` leading singular triplets of `a` (`1 <= keep <= min(rows, cols)`).
@@ -88,6 +93,7 @@ pub fn svd_top(a: &Mat, keep: usize) -> TopSvd {
         .fold(0.0, f64::max);
     let mut basis: Vec<Vec<f64>> = Vec::with_capacity(keep);
     let mut found: Vec<(f64, Vec<f64>)> = Vec::with_capacity(keep);
+    let mut gram_values = Vec::with_capacity(keep + 1);
     for index in 0..keep {
         // index-th largest eigenvalue.
         let lambda = kth_eigenvalue(&tri.d, &tri.e, k - 1 - index, norm);
@@ -97,6 +103,10 @@ pub fn svd_top(a: &Mat, keep: usize) -> TopSvd {
         tri.apply_q(&mut y);
         found.push((lambda, x));
         basis.push(y);
+        gram_values.push(lambda);
+    }
+    if keep < k {
+        gram_values.push(kth_eigenvalue(&tri.d, &tri.e, k - 1 - keep, norm));
     }
     // Re-orthonormalise in G's basis (modified Gram-Schmidt, twice).
     for _ in 0..2 {
@@ -157,12 +167,14 @@ pub fn svd_top(a: &Mat, keep: usize) -> TopSvd {
             u: Mat::from_columns(m, &short_vectors),
             s,
             v: Mat::from_columns(n, &long_vectors),
+            gram_values,
         }
     } else {
         TopSvd {
             u: Mat::from_columns(m, &long_vectors),
             s,
             v: Mat::from_columns(n, &short_vectors),
+            gram_values,
         }
     }
 }

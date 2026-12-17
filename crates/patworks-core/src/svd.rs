@@ -222,7 +222,7 @@ pub(crate) fn jacobi(
                     continue;
                 }
                 let gamma = dot(&g[i], &g[j]);
-                if gamma.abs() <= tolerance * (alpha * beta).sqrt() {
+                if gamma.abs() <= tolerance * alpha.sqrt() * beta.sqrt() {
                     continue;
                 }
                 rotated = true;

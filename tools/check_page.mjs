@@ -651,6 +651,15 @@ check(
   [20, true],
 );
 check("bench: the reference note names the machine", /one thread/.test(await bench.textContent("#reference-note")), true);
+// A worker that cannot load reports it instead of hanging with Run disabled.
+await bench.route("**/bench-worker.js", (route) => route.fulfill({ status: 404, body: "" }));
+await bench.click("#run");
+await bench.waitForFunction(() => /^Failed/.test(document.getElementById("status").textContent), null, { timeout: 10000 }).catch(() => {});
+check(
+  "bench: a worker that fails to load is reported and Run is offered again",
+  [/^Failed/.test(await bench.textContent("#status")), await bench.isEnabled("#run")],
+  [true, true],
+);
 await benchContext.close();
 
 // Offline: every file of web/ is in the service worker's list; after one
