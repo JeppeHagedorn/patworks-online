@@ -583,7 +583,7 @@ node tools/check_glucose.mjs
 | `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
-| `krylov` | (none: a faster route to the same PCA) | Leading singular triplets: block Golub–Kahan–Lanczos with full reorthogonalisation from a start block seeded by a digest of the data, Rayleigh–Ritz on the data, residual-based stopping rule. |
+| `krylov` | (none: a faster route to the same PCA) | Leading singular triplets: block Golub–Kahan–Lanczos with full reorthogonalisation from a start block drawn from a non-linear stream keyed by a digest of the data, Rayleigh–Ritz on the data, residual-based stopping rule; a non-square matrix and its transpose give the same result. |
 | `topsvd` | (none: a faster route to the same PCA) | Leading singular triplets: cross-product, tridiagonalisation, bisection, inverse iteration, Rayleigh–Ritz on the data. |
 | `splits` | `modelSelection.makeSplits` | Venetian blinds, contiguous blocks, leave-one-out and shuffled k-fold, row-wise. |
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
@@ -608,11 +608,12 @@ identifiers. Indices and fold numbers are 0-based.
 - **PCA of few components on large data takes a different route** from
   LAPACK's full SVD: the leading triplets only, with a Rayleigh–Ritz step on
   the data. First a block Lanczos route (`krylov.rs`, products with the data
-  only, from a start block seeded by a digest of the data), used when it
-  converges within an allowance of the work below and its
-  error bound (the residuals of the kept triplets over the gap between the
-  last kept and the first discarded singular value, Wedin's theorem) is below
-  10⁻¹⁰; then the cross-product route (`topsvd.rs`), used when its bound,
+  only, from a start block drawn from a non-linear stream keyed by a digest
+  of the data), used when it converges within an allowance of the work below,
+  its error bound (the residuals of the kept triplets over the gap between
+  the last kept and the first discarded singular value, Wedin's theorem) is
+  below 10⁻¹⁰, and two power steps on the residual matrix from an
+  independent start find nothing above the gap; then the cross-product route (`topsvd.rs`), used when its bound,
   ε·s₁²/(s_k² − s_{k+1}²), is below 10⁻⁸; else the exact SVD. Both agree
   with the exact SVD to about 10⁻¹³ on singular values; on loadings, in the
   measured cases, the Lanczos route to 10⁻¹³ and the cross-product route to

@@ -14,7 +14,7 @@
 //! variance-fraction component count and missing-value handling.
 
 use crate::error::{Error, Result};
-use crate::krylov::{self, block_size, svd_krylov};
+use crate::krylov::{self, block_size, svd_krylov, Stream, DOMAIN_CHECK};
 use crate::matrix::{dot, Mat};
 use crate::svd::svd_partial;
 use crate::topsvd::svd_top;
@@ -24,9 +24,9 @@ use crate::topsvd::svd_top;
 #[doc(hidden)]
 pub enum Route {
     /// For few components of a large matrix: the Krylov route when it
-    /// converges within its allowance and meets its error bound, else the
-    /// cross-product route (`topsvd`) when the gap at the cut allows it, else
-    /// exact. Exact for everything else.
+    /// converges within its allowance, meets its error bound and passes its
+    /// independent check, else the cross-product route (`topsvd`) when the
+    /// gap at the cut allows it, else exact. Exact for everything else.
     Auto,
     /// The full Jacobi SVD (`svd::svd_partial`).
     Exact,
@@ -52,6 +52,9 @@ pub struct Decomposition {
     /// The Krylov route's bound on the error of the kept subspace (NaN when
     /// it was not run or did not converge).
     pub krylov_bound: f64,
+    /// The Krylov route's check: a lower bound on the norm of the residual
+    /// matrix from an independent start (NaN when it did not run).
+    pub krylov_check: f64,
     /// Each kept component's share of the total variance.
     pub variance_ratio: Vec<f64>,
 }
@@ -171,9 +174,26 @@ fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition
                     && bound <= KRYLOV_MAX_BOUND
                     && largest <= KRYLOV_MAX_RESIDUAL * found.s[0];
                 if route == Route::Krylov || accurate {
-                    let mut out = from_triplets(centered, found.u, found.s, found.v, Route::Krylov);
+                    // A check from a second, independent stream: power steps
+                    // on the deflated matrix A - U S V' (whose norm is the next
+                    // singular value unless the Krylov spaces missed one above
+                    // it), fused with the residual pass.
+                    let mut stream = Stream::new(found.key, DOMAIN_CHECK);
+                    let probe: Vec<f64> = (0..n).map(|_| stream.next() - 0.5).collect();
+                    let threshold = found.next + 0.5 * (found.s[count - 1] - found.next);
+                    let (mut out, estimate) = from_triplets(
+                        centered,
+                        found.u,
+                        found.s,
+                        found.v,
+                        Route::Krylov,
+                        Some(probe),
+                    );
                     out.krylov_bound = bound;
-                    return out;
+                    out.krylov_check = estimate;
+                    if route == Route::Krylov || estimate <= threshold {
+                        return out;
+                    }
                 }
             }
         }
@@ -194,7 +214,7 @@ fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition
             && bound > 0.0
             && bound <= TOP_MAX_BOUND;
         if route == Route::Top || accurate {
-            return from_triplets(centered, top.u, top.s, top.v, Route::Top);
+            return from_triplets(centered, top.u, top.s, top.v, Route::Top, None).0;
         }
     }
     let svd = svd_partial(centered, count);
@@ -207,14 +227,32 @@ fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition
         discarded_square: svd.s[count..].iter().map(|s| s * s).sum(),
         route: Route::Exact,
         krylov_bound: f64::NAN,
+        krylov_check: f64::NAN,
         variance_ratio: Vec::new(),
     }
 }
 
+/// Power steps of the Krylov route's check (one pass over the data each).
+const CHECK_STEPS: usize = 2;
+
 /// A decomposition from leading triplets, with the discarded share as the
 /// residual of the kept components, summed directly: total minus kept would
 /// cancel when the noise is small next to the signal.
-fn from_triplets(centered: &Mat, u: Mat, s: Vec<f64>, v: Mat, route: Route) -> Decomposition {
+///
+/// With a `probe` vector it also runs `CHECK_STEPS` power steps of `E'E`,
+/// `E = A - U S V'` the residual matrix, from the probe made orthogonal to
+/// `V`, each in one pass over `A` with the low-rank part applied apart, and
+/// returns `||E'E z|| / ||E z||` for the last unit vector `z`: a lower bound
+/// on `||E||`, which is the next singular value when the triplets are the
+/// leading ones.
+fn from_triplets(
+    centered: &Mat,
+    u: Mat,
+    s: Vec<f64>,
+    v: Mat,
+    route: Route,
+    probe: Option<Vec<f64>>,
+) -> (Decomposition, f64) {
     let count = s.len();
     let mut discarded_square = 0.0;
     let mut total_square = 0.0;
@@ -225,9 +263,20 @@ fn from_triplets(centered: &Mat, u: Mat, s: Vec<f64>, v: Mat, route: Route) -> D
         .flat_map(|row| row.iter().zip(&s).map(|(x, s)| x * s))
         .collect();
     let vt: Vec<Vec<f64>> = (0..count).map(|a| v.column(a)).collect();
+    let mut z = probe.map(|mut z| {
+        for _ in 0..2 {
+            for column in &vt {
+                let h = dot(column, &z);
+                z.iter_mut().zip(column).for_each(|(x, c)| *x -= h * c);
+            }
+        }
+        let norm = dot(&z, &z).sqrt();
+        z.iter_mut().for_each(|x| *x /= norm);
+        z
+    });
     let mut fitted = vec![0.0; centered.cols];
-    let rows = centered.data.chunks_exact(centered.cols);
-    for (row, weights) in rows.zip(scores.chunks_exact(count)) {
+    let rows = || centered.data.chunks_exact(centered.cols);
+    for (row, weights) in rows().zip(scores.chunks_exact(count)) {
         fitted.fill(0.0);
         for (weight, column) in weights.iter().zip(&vt) {
             for (f, x) in fitted.iter_mut().zip(column) {
@@ -239,16 +288,53 @@ fn from_triplets(centered: &Mat, u: Mat, s: Vec<f64>, v: Mat, route: Route) -> D
             total_square += x * x;
         }
     }
-    Decomposition {
-        u,
-        s,
-        v,
-        total_square,
-        discarded_square,
-        route,
-        krylov_bound: f64::NAN,
-        variance_ratio: Vec::new(),
+    // Power steps: E z = A z - (U S)(V' z) and E'y = A'y - V ((U S)' y),
+    // one pass over A each.
+    let mut estimate = 0.0;
+    if let Some(z) = z.as_mut() {
+        for _ in 0..CHECK_STEPS {
+            let vz: Vec<f64> = vt.iter().map(|column| dot(column, z)).collect();
+            let mut image = vec![0.0; centered.cols];
+            let mut usy = vec![0.0; count];
+            let mut rayleigh = 0.0;
+            for (row, weights) in rows().zip(scores.chunks_exact(count)) {
+                let t = dot(row, z) - dot(weights, &vz);
+                rayleigh += t * t;
+                for (o, x) in image.iter_mut().zip(row) {
+                    *o += t * x;
+                }
+                for (acc, weight) in usy.iter_mut().zip(weights) {
+                    *acc += weight * t;
+                }
+            }
+            for (column, c) in vt.iter().zip(&usy) {
+                for (o, x) in image.iter_mut().zip(column) {
+                    *o -= c * x;
+                }
+            }
+            // ||E'E z|| / ||E z|| for the unit z: a lower bound on ||E||.
+            let norm = dot(&image, &image).sqrt();
+            if !(norm > 0.0 && norm.is_finite() && rayleigh > 0.0) {
+                break;
+            }
+            estimate = norm / rayleigh.sqrt();
+            z.iter_mut().zip(&image).for_each(|(zj, x)| *zj = x / norm);
+        }
     }
+    (
+        Decomposition {
+            u,
+            s,
+            v,
+            total_square,
+            discarded_square,
+            route,
+            krylov_bound: f64::NAN,
+            krylov_check: f64::NAN,
+            variance_ratio: Vec::new(),
+        },
+        estimate,
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -443,6 +529,10 @@ impl Pca {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first tweak at which `lattice_attack` hides its vector from the
+    /// old generator (found by searching tweaks 0, 1, ...).
+    const LATTICE_TWEAK: u64 = 377;
 
     #[test]
     fn reconstructs_rank_two_data_as_in_patworks_test() {
@@ -868,5 +958,134 @@ mod tests {
         {
             assert!((a - b).abs() < 1e-6, "{a} vs {b}");
         }
+    }
+    /// The lattice attack on the earlier start-block generator (a linear
+    /// congruential one, keyed by the data's digest): `w` solves
+    /// `sum_j w_j a^j = 0 mod 2^64` for the multiplier `a`, so for
+    /// `v = w on columns 10.. - w on columns 150..` every start column's
+    /// inner product with `v` is an integer multiple of 2^-53 that is
+    /// exactly 0 for a few per cent of keys; `tweak` alters two entries in
+    /// the last bits until the data's digest gives such a key. The matrix
+    /// hides s_1 = 10.001 (right vector v) above s = 10, 2.5, ...
+    fn lattice_attack(tweak: u64) -> (Mat, Vec<f64>) {
+        let w: [f64; 32] = [
+            1., 0., 0., -1., -1., 0., 1., 0., 0., 1., -1., 1., -1., -2., -1., 0., -2., -1., 0., 2.,
+            0., 0., -1., -1., 0., 2., -1., -1., 0., 0., 1., 1.,
+        ];
+        let (m, n, p0, p1) = (128usize, 300usize, 10usize, 150usize);
+        let mut hidden = vec![0.0; n];
+        for (j, wj) in w.iter().enumerate() {
+            hidden[p0 + j] = *wj;
+            hidden[p1 + j] = -wj;
+        }
+        let off: Vec<usize> = (0..n)
+            .filter(|j| !(p0..p0 + 32).contains(j) && !(p1..p1 + 32).contains(j))
+            .collect();
+        // Rows 2i and 2i + 1 = +-Z_i on the other columns, Z of rank 62.
+        let r = 62;
+        let mut values = vec![10.0, 2.5, 0.625, 0.15625];
+        values.extend((0..r - 4).map(|i| 1e-4 * (-0.05 * i as f64).exp()));
+        let zu = orthonormal(63, r, &[], 31);
+        let zv = orthonormal(off.len(), r, &[], 32);
+        let mut z = vec![vec![0.0; off.len()]; 63];
+        for c in 0..r {
+            let scale = values[c] / 2f64.sqrt();
+            for (i, row) in z.iter_mut().enumerate() {
+                for (x, vj) in row.iter_mut().zip(&zv[c]) {
+                    *x += zu[c][i] * scale * vj;
+                }
+            }
+        }
+        z[62][0] += tweak as f64 * 2f64.powi(-60);
+        // Row 127 = c * hidden: the centred block has singular value
+        // c ||v|| sqrt(127 / 128), made 10.001 with a 40-bit c (exact).
+        let norm = dot(&hidden, &hidden).sqrt();
+        let c = 10.001 / (norm * (127.0f64 / 128.0).sqrt());
+        let e = c.log2().floor() as i32;
+        let c = (c * 2f64.powi(39 - e)).round() * 2f64.powi(e - 39);
+        let mut x = Mat::zeros(m, n);
+        for (i, row) in z.iter().enumerate() {
+            for (k, j) in off.iter().enumerate() {
+                x.data[2 * i * n + j] = row[k];
+                x.data[(2 * i + 1) * n + j] = -row[k];
+            }
+        }
+        for (j, h) in hidden.iter().enumerate() {
+            x.data[127 * n + j] += c * h;
+        }
+        (x, hidden)
+    }
+
+    /// The earlier generator's start block (keep + 1 columns) for `key`.
+    fn old_start_block(key: u64, columns: usize, n: usize) -> Vec<Vec<f64>> {
+        let mut state = key;
+        (0..columns)
+            .map(|_| {
+                (0..n)
+                    .map(|_| {
+                        state = state
+                            .wrapping_mul(6364136223846793005)
+                            .wrapping_add(1442695040888963407);
+                        (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_lattice_attack_on_the_old_generator_does_not_fool_the_new_one() {
+        let (x, hidden) = lattice_attack(LATTICE_TWEAK);
+        let c = centred(&x);
+        // Against the old generator the hidden vector is exactly orthogonal
+        // to the start block: that route returned s_1 = 10 (to rounding).
+        for column in old_start_block(krylov::digest(&c.data), 2, 300) {
+            assert_eq!(dot(&column, &hidden), 0.0);
+        }
+        let exact = decompose(&c, 1, Route::Exact);
+        assert!((exact.s[0] - 10.001).abs() < 1e-9, "{}", exact.s[0]);
+        let auto = decompose(&c, 1, Route::Auto);
+        assert!(
+            (auto.s[0] - exact.s[0]).abs() < 1e-12 * exact.s[0],
+            "{:?}: {}",
+            auto.route,
+            auto.s[0]
+        );
+        let model = Pca::fit(&x, Some(1)).unwrap();
+        assert!((model.singular_values[0] - exact.s[0]).abs() < 1e-12 * exact.s[0]);
+    }
+
+    #[test]
+    fn the_check_finds_a_singular_value_the_triplets_missed() {
+        // Triplets 2..=3 of a matrix passed off as its leading ones: the
+        // power steps on A - U S V' find s_1 above them.
+        let mut values = vec![10.001, 10.0, 2.5, 0.625];
+        values.extend((0..56).map(|i| 1e-3 * 0.95f64.powi(i)));
+        let a = with_spectrum(100, 300, &values, 41);
+        let full = crate::svd::svd_econ(&a);
+        let pick = |m: &Mat| Mat::from_columns(m.rows, &[m.column(1), m.column(2)]);
+        let mut stream = Stream::new(7, DOMAIN_CHECK);
+        let probe: Vec<f64> = (0..300).map(|_| stream.next() - 0.5).collect();
+        let (_, estimate) = from_triplets(
+            &a,
+            pick(&full.u),
+            vec![full.s[1], full.s[2]],
+            pick(&full.v),
+            Route::Krylov,
+            Some(probe.clone()),
+        );
+        // next = s_4 = 0.625, s_k = 2.5: the threshold is 1.5625.
+        assert!(estimate > 9.0, "{estimate}");
+        // With the true leading triplets the estimate stays at most s_3.
+        let lead = |m: &Mat| Mat::from_columns(m.rows, &[m.column(0), m.column(1)]);
+        let (_, estimate) = from_triplets(
+            &a,
+            lead(&full.u),
+            vec![full.s[0], full.s[1]],
+            lead(&full.v),
+            Route::Krylov,
+            Some(probe),
+        );
+        assert!(estimate <= full.s[2] * (1.0 + 1e-12), "{estimate}");
     }
 }

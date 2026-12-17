@@ -8,10 +8,14 @@
 //! the rest, as they do in spectra. This route:
 //!
 //! 1. transposes a tall matrix, so that the long Krylov vectors lie along
-//!    the larger dimension (a matrix and its transpose give the same result);
-//! 2. starts from a pseudo-random orthonormal block `P_1` of `b` columns
-//!    seeded by a digest of the data (so that no fixed construction can hide
-//!    a leading singular vector from it), `b` above the number of components
+//!    the larger dimension (a non-square matrix and its transpose give the
+//!    same result; a square one is taken as it is, so that it and its
+//!    transpose agree only to rounding);
+//! 2. starts from a pseudo-random orthonormal block `P_1` of `b` columns,
+//!    drawn from a counter-based non-linear stream keyed by a digest of the
+//!    data (so that no fixed construction, and no lattice relation of a
+//!    linear generator, can hide a leading singular vector from it), `b`
+//!    above the number of components
 //!    so that a singular value of multiplicity up to `b` is found with all its
 //!    vectors, and alternates `A P_j` and `A' Q_j`, each block made orthogonal
 //!    to all earlier ones on its side (classical Gram-Schmidt twice, column by
@@ -57,6 +61,9 @@ pub struct KrylovSvd {
     pub converged: bool,
     /// Columns of the right Krylov basis used.
     pub dimension: usize,
+    /// The digest of the data that keyed the start block (for a check from
+    /// an independent stream, see `pca::decompose`).
+    pub key: u64,
 }
 
 /// Residual estimates of the kept triplets must reach this, relative to s_1.
@@ -106,10 +113,11 @@ pub fn svd_krylov(a: &Mat, keep: usize, allowed: f64) -> Option<KrylovSvd> {
 /// triplets are returned (with `converged: false`) when the allowance is
 /// spent.
 ///
-/// A tall matrix is transposed first, so that `a` and `a'` give the same
-/// triplets, bit for bit: the iteration runs with its long vectors on the
-/// side of the larger dimension, where its true residuals are at rounding
-/// level.
+/// A tall matrix is transposed first, so that a non-square `a` and `a'`
+/// give the same triplets, bit for bit: the iteration runs with its long
+/// vectors on the side of the larger dimension, where its true residuals are
+/// at rounding level. (A square matrix is not transposed: it and its
+/// transpose agree to rounding and may take different routes.)
 #[doc(hidden)]
 pub fn svd_krylov_with(
     a: &Mat,
@@ -144,11 +152,11 @@ fn transpose(a: &Mat) -> Mat {
 }
 
 /// A 64-bit digest of every value's bits (four interleaved lanes of a
-/// multiply-xorshift mix), which seeds the start block: the start then
+/// multiply-xorshift mix), which keys the start block: the start then
 /// depends on the data, so that no fixed construction of a matrix can make
 /// its leading singular vectors orthogonal to it (a Krylov space never finds
 /// a singular triplet its start block misses).
-fn digest(values: &[f64]) -> u64 {
+pub(crate) fn digest(values: &[f64]) -> u64 {
     let mix = |h: u64, x: f64| {
         let h = (h ^ x.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         h ^ (h >> 29)
@@ -195,7 +203,8 @@ fn svd_krylov_wide(
     // A new direction this short after orthogonalisation is rounding noise:
     // the space is (numerically) invariant and a fresh direction is taken.
     let deflate = 16.0 * f64::EPSILON * frobenius;
-    let mut random = Lcg(digest(&a.data));
+    let key = digest(&a.data);
+    let mut random = Stream::new(key, DOMAIN_START);
 
     // Work counted so far (multiply-adds, weighted as below), from the
     // digest and norm passes on. The allowance bounds the iteration, which is
@@ -306,9 +315,12 @@ fn svd_krylov_wide(
                     residuals: Vec::new(),
                     converged,
                     dimension,
+                    key,
                 };
             }
-            return finish(a, keep, want, &q_basis, &left, converged, dimension);
+            let mut out = finish(a, keep, want, &q_basis, &left, converged, dimension);
+            out.key = key;
+            return out;
         }
         previous = Some((left, theta, right));
     }
@@ -411,6 +423,7 @@ fn finish(
         residuals,
         converged,
         dimension,
+        key: 0,
     }
 }
 
@@ -529,7 +542,7 @@ fn orthonormalise(
     block: Vec<Vec<f64>>,
     basis: &mut Vec<Vec<f64>>,
     deflate: f64,
-    random: &mut Lcg,
+    random: &mut Stream,
 ) -> Vec<Vec<f64>> {
     let mut coefficients = Vec::with_capacity(block.len());
     for mut y in block {
@@ -582,16 +595,43 @@ fn project_out(y: &mut [f64], basis: &[Vec<f64>], h: &mut [f64]) {
     }
 }
 
-/// Fixed-seed generator for the start block and fresh directions.
-struct Lcg(u64);
+/// Domain separation of the streams drawn from one key.
+pub(crate) const DOMAIN_START: u64 = 0x5354_4152_545F_424C;
+pub(crate) const DOMAIN_CHECK: u64 = 0x4348_4543_4B5F_5645;
 
-impl Lcg {
-    fn next(&mut self) -> f64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+/// splitmix64's finaliser: xor-shifts and odd multiplications, a bijection
+/// of 64-bit words with full avalanche.
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Pseudo-random doubles in [0, 1), counter-based: value i of a stream is
+/// two rounds of `mix64` over the key, the domain and i. Unlike a linear
+/// congruential generator, whose consecutive outputs satisfy short integer
+/// relations (so that a vector built from such a relation is orthogonal to
+/// every start block it draws, whatever the seed), the outputs have no
+/// linear structure to exploit. Deterministic, the same native and in
+/// WebAssembly.
+pub(crate) struct Stream {
+    key: u64,
+    count: u64,
+}
+
+impl Stream {
+    pub(crate) fn new(key: u64, domain: u64) -> Self {
+        Stream {
+            key: mix64(key ^ mix64(domain)),
+            count: 0,
+        }
+    }
+
+    pub(crate) fn next(&mut self) -> f64 {
+        self.count += 1;
+        let z = mix64(self.key ^ self.count.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let z = mix64(z ^ self.key.rotate_left(29));
+        (z >> 11) as f64 / (1u64 << 53) as f64
     }
 }
 
