@@ -124,36 +124,47 @@ code lists the excluded ids with their reasons, fits on
 `calibration.select(...)` without them, and predicts them as new samples
 (`excludedPredictions`, one `{ id, measured, predicted }` each).
 
-Opening a saved analysis takes its exclusions, and every change it makes
-(each sample or range excluded or restored, also when a version 1 file
-restores everything) is logged as a decision of this browser "by opening"
-that file, with testSeen and, once test results have been seen, in the
-blind-mode log. Nothing of the file (its blind state, its log entries, its
-changes, the models it shows) is stored until it has been fitted, and then
-all of it in one write; a file refused on the way changes nothing in
-storage.
+One rule holds after every operation (a decision, opening a file, a reload,
+a change made in another tab, a removal or summary): the exclusions the page
+uses are the replay of this study's own log entries. It is checked each
+time, and a break would be reported as an error (the page checks fail on
+any).
+
+Opening a saved analysis takes its exclusions without setting them
+directly: the page replays its own entries together with the file's entries
+that verify as its own (see below), and logs each difference between that
+and the file's state as a decision of this browser "by opening" that file
+(with testSeen and, once test results have been seen, in the blind-mode
+log), so that the replay afterwards is exactly the file's state. Nothing of
+the file (its blind state, its log entries, its changes, the models it
+shows) is stored until it has been fitted, and then all of it in one write;
+a file refused on the way writes nothing at all, not even a secret.
 
 Every entry this browser records is signed: an HMAC-SHA256 of its content
-(time, sequence number, kind, sample or range, reason, testSeen, model)
-under a secret of 32 random bytes kept in this browser's storage
-(`patworks-online:secret`) and never written into any file. An entry that a
-file brings back counts as this browser's own only if its signature
-verifies (Save analysis, then open the file after storage was full or
-cleared: the entries return as they were). Every other entry of a file is a
-copied entry: marked with the file's name, "recorded by another browser, or
-by this one before its storage was cleared, or changed since" when it
-carries a signature that does not verify, "dated ahead of this device's
-clock" when it is more than a day ahead, and "differs from this browser's
-entry of the same time" when it has the time and subject of an entry held
-here but another content (a changed reason, testSeen cleared). Copied
-entries never change or displace an entry held here, and never decide what
-is excluded, the order of entries, whether test results were seen, whether
-this browser locked, or what it logs. A file with an entry the page cannot
-read is refused whole. Copied entries kept per study have a budget (500,000
-characters of storage, about 1 MB); a file that would go beyond it is
-refused whole, and *Remove copied entries* (under *Curation*) takes them
-out of this browser's storage (they stay in the files they came from).
-This browser's own entries have no limit.
+(the study, time, sequence number, kind, sample or range, reason, testSeen,
+file, model) under a secret of 32 random bytes kept in this browser's
+storage (`patworks-online:secret`, made when the first entry is signed) and
+never written into any file. If the secret cannot be stored, nothing is
+signed and decisions are refused. Entries are cleaned as they will be stored
+before they are signed, so they verify again whenever they come back. An
+entry that a file brings back counts as this browser's own only if its
+signature verifies for the study on screen: an entry of one study pasted
+into another study's file is a copied entry there. Every other entry of a
+file is a copied entry: marked with the file's name, "recorded by another
+browser, or by this one before its storage was cleared, or changed since"
+when it carries a signature that does not verify, "dated ahead of this
+device's clock" when it is more than a day ahead, and "differs from this
+browser's entry of the same time" when it has the time and subject of an
+entry held here but another content. Copied entries never change or
+displace an entry held here, and never decide what is excluded, the order of
+entries, whether test results were seen, whether this browser locked, or
+what it logs. A file with an entry the page cannot read is refused whole.
+Copied entries kept per study have a budget (500,000 characters of storage,
+about 1 MB) beyond which the page asks before keeping a file's entries (a
+colleague's long session is a genuine record); declined, the file is not
+opened. *Remove copied entries* (under *Curation*) takes them out of this
+browser's storage (they stay in the files they came from). This browser's
+own entries have no limit.
 
 Each own entry carries a sequence number after every own entry already
 held, so the exclusions replay in the order the decisions were made even if
@@ -162,25 +173,46 @@ record (`patworks-online:<study>:logs:v3`), so a decision, with its curation
 entry and its blind-mode entry, is one write: stored whole or not at all,
 and no other tab can see half of it; a decision that cannot be stored is not
 made, and the page says so. Every write is the union of what is stored and
-what the page holds, and a page that sees another tab write a record
-lacking entries it holds writes them back, so no entry is lost while any tab
-has it. A deliberate removal (copied entries, or the whole record after
-saving) starts a new generation of the record, which other tabs take instead
-of merging. Earlier builds' keys are read once to move their logs over; a
-tab of an earlier version of the page left open still writes the old
-`…:exposures`, and entries it adds there are taken as this browser's own,
-once each (by time, model and kind).
+what the page holds, built from the record read just before it is written
+(if another tab wrote meanwhile, it is built again), and a page that sees
+another tab write a record lacking entries it holds writes them back, so no
+entry is lost while any tab has it. A deliberate removal (copied entries) or
+summary starts a new generation of the record, which other tabs take
+instead of merging, adding only their own entries that were never stored.
+Earlier builds' keys are read once to move their logs over; a tab of an
+earlier version of the page left open still writes the old `…:exposures`,
+and entries it adds there are taken as this browser's own, once each (by
+time, model and kind).
+
+*Save analysis, then summarise* (offered when storage is full) saves the
+analysis with both logs in full, then replaces this study's own entries by
+one signed summary per log: what is excluded, with the reasons, whether
+test results had been seen, and whether this browser had locked. Nothing in
+effect changes, the full history is in the saved file, and opening that
+file later adds nothing the summary covers (own entries up to its sequence
+number are not taken again).
 
 When a write fails (storage full or unavailable), a warning under the tiles
-says so, how much each study's logs take, whether anything is only on the
-page (entries of models shown since: *Save analysis* keeps them) or
-nothing was lost (what could not be stored was refused), and offers *Remove
-copied entries* and *Save analysis, then delete this study's stored logs*
-(opening the saved file again brings them back as this browser's own).
-Until a write succeeds, exclusions and restores, and opening a saved
-analysis that would change the curation or add to the logs, are refused.
-The page tries the write again when it is hidden or closed. Long logs show
-their latest 200 entries, and the rest on demand (*Show all*).
+says so, how much this study's logs take (and copied entries in them) and
+what other studies' logs take, whether anything is only on the page
+(entries of models shown since: *Save analysis* keeps them) or nothing was
+lost (what could not be stored was refused), and offers what frees this
+page's storage: the summary, *Remove copied entries*, and downloading
+another study's logs and removing them. Until a write succeeds,
+exclusions and restores, and opening a saved analysis that would change the
+curation or add to the logs, are refused. The page tries the write again
+when it is hidden or closed. Long logs show their latest 200 entries; *Show
+all* shows every entry, one line each (the full text on hover), in a
+scrolling window that draws only the rows in view, so the page does not
+slow down with the log (10,000 entries per log: an exclusion takes about a
+quarter of a second in desktop Chromium).
+
+The logs stay in `localStorage` (about 5 million characters per origin,
+some 20,000 entries) rather than IndexedDB: every decision here is one
+synchronous write that other tabs see whole, and the summary keeps a long
+history to two entries, so the full-storage paths remain only for
+extreme use; IndexedDB would give more room at the cost of making every
+decision asynchronous.
 
 ## Blind mode
 

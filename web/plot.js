@@ -222,8 +222,8 @@ export class Chart {
   }
 
   /** Redraw everything: frame, data layer, then the hover layer. */
-  render() {
-    const rect = this.canvas.getBoundingClientRect();
+  /** `rect`: the canvas's box, when the caller measured every chart before drawing any (one layout instead of one per chart). */
+  render(rect = this.canvas.getBoundingClientRect()) {
     if (rect.width < 2 || rect.height < 2) return;
     const dpr = window.devicePixelRatio || 1;
     this.width = rect.width;
