@@ -352,7 +352,8 @@ export const datasets = {
    * record (source.spectra[sourceRows[i]], kept by select, take and stack);
    * rows without one match by id only. A spectrum without a row is an error
    * (MISSING_REFERENCE, details.ids, details.note naming a repeated title);
-   * so are two spectra whose ids are equal after NFC (DUPLICATE_ID). Rows
+   * so are two spectra whose ids are equal after NFC when the table has a
+   * row with that id (DUPLICATE_ID; keyed by file name they match). Rows
    * without a spectrum are ignored and listed in source.references.ignored.
    * Without a role column the spectra keep their roles, without a group
    * column their groups. Missing response cells (empty, NA) become NaN. A
@@ -727,21 +728,6 @@ function joinReferences(dataset, text, options) {
   }
   if (options.delimiter !== undefined && ![",", ";", "\t"].includes(options.delimiter)) throw new PatworksError("INVALID_OPTION", 'delimiter must be ",", ";" or "\\t".');
   const tableName = options.name ?? "the reference table";
-  // Spectra whose ids differ only in Unicode normalisation cannot be told
-  // apart by a row: refuse rather than give both the same reference.
-  const byKey = new Map();
-  for (const id of dataset.ids) {
-    const key = String(id).normalize("NFC");
-    byKey.set(key, [...(byKey.get(key) ?? []), id]);
-  }
-  const alike = [...byKey.values()].filter((list) => list.length > 1);
-  if (alike.length) {
-    throw new PatworksError(
-      "DUPLICATE_ID",
-      `${alike.length > 1 ? "Some spectra have" : "Two spectra have"} ids that differ only in how their accents are encoded (Unicode normalisation): ${someOf(alike.map((list) => list.map((id) => `"${id}"`).join(" and ")))}. A row of ${tableName} cannot tell them apart; give the spectra different titles or file names.`,
-      { ids: alike.flat() },
-    );
-  }
   let table;
   try {
     table = readReferenceTable(text, options);
@@ -751,6 +737,22 @@ function joinReferences(dataset, text, options) {
   }
   const rowOf = new Map(table.ids.map((id, r) => [id.normalize("NFC"), r]));
   const n = dataset.rows;
+  // Spectra whose ids differ only in Unicode normalisation (NFC and NFD)
+  // cannot be told apart by a row with that id: refuse where the table has
+  // one. Without such a row they may still match by file name.
+  const byKey = new Map();
+  for (const id of dataset.ids) {
+    const key = String(id).normalize("NFC");
+    byKey.set(key, [...(byKey.get(key) ?? []), id]);
+  }
+  const ambiguous = [...byKey].filter(([key, ids]) => ids.length > 1 && rowOf.has(key));
+  if (ambiguous.length) {
+    throw new PatworksError(
+      "DUPLICATE_ID",
+      `${someOf(ambiguous.map(([key, ids]) => `${ids.map((id) => `"${id}"`).join(" and ")} (row "${table.ids[rowOf.get(key)]}")`))}: these spectra have ids that differ only in how their accents are encoded (Unicode normalisation), so a row of ${tableName} with that id could be any of them. Key those rows by file name instead, or give the spectra different titles.`,
+      { ids: ambiguous.flatMap(([, ids]) => ids) },
+    );
+  }
   const match = new Array(n).fill(-1);
   const used = new Set();
   dataset.ids.forEach((id, i) => {
@@ -792,16 +794,24 @@ function joinReferences(dataset, text, options) {
     const missing = missingAt.map((i) => dataset.ids[i]);
     const notes = [];
     // Ids are titles only when every spectrum read together has a different
-    // one: say so when a repeated title turned them into file names.
+    // one: say so when a repeated title turned them into file names, i.e.
+    // only for spectra whose id really is their file name (or name#k).
+    const titleOf = (i) => (typeof recordOf(i)?.title === "string" ? recordOf(i).title.replace(/\s+/g, " ").trim() : "");
+    const fromFileName = (i) => {
+      const record = recordOf(i);
+      const id = String(dataset.ids[i]);
+      return Boolean(record) && (id === record.file || (record.inFile > 1 && id.startsWith(`${record.file}#`)));
+    };
     const titles = new Map();
-    for (let i = 0; i < n; i++) {
-      const title = typeof recordOf(i)?.title === "string" ? recordOf(i).title.replace(/\s+/g, " ").trim() : "";
-      if (title) titles.set(title, [...(titles.get(title) ?? []), i]);
-    }
-    const repeated = [...titles].filter(([, rows]) => rows.length > 1);
-    if (repeated.length && missingAt.some((i) => recordOf(i)?.title && dataset.ids[i] !== recordOf(i).title.replace(/\s+/g, " ").trim())) {
+    for (let i = 0; i < n; i++) if (titleOf(i)) titles.set(titleOf(i), [...(titles.get(titleOf(i)) ?? []), i]);
+    const repeated = [...titles].filter(([, rows]) => rows.length > 1 && rows.some(fromFileName));
+    if (repeated.length && missingAt.some((i) => titleOf(i) && fromFileName(i))) {
+      const files = (rows) => {
+        const names = rows.map((i) => recordOf(i).file);
+        return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+      };
       notes.push(
-        `The ids are file names, not titles, because ${repeated.length > 1 ? "titles repeat" : "a title repeats"}: ${someOf(repeated.map(([title, rows]) => `"${title}" (${rows.map((i) => recordOf(i).file).join(", ")})`))}; titles become ids only when every spectrum read together has a different one.`,
+        `The ids are file names, not titles, because ${repeated.length > 1 ? "titles repeat" : "a title repeats"}: ${someOf(repeated.map(([title, rows]) => `"${title.length > 60 ? `${title.slice(0, 60)}…` : title}" (${files(rows)})`))}; titles become ids only when every spectrum read together has a different one.`,
       );
     }
     const without = missingAt.filter((i) => !recordOf(i));
@@ -815,6 +825,7 @@ function joinReferences(dataset, text, options) {
     );
   }
   const matched = new Set(match);
+  if (matched.size !== n) throw new PatworksError("INTERNAL", "withReferences gave one reference row to two spectra; please report this.");
   const ignored = table.ids.filter((_, r) => !matched.has(r));
   return new Dataset({
     ...dataset,

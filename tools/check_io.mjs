@@ -362,6 +362,29 @@ try {
     const error = caught(() => pw.datasets.withReferences(pw.datasets.fromJCAMP([jdx("c1.jdx", "Caf\u00e9"), jdx("c2.jdx", "Cafe\u0301")]), "id,y\nCaf\u00e9,7\n"));
     return [error?.code === "DUPLICATE_ID" && error.details.ids.length === 2, error?.message ?? "no error"];
   });
+  trial("withReferences: NFC-equal ids open when the table keys them by file name (or has no row with that id)", () => {
+    const pair = pw.datasets.fromJCAMP([jdx("g0.jdx", "Caf\u00e9"), jdx("g1.jdx", "Cafe\u0301"), jdx("g2.jdx", "S2")]);
+    const got = pw.datasets.withReferences(pair, "id,y\ng0,1.5\ng1,2.5\nS2,3.5\n").y.join();
+    return [got === "1.5,2.5,3.5", got];
+  });
+  trial("withReferences: the NFC refusal names the row and advises keying by file name", () => {
+    const pair = pw.datasets.fromJCAMP([jdx("g0.jdx", "Caf\u00e9"), jdx("g1.jdx", "Cafe\u0301")]);
+    const error = caught(() => pw.datasets.withReferences(pair, "id,y\nCaf\u00e9,1\ng1,2\n"));
+    return [error?.code === "DUPLICATE_ID" && /row "Caf\u00e9"/.test(error.message) && /Key those rows by file name/.test(error.message), error?.message];
+  });
+  trial("withReferences: the repeated-title note is capped (200 files with one title)", () => {
+    const many = pw.datasets.fromJCAMP(Array.from({ length: 200 }, (_, k) => jdx(`n${String(k).padStart(3, "0")}.jdx`, "NIR spectrum")));
+    const error = caught(() => pw.datasets.withReferences(many, "id,y\nNIR spectrum,1\n"));
+    const note = error?.details?.note ?? "";
+    return [/"NIR spectrum" \(n000\.jdx, n001\.jdx, n002\.jdx and 197 more\)/.test(note) && error.message.length < 600, `${error?.message.length} characters: ${note}`];
+  });
+  trial("withReferences: no file-name note when ids were set by { ids }, or are titles from another read", () => {
+    const set = pw.datasets.fromJCAMP([jdx("r1.jdx", "Sample 04"), jdx("r2.jdx", "Sample 04")], { ids: ["x1", "x2"] });
+    const byIds = caught(() => pw.datasets.withReferences(set, "id,y\nSample 04,1\n"));
+    const stacked = pw.datasets.stack([pw.datasets.fromJCAMP([jdx("a1.jdx", "S1"), jdx("a2.jdx", "S2")]), pw.datasets.fromJCAMP(jdx("b1.jdx", "S1"), { name: "b1.jdx", ids: ["b1"] })]);
+    const byStack = caught(() => pw.datasets.withReferences(stacked, "id,y\nS1,1\nS2,2\n"));
+    return [byIds?.code === "MISSING_REFERENCE" && byIds.details.note === "" && byStack?.code === "MISSING_REFERENCE" && byStack.details.note === "", `${byIds?.details?.note} | ${byStack?.details?.note}`];
+  });
   trial("withReferences: a repeated title that turned ids into file names is named", () => {
     const repeated = pw.datasets.fromJCAMP([jdx("r1.jdx", "Sample 04"), jdx("r2.jdx", "Sample 04"), jdx("r3.jdx", "Sample 05")]);
     const error = caught(() => pw.datasets.withReferences(repeated, "id,y\nSample 04,1\nSample 05,2\n"));

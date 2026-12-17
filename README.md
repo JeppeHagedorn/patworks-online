@@ -589,9 +589,11 @@ file name follows each row's own record of the file it was read from
 dataset without such records (from `fromCSV`, or built by hand) is matched
 by id only, and `MISSING_REFERENCE` then says so. Two spectra whose ids
 differ only in how accents are encoded (NFC and NFD) are refused
-(`DUPLICATE_ID`), since no row can tell them apart. When titles are not
-unique, every id falls back to file names; `MISSING_REFERENCE` then names
-the repeated title and its files.
+(`DUPLICATE_ID`) when the table has a row with that id, since it could be
+either; keyed by file name, they open. When titles are not unique, every
+id falls back to file names; `MISSING_REFERENCE` then names the repeated
+title and a few of its files (only for spectra whose ids really are those
+file names).
 
 ### In the page
 

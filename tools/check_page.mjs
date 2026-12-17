@@ -854,6 +854,24 @@ for (const [what, files, pattern] of refusals2) {
   check(`instrument: refused, ${what}`, pattern.test(message) ? true : message, true);
 }
 check("instrument: after the refusals the study on screen is unchanged", await inst.evaluate(() => globalThis.patworksPage.numbers().key), keyBefore);
+// NFC and NFD spellings of one title, the table keyed by file name: opens.
+const nfcSet = retitled({ "s01.jdx": "Caf\u00e9", "s02.jdx": "Cafe\u0301" }).map((f) =>
+  f.name === "refs.csv" ? { name: f.name, buffer: Buffer.from(f.buffer.toString().replace("Sample 01,", "s01,").replace("Sample 02,", "s02,")) } : f,
+);
+check("instrument: ids equal after NFC open when the table keys them by file name", /^Opened 12 JCAMP-DX files and refs\.csv: 12 spectra .* 4 matched their rows by file name\./.test(await openSet(nfcSet)) ? true : await inst.textContent("#file-status"), true);
+// Forty files with one title: the note names a few files, not all.
+const { jcampFile, synthetic } = await import(join(root, "tools/page_fixtures.mjs"));
+const oneTitle = synthetic({ count: 40, axis: Array.from({ length: 101 }, (_, k) => 1100 + 2 * k), seed: 61 });
+const oneTitleSet = [
+  ...oneTitle.rows.map((values, i) => ({ name: `n${String(i).padStart(2, "0")}.jdx`, buffer: jcampFile({ title: "NIR spectrum", first: 1100, last: 1300, values }) })),
+  { name: "titles.csv", buffer: Buffer.from(["id,y", ...oneTitle.y.map((v, i) => `NIR spectrum ${i},${v}`)].join("\n")) },
+];
+const oneTitleStatus = await openSet(oneTitleSet);
+check(
+  "instrument: the repeated-title note is short with many files",
+  [/The ids are file names, not titles, because a title repeats: "NIR spectrum" \(n00\.jdx, n01\.jdx, n02\.jdx and 37 more\);/.test(oneTitleStatus), oneTitleStatus.length < 700],
+  [true, true],
+);
 // A UTF-8 title survives a stray control byte in its file (decoded as the
 // script cell decodes it, by UTF-8 validity, not by control bytes).
 const stray = retitled({ "s01.jdx": "Probe Müller" }).map((f) =>
