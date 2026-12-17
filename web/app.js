@@ -4829,24 +4829,38 @@ function notWhatItSays(name, kind, entry) {
 /**
  * Why MRSpectra spectra may be off the others' axis: fromMRSpectra leaves
  * out the points that are not finite in some MRSpectra spectrum (as
- * PATworks does), and the other readers do not. "" when it left none out.
+ * PATworks does), and the other readers do not. Said only when the stack
+ * failed on the MRSpectra part (`failed`, the dataset the error names):
+ * as the whole reason, with what to do, when with those points its axis
+ * equals every other format's in every value and in unit; otherwise as a
+ * note after the reader's message. Returns [before, after] the reader's
+ * message ("" when the MRSpectra reader left no point out).
  */
-function mrspectraGaps(plan, files) {
-  if (!plan.mrspectra.length) return "";
+function mrspectraGaps(plan, files, failed) {
+  if (!plan.mrspectra.length) return ["", ""];
   try {
+    if (READERS.mrspectra(plan.mrspectra, files).name !== failed) return ["", ""];
     const kept = pw.datasets.fromMRSpectra(plan.mrspectra.map(([name, json]) => ({ name, bytes: files[name], json: files[json] })), { missingVariables: "keep" });
     const gaps = kept.source.excludedVariables;
-    if (!gaps.length) return "";
-    const other = SPECTRA_KINDS.find((kind) => kind !== "mrspectra" && plan[kind].length);
-    const axis = READERS[other](plan[other], files).axis;
-    const same = axis.length === kept.axis.length && axis.every((x, k) => x === kept.axis[k]);
+    if (!gaps.length) return ["", ""];
+    const others = SPECTRA_KINDS.filter((kind) => kind !== "mrspectra" && plan[kind].length);
+    const same = others.every((kind) => {
+      const other = READERS[kind](plan[kind], files);
+      return other.axisUnit === kept.axisUnit && other.axis.length === kept.axis.length && other.axis.every((x, k) => x === kept.axis[k]);
+    });
     const where = gaps.slice(0, 3).map((k) => kept.axis[k]).join(", ") + (gaps.length > 3 ? ", …" : "");
-    return (
-      `${gaps.length} point${gaps.length > 1 ? "s" : ""} (at ${where}${kept.axisUnit ? ` ${kept.axisUnit}` : ""}) ${gaps.length > 1 ? "are" : "is"} not finite in some MRSpectra spectrum, so the MRSpectra reader left ${gaps.length > 1 ? "them" : "it"} out of the MRSpectra spectra (as PATworks does) and not out of the ${FORMAT_NAMES[other]} ones` +
-      `${same ? "; with them, the axes would be the same" : ""}. Open the MRSpectra files on their own, or read the files in the script cell (fromMRSpectra with { missingVariables: "keep" }). `
-    );
+    const points = `${gaps.length} point${gaps.length > 1 ? "s" : ""} (at ${where}${kept.axisUnit ? ` ${kept.axisUnit}` : ""})`;
+    const formats = listed(others.map((kind) => FORMAT_NAMES[kind]));
+    if (same) {
+      return [
+        `${points} ${gaps.length > 1 ? "are" : "is"} not finite in some MRSpectra spectrum, so the MRSpectra reader left ${gaps.length > 1 ? "them" : "it"} out of the MRSpectra spectra (as PATworks does) and not out of the ${formats} ones; ` +
+          'with them, the axes would be the same. Open the MRSpectra files on their own, or read the files in the script cell (fromMRSpectra with { missingVariables: "keep" }). ',
+        "",
+      ];
+    }
+    return ["", ` Besides, ${points} not finite in some MRSpectra spectrum ${gaps.length > 1 ? "were" : "was"} left out of the MRSpectra spectra, as PATworks does.`];
   } catch {
-    return "";
+    return ["", ""];
   }
 }
 
@@ -4884,22 +4898,24 @@ function describeFiles(groups) {
 
 /**
  * The kind of each file picked, by its name, and the first bytes of each
- * file that may be OPUS (named .opus or .0, .1, ..., or of an unknown
- * kind): a file of another name that starts with the OPUS signature is
- * OPUS. Returns { kinds, heads } (heads: file -> its first 4096 bytes).
+ * file that may be OPUS (named .opus or .0, .1, ..., a table or JSON name,
+ * or of an unknown kind): such a file that starts with the OPUS signature
+ * is OPUS. (JCAMP-DX, SPC and MRSpectra names that hold an OPUS file are
+ * refused by notWhatItSays, saying so.) Returns { kinds, heads } (heads:
+ * file -> its first 4096 bytes).
  */
 async function kindsOf(list) {
   const kinds = new Map();
   const heads = new Map();
   for (const file of list) {
     let kind = kindOf(file.name);
-    if (kind === "other" || kind === "opus") {
+    if (["other", "opus", "table", "sidecar"].includes(kind)) {
       try {
         heads.set(file, new Uint8Array(await file.slice(0, 4096).arrayBuffer()));
       } catch {
         // unreadable here: read (and refused) with the others
       }
-      if (kind === "other" && hasOpusSignature(heads.get(file) ?? new Uint8Array())) kind = "opus";
+      if (kind !== "opus" && hasOpusSignature(heads.get(file) ?? new Uint8Array())) kind = "opus";
     }
     kinds.set(file, kind);
   }
@@ -4964,8 +4980,11 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
     for (const file of groups[kind]) {
       const other = seen.get(pairKey(file.name));
       if (other) {
+        // Names equal after NFC differ only in how their accents are encoded (as iPadOS may write them).
+        const accents = other.name.normalize("NFC") === file.name.normalize("NFC");
+        const how = accents ? "spelled with different Unicode accent forms (NFC and NFD), which look the same" : "of one name in different cases";
         return refuse(
-          `${other.name} and ${file.name} are ${kind === "sidecar" ? "two sidecars" : "two MRSpectra binaries"} of one name (${kind === "sidecar" ? "the binary is" : "their sidecars are"} paired by name, whatever the case), so it is not clear which ${kind === "sidecar" ? "one to read" : "the sidecar describes"}. Pick one of them.`,
+          `${other.name} and ${file.name} are ${kind === "sidecar" ? "two sidecars" : "two MRSpectra binaries"} ${how} (${kind === "sidecar" ? "the binary is" : "their sidecars are"} paired by name, whatever the case or accent form), so it is not clear which ${kind === "sidecar" ? "one to read" : "the sidecar describes"}. Pick one of them.`,
         );
       }
       seen.set(pairKey(file.name), file);
@@ -5051,7 +5070,8 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
       return refuse(`in ${plan.table}, several columns could be the reference values (${columns(error.details.columns)}); keep only one besides id, role and group (a column with an empty header is ignored).`);
     }
     if (error.code === "AXIS_MISMATCH" && formats.length > 1 && error.details?.dataset) {
-      return refuse(`the ${listed(formats)} spectra are not on one axis, and spectra are never resampled. ${mrspectraGaps(plan, files)}${error.message}`);
+      const [before, after] = mrspectraGaps(plan, files, error.details.dataset);
+      return refuse(`the ${listed(formats)} spectra are not on one axis, and spectra are never resampled. ${before}${error.message}${after}`);
     }
     if (error.code === "DUPLICATE_ID" && formats.length > 1 && typeof error.details?.id === "string" && / of the stack\)/.test(error.message)) {
       // Which readers gave that id (each read again alone, only now).

@@ -3422,6 +3422,7 @@ await instrumentContext.close();
   const gapRows = synthetic({ count: 4, axis: evenAxis, seed: 7 }).rows;
   gapRows[1][50] = NaN;
   const gappy = mrspectraFiles({ axis: evenAxis, rows: gapRows, axisLabel: "Wavelength", axisUnit: "nm" });
+  const otherUnits = mrspectraFiles({ axis: evenAxis, rows: gapRows, axisLabel: "Wavelength", axisUnit: "nanometers" });
   const [mr1, mr1json, mr2, mr2json, mrTable] = readerSets.mrspectra;
   const utf16 = readerSets.jcamp.map((f) => (f.name === "s01.jdx" ? { name: f.name, buffer: Buffer.from(f.buffer.toString("utf8"), "utf16le") } : f));
   refusals.push(
@@ -3433,8 +3434,26 @@ await instrumentContext.close();
     [
       "two sidecars of one name in different cases, naming both",
       [mr1, mr1json, { name: "RUN1.JSON", buffer: mr1json.buffer }, mr2, mr2json, mrTable],
-      /^2 MRSpectra files and ethanol\.csv were not opened: RUN1\.JSON and run1\.json are two sidecars of one name \(the binary is paired by name, whatever the case\), so it is not clear which one to read\. Pick one of them\.$/,
+      /^2 MRSpectra files and ethanol\.csv were not opened: RUN1\.JSON and run1\.json are two sidecars of one name in different cases \(the binary is paired by name, whatever the case or accent form\), so it is not clear which one to read\. Pick one of them\.$/,
     ],
+    [
+      "two sidecars whose names differ only in accent form, said so",
+      [{ name: "caf\u00e9.mrspectra", buffer: mr1.buffer }, { name: "caf\u00e9.json", buffer: mr1json.buffer }, { name: "cafe\u0301.json", buffer: mr1json.buffer }, mrTable],
+      /were not opened: cafe\u0301\.json and caf\u00e9\.json are two sidecars spelled with different Unicode accent forms \(NFC and NFD\), which look the same \(the binary is paired by name, whatever the case or accent form\), so it is not clear which one to read\. Pick one of them\.$/,
+    ],
+    [
+      // Second review: the gap is not the only difference (units), so it is a note, without the remedy.
+      "JCAMP-DX with MRSpectra in other units and a left-out point: no claim the gap is why",
+      [...readerSets.jcamp.slice(0, 3), { name: "gap.mrspectra", buffer: otherUnits.binary }, { name: "gap.json", buffer: otherUnits.sidecar }, readerSets.jcamp[12]],
+      /^3 JCAMP-DX files, gap\.mrspectra and refs\.csv were not opened: the JCAMP-DX and MRSpectra spectra are not on one axis, and spectra are never resampled\. The spectra of gap\.mrspectra have a different axis [^]* Besides, 1 point \(at 1200 nanometers\) not finite in some MRSpectra spectrum was left out of the MRSpectra spectra, as PATworks does\.$/,
+    ],
+    [
+      // Second review: the stack fails on another file (an SPC file on 102 points): nothing about MRSpectra.
+      "JCAMP-DX, SPC on another axis and MRSpectra with a left-out point: the SPC file is named, MRSpectra not blamed",
+      [...readerSets.jcamp.slice(0, 3), readerSets.mixedAxes.find((f) => f.name === "d.spc"), { name: "gap.mrspectra", buffer: gappy.binary }, { name: "gap.json", buffer: gappy.sidecar }, readerSets.jcamp[12]],
+      /^3 JCAMP-DX files, d\.spc, gap\.mrspectra and refs\.csv were not opened: the JCAMP-DX, SPC and MRSpectra spectra are not on one axis, and spectra are never resampled\. The spectra of d\.spc have a different axis \(102 points, 1100 to 1302 nm\) from those of 3 JCAMP-DX files \(101 points, 1100 to 1300 nm\)\. Spectra are not resampled: open files measured on one axis together, and the others on their own\.$/,
+    ],
+    ["an OPUS file named .json, alone: OPUS by its signature (so it needs a table)", [{ name: "t01.json", buffer: opusSpectra[0].buffer }], /^t01\.json was not opened: the page needs reference values: /],
     ["a JCAMP-DX file in UTF-16 without a byte-order mark: the reader's ENCODING", utf16, /^12 JCAMP-DX files and refs\.csv were not opened: ENCODING: s01\.jdx: The file contains NUL characters: it is not a JCAMP-DX text file \(or it is UTF-16; JCAMP-DX is ASCII\)\.$/],
   );
   for (const [what, files, pattern] of refusals) {
@@ -3445,6 +3464,11 @@ await instrumentContext.close();
   check(
     "readers: an MRSpectra binary pairs with its sidecar in any case (RUN1.JSON)",
     /^Opened 2 MRSpectra files and ethanol\.csv: 9 spectra/.test(await openReaders([mr1, { name: "RUN1.JSON", buffer: mr1json.buffer }, mr2, mr2json, mrTable])),
+    true,
+  );
+  check(
+    "readers: an OPUS file named .csv is known by its signature, not taken for the table",
+    /^Opened 12 OPUS files and protein\.csv: 12 spectra/.test(await openReaders(readerSets.opus.map((f) => (f.name === "t01.0" ? { name: "t01.csv", buffer: f.buffer } : f)))),
     true,
   );
   // A numbered name is not OPUS by itself: a CSV file named beer.1, picked alone, opens as a CSV file.

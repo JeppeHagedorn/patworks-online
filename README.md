@@ -1348,14 +1348,16 @@ Otherwise pick instrument files together with exactly one reference table
 (`.csv`, `.tsv`, `.txt`): JCAMP-DX (`.jdx`, `.dx`, `.jcamp`), SPC
 (`.spc`), Bruker OPUS (`.0`, `.1`, … or `.opus`) and MRSpectra (each
 binary with its sidecar: `run1.mrspectra` with `run1.json`; see below).
-The kind of each file is decided by its extension, and a file of another
-name that starts with the OPUS signature is OPUS. A file named `.0`, `.1`,
+The kind of each file is decided by its extension, and a file named as a
+table, a JSON file or of an unknown kind that starts with the OPUS
+signature is OPUS (a JCAMP-DX, SPC or MRSpectra name holding an OPUS file
+is refused, saying so). A file named `.0`, `.1`,
 … without that signature is opened as a CSV file when picked alone;
 picked with others, or named `.opus`, it is refused, saying what it looks
 like. An
-MRSpectra binary and its sidecar pair by name whatever the case
-(`RUN1.JSON` with `run1.mrspectra`); two sidecars (or binaries) of one
-name in different cases are refused, naming both. The contents of each
+MRSpectra binary and its sidecar pair by name whatever the case or Unicode
+accent form (`RUN1.JSON` with `run1.mrspectra`); two sidecars (or binaries)
+whose names differ only in case or accent form are refused, naming both. The contents of each
 file are checked against its kind before any reader runs: an OPUS file starts with the OPUS
 signature, an SPC file has an SPC version byte, a JCAMP-DX file is text of
 `##`-labelled lines, and an MRSpectra binary (float32 values, no signature)
@@ -1374,10 +1376,12 @@ same in every file; the line under the buttons names it. MRSpectra files are
 read as `fromMRSpectra` reads them: a point that is not finite in some
 spectrum is left out of every spectrum, and the line says how many were.
 The other readers keep every point, so with a JCAMP-DX, SPC or OPUS file
-such a gap puts the MRSpectra spectra off the others' axis: the page then
-refuses the set, naming the points left out and saying whether they are the
-only difference (open the MRSpectra files on their own, or read the files in
-the script cell with `fromMRSpectra(…, { missingVariables: "keep" })`).
+such a gap puts the MRSpectra spectra off the others' axis. When the gap is
+the only difference (with those points, the MRSpectra axis equals every
+other format's in every value and in unit), the refusal says so and what to
+do (open the MRSpectra files on their own, or read the files in the script
+cell with `fromMRSpectra(…, { missingVariables: "keep" })`); when the axes
+differ otherwise as well, it only notes the points left out.
 
 The line under the buttons says what was opened, how many spectra matched by
 file name, and how many rows of the table had no spectrum (they are ignored,
