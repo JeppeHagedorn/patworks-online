@@ -187,7 +187,7 @@ main.stale .tiles, main.stale canvas, main.stale .share-list { opacity: 0.55; tr
 .selection.active p { color: var(--ink); }
 .selection strong { font-weight: 600; }
 /* Curation: hit targets of 40 px or more for fingers on an iPad. */
-.selection button, .selection input { height: 40px; }
+.selection button, .selection input { height: 44px; }
 .selection-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 /* 16 px: Safari on iPad zooms into any text field set smaller. */
 #exclude-reason { font: 16px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 10px; width: 15em; max-width: 100%; }
@@ -203,17 +203,21 @@ main.stale .tiles, main.stale canvas, main.stale .share-list { opacity: 0.55; tr
 .curation-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; font-variant-numeric: tabular-nums; }
 .curation-list li + li { border-top: 1px solid var(--grid); padding-top: 4px; }
 .curation-reason { min-width: 0; overflow-wrap: anywhere; }
-.curation-list button { height: 40px; min-width: 44px; }
+.curation-list button { height: 44px; min-width: 44px; }
 .curation-list button.row-id { font-weight: 600; color: var(--ink); max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .curation-list .range-name { font-weight: 600; color: var(--ink); min-width: 5em; }
 .curation-more { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
 .curation-more details { padding: 4px 10px; flex: 1 1 280px; min-width: 0; }
 /* The keyboard route to curation, closed beside the selection, a full row when open. */
 .selection .curation-form-panel { padding: 0 10px; border-radius: 6px; font-size: 13px; }
-.selection .curation-form-panel summary { line-height: 38px; font-weight: 500; color: var(--ink-2); }
+.selection .curation-form-panel summary { line-height: 44px; font-weight: 500; color: var(--ink-2); }
+#curation-log-panel summary { line-height: 44px; }
+.storage-warning { padding: 8px 14px; background: var(--surface); border: 1px solid var(--critical); border-left-width: 4px; border-radius: 8px; font-size: 13px; color: var(--ink); }
 .selection .curation-form-panel[open] { flex: 1 1 100%; padding-bottom: 6px; }
 .curation-form { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
-.curation-form select, .curation-form button, .curation-form input { height: 40px; }
+/* 44 px: Apple's least hit target for a finger. */
+.curation-form select, .curation-form button, .curation-form input { height: 44px; }
+#exclude-id { max-width: 14em; text-overflow: ellipsis; }
 /* 16 px: Safari on iPad zooms into any text field set smaller. */
 #exclude-id-reason { font: 16px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 10px; width: 13em; max-width: 100%; }
 .curation-log { margin: 6px 0 2px; padding-left: 2.6em; font-variant-numeric: tabular-nums; max-height: 200px; overflow-y: auto; overflow-wrap: anywhere; }
@@ -283,3 +287,5 @@ footer strong { color: var(--ink); font-weight: 600; }
 @media (prefers-reduced-motion: no-preference) {
   .tile-value { transition: color 0.2s; }
 }
+/* Long ids from files (in hints, the selection, the curation panel) wrap instead of widening the page. */
+.hint, .card-head > div, .selection p { min-width: 0; overflow-wrap: anywhere; }

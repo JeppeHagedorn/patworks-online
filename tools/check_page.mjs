@@ -968,17 +968,17 @@ flood.curation.log = Array.from({ length: 1000 }, (_, i) => ({ at: `2999-01-01T0
 flood.blind.exposures = Array.from({ length: 1000 }, (_, i) => ({ at: `2999-01-01T00:00:${String(i % 60).padStart(2, "0")}.${String(i).padStart(3, "0")}Z`, how: "locked", model: `m${i}`, key: `k${i}` }));
 const floodStatus = await openIn(rv, "flood.json", flood);
 check(
-  "review 2: 1000 future-dated entries are refused and push nothing out of either log",
-  [(await curationLines(rv)).includes(genuineCuration), (await blindLines(rv)).includes(genuineBlind), (await curationLines(rv)).some((t) => /2999|12\/31\/98|1\/1\/99/.test(t)), /2000 entries of its logs were not added/.test(floodStatus)],
+  "review 2: a file with future-dated entries is refused whole and pushes nothing out of either log",
+  [(await curationLines(rv)).includes(genuineCuration), (await blindLines(rv)).includes(genuineBlind), (await curationLines(rv)).some((t) => /2999|12\/31\/98|1\/1\/99/.test(t)), /^flood\.json was not opened: its curation log holds entries dated after tomorrow .*Nothing changed\.$/.test(floodStatus)],
   [true, true, false, true],
 );
 const past = structuredClone(genuine);
 past.curation.log = Array.from({ length: 1500 }, (_, i) => ({ at: new Date(Date.UTC(2020, 0, 1) + i * 1000).toISOString(), action: "restored", id: "C1", reason: "", testSeen: false }));
-await openIn(rv, "past.json", past);
+const pastStatus = await openIn(rv, "past.json", past);
 check(
-  "review 2: files add at most 1000 entries in all, and every entry of this browser stays",
-  [(await curationLines(rv)).filter((t) => /from past\.json/.test(t)).length <= 1000, (await curationLines(rv)).includes(genuineCuration)],
-  [true, true],
+  "review 2: a file that would add more than 1000 entries to a log is refused whole; every entry of this browser stays",
+  [/^past\.json was not opened: its curation log would add more than 1000 entries/.test(pastStatus), (await curationLines(rv)).filter((t) => /from past\.json/.test(t)).length, (await curationLines(rv)).includes(genuineCuration)],
+  [true, 0, true],
 );
 const widened = structuredClone(genuine);
 widened.settings.excluded = [...widened.settings.excluded, { id: "C20", reason: "colleague's" }];
@@ -1201,6 +1201,204 @@ check(
 await keyContext.close();
 check("review 12: the hint under Download every prediction names the new columns", /T² and Q with their limits/.test(readFileSync(join(web, "index.html"), "utf8").match(/id="csv-hint">([^<]*)</)[1]), true);
 check("review 17: style.css has each export rule once", readFileSync(join(web, "style.css"), "utf8").match(/^\.export-list li /gm).length, 1);
+
+// ------------------------------------------------------------------
+// Second review of curation (each of these failed on 032ce25).
+const r2Context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+const exclude2 = async (target, id, reason = "") => {
+  if (!(await target.evaluate(() => document.getElementById("curation-form-panel").open))) await target.locator("#curation-form-panel summary").click();
+  await target.selectOption("#exclude-id", id);
+  await target.fill("#exclude-id-reason", reason);
+  await target.locator("#exclude-id-button").click();
+  await idle(target);
+};
+const storedOf = (target, kind) => target.evaluate((k) => JSON.parse(localStorage.getItem(`patworks-online:beer:${k}`) ?? "null"), kind);
+// 1: a colleague's file for the same model does not stand in for this browser's own record.
+const user = await r2Context.newPage();
+user.on("pageerror", (error) => errors.push(`review2: ${error.message}`));
+await ready(user, `${origin}/?blind=1&lv=4`);
+await user.locator("#reveal").click();
+const colleagueContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+const colleague = await colleagueContext.newPage();
+await ready(colleague, `${origin}/?blind=1&lv=4`);
+await colleague.locator("#reveal").click();
+await colleague.selectOption("#lv", "7");
+const colleagueFile = await saveFrom(colleague);
+await colleagueContext.close();
+await openIn(user, "colleague.json", colleagueFile);
+const ownSeven = (await storedOf(user, "exposures")).exposures.filter((e) => !e.imported && /\b7 LV\b/.test(e.model));
+check(
+  "review2 1: opening a colleague's file that shows 7 LV is logged as this browser's own exposure, beside the colleague's copied entry",
+  [await user.textContent("#tile-lv"), ownSeven.map((e) => e.how), (await storedOf(user, "exposures")).exposures.some((e) => e.imported === "colleague.json" && /7 LV/.test(e.model))],
+  ["7", ["shown by opening a saved analysis"], true],
+);
+// 2: a full file does not block later files; a file too big is refused whole.
+const noise = structuredClone(colleagueFile);
+noise.curation = { log: Array.from({ length: 1000 }, (_, i) => ({ at: new Date(Date.UTC(2021, 0, 1) + i * 1000).toISOString(), action: "restored", id: "C1", reason: `n${i}`, testSeen: false })) };
+noise.blind.exposures = Array.from({ length: 1000 }, (_, i) => ({ at: new Date(Date.UTC(2021, 0, 1) + i * 1000).toISOString(), how: "seen without locking", model: `noise ${i}`, key: `noise${i}` }));
+check("review2 2: a file with 1000 entries per log opens", /^Opened noise\.json/.test(await openIn(user, "noise.json", noise)), true);
+const genuineContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+const other = await genuineContext.newPage();
+await ready(other, `${origin}/?blind=1&lv=4`);
+await other.locator("#reveal").click();
+await exclude2(other, "C7", "colleague, after the reveal");
+const otherFile = await saveFrom(other);
+await genuineContext.close();
+await openIn(user, "after-noise.json", otherFile);
+const storedAfter = { curation: (await storedOf(user, "curation")).log, exposures: (await storedOf(user, "exposures")).exposures };
+check(
+  "review2 2: …and a later genuine file's entries are still added in full (its lock, its exclusion with testSeen, its blind entry)",
+  [
+    storedAfter.curation.filter((e) => e.imported === "after-noise.json").map((e) => [e.id, e.testSeen]),
+    storedAfter.exposures.filter((e) => e.imported === "after-noise.json").map((e) => e.how).sort(),
+  ],
+  [[["C7", true]], ["locked", "sample excluded after test results were seen", "seen after locking"]],
+);
+const saveAgain = await saveFrom(user);
+check(
+  "review2 2: saving again carries every imported entry",
+  [saveAgain.curation.log.length >= 1001, saveAgain.blind.exposures.filter((e) => e.imported === "after-noise.json").length],
+  [true, 3],
+);
+// 6: a file without a name is still marked as copied.
+const unnamed = structuredClone(otherFile);
+unnamed.curation.log = [{ at: new Date(Date.now() - 60000).toISOString(), action: "excluded", id: "C9", reason: "forged", testSeen: false }];
+await user.setInputFiles("#analysis-open", { name: "", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(unnamed)) });
+await user.waitForFunction(() => /a file without a name|^Opened/.test(document.getElementById("file-status").textContent));
+await idle(user);
+const forgedC9 = (await storedOf(user, "curation")).log.find((e) => e.reason === "forged");
+const replayTab = await r2Context.newPage();
+await ready(replayTab, `${origin}/?lv=4`);
+check(
+  "review2 6: entries from a file without a name are marked as copied and change no exclusion",
+  [forgedC9?.imported, (await replayTab.evaluate(() => globalThis.patworksPage.numbers())).excludedIds.includes("C9")],
+  ["a file without a name", false],
+);
+await replayTab.close();
+// 4: an overwrite from a stale write is repaired by the tabs that hold the entries.
+const holder = await r2Context.newPage();
+await ready(holder, `${origin}/?lv=4`);
+const curationBefore = (await storedOf(user, "curation")).log;
+const exposuresBefore = await storedOf(user, "exposures");
+await user.evaluate(([c, x]) => {
+  // A stale write from another tab: the newest entry of each log missing.
+  localStorage.setItem("patworks-online:beer:curation", JSON.stringify({ log: c.slice(0, -1) }));
+  localStorage.setItem("patworks-online:beer:exposures", JSON.stringify({ ...x, exposures: x.exposures.slice(0, -1) }));
+}, [curationBefore, exposuresBefore]);
+await holder.waitForTimeout(800);
+await user.waitForTimeout(400);
+check(
+  "review2 4: a write that lost entries is merged back by the tabs that hold them (union only)",
+  [(await storedOf(holder, "curation")).log.length, (await storedOf(holder, "exposures")).exposures.length, (await storedOf(holder, "exposures")).revealed],
+  [curationBefore.length, exposuresBefore.exposures.length, exposuresBefore.revealed],
+);
+await holder.close();
+await r2Context.close();
+
+// 5: exclusions replay in the order the decisions were made, whatever the clock does.
+const clockContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+const ck = await clockContext.newPage();
+ck.on("pageerror", (error) => errors.push(`clock: ${error.message}`));
+await ready(ck, `${origin}/?lv=4`);
+const now = Date.now();
+await ck.clock.setSystemTime(now + 2 * 3600e3);
+await exclude2(ck, "C7", "clock fast");
+await ck.clock.setSystemTime(now);
+await ck.locator('#curation-list button[data-key="restore:C7"]').click();
+await idle(ck);
+const freshTab = await clockContext.newPage();
+await ready(freshTab, `${origin}/?lv=4`);
+check("review2 5: a restore made after the clock went back still wins on replay", (await freshTab.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, []);
+await freshTab.close();
+await ck.clock.setFixedTime(Date.now());
+await exclude2(ck, "C8");
+await ck.locator('#curation-list button[data-key="restore:C8"]').click();
+await idle(ck);
+await exclude2(ck, "C8");
+const sameMs = await clockContext.newPage();
+await ready(sameMs, `${origin}/?lv=4`);
+check("review2 5: exclude, restore, exclude at one frozen instant replays as excluded", (await sameMs.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, ["C8"]);
+await clockContext.close();
+
+// 3: storage full: said plainly, curation refused, nothing lost silently.
+const fullContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+const fu = await fullContext.newPage();
+fu.on("pageerror", (error) => errors.push(`storage full: ${error.message}`));
+await ready(fu, `${origin}/?blind=1&lv=4`);
+await fu.locator("#reveal").click();
+await fu.evaluate(() => {
+  const chunk = "x".repeat(100000);
+  try { for (let n = 0; ; n++) localStorage.setItem(`junk${n}`, chunk); } catch {}
+  try { for (let n = 0; ; n++) localStorage.setItem(`junks${n}`, "x".repeat(1000)); } catch {}
+  try { for (let n = 0; ; n++) localStorage.setItem(`j${n}`, "x"); } catch {}
+});
+await exclude2(fu, "C7", "with storage full");
+check(
+  "review2 3: with storage full an exclusion is refused, and a warning says the record is only on the page and to Save analysis",
+  [
+    (await fu.evaluate(() => globalThis.patworksPage.numbers())).excludedIds,
+    /C7 was not excluded: this browser's storage is full or unavailable/.test(await fu.textContent("#curation-status")),
+    await fu.isVisible("#storage-warning"),
+    /did not store the curation log.*Save analysis now/.test(await fu.textContent("#storage-warning")),
+  ],
+  [[], true, true, true],
+);
+await fu.selectOption("#lv", "6");
+check("review2 3: a blind-mode entry that cannot be stored is kept on the page and named in the warning", [/6 LV.*seen after locking/.test((await blindLines(fu)).join("\n")), /blind-mode log/.test(await fu.textContent("#storage-warning"))], [true, true]);
+const fullSave = await saveFrom(fu);
+check("review2 3: Save analysis still keeps that entry", fullSave.blind.exposures.some((e) => /6 LV/.test(e.model)), true);
+await fu.evaluate(() => {
+  for (const key of Object.keys(localStorage)) if (/^junk|^j\d/.test(key)) localStorage.removeItem(key);
+});
+await exclude2(fu, "C7", "with room again");
+check(
+  "review2 3: once there is room, the exclusion is stored with the earlier entries and the warning goes",
+  [(await storedOf(fu, "curation"))?.log.map((e) => e.id), (await storedOf(fu, "exposures")).exposures.some((e) => /6 LV/.test(e.model)), await fu.isVisible("#storage-warning")],
+  [["C7"], true, false],
+);
+await fullContext.close();
+
+// 7, 8, 9, 10: a long id, hit targets, CSV escaping of signed numbers, the unit in the range fields' names.
+const uiContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const ui = await uiContext.newPage();
+ui.on("pageerror", (error) => errors.push(`ui: ${error.message}`));
+await ready(ui, `${origin}/?lv=4`);
+const [example2] = await Promise.all([ui.waitForEvent("download"), ui.locator("#script-example").tap()]);
+const longRows = (await readFile(await example2.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+longRows[1][0] = "Z".repeat(150);
+longRows[2][0] = "-3";
+longRows[3][0] = "-1+2";
+longRows[4][0] = "+0.5";
+await ui.setInputFiles("#spectra-open", { name: "long-ids.csv", mimeType: "text/csv", buffer: Buffer.from(longRows.map((cells) => cells.join(",")).join("\n")) });
+await ui.waitForFunction(() => /^Opened long-ids\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+await idle(ui);
+const pageWidth = () => ui.evaluate(() => document.documentElement.scrollWidth);
+check("review2 7: a 150-character id does not widen the page (1080 px)", await pageWidth(), 1080);
+await ui.locator("#curation-form-panel summary").tap();
+for (const id of ["-3", "-1+2", "+0.5"]) {
+  await ui.selectOption("#exclude-id", id);
+  await ui.locator("#exclude-id-button").tap();
+}
+await ui.locator("#curation-log-panel summary").tap();
+check("review2 7: …nor with the id list open, exclusions made and the outlier hint naming it", await pageWidth(), 1080);
+const small2 = await ui.evaluate(() =>
+  [...document.querySelectorAll("#curation button, #curation summary, #curation-form-panel summary, #curation-form-panel select, #curation-form-panel input, #curation-form-panel button, #curation-actions input, #curation-actions button")]
+    .filter((el) => el.offsetParent)
+    .map((el) => [el.id || el.dataset.key || el.textContent.trim().slice(0, 20), Math.round(el.getBoundingClientRect().height)])
+    .filter(([, h]) => h < 44),
+);
+check("review2 8: every curation control is at least 44 px tall on an iPad", small2, []);
+await ui.locator("#export-panel summary").tap();
+const [signed2] = await Promise.all([ui.waitForEvent("download"), ui.locator('button[data-export="predictions"]').tap()]);
+const signedIds = parseCsv(await readFile(await signed2.path(), "utf8")).records.map((r) => r.id).slice(0, 4);
+check("review2 9: signed plain numbers stay as they are, a signed expression gets the apostrophe", signedIds, ["Z".repeat(150), "-3", "'-1+2", "+0.5"]);
+check("review2 9: the README documents it", /`-3` and `\+0\.5` are written as they are/.test(readFileSync(join(root, "README.md"), "utf8")), true);
+await uiContext.close();
+const unitContext = await browser.newContext();
+const un = await unitContext.newPage();
+await ready(un, `${origin}/?lv=4`);
+check("review2 10: the range fields' accessible names carry the unit", [await un.getAttribute("#range-from", "aria-label"), await un.getAttribute("#range-to", "aria-label")], ["Exclude variables from (nm)", "Exclude variables to (nm)"]);
+await unitContext.close();
 
 // Locking while a newer fit is pending logs the model whose results were on
 // screen at the lock, then the new one when it arrives.

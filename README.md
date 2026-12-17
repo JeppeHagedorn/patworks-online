@@ -132,9 +132,21 @@ entries are added marked with the file's name and never change or displace
 an entry this browser holds. A file entry with the time and subject of a
 held entry but another content (a changed reason, testSeen cleared, another
 model text) is added beside it and marked as differing; entries dated more
-than a day ahead are refused, and files add at most 1000 entries to each
-log in all, so a file cannot push this browser's entries out. Copied
-entries never change what is excluded.
+than a day ahead, malformed entries, or more than 1000 new entries in one
+log make the whole file refused (nothing changes), so whatever is copied can
+be saved again in full and nothing is ever dropped to make room. Copied
+entries never change what is excluded, also from a file without a name.
+
+Each entry this browser records carries a sequence number after every entry
+it already holds, so the exclusions replay in the order the decisions were
+made even if the clock goes back, and two decisions in one millisecond stay
+two. Every write to storage is the union of what is stored and what the page
+holds, and a page that sees another tab write a record lacking entries it
+holds writes them back, so no entry is lost while any tab has it. When a
+write fails (storage full or unavailable), a warning under the tiles says
+which log was not stored, that a reload would lose the latest entries and to
+use *Save analysis*; until a write succeeds, new exclusions and restores are
+refused, and blind-mode entries are kept on the page and in saved analyses.
 
 ## Blind mode
 
@@ -943,8 +955,14 @@ latent variables, the window, the validation, `-excluded<n>` and
 `-variables` when curated, `-blind` and the build. A text cell (an id, a
 reason) that a spreadsheet would read as a formula, because it starts with
 `=`, `+`, `-`, `@`, a tab or a carriage return, is written with a leading
-apostrophe (`'=1+2`), as the OWASP guidance on CSV injection says, so Excel
-shows it as text; numbers are never changed. A flag (`t2_beyond`, `q_beyond`,
+apostrophe (`'=1+2`, `'-1+2`, `'@cmd`), as the OWASP guidance on CSV
+injection says, so Excel shows it as text. A signed plain number is no
+formula: ids such as `-3` and `+0.5` are written as they are written. The
+apostrophe is part of the cell for every other reader (pandas, R,
+`pw.datasets.fromCSV`): an id `-1+2` reads back as `'-1+2` and no longer
+matches the id in the generated script, the recipe or `excludedPredictions`;
+strip a leading apostrophe before joining on ids. Number columns are never
+changed. A flag (`t2_beyond`, `q_beyond`,
 `beyond_limit`) is empty when the value or its limit does not exist, and an
 excluded sample without a prediction says `not predicted`. The model is the one on
 screen (*Latent variables*); T² and Q are the outlier panel's (95 %).
