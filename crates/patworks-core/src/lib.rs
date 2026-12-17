@@ -21,6 +21,7 @@ pub mod pls;
 pub mod snv;
 pub mod splits;
 pub mod svd;
+pub mod topsvd;
 
 pub use cv::{cross_validate_pls, CvResult};
 pub use error::{Error, Result};

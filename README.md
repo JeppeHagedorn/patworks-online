@@ -23,7 +23,7 @@ interactive plots.
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
 | How big is it? | 88 kB of WebAssembly (34 kB gzipped) and 37 kB of generated bindings. No runtime dependencies. |
-| Where does it stop scaling? | PCA. With the QR-preconditioned Jacobi SVD, PCA takes 4 ms on beer, 0.14 s at 200 × 2000, 2.9 s at 500 × 2000 and 23 s at 1000 × 2000 in WebAssembly (it was 11 ms, 0.9 s, 7.6 s and 41 s). PLS cross-validation stays under 0.4 s at 1000 × 2000. The page computes in a dedicated worker, so it stays usable while it waits. |
+| Where does it stop scaling? | Nowhere yet at spectroscopy sizes. At the glucose study's shape (786 × 2729), in Chromium on one core of a 2.1 GHz cloud VM: SNV 20 ms, PLS fit 48 ms, 5-fold CV of 10 LV 0.29 s, PCA of 6 components 0.95 s. WebAssembly runs 1.5–3.9× slower than native Rust; native PLS, CV and PCA take 0.6–1.4× the time of ikpls, NumPy and LAPACK on one thread. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and the history (PCA there took 8.9 s before its leading-triplet route). Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
 reference fixtures (the oracles its own test suite uses) and on reading the
@@ -413,8 +413,12 @@ node tools/check_glucose.mjs
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
-- `tools/bench_wasm.mjs` times the kernels on synthetic spectra up to
-  1000 × 2000.
+- Benchmarks (see [BENCHMARKS.md](BENCHMARKS.md)): `examples/bench.rs`
+  (native), `tools/bench_wasm.mjs` (Node), `tools/bench_browser.mjs`
+  (Chromium, through `web/bench.html`), `tools/bench_python.py` (NumPy,
+  ikpls, scikit-learn) on the same data, and `tools/bench_report.mjs`, which
+  writes the tables. `examples/pca_routes.rs` measures PCA's two routes
+  against each other.
 
 ## Layout
 
@@ -422,7 +426,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built module), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |
@@ -435,6 +439,7 @@ node tools/check_glucose.mjs
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
+| `topsvd` | (none: a faster route to the same PCA) | Leading singular triplets: cross-product, tridiagonalisation, bisection, inverse iteration, Rayleigh–Ritz on the data. |
 | `splits` | `modelSelection.makeSplits` | Venetian blinds, contiguous blocks, leave-one-out and shuffled k-fold, row-wise. |
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
 | `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
@@ -451,6 +456,12 @@ identifiers. Indices and fold numbers are 0-based.
 - **PCA beyond the numerical rank returns zero loadings**, where LAPACK
   returns an arbitrary orthonormal vector. PATworks already excludes such
   components from T².
+- **PCA of few components on large data takes a different route** from
+  LAPACK's full SVD: the leading triplets only, with a Rayleigh–Ritz step on
+  the data (`topsvd.rs`). It agrees with the exact SVD to about 10⁻¹³ on
+  singular values and scores and 2·10⁻¹¹ on loadings in the measured cases.
+  The noise variance on this route is a difference (total minus kept), exact
+  to about ε times the total variance.
 - **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
   precision, missing-value handling, groups and stratification in the splits,
   `ScoreTolerance`, the `Pipeline` class, and every other PATworks method.

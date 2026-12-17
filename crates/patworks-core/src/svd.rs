@@ -191,7 +191,10 @@ fn qr_pivoted(mut g: Vec<Vec<f64>>, m: usize) -> PivotedQr {
 /// One-sided Jacobi on `k` columns of length `m` (m >= k). Returns the
 /// normalised rotated columns (left vectors), the singular values and the
 /// accumulated rotations (right vectors), sorted by descending singular value.
-fn jacobi(mut g: Vec<Vec<f64>>, m: usize) -> (Vec<Vec<f64>>, Vec<f64>, Vec<Vec<f64>>, usize) {
+pub(crate) fn jacobi(
+    mut g: Vec<Vec<f64>>,
+    m: usize,
+) -> (Vec<Vec<f64>>, Vec<f64>, Vec<Vec<f64>>, usize) {
     let k = g.len();
     let mut v: Vec<Vec<f64>> = (0..k)
         .map(|j| {

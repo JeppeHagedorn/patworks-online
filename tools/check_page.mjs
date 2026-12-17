@@ -636,6 +636,23 @@ check(
 );
 await lateContext.close();
 
+// Benchmark page: the reference runs load and fill every row. Running the
+// benchmarks takes minutes, so only the table is checked here
+// (tools/bench_browser.mjs runs them).
+const benchContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const bench = await benchContext.newPage();
+bench.on("pageerror", (error) => errors.push(`bench: ${error.message}`));
+await bench.goto(`${origin}/bench.html`);
+await bench.waitForFunction(() => document.getElementById("reference-note").textContent !== "");
+const benchRows = await bench.$$eval("#table tbody tr", (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent)));
+check(
+  "bench: 4 workloads x 5 operations, each with native, Node and NumPy reference times",
+  [benchRows.length, benchRows.every((cells) => cells.slice(3, 6).every((text) => text !== "–" && text !== ""))],
+  [20, true],
+);
+check("bench: the reference note names the machine", /one thread/.test(await bench.textContent("#reference-note")), true);
+await benchContext.close();
+
 // Offline: every file of web/ is in the service worker's list; after one
 // online visit, the page reloads, computes and runs scripts with no network.
 const { readdirSync, statSync } = await import("node:fs");

@@ -16,6 +16,73 @@
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
 use crate::svd::svd_partial;
+use crate::topsvd::svd_top;
+
+/// Which decomposition `Pca::fit` uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[doc(hidden)]
+pub enum Route {
+    /// Leading triplets (`topsvd`) for few components of a large matrix,
+    /// unless the kept spectrum is too ill-conditioned for it; else exact.
+    Auto,
+    /// The full Jacobi SVD (`svd::svd_partial`).
+    Exact,
+    /// Always the leading-triplet route (tests and measurements).
+    Top,
+}
+
+/// Leading `count` singular triplets and the total sum of squares.
+#[doc(hidden)]
+pub struct Decomposition {
+    pub u: Mat,
+    pub s: Vec<f64>,
+    pub v: Mat,
+    pub total_square: f64,
+    /// Sum of the discarded squared singular values when known exactly (the
+    /// exact route); else it is `total_square` minus the kept ones.
+    pub discarded_square: Option<f64>,
+}
+
+/// Smallest `min(n, p)` for the leading-triplet route, and the largest share
+/// of it the kept components may be.
+const TOP_MIN_RANK: usize = 64;
+const TOP_MAX_SHARE: usize = 4;
+/// The route squares the condition number of the kept spectrum: below this
+/// `s_count / s_1` the exact route is used instead (see BENCHMARKS.md).
+const TOP_MIN_RATIO: f64 = 1e-4;
+
+#[doc(hidden)]
+pub fn decompose(centered: &Mat, count: usize, route: Route) -> Decomposition {
+    let max_rank = centered.rows.min(centered.cols);
+    let total_square: f64 = centered.data.iter().map(|v| v * v).sum();
+    let wants_top = match route {
+        Route::Exact => false,
+        Route::Top => true,
+        Route::Auto => max_rank >= TOP_MIN_RANK && count * TOP_MAX_SHARE <= max_rank,
+    };
+    if wants_top {
+        let top = svd_top(centered, count);
+        let well_conditioned = top.s[0] > 0.0 && top.s[count - 1] >= TOP_MIN_RATIO * top.s[0];
+        if route == Route::Top || well_conditioned {
+            return Decomposition {
+                u: top.u,
+                s: top.s,
+                v: top.v,
+                total_square,
+                discarded_square: None,
+            };
+        }
+    }
+    let svd = svd_partial(centered, count);
+    Decomposition {
+        u: svd.u,
+        s: svd.s[..count].to_vec(),
+        v: svd.v,
+        // As PATworks: the total and the discarded share from the singular values.
+        total_square: svd.s.iter().map(|s| s * s).sum(),
+        discarded_square: Some(svd.s[count..].iter().map(|s| s * s).sum()),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Pca {
@@ -75,11 +142,9 @@ impl Pca {
                 *c = v - m;
             }
         }
-        // Singular vectors for the kept components only; all singular values.
-        let svd = svd_partial(&centered, count);
-
+        let svd = decompose(&centered, count, Route::Auto);
         let variances: Vec<f64> = svd.s.iter().map(|s| s * s / (n - 1) as f64).collect();
-        let total_variance: f64 = variances.iter().sum();
+        let total_variance = svd.total_square / (n - 1) as f64;
 
         let mut components = Mat::zeros(count, p);
         let mut x_scores = Mat::zeros(n, count);
@@ -101,8 +166,11 @@ impl Pca {
             }
         }
 
-        let noise_variance = if count < variances.len() {
-            variances[count..].iter().sum::<f64>() / (variances.len() - count) as f64
+        // Mean variance of the discarded components: (total - kept) spread
+        // over the min(n, p) - count components PATworks averages.
+        let noise_variance = if count < max_rank {
+            (total_variance - variances[..count].iter().sum::<f64>()).max(0.0)
+                / (max_rank - count) as f64
         } else {
             0.0
         };
@@ -288,5 +356,63 @@ mod tests {
             .q_residuals
             .iter()
             .all(|q| *q < 1e-20));
+    }
+
+    #[test]
+    fn both_routes_give_the_same_model() {
+        // 90 x 300 with a decaying spectrum: the auto route takes the
+        // leading-triplet path for 6 components (90 >= 64, 6 * 4 <= 90).
+        let (n, p) = (90, 300);
+        let mut state = 7u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5
+        };
+        let mut data = vec![0.0; n * p];
+        for c in 0..8 {
+            let weight = 0.5f64.powi(c);
+            let scores: Vec<f64> = (0..n).map(|_| next()).collect();
+            let loadings: Vec<f64> = (0..p).map(|_| next()).collect();
+            for i in 0..n {
+                for j in 0..p {
+                    data[i * p + j] += weight * scores[i] * loadings[j];
+                }
+            }
+        }
+        for v in data.iter_mut() {
+            *v += 1e-3 * next();
+        }
+        let x = Mat::new(n, p, data).unwrap();
+        let model = Pca::fit(&x, Some(6)).unwrap();
+        // The exact route, through the same post-processing.
+        let mean = x.column_means();
+        let mut centered = x.clone();
+        for i in 0..n {
+            for (v, m) in centered.row_mut(i).iter_mut().zip(&mean) {
+                *v -= m;
+            }
+        }
+        let exact = decompose(&centered, 6, Route::Exact);
+        let full = crate::svd::svd_econ(&centered);
+        let total: f64 = full.s.iter().map(|s| s * s).sum::<f64>() / (n - 1) as f64;
+        let discarded: f64 = full.s[6..]
+            .iter()
+            .map(|s| s * s / (n - 1) as f64)
+            .sum::<f64>()
+            / (n.min(p) - 6) as f64;
+        // Known as a difference on this route: an absolute error of order eps * total.
+        assert!((model.noise_variance - discarded).abs() < 1e-13 * total);
+        for a in 0..6 {
+            assert!((model.singular_values[a] - exact.s[a]).abs() < 1e-12 * exact.s[0]);
+            let ratio = exact.s[a] * exact.s[a] / (n - 1) as f64 / total;
+            assert!((model.explained_variance_ratio[a] - ratio).abs() < 1e-12);
+            let column = exact.v.column(a);
+            let sign = dot(model.components.row(a), &column).signum();
+            for (c, e) in model.components.row(a).iter().zip(&column) {
+                assert!((c - sign * e).abs() < 1e-10);
+            }
+        }
     }
 }
