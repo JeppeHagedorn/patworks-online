@@ -1135,7 +1135,7 @@ impl Step {
                         "WhittakerFilter: LambdaGrid must hold positive numbers.",
                     ));
                 }
-                grid.sort_by(|a, b| a.total_cmp(b));
+                crate::sort::sort_f64(&mut grid);
                 let scope = o.member("LambdaScope", "spectrum", &["spectrum", "calibration"])?;
                 let weights = o.shaped(
                     "Weights",
@@ -1753,7 +1753,7 @@ impl Step {
             Step::PolynomialBaseline { order, indices } => {
                 let positions: Vec<usize> = indices.clone().unwrap_or_else(|| (0..p).collect());
                 let mut distinct = positions.clone();
-                distinct.sort_unstable();
+                crate::sort::sort_usize(&mut distinct);
                 distinct.dedup();
                 if positions.iter().any(|i| *i >= p) || distinct.len() < order + 1 {
                     return Err(Error::new(
@@ -2628,7 +2628,7 @@ impl Fitted {
                             *o = f64::NAN;
                             continue;
                         }
-                        buffer.sort_unstable_by(|a, b| a.total_cmp(b));
+                        crate::sort::sort_f64(&mut buffer);
                         *o = buffer[half];
                     }
                 }
@@ -2930,7 +2930,7 @@ fn ulp(x: f64) -> f64 {
 /// axis step outside the axis (PATworks `axisPoint`).
 pub fn axis_point(coordinates: &[f64], value: f64, label: &str) -> Result<usize> {
     let mut sorted = coordinates.to_vec();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    crate::sort::sort_f64(&mut sorted);
     let (low, high) = (sorted[0], sorted[sorted.len() - 1]);
     let (low_step, high_step) = if sorted.len() > 1 {
         (
@@ -2974,7 +2974,7 @@ fn column_medians(x: &Mat) -> Vec<f64> {
     (0..x.cols)
         .map(|j| {
             let mut column = x.column(j);
-            column.sort_by(|a, b| a.total_cmp(b));
+            crate::sort::sort_f64(&mut column);
             let m = column.len();
             if m % 2 == 1 {
                 column[m / 2]

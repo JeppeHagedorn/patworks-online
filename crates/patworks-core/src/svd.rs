@@ -249,9 +249,9 @@ pub(crate) fn jacobi(
 
     let values: Vec<f64> = g.iter().map(|c| dot(c, c).sqrt()).collect();
     let mut order: Vec<usize> = (0..k).collect();
-    order.sort_by(|a, b| {
-        values[*b]
-            .partial_cmp(&values[*a])
+    crate::sort::sort_indices_by(&mut order, &mut |a, b| {
+        values[b]
+            .partial_cmp(&values[a])
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 

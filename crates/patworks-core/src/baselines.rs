@@ -351,7 +351,7 @@ pub fn rubberband(spectrum: &[f64]) -> Vec<f64> {
 
 /// MATLAB `median` of a non-empty slice (sorted in place).
 fn median(values: &mut [f64]) -> f64 {
-    values.sort_unstable_by(|a, b| a.total_cmp(b));
+    crate::sort::sort_f64(values);
     let m = values.len();
     if m % 2 == 1 {
         values[m / 2]
@@ -392,7 +392,7 @@ pub fn hampel(row: &[f64], window: usize, threshold: f64, min_deviation: f64, ou
 pub fn rnv(row: &[f64], percentile: f64, epsilon: f64, out: &mut [f64]) {
     let p = row.len();
     let mut ordered = row.to_vec();
-    ordered.sort_unstable_by(|a, b| a.total_cmp(b));
+    crate::sort::sort_f64(&mut ordered);
     // 1-based position, as PATworks computes it (the fraction then rounds
     // as there).
     let position = 1.0 + (p - 1) as f64 * percentile / 100.0;

@@ -26,6 +26,7 @@
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
+//! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 
 pub mod banded;
 pub mod baselines;
@@ -50,6 +51,7 @@ pub mod preprocess;
 pub mod regression_statistics;
 pub mod selection;
 pub mod snv;
+pub mod sort;
 pub mod specfun;
 pub mod splits;
 pub mod svd;

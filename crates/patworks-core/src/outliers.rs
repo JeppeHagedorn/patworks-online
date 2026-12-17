@@ -210,7 +210,7 @@ pub fn linear_percentile(values: &[f64], probability: f64) -> f64 {
         return f64::NAN;
     }
     let mut sorted = values.to_vec();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    crate::sort::sort_f64(&mut sorted);
     let position = (sorted.len() - 1) as f64 * probability;
     let (left, right) = (position.floor() as usize, position.ceil() as usize);
     let fraction = position - left as f64;
