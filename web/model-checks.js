@@ -44,7 +44,7 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 
 /** What a result keeps of the model it was run on (no rows, no template). */
 function summary(model) {
-  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "lv", "lvAuto", "maxComponents", "rmsecv"];
+  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "maxComponents", "rmsecv"];
   return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), excludedRanges: Boolean(model.keptRanges) };
 }
 

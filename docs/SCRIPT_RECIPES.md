@@ -6,7 +6,7 @@ Copy any block below into the page's *Script* card and tap *Run*. Each one uses 
 
 ## Preprocessing chains and PCA solvers
 
-Fourteen preprocessing chains in front of a 4-LV PLS, ranked by RMSECV, with test RMSEP. It also compares PCA explained variance between the default solver and `Solver "full"` (exact SVD). Plain SNV must give RMSEP 0.7922; the two solvers agree to about 1e-15. The PCA part uses the raw `PcaModel` binding and inflates beer to 120 rows, because below rank 64 "auto" already takes the exact SVD.
+Fourteen preprocessing chains in front of a 4-LV PLS, ranked by RMSECV, with test RMSEP (the baselines, EMSC, RNV and the derivatives here, and PCR, can now also be chosen one at a time in the page's *Preprocessing* card and *Model* select; Whittaker, Hampel and the band and peak normalisations are script-only). It also compares PCA explained variance between the default solver and `Solver "full"` (exact SVD). Plain SNV must give RMSEP 0.7922; the two solvers agree to about 1e-15. The PCA part uses the raw `PcaModel` binding and inflates beer to 120 rows, because below rank 64 "auto" already takes the exact SVD.
 
 <!-- expect: SNV RMSEP 0\.7922 \(expect 0\.7922\) -->
 <!-- expect: Largest \|auto - full\| explained-variance ratio: [0-9.]+e-1[3-6] -->

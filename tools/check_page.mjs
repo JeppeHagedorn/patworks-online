@@ -4829,7 +4829,7 @@ await broken.close();
   check(
     "checks: Apply is disabled while the page refits newer settings, and back once the LV-only change is drawn",
     [pendingButtons, await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled(), (await checks(mc)).grid.stale],
-    [[true, true, true, true, true], false, false],
+    [[true, true, true, true, true, true, true, true], false, false],
   );
   await mc.selectOption("#lv", "auto");
 
@@ -4937,6 +4937,40 @@ await broken.close();
   await mscRow.locator("button").tap();
   const applied = await mc.evaluate(() => globalThis.patworksPage.numbers());
   check("checks: Apply with excluded variables gives the LV and RMSECV the table promised", [String(applied.lv), applied.rmsecv.toFixed(4)], promised);
+
+  // With PCR on the page (and a scaled chain), the checks use PCR and say so;
+  // interval PLS stays PLS and the card says the line is the page's PCR.
+  // A fresh browser: the one above keeps its curation (C3 and variables excluded).
+  const pcContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const pc = await pcContext.newPage();
+  pc.on("pageerror", (error) => errors.push(`checks PCR: ${error.message}`));
+  await ready(pc, `${origin}/?lv=4&model=pcr&pre=${encodeURIComponent("snv>autoscale")}`);
+  await pc.locator("#checks-panel > summary").tap();
+  await pc.waitForFunction(() => Boolean(globalThis.patworksModelChecks), null, { timeout: 20000 });
+  await pc.selectOption("#perm-count", "99");
+  await runCheck(pc, "#perm-run");
+  const pcrPerm = (await checks(pc)).permutation.data;
+  const pcrPermApi = await api(
+    pc,
+    `const t = await pw.permutationTest(pw.pipeline(pw.snv(), pw.standardScale(), pw.pcr({ components: 4, scale: false, fitIntercept: true })), cal, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 99, seed: 2300 });
+     return [t.pValue, Array.from(t.nullStatistics)];`,
+  );
+  check(
+    "checks PCR: the permutation test fits the page's PCR (= pw.permutationTest with pw.pcr), its code says pw.pcr, the text says PCs",
+    [pcrPerm.pValue, same(Array.from(pcrPerm.nullStatistics), pcrPermApi[1]), /pw\.pcr\(\{ components: 4, scale: false, fitIntercept: true \}\)/.test(await pc.textContent("#perm-code")), /with 4 PC\b/.test(await pc.textContent("#perm-text"))],
+    [pcrPermApi[0], true, true, true],
+  );
+  await pc.selectOption("#ipls-count", "5");
+  await pc.selectOption("#ipls-mode", "single");
+  await runCheck(pc, "#ipls-run");
+  check("checks PCR: interval PLS says it is PLS by definition, compared with the page's PCR", /interval PLS is PLS by definition/.test(await pc.textContent("#ipls-text")), true);
+  await runCheck(pc, "#grid-run");
+  check(
+    "checks PCR: the preprocessing comparison fits PCR and names principal components",
+    [/pw\.pcr\(\{ components/.test(await pc.textContent("#grid-code")), await pc.locator("#grid-table th").nth(1).textContent(), /\(PCR, as on the page\)/.test(await pc.textContent("#grid-text"))],
+    [true, "PC (lowest RMSECV)", true],
+  );
+  await pcContext.close();
   await mcContext.close();
 
   // 3: a worker that cannot load gives an error every time, and never hangs.
