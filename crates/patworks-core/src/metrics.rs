@@ -1,6 +1,7 @@
 //! Regression metrics. Ports of `patworks.metrics.evaluate` (the metrics
 //! `rmse`, `mse`, `mae`, `r2`, `sep`, `slope` and `syx`, with
-//! `SampleWeights`) and `patworks.metrics.definition`.
+//! `SampleWeights`; the classification metrics are in
+//! [`crate::class_metrics`]) and `patworks.metrics.definition`.
 //!
 //! [`rmse`], [`r2`] and [`bias`] are the plain one-response forms that the
 //! cross-validation and the page use. [`evaluate`] and [`regression_scores`]
@@ -351,7 +352,8 @@ fn weighted(metric: Metric, t: &[f64], p: &[f64], w: &[f64]) -> f64 {
 /// and `prediction` have samples in rows and responses in columns, finite;
 /// `sample_weights` (one nonnegative weight per sample, positive sum)
 /// switches to the weighted formulas, where rows of weight 0 take no part.
-/// Classification names are refused (`patworks:metrics:NotPorted`).
+/// Classification names score numeric class labels (one per sample, a row
+/// or column vector) with [`crate::class_metrics::evaluate_classes`].
 pub fn evaluate(
     truth: &Mat,
     prediction: &Mat,
@@ -360,13 +362,29 @@ pub fn evaluate(
 ) -> Result<Evaluation> {
     let definition = definition(metric)?;
     if definition.task != "regression" {
-        return Err(Error::new(
-            "patworks:metrics:NotPorted",
-            format!(
-                "The classification metric {} is not ported yet.",
-                definition.name
-            ),
-        ));
+        // Class labels are always one per sample (VectorAsSamples aside).
+        let labels = |m: &Mat| crate::class_metrics::Labels::Numeric(m.data.clone());
+        if truth.rows.min(truth.cols) > 1 || prediction.rows.min(prediction.cols) > 1 {
+            return Err(Error::new(
+                "patworks:metrics:InvalidLabels",
+                "Class labels must be nonempty vectors.",
+            ));
+        }
+        let e = crate::class_metrics::evaluate_classes(
+            &labels(truth),
+            &labels(prediction),
+            metric,
+            sample_weights,
+            None,
+        )?;
+        return Ok(Evaluation {
+            definition,
+            value: e.value,
+            per_output: vec![e.value],
+            sample_count: e.sample_count,
+            positive_weight_count: e.positive_weight_count,
+            total_weight: e.total_weight,
+        });
     }
     check_inputs(truth, prediction)?;
     let n = truth.rows;
@@ -511,8 +529,8 @@ mod tests {
             definition("notAMetric").unwrap_err().id,
             "patworks:metrics:UnknownMetric"
         );
-        let e = evaluate(&col(&[1.0, 2.0]), &col(&[1.0, 2.0]), "accuracy", None).unwrap_err();
-        assert_eq!(e.id, "patworks:metrics:NotPorted");
+        let e = evaluate(&col(&[1.0, 2.0]), &col(&[1.0, 1.0]), "accuracy", None).unwrap();
+        assert_eq!((e.value, e.per_output), (0.5, vec![0.5]));
     }
 
     #[test]

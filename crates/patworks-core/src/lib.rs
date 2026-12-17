@@ -30,9 +30,13 @@
 //! | [`interpolate`]| `patworks.adaptation.XAxisInterpolator`                |
 //! | [`search`]| `gridSearch`'s cross-validations, `crossValidate` scoring    |
 //! | [`permutation`]| `permutationTest` row orders, `metrics.randomizationTest` |
+//! | [`plsda`] | `+patworks/+classification/PLSDA.m`                         |
+//! | [`plsda_search`] | `+patworks/+modelSelection/plsdaPathSearch.m`        |
+//! | [`class_metrics`] | `+patworks/+metrics` classification metrics and report |
 
 pub mod banded;
 pub mod baselines;
+pub mod class_metrics;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
@@ -52,6 +56,8 @@ pub mod permutation;
 pub mod pipeline;
 pub mod pls;
 pub mod pls2;
+pub mod plsda;
+pub mod plsda_search;
 pub mod preprocess;
 pub mod regression_statistics;
 pub mod search;

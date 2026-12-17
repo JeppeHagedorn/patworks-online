@@ -71,6 +71,8 @@ jobs:
         run: node tools/check_transfer.mjs
       - name: Model-selection workflows against their references
         run: node tools/check_workflows.mjs
+      - name: PLS-DA and classification metrics against their references
+        run: node tools/check_plsda.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
       - name: Page in Chromium, desktop and emulated iPad

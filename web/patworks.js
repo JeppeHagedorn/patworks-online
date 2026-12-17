@@ -103,7 +103,10 @@ export class Dataset {
     Object.assign(this, fields);
     this.groups ??= null;
     this.groupName ??= null;
+    this.classes ??= null;
+    this.className ??= null;
     const rows = this.ids.length;
+    if (this.classes !== null) checkClasses(this.classes, rows);
     if (this.groups !== null && (!Array.isArray(this.groups) || this.groups.length !== rows || !this.groups.every((g) => typeof g === "string" && g !== ""))) {
       throw new PatworksError("SHAPE_MISMATCH", "groups must hold one non-empty name per row.");
     }
@@ -182,6 +185,7 @@ export class Dataset {
       ids: positions.map((row) => this.ids[row]),
       roles: positions.map((row) => this.roles[row]),
       groups: this.groups ? positions.map((row) => this.groups[row]) : null,
+      classes: this.classes ? positions.map((row) => this.classes[row]) : null,
       sourceRows: positions.map((row) => this.sourceRows[row]),
     });
   }
@@ -281,6 +285,10 @@ export const datasets = {
   /** The same, from JSON already read (Node, tests). */
   fromJSON(json) {
     return Dataset.fromStudy(json);
+  },
+  /** A copy with class labels (a list, or a function of each row; see datasetWithClasses). */
+  withClasses(dataset, labels, options) {
+    return datasetWithClasses(dataset, labels, options);
   },
   /**
    * Spectra from CSV text: one row per spectrum, columns "id", "role"
@@ -1434,12 +1442,12 @@ class FittedPipeline {
 class Pipeline {
   constructor(steps) {
     if (!steps.length || !isModel(steps[steps.length - 1])) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with a model: pls(), pcr() or mlr().");
+      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with a model: pls(), pcr(), mlr() or plsda().");
     }
     checkModelStep(steps[steps.length - 1]);
     for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isModel(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr() or mlr()); the others must be preprocessing steps.");
+      if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step)) {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr(), mlr() or plsda()); the others must be preprocessing steps.");
       }
     }
     this.steps = Object.freeze(steps.slice());
@@ -1477,9 +1485,9 @@ class Pipeline {
   }
 }
 
-/** A pipeline template: preprocessing steps, then a model: pls(), pcr() or mlr(). */
+/** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr() or plsda(). */
 export function pipeline(...steps) {
-  return new Pipeline(steps);
+  return isClassifier(steps[steps.length - 1]) ? new ClassifierPipeline(steps) : new Pipeline(steps);
 }
 
 // ------------------------------------------------------------------ validation
@@ -1525,6 +1533,7 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  * one value and bestComponents is null.
  */
 export async function crossValidate(template, dataset, options = {}) {
+  if (template instanceof ClassifierPipeline) return crossValidateClasses(template, dataset, options);
   const last = template.steps[template.steps.length - 1];
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
@@ -1725,8 +1734,8 @@ function scoreResponse(reference, predicted, weights, unchecked = false) {
  * What a metric is: `{ name, task, direction }` from
  * patworks.metrics.definition. Names in any case, with "-", "_" and spaces
  * ignored: "rmse", "mse", "mae", "r2", "sep", "syx", "slope" (regression)
- * and "accuracy", "balancedAccuracy", "mcc" (classification, not yet
- * computed here). direction is "minimize", "maximize" or "none" (the slope,
+ * and "accuracy", "balancedAccuracy", "mcc" (classification: see
+ * classificationScore). direction is "minimize", "maximize" or "none" (the slope,
  * whose target is 1). An unknown name is UNKNOWN_METRIC.
  */
 export function metricDefinition(name) {
@@ -1771,6 +1780,15 @@ export function metricDefinition(name) {
  *            refused (NON_FINITE, naming the rows), as in PATworks.
  */
 export async function evaluate(dataset, predictions, options = {}) {
+  // Class predictions by type or, after a structured clone or JSON (a
+  // worker message), by shape: labels and no values.
+  const object = predictions !== null && typeof predictions === "object";
+  if (predictions instanceof ClassPredictions || (object && "labels" in predictions && !("values" in predictions))) {
+    return evaluateClasses(dataset, predictions, options);
+  }
+  if (!object || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number") {
+    throw new PatworksError("INVALID_OPTION", "evaluate needs predictions as predict() returns them: { ids, values }, or { ids, labels } for class predictions.");
+  }
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new PatworksError("INVALID_OPTION", 'evaluate options must be an object, e.g. { by: "group" }.');
   }
@@ -2361,9 +2379,15 @@ export function movingBlockStream({ ...options } = {}) {
  * cannot silently change an old analysis. It names the study and its source
  * digest but is not itself the data.
  */
-export function recipe({ study, window, template, validation = {}, evaluation = { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" } }) {
+export function recipe({ study, window, template, validation = {}, evaluation }) {
   const fitting = study.role("calibration");
   const fitRows = fitting.rows;
+  // A classifier records its classes and is scored by class metrics.
+  const classifier = template instanceof ClassifierPipeline;
+  evaluation ??= classifier ? { metrics: ["balancedAccuracy", "accuracy", "mcc"], weighting: "equal-row" } : { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" };
+  const classes = classifier
+    ? { response: null, responseUnit: null, classes: { name: fitting.className, order: classMetric(requireClasses(fitting, "A plsda() recipe"), fitting.classes, "accuracy").classOrder } }
+    : null;
   return {
     schema: "patworks.recipe",
     version: 1,
@@ -2377,6 +2401,7 @@ export function recipe({ study, window, template, validation = {}, evaluation = 
       channels: study.cols,
       response: study.responseName,
       responseUnit: study.responseUnit,
+      ...classes,
     },
     selection: { fitRole: "calibration", externalRole: "test" },
     steps: template.describe(),
@@ -3858,5 +3883,660 @@ export async function randomizationTest(reference, predictionsA, predictionsB, o
     loss,
     tail,
     seed,
+  };
+}
+
+// ------------------------------------------------------------------ classification (PLS-DA)
+//
+// patworks.classification.PLSDA, patworks.modelSelection.plsdaPathSearch and
+// the classification metrics of patworks.metrics (accuracy,
+// balancedAccuracy, matthewsCorrelation, confusionMatrix,
+// classificationReport, and evaluate's classification metrics).
+//
+// Class labels live on the dataset, beside the numeric response y, as
+// PATworks' SpectralData keeps a class column apart from Y:
+// dataset.classes holds one label per row (all non-empty strings or all
+// whole numbers, the labels PLSDA accepts) and dataset.className names them. They are set with
+// pw.datasets.withClasses(dataset, labels or (row) => label), follow the
+// rows through role(), select(), take(), window() and assignRoles(), and are
+// what a pw.plsda() pipeline fits and what evaluate() scores its
+// predictions against. stack() and the importers do not carry them.
+
+/** Check a dataset's class labels (the Dataset constructor calls this). */
+function checkClasses(classes, rows) {
+  if (!Array.isArray(classes) || classes.length !== rows) {
+    throw new PatworksError("SHAPE_MISMATCH", `classes must hold one label per row (${rows}).`);
+  }
+  const text = classes.every((c) => typeof c === "string" && c !== "" && wellFormed(c));
+  // Numeric classes are whole numbers, as PLSDA.m's validateLabels requires.
+  const numbers = classes.every((c) => Number.isInteger(c));
+  if (!text && !numbers) {
+    throw new PatworksError("INVALID_LABELS", "Class labels must be all non-empty strings or all whole numbers (finite integers, as PATworks' PLSDA requires).");
+  }
+}
+
+/**
+ * A copy of `dataset` with class labels: `labels` is a list (one label per
+ * row, all non-empty strings or all whole numbers) or a function of each
+ * row, called with { id, role, reference, group, position } (reference is
+ * the numeric response y). null removes them. options: { name } names the
+ * labels (a non-empty string, default "class").
+ */
+function datasetWithClasses(dataset, labels, options = {}) {
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "withClasses needs a dataset.");
+  onlyOptions("withClasses()", options, ["name"]);
+  const { name = "class" } = options;
+  if (typeof name !== "string" || name === "") throw new PatworksError("INVALID_OPTION", `name of withClasses() must be a non-empty string; got ${shown(name)}.`);
+  if (labels === null) return new Dataset({ ...dataset, classes: null, className: null });
+  const list =
+    typeof labels === "function"
+      ? dataset.ids.map((id, position) =>
+          labels({ id, role: dataset.roles[position], reference: dataset.y[position], group: dataset.groups?.[position] ?? null, position }),
+        )
+      : labels && typeof labels.length === "number" && typeof labels !== "string"
+        ? Array.from(labels)
+        : null;
+  if (!list) throw new PatworksError("INVALID_OPTION", "withClasses needs a list of labels or a function of each row.");
+  return new Dataset({ ...dataset, classes: list, className: name });
+}
+
+/**
+ * Labels as the engine reads them: JSON, with NaN and undefined as null
+ * and the infinities as the engine's Infinity / -Infinity tokens (JSON
+ * would write them as null, which is "missing").
+ */
+const labelJSON = (labels) =>
+  `[${Array.from(labels, (v) => (v === Infinity ? "Infinity" : v === -Infinity ? "-Infinity" : JSON.stringify(v ?? null))).join(",")}]`;
+
+/** An engine error about labels or a classifier, as a PatworksError. */
+function classError(error, fallback) {
+  const typed = metricsError(error, fallback);
+  const code =
+    {
+      "patworks:metrics:InvalidLabels": "INVALID_LABELS",
+      "patworks:classification:InvalidLabels": "INVALID_LABELS",
+      "patworks:modelSelection:InvalidLabels": "INVALID_LABELS",
+      "patworks:metrics:UnknownClass": "UNKNOWN_CLASS",
+      "patworks:metrics:ClassOrder": "INVALID_OPTION",
+      "patworks:regression:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+      "patworks:modelSelection:PathScoring": "INVALID_OPTION",
+      "patworks:modelSelection:DuplicateComponents": "INVALID_OPTION",
+      "patworks:modelSelection:InvalidSplits": "INVALID_SPLIT",
+      "patworks:modelSelection:NoSuccessfulCandidates": "CV_FAILED",
+      "patworks:metrics:TooManyClasses": "TOO_MANY_CLASSES",
+      "patworks:classification:TooManyClasses": "TOO_MANY_CLASSES",
+    }[typed.details?.id] ?? typed.code;
+  if (/patworks:preprocessing:/.test(typed.details?.id ?? "")) return typed;
+  return new PatworksError(code, typed.message, typed.details);
+}
+
+/** The dataset's labels, or NO_CLASSES. */
+function requireClasses(dataset, what) {
+  if (!dataset.classes) {
+    throw new PatworksError("NO_CLASSES", `${what} needs a dataset with class labels: set them with pw.datasets.withClasses(dataset, labels).`);
+  }
+  checkClasses(dataset.classes, dataset.rows);
+  return dataset.classes;
+}
+
+/**
+ * PLS discriminant analysis (patworks.classification.PLSDA): the classes
+ * coded as 0/1 indicator responses (one column per class, in sorted
+ * order), fitted by PLS2 (Improved Kernel PLS, `algorithm` 1 or 2;
+ * mean-centred, `scale: true` autoscales X and the indicators); each
+ * class's centroid is the mean of its calibration scores, and a row is
+ * assigned to the class whose centroid is nearest in plain Euclidean
+ * distance over the `components` score columns (not whitened, priors
+ * ignored, the first class in sorted order on ties). End a pipeline with
+ * it: pw.pipeline(pw.snv(), pw.plsda({ components: 3 })).
+ */
+export function plsda(options = {}) {
+  onlyOptions("plsda()", options, ["components", "scale", "algorithm"], ["scale"]);
+  const { components, scale = false, algorithm = 1 } = options;
+  if (!Number.isInteger(components) || components < 1) {
+    throw new PatworksError("INVALID_OPTION", "plsda() needs a whole number of components, at least 1.");
+  }
+  if (algorithm !== 1 && algorithm !== 2) throw new PatworksError("INVALID_OPTION", `algorithm of plsda() must be 1 or 2; got ${shown(algorithm)}.`);
+  return Object.freeze({ op: "plsda", version: 1, components, scale, algorithm });
+}
+
+const isClassifier = (step) => step?.op === "plsda";
+
+/** One label per row, with the class pseudo-probabilities and the scores. */
+class ClassPredictions {
+  constructor(fields) {
+    Object.assign(this, fields);
+    Object.freeze(this);
+  }
+}
+
+class FittedClassifier {
+  constructor(steps, model, dataset, prepared) {
+    const last = steps[steps.length - 1];
+    this.steps = steps;
+    this.modelType = "plsda";
+    this.components = last.components;
+    this.classes = JSON.parse(model.classes);
+    this.className = dataset.className;
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.trainIds = dataset.ids.slice();
+    // Centroids and scores are in the score space of the preprocessed rows.
+    this.centroids = Float64Array.from(model.centroids);
+    this.scores = Float64Array.from(model.scores);
+    this.explainedX = Float64Array.from(model.explainedX);
+    this.maxStableComponents = model.maxStableComponents;
+    this.warnings = [];
+    if (this.maxStableComponents < this.components) {
+      this.warnings.push(
+        this.maxStableComponents === 0
+          ? "No component could be extracted (for example a single class): every row is assigned to the nearest centroid of zero scores."
+          : `Only ${this.maxStableComponents} of ${this.components} components are numerically stable; the extra score columns are zero and do not change the distances.`,
+      );
+    }
+    this.model = model;
+    this.preprocessor = prepared.handle;
+    this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
+    this.outputAxis = prepared.axis;
+  }
+
+  /**
+   * Classify every row of `dataset` (on the training axis): labels, the
+   * softmax of minus the centroid distances (`probabilities`, rows x
+   * classes, row-major; not calibrated probabilities), the decision values
+   * (minus the distances, or with two classes the distance to the first
+   * class minus that to the second: one column) and the scores.
+   */
+  async predict(dataset) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
+    }
+    requireFinite(dataset);
+    let X = dataset.X;
+    if (this.preprocessor) {
+      checkFlat(this.steps.slice(0, -1), dataset);
+      try {
+        X = this.preprocessor.transform(X, dataset.rows);
+      } catch (error) {
+        throw preprocessError(error, dataset);
+      }
+    }
+    const run = (f) => engineCall("PREDICT_FAILED", () => f(X, dataset.rows));
+    const indices = run((x, n) => this.model.predict(x, n));
+    return new ClassPredictions({
+      ids: dataset.ids.slice(),
+      labels: Array.from(indices, (k) => this.classes[k]),
+      classes: this.classes.slice(),
+      className: this.className,
+      components: this.components,
+      probabilities: Float64Array.from(run((x, n) => this.model.predictProba(x, n))),
+      decision: Float64Array.from(run((x, n) => this.model.decisionFunction(x, n))),
+      decisionColumns: this.classes.length === 2 ? 1 : this.classes.length,
+      scores: Float64Array.from(run((x, n) => this.model.transform(x, n))),
+    });
+  }
+
+  async diagnostics() {
+    throw new PatworksError("UNSUPPORTED_MODEL", "diagnostics() of a plsda() pipeline is not ported; predict() gives the scores.");
+  }
+
+  async vip() {
+    throw new PatworksError("UNSUPPORTED_MODEL", "vip() needs a pipeline ending with pls(); this one ends with plsda() (VIP of PLS-DA is not ported).");
+  }
+
+  async selectivityRatio() {
+    throw new PatworksError("UNSUPPORTED_MODEL", "selectivityRatio() needs a pipeline ending with pls(); this one ends with plsda() (the selectivity ratio of PLS-DA is not ported).");
+  }
+
+  /** Release the engine's copy of the model. */
+  dispose() {
+    this.model?.free();
+    this.preprocessor?.free();
+    this.model = null;
+    this.preprocessor = null;
+  }
+}
+
+class ClassifierPipeline {
+  constructor(steps) {
+    checkModelOptions(steps[steps.length - 1]);
+    for (const step of steps.slice(0, -1)) {
+      if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step)) {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
+      }
+    }
+    this.steps = Object.freeze(steps.slice());
+    Object.freeze(this);
+  }
+
+  /** Fit on the rows of `dataset` (its spectra and class labels). */
+  async fit(dataset) {
+    const last = this.steps[this.steps.length - 1];
+    const classes = requireClasses(dataset, "plsda()");
+    requireFinite(dataset);
+    const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+    let model;
+    try {
+      const limit = Math.min(dataset.rows, prepared.cols);
+      if (last.components > limit) {
+        throw new PatworksError(
+          "COMPONENTS_UNAVAILABLE",
+          `plsda() with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
+        );
+      }
+      model = engine.PlsdaModel.fit(prepared.X, dataset.rows, prepared.cols, labelJSON(classes), last.components, last.scale, last.algorithm);
+    } catch (error) {
+      prepared.handle?.free();
+      throw error instanceof PatworksError ? error : classError(error, "FIT_FAILED");
+    }
+    return new FittedClassifier(this.steps, model, dataset, prepared);
+  }
+
+  /** The steps with every parameter resolved, for a recipe. */
+  describe() {
+    const pre = this.steps.slice(0, -1);
+    return [...(pre.length ? resolveSteps(pre) : []), { ...this.steps[this.steps.length - 1] }];
+  }
+}
+
+/** A plsda() step however it was made (factory or a recipe's JSON). */
+function checkModelOptions(step) {
+  const { op, version, ...options } = step;
+  if (version !== undefined && version !== 1) {
+    throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
+  }
+  plsda(options);
+}
+
+const SCORINGS = ["accuracy", "balancedAccuracy", "mcc"];
+
+/** A classification metric name as PATworks' definition reads it. */
+function classScoring(name) {
+  const definition = metricDefinition(name === "auto" ? "balancedAccuracy" : name);
+  if (definition.task !== "classification") {
+    throw new PatworksError("INVALID_OPTION", `scoring must be a classification metric (accuracy, balancedAccuracy or mcc); got "${name}". (patworks:modelSelection:PathScoring)`);
+  }
+  return definition.name;
+}
+
+/** Fold ids of `dataset` for resolved split options (as crossValidate). */
+function classFolds(dataset, split, names) {
+  return split.method === "groups"
+    ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
+    : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+}
+
+/** The groups-across-folds warning of crossValidate, for these fold ids. */
+function groupWarnings(dataset, split, foldIds, names) {
+  if (!names.length || split.method === "groups") return [];
+  const foldsOf = new Map();
+  dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
+  const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
+  return spread
+    ? [`${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`]
+    : [];
+}
+
+/** Run the engine's path search; `search.free()` is the caller's. */
+function runClassSearch(dataset, candidates, components, foldIds, model, settings) {
+  const classes = requireClasses(dataset, "PLS-DA cross-validation");
+  requireFinite(dataset);
+  for (const steps of candidates) checkFlat(steps, dataset);
+  try {
+    return engine.plsdaPathSearch(
+      JSON.stringify(candidates.map((steps) => JSON.parse(engineSteps(steps)))),
+      dataset.X,
+      dataset.rows,
+      dataset.cols,
+      Float64Array.from(dataset.axis),
+      labelJSON(classes),
+      foldIds,
+      Float64Array.from(components),
+      model.scale,
+      model.algorithm,
+      settings.scoring,
+      settings.direction ?? "auto",
+      settings.aggregation ?? "pooled",
+      settings.scoreTolerance ?? NaN,
+      settings.weights ?? new Float64Array(0),
+      settings.errorAction !== "error",
+    );
+  } catch (error) {
+    const message = error?.message ?? String(error);
+    if (/patworks:preprocessing:/.test(message)) throw preprocessError(error, dataset);
+    throw classError(error, "CV_FAILED");
+  }
+}
+
+/** Pooled classification metrics of out-of-fold labels against the truth. */
+function classMetric(truth, predicted, metric, weights) {
+  try {
+    return JSON.parse(engine.classificationMetric(labelJSON(truth), labelJSON(predicted), metric, weights ?? new Float64Array(0), ""));
+  } catch (error) {
+    throw classError(error, "EVALUATE_FAILED");
+  }
+}
+
+/**
+ * crossValidate for a plsda() pipeline: out-of-fold class labels with
+ * 1..components components (one PLS-DA fit per fold, preprocessing that
+ * learns from the data refitted in every training fold), scored on all
+ * held-out rows together. options: the split options of crossValidate and
+ * `scoring` ("balancedAccuracy", the default of plsdaPathSearch, or
+ * "accuracy", "mcc"). Returns the resolved split, `predictions` (labels
+ * with `components`), `score` (the scoring metric with `components`), the
+ * curves `curve.accuracy`, `curve.balancedAccuracy`, `curve.mcc` over
+ * 1..components, `scores` (the scoring metric's curve), `bestComponents`
+ * (highest score, the fewest on ties) and `outOfFold` (labels per count).
+ */
+async function crossValidateClasses(template, dataset, options) {
+  const last = template.steps[template.steps.length - 1];
+  const scoring = classScoring(options.scoring ?? "balancedAccuracy");
+  const names = dataset.groupNames();
+  const split = resolveSplit(dataset.rows, options, names.length);
+  requireClasses(dataset, "crossValidate of plsda()");
+  const foldIds = classFolds(dataset, split, names);
+  const components = Array.from({ length: last.components }, (_, a) => a + 1);
+  const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
+  try {
+    const summary = JSON.parse(search.summary);
+    const outOfFold = components.map((_, a) => Array.from(search.predictions(a), (k) => summary.classes[k]));
+    const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value)]));
+    return {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings: groupWarnings(dataset, split, foldIds, names),
+      numFolds: summary.numFolds,
+      foldIds: Array.from(foldIds),
+      scoring,
+      components: last.components,
+      predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: summary.classes, className: dataset.className, components: last.components }),
+      score: summary.rows[last.components - 1].selectionScore ?? NaN,
+      scores: Float64Array.from(summary.rows, (r) => r.selectionScore ?? NaN),
+      curve,
+      bestComponents: summary.bestNumComponents,
+      outOfFold,
+    };
+  } finally {
+    search.free();
+  }
+}
+
+/**
+ * Port of patworks.modelSelection.plsdaPathSearch: cross-validate every
+ * preprocessing candidate (a list of steps; [] for none) with each count of
+ * `components` using PLS-DA, rank them by the score (balanced accuracy by
+ * default) and refit the best on all rows of `dataset`.
+ *
+ * options: the split options of crossValidate (method, folds, blockSize,
+ * seed), and
+ *   scoring          "balancedAccuracy" (default; "auto" too), "accuracy", "mcc"
+ *   scoreTolerance   choose the fewest components whose score is within this
+ *                    absolute difference of the best (default none)
+ *   direction        "auto" (maximize), "maximize" or "minimize"
+ *   aggregation      "pooled" (default; "auto" too): one score over all
+ *                    held-out rows, or "mean-fold": the mean of fold scores
+ *   weights          one nonnegative weight per row, used in scoring
+ *   modelOptions     { scale, algorithm } of plsda() (not components)
+ *   errorAction      "record" (default: a failing combination is recorded)
+ *                    or "error"
+ *   refit            fit the best pipeline on all rows (default true)
+ *
+ * Returns results (one row per candidate and count: candidate, components,
+ * status, selectionScore, pooledScore, meanScore, foldScores, rank,
+ * errorId, errorMessage), best and optimal (tolerance aside) index,
+ * components and score, atUpperComponentLimit, the best row's out-of-fold
+ * predictions, and bestEstimator (the refitted pipeline).
+ */
+export async function plsdaPathSearch(candidates, components, dataset, options = {}) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "plsdaPathSearch options must be an object.");
+  const known = ["method", "folds", "blockSize", "seed", "scoring", "scoreTolerance", "direction", "aggregation", "weights", "modelOptions", "errorAction", "refit"];
+  for (const key of Object.keys(options)) {
+    if (!known.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of plsdaPathSearch (${known.join(", ")}).`);
+  }
+  if (!Array.isArray(candidates) || !candidates.length || !candidates.every(Array.isArray)) {
+    throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
+  }
+  for (const steps of candidates) {
+    if (steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
+      throw new PatworksError("INVALID_OPTION", "A candidate holds preprocessing steps only; the model is plsda() with modelOptions.");
+    }
+  }
+  if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
+    throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
+  }
+  const { scoring = "balancedAccuracy", scoreTolerance, direction = "auto", aggregation = "auto", weights, modelOptions = {}, errorAction = "record", refit = true } = options;
+  if (modelOptions && typeof modelOptions === "object" && Object.keys(modelOptions).some((k) => k.toLowerCase() === "components" || k.toLowerCase() === "numcomponents")) {
+    throw new PatworksError("INVALID_OPTION", "Set component counts through components, not modelOptions. (patworks:modelSelection:PathModelOptions)");
+  }
+  const model = plsda({ components: 1, ...modelOptions });
+  if (!["auto", "maximize", "minimize"].includes(direction)) throw new PatworksError("INVALID_OPTION", `direction must be "auto", "maximize" or "minimize"; got ${shown(direction)}.`);
+  if (!["auto", "pooled", "mean-fold"].includes(aggregation)) throw new PatworksError("INVALID_OPTION", `aggregation must be "auto", "pooled" or "mean-fold"; got ${shown(aggregation)}.`);
+  if (!["record", "error"].includes(errorAction)) throw new PatworksError("INVALID_OPTION", `errorAction must be "record" or "error"; got ${shown(errorAction)}.`);
+  if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
+  if (scoreTolerance !== undefined && !(typeof scoreTolerance === "number" && Number.isFinite(scoreTolerance) && scoreTolerance >= 0)) {
+    throw new PatworksError("INVALID_OPTION", `scoreTolerance must be a finite number of at least 0; got ${shown(scoreTolerance)}.`);
+  }
+  let w;
+  if (weights !== undefined) {
+    if (!weights || weights.length !== dataset.rows || !Array.from(weights).every((v) => typeof v === "number")) {
+      throw new PatworksError("INVALID_OPTION", `weights must hold one number per row (${dataset.rows}).`);
+    }
+    w = Float64Array.from(weights);
+  }
+  const resolved = classScoring(scoring);
+  const names = dataset.groupNames();
+  const split = resolveSplit(dataset.rows, options, names.length);
+  requireClasses(dataset, "plsdaPathSearch");
+  const foldIds = classFolds(dataset, split, names);
+  const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction });
+  let summary;
+  let bestLabels;
+  try {
+    summary = JSON.parse(search.summary);
+    bestLabels = Array.from(search.predictions(summary.bestIndex), (k) => summary.classes[k]);
+  } finally {
+    search.free();
+  }
+  const results = summary.rows.map((r) => ({
+    candidate: r.candidate,
+    components: r.numComponents,
+    status: r.passed ? "passed" : "failed",
+    selectionScore: r.selectionScore ?? NaN,
+    pooledScore: r.pooledScore ?? NaN,
+    meanScore: r.meanScore ?? NaN,
+    foldScores: Float64Array.from(r.foldScores, (v) => v ?? NaN),
+    rank: r.rank,
+    errorId: r.errorId,
+    errorMessage: r.errorMessage,
+  }));
+  const best = results[summary.bestIndex];
+  const bestSteps = candidates[best.candidate];
+  const bestEstimator = refit ? await pipeline(...bestSteps, plsda({ ...modelOptions, components: best.components })).fit(dataset) : null;
+  return {
+    ...split,
+    ...(split.method === "groups" ? { foldNames: names } : {}),
+    warnings: groupWarnings(dataset, split, foldIds, names),
+    numFolds: summary.numFolds,
+    foldIds: Array.from(foldIds),
+    scoring: summary.scoring,
+    direction: summary.direction,
+    aggregation: summary.aggregation,
+    scoreTolerance: summary.scoreTolerance,
+    classes: summary.classes,
+    results,
+    bestIndex: summary.bestIndex,
+    bestCandidate: best.candidate,
+    bestSteps,
+    bestComponents: summary.bestNumComponents,
+    bestScore: summary.bestScore,
+    optimalIndex: summary.optimalIndex,
+    optimalComponents: summary.optimalNumComponents,
+    optimalScore: summary.optimalScore,
+    atUpperComponentLimit: summary.atUpperComponentLimit,
+    optimalAtUpperComponentLimit: summary.optimalAtUpperComponentLimit,
+    bestPredictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: bestLabels, classes: summary.classes, className: dataset.className, components: best.components }),
+    bestEstimator,
+  };
+}
+
+/** Weights and class order of the metric functions, checked. */
+function metricOptions(options, count, name) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", `${name} options must be an object.`);
+  const { weights, classOrder } = options;
+  let w = new Float64Array(0);
+  if (weights !== undefined) {
+    if (!weights || weights.length !== count || !Array.from(weights).every((v) => typeof v === "number")) {
+      throw new PatworksError("INVALID_OPTION", `weights must hold one number per sample (${count}).`);
+    }
+    w = Float64Array.from(weights);
+  }
+  return { w, order: classOrder === undefined || classOrder === null ? "" : labelJSON(classOrder) };
+}
+
+/** A list of labels from a list, a typed array or a dataset (its classes). */
+function classLabelList(value, name) {
+  if (value instanceof Dataset) return requireClasses(value, name);
+  if (!value || typeof value.length !== "number" || typeof value === "string") throw new PatworksError("INVALID_LABELS", `${name} must be a list of labels.`);
+  const list = Array.from(value);
+  if (list.some((v) => typeof v === "string" && !wellFormed(v))) {
+    throw new PatworksError("INVALID_LABELS", `${name} contains text that is not well-formed (a lone surrogate), which would merge with other labels.`);
+  }
+  return list;
+}
+
+/**
+ * patworks.metrics.evaluate for a classification metric, with the details
+ * of accuracy / balancedAccuracy / matthewsCorrelation: { name, direction,
+ * value, confusionMatrix (true classes in rows), classOrder, classRecall,
+ * classMcc (each class against the rest), sampleCount, positiveWeightCount,
+ * totalWeight }. truth and predicted are lists of labels (numbers or
+ * strings, the same kind). options: metric ("accuracy" default,
+ * "balancedAccuracy", "mcc"), weights, classOrder. A recall without members
+ * and an undefined MCC are NaN.
+ */
+export function classificationScore(truth, predicted, options = {}) {
+  requireEngine();
+  const t = classLabelList(truth, "truth");
+  const p = classLabelList(predicted, "predicted");
+  const { metric = "accuracy" } = options ?? {};
+  const { w, order } = metricOptions(options, t.length, "classificationScore");
+  let out;
+  try {
+    out = JSON.parse(engine.classificationMetric(labelJSON(t), labelJSON(p), String(metric), w, order));
+  } catch (error) {
+    throw classError(error, "EVALUATE_FAILED");
+  }
+  const nan = (v) => v ?? NaN;
+  return {
+    ...out,
+    value: nan(out.value),
+    classRecall: out.classRecall.map(nan),
+    classMcc: out.classMcc.map(nan),
+  };
+}
+
+/** Share of samples assigned to their true class (patworks.metrics.accuracy). */
+export const accuracy = (truth, predicted, options = {}) => classificationScore(truth, predicted, { ...options, metric: "accuracy" }).value;
+/** Mean recall over the classes with members (patworks.metrics.balancedAccuracy). */
+export const balancedAccuracy = (truth, predicted, options = {}) => classificationScore(truth, predicted, { ...options, metric: "balancedAccuracy" }).value;
+/** Matthews correlation, Gorodkin's R_K for several classes; NaN when undefined (patworks.metrics.matthewsCorrelation). */
+export const matthewsCorrelation = (truth, predicted, options = {}) => classificationScore(truth, predicted, { ...options, metric: "mcc" }).value;
+
+/** Counts (or summed weights) of predicted against true classes: { counts (rows: true), classes } (patworks.metrics.confusionMatrix). */
+export function confusionMatrix(truth, predicted, options = {}) {
+  const s = classificationScore(truth, predicted, { ...options, metric: "accuracy" });
+  return { counts: s.confusionMatrix, classes: s.classOrder };
+}
+
+/** Predictions with "not assigned" (null, undefined, NaN, "") written as the engine reads it: "" among text, null among numbers. */
+function notAssigned(labels) {
+  const missing = (v) => v === null || v === undefined || (typeof v === "number" && Number.isNaN(v)) || v === "";
+  const text = labels.some((v) => typeof v === "string" && v !== "");
+  return labels.map((v) => (missing(v) ? (text ? "" : null) : v));
+}
+
+/**
+ * patworks.metrics.classificationReport: per class support, assigned, TP,
+ * FN, FP, TN, sensitivity, specificity, precision, F1 and one-vs-rest MCC,
+ * and the accuracy, balanced accuracy, macro F1 and MCC. `predicted` is a
+ * list of labels ("", null or NaN: not assigned) or, with `classes`, a
+ * membership matrix (one list of true/false per sample, one entry per
+ * class). Labels are compared as text, as PATworks does (numbers as
+ * MATLAB's string() writes them); classes come back as strings.
+ */
+export function classificationReport(truth, predicted, options = {}) {
+  requireEngine();
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "classificationReport options must be an object.");
+  const t = classLabelList(truth, "truth");
+  const p = Array.isArray(predicted) ? predicted : classLabelList(predicted, "predicted");
+  const membership = p.length > 0 && p.every((row) => Array.isArray(row));
+  const classes = options.classes === undefined || options.classes === null ? "" : labelJSON(options.classes);
+  if (membership) {
+    const k = options.classes?.length ?? p[0].length;
+    if (p.some((row) => row.length !== k)) {
+      throw new PatworksError("INVALID_LABELS", `MEMBERSHIP must be ${p.length}-by-${k}: one row per sample and one entry per class in classes. (patworks:metrics:InvalidLabels)`, { id: "patworks:metrics:InvalidLabels" });
+    }
+  }
+  let out;
+  try {
+    out = membership
+      ? engine.classificationReport(labelJSON(t), "[]", classes, Uint8Array.from(p.flat(), (v) => (v ? 1 : 0)), p[0].length)
+      : engine.classificationReport(labelJSON(t), labelJSON(notAssigned(p)), classes, new Uint8Array(0), 0);
+  } catch (error) {
+    throw classError(error, "EVALUATE_FAILED");
+  }
+  const report = JSON.parse(out);
+  const nan = (v) => v ?? NaN;
+  for (const row of report.perClass) for (const key of Object.keys(row)) if (key !== "class") row[key] = nan(row[key]);
+  for (const key of ["accuracy", "balancedAccuracy", "macroF1", "mcc"]) report[key] = nan(report[key]);
+  return report;
+}
+
+/**
+ * evaluate() for class predictions (of a plsda() pipeline): the labels of
+ * `predictions` against dataset.classes, matched by row id. Returns n,
+ * accuracy, balancedAccuracy, mcc, the confusion matrix (counts, true
+ * classes in rows) with its classes, classRecall, classMcc, the
+ * classification report and one row per prediction { id, reference,
+ * predicted, correct }. options: weights (one per prediction, in
+ * predictions.ids order: every metric but the report is weighted),
+ * classOrder.
+ */
+async function evaluateClasses(dataset, predictions, options) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
+  if (options.by !== undefined) throw new PatworksError("INVALID_OPTION", "Scoring by group is for numeric predictions; class predictions are scored as a whole.");
+  if (!Array.isArray(predictions.ids) || !predictions.labels || typeof predictions.labels.length !== "number" || predictions.labels.length !== predictions.ids.length) {
+    throw new PatworksError("INVALID_OPTION", "Class predictions need ids and one label per id ({ ids, labels }, as predict() returns them).");
+  }
+  if (!predictions.ids.length) throw new PatworksError("EMPTY", "There are no predictions to score.");
+  requireEngine();
+  const classes = requireClasses(dataset, "Scoring class predictions");
+  const position = new Map(dataset.ids.map((id, i) => [id, i]));
+  const truth = predictions.ids.map((id) => {
+    if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `Prediction for "${id}" has no reference row.`);
+    return classes[position.get(id)];
+  });
+  const labels = Array.from(predictions.labels);
+  const weightKeys = Object.keys(options).filter((key) => ["weights", "sampleweights"].includes(key.toLowerCase()) && options[key] !== undefined);
+  if (weightKeys.length > 1) throw new PatworksError("INVALID_OPTION", `Give the weights once, not as ${weightKeys.join(" and ")}.`);
+  const weights = weightKeys.length ? options[weightKeys[0]] : undefined;
+  const scored = Object.fromEntries(
+    SCORINGS.map((metric) => [metric, classificationScore(truth, labels, { metric, weights, classOrder: options.classOrder })]),
+  );
+  const details = scored.accuracy;
+  return {
+    n: truth.length,
+    accuracy: details.value,
+    balancedAccuracy: scored.balancedAccuracy.value,
+    mcc: scored.mcc.value,
+    classes: details.classOrder,
+    confusion: details.confusionMatrix,
+    classRecall: details.classRecall,
+    classMcc: details.classMcc,
+    ...(weights !== undefined ? { totalWeight: details.totalWeight, positiveWeightCount: details.positiveWeightCount } : {}),
+    report: classificationReport(truth, labels),
+    rows: predictions.ids.map((id, k) => ({ id, reference: truth[k], predicted: labels[k], correct: truth[k] === labels[k] })),
   };
 }

@@ -139,7 +139,7 @@ Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 la
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `KNN` | planned, batch 7 | low | easy | Identification and mixture analysis |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `PLSDA` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath, score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; no MissingX, single precision, diagnostics |
 | `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `SIMCA` | planned, batch 7 | high | moderate | Identification and mixture analysis |
 | `SVMDA` | not planned for the browser | medium | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
@@ -148,7 +148,7 @@ Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `crossValidate` | partly ported | core | easy | PLS1, PCR or MLR after a preprocessing chain, pooled and per-group scoring |
+| `crossValidate` | partly ported | core | easy | PLS1, PCR or MLR after a preprocessing chain, pooled and per-group scoring; PLS-DA with pooled accuracy, balanced accuracy and MCC per component count |
 | `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); not stratified, holdout, time |
 | `plsPathSearch` | partly ported | core | easy | one recipe, pooled RMSECV, lowest RMSECV; the same component path for PCR |
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
@@ -164,7 +164,7 @@ Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 la
 | `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
 | `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
 | `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
-| `plsdaPathSearch` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `plsdaPathSearch` | partly ported | medium | easy | candidates x counts over fold ids, preprocessing refitted per fold, pooled or mean-fold, weights, ScoreTolerance, ErrorAction, refit; JS `pw.plsdaPathSearch`; no scoring callbacks, stratified or partial splits, Groups check, metadata |
 | `plsSelectionWorkflow` | not yet scheduled | low | easy |  |
 | `randomSearch` | not yet scheduled | low | easy |  |
 | `reconstructScreenedPipeline` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
@@ -191,12 +191,12 @@ Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `accuracy / balancedAccuracy / confusionMatrix` | not yet scheduled | medium | easy |  |
-| `classificationReport` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `accuracy / balancedAccuracy / confusionMatrix` | ported | medium | easy | SampleWeights, ClassOrder, numeric or text labels; JS `pw.accuracy`, `pw.balancedAccuracy`, `pw.confusionMatrix`, `pw.classificationScore` |
+| `classificationReport` | ported | medium | easy | labels (not assigned included) and membership matrices; JS `pw.classificationReport` |
 | `detectionPerformance` | not yet scheduled | low | easy |  |
-| `evaluate / definition` | partly ported | core | easy | every regression metric with SampleWeights, scoring by group (pooled, equal-group, mean-group); definition complete. Classification metrics (accuracy, balancedAccuracy, mcc) not computed: they come with those functions |
+| `evaluate / definition` | ported | core | easy | every regression metric with SampleWeights, scoring by group (pooled, equal-group, mean-group); the classification metrics with SampleWeights and ClassOrder (JS `pw.evaluate` of class predictions, `pw.classificationScore`); definition complete |
 | `limitOfDetection` | later | medium | easy |  |
-| `matthewsCorrelation` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `matthewsCorrelation` | ported | medium | easy | Gorodkin's R_K, NaN when undefined, ClassMCC; JS `pw.matthewsCorrelation`, `pw.classificationScore` |
 | `pairedClassifierComparison` | not yet scheduled | low | easy |  |
 | `pairedModelComparison` | later | high | easy |  |
 | `randomizationTest` | ported | high | easy | exact and random sign patterns on MATLAB's `mt19937ar`, groups, loss, tail; several responses in Rust, one in JS `pw.randomizationTest` |

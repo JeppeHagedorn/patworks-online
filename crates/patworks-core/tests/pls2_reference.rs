@@ -4,8 +4,8 @@
 //! Fixture: tests/fixtures/pls2_patworks_reference.json, every regression
 //! case of PATworks' tests/fixtures/models_reference.json (oracle: IKPLS
 //! 6.1.2 and scikit-learn), extracted by tools/extract_pls2_fixtures.py.
-//! The five PLS-DA cases are skipped (PLSDA is not ported); the count is
-//! asserted below.
+//! The five PLS-DA cases are skipped here (tests/plsda_patworks.rs runs
+//! them); the count is asserted below.
 //!
 //! Case "single_precision" fits in MATLAB with DType="single" and is
 //! compared there with AbsTol = RelTol = 3e-5. `Pls2` has no single
