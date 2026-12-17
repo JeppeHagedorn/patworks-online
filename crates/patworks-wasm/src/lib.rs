@@ -6,15 +6,15 @@
 //! stay in WASM memory behind a handle that JS must `free()`.
 
 mod classification;
+mod diagnostics;
+mod monitoring;
+mod plsfam;
+mod transfer;
+mod workflows;
 
 use patworks_core as core;
 use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
-
-mod transfer;
-mod workflows;
-mod diagnostics;
-mod plsfam;
 
 fn js_error(error: core::Error) -> JsError {
     JsError::new(&error.to_string())

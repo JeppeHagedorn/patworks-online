@@ -73,6 +73,12 @@ jobs:
         run: node tools/check_workflows.mjs
       - name: PLS-DA and classification metrics against their references
         run: node tools/check_plsda.mjs
+      - name: Influence and sample diagnostics against their references
+        run: node tools/check_diagnostics.mjs
+      - name: PLS family against its references
+        run: node tools/check_plsfam.mjs
+      - name: Process monitoring against its references
+        run: node tools/check_monitoring.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
       - name: Page in Chromium, desktop and emulated iPad

@@ -40,23 +40,27 @@
 //! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
 //! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
 //! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps |
+//! | [`batch_monitor`] | `patworks.monitoring.BatchMonitor`                  |
+//! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
+//! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
+//! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
 
+pub mod align;
 pub mod banded;
 pub mod baselines;
-pub mod class_metrics;
-pub mod cv;
-pub mod error;
-pub mod feature_selection;
-pub mod interpolate;
-pub mod influence;
-
+pub mod batch_monitor;
 pub mod bias_correction;
+pub mod class_metrics;
+pub mod control_chart;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
 pub mod fold_pls_selector;
+pub mod influence;
+pub mod interpolate;
 pub mod interval_pls;
 pub mod json;
+pub mod kalman;
 pub mod latent_diagnostics;
 pub mod linear;
 pub mod lstsq;
@@ -76,8 +80,8 @@ pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
 pub mod regression_statistics;
-pub mod search;
 pub mod sample_diagnostics;
+pub mod search;
 pub mod selection;
 pub mod snv;
 pub mod specfun;

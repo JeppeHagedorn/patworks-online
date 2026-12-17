@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 739 kB of WebAssembly (279 kB gzipped) and 143 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB; the baseline and Raman steps about 75 kB; calibration transfer about 55 kB; the model-selection workflows about 60 kB.) |
+| How big is it? | 1245 kB of WebAssembly (469 kB gzipped) and 244 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. A size-optimised build and a split into a start-up module and modules loaded on first use are in progress.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -671,6 +671,105 @@ windows of 70) a single-window search takes about 0.4–1 s in WebAssembly
 under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
 combination up to three windows 1.4–5 s; a backward search over 20 windows
 fits about a thousand near-full-spectrum models and takes about 40 s.
+
+## Process monitoring: batch monitor, control charts, Kalman filter, alignment
+
+Ports of `patworks.monitoring.BatchMonitor`, `ResidualControlChart`,
+`kalmanFilter`, `kalmanModel` and `alignMeasurements`. Each has a form for
+data that arrive one at a time, which gives the same numbers as the batch
+form, bit for bit (`tools/check_monitoring.mjs` checks every one).
+
+```js
+// Is a new batch still like the calibration? (spectra, or batch trajectories
+// unfolded one batch per row, as in Nomikos & MacGregor's batch MSPC)
+const monitor = await pw.batchMonitor({ numComponents: 3, confidence: 0.99, preprocessing: [pw.msc()] }).fit(cal);
+const report = await monitor.compare(batch);  // q, t2, qExceeded, t2Exceeded, psi, standardizedMeanShift, flags
+const live = monitor.stream();
+live.push(spectrum);                           // { index, q, t2, qExceeded, t2Exceeded, alarm }
+live.summary();                                // PSI, mean shift, flags of the spectra so far
+
+// EWMA and CUSUM of prediction residuals (one column per response, null = missing)
+const chart = pw.residualControlChart({ lambda: 0.2 }).fit(referenceResiduals, { target: 0 });
+const out = chart.update(newResiduals);        // ewma, limits, cusumPositive/Negative, alarms; out.chart continues
+const checks = chart.stream();
+checks.push(0.12);                              // one check: { row, ewma, …, alarm }
+
+// Kalman filter, fixed steps or irregular times (seconds or Dates)
+const r = await pw.kalmanFilter(z, { model: pw.kalmanModel("randomWalk", 0.01), H: 1, R: 0.04, x0: 2, P0: 1, times, initialTime: 0 });
+const k = pw.kalmanStream({ model: pw.kalmanModel("constantVelocity", 0.01), H: [1, 0], R: 0.04, x0: [1, 0.5], P0: [[1, 0], [0, 1]], initialTime: 0 });
+k.push(1.1, 0.5);                               // { priorState, state, covariance, innovation, gain, updated, … }
+
+// Which scans represent each offline sample (transport lag, window, causality)
+const a = await pw.alignMeasurements(scans, samples, 10, { lag: 35, causal: true, values: predictions });
+a.matched;       // per sample: correctedTime, windowStart/End, numScans, coverage, status, reason, usableFrom
+a.availability;  // per prediction time: the reference values already usable, and those pending
+```
+
+- **`batchMonitor`** learns from the calibration rows only: the optional
+  preprocessing chain (any of the ported steps), each variable's mean and
+  sample SD (an SD of 0 becomes 1), a PCA of the standardised rows with
+  `min(numComponents, n − 1, p)` components, histogram bins at the
+  calibration quantiles, and empirical limits. With `limitMethod:
+  "crossvalidated"` (default) the Q and T² limits are the
+  ⌈c(n + 1)⌉-th smallest of the held-out distances, each row scored by a
+  preprocessing, standardisation and PCA fitted without it (leave-one-out
+  up to 200 rows, else 20 interleaved folds); `"resubstitution"` takes the
+  ⌈cn⌉-th in-sample distance. PATworks' fallbacks (too few rows for a
+  held-out residual; a held-out fit with a degenerate component) are kept,
+  with its warning text in `monitor.warnings`. `compare` gives per spectrum
+  Q, T² and flags, and per variable the population stability index (PSI,
+  smoothed by `pseudoCount`) and the mean shift in calibration SDs, with
+  batch flags (`psiThreshold`, `meanShiftThreshold`). The flags are
+  descriptive: no p-values, and PSI depends on the batch size. A stream
+  checks each spectrum as `compare` does and keeps only running sums and
+  bin counts (not the spectra or their distances), so its memory and the
+  cost of `summary()` do not grow with the number of spectra.
+- **`residualControlChart`** standardises each response by its reference SD
+  around its target (the reference mean, or `target`), and charts the EWMA
+  with its exact start-up variance (limit `limitMultiplier` SDs of the EWMA)
+  and a two-sided tabular CUSUM (`allowance` k, `decisionInterval` h). A
+  missing residual pauses its response; an alarm does not reset the chart.
+  `update` leaves the chart as it was and returns the next one in `chart`,
+  as PATworks' value semantics do.
+- **`kalmanFilter`** predicts, then corrects with the observed channels of
+  each row (a row with none only predicts), with the Joseph-form covariance
+  update and a Cholesky solve, every covariance symmetrised; PATworks'
+  checks (sizes, symmetric positive semidefinite `Q`, `R`, `P0` within
+  `tolerance`, non-singular innovation covariance, strictly increasing
+  times) with its identifiers. With `times`, `F` and `Q` are functions of
+  the interval in seconds, or `model: pw.kalmanModel("randomWalk" |
+  "constantVelocity", q)`, the exact discretisation of white noise of
+  density q. `finalState` continues a run: the continued run equals one run.
+- **`alignMeasurements`** takes scans and samples as lists of rows or
+  objects of columns with PATworks' column names (any case: `runId` or
+  `RunID`); times are numbers in `timeUnit` or Dates throughout. A sample
+  at time t matches the scans of its own run in [t − lag − w/2, t − lag +
+  w/2) (with exposures, those overlapping it), with equal or overlap
+  weights, `minScans` and `minCoverage` for adequate support, and reasons
+  for every unmatched sample. With `causal: true`, a calibration result is
+  usable by a prediction at time t only when it was available and its last
+  scan ended strictly before t.
+
+Checked against PATworks' own tests (`BatchMonitorTest`,
+`ResidualControlChartTest`, `KalmanFilterTest` with its two NumPy fixtures,
+`MeasurementAlignmentTest`; transcribed by
+`tools/extract_monitoring_fixtures.py`, which quotes the MATLAB lines it
+takes each case from) at their tolerances, and against an independent
+NumPy/SciPy implementation (`tools/make_monitoring_reference.py`) on
+synthetic process data: 30 normal batch trajectories (3 variables × 40
+times, unfolded) and batches with a drift, a step and a noise increase; a
+spectral run with MSC, monitored spectrum by spectrum; residual series with
+a drift, a step and more noise, with gaps; Kalman filters on fixed and
+irregular steps whose `F(dt)` and `Q(dt)` come from Van Loan's matrix
+exponential rather than the closed forms; and two alignments with gaps,
+exclusions, exposures and causal availability. The worst differences are
+1·10⁻¹³ relative (Q, T², PSI; two different SVDs), 4·10⁻¹⁵ (charts),
+3·10⁻¹⁴ relative (Kalman covariances against PATworks' fixture) and
+1·10⁻¹⁵ (alignment weights), and every flag, bin count, status and
+identifier agrees. The false-alarm design of `BatchMonitorTest` (3 factors,
+60 variables, 40 rows, 95 %) on the port's own random stream gives about
+3–5 % for cross-validated limits and 28 % (Q) and 12 % (T²) for
+resubstitution, inside the test's bands.
 
 ## Where the work happens
 
@@ -1442,6 +1541,7 @@ node tools/check_workflows.mjs
 node tools/check_plsda.mjs
 node tools/check_diagnostics.mjs
 node tools/check_plsfam.mjs
+node tools/check_monitoring.mjs
 ```
 
 ```bash
@@ -1505,6 +1605,10 @@ node tools/check_glucose.mjs
   the module and the public API against `plsfam_reference.json` and the
   cases of `plsfam_patworks.json`, with their typed errors; with
   `local-data/` it also times searches at the glucose study's shape.
+- `tools/check_monitoring.mjs` runs `batchMonitor`, `residualControlChart`,
+  `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
+  against both monitoring fixtures, each streaming form against its batch
+  form, Dates and minutes against numeric seconds, and every error.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -1566,6 +1670,10 @@ node tools/check_glucose.mjs
 | `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
 | `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
 | `supervised_pipeline` | `Pipeline` with selector steps | Chains whose selectors learn from the responses, refitted in every training fold. |
+| `batch_monitor` | `monitoring.BatchMonitor` | Every option; cross-validated and resubstitution limits with PATworks' fallbacks, PSI, mean shift; a stream of spectra equal to `compare`. JS: `pw.batchMonitor()`. |
+| `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
+| `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
+| `align` | `monitoring.alignMeasurements` | Lag, window, exposures, exclusions, sequence checks, mean and overlap weights, coverage, causal availability, averaged values. JS: `pw.alignMeasurements()`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -1701,6 +1809,39 @@ identifiers. Indices and fold numbers are 0-based.
   `permutationTest` refuses more than 100000 shuffles, and its workflow
   calls have no global random stream to seed. `randomizationTest` in
   JavaScript takes one response.
+- **Process monitoring** (`batchMonitor`, `residualControlChart`,
+  `kalmanFilter`, `alignMeasurements`):
+  - MATLAB's warnings (`patworks:monitoring:LimitFallback`) are returned in
+    `monitor.warnings`; row numbers (a chart's `row`, the audit's `scanRow`,
+    sparse weights) are 0-based; outputs use camelCase names.
+  - A principal axis beyond the numerical rank of the calibration (constant
+    or collinear variables) is completed deterministically (unit vectors
+    orthogonalised against the other axes), where LAPACK returns some
+    orthonormal completion. T² is undefined there in both; Q is the same
+    when the components span all variables, and can differ otherwise.
+  - The monitor checks the axis by equality (`AXIS_MISMATCH`) where
+    PATworks' `FeatureSchema` raises `patworks:io:FeatureAxis` and also
+    checks units; there is no `Metadata` option. Preprocessing is the
+    port's steps (no GLSW; no stochastic steps, so no `StochasticPrefix`).
+  - The Kalman filter's singularity test uses the exact 1-norm reciprocal
+    condition number of the innovation covariance (from its inverse), where
+    MATLAB's `rcond` estimates it; they can differ only for a covariance
+    within a small factor of the `eps` threshold. The positive
+    semidefinite check uses Jacobi eigenvalues.
+  - Times are numbers (seconds for the Kalman filter, `timeUnit` for the
+    alignment) or JavaScript Dates (millisecond resolution); there are no
+    durations, and `lag` and the window are numbers. `F(dt)` and `Q(dt)`
+    are JavaScript functions returning a number or rows of numbers.
+  - `alignMeasurements` checks the JavaScript side of its inputs (columns,
+    clock types, identifiers) before the engine checks the rest, so when an
+    input has several errors the first one named can differ from
+    PATworks'.
+  - An empty stream's summary has NaN PSI and mean shift.
+  - `numBins` is limited to 2²⁰, and `numBins` × variables to 2²⁰ bins
+    (`patworks:monitoring:TooManyBins`); PATworks has no limit, but beyond
+    it the edges and counts would not fit in a browser's memory.
+  - Option names and table column names ignore case, so two names that
+    differ only in case are refused rather than one silently winning.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance` (except in `plsdaPathSearch`), the remaining preprocessing classes (OSC/EPO, the SNIP,
@@ -1916,6 +2057,18 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_plsfam_reference.py` (NumPy only, from the definitions):
   bias fits, FoldPLSSelector scores and pipelines, single-window and
   combination searches, and IntervalPLSSelector pipelines on beer.
+- `crates/patworks-core/tests/fixtures/monitoring_patworks.json` is transcribed
+  by `tools/extract_monitoring_fixtures.py` from PATworks' monitoring tests
+  (each case quotes the MATLAB lines it comes from; the script stops if one
+  is gone), with PATworks' `kalman_reference.json` and
+  `kalman_irregular_reference.json` copied unchanged; read by
+  `tests/monitoring_patworks.rs` and `tools/check_monitoring.mjs`.
+- `crates/patworks-core/tests/fixtures/monitoring_reference.json` is written
+  by `tools/make_monitoring_reference.py` (NumPy, SciPy): batch MSPC on
+  synthetic trajectories, a spectral run with MSC, EWMA/CUSUM, Kalman
+  filters with Van Loan discretisations and measurement alignment, from the
+  help text's rules and the literature; read by
+  `tests/monitoring_reference.rs` and `tools/check_monitoring.mjs`.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

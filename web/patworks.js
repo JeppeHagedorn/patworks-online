@@ -5348,7 +5348,7 @@ function searchRequest(kind, options, extra) {
 }
 
 /** Rows of a group in several folds: the estimate is optimistic for new groups. */
-function groupWarnings(dataset, split, foldIds, names) {
+function searchGroupWarnings(dataset, split, foldIds, names) {
   if (!names.length || split.method === "groups") return [];
   const foldsOf = new Map();
   dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
@@ -5390,7 +5390,7 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
     ...split,
     foldIds: Array.from(foldIds),
     numFolds: new Set(foldIds).size,
-    warnings: groupWarnings(dataset, split, foldIds, names),
+    warnings: searchGroupWarnings(dataset, split, foldIds, names),
     width: out.width,
     step: out.step,
     physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
@@ -5550,4 +5550,927 @@ export function intervalSteps(data, options = {}) {
     throw plsFamilyError(error, "INVALID_OPTION");
   }
   return windows.map((features) => selectFeatures({ features }));
+}
+
+// ============================================================ process monitoring
+//
+// Ports of patworks.monitoring.BatchMonitor, ResidualControlChart,
+// kalmanFilter, kalmanModel and alignMeasurements (Rust: batch_monitor,
+// control_chart, kalman, align). Each has a streaming form for data that
+// arrive one at a time (monitor.stream(), chart.stream(), kalmanStream()),
+// which gives the same numbers as the batch form. Errors are PatworksError
+// with PATworks' identifier in details.id.
+
+const MONITORING_CODES = {
+  "patworks:monitoring:KalmanDimensions": "INVALID_SHAPE",
+  "patworks:monitoring:ChartWidth": "INVALID_SHAPE",
+  "patworks:monitoring:AlignValues": "INVALID_SHAPE",
+  "patworks:estimator:FeatureMismatch": "INVALID_SHAPE",
+  "patworks:monitoring:KalmanCovariance": "INVALID_COVARIANCE",
+  "patworks:monitoring:KalmanSingularInnovation": "SINGULAR",
+  "patworks:monitoring:KalmanNonFinite": "NON_FINITE",
+  "patworks:monitoring:KalmanObservations": "NON_FINITE",
+  "patworks:monitoring:Residuals": "NON_FINITE",
+  "patworks:monitoring:KalmanTimes": "INVALID_TIME",
+  "patworks:monitoring:KalmanTimeOrder": "INVALID_TIME",
+  "patworks:monitoring:KalmanInitialTime": "INVALID_TIME",
+  "patworks:monitoring:AlignClock": "INVALID_TIME",
+  "patworks:monitoring:AlignDuplicateTime": "INVALID_TIME",
+  "patworks:monitoring:AlignReversedClock": "INVALID_TIME",
+  "patworks:monitoring:KalmanModel": "INVALID_MODEL",
+  "patworks:monitoring:ReferenceScale": "INVALID_REFERENCE",
+  "patworks:monitoring:Samples": "TOO_FEW_ROWS",
+  "patworks:monitoring:Prefix": "INVALID_STEP",
+  "patworks:preprocessing:FlatSpectrum": "FLAT_SPECTRUM",
+  "patworks:monitoring:UnfittedChart": "NOT_FITTED",
+  "patworks:estimator:NotFitted": "NOT_FITTED",
+  "patworks:monitoring:AlignID": "INVALID_LABELS",
+  "patworks:monitoring:TooManyBins": "INVALID_OPTION",
+};
+
+// An engine (or JavaScript-side) error with its PATworks identifier.
+function monitoringError(error, fallback = "MONITORING_FAILED") {
+  const out = metricsError(error, fallback);
+  const id = out.details?.id;
+  if (!id) return out;
+  const code = MONITORING_CODES[id] ?? (/^patworks:monitoring:Align(Columns|Exposure|Window|Causal|Role)$/.test(id) || /^patworks:monitoring:ChartTarget$/.test(id) || id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : out.code);
+  return new PatworksError(code, out.message, { id });
+}
+
+const failWith = (id, message) => monitoringError(new Error(`${message} (${id})`));
+
+function monitoringCall(run) {
+  requireEngine();
+  try {
+    return run();
+  } catch (error) {
+    throw monitoringError(error);
+  }
+}
+
+// Options as camelCase names, PATworks' capitalisation accepted; unknown
+// names refused.
+function monitoringOptions(what, options, allowed) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `${what} options must be an object.`);
+  }
+  const out = {};
+  const seen = new Map();
+  for (const [key, value] of Object.entries(options)) {
+    const name = allowed.find((a) => a.toLowerCase() === key.toLowerCase());
+    if (!name) throw new PatworksError("INVALID_OPTION", `${what} has no option "${key}"; it takes ${allowed.join(", ")}.`);
+    if (seen.has(name)) throw new PatworksError("INVALID_OPTION", `${what} has the option ${name} twice ("${seen.get(name)}" and "${key}"): names ignore case.`);
+    seen.set(name, key);
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
+const isNumber = (v) => typeof v === "number";
+const nanOf = (v) => (v === null || v === undefined ? NaN : v);
+const restore = (values) => values.map(nanOf);
+
+// A matrix from a number, a list (a column, or a row with `vector: "row"`)
+// or a list of rows: { data (row-major), rows, cols }. null is NaN. A
+// malformed value is INVALID_INPUT, or the PATworks error `id`.
+function monitorMatrixInput(value, name, { vector = "column", id } = {}) {
+  const message = `${name} must be a number, a list of numbers or a list of rows of numbers.`;
+  // Not numbers at all: INVALID_INPUT; numbers in a ragged shape: `id`.
+  const notNumbers = () => new PatworksError("INVALID_INPUT", message);
+  const bad = () => (id ? failWith(id, `${name} must have rows of equal length.`) : notNumbers());
+  if (isNumber(value)) return { data: [value], rows: 1, cols: 1 };
+  if (ArrayBuffer.isView(value)) value = Array.from(value);
+  if (!Array.isArray(value)) throw notNumbers();
+  if (value.length === 0) return { data: [], rows: 0, cols: vector === "row" ? 0 : 1 };
+  if (value.every((v) => v === null || isNumber(v))) {
+    const data = value.map(nanOf);
+    return vector === "row" ? { data, rows: 1, cols: data.length } : { data, rows: data.length, cols: 1 };
+  }
+  if (!value.every((row) => Array.isArray(row) || ArrayBuffer.isView(row))) throw notNumbers();
+  const cols = value[0].length;
+  const data = [];
+  for (const row of value) {
+    for (const v of row) {
+      if (v !== null && !isNumber(v)) throw notNumbers();
+      data.push(nanOf(v));
+    }
+  }
+  if (value.some((row) => row.length !== cols)) throw bad();
+  return { data, rows: value.length, cols };
+}
+
+// Row-major data as a list of rows.
+function rowsOf(data, rows, cols) {
+  return Array.from({ length: rows }, (_, i) => Array.from(data.slice(i * cols, (i + 1) * cols)));
+}
+
+// Spectra: a Dataset, { X, rows, cols, axis? } or a list of rows.
+function spectraInput(input, what) {
+  if (Array.isArray(input)) {
+    const m = monitorMatrixInput(input, what);
+    return { X: Float64Array.from(m.data), rows: m.rows, cols: m.cols, axis: null, ids: null };
+  }
+  if (!input || !input.X) throw new PatworksError("INVALID_INPUT", `${what} must be a dataset, { X, rows, cols } or a list of rows.`);
+  if (!(input.X instanceof Float64Array) && !Array.from(input.X).every((v) => v === null || isNumber(v))) {
+    throw new PatworksError("INVALID_INPUT", `${what}: X must hold numbers.`);
+  }
+  const rows = input.rows;
+  const cols = input.cols ?? input.X.length / rows;
+  if (!Number.isInteger(rows) || !Number.isInteger(cols) || input.X.length !== rows * cols) {
+    throw new PatworksError("INVALID_INPUT", `${what}: X must hold rows x cols values.`);
+  }
+  return { X: Float64Array.from(input.X, nanOf), rows, cols, axis: input.axis ? Array.from(input.axis) : null, ids: input.ids ?? null };
+}
+
+// Spectra must be finite (NaN, null and infinities are NON_FINITE, as for
+// every dataset in this API; PATworks: mustBeFinite).
+function monitorFiniteSpectra(data, what) {
+  const bad = data.X.findIndex((v) => !Number.isFinite(v));
+  if (bad >= 0) {
+    const row = Math.floor(bad / data.cols);
+    const name = data.ids?.[row] ?? `row ${row}`;
+    throw new PatworksError("NON_FINITE", `${what} must be finite: ${name} has a missing or infinite value.`, { id: "MATLAB:validators:mustBeFinite" });
+  }
+}
+
+// A stream's handle, or STALE_HANDLE once it was disposed.
+function liveHandle(handle, what) {
+  if (!handle) throw new PatworksError("STALE_HANDLE", `This ${what} was disposed.`);
+  return handle;
+}
+
+// --------------------------------------------------------- BatchMonitor
+
+const BATCH_MONITOR_OPTIONS = ["numComponents", "numBins", "confidence", "pseudoCount", "psiThreshold", "meanShiftThreshold", "limitMethod", "preprocessing"];
+
+/**
+ * patworks.monitoring.BatchMonitor: does a new batch of spectra still look
+ * like the calibration? `fit(calibration)` learns, from the calibration
+ * rows only, an optional preprocessing chain (`preprocessing: [pw.snv(), …]`,
+ * refitted in every held-out fit), per-variable means and SDs, a PCA of the
+ * standardised data (numComponents, capped at n - 1 and p), histogram bins
+ * and empirical Q and T² limits: "crossvalidated" (default) takes the
+ * ceil(confidence (n + 1))-th smallest held-out distance (leave-one-out up
+ * to 200 rows, else 20 interleaved folds), "resubstitution" the
+ * ceil(confidence n)-th in-sample one. `monitor.compare(batch)` gives per
+ * spectrum Q, T² and flags, and per variable the population stability
+ * index (PSI) and the standardised mean shift, with batch flags;
+ * `monitor.stream()` takes new spectra one at a time. Options (defaults):
+ * numComponents 3, numBins 10, confidence 0.99, pseudoCount 0.5,
+ * psiThreshold 0.2, meanShiftThreshold 3, limitMethod "crossvalidated".
+ */
+export function batchMonitor(options = {}) {
+  const o = monitoringOptions("batchMonitor", options, BATCH_MONITOR_OPTIONS);
+  const resolved = { numComponents: 3, numBins: 10, confidence: 0.99, pseudoCount: 0.5, psiThreshold: 0.2, meanShiftThreshold: 3, limitMethod: "crossvalidated", ...o };
+  const steps = resolved.preprocessing ?? [];
+  if (!Array.isArray(steps) || steps.some((s) => !s?.op || isModel(s))) {
+    throw new PatworksError("INVALID_OPTION", "preprocessing must be a list of preprocessing steps (pw.snv(), pw.msc(), …), without a model.");
+  }
+  if (!["crossvalidated", "resubstitution"].includes(resolved.limitMethod)) {
+    throw failWith("MATLAB:validators:mustBeMember", `limitMethod must be "crossvalidated" or "resubstitution"; got ${shown(resolved.limitMethod)}.`);
+  }
+  for (const key of ["numComponents", "numBins", "confidence", "pseudoCount", "psiThreshold", "meanShiftThreshold"]) {
+    if (!isNumber(resolved[key])) throw new PatworksError("INVALID_OPTION", `${key} must be a number; got ${shown(resolved[key])}.`);
+  }
+  const stepsJson = steps.length ? engineSteps(steps) : "[]";
+  monitoringCall(() => engine.checkBatchMonitorOptions(stepsJson, resolved.numComponents, resolved.numBins, resolved.confidence, resolved.pseudoCount, resolved.psiThreshold, resolved.meanShiftThreshold));
+  const settings = Object.freeze({ ...resolved, preprocessing: steps.slice() });
+  return Object.freeze({
+    options: settings,
+    async fit(calibration) {
+      const data = spectraInput(calibration, "The calibration spectra");
+      monitorFiniteSpectra(data, "The calibration spectra");
+      const model = monitoringCall(() =>
+        engine.BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
+      );
+      return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
+    },
+  });
+}
+
+function batchReport(json, ids) {
+  const r = JSON.parse(json);
+  const out = {
+    samples: r.samples,
+    referenceSamples: r.referenceSamples,
+    q: Float64Array.from(restore(r.q)),
+    t2: Float64Array.from(restore(r.t2)),
+    definedT2: r.definedT2,
+    qExceeded: r.qExceeded,
+    t2Exceeded: r.t2Exceeded,
+    qLimit: nanOf(r.qLimit),
+    t2Limit: nanOf(r.t2Limit),
+    psi: Float64Array.from(restore(r.psi)),
+    batchBinCounts: r.batchBinCounts,
+    psiFlag: r.psiFlag,
+    standardizedMeanShift: Float64Array.from(restore(r.standardizedMeanShift)),
+    meanShiftFlag: r.meanShiftFlag,
+  };
+  if (ids) out.ids = ids.slice(0, r.samples);
+  return out;
+}
+
+class FittedBatchMonitor {
+  constructor(model, options, data) {
+    const s = JSON.parse(model.summary());
+    this.model = model;
+    this.options = options;
+    this.qLimit = nanOf(s.qLimit);
+    this.t2Limit = nanOf(s.t2Limit);
+    this.definedT2 = s.definedT2;
+    this.thresholdMethod = s.thresholdMethod;
+    this.limitMethod = options.limitMethod;
+    this.numComponents = s.numComponents;
+    this.numSamples = s.numSamples;
+    this.calibrationQ = Float64Array.from(restore(s.calibrationQ));
+    this.calibrationT2 = Float64Array.from(restore(s.calibrationT2));
+    this.limitQ = Float64Array.from(restore(s.limitQ));
+    this.limitT2 = Float64Array.from(restore(s.limitT2));
+    this.referenceMean = Float64Array.from(s.referenceMean);
+    this.referenceScale = Float64Array.from(s.referenceScale);
+    this.binEdges = s.binEdges.map((e) => Float64Array.from([-Infinity, ...e, Infinity]));
+    this.referenceBinCounts = s.referenceBinCounts;
+    this.explainedVariance = Float64Array.from(restore(s.explainedVariance));
+    this.axis = Float64Array.from(s.axis);
+    this.inputAxis = data.axis;
+    this.inputColumns = data.cols;
+    this.warnings = s.warnings;
+  }
+
+  #check(data) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This batch monitor was disposed.");
+    if (data.cols === this.inputColumns && this.inputAxis && data.axis && !sameAxis(data.axis, this.inputAxis)) {
+      throw new PatworksError("AXIS_MISMATCH", "These spectra are not on the monitor's axis.");
+    }
+  }
+
+  /** Q, T² and flags per spectrum, PSI and mean shift per variable, of a new batch. */
+  async compare(batch) {
+    const data = spectraInput(batch, "The new spectra");
+    this.#check(data);
+    monitorFiniteSpectra(data, "The new spectra");
+    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows)), data.ids);
+  }
+
+  /**
+   * New spectra one at a time: push(spectrum, id?) checks the spectrum as
+   * compare() does and returns its { index, q, t2, qExceeded, t2Exceeded,
+   * alarm }; summary() gives the batch-level part of compare() of the
+   * spectra so far (psi, standardizedMeanShift, psiFlag, meanShiftFlag,
+   * batchBinCounts, samples, and how many spectra exceeded each limit; PSI
+   * and shift NaN before the first). The stream keeps only running sums
+   * and bin counts, not the spectra or their distances: memory and the cost
+   * of summary() do not grow with the number of spectra.
+   */
+  stream() {
+    this.#check({ cols: this.inputColumns });
+    let stream = monitoringCall(() => this.model.stream());
+    const limits = { qLimit: this.qLimit, t2Limit: this.t2Limit, definedT2: this.definedT2 };
+    return {
+      push(spectrum, id) {
+        const live = liveHandle(stream, "batch monitor stream");
+        if (!ArrayBuffer.isView(spectrum) && !Array.isArray(spectrum)) throw new PatworksError("INVALID_INPUT", "push takes one spectrum: a list of numbers.");
+        const m = monitorMatrixInput([spectrum], "The spectrum");
+        const data = { X: Float64Array.from(m.data), rows: 1, cols: m.cols, ids: id === undefined ? null : [id] };
+        monitorFiniteSpectra(data, "The new spectra");
+        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X));
+        const out = { index, q, t2, qExceeded: Boolean(qExceeded), t2Exceeded: Boolean(t2Exceeded) };
+        if (id !== undefined) out.id = id;
+        return { ...out, alarm: out.qExceeded || out.t2Exceeded };
+      },
+      summary() {
+        const r = JSON.parse(monitoringCall(() => liveHandle(stream, "batch monitor stream").summary()));
+        return {
+          samples: r.samples,
+          referenceSamples: r.referenceSamples,
+          qExceededCount: r.qExceededCount,
+          t2ExceededCount: r.t2ExceededCount,
+          ...limits,
+          psi: Float64Array.from(restore(r.psi)),
+          batchBinCounts: r.batchBinCounts,
+          psiFlag: r.psiFlag,
+          standardizedMeanShift: Float64Array.from(restore(r.standardizedMeanShift)),
+          meanShiftFlag: r.meanShiftFlag,
+        };
+      },
+      dispose() {
+        stream?.free();
+        stream = null;
+      },
+    };
+  }
+
+  dispose() {
+    this.model?.free();
+    this.model = null;
+  }
+}
+
+// ------------------------------------------------- ResidualControlChart
+
+const CHART_OPTIONS = ["lambda", "limitMultiplier", "allowance", "decisionInterval"];
+
+/**
+ * patworks.monitoring.ResidualControlChart: EWMA and two-sided CUSUM of
+ * prediction residuals (prediction minus reference, one column per
+ * response, NaN or null for a missing check). `fit(reference, { target })`
+ * learns each response's target (the reference mean, or `target`: one
+ * number or one per response) and sample SD; `chart.update(residuals)`
+ * charts new rows in order and returns the values with `chart` (the chart
+ * after them; the original is unchanged, as in PATworks); `chart.stream()`
+ * takes one check at a time. Options (defaults): lambda 0.2,
+ * limitMultiplier 3, allowance 0.5, decisionInterval 5. Row numbers are
+ * 0-based.
+ */
+export function residualControlChart(options = {}) {
+  const o = { lambda: 0.2, limitMultiplier: 3, allowance: 0.5, decisionInterval: 5, ...monitoringOptions("residualControlChart", options, CHART_OPTIONS) };
+  for (const key of CHART_OPTIONS) if (!isNumber(o[key])) throw new PatworksError("INVALID_OPTION", `${key} must be a number; got ${shown(o[key])}.`);
+  monitoringCall(() => engine.checkChartOptions(o.lambda, o.limitMultiplier, o.allowance, o.decisionInterval));
+  const settings = Object.freeze(o);
+  return Object.freeze({
+    options: settings,
+    fit(reference, fitOptions = {}) {
+      const { target } = monitoringOptions("fit", fitOptions, ["target"]);
+      const r = monitorMatrixInput(reference, "The reference residuals");
+      let t = [];
+      // An empty target is no target (PATworks: isempty(Target)).
+      const given = target !== undefined && target !== null && !(typeof target === "object" && target.length === 0);
+      if (given) {
+        if (!isNumber(target) && !Array.isArray(target) && !ArrayBuffer.isView(target)) throw new PatworksError("INVALID_OPTION", "target must be a number or one number per response.");
+        const list = isNumber(target) ? [target] : Array.from(target);
+        if (list.some((v) => !isNumber(v))) throw new PatworksError("INVALID_OPTION", "target must be a number or one number per response.");
+        t = list;
+      }
+      if (r.data.some((v) => !Number.isNaN(v) && !Number.isFinite(v))) throw failWith("patworks:monitoring:Residuals", "Supply a dense matrix of finite residuals or NaNs.");
+      const handle = monitoringCall(() => engine.ResidualChart.fit(Float64Array.from(r.data), r.rows, r.cols, Float64Array.from(t), given, o.lambda, o.limitMultiplier, o.allowance, o.decisionInterval));
+      return monitoringCall(() => new FittedChart(handle, settings));
+    },
+    update() {
+      throw failWith("patworks:monitoring:UnfittedChart", "Fit a chart to a stable reference period first.");
+    },
+  });
+}
+
+function chartValues(json) {
+  const r = JSON.parse(json);
+  const grid = (values, f = nanOf) => rowsOf(values.map(f), r.rows, r.responses);
+  return {
+    row: r.row,
+    residual: grid(r.residual),
+    available: grid(r.available, Boolean),
+    ewma: grid(r.ewma),
+    lowerLimit: grid(r.lowerLimit),
+    upperLimit: grid(r.upperLimit),
+    cusumPositive: grid(r.cusumPositive),
+    cusumNegative: grid(r.cusumNegative),
+    ewmaAlarm: grid(r.ewmaAlarm, Boolean),
+    cusumAlarm: grid(r.cusumAlarm, Boolean),
+    validCount: grid(r.validCount, Number),
+  };
+}
+
+class FittedChart {
+  #handle;
+
+  constructor(handle, options) {
+    this.#handle = handle;
+    this.options = options;
+    const s = JSON.parse(handle.state());
+    this.target = s.target;
+    this.referenceScale = s.referenceScale;
+    this.calibrationCount = s.calibrationCount;
+    this.validCount = s.validCount;
+    this.rowsSeen = s.rowsSeen;
+    this.responseCount = handle.responses;
+  }
+
+  get responses() {
+    liveHandle(this.#handle, "chart");
+    return this.responseCount;
+  }
+
+  #rows(residuals) {
+    const r = monitorMatrixInput(residuals, "The residuals", { vector: this.responseCount > 1 ? "row" : "column" });
+    if (r.data.some((v) => !Number.isNaN(v) && !Number.isFinite(v))) throw failWith("patworks:monitoring:Residuals", "Supply a dense matrix of finite residuals or NaNs.");
+    if (r.rows * r.cols === 0) throw failWith("MATLAB:validators:mustBeNonempty", "The residuals must not be empty.");
+    if (r.cols !== this.responseCount) throw failWith("patworks:monitoring:ChartWidth", "Supply one column per fitted response in its original order.");
+    return r;
+  }
+
+  /** Chart new rows; returns the chart values and `chart`, the chart after them. */
+  update(residuals) {
+    const handle = liveHandle(this.#handle, "chart");
+    const r = this.#rows(residuals);
+    return monitoringCall(() => {
+      const next = handle.fork();
+      const values = chartValues(next.update(Float64Array.from(r.data), r.rows));
+      values.target = this.target;
+      values.referenceScale = this.referenceScale;
+      values.decisionInterval = this.options.decisionInterval;
+      values.chart = new FittedChart(next, this.options);
+      return values;
+    });
+  }
+
+  /**
+   * One check at a time: push(residual) (a number, or one per response)
+   * returns that row's { row, residual, ewma, lowerLimit, upperLimit,
+   * cusumPositive, cusumNegative, ewmaAlarm, cusumAlarm, validCount, alarm }
+   * (arrays over responses); `chart` is the chart so far. The stream keeps
+   * only the chart's state.
+   */
+  stream() {
+    let handle = monitoringCall(() => liveHandle(this.#handle, "chart").fork());
+    const options = this.options;
+    const rows = (residual) => this.#rows(Array.isArray(residual) || ArrayBuffer.isView(residual) ? [Array.from(residual)] : [residual]);
+    return {
+      push(residual) {
+        const live = liveHandle(handle, "chart stream");
+        const r = rows(residual);
+        const v = chartValues(monitoringCall(() => live.update(Float64Array.from(r.data), 1)));
+        const row = Object.fromEntries(Object.entries(v).map(([key, value]) => [key, value[0]]));
+        row.alarm = row.ewmaAlarm.some(Boolean) || row.cusumAlarm.some(Boolean);
+        return row;
+      },
+      get chart() {
+        const live = liveHandle(handle, "chart stream");
+        return monitoringCall(() => new FittedChart(live.fork(), options));
+      },
+      dispose() {
+        handle?.free();
+        handle = null;
+      },
+    };
+  }
+
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+// -------------------------------------------------- kalmanFilter, kalmanModel
+
+/**
+ * patworks.monitoring.kalmanModel: F(dt) and Q(dt) of a continuous-time
+ * model, the exact discretisation of white noise of spectral density q:
+ * "randomWalk" (one state; F = 1, Q = q dt) or "constantVelocity" (level
+ * and rate; F = [[1, dt], [0, 1]], Q = q [[dt³/3, dt²/2], [dt²/2, dt]]).
+ * Pass { model } (or its F and Q) to kalmanFilter with times.
+ */
+export function kalmanModel(name, q) {
+  if (name !== "randomWalk" && name !== "constantVelocity") throw failWith("MATLAB:validators:mustBeMember", `name must be "randomWalk" or "constantVelocity"; got ${shown(name)}.`);
+  if (!isNumber(q) || !Number.isFinite(q) || q < 0) throw failWith("MATLAB:validators:mustBeNonnegative", `q must be a finite nonnegative number; got ${shown(q)}.`);
+  const model =
+    name === "randomWalk"
+      ? { F: () => [[1]], Q: (dt) => [[q * dt]] }
+      : { F: (dt) => [[1, dt], [0, 1]], Q: (dt) => [[q * ((dt * dt * dt) / 3), q * ((dt * dt) / 2)], [q * ((dt * dt) / 2), q * dt]] };
+  return Object.freeze({ name, q, ...model });
+}
+
+const KALMAN_OPTIONS = ["F", "H", "Q", "R", "x0", "P0", "model", "times", "initialTime", "tolerance"];
+
+// Seconds of a time: numbers as they are, Dates by their milliseconds.
+function clockOf(values, initial) {
+  const all = [...values, initial].filter((v) => v !== undefined);
+  const dates = all.map((v) => v instanceof Date);
+  if (dates.some(Boolean) && !dates.every(Boolean)) {
+    throw failWith("patworks:monitoring:KalmanTimes", "initialTime must use the clock of times (numbers or Dates throughout).");
+  }
+  if (!dates.length || !dates[0]) {
+    if (all.some((v) => v !== null && !isNumber(v))) throw failWith("patworks:monitoring:KalmanTimes", "times must be numbers (seconds) or Dates, one per row.");
+    return { dates: false, seconds: (v) => nanOf(v), back: (s) => s };
+  }
+  const origin = initial instanceof Date ? initial.getTime() : 0;
+  return { dates: true, seconds: (v) => (v.getTime() - origin) / 1000, back: (s) => new Date(origin + s * 1000) };
+}
+
+function kalmanSetup(Z, options, streaming) {
+  const o = monitoringOptions("kalmanFilter", options, KALMAN_OPTIONS);
+  let { F, Q } = o;
+  if (o.model) {
+    if (F !== undefined || Q !== undefined) throw new PatworksError("INVALID_OPTION", "Give model or F and Q, not both.");
+    ({ F, Q } = o.model);
+  }
+  for (const [name, value] of [["H", o.H], ["R", o.R], ["x0", o.x0], ["P0", o.P0], ["F", F], ["Q", Q]]) {
+    if (value === undefined) throw new PatworksError("INVALID_OPTION", `kalmanFilter needs ${name}${name === "F" || name === "Q" ? " (or model)" : ""}.`);
+  }
+  const kind = (value, name) => {
+    if (typeof value === "function") return { kind: 1, data: [], rows: 0, cols: 0, fn: value };
+    if (!(isNumber(value) || Array.isArray(value) || ArrayBuffer.isView(value))) throw failWith("patworks:monitoring:KalmanModel", `${name} must be a numeric matrix or a function of the interval dt.`);
+    return { kind: 0, ...monitorMatrixInput(value, name, { id: dims }) };
+  };
+  const dims = "patworks:monitoring:KalmanDimensions";
+  const f = kind(F, "F");
+  const q = kind(Q, "Q");
+  const h = monitorMatrixInput(o.H, "H", { vector: "row", id: dims });
+  const r = monitorMatrixInput(o.R, "R", { id: dims });
+  const x0 = monitorMatrixInput(o.x0, "x0", { id: dims }).data;
+  const p0 = monitorMatrixInput(o.P0, "P0", { id: dims });
+  // Z: rows of one value per channel; a flat list is one channel's rows
+  // (one row of several channels when H has several rows).
+  const empty = streaming || ((Array.isArray(Z) || ArrayBuffer.isView(Z)) && Z.length === 0);
+  const z = empty ? { data: [], rows: 0, cols: h.rows } : monitorMatrixInput(Z, "Z", { vector: h.rows > 1 ? "row" : "column", id: dims });
+  if (streaming && o.times !== undefined) throw new PatworksError("INVALID_OPTION", "kalmanStream takes each row's time in push(z, time), not times.");
+  const hasInitial = o.initialTime !== undefined;
+  // A stream with an initial time is timed: each push brings its time.
+  const timed = streaming ? hasInitial : o.times !== undefined;
+  const times = timed && !streaming ? (Array.isArray(o.times) || ArrayBuffer.isView(o.times) ? Array.from(o.times) : null) : [];
+  if (times === null) throw failWith("patworks:monitoring:KalmanTimes", "times must be a list with one time per row of Z.");
+  if (hasInitial && (Array.isArray(o.initialTime) || ArrayBuffer.isView(o.initialTime))) throw failWith("patworks:monitoring:KalmanInitialTime", "initialTime must be a single time (the time of x0 and P0).");
+  const clock = clockOf(times, o.initialTime);
+  const tolerance = o.tolerance ?? 1e-10;
+  if (!isNumber(tolerance)) throw new PatworksError("INVALID_OPTION", "tolerance must be a number.");
+  const runner = monitoringCall(() =>
+    engine.KalmanRunner.prepare(Float64Array.from(z.data), z.rows, z.cols, Float64Array.from(f.data), f.rows, f.cols, f.kind, Float64Array.from(h.data), h.rows, h.cols, Float64Array.from(q.data), q.rows, q.cols, q.kind, Float64Array.from(r.data), r.rows, r.cols, Float64Array.from(x0), Float64Array.from(p0.data), p0.rows, p0.cols, Float64Array.from(times.map(clock.seconds)), timed, hasInitial ? clock.seconds(o.initialTime) : NaN, hasInitial, tolerance),
+  );
+  return { runner, f, q, z, times, timed, clock, n: x0.length, m: h.rows, initialTime: o.initialTime };
+}
+
+// F(dt) or Q(dt) of a JavaScript function, as a flat matrix for the engine.
+function modelValue(fn, name, k, dt) {
+  let value;
+  try {
+    value = fn(dt);
+  } catch (error) {
+    throw failWith("patworks:monitoring:KalmanModel", `${name}(dt) at step ${k + 1} (dt = ${dt} s) failed: ${error?.message ?? error}`);
+  }
+  try {
+    return monitorMatrixInput(value, `${name}(dt)`, { vector: "row" });
+  } catch {
+    throw failWith("patworks:monitoring:KalmanModel", `${name}(dt) at step ${k + 1} (dt = ${dt} s) must return a real, finite matrix (a number or rows of numbers).`);
+  }
+}
+
+function kalmanStep(setup, zRow, k, dt, time) {
+  const { runner, f, q, n, m } = setup;
+  const fm = f.kind ? modelValue(f.fn, "F", k, dt) : { data: [], rows: 0, cols: 0 };
+  const qm = q.kind ? modelValue(q.fn, "Q", k, dt) : { data: [], rows: 0, cols: 0 };
+  const out = monitoringCall(() => runner.step(Float64Array.from(zRow), dt, Float64Array.from(fm.data), fm.rows, fm.cols, Float64Array.from(qm.data), qm.rows, qm.cols, time));
+  let at = 0;
+  const take = (count) => Array.from(out.subarray(at, (at += count)));
+  const priorState = take(n);
+  const priorCovariance = rowsOf(take(n * n), n, n);
+  const state = take(n);
+  const covariance = rowsOf(take(n * n), n, n);
+  const innovation = take(m);
+  const innovationCovariance = rowsOf(take(m * m), m, m);
+  const gain = rowsOf(take(n * m), n, m);
+  return { priorState, priorCovariance, state, covariance, innovation, innovationCovariance, gain, updated: out[at] === 1 };
+}
+
+function finalStateOf(setup, runner = setup.runner) {
+  const { n } = setup;
+  const out = monitoringCall(() => ({ state: Array.from(runner.state), covariance: rowsOf(Array.from(runner.covariance), n, n), time: runner.time }));
+  if (setup.timed || setup.initialTime !== undefined) out.time = setup.clock.back(out.time);
+  else delete out.time;
+  return out;
+}
+
+/**
+ * patworks.monitoring.kalmanFilter: the causal linear Kalman filter of
+ * x(k) = F x(k-1) + w, z(k) = H x(k) + v over the rows of Z (one row per
+ * step, one column per channel; NaN or null marks a missing value; a row
+ * with every value missing only predicts). Options: F, H, Q, R, x0 and P0
+ * (numbers or lists of rows; x0, P0 the estimate before the first row);
+ * with `times` (one per row: seconds, or Dates) and `initialTime`, F and/or
+ * Q are functions of the interval dt in seconds, or give `model:
+ * pw.kalmanModel(…)`; tolerance (1e-10) of the covariance checks. Returns
+ * priorState, priorCovariance, state, covariance, innovation,
+ * innovationCovariance, gain (lists over rows), updated, and finalState
+ * ({ state, covariance, time }) to continue with the next rows: the
+ * continued run equals one run over all rows.
+ */
+export async function kalmanFilter(Z, options = {}) {
+  const setup = kalmanSetup(Z, options, false);
+  try {
+    const out = { priorState: [], priorCovariance: [], state: [], covariance: [], innovation: [], innovationCovariance: [], gain: [], updated: [] };
+    const { z } = setup;
+    for (let k = 0; k < z.rows; k++) {
+      const dt = setup.runner.interval(k);
+      const step = kalmanStep(setup, z.data.slice(k * z.cols, (k + 1) * z.cols), k, dt, setup.timed ? setup.clock.seconds(setup.times[k]) : NaN);
+      for (const key of Object.keys(out)) out[key].push(step[key]);
+    }
+    out.finalState = finalStateOf(setup);
+    return out;
+  } finally {
+    setup.runner.free();
+  }
+}
+
+/**
+ * The same filter one observation at a time: push(z, time) (z a number or
+ * one value per channel; time with initialTime) returns that step as
+ * kalmanFilter gives it; finalState is the estimate so far.
+ */
+export function kalmanStream(options = {}) {
+  const setup = kalmanSetup(null, options, true);
+  let runner = setup.runner;
+  let k = 0;
+  return {
+    push(z, time) {
+      const live = liveHandle(runner, "Kalman stream");
+      const row = monitorMatrixInput(z, "z", { vector: "row", id: "patworks:monitoring:KalmanDimensions" }).data;
+      if (row.length !== setup.m) throw failWith("patworks:monitoring:KalmanDimensions", `Z must have one column per row of H (${setup.m}); it has ${row.length}.`);
+      let dt = NaN;
+      let seconds = NaN;
+      if (setup.timed) {
+        if (time === undefined) throw failWith("patworks:monitoring:KalmanTimes", "Each row needs its time (the filter has an initialTime).");
+        if (setup.clock.dates ? !(time instanceof Date) : !isNumber(time)) throw failWith("patworks:monitoring:KalmanTimes", `time must use the clock of initialTime (${setup.clock.dates ? "a Date" : "a number of seconds"}).`);
+        seconds = setup.clock.seconds(time);
+        dt = monitoringCall(() => live.intervalTo(seconds));
+      } else if (time !== undefined) {
+        throw failWith("patworks:monitoring:KalmanInitialTime", "A time needs initialTime (the time of x0 and P0).");
+      }
+      const step = kalmanStep(setup, row, k, dt, seconds);
+      // Counted only once the row is accepted: `step` is the row's index in
+      // the equivalent kalmanFilter run.
+      return { step: k++, ...step };
+    },
+    get finalState() {
+      return finalStateOf(setup, liveHandle(runner, "Kalman stream"));
+    },
+    dispose() {
+      runner?.free();
+      runner = null;
+    },
+  };
+}
+
+// ------------------------------------------------------ alignMeasurements
+
+const ALIGN_OPTIONS = ["lag", "timeUnit", "aggregation", "minScans", "minCoverage", "causal", "predictionTimes", "values"];
+const ALIGN_RESERVED = ["CorrectedTime", "WindowStart", "WindowEnd", "NumScans", "Coverage", "Adequate", "Status", "Reason", "UsableFrom", "UpdateStatus"];
+const UNIT_SECONDS = { seconds: 1, minutes: 60, hours: 3600 };
+
+// A table as named columns: a list of row objects or an object of columns
+// (each an array or typed array). Names match PATworks' case-insensitively
+// (runId for RunID); two names that differ only in case are refused. An
+// empty list of rows is a table of no rows (any column reads as empty);
+// `width` is the number of named columns (0: PATworks' table()).
+function tableColumns(table, label) {
+  const shape = () => failWith("patworks:monitoring:AlignColumns", `The ${label} table must be a list of row objects or an object of columns (arrays).`);
+  let columns;
+  if (Array.isArray(table)) {
+    const names = [];
+    for (const row of table) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw shape();
+      for (const key of Object.keys(row)) if (!names.includes(key)) names.push(key);
+    }
+    columns = Object.fromEntries(names.map((name) => [name, table.map((row) => row[name])]));
+  } else if (table && typeof table === "object" && !ArrayBuffer.isView(table)) {
+    columns = { ...table };
+    const values = Object.values(columns);
+    if (values.some((v) => !Array.isArray(v) && !ArrayBuffer.isView(v))) throw shape();
+    if (new Set(values.map((v) => v.length)).size > 1) throw failWith("patworks:monitoring:AlignColumns", `Every column of the ${label} table needs one value per row.`);
+  } else {
+    throw shape();
+  }
+  const names = Object.keys(columns);
+  const lower = names.map((n) => n.toLowerCase());
+  const twice = names.find((n, k) => lower.indexOf(n.toLowerCase()) !== k);
+  if (twice !== undefined) {
+    throw failWith("patworks:monitoring:AlignColumns", `The ${label} table has two columns named ${shown(names[lower.indexOf(twice.toLowerCase())])} and ${shown(twice)}: column names ignore case.`);
+  }
+  const empty = Array.isArray(table) && table.length === 0;
+  const rows = empty ? 0 : Array.isArray(table) ? table.length : (Object.values(columns)[0]?.length ?? 0);
+  const find = (name) => names.find((key) => key.toLowerCase() === name.toLowerCase());
+  return { columns, rows, width: names.length, empty, find, get: (name) => (find(name) ? Array.from(columns[find(name)]) : empty ? [] : undefined) };
+}
+
+function requireColumns(t, names, label) {
+  if (t.empty) return;
+  const absent = names.filter((name) => !t.find(name));
+  if (absent.length) throw failWith("patworks:monitoring:AlignColumns", `The ${label} table is missing column(s): ${absent.join(", ")}.`);
+}
+
+// Identifiers as text: strings (not blank) or finite numbers (%.17g).
+function identifierList(values, name) {
+  if (values.every((v) => typeof v === "string")) return values;
+  if (values.every((v) => isNumber(v))) {
+    if (values.some((v) => !Number.isFinite(v))) throw failWith("patworks:monitoring:AlignID", `${name} labels must be real and finite.`);
+    return values.map((v) => formatG(v, 17));
+  }
+  throw failWith("patworks:monitoring:AlignID", `${name} must contain one numeric or text label per sample.`);
+}
+
+/**
+ * patworks.monitoring.alignMeasurements: match samples (offline assays,
+ * grab samples) to the scans that represent them. A sample taken at
+ * sampleTime matches the sensor time correctedTime = sampleTime - lag; its
+ * window is [correctedTime - window/2, correctedTime + window/2) (start
+ * included, end excluded), within its own run. `scans` (a list of rows or
+ * an object of columns): runId, scanId, scanTime; optional exposureStart and
+ * exposureEnd, sequence, excluded. `samples`: runId, sampleId, sampleTime;
+ * optional availableTime, role ("calibration" or "evaluation"), value; other
+ * columns are kept. Times are numbers (in timeUnit: "seconds", "minutes" or
+ * "hours") or Dates throughout; window and lag are numbers in timeUnit.
+ * Options (defaults): lag 0, timeUnit "seconds", aggregation "mean" (or
+ * "overlap", by exposure overlap), minScans 1, minCoverage 0, causal false
+ * (true adds usableFrom, updateStatus and availability; needs
+ * availableTime), predictionTimes (with causal: rows of runId and time;
+ * default every scan), values (one row per scan: averaged per sample).
+ * Returns matched (one row per sample), audit (one row per sample and
+ * candidate scan), weights (sparse: [sample, scan, weight] entries, 0-based
+ * rows), averaged, availability and settings.
+ */
+export async function alignMeasurements(scans, samples, window, options = {}) {
+  requireEngine();
+  const o = { lag: 0, timeUnit: "seconds", aggregation: "mean", minScans: 1, minCoverage: 0, causal: false, ...monitoringOptions("alignMeasurements", options, ALIGN_OPTIONS) };
+  if (!Object.hasOwn(UNIT_SECONDS, o.timeUnit)) throw failWith("MATLAB:validators:mustBeMember", `timeUnit must be "seconds", "minutes" or "hours"; got ${shown(o.timeUnit)}.`);
+  if (!["mean", "overlap"].includes(o.aggregation)) throw failWith("MATLAB:validators:mustBeMember", `aggregation must be "mean" or "overlap"; got ${shown(o.aggregation)}.`);
+  if (!isNumber(o.minScans) || !Number.isInteger(o.minScans) || o.minScans < 1) throw failWith("MATLAB:validators:mustBeInteger", `minScans must be a positive whole number; got ${shown(o.minScans)}.`);
+  if (!isNumber(o.minCoverage) || !(o.minCoverage >= 0 && o.minCoverage <= 1)) throw failWith("MATLAB:validators:mustBeLessThanOrEqual", `minCoverage must be a number from 0 to 1; got ${shown(o.minCoverage)}.`);
+  if (typeof o.causal !== "boolean") throw failWith("MATLAB:validators:mustBeA", "causal must be true or false.");
+  const s = tableColumns(scans, "scans");
+  const a = tableColumns(samples, "samples");
+  requireColumns(s, ["RunID", "ScanID", "ScanTime"], "scans");
+  requireColumns(a, ["RunID", "SampleID", "SampleTime"], "samples");
+  if (s.rows === 0) throw failWith("patworks:monitoring:AlignClock", "Supply at least one scan.");
+  const hasStart = Boolean(s.find("ExposureStart"));
+  if (hasStart !== Boolean(s.find("ExposureEnd"))) throw failWith("patworks:monitoring:AlignExposure", "Give both ExposureStart and ExposureEnd, or neither.");
+  const hasAvailable = Boolean(a.find("AvailableTime")) || a.empty;
+  // A table with no columns (PATworks' default table()) means every scan.
+  const hasPredictions = o.predictionTimes !== undefined && o.predictionTimes !== null && tableColumns(o.predictionTimes, "PredictionTimes").width > 0;
+  if (hasPredictions && !o.causal) throw failWith("patworks:monitoring:AlignCausal", "PredictionTimes needs Causal=true.");
+  const clash = ALIGN_RESERVED.filter((name) => a.find(name));
+  if (clash.length) throw failWith("patworks:monitoring:AlignColumns", `The samples table already has output column(s): ${clash.join(", ")}.`);
+  // The clock: numbers (in timeUnit) or Dates (seconds from the first scan).
+  const scanTimes = s.get("ScanTime");
+  const dates = scanTimes[0] instanceof Date;
+  if (!dates && !scanTimes.every((t) => t === null || isNumber(t))) throw failWith("patworks:monitoring:AlignClock", "ScanTime must be numbers or Dates.");
+  const unit = UNIT_SECONDS[o.timeUnit];
+  const origin = dates ? scanTimes[0].getTime() : 0;
+  const perUnit = dates ? unit : 1;
+  const internal = (values, name) =>
+    values.map((t) => {
+      if (t === null || t === undefined) return NaN;
+      if (dates ? !(t instanceof Date) : !isNumber(t)) throw failWith("patworks:monitoring:AlignClock", `${name} does not use the clock of ScanTime (${dates ? "Dates" : "numbers"}): use numbers or Dates throughout.`);
+      return dates ? (t.getTime() - origin) / 1000 : t;
+    });
+  const back = (v) => (Number.isNaN(v) ? (dates ? null : NaN) : dates ? new Date(origin + v * 1000) : v);
+  const span = (value, name, positive) => {
+    if (!isNumber(value)) throw failWith("patworks:monitoring:AlignWindow", `${name} must be a real number.`);
+    if (!Number.isFinite(value) || (positive && value <= 0)) throw failWith("patworks:monitoring:AlignWindow", positive ? `${name} must be positive and finite.` : `${name} must be finite.`);
+    return value * perUnit;
+  };
+  const lag = span(o.lag, "Lag", false);
+  const width = span(window, "The window", true);
+  let present = 0;
+  const text = {
+    scanRun: identifierList(s.get("RunID"), "RunID"),
+    scanId: identifierList(s.get("ScanID"), "ScanID"),
+    sampleRun: identifierList(a.get("RunID"), "RunID"),
+    sampleId: identifierList(a.get("SampleID"), "SampleID"),
+  };
+  const scanT = internal(scanTimes, "ScanTime");
+  let start = [];
+  let end = [];
+  if (hasStart) {
+    present |= 1;
+    start = internal(s.get("ExposureStart"), "ExposureStart");
+    end = internal(s.get("ExposureEnd"), "ExposureEnd");
+  }
+  let excluded = [];
+  if (s.find("Excluded")) {
+    excluded = s.get("Excluded");
+    if (!excluded.every((v) => typeof v === "boolean")) throw failWith("patworks:monitoring:AlignColumns", "Excluded must be a logical column.");
+    present |= 2;
+  }
+  let sequence = [];
+  if (s.find("Sequence")) {
+    sequence = s.get("Sequence");
+    if (!sequence.every(isNumber)) throw failWith("patworks:monitoring:AlignID", "Sequence must be a finite numeric column.");
+    present |= 4;
+  }
+  const sampleT = internal(a.get("SampleTime"), "SampleTime");
+  let available = [];
+  if (hasAvailable) {
+    available = internal(a.get("AvailableTime"), "AvailableTime");
+    present |= 8;
+  }
+  if (a.find("Role")) {
+    const roles = a.get("Role");
+    if (!roles.every((r) => typeof r === "string")) throw failWith("patworks:monitoring:AlignRole", 'Role must be "calibration" or "evaluation" for every sample.');
+    text.role = roles;
+    present |= 16;
+  }
+  let sampleValue = [];
+  const valueColumn = a.get("Value");
+  if (valueColumn && valueColumn.every((v) => v === null || isNumber(v))) {
+    sampleValue = valueColumn.map(nanOf);
+    present |= 32;
+  }
+  let predictionTime = [];
+  if (hasPredictions) {
+    const p = tableColumns(o.predictionTimes, "PredictionTimes");
+    requireColumns(p, ["RunID", "Time"], "PredictionTimes");
+    text.predictionRun = identifierList(p.get("RunID"), "RunID");
+    predictionTime = internal(p.get("Time"), "PredictionTimes.Time");
+    present |= 64;
+  }
+  let values = { data: [], cols: 1 };
+  if (o.values !== undefined && o.values !== null) {
+    const v = o.values.X ? spectraInput(o.values, "values") : monitorMatrixInput(o.values, "values");
+    values = { data: Array.from(v.X ?? v.data), cols: v.cols, rows: v.rows };
+    if (values.rows !== s.rows) throw failWith("patworks:monitoring:AlignValues", `Values must have one row per scan (${s.rows} rows).`);
+    present |= 128;
+  }
+  const out = monitoringCall(() =>
+    engine.alignMeasurements(JSON.stringify(text), Float64Array.from(scanT), Float64Array.from(start), Float64Array.from(end), Uint8Array.from(excluded, Number), Float64Array.from(sequence), Float64Array.from(sampleT), Float64Array.from(available), Float64Array.from(sampleValue), Float64Array.from(predictionTime), present, Float64Array.from(values.data), values.cols, lag, width, o.aggregation, o.minScans, o.minCoverage, o.causal),
+  );
+  let r;
+  let averagedData;
+  try {
+    r = JSON.parse(out.json);
+    averagedData = out.averaged;
+  } finally {
+    out.free();
+  }
+  const sampleRows = Array.from({ length: a.rows }, (_, i) => Object.fromEntries(Object.keys(a.columns).filter((k) => k !== "__rows").map((k) => [k, a.columns[k][i]])));
+  const matched = sampleRows.map((row, i) => {
+    const m = {
+      ...row,
+      correctedTime: back(nanOf(r.correctedTime[i])),
+      windowStart: back(nanOf(r.windowStart[i])),
+      windowEnd: back(nanOf(r.windowEnd[i])),
+      numScans: r.numScans[i],
+      coverage: nanOf(r.coverage[i]),
+      adequate: r.adequate[i],
+      status: r.status[i],
+      reason: r.reason[i],
+    };
+    if (r.usableFrom) {
+      m.usableFrom = back(nanOf(r.usableFrom[i]));
+      m.updateStatus = r.updateStatus[i];
+    }
+    return m;
+  });
+  const scanIds = s.get("ScanID");
+  const sampleIds = a.get("SampleID");
+  const runs = a.get("RunID");
+  const audit = r.audit.map(([i, j, included, weight, overlap, note]) => {
+    const row = {
+      runId: runs[i],
+      sampleId: sampleIds[i],
+      scanId: j < 0 ? null : scanIds[j],
+      scanRow: j < 0 ? null : j,
+      included,
+      weight: nanOf(weight),
+      overlap: Number.isNaN(nanOf(overlap)) ? NaN : nanOf(overlap) / perUnit,
+      scanTime: j < 0 ? back(NaN) : back(scanT[j]),
+    };
+    if (hasStart) {
+      row.exposureStart = j < 0 ? back(NaN) : back(start[j]);
+      row.exposureEnd = j < 0 ? back(NaN) : back(end[j]);
+    }
+    Object.assign(row, {
+      sampleTime: back(sampleT[i]),
+      correctedTime: back(nanOf(r.correctedTime[i])),
+      windowStart: back(nanOf(r.windowStart[i])),
+      windowEnd: back(nanOf(r.windowEnd[i])),
+      lag: lag / perUnit,
+      coverage: nanOf(r.coverage[i]),
+      note,
+    });
+    return row;
+  });
+  const averaged = present & 128 ? { X: Float64Array.from(averagedData), rows: a.rows, cols: values.cols } : null;
+  let availability = null;
+  if (r.availability) {
+    const runOfScan = s.get("RunID");
+    const predictionRuns = hasPredictions ? tableColumns(o.predictionTimes, "PredictionTimes").get("RunID") : null;
+    availability = r.availability.map(([, scan, time, ready, pending, latest, latestValue], k) => {
+      const row = {
+        runId: scan >= 0 ? runOfScan[scan] : predictionRuns[k],
+        scanId: scan >= 0 ? scanIds[scan] : null,
+        time: back(nanOf(time)),
+        numAvailable: ready.length,
+        availableSampleIds: ready.map((i) => sampleIds[i]),
+        numPending: pending.length,
+        pendingSampleIds: pending.map((i) => sampleIds[i]),
+        latestSampleId: latest >= 0 ? sampleIds[latest] : null,
+      };
+      if (present & 32) row.latestValue = nanOf(latestValue);
+      return row;
+    });
+  }
+  return {
+    matched,
+    audit,
+    weights: { rows: a.rows, cols: s.rows, entries: r.weights },
+    averaged,
+    availability,
+    settings: {
+      lag: lag / perUnit,
+      window: width / perUnit,
+      timeUnit: o.timeUnit,
+      aggregation: o.aggregation,
+      minScans: o.minScans,
+      minCoverage: o.minCoverage,
+      causal: o.causal,
+      clock: dates ? "datetime" : "numeric",
+      boundary: "[CorrectedTime - Window/2, CorrectedTime + Window/2): start included, end excluded",
+    },
+  };
 }

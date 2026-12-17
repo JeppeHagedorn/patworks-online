@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 later, 47 ported, 14 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 73 not yet scheduled, 15 planned, 48 not planned for the browser, 26 later, 63 ported, 18 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -250,13 +250,13 @@ Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 la
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `movingBlockSD` | ported | high | easy |  |
-| `alignMeasurements` | planned, batch 6 | high | easy | process data alignment, with the monitoring batch |
-| `BatchMonitor` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
-| `kalmanFilter` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
-| `kalmanModel` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
+| `alignMeasurements` | ported | high | easy | JS `pw.alignMeasurements`; numbers or Dates as times, no durations |
+| `BatchMonitor` | ported | high | easy | JS `pw.batchMonitor`, with a spectrum-by-spectrum stream; axis checked by equality (no FeatureSchema units) |
+| `kalmanFilter` | ported | medium | easy | JS `pw.kalmanFilter`, `pw.kalmanStream`; F(dt), Q(dt) as JavaScript functions |
+| `kalmanModel` | ported | medium | easy | JS `pw.kalmanModel` |
 | `kernelTwoSampleTest` | not yet scheduled | medium | easy |  |
 | `replayReferenceRun` | not yet scheduled | medium | easy |  |
-| `ResidualControlChart` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `ResidualControlChart` | ported | high | easy | JS `pw.residualControlChart`, with a check-by-check stream |
 | `traceRunPrediction` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `variogram` | not yet scheduled | medium | easy |  |
 
