@@ -40,8 +40,10 @@ tools/check_workflows.mjs. Written from the PATworks .m files (commit
                  NumPy RandomState(seed) (seed 0 read as 5489) is the same
                  generator and rand is random_sample; randperm(stream, n) is
                  argsort(rand(1, n)) (stable), the algorithm of MATLAB's
-                 randperm.m, which gives the documented rng default;
-                 randperm(8) = 6 3 7 8 5 1 2 4. generateRows of
+                 randperm.m, which reproduces the published randperm(6),
+                 randperm(8) (MATLAB documentation, fresh session) and
+                 rng(0)/rng(1) randperm(10) (MathWorks blog); larger n
+                 unchecked against MATLAB. generateRows of
                  permutationTest.m: one randperm per exchangeability block,
                  whole groups moved in their row order.
   randomizationTest  randomizationTest.m: unit sums of the loss

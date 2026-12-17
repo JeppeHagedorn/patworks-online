@@ -867,8 +867,11 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   predictions[, weights]) => number` with an explicit `direction`),
   `aggregation` ("pooled" or "mean-fold") and `weights`, ranked (ties keep
   the earlier candidate) and the best refitted on all rows (`refit`). A
-  failing candidate is recorded (`status`, `errorCode`, `errorMessage`)
-  unless `errorAction: "error"`; all failing is `NO_SUCCESSFUL_CANDIDATES`.
+  failing candidate (its factory throws, its step options are refused, or
+  its cross-validation fails) is recorded (`status`, `errorCode`,
+  `errorMessage`) unless `errorAction: "error"`; all failing is
+  `NO_SUCCESSFUL_CANDIDATES`. The factory gets a copy of its settings, and
+  `results[].parameters` keep a frozen one.
   Candidates sharing their leading row-wise steps (SNV, derivatives,
   selectors) compute them once, and candidates differing only in the
   component count share one fit per fold, as `plsPathSearch` does: 15
@@ -890,14 +893,18 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `modelSelection.permutationTest`: a pipeline template is cross-validated
   with `cv` (split, `scoring`, `aggregation`, `weights`), or a function
   `(dataset) => number | { score, scoring }` does everything that learns
-  itself (a nestedValidate result can be returned as it is). The responses
-  are shuffled `numPermutations` times (199; at most 100000,
-  `pw.MAX_PERMUTATIONS`) on MATLAB's `mt19937ar` stream from `seed` (2300),
+  itself (a gridSearch or nestedValidate result can be returned as it is;
+  its fitted pipelines are disposed once its score is read, so memory stays
+  flat over the shuffles). The responses are shuffled `numPermutations`
+  times (199; at most 100000, `pw.MAX_PERMUTATIONS`, which also bounds
+  supplied orders) on MATLAB's `mt19937ar` stream from `seed` (2300),
   within `exchangeabilityBlocks` and moving whole `groups` (`true`: the
   dataset's); `permutations` gives the row orders instead. `pValue` is `(1 +
   extremeCount) / (1 + numPermutations)`, `direction` follows the returned
-  metric. With a template, each fold's preprocessing is computed once (no
-  ported step reads the response), so a shuffle costs the model fits.
+  metric; a scoring function (reported as `"custom"`) names none, so
+  `direction` must be given. With a template, each fold's preprocessing is
+  computed once (no ported step reads the response), so a shuffle costs the
+  model fits, and its cross-validation's `warnings` are returned.
 - `randomizationTest(reference, predictionsA, predictionsB, options)` ports
   `metrics.randomizationTest` (van der Voet 1994) for one response: `loss`
   ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
@@ -1163,10 +1170,16 @@ identifiers. Indices and fold numbers are 0-based.
   as 3.0 or 1.5 are unaffected; remove constant columns, or fit without
   `Scale`, to avoid it.
 - **Model-selection workflows.** `randperm(stream, n)` is taken as the order
-  of `n` sorted `rand` draws (MATLAB's original `randperm.m`; it gives the
-  `rng default; randperm(8)` of MATLAB's documentation, `6 3 7 8 5 1 2 4`),
-  so permutation tests reproduce PATworks' row orders only if MATLAB's
-  built-in `randperm` still draws this way (MATLAB was not run).
+  of `n` sorted `rand` draws (MATLAB's original `randperm.m`). MATLAB was
+  not run; this reproduces four published outputs, which sorting single
+  32-bit draws does not: the documentation's `r = randperm(6)` (`6 3 5 1 2
+  4`) and `s = rng; r = randperm(8)` (`6 3 7 8 5 1 2 4`) in a fresh session,
+  and the MathWorks blog's `rng(0); randperm(10)` and `rng(1);
+  randperm(10)` (unit test `randperm_reproduces_the_published_matlab_outputs`).
+  Larger `n` are unchecked, so permutation tests reproduce PATworks' row
+  orders only as far as that holds. `randperm(n, k)` with `k < n` is a
+  different algorithm (the documentation's `randperm(8, 4)` is `6 4 7 3`)
+  and is not ported.
   `gridSearch` builds each candidate once (PATworks calls the factory in
   every fold), refits the cross-validated template, reads smaller component
   counts from the largest fit of the same pipeline (PCR then agrees to

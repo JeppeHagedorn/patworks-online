@@ -2512,6 +2512,33 @@ function engineFailure(error, fallback, dataset, plan) {
 const asPatworksError = (error, code) =>
   error instanceof PatworksError ? error : new PatworksError(error?.code ?? code, error?.message ?? String(error));
 
+/**
+ * A copy of settings: plain objects and arrays copied all the way down,
+ * typed arrays sliced, anything else (functions, class instances) shared.
+ * MATLAB passes a settings struct by value; this is the nearest JavaScript.
+ */
+function plainCopy(value) {
+  if (Array.isArray(value)) return value.map(plainCopy);
+  if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return value.slice();
+  if (value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plainCopy(v)]));
+  }
+  return value;
+}
+
+/** plainCopy, with its plain objects and arrays frozen (as results keep it). */
+function frozenCopy(value) {
+  const copy = plainCopy(value);
+  const freeze = (v) => {
+    if (Array.isArray(v) || (v !== null && typeof v === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(v)))) {
+      Object.values(v).forEach(freeze);
+      Object.freeze(v);
+    }
+  };
+  freeze(copy);
+  return copy;
+}
+
 /** Row weights (PATworks' SampleWeights), checked as runCVFolds checks them. */
 function rowWeights(weights, rows, id = "patworks:modelSelection:InvalidWeights") {
   if (weights === undefined || weights === null) return null;
@@ -2808,16 +2835,24 @@ export async function gridSearch(factory, candidates, dataset, options = {}) {
   const weights = rowWeights(o.weights, dataset.rows);
   const total = grid.length;
 
-  // Build every candidate (a factory error fails that candidate alone).
+  // Build every candidate and check its options, as PATworks' constructors
+  // do inside the factory: a candidate that fails fails alone. The factory
+  // gets a copy of its settings, and the results keep another, so a
+  // factory that changes its argument cannot rewrite what is reported.
+  const parameters = grid.map((settings) => frozenCopy(settings));
   const outcomes = grid.map(() => ({}));
   const templates = [];
+  const specs = [];
   const built = [];
   for (let k = 0; k < total; k++) {
     try {
-      const template = await factory(grid[k]);
+      const template = await factory(plainCopy(grid[k]));
       if (!(template instanceof Pipeline)) {
         throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a pipeline template (pw.pipeline(...)); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : shown(template)}.`);
       }
+      const pre = template.steps.slice(0, -1);
+      if (pre.length) resolveSteps(pre);
+      specs.push(candidateSpec(template));
       templates[k] = template;
       built.push(k);
     } catch (error) {
@@ -2828,7 +2863,6 @@ export async function gridSearch(factory, candidates, dataset, options = {}) {
   if (built.length) {
     let run;
     try {
-      const specs = built.map((k) => candidateSpec(templates[k]));
       run = new engine.GridSearchRun(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds);
     } catch (error) {
       run?.free();
@@ -2865,7 +2899,7 @@ export async function gridSearch(factory, candidates, dataset, options = {}) {
     }
     results.push({
       candidate: k,
-      parameters: grid[k],
+      parameters: parameters[k],
       score: s ? s.score : NaN,
       meanScore: s ? s.meanScore : NaN,
       pooledScore: s ? s.pooledScore : NaN,
@@ -2895,7 +2929,7 @@ export async function gridSearch(factory, candidates, dataset, options = {}) {
   return {
     results,
     bestIndex: best,
-    bestParameters: grid[best],
+    bestParameters: parameters[best],
     bestScore: bestRow.score,
     bestCV: {
       predictions: new Predictions(dataset.ids.slice(), Float64Array.from(outcomes[best].predictions), dataset.responseName, dataset.responseUnit),
@@ -3075,7 +3109,10 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  * weights }, default: 5 venetian folds, pooled RMSE), or a function
  * (dataset) => number | { score, scoring } that does everything that learns
  * from the data itself (it gets the dataset with its responses shuffled; a
- * nestedValidate result can be returned as it is). options:
+ * gridSearch or nestedValidate result can be returned as it is: its fitted
+ * pipelines are disposed once its score is read, since only the score is
+ * kept). A scoring function (scoring "custom") names no metric, so
+ * direction must then be given. options:
  *   numPermutations        default 199 (at most MAX_PERMUTATIONS)
  *   direction              "auto" (from the returned scoring), "minimize"
  *                          or "maximize" (required for a bare number)
@@ -3088,7 +3125,8 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  *   returnPermutations     keep the row orders used (default false)
  *   onProgress             ({ stage: "permutations", done, total })
  * With a template, the preprocessing of every fold is computed once (no
- * ported step reads the response), so a shuffle costs the model fits.
+ * ported step reads the response), so a shuffle costs the model fits; its
+ * cross-validation's warnings (grouped data split row-wise) are returned.
  */
 export async function permutationTest(workflow, dataset, options = {}) {
   const o = workflowOptions("permutationTest", options, PERMUTATION_OPTIONS);
@@ -3121,6 +3159,9 @@ export async function permutationTest(workflow, dataset, options = {}) {
     const single = ArrayBuffer.isView(given) || (Array.isArray(given) && given.length && !Array.isArray(given[0]) && !ArrayBuffer.isView(given[0]));
     const list = single ? [given] : given;
     if (!Array.isArray(list) || !list.length) throw workflowError("patworks:modelSelection:PermutationIndices", "permutations must be a list of row orders, each a list of all row positions (0-based).");
+    if (list.length > MAX_PERMUTATIONS) {
+      throw new PatworksError("INVALID_OPTION", `permutations holds ${list.length} row orders; at most ${MAX_PERMUTATIONS} (pw.MAX_PERMUTATIONS) are run.`);
+    }
     supplied = list.map((rows) => {
       const sorted = rows && typeof rows.length === "number" ? Array.from(rows).sort((a, b) => a - b) : [];
       if (sorted.length !== n || sorted.some((v, i) => v !== i)) {
@@ -3148,14 +3189,20 @@ export async function permutationTest(workflow, dataset, options = {}) {
         }
       }
     }
-    // The statistic of the workflow for responses `y`: [value, scoring].
+    // The statistic of the workflow for responses `y`: [value, scoring],
+    // scoring "" when the workflow names no metric (a number, or a scoring
+    // function: "custom").
     let evaluate;
+    let warnings = [];
     if (workflow instanceof Pipeline) {
       const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
-      if (typeof cv.scoring === "function") throw new PatworksError("INVALID_OPTION", "With a template, cv.scoring is a metric name; for a custom statistic pass a workflow function.");
-      const scoring = searchScoring("permutationTest", { ...cv, direction: "auto", scoring: cv.scoring ?? "auto" });
+      // A scoring function names no metric: permutationTest's direction
+      // must then be given (PATworks: an unnamed Scoring).
+      const custom = typeof cv.scoring === "function";
+      const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
       requireFinite(dataset, { response: true });
       const plan = workflowFolds(dataset, cv);
+      warnings = plan.warnings;
       const weights = rowWeights(cv.weights, n);
       const last = workflow.steps[workflow.steps.length - 1];
       const pre = workflow.steps.slice(0, -1);
@@ -3172,16 +3219,21 @@ export async function permutationTest(workflow, dataset, options = {}) {
         } catch (error) {
           throw engineFailure(error, "CV_FAILED", dataset, plan);
         }
-        return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric];
+        return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
       };
     } else if (typeof workflow === "function") {
       evaluate = async (y) => {
-        let value = await workflow(new Dataset({ ...dataset, y }));
+        const result = await workflow(new Dataset({ ...dataset, y }));
+        let value = result;
         let scoring = "";
         if (value && typeof value === "object" && "score" in value) {
-          if (typeof value.scoring === "string") scoring = value.scoring;
+          // gridSearch and nestedValidate report a scoring function as "custom".
+          if (typeof value.scoring === "string" && value.scoring !== "custom") scoring = value.scoring;
           value = value.score;
         }
+        // Only the score is kept: free the models a search result holds
+        // (each shuffle refits them; WebAssembly memory is not collected).
+        releaseFitted(result);
         if (typeof value !== "number" || !Number.isFinite(value)) {
           throw workflowError("patworks:modelSelection:InvalidScore", "The complete workflow must return one finite real statistic (or an object with score).");
         }
@@ -3236,11 +3288,23 @@ export async function permutationTest(workflow, dataset, options = {}) {
       numExchangeabilityBlocks: draws.numBlocks,
       seed,
       permutations,
+      warnings,
     };
   } finally {
     draws?.free();
     runner?.free();
   }
+}
+
+/**
+ * Dispose the fitted pipelines of a gridSearch or nestedValidate result
+ * (bestEstimator, and each outer fold's search), whose score is all a
+ * permutation test keeps.
+ */
+function releaseFitted(result, depth = 0) {
+  if (!result || typeof result !== "object" || depth > 4) return;
+  if (result.bestEstimator instanceof FittedPipeline) result.bestEstimator.dispose();
+  if (Array.isArray(result.outerFolds)) for (const fold of result.outerFolds) releaseFitted(fold?.search, depth + 1);
 }
 
 const RANDOMIZATION_OPTIONS = ["groups", "loss", "tail", "numPermutations", "seed"];

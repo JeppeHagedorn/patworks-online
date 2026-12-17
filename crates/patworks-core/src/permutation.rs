@@ -6,10 +6,19 @@
 //! Both draw from MATLAB's `RandStream('mt19937ar', 'Seed', s)`
 //! ([`Mt19937`]), so a seed gives PATworks' row orders and sign patterns:
 //!
-//! - `randperm(stream, n)` is taken as `[~, p] = sort(rand(stream, 1, n))`,
-//!   the algorithm of MATLAB's original `randperm.m`. It reproduces the
-//!   example of MATLAB's documentation (`rng default; randperm(8)` gives
-//!   `6 3 7 8 5 1 2 4`); MATLAB itself was not run.
+//! - `randperm(stream, n)` (all `n` values) is taken as
+//!   `[~, p] = sort(rand(stream, 1, n))`, the algorithm of MATLAB's original
+//!   `randperm.m`. MATLAB was not run; the evidence is four published
+//!   outputs it reproduces (tested below), while sorting single 32-bit draws
+//!   reproduces none: MATLAB's documentation, in a fresh session (whose
+//!   state is `rng default`'s), `r = randperm(6)` = `6 3 5 1 2 4` and
+//!   `s = rng; r = randperm(8)` = `6 3 7 8 5 1 2 4`; the MathWorks blog
+//!   (2022), `rng(0); randperm(10)` = `6 3 7 8 5 1 2 4 9 10` and
+//!   `rng(1); randperm(10)` = `3 6 5 7 4 8 9 1 10 2`. Larger `n` were not
+//!   checked against MATLAB. `randperm(n, k)` with `k < n` is a different
+//!   algorithm (the documentation's `randperm(8, 4)` is `6 4 7 3`, not the
+//!   first four above), so it must not be built on this; no ported path
+//!   uses it.
 //! - `rand(stream, r, c)` fills its matrix column by column.
 //!
 //! Indices are 0-based here (PATworks' are 1-based). Group and block labels
@@ -506,10 +515,26 @@ mod tests {
     }
 
     #[test]
-    fn randperm_is_the_order_of_sorted_draws() {
-        // MATLAB documentation: rng default; randperm(8) = 6 3 7 8 5 1 2 4.
-        let mut s = Mt19937::matlab(0);
-        assert_eq!(randperm(&mut s, 8), vec![5, 2, 6, 7, 4, 0, 1, 3]);
+    fn randperm_reproduces_the_published_matlab_outputs() {
+        // 1-based, as published; seed 0 is a fresh session (rng default).
+        let published: [(u32, &[usize]); 4] = [
+            // MATLAB documentation: r = randperm(6)
+            (0, &[6, 3, 5, 1, 2, 4]),
+            // MATLAB documentation: s = rng; r = randperm(8)
+            (0, &[6, 3, 7, 8, 5, 1, 2, 4]),
+            // MathWorks blog: rng(0); randperm(10)
+            (0, &[6, 3, 7, 8, 5, 1, 2, 4, 9, 10]),
+            // MathWorks blog: rng(1); randperm(10)
+            (1, &[3, 6, 5, 7, 4, 8, 9, 1, 10, 2]),
+        ];
+        for (seed, expected) in published {
+            let mut s = Mt19937::matlab(seed);
+            let p: Vec<usize> = randperm(&mut s, expected.len())
+                .iter()
+                .map(|i| i + 1)
+                .collect();
+            assert_eq!(p, expected, "seed {seed}, n {}", expected.len());
+        }
     }
 
     #[test]

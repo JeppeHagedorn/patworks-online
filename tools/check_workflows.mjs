@@ -20,6 +20,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import * as pkg from "../web/pkg/patworks_wasm.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
@@ -451,6 +452,91 @@ for (const c of rt.cases) {
   await fails('loss "huber"', () => pw.randomizationTest(test, p2, p4, { loss: "huber" }), { code: "INVALID_OPTION" });
   m2.dispose();
   m4.dispose();
+}
+
+
+// ------------------------------------------------------------ review fixes
+console.log("\nReview fixes");
+{
+  // 1. A candidate whose step options are refused fails alone (PATworks'
+  // constructors throw inside the factory, and ErrorAction "record" goes on).
+  const grid = pw.parameterGrid({ window: [5, 7, 9], polyOrder: [2, 3, 4, 5], components: [2, 4] });
+  const factory = (p) => pw.pipeline(pw.savgol({ window: p.window, polyOrder: p.polyOrder, derivative: 1 }), pw.pls({ components: p.components }));
+  const split = { method: "venetian", folds: 5 };
+  const r = await pw.gridSearch(factory, grid, cal, split);
+  const failed = r.results.filter((row) => row.status === "failed");
+  check(
+    `window x polyOrder grid: the ${failed.length} candidates with polyOrder = window fail alone (INVALID_STEP)`,
+    failed.length === 2 && failed.every((row) => row.parameters.window === 5 && row.parameters.polyOrder === 5 && row.errorCode === "INVALID_STEP" && row.rank === null),
+    JSON.stringify(failed.map(({ parameters, errorCode }) => ({ parameters, errorCode }))),
+  );
+  const valid = grid.filter((p) => p.polyOrder < p.window);
+  const only = await pw.gridSearch(factory, valid, cal, split);
+  same("and the choice is the search of the valid candidates alone", [r.bestParameters, r.bestScore], [only.bestParameters, only.bestScore]);
+  await fails('the same grid with errorAction "error"', () => pw.gridSearch(factory, grid, cal, { ...split, errorAction: "error" }), { code: "INVALID_STEP" });
+  const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(factory, grid, train, inner), cal, { method: "venetian", folds: 4 });
+  check(`nestedValidate over that grid gives a score (${nested.score.toFixed(4)})`, Number.isFinite(nested.score));
+  const msc = await pw.gridSearch((p) => pw.pipeline(pw.msc(p.msc), pw.pls({ components: 3 })), [{ msc: {} }, { msc: { method: "nonsense" } }], cal, split);
+  check("an MSC method the step refuses fails that candidate alone", msc.bestIndex === 0 && msc.results[1].status === "failed" && msc.results[1].errorCode === "INVALID_STEP");
+  [r, only, msc].forEach((x) => x.bestEstimator.dispose());
+  nested.outerFolds.forEach((f) => f.search.bestEstimator.dispose());
+}
+{
+  // 2. A permutation test of a nested search frees each shuffle's models.
+  const memory = () => pkg.initSync({ module: new Uint8Array(0) }).memory.buffer.byteLength;
+  const factory = (p) => pw.pipeline(pw.snv(), pw.pls({ components: p.components }));
+  const workflow = (d) => pw.nestedValidate((train, inner) => pw.gridSearch(factory, { components: [2, 3, 4] }, train, inner), d, { method: "venetian", folds: 4 });
+  let early = 0;
+  let late = 0;
+  await pw.permutationTest(workflow, cal, {
+    numPermutations: 40,
+    onProgress: (e) => {
+      if (e.done === 5) early = memory();
+      late = memory();
+    },
+  });
+  check(`WebAssembly memory stays flat over 35 shuffles of a nested search (${(early / 2 ** 20).toFixed(1)} -> ${(late / 2 ** 20).toFixed(1)} MiB)`, late - early <= 2 ** 20);
+}
+{
+  // 3. A scoring function names no metric: an explicit direction works end to end.
+  const mae = (t, p) => t.reduce((s, v, i) => s + Math.abs(v - p[i]), 0) / t.length;
+  const factory = (p) => pw.pipeline(pw.snv(), pw.pls({ components: p.components }));
+  const nv = (d) => pw.nestedValidate((train, inner) => pw.gridSearch(factory, { components: [2, 3] }, train, inner), d, { method: "venetian", folds: 4, scoring: mae });
+  const r = await pw.permutationTest(nv, cal, { numPermutations: 3, direction: "minimize" });
+  check(`a nestedValidate result scored by a function, direction "minimize": scoring "${r.scoring}", p ${r.pValue}`, r.scoring === "" && Number.isFinite(r.observedStatistic));
+  await fails('the same with direction "auto"', () => pw.permutationTest(nv, cal, { numPermutations: 3 }), { code: "MISSING_DIRECTION" });
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  const t = await pw.permutationTest(template, cal, { numPermutations: 3, direction: "minimize", cv: { method: "venetian", folds: 5, scoring: mae } });
+  const g = await pw.gridSearch(() => template, [{}], cal, { method: "venetian", folds: 5, scoring: mae, direction: "minimize", refit: false });
+  within("a template scored by a function: the observed statistic is gridSearch's", [t.observedStatistic], [g.bestScore], 0);
+  await fails('a template scored by a function with direction "auto"', () => pw.permutationTest(template, cal, { numPermutations: 3, cv: { scoring: mae } }), { code: "MISSING_DIRECTION" });
+}
+{
+  // 5. The template's cross-validation warnings come back.
+  const pairs = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `g${Math.floor(i / 2)}`), groupName: "pair" });
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  const r = await pw.permutationTest(template, pairs, { numPermutations: 2 });
+  const cv = await pw.crossValidate(template, pairs, {});
+  same("permutationTest returns crossValidate's grouped-data warning", r.warnings, cv.warnings);
+}
+{
+  // 6. Supplied row orders are bounded like drawn ones.
+  const identity = cal.ids.map((_, i) => i);
+  await fails("100001 supplied row orders", () => pw.permutationTest(() => 1, cal, { direction: "minimize", permutations: Array.from({ length: 100001 }, () => identity) }), { code: "INVALID_OPTION" });
+}
+{
+  // 7. A factory that changes its settings cannot rewrite the results.
+  const r = await pw.gridSearch(
+    (p) => {
+      p.components = 9;
+      return pw.pipeline(pw.snv(), pw.pls({ components: p.components }));
+    },
+    { components: [2, 3] },
+    cal,
+    { refit: false },
+  );
+  same("results keep the candidates' own settings", [r.results.map((row) => row.parameters), r.bestParameters], [[{ components: 2 }, { components: 3 }], { components: 2 }]);
+  check("and keep them frozen", Object.isFrozen(r.results[0].parameters));
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall workflow checks passed");

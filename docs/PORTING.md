@@ -162,7 +162,7 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `nestedValidate` | partly ported | high | easy | JS `pw.nestedValidate` with any search callback; outer folds from split options; groups kept at both levels (default inner: leave one group out); no `InnerSplitsFcn`, inner `Labels`/`FoldIDs`; inner k-fold on the port's stream |
 | `nextReferenceSample` | not yet scheduled | medium | easy |  |
 | `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
-| `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`, MATLAB not run); one response; at most 100000 shuffles |
+| `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
 | `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `plsdaPathSearch` | planned, batch 7 | medium | easy | Identification and mixture analysis |
 | `plsSelectionWorkflow` | not yet scheduled | low | easy |  |
