@@ -1,6 +1,6 @@
 //! Accuracy and speed of PCA's routes against the exact Jacobi SVD: the
 //! cross-product route (`Top`), the Krylov route (`Krylov`, with Auto's
-//! budget) and the automatic choice (`Auto`), on real and synthetic spectra,
+//! allowance) and the automatic choice (`Auto`), on real and synthetic spectra,
 //! raw and after SNV, then on adversarial spectra (repeated and clustered
 //! singular values, tiny gaps at the cut, rank deficiency, extreme scales,
 //! flat and slowly decaying spectra). The glucose study is read from
@@ -16,7 +16,7 @@
 //! largest error of the rank-k reconstruction relative to s_1 (a check that
 //! covers clustered components), `dnv` the relative error of the noise
 //! variance (not measured, 0, when the variances underflow). A Krylov column
-//! of `-` means that route did not converge within Auto's budget; it then
+//! of `-` means that route did not converge within Auto's allowance; it then
 //! falls back to the exact route, whose time `kr ms` then includes. Times are
 //! single runs.
 
@@ -346,12 +346,29 @@ fn main() {
     let mut spectra = Summary::default();
     for (name, raw) in &sets {
         for (transform, x) in [("raw", raw.clone()), ("SNV", snv(raw).unwrap())] {
+            let c = centered(&x);
             run(
                 &format!("{name} {transform}"),
-                &centered(&x),
+                &c,
                 &[2, 6, 10, 20],
                 &mut spectra,
             );
+            if name == "glucose" || !sets.iter().any(|(n, _)| n == "glucose") && name == "beer" {
+                // A tall matrix: the same, transposed (the routes see the
+                // same spectrum, with the sides swapped).
+                let mut tall = Mat::zeros(c.cols, c.rows);
+                for i in 0..c.rows {
+                    for j in 0..c.cols {
+                        tall.data[j * c.rows + i] = c.get(i, j);
+                    }
+                }
+                run(
+                    &format!("{name} {transform} transp."),
+                    &tall,
+                    &[2, 6, 10, 20],
+                    &mut spectra,
+                );
+            }
         }
     }
 
@@ -409,6 +426,18 @@ fn main() {
         ));
         let slow: Vec<f64> = (0..r).map(|i| 1.0 / (i + 1) as f64).collect();
         cases.push((format!("slow 1/i {shape}"), m, n, slow, vec![2, 6, 20]));
+        // Three values, then a plateau of near-equal ones (the next value
+        // converges slowly).
+        let plateau: Vec<f64> = (0..r)
+            .map(|i| {
+                if i < 3 {
+                    1.0 - 0.05 * i as f64
+                } else {
+                    0.45 * (1.0 - 1e-3 * i as f64)
+                }
+            })
+            .collect();
+        cases.push((format!("plateau {shape}"), m, n, plateau, vec![3]));
     }
     for (name, m, n, values, ks) in &cases {
         let a = with_spectrum(*m, *n, values, 99);

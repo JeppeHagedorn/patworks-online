@@ -7,31 +7,36 @@
 //! `A'`, a few blocks of them when the leading singular values stand out from
 //! the rest, as they do in spectra. This route:
 //!
-//! 1. starts from a fixed pseudo-random orthonormal block `P_1` of `b`
-//!    columns (`b` above the number of components, so that a singular value of
-//!    multiplicity up to `b` is found with all its vectors), and alternates
-//!    `A P_j` and `A' Q_j`, each block made orthogonal to all earlier ones on
-//!    its side (classical Gram-Schmidt twice, column by column: full
-//!    reorthogonalisation). The product with `A` and `A'` separately, never
-//!    with `A' A`, keeps the error at `eps * ||A||` rather than
-//!    `eps * ||A||^2 / s`.
-//! 2. After every block, the singular values of the small projection
+//! 1. transposes a tall matrix, so that the long Krylov vectors lie along
+//!    the larger dimension (a matrix and its transpose give the same result);
+//! 2. starts from a pseudo-random orthonormal block `P_1` of `b` columns
+//!    seeded by a digest of the data (so that no fixed construction can hide
+//!    a leading singular vector from it), `b` above the number of components
+//!    so that a singular value of multiplicity up to `b` is found with all its
+//!    vectors, and alternates `A P_j` and `A' Q_j`, each block made orthogonal
+//!    to all earlier ones on its side (classical Gram-Schmidt twice, column by
+//!    column: full reorthogonalisation). The product with `A` and `A'`
+//!    separately, never with `A' A`, keeps the error at `eps * ||A||` rather
+//!    than `eps * ||A||^2 / s`.
+//! 3. After every block, the singular values of the small projection
 //!    `B = Q' A P` give Ritz values and, from the last block's coefficients,
 //!    the residual norms of the Ritz triplets at no further cost. It stops when
 //!    the `keep` leading residuals are at rounding level and the next one is
-//!    well inside the gap at the cut; it gives up when the dimension budget is
-//!    spent, or early when the rate at which the residuals fall says it would
-//!    be (as for a flat spectrum at the cut, where Krylov spaces converge
-//!    slowly). A direction that vanishes on orthogonalisation (an invariant
-//!    subspace, as for rank-deficient data) is replaced by a fresh one.
-//! 3. Finishes with a Rayleigh-Ritz step on `A` itself, as `topsvd` does: a
-//!    one-sided Jacobi SVD of the thin `A' U` (or `A V`) on the smaller side's
-//!    Ritz vectors, then the true residuals `||A v_i - s_i u_i||` (or
-//!    `||A' u_i - s_i v_i||`) of the `keep + 1` leading triplets, which the
-//!    caller turns into an error bound (see `pca::decompose`).
+//!    well inside the gap at the cut. It counts its work as it goes (the small
+//!    SVDs by their actual sweeps) and gives up when the next block would take
+//!    it past its allowance, or early when the rates at which the residuals
+//!    fall say it would (as for a flat spectrum at the cut, where Krylov
+//!    spaces converge slowly). A direction that vanishes on orthogonalisation
+//!    (an invariant subspace, as for rank-deficient data) is replaced by a
+//!    fresh one.
+//! 4. Finishes with a Rayleigh-Ritz step on `A` itself, as `topsvd` does: a
+//!    one-sided Jacobi SVD of the thin `A' U` on the smaller side's Ritz
+//!    vectors, then the true residuals `||A v_i - s_i u_i||` of the
+//!    `keep + 1` leading triplets, which the caller turns into an error bound
+//!    (see `pca::decompose`).
 //!
-//! Deterministic: the start block comes from a fixed seed and the arithmetic
-//! is sequential.
+//! Deterministic: the start block depends only on the data's bits, and the
+//! arithmetic is sequential.
 
 use crate::matrix::{dot, Mat};
 
@@ -48,7 +53,7 @@ pub struct KrylovSvd {
     /// after the final Rayleigh-Ritz step on `A`.
     pub residuals: Vec<f64>,
     /// Whether the Lanczos residual estimates met the stopping rule within the
-    /// dimension budget.
+    /// work allowance.
     pub converged: bool,
     /// Columns of the right Krylov basis used.
     pub dimension: usize,
@@ -57,9 +62,10 @@ pub struct KrylovSvd {
 /// Residual estimates of the kept triplets must reach this, relative to s_1.
 const STOP_RESIDUAL: f64 = 4.0 * f64::EPSILON;
 /// The next triplet's residual estimate must be this small a share of the
-/// gap at the cut.
-const STOP_NEXT_SHARE: f64 = 1e-3;
-/// Give up when the projected dimension exceeds the budget by this factor.
+/// gap at the cut. It only places the next singular value for the error
+/// bound, which then allows for the next triplet's true residual as well.
+const STOP_NEXT_SHARE: f64 = 0.05;
+/// Give up when the projected work exceeds the allowance by this factor.
 const ABANDON: f64 = 1.25;
 
 /// Block size for `keep` components: `keep + 1`. A singular value repeated
@@ -72,19 +78,23 @@ pub fn block_size(keep: usize) -> usize {
 }
 
 /// Approximate multiply-adds of the route on an m x n matrix with Krylov
-/// spaces of `dimension` columns: the products with `A` and `A'`, the
-/// reorthogonalisation and the small SVDs (one per block).
+/// spaces of `dimension` columns, when the small SVDs converge in a few
+/// sweeps: the products with `A` and `A'`, the reorthogonalisation and the
+/// small SVDs (one per block). The route itself counts the work it does,
+/// sweeps included (`svd_krylov`).
 pub fn cost(m: usize, n: usize, block: usize, dimension: usize) -> f64 {
     let (m, n, b, d) = (m as f64, n as f64, block as f64, dimension as f64);
     2.0 * m * n * d + 2.0 * (m + n) * d * d + 3.0 * d * d * d * d / b
 }
 
 /// The `keep` leading singular triplets of `a` (`1 <= keep <= min(rows,
-/// cols)`) from Krylov spaces of at most `max_dimension` columns per side, or
-/// `None` when the stopping rule is not met within that budget (or will not be,
-/// judged from the rate at which the residual estimates fall).
-pub fn svd_krylov(a: &Mat, keep: usize, max_dimension: usize) -> Option<KrylovSvd> {
-    let out = svd_krylov_with(a, keep, block_size(keep), max_dimension, false);
+/// cols)`) for at most `allowed` multiply-adds of work (as counted by the
+/// route: products, reorthogonalisation, small SVDs by their actual sweeps
+/// and the final step), or `None` when the stopping rule is not met within
+/// that allowance, or will not be, judged from the rate at which the
+/// residual estimates fall.
+pub fn svd_krylov(a: &Mat, keep: usize, allowed: f64) -> Option<KrylovSvd> {
+    let out = svd_krylov_with(a, keep, block_size(keep), allowed, false);
     if out.converged {
         Some(out)
     } else {
@@ -93,13 +103,85 @@ pub fn svd_krylov(a: &Mat, keep: usize, max_dimension: usize) -> Option<KrylovSv
 }
 
 /// As `svd_krylov`, with a chosen block size; with `finish_anyway` the
-/// triplets are returned (with `converged: false`) when the budget is spent.
+/// triplets are returned (with `converged: false`) when the allowance is
+/// spent.
+///
+/// A tall matrix is transposed first, so that `a` and `a'` give the same
+/// triplets, bit for bit: the iteration runs with its long vectors on the
+/// side of the larger dimension, where its true residuals are at rounding
+/// level.
 #[doc(hidden)]
 pub fn svd_krylov_with(
     a: &Mat,
     keep: usize,
     block: usize,
-    max_dimension: usize,
+    allowed: f64,
+    finish_anyway: bool,
+) -> KrylovSvd {
+    if a.rows > a.cols {
+        let mut out = svd_krylov_wide(&transpose(a), keep, block, allowed, finish_anyway);
+        std::mem::swap(&mut out.u, &mut out.v);
+        return out;
+    }
+    svd_krylov_wide(a, keep, block, allowed, finish_anyway)
+}
+
+/// `a'`, by tiles.
+fn transpose(a: &Mat) -> Mat {
+    let (m, n) = (a.rows, a.cols);
+    let mut out = Mat::zeros(n, m);
+    const TILE: usize = 32;
+    for i0 in (0..m).step_by(TILE) {
+        for j0 in (0..n).step_by(TILE) {
+            for i in i0..(i0 + TILE).min(m) {
+                for j in j0..(j0 + TILE).min(n) {
+                    out.data[j * m + i] = a.data[i * n + j];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A 64-bit digest of every value's bits (four interleaved lanes of a
+/// multiply-xorshift mix), which seeds the start block: the start then
+/// depends on the data, so that no fixed construction of a matrix can make
+/// its leading singular vectors orthogonal to it (a Krylov space never finds
+/// a singular triplet its start block misses).
+fn digest(values: &[f64]) -> u64 {
+    let mix = |h: u64, x: f64| {
+        let h = (h ^ x.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h ^ (h >> 29)
+    };
+    let mut lanes = [
+        0x243F_6A88_85A3_08D3u64,
+        0x1319_8A2E_0370_7344,
+        0xA409_3822_299F_31D0,
+        0x082E_FA98_EC4E_6C89,
+    ];
+    let chunks = values.chunks_exact(4);
+    let tail = chunks.remainder();
+    for chunk in chunks {
+        for (lane, x) in lanes.iter_mut().zip(chunk) {
+            *lane = mix(*lane, *x);
+        }
+    }
+    for x in tail {
+        lanes[0] = mix(lanes[0], *x);
+    }
+    let mut h = values.len() as u64;
+    for lane in lanes {
+        h = mix(h ^ lane, 0.0);
+        h = h.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ (h >> 31);
+    }
+    h
+}
+
+fn svd_krylov_wide(
+    a: &Mat,
+    keep: usize,
+    block: usize,
+    allowed: f64,
     finish_anyway: bool,
 ) -> KrylovSvd {
     let (m, n) = (a.rows, a.cols);
@@ -107,25 +189,31 @@ pub fn svd_krylov_with(
     let keep = keep.clamp(1, short);
     let want = (keep + 1).min(short);
     let block = block.clamp(want, short);
-    let max_dimension = max_dimension.clamp(block, short);
+    let (mf, nf, bf) = (m as f64, n as f64, block as f64);
 
     let frobenius = a.data.iter().map(|x| x * x).sum::<f64>().sqrt();
     // A new direction this short after orthogonalisation is rounding noise:
     // the space is (numerically) invariant and a fresh direction is taken.
     let deflate = 16.0 * f64::EPSILON * frobenius;
-    let mut random = Lcg(0x2545_F491_4F6C_DD1D);
+    let mut random = Lcg(digest(&a.data));
+
+    // Work counted so far (multiply-adds, weighted as below), from the
+    // digest and norm passes on. The allowance bounds the iteration, which is
+    // all a failed attempt costs; the final step (about (3 keep + 2) m n) is
+    // paid only on success.
+    let mut spent = 2.0 * mf * nf;
 
     // Right basis P (length n), left basis Q (length m), and the columns of
     // B = Q' A P (column c: coefficients of A p_c on q_0..).
-    let mut p_basis: Vec<Vec<f64>> = Vec::with_capacity(max_dimension + block);
-    let mut q_basis: Vec<Vec<f64>> = Vec::with_capacity(max_dimension);
-    let mut b_columns: Vec<Vec<f64>> = Vec::with_capacity(max_dimension);
+    let mut p_basis: Vec<Vec<f64>> = Vec::new();
+    let mut q_basis: Vec<Vec<f64>> = Vec::new();
+    let mut b_columns: Vec<Vec<f64>> = Vec::new();
     let start: Vec<Vec<f64>> = (0..block)
         .map(|_| (0..n).map(|_| random.next() - 0.5).collect())
         .collect();
     orthonormalise(start, &mut p_basis, 0.0, &mut random);
 
-    let mut history: Vec<f64> = Vec::new();
+    let mut history: Vec<(f64, f64)> = Vec::new();
     let mut previous: Option<Ritz> = None;
     loop {
         let first = q_basis.len();
@@ -142,7 +230,18 @@ pub fn svd_krylov_with(
         let added = p_basis.len() - p_before;
 
         // Ritz triplets of B (dimension x dimension): B = X diag(theta) Y'.
-        let (left, theta, right) = ritz(&b_columns, dimension, previous.take());
+        let (ritz_triplets, sweeps) = ritz(&b_columns, dimension, previous.take());
+        let (left, theta, right) = ritz_triplets;
+        let d = dimension as f64;
+        // Weighted by their measured speed next to the cross-product route's
+        // (on matrices of a few hundred rows, where that route is fastest):
+        // the short vectors of reorthogonalisation and the small SVD run at
+        // about half the speed of the products.
+        let products = 1.25 * 2.0 * mf * nf * bf;
+        let orthogonalisation = 2.0 * 4.0 * bf * (mf * (d - bf) + nf * d);
+        let small = 1.5 * 2.5 * sweeps as f64 * d * d * d;
+        spent += products + orthogonalisation + small;
+
         // A' Q x_i - theta_i P y_i = P_new M x_i(last block): the residual of
         // Ritz triplet i is || M x_i(last block) ||.
         let estimate = |i: usize| -> f64 {
@@ -161,26 +260,42 @@ pub fn svd_krylov_with(
                 .sqrt()
         };
         let scale = theta[0].max(f64::MIN_POSITIVE);
-        let worst = (0..keep).map(&estimate).fold(0.0, f64::max) / scale;
-        let next_done =
-            want == keep || estimate(keep) <= STOP_NEXT_SHARE * (theta[keep - 1] - theta[keep]);
-        let converged = worst <= STOP_RESIDUAL && next_done;
-        // From the third block on, project the dimension the kept residuals
-        // need at their last rate of decrease; give up early when it is well
-        // beyond the budget.
-        history.push(worst);
-        let hopeless = history.len() >= 3 && {
-            let rate = worst / history[history.len() - 2];
-            let blocks = if worst <= STOP_RESIDUAL {
-                1.0
-            } else if rate < 1.0 {
-                ((STOP_RESIDUAL / worst).ln() / rate.ln()).ceil()
-            } else {
-                f64::INFINITY
-            };
-            dimension as f64 + blocks * block as f64 > ABANDON * max_dimension as f64
+        // Both stopping measures as multiples of their thresholds (done at 1).
+        let worst = (0..keep).map(&estimate).fold(0.0, f64::max) / scale / STOP_RESIDUAL;
+        let next = if want == keep {
+            0.0
+        } else {
+            estimate(keep) / (STOP_NEXT_SHARE * (theta[keep - 1] - theta[keep]).max(0.0))
         };
-        let full = dimension + block > max_dimension || p_basis.len() < dimension + block;
+        let converged = worst <= 1.0 && next <= 1.0;
+
+        // Work of the next block: its products, and reorthogonalisation and
+        // small SVD grown with the dimension.
+        let grow = (d + bf) / d;
+        let next_block = products + orthogonalisation * grow + small * grow * grow * grow;
+        // From the third block on, project the blocks both measures need at
+        // their rates of decrease over the last two blocks (one block's rate
+        // is erratic while the Ritz values still move); give up early when
+        // the work they imply is well beyond the allowance.
+        history.push((worst, next));
+        let hopeless = history.len() >= 3 && {
+            let (earlier_worst, earlier_next) = history[history.len() - 3];
+            let needed = |now: f64, earlier: f64| -> f64 {
+                let rate = (now / earlier).sqrt();
+                if now <= 1.0 {
+                    0.0
+                } else if rate < 1.0 {
+                    (now.ln() / -rate.ln()).ceil()
+                } else {
+                    f64::INFINITY
+                }
+            };
+            let blocks = needed(worst, earlier_worst).max(needed(next, earlier_next));
+            spent + blocks * next_block > ABANDON * allowed
+        };
+        let full = spent + next_block > allowed
+            || dimension + block > short
+            || p_basis.len() < dimension + block;
         if converged || hopeless || full {
             if !converged && !finish_anyway {
                 return KrylovSvd {
@@ -193,17 +308,7 @@ pub fn svd_krylov_with(
                     dimension,
                 };
             }
-            return finish(
-                a,
-                keep,
-                want,
-                &q_basis,
-                &p_basis[..dimension],
-                &left,
-                &right,
-                converged,
-                dimension,
-            );
+            return finish(a, keep, want, &q_basis, &left, converged, dimension);
         }
         previous = Some((left, theta, right));
     }
@@ -217,7 +322,7 @@ type Ritz = (Vec<Vec<f64>>, Vec<f64>, Vec<Vec<f64>>);
 /// `diag(X, I)' B diag(Y, I) = [Theta X'C; 0 L]` instead: the same column
 /// inner products, and mostly diagonal already, so that it needs far fewer
 /// sweeps.
-fn ritz(b_columns: &[Vec<f64>], dimension: usize, previous: Option<Ritz>) -> Ritz {
+fn ritz(b_columns: &[Vec<f64>], dimension: usize, previous: Option<Ritz>) -> (Ritz, usize) {
     let full = |column: &Vec<f64>| {
         let mut out = column.clone();
         out.resize(dimension, 0.0);
@@ -227,9 +332,9 @@ fn ritz(b_columns: &[Vec<f64>], dimension: usize, previous: Option<Ritz>) -> Rit
     // singular: start afresh then.
     let usable = previous.filter(|(left, _, _)| left.iter().all(|x| x.iter().any(|v| *v != 0.0)));
     let Some((x_old, theta_old, y_old)) = usable else {
-        let (left, theta, right, _) =
+        let (left, theta, right, sweeps) =
             crate::svd::jacobi(b_columns.iter().map(full).collect(), dimension);
-        return (left, theta, right);
+        return ((left, theta, right), sweeps);
     };
     let old = theta_old.len();
     let mut columns: Vec<Vec<f64>> = Vec::with_capacity(dimension);
@@ -247,7 +352,7 @@ fn ritz(b_columns: &[Vec<f64>], dimension: usize, previous: Option<Ritz>) -> Rit
         out[old..].copy_from_slice(&column[old..]);
         columns.push(out);
     }
-    let (left, theta, right, _) = crate::svd::jacobi(columns, dimension);
+    let (left, theta, right, sweeps) = crate::svd::jacobi(columns, dimension);
     let back = |basis: &[Vec<f64>], vectors: Vec<Vec<f64>>| -> Vec<Vec<f64>> {
         vectors
             .into_iter()
@@ -265,18 +370,15 @@ fn ritz(b_columns: &[Vec<f64>], dimension: usize, previous: Option<Ritz>) -> Rit
             })
             .collect()
     };
-    (back(&x_old, left), theta, back(&y_old, right))
+    ((back(&x_old, left), theta, back(&y_old, right)), sweeps + 1)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finish(
     a: &Mat,
     keep: usize,
     want: usize,
     q_basis: &[Vec<f64>],
-    p_basis: &[Vec<f64>],
     left: &[Vec<f64>],
-    right: &[Vec<f64>],
     converged: bool,
     dimension: usize,
 ) -> KrylovSvd {
@@ -292,31 +394,15 @@ fn finish(
         }
         out
     };
-    let wide = m <= n;
-    // Ritz vectors on the smaller side, then W = A' U (or A V) on the larger.
-    let (short_vectors, s, long_vectors, residuals) = if wide {
-        let u: Vec<Vec<f64>> = (0..want).map(|i| combine(q_basis, &left[i], m)).collect();
-        let w = multiply_transposed(a, &u);
-        let (v, s, rotations, _) = crate::svd::jacobi(w, n);
-        let u: Vec<Vec<f64>> = rotations.iter().map(|z| combine(&u, z, m)).collect();
-        let av = multiply(a, &v);
-        let residuals = residual_norms(&av, &u, &s);
-        (u, s, v, residuals)
-    } else {
-        let v: Vec<Vec<f64>> = (0..want).map(|i| combine(p_basis, &right[i], n)).collect();
-        let w = multiply(a, &v);
-        let (u, s, rotations, _) = crate::svd::jacobi(w, m);
-        let v: Vec<Vec<f64>> = rotations.iter().map(|z| combine(&v, z, n)).collect();
-        let au = multiply_transposed(a, &u);
-        let residuals = residual_norms(&au, &v, &s);
-        (v, s, u, residuals)
-    };
+    // Ritz vectors on the smaller side (m <= n here), W = A' U on the larger,
+    // its one-sided Jacobi SVD, then the true residuals ||A v_i - s_i u_i||.
+    let u: Vec<Vec<f64>> = (0..want).map(|i| combine(q_basis, &left[i], m)).collect();
+    let w = multiply_transposed(a, &u);
+    let (v, s, rotations, _) = crate::svd::jacobi(w, n);
+    let u: Vec<Vec<f64>> = rotations.iter().map(|z| combine(&u, z, m)).collect();
+    let av = multiply(a, &v);
+    let residuals = residual_norms(&av, &u, &s);
     let next = if want > keep { s[keep] } else { 0.0 };
-    let (u, v) = if wide {
-        (short_vectors, long_vectors)
-    } else {
-        (long_vectors, short_vectors)
-    };
     KrylovSvd {
         u: Mat::from_columns(m, &u[..keep]),
         s: s[..keep].to_vec(),
@@ -545,7 +631,7 @@ mod tests {
     }
 
     fn agrees(a: &Mat, keep: usize) {
-        let found = svd_krylov(a, keep, a.rows.min(a.cols)).expect("converges");
+        let found = svd_krylov(a, keep, f64::INFINITY).expect("converges");
         let full = svd_econ(a);
         for c in 0..keep {
             let rel = (found.s[c] - full.s[c]).abs() / full.s[0];
@@ -580,8 +666,8 @@ mod tests {
     fn is_deterministic() {
         let a = structured(70, 150, 3);
         let (x, y) = (
-            svd_krylov(&a, 3, 70).unwrap(),
-            svd_krylov(&a, 3, 70).unwrap(),
+            svd_krylov(&a, 3, f64::INFINITY).unwrap(),
+            svd_krylov(&a, 3, f64::INFINITY).unwrap(),
         );
         assert_eq!(x.s, y.s);
         assert_eq!(x.u, y.u);
@@ -603,7 +689,7 @@ mod tests {
             }
         }
         let a = Mat::new(rows, cols, data).unwrap();
-        let found = svd_krylov(&a, 3, 60).expect("converges");
+        let found = svd_krylov(&a, 3, f64::INFINITY).expect("converges");
         for c in 0..3 {
             assert!((found.s[c] - 1.0).abs() < 1e-14);
             for d in 0..3 {
@@ -639,13 +725,13 @@ mod tests {
         }
         let a = Mat::new(50, 120, data).unwrap();
         let full = svd_econ(&a);
-        let found = svd_krylov(&a, 2, 50).expect("converges");
+        let found = svd_krylov(&a, 2, f64::INFINITY).expect("converges");
         for c in 0..2 {
             assert!((found.s[c] - full.s[c]).abs() < 1e-13 * full.s[0]);
         }
         assert!(found.next < 1e-13 * full.s[0]);
         // Asking for more components than the rank: the third is zero.
-        let found = svd_krylov(&a, 3, 50).expect("converges");
+        let found = svd_krylov(&a, 3, f64::INFINITY).expect("converges");
         assert!(found.s[2] < 1e-13 * full.s[0]);
     }
 
@@ -653,6 +739,6 @@ mod tests {
     fn a_small_budget_gives_up() {
         // Uniform noise: a flat spectrum that Krylov spaces resolve slowly.
         let a = pseudo_random(100, 300, 41);
-        assert!(svd_krylov(&a, 6, 21).is_none());
+        assert!(svd_krylov(&a, 6, cost(100, 300, 7, 21)).is_none());
     }
 }
