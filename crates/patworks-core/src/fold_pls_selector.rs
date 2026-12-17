@@ -219,7 +219,7 @@ pub fn score_support_mask(
         };
         if ends {
             let mut run = by_value[run_start..k2].to_vec();
-            run.sort();
+            run.sort_unstable();
             order.extend(run);
             run_start = k2;
         }

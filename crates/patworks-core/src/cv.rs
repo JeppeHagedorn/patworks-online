@@ -38,7 +38,7 @@ pub enum CvModel {
 impl CvModel {
     /// A x m predictions of `test` (row `a` with `a + 1` components; one row
     /// for MLR) from the model fitted on `train`.
-    fn fit_predict_all(
+    pub(crate) fn fit_predict_all(
         &self,
         train: &Mat,
         y_train: &[f64],
@@ -122,7 +122,7 @@ pub fn cross_validate(
         max_components,
         model,
         &mut |train, test| Ok((x.select_rows(train), x.select_rows(test))),
-        &full,
+        Some(&full),
     )
 }
 
@@ -221,7 +221,8 @@ fn lowest_fold_rank(
 /// The fold loop shared by every cross-validation: `prepare(train, test)`
 /// returns the training and held-out rows as the model sees them (for a
 /// pipeline: preprocessing fitted on the training rows alone); `full` is all
-/// rows prepared the same way, for RMSEC.
+/// rows prepared the same way, for RMSEC (`None`: RMSEC is NaN, for callers
+/// that compute it themselves).
 pub(crate) fn run_folds(
     y: &[f64],
     fold_ids: &[usize],
@@ -229,7 +230,7 @@ pub(crate) fn run_folds(
     max_components: usize,
     model: &CvModel,
     prepare: &mut Prepare,
-    full: &Mat,
+    full: Option<&Mat>,
 ) -> Result<CvResult> {
     let n = y.len();
     let mut oof = Mat::zeros(max_components, n);
@@ -267,11 +268,16 @@ pub(crate) fn run_folds(
         }
     }
 
-    let fitted = model.fit_predict_all(full, y, max_components, full)?;
+    let rmsec = match full {
+        Some(full) => {
+            let fitted = model.fit_predict_all(full, y, max_components, full)?;
+            (0..max_components)
+                .map(|a| rmse(y, fitted.row(a)))
+                .collect()
+        }
+        None => vec![f64::NAN; max_components],
+    };
     let rmsecv: Vec<f64> = (0..max_components).map(|a| rmse(y, oof.row(a))).collect();
-    let rmsec = (0..max_components)
-        .map(|a| rmse(y, fitted.row(a)))
-        .collect();
     let r2cv = (0..max_components).map(|a| r2(y, oof.row(a))).collect();
     let bias_cv = (0..max_components).map(|a| bias(y, oof.row(a))).collect();
     let mut best = 0;

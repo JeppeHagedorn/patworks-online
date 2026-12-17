@@ -156,7 +156,7 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
 | `gridSearch` | planned, batch 4 | high | easy | model-selection workflows |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
-| `intervalPLSSearch` | partly ported | high | easy | `pw.intervalPLSSearch`: windows or physical ranges, mandatory/excluded variables, preprocessing candidates fitted per fold, metric scoring, pooled or mean-fold, record/error, refit; no SampleWeights, Groups check, callbacks, Seed, PLS options beyond Scale |
+| `intervalPLSSearch` | partly ported | high | easy | `pw.intervalPLSSearch`: windows or physical ranges, mandatory/excluded variables, preprocessing candidates fitted per fold, metric scoring, pooled or mean-fold, record/error, refit; `components` as `Components` (a number is that count alone); no SampleWeights, Groups check, callbacks, Seed, PLS options beyond Scale |
 | `intervalSteps` | ported | medium | easy | `pw.intervalSteps` returns `selectFeatures` steps (no screenPLS yet) |
 | `multiIntervalPLSSearch` | partly ported | high | moderate | `pw.multiIntervalPLSSearch`: forward, backward, exhaustive, budget, tolerance; not `genetic` (MATLAB `randperm` stream); as intervalPLSSearch otherwise |
 | `nestedValidate` | planned, batch 4 | high | easy | Model-selection workflows |
@@ -214,7 +214,7 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `CARSSelector` | later | high | moderate |  |
 | `CovSelSelector` | not yet scheduled | medium | easy |  |
 | `FoldPLSSelector` | partly ported | high | easy | pipeline step `pw.foldPLSSelector`, refitted in every fold; vip, sr, coefficient, Threshold/TopK; PLS1 supporting model given as `supportModel: pls()`; no PLS-DA, RobustPLS/HuberPLS, `ModelFactory` |
-| `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold; `ModelOptions` takes `Scale` only |
+| `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold; `ModelOptions` takes `Scale` only; `components` as `Components` (a number is that count alone) |
 | `MCUVESelector` | later | medium | moderate |  |
 | `RecursivePLSSelector` | not yet scheduled | medium | easy |  |
 | `SPASelector` | not yet scheduled | medium | easy |  |

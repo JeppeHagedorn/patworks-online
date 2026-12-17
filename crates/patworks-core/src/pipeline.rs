@@ -169,7 +169,7 @@ impl FittedPreprocessing {
 }
 
 /// An error from rows `rows` of the data, naming the row of the whole data.
-fn remap_row(mut error: Error, rows: &[usize]) -> Error {
+pub(crate) fn remap_row(mut error: Error, rows: &[usize]) -> Error {
     const MARK: &str = " (0-based)";
     if let Some(end) = error.message.find(MARK) {
         let start = error.message[..end].rfind("row ").map(|k| k + 4);
@@ -252,7 +252,7 @@ pub fn cross_validate_pipeline(
                 .map_err(|e| remap_row(e, test))?;
             Ok((train_out, test_out))
         },
-        &full,
+        Some(&full),
     )
 }
 

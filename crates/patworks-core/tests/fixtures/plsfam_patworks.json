@@ -5798,9 +5798,7 @@
    },
    "options": {
     "width": 4,
-    "components": [
-     1
-    ],
+    "components": 1,
     "mandatoryFeatures": [
      11
     ],
@@ -6606,9 +6604,7 @@
    },
    "options": {
     "width": 4,
-    "components": [
-     1
-    ],
+    "components": 1,
     "steps": [
      {
       "step": "MeanFilter",
@@ -7391,9 +7387,7 @@
    },
    "options": {
     "width": 4,
-    "components": [
-     1
-    ],
+    "components": 1,
     "mandatoryFeatures": [
      2
     ],
@@ -8175,9 +8169,7 @@
    },
    "options": {
     "width": 4,
-    "components": [
-     1
-    ],
+    "components": 1,
     "errorAction": "error",
     "steps": [
      {
@@ -10785,9 +10777,7 @@
    },
    "options": {
     "width": 1,
-    "components": [
-     2
-    ],
+    "components": 2,
     "minIntervals": 2,
     "maxIntervals": 2
    },
@@ -11140,9 +11130,7 @@
    },
    "options": {
     "width": 1,
-    "components": [
-     2
-    ],
+    "components": 2,
     "maxIntervals": 2
    },
    "expect": {
@@ -11851,9 +11839,7 @@
    },
    "options": {
     "width": 3,
-    "components": [
-     1
-    ],
+    "components": 1,
     "minIntervals": 2,
     "maxIntervals": 2,
     "maxCandidates": 4

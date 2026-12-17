@@ -362,10 +362,11 @@ const cv = await pw.crossValidate(template, cal, { folds: 5 });  // the selectio
 (await template.fit(cal)).selectors;  // [{ kind, columns, axis, scores }]
 
 // Interval PLS (Nørgaard et al. 2000) and combinations of windows:
-const ipls = await pw.intervalPLSSearch(cal, { width: 100, components: 8, steps: [pw.snv()], folds: 5 });
-ipls.rmsecv;  // per window, RMSECV with 1..8 LV
+const lvs = [1, 2, 3, 4, 5, 6, 7, 8];  // the counts to try (PATworks' Components: 8 alone would be 8 LV only)
+const ipls = await pw.intervalPLSSearch(cal, { width: 100, components: lvs, steps: [pw.snv()], folds: 5 });
+ipls.rmsecv;  // per window, RMSECV with each count in lvs
 ipls.bestInterval; ipls.bestComponents; ipls.selected.axis; ipls.bestEstimator;  // a fitted pipeline
-const multi = await pw.multiIntervalPLSSearch(cal, { width: 100, components: 6, steps: [pw.snv()], maxIntervals: 3 });
+const multi = await pw.multiIntervalPLSSearch(cal, { width: 100, components: lvs.slice(0, 6), steps: [pw.snv()], maxIntervals: 3 });
 multi.selectedIntervals; multi.subsets;  // strategy "forward" (default), "backward", "exhaustive"
 pw.intervalPLSSelector({ width: 100, strategy: "forward" });  // the same search as a pipeline step
 pw.intervalSteps(cal, { width: [100, 300] });  // one selectFeatures step per window
@@ -374,7 +375,11 @@ pw.intervalSteps(cal, { width: [100, 300] });  // one selectFeatures step per wi
 These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
 `patworks.featureSelection.FoldPLSSelector` and `IntervalPLSSelector`, and
 `patworks.modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch` and
-`intervalSteps`, with PATworks' options (camelCase), defaults and rules:
+`intervalSteps`, with PATworks' options (camelCase), defaults and rules.
+`components` is PATworks' `Components`: the list of counts to try (default
+`[1, 2, 3, 4, 5]`), and a single number is that count alone, as in PATworks
+(unlike `pls()`, whose `components` is the model's count, and
+`crossValidate`, which reports 1..that count):
 
 - **Bias correction** fits, per response, the line `prediction = intercept +
   slope * reference` on the reference rows (least squares on the centred
@@ -395,7 +400,11 @@ These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
   keep column order). **IntervalPLSSelector** runs the interval search
   below with venetian inner folds on its own rows. As pipeline steps both are
   refitted on every training fold of `crossValidate`, after the steps before
-  them; `fitted.selectors` says what they kept.
+  them; `fitted.selectors` says what they kept. Since each fold selects its
+  own variables, the component count is checked in each fold, as PATworks'
+  `crossValidate` does (it fits the folds only); the cross-validation's
+  `rmsec` comes from a refit on all rows and is NaN for counts that
+  refit cannot fit (a selection narrower on all rows than in the folds).
 - **intervalPLSSearch** cuts the spectrum into windows of `width` variables
   every `step` (the last can be shorter) or the inclusive axis ranges
   `physicalIntervals: [[low, high], ...]` (the dataset's axis needs a unit),

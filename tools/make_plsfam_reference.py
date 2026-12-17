@@ -496,6 +496,33 @@ def main():
                                "rmsecv": rmse(yc, oof)})
     out["intervalSelector"] = selector_cases
 
+    # A selection narrower on all rows than in every training fold: the
+    # cross-validation fits the folds only (as PATworks' crossValidate), so
+    # PLS(3) after a VIP threshold that keeps >= 3 variables in every fold but
+    # 2 on all rows is cross-validated. Synthetic data (numpy default_rng),
+    # the first seed with that property; supporting PLS(1).
+    for seed in range(2000):
+        rng = np.random.default_rng(seed)
+        Xs = rng.normal(size=(20, 8))
+        ys = Xs[:, :4] @ np.array([1, 1, 1, 0.3]) + 0.5 * rng.normal(size=20)
+        folds5 = [i % 5 for i in range(20)]
+        third = lambda A, b: np.sort(NipalsPLS1(A, b, 1).vip())[::-1][2]
+        full3 = third(Xs, ys)
+        fold3 = min(third(Xs[tr], ys[tr]) for tr, _ in splits_of(folds5))
+        if fold3 > full3 + 1e-3:
+            break
+    threshold = (full3 + fold3) / 2
+    oof = np.full(20, np.nan)
+    kept = []
+    for train, test in splits_of(folds5):
+        keep = NipalsPLS1(Xs[train], ys[train], 1).vip() > threshold
+        kept.append(np.flatnonzero(keep).tolist())
+        oof[test] = NipalsPLS1(Xs[train][:, keep], ys[train], 3).predict(Xs[test][:, keep], 3)
+    out["foldWidthCase"] = {"seed": seed, "X": Xs.tolist(), "y": ys.tolist(), "threshold": threshold,
+                            "folds": folds5, "foldKept": kept,
+                            "allRowsKept": np.flatnonzero(NipalsPLS1(Xs, ys, 1).vip() > threshold).tolist(),
+                            "predictions": oof.tolist(), "rmsecv": rmse(ys, oof)}
+
     # intervalSteps on beer: widths 100 and 300, default steps.
     steps = [w for width in (100, 300) for w in windows_of(p, width)]
     out["intervalSteps"] = {"p": p, "widths": [100, 300], "windows": steps}

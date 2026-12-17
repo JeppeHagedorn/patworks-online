@@ -2398,13 +2398,19 @@ function strictJSON(name, value) {
   return JSON.stringify(value);
 }
 
-/** LV counts: a count n for 1..n, or a list. */
-const countList = (components) =>
-  typeof components === "number" && Number.isInteger(components) && components > 0
-    ? Array.from({ length: components }, (_, k) => k + 1)
-    : typeof components === "number"
-      ? []
-      : Array.from(components ?? []);
+/**
+ * LV counts as PATworks' `Components`: the list of counts to try, or one
+ * number for that count alone (Components=2 tries 2 LV, not 1..2). Each a
+ * whole number from 1 to 1e9 (the engine's bound); nothing is built from a
+ * count's size.
+ */
+function countList(name, components) {
+  const list = typeof components === "number" ? [components] : Array.isArray(components) || ArrayBuffer.isView(components) ? Array.from(components) : null;
+  if (!list?.length || !list.every((c) => Number.isInteger(c) && c >= 1 && c <= 1e9)) {
+    throw new PatworksError("INVALID_OPTION", `components of ${name} must be a count or a nonempty list of whole numbers from 1 to 1e9; got ${shown(components)}.`);
+  }
+  return list;
+}
 
 /** An engine error of this section as a PatworksError (the PATworks id kept in details.id). */
 function plsFamilyError(error, fallback, dataset) {
@@ -2459,7 +2465,8 @@ export function foldPLSSelector(options = {}) {
  * rows it is fitted on and keeps the chosen windows. `strategy`: "forward"
  * (default), "backward" or "single"; `width` (50), `step` (default width),
  * `minIntervals` (1), `maxIntervals` (default min(3, windows)), `components`
- * (LV counts tried: a count n for 1..n or a list, default 5), `numFolds` (5), `modelOptions`
+ * (LV counts tried, as PATworks' Components: a list, or one number for that
+ * count alone; default [1, 2, 3, 4, 5]), `numFolds` (5), `modelOptions`
  * ({ scale }). In crossValidate the windows are chosen on every training fold.
  * (The option `step` is stored under PATworks' name `Step`, since "step"
  * names the step itself in the engine's JSON.)
@@ -2471,8 +2478,7 @@ export function intervalPLSSelector(options = {}) {
   const out = { op: "IntervalPLSSelector", version: 1, ...rest };
   if (step !== undefined) out.Step = step;
   if (components !== undefined) {
-    out.components = countList(components);
-    if (!out.components.length) throw new PatworksError("INVALID_OPTION", `components of intervalPLSSelector() must be a count (1..n) or a nonempty list of counts; got ${shown(components)}.`);
+    out.components = countList("intervalPLSSelector()", components);
   }
   if (modelOptions !== undefined) {
     onlyOptions("modelOptions of intervalPLSSelector()", modelOptions ?? {}, ["scale"], ["scale"]);
@@ -2489,6 +2495,7 @@ export function intervalPLSSelector(options = {}) {
 Object.defineProperty(FittedPipeline.prototype, "selectors", {
   configurable: true,
   get() {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     if (!this.preprocessor || typeof this.preprocessor.selectors !== "string") return [];
     return JSON.parse(this.preprocessor.selectors).map((s) => {
       const columns = s.inputColumns.filter((_, j) => s.support[j]);
@@ -2685,7 +2692,7 @@ function searchFolds(dataset, options) {
 
 /** The engine's options JSON of a search, and the recipes as step lists. */
 function searchRequest(kind, options, extra) {
-  const { steps, preprocessingCandidates, components = 5, physicalIntervals, ...rest } = options;
+  const { steps, preprocessingCandidates, components = [1, 2, 3, 4, 5], physicalIntervals, ...rest } = options;
   if (steps !== undefined && preprocessingCandidates !== undefined) {
     throw new PatworksError("INVALID_OPTION", "Give steps (one preprocessing recipe) or preprocessingCandidates (several), not both.");
   }
@@ -2698,8 +2705,7 @@ function searchRequest(kind, options, extra) {
       throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
     }
   }
-  const counts = countList(components);
-  if (!counts.length) throw new PatworksError("INVALID_OPTION", `components must be a count (1..n) or a nonempty list of counts; got ${shown(components)}.`);
+  const counts = countList(`${kind}()`, components);
   const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
   const request = {
     width: rest.width,
@@ -2797,8 +2803,9 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
  * Interval PLS (patworks.modelSelection.intervalPLSSearch; Nørgaard et al.
  * 2000): cut the spectrum into windows of `width` variables (or the axis
  * ranges `physicalIntervals: [[low, high], ...]`, inclusive), cross-validate
- * PLS on each window with every count in `components` (a count n for 1..n,
- * or a list; default 5), and return the best window and count, refitted on
+ * PLS on each window with every count in `components` (the counts to try,
+ * default [1, 2, 3, 4, 5]; one number is that count alone, as PATworks'
+ * Components), and return the best window and count, refitted on
  * all rows (`refit`, default true).
  *
  * Options: width (50), step (default width: windows do not overlap; the last
@@ -2908,8 +2915,8 @@ export function intervalSteps(data, options = {}) {
   if (options.physicalIntervals && !isData) throw new PatworksError("INVALID_OPTION", "physicalIntervals need a dataset (its axis and unit).");
   const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
   const request = strictJSON("intervalSteps()", {
-    widths: list(options.width),
-    steps: list(options.step),
+    width: list(options.width),
+    step: list(options.step),
     ranges: options.physicalIntervals?.map((r) => Array.from(r)),
     mandatoryFeatures: plain(options.mandatoryFeatures),
     excludedFeatures: plain(options.excludedFeatures),

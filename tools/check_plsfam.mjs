@@ -293,10 +293,78 @@ typed("an exhaustive search over budget: BUDGET_EXCEEDED", await expectError("BU
 typed("a selector inside a search recipe: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.intervalPLSSearch(cal, { width: 100, steps: [pw.foldPLSSelector()] })));
 typed("width: Infinity: INVALID_OPTION, not the default", await expectError("INVALID_OPTION", () => pw.intervalPLSSearch(cal, { width: Infinity })));
 typed("intervalPLSSelector({ maxIntervals: NaN }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.intervalPLSSelector({ maxIntervals: NaN })));
-same("intervalPLSSelector({ components: 3 }) tries 1..3", pw.intervalPLSSelector({ components: 3 }).components, [1, 2, 3]);
+same("intervalPLSSelector({ components: 3 }) tries 3 alone (PATworks' Components=3)", pw.intervalPLSSelector({ components: 3 }).components, [3]);
 typed("an unknown option: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.intervalPLSSearch(cal, { widht: 100 })));
 typed("foldIds and folds together: INVALID_SPLIT", await expectError("INVALID_SPLIT", () => pw.intervalPLSSearch(cal, { foldIds: cal.ids.map((_, i) => i % 4), folds: 4 })));
 typed("every count above the window width: SEARCH_FAILED", await expectError("SEARCH_FAILED", () => pw.intervalPLSSearch(cal, { width: 2, components: [3] })));
+
+// Findings of the review of ff19787: each check failed there.
+console.log("review fixes");
+{
+  const started = performance.now();
+  const selector = pw.intervalPLSSelector({ components: 1e9 });
+  same("intervalPLSSelector({ components: 1e9 }) is that one count (nothing built from it)", selector.components, [1e9]);
+  typed("intervalPLSSearch({ components: 1e9 }): SEARCH_FAILED (every window too narrow)", await expectError("SEARCH_FAILED", () => pw.intervalPLSSearch(cal, { width: 100, components: 1e9 })));
+  typed("components: 2^53: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.intervalPLSSearch(cal, { width: 100, components: 2 ** 53 })));
+  typed("components: [2.5]: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.multiIntervalPLSSearch(cal, { width: 100, components: [2.5] })));
+  check("…all of that at once (s)", (performance.now() - started) / 1000, 10);
+
+  // PATworks' Components=2 is that count alone, in every entry point.
+  const window = cal.window(1100, 1298);
+  const viaFactory = await pw.pipeline(pw.intervalPLSSelector({ width: 10, components: 5 }), pw.pls({ components: 2 })).fit(window);
+  const viaStep = await pw.pipeline(pw.step("IntervalPLSSelector", { width: 10, components: 5 }), pw.pls({ components: 2 })).fit(window);
+  same("intervalPLSSelector({ components: 5 }) = step(\"IntervalPLSSelector\", same): count 5, same windows", [viaFactory.selectors[0].bestComponents, viaFactory.selectors[0].selectedIntervals], [viaStep.selectors[0].bestComponents, viaStep.selectors[0].selectedIntervals]);
+  same("…and that count is 5", viaFactory.selectors[0].bestComponents, 5);
+  const single = await pw.intervalPLSSearch(cal, { width: 100, components: 3 });
+  same("intervalPLSSearch({ components: 3 }) tries 3 LV only", [single.components, single.results.every((r) => r.components === 3)], [[3], true]);
+
+  // A selection narrower on all rows than in every fold still cross-validates.
+  const c = reference.foldWidthCase;
+  const data = datasetOf(c.X, c.y);
+  const template = pw.pipeline(pw.foldPLSSelector({ threshold: c.threshold, supportModel: pw.pls({ components: 1 }) }), pw.pls({ components: 3 }));
+  const cv = await pw.crossValidate(template, data, { folds: 5 });
+  check("FoldPLSSelector keeping 2 on all rows, >= 3 per fold, PLS(3): out-of-fold", relWorst(cv.predictions.values, c.predictions), 1e-10);
+  truth("…RMSEC with 3 LV is NaN (the all-rows selection keeps 2), with 1-2 LV defined", Number.isNaN(cv.rmsec[2]) && Number.isFinite(cv.rmsec[1]), Array.from(cv.rmsec));
+
+  // A fold's preprocessing error names the row of the whole data.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648 - 0.5);
+  const rows = Array.from({ length: 20 }, () => Array.from({ length: 6 }, rnd));
+  const ys = rows.map((r) => 3 * r[2] + 3 * r[3] + 0.01 * rnd());
+  rows[13].splice(0, 4, 100, 90, 5, 5);
+  ys[13] = 1000;
+  const flat = datasetOf(rows, ys);
+  let named = "no error";
+  try {
+    await pw.crossValidate(pw.pipeline(pw.foldPLSSelector({ topK: 2 }), pw.snv(), pw.pls({ components: 1 })), flat, { folds: 4 });
+  } catch (error) {
+    named = `${error.code} ${JSON.stringify(error.details?.ids)}`;
+  }
+  same("flat after the fold's selection: FLAT_SPECTRUM naming R14 (row 13)", named, 'FLAT_SPECTRUM ["R14"]');
+
+  // Messages name the function and the right bound.
+  const message = async (run) => {
+    try {
+      await run();
+      return "no error";
+    } catch (error) {
+      return error.message;
+    }
+  };
+  const m1 = await message(() => pw.multiIntervalPLSSearch(cal, { width: 100, maxIntervals: 0 }));
+  truth("multiIntervalPLSSearch's errors name it", m1.startsWith("multiIntervalPLSSearch: maxIntervals"), m1);
+  const m2 = await message(() => pw.intervalSteps(10, { width: 0 }));
+  truth("intervalSteps' errors name it and width", m2.startsWith("intervalSteps: width"), m2);
+  const m3 = await message(() => pw.pipeline(pw.foldPLSSelector({ topK: 2.5 }), pw.pls({ components: 1 })).fit(cal));
+  truth("topK 2.5: the bound is 1", m3.includes("TopK must be a whole number of at least 1"), m3);
+  same("intervalSteps(10, { width: 4, step: 3 }): a scalar step", pw.intervalSteps(10, { width: 4, step: 3 }).map((s) => s.features), [[0, 1, 2, 3], [3, 4, 5, 6], [6, 7, 8, 9], [9]]);
+
+  const disposed = await pw.pipeline(pw.foldPLSSelector({ topK: 5 }), pw.pls({ components: 2 })).fit(cal);
+  disposed.dispose();
+  typed("selectors of a disposed pipeline: STALE_HANDLE", await expectError("STALE_HANDLE", async () => disposed.selectors));
+  const plain = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  same("selectors of a pipeline without selectors: []", plain.selectors, []);
+}
 console.log("");
 
 // ------------------------------------------------------------------ glucose cost
@@ -310,11 +378,12 @@ if (existsSync(root + "local-data/glucose.json")) {
     X, y: Float64Array.from(meta.y), ids: Array.from({ length: n }, (_, i) => `G${i + 1}`), roles: Array(n).fill("calibration"),
     sourceRows: Array.from({ length: n }, (_, i) => i), source: {},
   });
+  const TEN = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   console.log(`glucose study shape (${n} x ${p}), 5 venetian folds, 1-10 LV (wall times on a shared VM)`);
   for (const [label, run] of [
-    ["intervalPLSSearch, width 70 (39 windows), SNV", () => pw.intervalPLSSearch(glucose, { width: 70, components: 10, steps: [pw.snv()] })],
-    ["intervalPLSSearch, width 70, MSC refitted per fold", () => pw.intervalPLSSearch(glucose, { width: 70, components: 10, steps: [pw.msc()] })],
-    ["multiIntervalPLSSearch forward to 3 windows, width 70, SNV", () => pw.multiIntervalPLSSearch(glucose, { width: 70, components: 10, steps: [pw.snv()], maxIntervals: 3 })],
+    ["intervalPLSSearch, width 70 (39 windows), SNV", () => pw.intervalPLSSearch(glucose, { width: 70, components: TEN, steps: [pw.snv()] })],
+    ["intervalPLSSearch, width 70, MSC refitted per fold", () => pw.intervalPLSSearch(glucose, { width: 70, components: TEN, steps: [pw.msc()] })],
+    ["multiIntervalPLSSearch forward to 3 windows, width 70, SNV", () => pw.multiIntervalPLSSearch(glucose, { width: 70, components: TEN, steps: [pw.snv()], maxIntervals: 3 })],
   ]) {
     const t = performance.now();
     const r = await run();

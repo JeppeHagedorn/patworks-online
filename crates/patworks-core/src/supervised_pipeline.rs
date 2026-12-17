@@ -18,10 +18,11 @@
 use crate::cv::{check_folds, run_folds, CvModel, CvResult};
 use crate::error::{Error, Result};
 use crate::fold_pls_selector::{FoldPlsMethod, FoldPlsSelector};
+use crate::interval_pls::gather;
 use crate::interval_pls::{FeatureSpec, IntervalPlsSelector, SelectorStrategy};
 use crate::json::Value;
 use crate::matrix::Mat;
-use crate::pipeline::{FittedPreprocessing, Preprocessing};
+use crate::pipeline::{remap_row, FittedPreprocessing, Preprocessing};
 use crate::preprocess::Step;
 
 /// A step that learns from the responses.
@@ -254,7 +255,7 @@ impl Selector {
                 o.only(&["Method", "Threshold", "TopK", "SupportModel"])?;
                 let method = FoldPlsMethod::parse(&o.text("Method", "vip")?)?;
                 let threshold = o.number("Threshold")?;
-                let top_k = o.whole("TopK", 0)?;
+                let top_k = o.whole("TopK", 1)?;
                 let (components, scale) = support_model(o.get("SupportModel"))?;
                 Ok(Selector::FoldPls(FoldPlsSelector::new(
                     method, threshold, top_k, components, scale,
@@ -508,7 +509,7 @@ impl Chain {
                         ));
                     }
                     let all: Vec<usize> = (0..input.rows).collect();
-                    let out = select(input, &all, &positions);
+                    let out = gather(input, &all, &positions);
                     kept = positions.iter().map(|&j| kept[j]).collect();
                     current_axis = current_axis.map(|a| positions.iter().map(|&j| a[j]).collect());
                     items.push(FittedItem::Mask(positions));
@@ -531,19 +532,6 @@ impl Chain {
     }
 }
 
-fn select(m: &Mat, rows: &[usize], cols: &[usize]) -> Mat {
-    let mut data = Vec::with_capacity(rows.len() * cols.len());
-    for &i in rows {
-        let row = m.row(i);
-        data.extend(cols.iter().map(|&j| row[j]));
-    }
-    Mat {
-        rows: rows.len(),
-        cols: cols.len(),
-        data,
-    }
-}
-
 impl FittedChain {
     /// Apply the fitted chain to new rows of the calibration width.
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
@@ -563,7 +551,7 @@ impl FittedChain {
                 FittedItem::Steps(f) => f.transform(input)?,
                 FittedItem::Mask(positions) => {
                     let all: Vec<usize> = (0..input.rows).collect();
-                    select(input, &all, positions)
+                    gather(input, &all, positions)
                 }
             });
         }
@@ -604,11 +592,14 @@ pub fn cross_validate_chain(
             rest.items.remove(0);
         }
     }
+    model.check_components(max_components)?;
     let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
     let prefix_axis = prefix_fit.axis.clone();
-    let (_, full) = rest.fit_transform(&x_prefixed, y, prefix_axis.as_deref())?;
-    let num_folds = check_folds(x.rows, full.cols, y.len(), fold_ids, max_components)?;
-    run_folds(
+    // Selections differ between folds, so the component count is checked in
+    // each fold's fit (as PATworks' crossValidate, which fits the folds
+    // only); the chain never widens the data, so its input width bounds it.
+    let num_folds = check_folds(x.rows, x_prefixed.cols, y.len(), fold_ids, max_components)?;
+    let mut result = run_folds(
         y,
         fold_ids,
         num_folds,
@@ -617,13 +608,31 @@ pub fn cross_validate_chain(
         &mut |train, test| {
             let train_rows = x_prefixed.select_rows(train);
             let y_train: Vec<f64> = train.iter().map(|&i| y[i]).collect();
-            let (fitted, train_out) =
-                rest.fit_transform(&train_rows, &y_train, prefix_axis.as_deref())?;
-            let test_out = fitted.transform(&x_prefixed.select_rows(test))?;
+            let (fitted, train_out) = rest
+                .fit_transform(&train_rows, &y_train, prefix_axis.as_deref())
+                .map_err(|e| remap_row(e, train))?;
+            let test_out = fitted
+                .transform(&x_prefixed.select_rows(test))
+                .map_err(|e| remap_row(e, test))?;
             Ok((train_out, test_out))
         },
-        &full,
-    )
+        None,
+    )?;
+    // RMSEC from the chain and model refitted on all rows: not part of
+    // PATworks' cross-validation, so it never fails the run. Counts the
+    // all-rows selection cannot fit (narrower than in the folds), or a
+    // refit that fails, give NaN.
+    if let Ok((_, full)) = rest.fit_transform(&x_prefixed, y, prefix_axis.as_deref()) {
+        let feasible = max_components.min(full.cols).min(full.rows);
+        if feasible >= 1 {
+            if let Ok(fitted) = model.fit_predict_all(&full, y, feasible, &full) {
+                for a in 0..fitted.rows {
+                    result.rmsec[a] = crate::metrics::rmse(y, fitted.row(a));
+                }
+            }
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -632,6 +641,40 @@ mod tests {
 
     fn chain(json: &str) -> Chain {
         Chain::from_json(&Value::parse(json).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_fold_error_names_the_row_of_the_whole_data() {
+        // Row 13 is flat after the selection of the fold that holds it out
+        // (that fold selects columns 2 and 3, where row 13 is 5, 5): SNV
+        // must name row 13, not its position among the held-out rows.
+        let mut s = 7u64;
+        let mut rnd = || {
+            s = (s * 1103515245 + 12345) % 2147483648;
+            s as f64 / 2147483648.0 - 0.5
+        };
+        let (n, p) = (20, 6);
+        let mut x = Mat::zeros(n, p);
+        let mut y = vec![0.0; n];
+        for (i, yi) in y.iter_mut().enumerate() {
+            for v in x.row_mut(i) {
+                *v = rnd();
+            }
+            *yi = 3.0 * x.get(i, 2) + 3.0 * x.get(i, 3) + 0.01 * rnd();
+        }
+        x.row_mut(13)[..4].copy_from_slice(&[100.0, 90.0, 5.0, 5.0]);
+        y[13] = 1000.0;
+        let c = chain(r#"[{"step":"FoldPLSSelector","TopK":2},{"step":"SNV"}]"#);
+        let folds: Vec<usize> = (0..n).map(|i| i % 4).collect();
+        let error =
+            cross_validate_chain(&x, &y, None, &c, &folds, &CvModel::Pls { scale: false }, 1)
+                .unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:FlatSpectrum");
+        assert!(
+            error.message.contains("row 13 (0-based)"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]

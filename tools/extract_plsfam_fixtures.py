@@ -12,7 +12,9 @@ transcribes them; every case quotes MATLAB lines that must occur verbatim in
 the test (their line numbers are recorded), so an upstream change stops the
 script instead of leaving a stale fixture. The data are the tests' own
 expressions evaluated with NumPy; indices are converted to the port's
-0-based convention (window 1 is 0, variable 9 is 8).
+0-based convention (window 1 is 0, variable 9 is 8). Options keep the
+tests' form: `Components=2` stays the number 2 (that count alone, as in
+PATworks), lists stay lists.
 
 Sources in the PATworks repository (tests/):
   CalibrationTransferDiagnosticsTest.m   correctBias: slope, bias, robust,
@@ -308,27 +310,27 @@ def interval_cases(root):
                            "testCase.verifyTrue(all(cellfun(@(v) ismember(12,v),actual.Intervals)));",
                            "testCase.verifyFalse(any(cellfun(@(v) ismember(4,v),actual.Intervals)));",
                            "testCase.verifyTrue(ismember(12,actual.SelectedIndices));") | {"helper": helper},
-         "data": data, "options": {"width": 4, "components": [1], "mandatoryFeatures": [11], "excludedFeatures": [3]},
+         "data": data, "options": {"width": 4, "components": 1, "mandatoryFeatures": [11], "excludedFeatures": [3]},
          "expect": {"everyIntervalHas": 11, "noIntervalHas": 3, "selectedHas": 11}},
         {"name": "preprocessing is fitted before the window is cut", "kind": "single",
          "source": src.pin("preprocessingHappensBeforeRegionSelection",
                            "prefix = @(~) patworks.preprocessing.MeanFilter(Window=3);",
                            "expected = patworks.Pipeline({patworks.preprocessing.MeanFilter(Window=3), ...",
                            "testCase.verifyEqual(actual.BestEstimator.predict(X),expected.predict(X),AbsTol=1e-10);") | {"helper": helper},
-         "data": data, "options": {"width": 4, "components": [1], "steps": [{"step": "MeanFilter", "Window": 3}]},
+         "data": data, "options": {"width": 4, "components": 1, "steps": [{"step": "MeanFilter", "Window": 3}]},
          "expect": {"refitEqualsPipeline": True, "absTol": 1e-10}},
         {"name": "contradictory variables", "kind": "single",
          "source": src.pin("rejectsContradictoryVariablesAndChangedWidth",
                            "Width=4,Components=1,FoldIDs=folds,MandatoryFeatures=3,ExcludedFeatures=3), ...",
                            "'patworks:modelSelection:IntervalFeatures');"),
-         "data": data, "options": {"width": 4, "components": [1], "mandatoryFeatures": [2], "excludedFeatures": [2]},
+         "data": data, "options": {"width": 4, "components": 1, "mandatoryFeatures": [2], "excludedFeatures": [2]},
          "error": "patworks:modelSelection:IntervalFeatures"},
         {"name": "width-changing preprocessing", "kind": "single",
          "source": src.pin("rejectsContradictoryVariablesAndChangedWidth",
                            "Width=4,Components=1,FoldIDs=folds,ErrorAction=\"error\", ...",
                            "PreprocessingFactory=@(~) patworks.preprocessing.IndexSelector(Features=1:6)), ...",
                            "'patworks:modelSelection:IntervalPreprocessingWidth');"),
-         "data": data, "options": {"width": 4, "components": [1], "errorAction": "error",
+         "data": data, "options": {"width": 4, "components": 1, "errorAction": "error",
                                    "steps": [{"step": "IndexSelector", "Features": [0, 1, 2, 3, 4, 5]}]},
          "error": "patworks:modelSelection:IntervalPreprocessingWidth"},
     ]
@@ -382,17 +384,17 @@ def interval_cases(root):
                     "testCase.verifyLessThan(declared.BestScore,1e-10);") | {"helper": mhelper}
     cases += [
         {"name": "forward starts at MinIntervals", "kind": "multi", "source": pin3, "data": d3,
-         "options": {"width": 1, "components": [2], "minIntervals": 2, "maxIntervals": 2},
+         "options": {"width": 1, "components": 2, "minIntervals": 2, "maxIntervals": 2},
          "expect": {"selectedIntervals": [0, 2], "bestScoreBelow": 1e-10}},
         {"name": "forward skips infeasible singletons", "kind": "multi", "source": pin3, "data": d3,
-         "options": {"width": 1, "components": [2], "maxIntervals": 2},
+         "options": {"width": 1, "components": 2, "maxIntervals": 2},
          "expect": {"selectedIntervals": [0, 2]}},
         {"name": "the first forward stage must fit the budget", "kind": "multi",
          "source": msrc.pin("minimumInitializationBudgetIsCheckedBeforeCallbacks",
                             "X,y,Width=3,Components=1,FoldIDs=folds,MinIntervals=2,MaxIntervals=2, ...",
                             "MaxCandidates=4,PreprocessingFactory=factory), ...",
                             "'patworks:modelSelection:IntervalBudget');"),
-         "data": mdata, "options": {"width": 3, "components": [1], "minIntervals": 2, "maxIntervals": 2,
+         "data": mdata, "options": {"width": 3, "components": 1, "minIntervals": 2, "maxIntervals": 2,
                                     "maxCandidates": 4},
          "error": "patworks:modelSelection:IntervalBudget"},
         {"name": "mandatory and excluded variables in combinations", "kind": "multi",

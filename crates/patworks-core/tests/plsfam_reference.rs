@@ -97,8 +97,13 @@ fn recipe(name: &str) -> Vec<Preprocessing> {
 
 /// Options shared by the fixture's search cases.
 fn path_options(o: &Value) -> PathOptions {
+    // A number is that count alone (PATworks' `Components=2`).
+    let components = match get(o, "components") {
+        Value::Number(n) => vec![*n as usize],
+        list => usizes(list),
+    };
     let mut out = PathOptions {
-        components: usizes(get(o, "components")),
+        components,
         ..PathOptions::default()
     };
     if let Some(s) = opt(o, "scoring") {
@@ -955,4 +960,45 @@ fn interval_selector_pipelines_against_numpy() {
         "IntervalPLSSelector pipelines vs NumPy: worst {:e} at {}",
         worst.0, worst.1
     );
+}
+
+#[test]
+fn selection_narrower_on_all_rows_than_in_every_fold_still_cross_validates() {
+    // PATworks' crossValidate fits the training folds only: PLS(3) after a
+    // VIP threshold keeping >= 3 variables in every fold but 2 on all rows is
+    // cross-validated; RMSEC (the all-rows refit) is then undefined.
+    let fixture = load("tests/fixtures/plsfam_reference.json");
+    let c = get(&fixture, "foldWidthCase");
+    let x = mat(get(c, "X"));
+    let y = vec_of(get(c, "y"));
+    let json = format!(
+        r#"[{{"step":"FoldPLSSelector","Threshold":{},"SupportModel":{{"NumComponents":1}}}}]"#,
+        get(c, "threshold").as_f64().unwrap()
+    );
+    let chain = Chain::from_json(&Value::parse(&json).unwrap()).unwrap();
+    let folds = usizes(get(c, "folds"));
+    let cv = cross_validate_chain(
+        &x,
+        &y,
+        None,
+        &chain,
+        &folds,
+        &CvModel::Pls { scale: false },
+        3,
+    )
+    .unwrap();
+    let mut worst = Worst::default();
+    worst.all(
+        "OOF",
+        cv.out_of_fold_predictions.row(2),
+        &vec_of(get(c, "predictions")),
+        1e-10,
+    );
+    assert!(
+        cv.rmsec[2].is_nan(),
+        "RMSEC with 3 LV on a 2-variable selection"
+    );
+    let (fitted, _) = chain.fit_transform(&x, &y, None).unwrap();
+    assert_eq!(fitted.kept, usizes(get(c, "allRowsKept")));
+    println!("selection narrower on all rows: worst {:e}", worst.0);
 }

@@ -65,7 +65,7 @@ fn resolve_features(spec: &FeatureSpec, p: usize) -> Result<Vec<usize>> {
                 .all(|v| v.is_finite() && *v >= 0.0 && *v < p as f64 && v.fract() == 0.0) =>
         {
             let mut out: Vec<usize> = values.iter().map(|v| *v as usize).collect();
-            out.sort();
+            out.sort_unstable();
             out.dedup();
             Ok(out)
         }
@@ -203,7 +203,7 @@ pub fn interval_windows(
 /// `setdiff(union(window, mandatory), excluded)`, sorted.
 fn window_features(window: &[usize], mandatory: &[usize], excluded: &[usize]) -> Vec<usize> {
     let mut out: Vec<usize> = window.iter().chain(mandatory).copied().collect();
-    out.sort();
+    out.sort_unstable();
     out.dedup();
     out.retain(|j| !excluded.contains(j));
     out
@@ -370,7 +370,7 @@ fn check_components(components: &[usize]) -> Result<()> {
         ));
     }
     let mut sorted = components.to_vec();
-    sorted.sort();
+    sorted.sort_unstable();
     sorted.dedup();
     if sorted.len() != components.len() {
         return Err(Error::new(
@@ -430,7 +430,7 @@ pub fn splits_from_fold_ids(fold_ids: &[usize], n: usize) -> Result<Vec<Split>> 
         ));
     }
     let mut values = fold_ids.to_vec();
-    values.sort();
+    values.sort_unstable();
     values.dedup();
     if values.len() < 2 {
         return Err(Error::new(
@@ -460,7 +460,7 @@ enum Source {
 }
 
 /// Rows `rows` and columns `cols` of `m`.
-fn gather(m: &Mat, rows: &[usize], cols: &[usize]) -> Mat {
+pub(crate) fn gather(m: &Mat, rows: &[usize], cols: &[usize]) -> Mat {
     let mut data = Vec::with_capacity(rows.len() * cols.len());
     let contiguous = cols.windows(2).all(|w| w[1] == w[0] + 1);
     for &i in rows {
@@ -1171,7 +1171,7 @@ impl MultiState<'_> {
             for &w in set {
                 features.extend_from_slice(&self.intervals[w]);
             }
-            features.sort();
+            features.sort_unstable();
             features.dedup();
             self.records.push(SubsetRecord {
                 intervals: set.clone(),
@@ -1408,7 +1408,7 @@ pub fn multi_interval_pls_search(
                         .map(|&w| {
                             let mut set = current.clone();
                             set.push(w);
-                            set.sort();
+                            set.sort_unstable();
                             set
                         })
                         .collect()
@@ -1632,7 +1632,7 @@ impl IntervalPlsSelector {
                 "MaxIntervals must be at least MinIntervals.",
             ));
         }
-        self.components.sort();
+        self.components.sort_unstable();
         self.components.dedup();
         Ok(self)
     }

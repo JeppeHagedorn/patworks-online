@@ -295,7 +295,10 @@ fn path_row(row: &PathRow, extra: Vec<(&str, Value)>) -> Value {
 
 // ------------------------------------------------------------------ search options
 
-fn window_spec(o: &Opts) -> Result<WindowSpec, JsError> {
+/// The windows: `width` and `step` (channel windows) unless `channel` is
+/// false (intervalSteps reads lists of them itself), physical ranges,
+/// mandatory and excluded variables.
+fn window_spec(o: &Opts, channel: bool) -> Result<WindowSpec, JsError> {
     let ranges = match o.get("ranges") {
         None => Vec::new(),
         Some(v) => v
@@ -311,8 +314,16 @@ fn window_spec(o: &Opts) -> Result<WindowSpec, JsError> {
             .collect::<Result<_, _>>()?,
     };
     Ok(WindowSpec {
-        width: o.whole("width", 1).map_err(js_error)?,
-        step: o.number("step").map_err(js_error)?,
+        width: if channel {
+            o.whole("width", 1).map_err(js_error)?
+        } else {
+            None
+        },
+        step: if channel {
+            o.number("step").map_err(js_error)?
+        } else {
+            None
+        },
         ranges,
         mandatory: o.features("mandatoryFeatures").map_err(js_error)?,
         excluded: o.features("excludedFeatures").map_err(js_error)?,
@@ -445,7 +456,7 @@ pub fn interval_pls_search(
         input.y,
         input.axis,
         input.units,
-        &window_spec(&o)?,
+        &window_spec(&o, true)?,
         &recipes(&o)?,
         &input.folds,
         &path_options(&o)?,
@@ -505,7 +516,7 @@ pub fn multi_interval_pls_search(
     let value = parse(options_json)?;
     let o = Opts {
         value: &value,
-        what: "intervalPLSSearch",
+        what: "multiIntervalPLSSearch",
     };
     let input = search_input(x, y, rows, cols, axis, units, fold_ids)?;
     let multi = (|| {
@@ -524,7 +535,7 @@ pub fn multi_interval_pls_search(
         input.y,
         input.axis,
         input.units,
-        &window_spec(&o)?,
+        &window_spec(&o, true)?,
         &recipes(&o)?,
         &input.folds,
         &path_options(&o)?,
@@ -622,20 +633,17 @@ pub fn interval_steps(
     let value = parse(options_json)?;
     let o = Opts {
         value: &value,
-        what: "intervalPLSSearch",
+        what: "intervalSteps",
     };
-    let widths = o.wholes("widths", 1).map_err(js_error)?.unwrap_or_default();
-    let steps = match o.get("steps") {
+    let widths = o.wholes("width", 1).map_err(js_error)?.unwrap_or_default();
+    let steps = match o.get("step") {
         None => Vec::new(),
+        Some(Value::Number(v)) => vec![*v],
         Some(v) => v
             .as_f64_vec()
-            .ok_or_else(|| invalid("step must be a list of numbers."))?,
+            .ok_or_else(|| invalid("intervalSteps: step must be a number or a list of numbers."))?,
     };
-    let spec = WindowSpec {
-        width: None,
-        step: None,
-        ..window_spec(&o)?
-    };
+    let spec = window_spec(&o, false)?;
     let out = ipls::interval_steps(
         whole("p", p, 1)?,
         &widths,
