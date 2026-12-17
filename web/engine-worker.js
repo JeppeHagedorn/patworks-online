@@ -18,6 +18,12 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "ready", engine: wasm.version(), studyKey: data.key ?? null });
       return;
     }
+    if (data.type === "test-delay") {
+      // For checks (patworksPage.slowWorker): a worker busy for this long.
+      const until = performance.now() + data.ms;
+      while (performance.now() < until);
+      return;
+    }
     if (data.type === "analyze") {
       if (!study) throw new Error("The study has not been sent to the worker.");
       const result = analyze(wasm, study, data.settings);

@@ -1507,6 +1507,23 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   const accepted = invalid.filter((t) => A.isPreprocessToken(t) || A.parsePreprocess(t) !== null);
   check(`grammar: ${invalid.length} invalid tokens are refused`, accepted.length, 0);
   if (accepted.length) console.log("      accepted:", accepted);
+  // Canonical spelling: leading zeros go, the steps stay; too long is refused.
+  const spellings = [
+    ["sg(015,2,1)", "sg(15,2,1)"],
+    ["snv>sg(05,02,2)", "snv>sg(5,2,2)"],
+    ["asls(1e05,0.01)", "asls(1e5,0.01)"],
+    ["detrend(02)>snv", "detrend(2)>snv"],
+    ["rnv(025)", "rnv(25)"],
+    ["nw(05,003,1)", "nw(5,3,1)"],
+    ["airpls(1e009)>emsc(02)>pareto", "airpls(1e9)>emsc(2)>pareto"],
+    [`sg(${"0".repeat(80)}15,2,1)`, "sg(15,2,1)"],
+    ["snv", "snv"],
+    ["none", "none"],
+  ];
+  const spelt = spellings.filter(([typed, canonical]) => A.canonicalPreprocess(typed) !== canonical || JSON.stringify(A.preprocessSteps(typed)) !== JSON.stringify(A.preprocessSteps(canonical)));
+  check(`grammar: ${spellings.length} spellings become their canonical token with the same steps`, spelt.length, 0);
+  const tooLong = `sg(${"0".repeat(A.MAX_PREPROCESS_LENGTH)}15,2,1)`;
+  check(`grammar: a token over ${A.MAX_PREPROCESS_LENGTH} characters is refused; the longest canonical token is far shorter`, !A.isPreprocessToken(tooLong) && A.canonicalPreprocess(tooLong) === null && Math.max(...chains.map((c) => A.preprocessToken(c).length)) < 60 ? 0 : 1, 0);
   check("grammar: non-strings are refused", [null, undefined, 5, {}, ["snv"]].filter((t) => A.isPreprocessToken(t)).length, 0);
   let threw = "accepted";
   try {

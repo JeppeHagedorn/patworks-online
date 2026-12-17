@@ -93,7 +93,7 @@ label.button:hover { border-color: var(--ink-2); }
 
 main { display: flex; flex-direction: column; gap: 16px; }
 
-.controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 10px; align-items: flex-end; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 legend { padding: 0; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -110,7 +110,8 @@ input[type="number"], select, button {
   padding: 0 8px;
 }
 input[type="number"] { width: 78px; font-variant-numeric: tabular-nums; }
-#cv-folds { width: 58px; }
+#cv-folds { width: 52px; }
+#window-from, #window-to { width: 64px; }
 #cv-seed { width: 84px; }
 button { cursor: pointer; }
 button:hover, select:hover { border-color: var(--ink-2); }
@@ -304,14 +305,19 @@ footer strong { color: var(--ink); font-weight: 600; }
 .log-pages button { height: 44px; }
 
 /* Preprocessing card: one block per slot of the chain (baseline, scatter,
-   smoothing/derivative, scaling), its name above a select and that slot's
-   options; 44 px targets for touch. */
+   smoothing/derivative, scaling), its name above a select with that slot's
+   options inline; 44 px targets for touch. Four slots in one row from iPad
+   landscape widths up, two per row below. */
 .prep-card { flex: 1 1 100%; }
-.prep-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 8px 16px; align-items: start; }
+.prep-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; align-items: start; }
+@media (min-width: 1000px) { .prep-slots { grid-template-columns: minmax(0, 28fr) minmax(0, 20fr) minmax(0, 34fr) minmax(0, 15fr); } }
+@media (max-width: 560px) { .prep-slots { grid-template-columns: minmax(0, 1fr); } }
 .prep-slot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.prep-name { font-size: 12px; color: var(--ink-2); }
-.prep-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.prep-name { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prep-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .prep-card select, .prep-card input[type="number"], #model, #lv { height: 44px; }
-.prep-card .inline-field { gap: 4px; }
+.prep-card select, .prep-card input[type="number"] { padding: 0 6px; }
+.prep-card .inline-field { gap: 3px; font-size: 12px; }
+.prep-card .inline-field input { width: 52px; }
 .prep-card .inline-field[hidden] { display: none; }
 .prep-summary { margin: 0; max-width: none; }

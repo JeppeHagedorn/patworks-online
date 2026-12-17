@@ -47,13 +47,13 @@
           <div class="prep-controls">
             <select id="pre-baseline">
               <option value="none">None</option>
-              <option value="detrend">Detrend (polynomial)</option>
+              <option value="detrend">Detrend</option>
               <option value="asls">AsLS</option>
               <option value="arpls">ArPLS</option>
               <option value="airpls">AirPLS</option>
               <option value="rubberband">Rubber band</option>
             </select>
-            <label class="inline-field" for="pre-detrend-order" hidden>order <select id="pre-detrend-order" aria-label="Detrend polynomial order"></select></label>
+            <label class="inline-field" for="pre-detrend-order" hidden>ord. <select id="pre-detrend-order" aria-label="Detrend polynomial order"></select></label>
             <label class="inline-field" for="pre-lambda" hidden>λ <select id="pre-lambda" aria-label="Baseline smoothness lambda"></select></label>
             <label class="inline-field" for="pre-asls-p" hidden>p <select id="pre-asls-p" aria-label="AsLS asymmetry p"></select></label>
           </div>
@@ -68,23 +68,24 @@
               <option value="emsc">EMSC</option>
               <option value="rnv">RNV</option>
             </select>
-            <label class="inline-field" for="pre-emsc-order" hidden>order <select id="pre-emsc-order" aria-label="EMSC polynomial order"></select></label>
-            <label class="inline-field" for="pre-rnv-percentile" hidden>percentile <select id="pre-rnv-percentile" aria-label="RNV percentile"></select></label>
+            <label class="inline-field" for="pre-emsc-order" hidden>ord. <select id="pre-emsc-order" aria-label="EMSC polynomial order"></select></label>
+            <label class="inline-field" for="pre-rnv-percentile" hidden>pct. <select id="pre-rnv-percentile" aria-label="RNV percentile"></select></label>
           </div>
         </div>
         <div class="prep-slot">
-          <label class="prep-name" for="pre-filter">Smoothing, derivative</label>
+          <label class="prep-name" for="pre-filter" title="Savitzky–Golay (SG) or Norris–Williams (NW)">Smoothing, derivative</label>
           <div class="prep-controls">
             <select id="pre-filter">
               <option value="none">None</option>
-              <option value="sg">Savitzky–Golay</option>
-              <option value="nw">Norris–Williams</option>
+              <option value="sg0">SG smoothing</option>
+              <option value="sg1">SG 1st derivative</option>
+              <option value="sg2">SG 2nd derivative</option>
+              <option value="nw1">NW 1st derivative</option>
+              <option value="nw2">NW 2nd derivative</option>
             </select>
-            <label class="inline-field" for="pre-sg-derivative" hidden><select id="pre-sg-derivative" aria-label="Savitzky–Golay derivative"><option value="0">Smoothing</option><option value="1">1st deriv.</option><option value="2">2nd deriv.</option></select></label>
-            <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points" hidden>window <input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-label="Savitzky–Golay window, odd, 5 to 51 points" disabled></label>
-            <label class="inline-field" for="pre-sg-order" hidden>order <select id="pre-sg-order" aria-label="Savitzky–Golay polynomial order"></select></label>
-            <label class="inline-field" for="pre-nw-derivative" hidden><select id="pre-nw-derivative" aria-label="Norris–Williams derivative"><option value="1">1st deriv.</option><option value="2">2nd deriv.</option></select></label>
-            <label class="inline-field" for="pre-nw-segment" hidden>segment <select id="pre-nw-segment" aria-label="Norris–Williams segment (smoothing window)"></select></label>
+            <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points" hidden><input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-label="Savitzky–Golay window, odd, 5 to 51 points" disabled> pts</label>
+            <label class="inline-field" for="pre-sg-order" hidden>ord. <select id="pre-sg-order" aria-label="Savitzky–Golay polynomial order"></select></label>
+            <label class="inline-field" for="pre-nw-segment" hidden>seg. <select id="pre-nw-segment" aria-label="Norris–Williams segment (smoothing window)"></select></label>
             <label class="inline-field" for="pre-nw-gap" hidden>gap <select id="pre-nw-gap" aria-label="Norris–Williams gap"></select></label>
           </div>
         </div>
@@ -92,7 +93,7 @@
           <label class="prep-name" for="pre-scaling">Scaling</label>
           <div class="prep-controls">
             <select id="pre-scaling">
-              <option value="none">Mean-centre only</option>
+              <option value="none">Mean-centre</option>
               <option value="autoscale">Autoscale</option>
               <option value="pareto">Pareto</option>
             </select>

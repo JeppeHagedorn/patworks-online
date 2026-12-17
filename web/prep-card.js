@@ -42,8 +42,9 @@ function showOptions() {
   show("pre-asls-p", baseline === "asls");
   show("pre-emsc-order", scatter === "emsc");
   show("pre-rnv-percentile", scatter === "rnv");
-  for (const id of ["pre-sg-derivative", "sg-window", "pre-sg-order"]) show(id, filter === "sg");
-  for (const id of ["pre-nw-derivative", "pre-nw-segment", "pre-nw-gap"]) show(id, filter === "nw");
+  // The filter select names the method and the derivative: "sg0"-"sg2", "nw1", "nw2".
+  for (const id of ["sg-window", "pre-sg-order"]) show(id, filter.startsWith("sg"));
+  for (const id of ["pre-nw-segment", "pre-nw-gap"]) show(id, filter.startsWith("nw"));
 }
 
 /** The SG window typed: rounded, odd, 5-51; an empty or unreadable field keeps the last. */
@@ -70,13 +71,14 @@ function readCard() {
   else if (scatter === "emsc") chain.scatter = { method: "emsc", order: (memory.emsc.order = number("pre-emsc-order")) };
   else if (scatter === "rnv") chain.scatter = { method: "rnv", percentile: (memory.rnv.percentile = number("pre-rnv-percentile")) };
   const filter = $("pre-filter").value;
-  if (filter === "sg") {
-    memory.sg = { window: sgWindow(), order: number("pre-sg-order"), derivative: number("pre-sg-derivative") };
+  const derivative = Number(filter.slice(2));
+  if (filter.startsWith("sg")) {
+    memory.sg = { window: sgWindow(), order: number("pre-sg-order"), derivative };
     // Show the window the model uses, even while the field has focus.
     $("sg-window").value = memory.sg.window;
     chain.filter = { method: "sg", ...memory.sg };
-  } else if (filter === "nw") {
-    memory.nw = { segment: number("pre-nw-segment"), gap: number("pre-nw-gap"), derivative: number("pre-nw-derivative") };
+  } else if (filter.startsWith("nw")) {
+    memory.nw = { segment: number("pre-nw-segment"), gap: number("pre-nw-gap"), derivative };
     chain.filter = { method: "nw", ...memory.nw };
   }
   const scaling = $("pre-scaling").value;
@@ -97,7 +99,7 @@ export function showPreprocessing(token, model = "pls") {
   if (chain.filter?.method === "nw") memory.nw = { segment: chain.filter.segment, gap: chain.filter.gap, derivative: chain.filter.derivative };
   $("pre-baseline").value = b?.method ?? "none";
   $("pre-scatter").value = chain.scatter?.method ?? "none";
-  $("pre-filter").value = chain.filter?.method ?? "none";
+  $("pre-filter").value = chain.filter ? `${chain.filter.method}${chain.filter.derivative}` : "none";
   $("pre-scaling").value = chain.scaling?.method ?? "none";
   $("pre-detrend-order").value = String(memory.detrend.order);
   $("pre-lambda").value = String(memory.lambda);
@@ -107,10 +109,8 @@ export function showPreprocessing(token, model = "pls") {
   // Never overwrite a field being typed in (a refit can finish meanwhile).
   if (document.activeElement !== $("sg-window")) $("sg-window").value = String(memory.sg.window);
   $("pre-sg-order").value = String(memory.sg.order);
-  $("pre-sg-derivative").value = String(memory.sg.derivative);
   $("pre-nw-segment").value = String(memory.nw.segment);
   $("pre-nw-gap").value = String(memory.nw.gap);
-  $("pre-nw-derivative").value = String(memory.nw.derivative);
   showOptions();
   $("prep-summary").textContent = chainSummary(token, model);
 }
@@ -125,7 +125,7 @@ export function chainSummary(token, model = "pls") {
   if (!chain) return "";
   const steps = [];
   const b = chain.baseline;
-  if (b?.method === "detrend") steps.push(`detrend (polynomial of order ${b.order})`);
+  if (b?.method === "detrend") steps.push(`detrend (order ${b.order})`);
   if (b?.method === "asls") steps.push(`AsLS baseline (λ 10${SUPERSCRIPT(b.lambda)}, p ${b.p})`);
   if (b?.method === "arpls") steps.push(`ArPLS baseline (λ 10${SUPERSCRIPT(b.lambda)})`);
   if (b?.method === "airpls") steps.push(`AirPLS baseline (λ 10${SUPERSCRIPT(b.lambda)})`);
@@ -135,12 +135,15 @@ export function chainSummary(token, model = "pls") {
   if (s?.method === "emsc") steps.push(`EMSC (order ${s.order})`);
   if (s?.method === "rnv") steps.push(`RNV (${s.percentile}th percentile)`);
   const f = chain.filter;
-  if (f?.method === "sg") steps.push(f.derivative ? `${ORDINAL[f.derivative]} derivative (Savitzky–Golay, ${f.window} points, order ${f.order})` : `smoothing (Savitzky–Golay, ${f.window} points, order ${f.order})`);
-  if (f?.method === "nw") steps.push(`${ORDINAL[f.derivative]} derivative (Norris–Williams, segment ${f.segment}, gap ${f.gap})`);
+  if (f?.method === "sg") steps.push(`Savitzky–Golay ${f.derivative ? `${ORDINAL[f.derivative]} derivative` : "smoothing"} (${f.window} points, order ${f.order})`);
+  if (f?.method === "nw") steps.push(`Norris–Williams ${ORDINAL[f.derivative]} derivative (segment ${f.segment}, gap ${f.gap})`);
   steps.push(chain.scaling?.method === "autoscale" ? "autoscaling" : chain.scaling?.method === "pareto" ? "Pareto scaling" : "mean-centring", MODEL_WORDS[model] ?? model);
   const refitted = [...(s?.method === "msc" || s?.method === "emsc" ? [s.method.toUpperCase()] : []), ...(chain.scaling ? ["the scaling"] : [])];
+  const sentence = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
   const text = `${chain.baseline || chain.scatter || chain.filter ? "" : "Raw spectra, "}${steps.join(", then ")}.`;
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${refitted.length ? ` ${refitted.join(" and ")} ${refitted.length > 1 ? "are" : "is"} refitted in every cross-validation fold.` : ""}`;
+  // SNV, MSC and EMSC are undefined for a flat spectrum: the fit is refused (an excluded one gets no prediction).
+  const flat = ["snv", "msc", "emsc"].includes(s?.method) ? ` ${s.method.toUpperCase()} refuses flat spectra.` : "";
+  return `${sentence(text)}${refitted.length ? ` ${sentence(refitted.join(" and "))} ${refitted.length > 1 ? "are" : "is"} refitted in each CV fold.` : ""}${flat}`;
 }
 
 /** Fill the option lists and call `onChange(token)` whenever the card's chain changes. */
@@ -157,7 +160,7 @@ export function attachPreprocessingCard(onChange) {
     showOptions();
     onChange(preprocessToken(readCard()));
   };
-  for (const id of ["pre-baseline", "pre-detrend-order", "pre-lambda", "pre-asls-p", "pre-scatter", "pre-emsc-order", "pre-rnv-percentile", "pre-filter", "pre-sg-derivative", "pre-sg-order", "pre-nw-derivative", "pre-nw-segment", "pre-nw-gap", "pre-scaling", "sg-window"]) {
+  for (const id of ["pre-baseline", "pre-detrend-order", "pre-lambda", "pre-asls-p", "pre-scatter", "pre-emsc-order", "pre-rnv-percentile", "pre-filter", "pre-sg-order", "pre-nw-segment", "pre-nw-gap", "pre-scaling", "sg-window"]) {
     $(id).addEventListener("change", changed);
   }
 }

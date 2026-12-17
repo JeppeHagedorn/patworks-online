@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind } from "./analysis.js";
+import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
@@ -1353,6 +1353,20 @@ function logExposure(how) {
   saveExposures();
 }
 
+/**
+ * Whether two blind-mode keys name the same model: equal once their
+ * preprocessing token (the first field) is spelt canonically. An entry an
+ * earlier page logged for a link such as ?pre=sg(015,2,1) matches the same
+ * model now keyed "sg(15,2,1)|…".
+ */
+function sameModelKey(a, b) {
+  const canonical = (key) => {
+    const [token, ...rest] = String(key ?? "").split("|");
+    return [canonicalPreprocess(token) ?? token, ...rest].join("|");
+  };
+  return a === b || canonical(a) === canonical(b);
+}
+
 /** Once a blind session has begun, log every model whose test results are shown. */
 const exposureReasons = new Map(); // revision -> why its result was shown
 
@@ -1361,7 +1375,7 @@ function recordExposure() {
   // Only this browser's own newest entry counts: one copied from a file
   // (even for the same model) is not a record of what was shown here.
   const last = state.exposures.findLast((entry) => !entry.imported);
-  if (last && last.key === modelKey()) return;
+  if (last && sameModelKey(last.key, modelKey())) return;
   const reason = exposureReasons.get(result.request?.revision);
   // Locked here: this browser's own entries only (a file's "locked" is someone else's).
   logExposure(reason ?? (lockedHere() ? "seen after locking" : "seen without locking"));
@@ -2041,13 +2055,16 @@ function updateSelection() {
 // page stays responsive; if a worker cannot start, the same code runs here.
 // One request is in the worker at a time: newer requests wait, and requests
 // overtaken by a newer one are dropped before they are computed.
-const engine = { worker: null, busy: false, waiting: new Map(), posted: 0, timer: null };
+const engine = { worker: null, busy: false, waiting: new Map(), posted: 0, timer: null, inflight: null, restarting: null, timeouts: 0, testDelay: 0 };
 let drawnResults = 0;
-const WATCHDOG_MS = 120000;
+// How long one request may take in the worker; a check shortens it (patworksPage.slowWorker).
+let watchdogMs = 120000;
 let revision = 0;
 let staleTimer = null;
 
 class Superseded extends Error {}
+/** A request the worker did not finish within watchdogMs: stopped, never computed on the page instead. */
+class TooSlow extends Error {}
 
 function startEngine() {
   return new Promise((resolve) => {
@@ -2087,8 +2104,35 @@ function startEngine() {
 }
 
 /**
- * The worker died or stopped answering (for example out of memory): compute on
- * this page from now on, starting with the latest waiting request.
+ * The worker did not answer a request within watchdogMs. The request is too
+ * slow for this device: it is stopped (the worker terminated) and refused,
+ * never run again on the page, where it would freeze the tab. A fresh worker
+ * takes the requests made since; only if none can start does the page compute
+ * them itself (as for a worker that crashed).
+ */
+function workerTimedOut() {
+  clearTimeout(engine.timer);
+  engine.worker?.terminate();
+  engine.worker = null;
+  engine.busy = false;
+  engine.timeouts++;
+  const stuck = engine.waiting.get(engine.inflight);
+  if (stuck) {
+    engine.waiting.delete(engine.inflight);
+    stuck.reject(new TooSlow(`it was stopped after ${Math.round(watchdogMs / 1000)} s in the worker.`));
+  }
+  engine.inflight = null;
+  const restart = startEngine().then((started) => {
+    if (engine.restarting === restart) engine.restarting = null;
+    if (started) dispatchLatest();
+    else abandonWorker();
+  });
+  engine.restarting = restart;
+}
+
+/**
+ * The worker died (for example out of memory) or a new one could not start:
+ * compute on this page from now on, starting with the latest waiting request.
  */
 function abandonWorker() {
   clearTimeout(engine.timer);
@@ -2120,9 +2164,11 @@ function dispatchLatest() {
   }
   engine.busy = true;
   engine.posted++;
+  engine.inflight = latest;
+  if (engine.testDelay) engine.worker.postMessage({ type: "test-delay", ms: engine.testDelay });
   engine.worker.postMessage({ type: "analyze", revision: latest, settings: engine.waiting.get(latest).settings });
   clearTimeout(engine.timer);
-  engine.timer = setTimeout(abandonWorker, WATCHDOG_MS);
+  engine.timer = setTimeout(workerTimedOut, watchdogMs);
 }
 
 function onEngineMessage({ data }) {
@@ -2139,7 +2185,8 @@ function onEngineMessage({ data }) {
 }
 
 function runAnalysis(settings, mine) {
-  if (!engine.worker) return Promise.resolve().then(() => ({ ...analyze(wasm, study, settings), where: "page" }));
+  // While a fresh worker starts after a timeout, requests wait for it.
+  if (!engine.worker && !engine.restarting) return Promise.resolve().then(() => ({ ...analyze(wasm, study, settings), where: "page" }));
   return new Promise((resolve, reject) => {
     engine.waiting.set(mine, { resolve, reject, settings });
     dispatchLatest();
@@ -2168,6 +2215,8 @@ function refreshBusy() {
  * settings overtook it.
  */
 async function compute() {
+  // Only canonical tokens are fitted, keyed and saved (see canonicalPreprocess).
+  state.preprocess = canonicalPreprocess(state.preprocess) ?? "snv";
   const first = nearestIndex(study.axis, state.from);
   const last = nearestIndex(study.axis, state.to) + 1;
   // Curation: excluded calibration rows, and the variables kept inside the window.
@@ -2216,6 +2265,19 @@ async function compute() {
   } catch (error) {
     if (mine !== revision || error instanceof Superseded) return "superseded";
     setBusy(false);
+    if (error instanceof TooSlow) {
+      // The model on screen stays, and so do the controls that describe it.
+      if (result?.request) {
+        for (const key of ["preprocess", "model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
+        syncControls();
+      }
+      showError(
+        "Too slow for this device.",
+        ` The last change was not fitted: ${error.message} The ${result ? "previous result stays on screen" : "page shows no result yet"}. ` +
+          "Try fewer folds (not leave-one-out), PLS instead of PCR, a narrower window or a lighter preprocessing.",
+      );
+      return false;
+    }
     showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
     return false;
   }
@@ -2750,7 +2812,7 @@ async function openAnalysis(file) {
   if (!Object.hasOwn(s, "model")) state.model = "pls";
   for (const [key, ok] of Object.entries(rules)) {
     if (!Object.hasOwn(s, key)) continue;
-    if (ok(s[key])) state[key] = s[key];
+    if (ok(s[key])) state[key] = key === "preprocess" ? canonicalPreprocess(s[key]) : s[key];
     else ignored.push(key);
   }
   // Curation: the file's exclusions become those on screen (a file without
@@ -3149,7 +3211,8 @@ function settingsFromAddress() {
   else if (Number.isInteger(number("lv")) && number("lv") >= 1 && number("lv") <= MAX_COMPONENTS) out.lv = number("lv");
   if (number("from") !== undefined) out.from = number("from");
   if (number("to") !== undefined) out.to = number("to");
-  if (isPreprocessToken(query.get("pre"))) out.preprocess = query.get("pre");
+  // Kept in its canonical spelling (sg(015,2,1) becomes sg(15,2,1)).
+  if (isPreprocessToken(query.get("pre"))) out.preprocess = canonicalPreprocess(query.get("pre"));
   if (isModelKind(query.get("model"))) out.model = query.get("model");
   if (Object.hasOwn(CV_LABELS, query.get("cv") ?? "")) out.cvMethod = query.get("cv");
   if (Number.isInteger(number("folds")) && number("folds") >= 2 && number("folds") <= 20) out.folds = number("folds");
@@ -5034,6 +5097,10 @@ async function start(saved) {
     if (["selected", "exposures", "script", "excluded", "excludedRanges", "curationLog"].includes(key)) continue;
     if (key === "dragMode" && saved?.dragMode !== "window" && saved?.dragMode !== "exclude") continue;
     if (key === "preprocess" && saved && !isPreprocessToken(saved.preprocess)) continue;
+    if (key === "preprocess" && saved) {
+      state.preprocess = canonicalPreprocess(saved.preprocess);
+      continue;
+    }
     if (key === "model" && saved && !isModelKind(saved.model)) continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
@@ -5132,7 +5199,14 @@ async function start(saved) {
     logCsv: (which) => logCsv(which),
     logLines: (which) => (which === "blind" ? state.exposures.map(blindLogText) : state.curationLog.map((entry) => curationLogText(entry, shortTime))),
     state: () => structuredClone(state),
-    engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
+    engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
+    // For checks: whether two blind-mode keys name the same model.
+    sameModelKey: (a, b) => sameModelKey(a, b),
+    // For checks: make every request wait `delay` ms in the worker and stop one after `watchdog` ms (0, 0: as normal).
+    slowWorker: ({ delay = 0, watchdog = 120000 } = {}) => {
+      engine.testDelay = delay;
+      watchdogMs = watchdog;
+    },
     outliers: () => result?.outliers ?? null,
     // What the Spectra plot draws in its current view (Raw or As modelled), and the model's coefficients.
     spectra: () => {

@@ -85,11 +85,16 @@ derivative** (none, *Savitzky–Golay* with an odd window of 5–51 points,
 polynomial order 2–4 and derivative 0 (smoothing), 1 or 2, `PaddingMode`
 `"nearest"`; *Norris–Williams* with an odd segment and gap of 3–31 and
 derivative 1 or 2), and the **scaling** of the variables that reach the
-model (*Mean-centre only*, which is what PLS and PCR do anyway; *Autoscale*,
-`StandardScaler`; *Pareto*, `ParetoScaler`). Each slot shows a select and
-only the options of its choice; every control is 44 px tall. The line under
-the card names the steps in order and the model, and which steps are
-refitted in every cross-validation fold. The default is SNV alone, as before.
+model (*Mean-centre*, which is what PLS and PCR do anyway; *Autoscale*,
+`StandardScaler`; *Pareto*, `ParetoScaler`). The smoothing select names the
+method and the derivative together (*SG smoothing*, *SG 1st derivative*, …,
+*NW 2nd derivative*). Each slot shows a select with only the options of its
+choice next to it, the four slots in one row from iPad landscape widths up
+(two per row below); every control is 44 px tall. The line under the card
+names the steps in order and the model, which steps are refitted in every
+cross-validation fold, and, with SNV, MSC or EMSC, that it refuses flat
+spectra (a flat calibration or test spectrum stops the fit with its id; an
+excluded one gets no prediction). The default is SNV alone, as before.
 
 Every step is the engine's PATworks port, with PATworks' option names and
 defaults for every option the card does not show (ArPLS's tolerance 0.01,
@@ -142,11 +147,17 @@ Every token of the first page (`none`, `snv`, `msc`, `sg(w,2,d)` with d 1 or
 2, a scatter correction then a derivative) means the same steps and the same
 numbers, bit for bit. Anything else (a slot twice or out of order, an option
 the card cannot show) is refused: a link with it is ignored and the page
-starts with SNV, a saved file with it lists `preprocess` as ignored. A
+starts with SNV, a saved file with it lists `preprocess` as ignored. Tokens
+are kept in their canonical spelling: a link or file with `sg(015,2,1)` opens
+`sg(15,2,1)` (the same numbers), and a token over 100 characters is refused,
+so one model has one key in the blind-mode log; an entry an earlier page
+logged under the other spelling still counts as the same model. A
 page from before the card and the model choice refuses a saved file that
-uses them (version 3, see *Save and open*) but cannot refuse a link: it
-ignores a token it does not know and `model=pcr`, and starts with SNV and
-PLS without saying so.
+uses them (version 3, see *Save and open*) but cannot refuse a link, and
+says nothing: it ignores `model` (so `?pre=msc>sg(21,2,2)&model=pcr&lv=3`
+opens MSC and the derivative with a 3-LV PLS model, another model than the
+link names) and a `pre` it cannot read (it then keeps its own preprocessing,
+SNV on a fresh page), and applies the rest of the link.
 `tools/check_wasm.mjs` holds every first-grammar token to the first parser,
 round-trips 3760 chains, refuses 58 invalid tokens and compares the page's
 numbers with `pw.crossValidate` and fitted pipelines for PLS and PCR with
@@ -167,6 +178,24 @@ meanwhile, and the baseline runs once per spectrum: the cross-validation
 takes the output of the leading row-wise steps (the engine would apply them
 once to all rows itself, so the numbers are the same bit for bit). Not yet
 timed on an iPad.
+
+PCR costs more than PLS on large studies. Each PCR fit is a truncated SVD of
+the training rows (the PCA's route: a Krylov or cross-product method for the
+leading components when its error bound holds, else the exact Jacobi SVD),
+where PLS needs a few products with y. On the glucose study's shape (600
+calibration and 186 test rows × 2729 variables, 10 components, five
+venetian folds) under Node, the page's whole refit takes 1.5–1.8 s for PLS
+and 4.0–5.6 s for PCR (raw, SNV, MSC, MSC + derivative). When the trailing
+components are nearly tied (spectra of few real factors plus noise), the
+fast routes cannot certify them and the exact SVD runs: about 4–5 s for one
+600 × 2729 fit, so 30–60 s for a five- or ten-fold curve, and leave-one-out
+is out of reach. That is by design (the fast routes keep their documented
+accuracy or are not used), so choose PLS, fewer folds or fewer components
+for large studies. A request that takes the worker more than two minutes
+is stopped and refused with a message ("Too slow for this device"); the
+previous result stays on screen, and the request is never run again on the
+page's own thread, where it would freeze the tab. Only a worker that
+crashes or cannot start hands its work to the page.
 
 ## Curation
 

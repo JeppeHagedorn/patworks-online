@@ -115,6 +115,8 @@ export const PREPROCESS_CHOICES = Object.freeze({
   nwSize: [3, 31],
 });
 const C = PREPROCESS_CHOICES;
+/** Longer tokens are refused: the longest canonical one has under 50 characters. */
+export const MAX_PREPROCESS_LENGTH = 100;
 const SLOTS = ["baseline", "scatter", "filter", "scaling"];
 const odd = (v, [low, high]) => Number.isInteger(v) && v % 2 === 1 && v >= low && v <= high;
 const whole = (text) => (/^\d+$/.test(text) ? Number(text) : NaN);
@@ -164,7 +166,7 @@ function parsePart(part) {
  * { method, ...options }; null if the token is invalid.
  */
 export function parsePreprocess(token) {
-  if (typeof token !== "string") return null;
+  if (typeof token !== "string" || token.length > MAX_PREPROCESS_LENGTH) return null;
   const chain = { baseline: null, scatter: null, filter: null, scaling: null };
   if (token === "none") return chain;
   let previous = -1;
@@ -181,6 +183,16 @@ export function parsePreprocess(token) {
 }
 
 export const isPreprocessToken = (token) => parsePreprocess(token) !== null;
+
+/**
+ * The canonical spelling of a token (no leading zeros: "sg(015,2,1)" is
+ * "sg(15,2,1)"), or null if it is invalid. The page keeps only canonical
+ * tokens, so one model has one key in the blind-mode log.
+ */
+export function canonicalPreprocess(token) {
+  const chain = parsePreprocess(token);
+  return chain ? preprocessToken(chain) : null;
+}
 
 /** One slot's step as token text. */
 function partText(step) {
@@ -373,7 +385,8 @@ export function keptRanges(axis, excluded) {
  *   preprocess         a preprocessing token (see parsePreprocess)
  *   ranges             null, or the axis values kept inside the window as
  *                      [[low, high], ...]: a RangeSelector after the
- *                      preprocessing (keptRanges)
+ *                      baseline, scatter correction and derivative and
+ *                      before the scaling (keptRanges, preprocessCalls)
  *   excluded           calibration rows (0-based) left out of every fit and
  *                      of the cross-validation; they are predicted, scored
  *                      and projected as new samples
@@ -428,9 +441,9 @@ export function analyze(wasm, study, settings) {
 
   // Preprocessing fitted on the calibration rows (MSC learns its reference
   // there) and applied to the test rows. Cross-validation refits it per fold.
-  // Excluded variable ranges: a RangeSelector after the preprocessing, so
-  // derivatives and scatter corrections still see whole spectra.
-  // The RangeSelector goes before any scaling (see preprocessCalls).
+  // Excluded variable ranges: a RangeSelector after the baseline, scatter
+  // correction and derivative, so that they still see whole spectra, and
+  // before the scaling (see preprocessCalls).
   const steps = preprocessSteps(settings.preprocess, settings.ranges);
   const stepsJson = JSON.stringify(steps);
   // Engine errors name a row of the block they came from; name the sample.

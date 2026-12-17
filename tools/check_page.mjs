@@ -119,7 +119,7 @@ check("raw, 400-2250 nm, venetian blinds", await tiles(), expected("raw, 400-225
 await page.selectOption("#pre-scatter", "msc");
 check("MSC, 400-2250 nm, venetian blinds (MSC refitted per fold)", await tiles(), expected("MSC, 400-2250 nm"));
 await page.selectOption("#pre-scatter", "snv");
-await page.selectOption("#pre-filter", "sg");
+await page.selectOption("#pre-filter", "sg1");
 check("SNV + 1st derivative (SG 15, order 2), 400-2250 nm", await tiles(), expected("SNV, 1st derivative (SG 15, order 2), 400-2250 nm"));
 check("the window field is enabled with a derivative", await page.isEnabled("#sg-window"), true);
 await page.selectOption("#pre-scatter", "none");
@@ -131,8 +131,8 @@ await page.waitForFunction(() => document.getElementById("tile-rmsecv").textCont
 check("a link opens MSC + 2nd derivative (SG 21), 1100-1600 nm", await tiles(), expected("MSC, 2nd derivative (SG 21, order 2), 1100-1600 nm"));
 check(
   "its controls show MSC, 2nd derivative, window 21",
-  await page.evaluate(() => ["pre-scatter", "pre-filter", "pre-sg-derivative", "sg-window"].map((id) => document.getElementById(id).value)),
-  ["msc", "sg", "2", "21"],
+  await page.evaluate(() => ["pre-scatter", "pre-filter", "sg-window"].map((id) => document.getElementById(id).value)),
+  ["msc", "sg2", "21"],
 );
 await page.locator("#code-panel summary").click();
 check("the code names the steps", /pw\.msc\(\), pw\.savgol\(\{ window: 21, polyOrder: 2, derivative: 2 \}\)/.test(await page.textContent("#code")), true);
@@ -170,8 +170,10 @@ const from = Number(await page.inputValue("#window-from"));
 const to = Number(await page.inputValue("#window-to"));
 check("dragging selects a window inside 400-2250 nm", from > 400 && to < 2250 && to > from, true);
 
-// Hovering a spectrum names the beer.
-await page.mouse.move(spectra.x + spectra.width * 0.45, spectra.y + spectra.height * 0.5);
+// Hovering a spectrum names the beer (in view whatever the height of the controls above it).
+await page.locator("#chart-spectra").scrollIntoViewIfNeeded();
+const spectraInView = await page.locator("#chart-spectra").boundingBox();
+await page.mouse.move(spectraInView.x + spectraInView.width * 0.45, spectraInView.y + spectraInView.height * 0.5);
 const tip = await page.evaluate(() => (document.getElementById("tooltip").hidden ? "" : document.getElementById("tooltip").textContent));
 check("hovering a spectrum shows its beer and extract", /beer [CT]\d+.*% Plato/.test(tip), true);
 
@@ -3497,7 +3499,7 @@ await broken.close();
     [await token(), await prep.inputValue("#model"), await optionsShown(), await prepTiles()],
     ["snv", "pls", [], ["4", "1.186", "0.792"]],
   );
-  check("prep: the summary says what happens, in order", await prep.textContent("#prep-summary"), "SNV, then mean-centring, then PLS.");
+  check("prep: the summary says what happens, in order, and that SNV refuses flat spectra", await prep.textContent("#prep-summary"), "SNV, then mean-centring, then PLS. SNV refuses flat spectra.");
   const defaultFile = await saveFile();
   check("prep: a file of the default model is version 1 and names PLS", [defaultFile.version, defaultFile.settings.model, defaultFile.settings.preprocess], [1, "pls", "snv"]);
 
@@ -3513,12 +3515,13 @@ await broken.close();
     ["#pre-baseline", "arpls", "arpls(1e7)>snv", ["pre-lambda"]],
     ["#pre-scatter", "rnv", "arpls(1e7)>rnv(25)", ["pre-lambda", "pre-rnv-percentile"]],
     ["#pre-scatter", "emsc", "arpls(1e7)>emsc(2)", ["pre-lambda", "pre-emsc-order"]],
-    ["#pre-filter", "nw", "arpls(1e7)>emsc(2)>nw(5,3,1)", ["pre-lambda", "pre-emsc-order", "pre-nw-derivative", "pre-nw-segment", "pre-nw-gap"]],
-    ["#pre-nw-gap", "7", "arpls(1e7)>emsc(2)>nw(5,7,1)", ["pre-lambda", "pre-emsc-order", "pre-nw-derivative", "pre-nw-segment", "pre-nw-gap"]],
-    ["#pre-filter", "sg", "arpls(1e7)>emsc(2)>sg(15,2,1)", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
-    ["#pre-sg-derivative", "0", "arpls(1e7)>emsc(2)>sg(15,2,0)", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
-    ["#pre-sg-order", "3", "arpls(1e7)>emsc(2)>sg(15,3,0)", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
-    ["#pre-scaling", "pareto", "arpls(1e7)>emsc(2)>sg(15,3,0)>pareto", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
+    ["#pre-filter", "nw1", "arpls(1e7)>emsc(2)>nw(5,3,1)", ["pre-lambda", "pre-emsc-order", "pre-nw-segment", "pre-nw-gap"]],
+    ["#pre-nw-gap", "7", "arpls(1e7)>emsc(2)>nw(5,7,1)", ["pre-lambda", "pre-emsc-order", "pre-nw-segment", "pre-nw-gap"]],
+    ["#pre-filter", "nw2", "arpls(1e7)>emsc(2)>nw(5,7,2)", ["pre-lambda", "pre-emsc-order", "pre-nw-segment", "pre-nw-gap"]],
+    ["#pre-filter", "sg1", "arpls(1e7)>emsc(2)>sg(15,2,1)", ["pre-lambda", "pre-emsc-order", "sg-window", "pre-sg-order"]],
+    ["#pre-filter", "sg0", "arpls(1e7)>emsc(2)>sg(15,2,0)", ["pre-lambda", "pre-emsc-order", "sg-window", "pre-sg-order"]],
+    ["#pre-sg-order", "3", "arpls(1e7)>emsc(2)>sg(15,3,0)", ["pre-lambda", "pre-emsc-order", "sg-window", "pre-sg-order"]],
+    ["#pre-scaling", "pareto", "arpls(1e7)>emsc(2)>sg(15,3,0)>pareto", ["pre-lambda", "pre-emsc-order", "sg-window", "pre-sg-order"]],
   ];
   const stepResults = [];
   for (const [select, value, wanted, shown] of steps) {
@@ -3545,7 +3548,7 @@ await broken.close();
   check(
     "prep: the summary names the chain and what is learned per fold",
     await prep.textContent("#prep-summary"),
-    "ArPLS baseline (λ 10⁷), then EMSC (order 2), then smoothing (Savitzky–Golay, 15 points, order 3), then Pareto scaling, then PLS. EMSC and the scaling are refitted in every cross-validation fold.",
+    "ArPLS baseline (λ 10⁷), then EMSC (order 2), then Savitzky–Golay smoothing (15 points, order 3), then Pareto scaling, then PLS. EMSC and the scaling are refitted in each CV fold. EMSC refuses flat spectra.",
   );
   await prep.locator("#code-panel summary").tap();
   check(
@@ -3669,15 +3672,112 @@ await broken.close();
   await prep.selectOption("#model", "pls");
   const entries = await prep.evaluate(() => globalThis.patworksPage.state().exposures.filter((entry) => !entry.imported).map((entry) => [entry.how, entry.model, entry.key]));
   check(
-    "prep blind: the lock and each later model are logged with their chain and model (PCR keys end in m:pcr)",
-    entries.map(([how, model, key]) => [how, model, key.endsWith("|m:pcr")]),
+    "prep blind: the lock and each later model are logged with their chain and model; PCR keys end in m:pcr, a PLS key is exactly the key PLS always had",
+    entries,
     [
-      ["locked", "MSC, autoscaled, 400–2250 nm, PCR with 3 principal components, venetian blinds (5 folds)", true],
-      ["seen after locking", "MSC, 400–2250 nm, PCR with 3 principal components, venetian blinds (5 folds)", true],
-      ["seen after locking", "MSC, 400–2250 nm, 3 LV, venetian blinds (5 folds)", false],
+      ["locked", "MSC, autoscaled, 400–2250 nm, PCR with 3 principal components, venetian blinds (5 folds)", "msc>autoscale|400|2250|venetian|5||3|m:pcr"],
+      ["seen after locking", "MSC, 400–2250 nm, PCR with 3 principal components, venetian blinds (5 folds)", "msc|400|2250|venetian|5||3|m:pcr"],
+      ["seen after locking", "MSC, 400–2250 nm, 3 LV, venetian blinds (5 folds)", "msc|400|2250|venetian|5||3"],
     ],
   );
+  // Tokens are kept canonical: a link with leading zeros opens the canonical
+  // token (same model, one key), and a key an earlier page logged under the
+  // other spelling names the same model.
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("snv>sg(015,02,1)")}`);
+  check("prep: a link with sg(015,02,1) opens and is kept as sg(15,2,1)", [await token(), await prep.inputValue("#sg-window")], ["snv>sg(15,2,1)", "15"]);
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent(`sg(${"0".repeat(100)}15,2,1)`)}`);
+  check("prep: a token over 100 characters is refused (the page starts with SNV)", await token(), "snv");
+  check(
+    "prep: a blind-mode key logged under sg(015,2,1) names the same model as sg(15,2,1); other models differ",
+    await prep.evaluate(() => {
+      const same = globalThis.patworksPage.sameModelKey;
+      return [same("sg(015,2,1)|400|2250|venetian|5||4", "sg(15,2,1)|400|2250|venetian|5||4"), same("snv>sg(15,02,1)|400|2250|venetian|5||4", "snv>sg(15,2,1)|400|2250|venetian|5||4"), same("sg(015,2,1)|400|2250|venetian|5||4", "sg(15,2,1)|400|2250|venetian|5||5"), same("sg(15,2,1)|400|2250|venetian|5||4", "sg(15,2,1)|400|2250|venetian|5||4|m:pcr")];
+    }),
+    [true, true, false, false],
+  );
   await prepContext.close();
+}
+// Saved files: a PLS chain beyond the first grammar and a curated PCR are
+// version 3; a non-canonical token from an earlier page opens canonical,
+// every prediction matching.
+{
+  const vContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const v = await vContext.newPage();
+  v.on("pageerror", (error) => errors.push(`prep versions: ${error.message}`));
+  const at = async (url) => {
+    await v.goto(url);
+    await v.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+    await idle(v);
+  };
+  const saveV = async () => {
+    const [file] = await Promise.all([v.waitForEvent("download"), v.locator("#analysis-save").tap()]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  await at(`${origin}/?lv=4&pre=${encodeURIComponent("asls(1e5,0.01)>snv")}`);
+  const plsNew = await saveV();
+  await at(`${origin}/?lv=4&pre=snv`);
+  const plsOld = await saveV();
+  await v.locator("#curation-form-panel summary").tap();
+  await v.selectOption("#exclude-id", "C3");
+  await v.locator("#exclude-id-button").tap();
+  await v.selectOption("#model", "pcr");
+  const pcrCurated = await saveV();
+  check(
+    "prep versions: a PLS file with a new-only step and a curated PCR file are version 3; SNV PLS stays version 1",
+    [[plsNew.version, plsNew.settings.model, plsNew.settings.preprocess], [pcrCurated.version, pcrCurated.settings.model, pcrCurated.settings.excluded.map((e) => e.id)], plsOld.version],
+    [[3, "pls", "asls(1e5,0.01)>snv"], [3, "pcr", ["C3"]], 1],
+  );
+  // An earlier page saved the token as typed in its link: snv>sg(015,02,1).
+  await at(`${origin}/?lv=4&pre=${encodeURIComponent("snv>sg(15,2,1)")}`);
+  const canonicalFile = await saveV();
+  const earlier = { ...canonicalFile, settings: { ...canonicalFile.settings, preprocess: "snv>sg(015,02,1)" } };
+  await at(`${origin}/?lv=7`);
+  await v.setInputFiles("#analysis-open", { name: "earlier.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(earlier)) });
+  await v.waitForFunction(() => /earlier\.json/.test(document.getElementById("file-status").textContent));
+  await idle(v);
+  check(
+    "prep versions: a file with snv>sg(015,02,1) opens as snv>sg(15,2,1), its predictions matching",
+    [/all 60 saved predictions match/.test(await v.textContent("#file-status")), await v.evaluate(() => globalThis.patworksPage.state().preprocess)],
+    [true, "snv>sg(15,2,1)"],
+  );
+  await vContext.close();
+}
+// A request the worker does not finish in time is stopped and refused:
+// never computed again on the page (which would freeze it), the previous
+// result and its controls stay, and later requests run in a fresh worker.
+{
+  const slowContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const slow = await slowContext.newPage();
+  slow.on("pageerror", (error) => errors.push(`slow worker: ${error.message}`));
+  await slow.goto(`${origin}/?lv=4`);
+  await slow.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+  await slow.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 20000 });
+  await slow.selectOption("#lv", "5");
+  const slowTiles = () => slow.evaluate(() => ["tile-lv", "tile-rmsecv", "tile-rmsep"].map((id) => document.getElementById(id).textContent));
+  const before = [await slowTiles(), await slow.evaluate(() => globalThis.patworksPage.engine())];
+  await slow.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 4000, watchdog: 500 }));
+  await slow.selectOption("#model", "pcr");
+  await slow.waitForFunction(() => !document.getElementById("error").hidden, null, { timeout: 10000 });
+  const after = await slow.evaluate(() => globalThis.patworksPage.engine());
+  check(
+    "slow worker: a request past the watchdog is refused with a message, not re-run on the page; the result and its controls stay",
+    [
+      /^Too slow for this device\. The last change was not fitted: it was stopped after \d+ s in the worker\. The previous result stays on screen/.test(await slow.textContent("#error")),
+      await slowTiles(),
+      await slow.evaluate(() => [globalThis.patworksPage.state().model, document.getElementById("model").value]),
+      [after.timeouts, after.drawn, after.where],
+    ],
+    [true, before[0], ["pls", "pls"], [1, before[1].drawn, "worker"]],
+  );
+  await slow.evaluate(() => globalThis.patworksPage.slowWorker({}));
+  await slow.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 20000 });
+  await slow.selectOption("#model", "pcr");
+  check(
+    "slow worker: the next request runs in a fresh worker",
+    [await slow.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.engine().where, globalThis.patworksPage.engine().timeouts]), await slow.isHidden("#error")],
+    [["pcr", "worker", 1], true],
+  );
+  await slowContext.close();
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);
