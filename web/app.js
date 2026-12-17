@@ -59,6 +59,7 @@ let extractRange = [0, 1];
 let buildId = "";
 let studyDataset = null; // the same study as a patworks.js Dataset, for the recipe
 const charts = {};
+let diagnosticsCard = null; // the Sample diagnostics card (diagnostics-card.js)
 
 // ---------------------------------------------------------------- helpers
 
@@ -1717,7 +1718,35 @@ function focusLater(target) {
   if (element && !element.hidden) element.focus({ preventScroll: false });
 }
 
-async function excludeSample(index, reasonText, { focus = "restore-sample" } = {}) {
+// Samples (study key and id) whose exclusion or restore is being recorded,
+// with which: a second request for the same sample meanwhile (a double tap,
+// or two buttons) is refused with a word, so that one decision gives one log
+// entry.
+const curationPending = new Map();
+async function once(id, what, decide) {
+  const key = `${info().key}\n${id}`;
+  if (curationPending.has(key)) {
+    curationStatus(`Still recording ${id}'s ${curationPending.get(key)}…`);
+    return false;
+  }
+  curationPending.set(key, what);
+  try {
+    return await decide();
+  } finally {
+    curationPending.delete(key);
+  }
+}
+
+function excludeSample(index, reasonText, options) {
+  const id = study.cal.ids[index];
+  return id === undefined ? Promise.resolve(false) : once(id, "exclusion", () => excludeSampleNow(index, reasonText, options));
+}
+
+function restoreSample(id, options) {
+  return once(id, "restore", () => restoreSampleNow(id, options));
+}
+
+async function excludeSampleNow(index, reasonText, { focus = "restore-sample" } = {}) {
   const id = study.cal.ids[index];
   if (id.length > MAX_ID) {
     curationStatus(`${id.slice(0, 40)}… was not excluded: its id has ${id.length} characters, and the curation log records ids of at most ${MAX_ID}. Give it a shorter id in the file.`);
@@ -1738,7 +1767,6 @@ async function excludeSample(index, reasonText, { focus = "restore-sample" } = {
     return false;
   }
   followLog("an exclusion");
-  $("exclude-reason").value = "";
   curationStatus(`${id} excluded from calibration; it is now predicted as a new sample.`);
   updateSelection();
   if (focus) focusLater(focus);
@@ -1746,17 +1774,18 @@ async function excludeSample(index, reasonText, { focus = "restore-sample" } = {
   return true;
 }
 
-async function restoreSample(id, { focus = null } = {}) {
-  if (!exclusionOf(id)) return;
+async function restoreSampleNow(id, { focus = null } = {}) {
+  if (!exclusionOf(id)) return false;
   if (!(await logCuration({ action: "restored", id, reason: "" }, `restored ${id}`))) {
     curationStatus(`${id} was not restored: ${notStored()}`);
-    return;
+    return false;
   }
   followLog("a restore");
   curationStatus(`${id} is back in the calibration.`);
   updateSelection();
   if (focus) focusLater(focus);
   modelFollowsLog();
+  return true;
 }
 
 /** Exclude the variables from `a` to `b` (axis units, snapped to the axis) inside the window. */
@@ -1975,9 +2004,18 @@ function testShares() {
   return { predicted, residual, share: residual.map((e) => (sse > 0 ? (e * e) / sse : 0)) };
 }
 
+// The sample the reason typed under Selected was typed for: a reason never
+// carries over to another sample.
+let reasonFor = null;
 function updateSelection() {
   if (state.selected && !(state.selected.index < study[state.selected.set].y.length)) state.selected = null;
   const item = state.selected;
+  const selectedKey = item ? `${info().key}|${item.set}|${item.index}` : null;
+  if (selectedKey !== reasonFor) {
+    $("exclude-reason").value = "";
+    reasonFor = selectedKey;
+  }
+  diagnosticsCard?.selectionChanged();
   const bar = $("selection-text").parentElement;
   bar.classList.toggle("active", Boolean(item));
   $("selection-clear").hidden = !item;
@@ -3367,6 +3405,7 @@ function update() {
   updateCuration();
   updateCode();
   renderAll();
+  diagnosticsCard?.update();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -4308,8 +4347,11 @@ function bindControls() {
   $("selection-clear").addEventListener("click", () => select(null));
   // Curation: exclude or restore the selected calibration sample; a drag
   // across the spectra chooses the window or excludes variables.
-  $("exclude-sample").addEventListener("click", () => {
-    if (state.selected?.set === "cal") excludeSample(state.selected.index, $("exclude-reason").value);
+  $("exclude-sample").addEventListener("click", async () => {
+    if (state.selected?.set !== "cal") return;
+    const typedFor = reasonFor;
+    // The field is cleared only if it still holds the reason of the sample just excluded (not one typed for another meanwhile).
+    if ((await excludeSample(state.selected.index, $("exclude-reason").value)) && reasonFor === typedFor) $("exclude-reason").value = "";
   });
   $("exclude-reason").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
@@ -4576,6 +4618,7 @@ function clearDisplay() {
   $("recipe").textContent = "";
   $("code-status").textContent = "";
   updateSelection();
+  diagnosticsCard?.update();
   for (const chart of Object.values(charts)) chart.render();
 }
 let ledeHtml = "";
@@ -5190,6 +5233,74 @@ async function registerOffline() {
   }
 }
 
+// ---------------------------------------------------------------- sample diagnostics card
+
+/** What the Sample diagnostics card (diagnostics-card.js) reads from and does through the page. */
+function diagnosticsHost() {
+  return {
+    result: () => result,
+    hidden: () => testHidden(),
+    studyKey: () => info().key,
+    dataset: () => studyDataset,
+    ids: () => ({ cal: study.cal.ids, test: study.test.ids }),
+    // The model on screen, as the recipe and "Run it here" describe it.
+    request: () => {
+      const shown = displayed();
+      const { ids } = shownCuration();
+      const out = new Set(ids);
+      return {
+        from: shown.from,
+        to: shown.to,
+        steps: templateFor(result.pls.numComponents).steps.map((step) => ({ ...step })),
+        modelIds: study.cal.ids.filter((id) => !out.has(id)),
+        excludedIds: study.cal.ids.filter((id) => out.has(id)),
+        testIds: study.test.ids.slice(),
+      };
+    },
+    modelText: () => modelText(),
+    noun: (plural = false) => (plural ? info().nouns : info().noun),
+    isExcluded,
+    selected: () => state.selected,
+    select,
+    hover: () => hover,
+    setHover,
+    showTip,
+    clearHover,
+    // The page's own exclusion and restore (checks, reason, curation log, blind-mode log).
+    excludeSample: (index, reason) => excludeSample(index, reason, { focus: null }),
+    restoreSample: (id) => restoreSample(id),
+    // Excluded now, as the curation log says (the model may still be refitting).
+    curated: (id) => Boolean(exclusionOf(id)),
+    curationStatus: () => $("curation-status").textContent,
+    csv: { cell: csvCell, num, flag, beyondFlag, text: csvText },
+    exportName,
+    download,
+    register: (chart) => (charts.diagnostics = chart),
+  };
+}
+
+/**
+ * Load the card's module (on its own, so that a page whose offline copy
+ * predates the card still starts; the card then says it is unavailable).
+ */
+function attachDiagnostics() {
+  // Until the module answers, the Export list's button says why nothing happens.
+  let unavailable = null;
+  $("export-sample-diagnostics").addEventListener("click", () => {
+    if (!diagnosticsCard) $("export-status").textContent = unavailable ?? "The Sample diagnostics are still loading; tap again in a moment.";
+  });
+  import("./diagnostics-card.js").then(
+    ({ attachDiagnosticsCard }) => {
+      diagnosticsCard = attachDiagnosticsCard(diagnosticsHost());
+      if (result) diagnosticsCard.update();
+    },
+    (error) => {
+      unavailable = `Sample diagnostics are not available in this copy of the page (${error?.message ?? error}); open the page once with a network to update it.`;
+      $("diagnostics-status").textContent = unavailable;
+    },
+  );
+}
+
 // ---------------------------------------------------------------- start
 
 async function start(saved) {
@@ -5260,6 +5371,7 @@ async function start(saved) {
   }
   try {
     createCharts();
+    attachDiagnostics();
     bindControls();
     // The worker starts in the background; the first fit runs here, so the
     // page shows results without waiting for it.
@@ -5329,6 +5441,8 @@ async function start(saved) {
     state: () => structuredClone(state),
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
     outliers: () => result?.outliers ?? null,
+    // The Sample diagnostics card: what it shows, at full precision.
+    diagnostics: () => diagnosticsCard?.inspect() ?? null,
     // The numbers on screen at full precision, and the study they belong to.
     numbers: () => {
       if (!result) return null;

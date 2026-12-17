@@ -247,6 +247,31 @@
     </section>
   </div>
 
+  <section class="card wide diagnostics-card" aria-labelledby="diagnostics-title">
+    <details id="diagnostics-panel">
+      <summary><h2 id="diagnostics-title">Sample diagnostics: leverage, studentized residuals, Cook's distance</h2></summary>
+      <div class="diagnostics-body">
+        <p class="hint" id="diagnostics-hint">How to read it: leverage (across) is how far a sample's spectrum lies from the centre of the model's scores; the studentized residual (up) is its reference error, measured minus fitted, in units of its expected spread. A sample with both high leverage and a large residual is influential: it pulls the model toward itself, and Cook's distance (red above 4/N) measures by how much. High leverage alone widens the model's range; a large residual alone may be an error in the reference value. 4/N and ±2 are screening lines, not confidence limits; at 95 % about 1 in 20 samples is beyond a limit by chance. Tap a point or a row to select that sample in every plot.</p>
+        <p class="code-status" id="diagnostics-status" aria-live="polite"></p>
+        <div class="legend"><span><i class="key key-1 dot"></i>Calibration (in the model)</span><span><i class="key dot critical"></i>Cook's distance above 4/N</span><span id="diagnostics-excluded-key" hidden><i class="key dot hollow"></i>Excluded (new sample)</span><span><i class="key dash ink"></i>Studentized ±2</span><span id="diagnostics-line-key" hidden><i class="key dash ink vertical"></i>T² limit (95 %) as leverage</span></div>
+        <canvas id="chart-diagnostics" class="chart" role="img" aria-label="Influence plot: studentized residual against leverage of each calibration sample of the PLS model, with Cook's distance marked and the reference lines of PATworks' sample diagnostics"></canvas>
+        <div class="selection diagnostics-actions" id="diagnostics-actions" hidden>
+          <p id="diagnostics-selected"></p>
+          <div class="selection-actions">
+            <input type="text" id="diagnostics-reason" maxlength="200" placeholder="Reason (optional)" aria-label="Reason for excluding the selected sample (optional)" autocomplete="off">
+            <button type="button" id="diagnostics-exclude">Exclude from calibration</button>
+            <button type="button" id="diagnostics-restore" hidden>Restore to calibration</button>
+            <span class="hint" id="diagnostics-test-note" hidden>Test samples never enter the model.</span>
+          </div>
+          <p class="code-status" id="diagnostics-action-status" aria-live="polite"></p>
+        </div>
+        <div class="table-scroll diagnostics-table"><table id="table-diagnostics"></table></div>
+        <p class="hint">One row per sample: the calibration rows of the model, then excluded and test rows scored as new samples (leverage and studentized residual by the new-sample formulas; Cook's distance exists for calibration rows only). Beyond: T² (against the calibration-row or the new-row 95 % limit), Q and DModX (95 %), Cook (above 4/N), |r| &gt; 2. Triage is PATworks' archetype. Tap a column header to sort.</p>
+        <p class="row export"><button type="button" id="diagnostics-download" disabled>Download sample diagnostics (CSV)</button></p>
+      </div>
+    </details>
+  </section>
+
   <section class="card wide script-card" aria-labelledby="script-title">
     <div class="card-head">
       <div>
@@ -284,6 +309,7 @@
       <ul class="export-list">
         <li><button type="button" data-export="predictions">Predictions</button><span class="hint">Every sample: measured, predicted (in cross-validation, as a new sample when excluded, or as a test sample), residual, share of the squared test error, T² and Q with their limits.</span></li>
         <li><button type="button" data-export="outliers">Outlier statistics</button><span class="hint">The outlier panel as a table: T², Q and DModX of every sample, each with its 95 % limit and ratio to it.</span></li>
+        <li><button type="button" id="export-sample-diagnostics">Sample diagnostics</button><span class="hint">The Sample diagnostics card as a table: leverage, studentized residual, Cook's distance, T², Q and DModX of every sample with their limits (computed when first asked for: tap again once it is ready).</span></li>
         <li><button type="button" data-export="coefficients">Coefficients and VIP</button><span class="hint">Per variable of the model: the regression coefficient (on the preprocessed spectra), the intercept, and VIP.</span></li>
         <li><button type="button" data-export="pca-scores">PCA scores</button><span class="hint">Every sample's scores, with its Hotelling T² and Q residual.</span></li>
         <li><button type="button" data-export="pca-loadings">PCA loadings</button><span class="hint">Per variable: the loadings and the mean the scores are centred on.</span></li>
