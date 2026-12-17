@@ -1049,6 +1049,13 @@ seven-day deletion.
 
 ## Script cell
 
+[docs/SCRIPT_RECIPES.md](docs/SCRIPT_RECIPES.md) has ready-to-paste scripts for
+what the page has no buttons for yet (preprocessing chains, PCR/MLR,
+selection inside the folds, interval PLS, grid and nested search, permutation
+tests, sample diagnostics, PLS-DA, calibration transfer, monitoring, readers),
+each printing its expected numbers; `tools/check_recipes.mjs` runs them all in
+the page.
+
 The *Script* card runs JavaScript on the device, so an analysis can be changed
 from code on an iPad without a browser console. It starts with the script
 for the current settings (*Use the settings above* writes it again). A run
