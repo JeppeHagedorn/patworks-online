@@ -164,7 +164,7 @@ fn patworks_transfer_cases() {
                 case["relTol"].as_f64().unwrap(),
             );
             // The dense map gives the same numbers (rounding only).
-            let dense = fitted.dense();
+            let dense = fitted.dense().unwrap();
             for i in 0..x.rows {
                 for j in 0..x.cols {
                     let value: f64 = (0..x.cols)
@@ -427,7 +427,7 @@ fn double_window_is_a_pls_of_stacked_windows() {
     }
     let predictors = Mat::new(response.len(), 2 * half + 1, rows).unwrap();
     let model = Pls::fit(&predictors, &response, 3, false).unwrap();
-    let dense = fitted.dense();
+    let dense = fitted.dense().unwrap();
     for (k, c) in model.coef.iter().enumerate() {
         assert!((dense.get(variable - half + k, variable) - c).abs() < 1e-10);
     }
@@ -459,7 +459,7 @@ fn double_window_is_a_pls_of_stacked_windows() {
         },
     )
     .unwrap();
-    assert_eq!(plain.dense(), explicit.dense());
+    assert_eq!(plain.dense().unwrap(), explicit.dense().unwrap());
     assert_eq!(plain.bias, explicit.bias);
 }
 
@@ -548,4 +548,101 @@ fn validation_follows_patworks() {
         cubic.transform(&point, &[1.0]).unwrap_err().id,
         "MATLAB:chckxy:NotEnoughPts"
     );
+}
+
+/// Review finding: with WithMean the centred standards have rank n - 1, so
+/// NumComponents = n asks for a direction of a round-off singular value.
+/// It is set to zero, so the map equals the one with n - 1 components
+/// (before, Jacobi round-off chose a unit direction: 3.5e-3 apart on beer).
+#[test]
+fn sst_beyond_the_rank_equals_the_rank_map() {
+    let beer = common::load_beer();
+    let cal = matrix(&beer["calibration"]["X"]);
+    let fixture = load("transfer_reference.json");
+    let data = &fixture["synthetic"];
+    let synthetic = (
+        matrix(&data["transferSecondary"]),
+        matrix(&data["transferPrimary"]),
+    );
+    let three = cal.select_rows(&[0, 1, 2]);
+    let mut secondary = three.clone();
+    for (k, v) in secondary.data.iter_mut().enumerate() {
+        *v = 1.02 * *v + 0.01 + 1e-3 * (k as f64).sin();
+    }
+    for (x2, x1) in [(secondary, three), synthetic] {
+        let n = x1.rows;
+        let map = |k: usize| {
+            let options = SstOptions {
+                num_components: k,
+                ..SstOptions::default()
+            };
+            let t = Transfer::spectral_space(&x2, &x1, options).unwrap();
+            (t.dense().unwrap(), t.bias)
+        };
+        let (full, full_bias) = map(n);
+        let (rank, rank_bias) = map(n - 1);
+        let scale = largest_abs(&rank.data).max(1.0);
+        let d = full
+            .data
+            .iter()
+            .zip(&rank.data)
+            .chain(full_bias.iter().zip(&rank_bias))
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(d <= 1e-12 * scale, "n = {n}: {d:e}");
+    }
+}
+
+/// Review findings: maps too large for the engine are refused before
+/// anything is allocated, and a pooling window near usize::MAX pools every
+/// neighbour (it overflowed isize before).
+#[test]
+fn sizes_are_bounded_and_pooling_saturates() {
+    let p = 6000; // 3.6e7 > 2^25 dense values
+    let wide = Mat::new(3, p, (0..3 * p).map(|k| (k as f64 * 0.37).sin()).collect()).unwrap();
+    let ds = Transfer::direct(
+        &wide,
+        &wide,
+        DsOptions {
+            background_correction: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(ds.dense().unwrap_err().id, "patworks:adaptation:TooLarge");
+    let pds = PdsOptions {
+        window_length: usize::MAX,
+        num_components: 1,
+        ..PdsOptions::default()
+    };
+    assert_eq!(
+        Transfer::piecewise(&wide, &wide, pds).unwrap_err().id,
+        "patworks:adaptation:TooLarge"
+    );
+    let x = Mat::new(
+        5,
+        20,
+        (0..100).map(|k| (k as f64 * 0.71).cos() + 2.0).collect(),
+    )
+    .unwrap();
+    let y = Mat::new(
+        5,
+        20,
+        (0..100).map(|k| (k as f64 * 0.53).sin() + 2.0).collect(),
+    )
+    .unwrap();
+    let pooled = |pooling_window| {
+        let options = PdsOptions {
+            window_length: 3,
+            num_components: 2,
+            pooling_window,
+            ..PdsOptions::default()
+        };
+        Transfer::piecewise(&x, &y, options).unwrap()
+    };
+    let all = pooled(41);
+    for huge in [usize::MAX, (u32::MAX as usize) | 1] {
+        let t = pooled(huge);
+        assert_eq!(t.dense().unwrap(), all.dense().unwrap());
+        assert_eq!(t.bias, all.bias);
+    }
 }

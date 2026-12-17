@@ -2401,6 +2401,8 @@ const TRANSFER_CODES = {
   "patworks:estimator:FeatureMismatch": "AXIS_MISMATCH",
   "MATLAB:validators:mustBeFinite": "NON_FINITE",
   "MATLAB:validators:mustBeNonempty": "SHAPE_MISMATCH",
+  "patworks:arguments:Size": "SHAPE_MISMATCH",
+  "patworks:adaptation:TooLarge": "TOO_LARGE",
 };
 
 /** An engine error of the transfer bindings, typed by its PATworks id (kept in details.id). */
@@ -2408,7 +2410,11 @@ function transferError(error, fallback) {
   if (error instanceof PatworksError) return error;
   const message = error?.message ?? String(error);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
-  if (!id) return new PatworksError(fallback, message);
+  if (!id) {
+    // A trap (no PATworks id) can leave the module's memory unusable.
+    const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    return new PatworksError(trapped ? "ENGINE_FAILED" : fallback, trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
+  }
   return new PatworksError(TRANSFER_CODES[id] ?? (id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback), message, { id });
 }
 
@@ -2465,7 +2471,7 @@ function requireFiniteSpectra(dataset, what) {
 }
 
 function checkDataset(dataset, what) {
-  if (!dataset || !(dataset.X instanceof Float64Array) || !Array.isArray(dataset.ids) || !dataset.axis) {
+  if (!(dataset instanceof Dataset)) {
     throw new PatworksError("INVALID_OPTION", `${what} must be a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).`);
   }
 }
@@ -2511,13 +2517,15 @@ class TransferTemplate {
         `The two instruments' standards are on different axes (${describeAxis(primary.axis, primary.axisUnit)}; ${describeAxis(secondary.axis, secondary.axisUnit)}): resample one onto the other's axis with pw.interpolateAxis first.`,
       );
     }
-    // The same samples in another order would pair the wrong spectra.
-    const primaryIds = new Set(primary.ids);
-    const reordered = secondary.ids.every((id) => primaryIds.has(id)) && secondary.ids.some((id, i) => id !== primary.ids[i]);
-    if (reordered) {
+    // An id on both instruments in different rows would pair the wrong
+    // spectra; ids that differ entirely (two naming schemes) are trusted.
+    const primaryRow = new Map(primary.ids.map((id, i) => [id, i]));
+    const crossed = secondary.ids.filter((id, i) => primaryRow.has(id) && primaryRow.get(id) !== i);
+    if (crossed.length) {
       throw new PatworksError(
         "PAIRING_MISMATCH",
-        "The primary and secondary standards have the same ids in a different order; standards are paired row for row, so put them in the same order (secondary.select(primary.ids)).",
+        `Standards are paired row for row, but ${crossed.slice(0, 5).join(", ")}${crossed.length > 5 ? ", ..." : ""} sit in different rows on the two instruments; put them in the same order (secondary.select(primary.ids)).`,
+        { ids: crossed },
       );
     }
     requireFiniteSpectra(primary, "primary standards");
@@ -2583,7 +2591,13 @@ class FittedTransfer {
   /** The map as a dense matrix: transform(X) = X T + bias, T row-major (cols x cols). */
   map() {
     const handle = this.#live();
-    return { T: Float64Array.from(handle.denseMap()), bias: Float64Array.from(handle.bias), size: handle.columns };
+    let T;
+    try {
+      T = Float64Array.from(handle.denseMap());
+    } catch (error) {
+      throw transferError(error, "MAP_FAILED");
+    }
+    return { T, bias: Float64Array.from(handle.bias), size: handle.columns };
   }
 
   /** For a recipe: method, resolved options and the standards' ids (see pw.refitTransfer). */
@@ -2597,7 +2611,7 @@ class FittedTransfer {
         count: this.standards.count,
         primary: { ...this.standards.primary, ids: this.standards.primary.ids.slice() },
         secondary: { ...this.standards.secondary, ids: this.standards.secondary.ids.slice() },
-        axis: { count: axis.length, first: axis[0], last: axis[axis.length - 1], unit: this.axisUnit },
+        axis: { count: axis.length, first: axis[0], last: axis[axis.length - 1], unit: this.axisUnit, values: Array.from(axis) },
       },
     };
   }
@@ -2657,12 +2671,17 @@ export function transferTemplate(description) {
 export async function refitTransfer(description, { primary, secondary } = {}) {
   const template = transferTemplate(description);
   const recorded = description.standards;
-  if (!recorded?.primary?.ids || !recorded?.secondary?.ids) {
-    throw new PatworksError("INVALID_OPTION", "refitTransfer() needs the standards' ids that describe() records.");
+  const idList = (ids) => Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === "string");
+  if (!idList(recorded?.primary?.ids) || !idList(recorded?.secondary?.ids)) {
+    throw new PatworksError("INVALID_OPTION", "refitTransfer() needs the standards' ids that describe() records (lists of id strings).");
+  }
+  const values = recorded.axis?.values;
+  if (!Array.isArray(values) || !values.every((v) => typeof v === "number")) {
+    throw new PatworksError("INVALID_OPTION", "refitTransfer() needs the axis values that describe() records.");
   }
   checkDataset(primary, "primary");
   checkDataset(secondary, "secondary");
-  if (recorded.axis && (recorded.axis.count !== primary.cols || recorded.axis.first !== primary.axis[0] || recorded.axis.last !== primary.axis[primary.cols - 1])) {
+  if (!sameAxis(primary.axis, values)) {
     throw new PatworksError("AXIS_MISMATCH", "These data are not on the axis the transfer was fitted on.");
   }
   return template.fit({ primary: primary.select(recorded.primary.ids), secondary: secondary.select(recorded.secondary.ids) });
@@ -2699,12 +2718,12 @@ export function interpolateAxis(input, options = {}) {
     }
   }
   const isDataset = input instanceof Dataset;
-  const { X, rows } = input ?? {};
-  const cols = input?.cols ?? (rows ? X.length / rows : 0);
-  if (!(X instanceof Float64Array) || !Number.isInteger(rows) || !Number.isInteger(cols)) {
-    throw new PatworksError("INVALID_OPTION", "interpolateAxis() needs a dataset or { X: Float64Array, rows, cols, axis }.");
+  const { X, rows, cols } = plainMatrix(input, "interpolateAxis()", ", axis");
+  const given = input.axis ?? [];
+  if (!(Array.isArray(given) || ArrayBuffer.isView(given)) || !Array.from(given).every((v) => typeof v === "number")) {
+    throw new PatworksError("INVALID_OPTION", "The axis must be a list of numbers: one per column, or one per value of X (an axis per row).");
   }
-  const axis = Float64Array.from(input.axis ?? []);
+  const axis = Float64Array.from(given);
   const grid = Float64Array.from(commonXAxis);
   let out;
   try {
@@ -2716,6 +2735,20 @@ export function interpolateAxis(input, options = {}) {
   return new Dataset({ ...input, axis: grid, X: out });
 }
 
+/** { X, rows, cols } of a dataset or a plain matrix object, checked: X.length must be rows * cols. */
+function plainMatrix(input, name, extra = "") {
+  if (input instanceof Dataset) return { X: input.X, rows: input.rows, cols: input.cols };
+  const { X, rows, cols } = input ?? {};
+  const count = (v) => Number.isSafeInteger(v) && v >= 0;
+  if (!(X instanceof Float64Array) || !count(rows) || !count(cols)) {
+    throw new PatworksError("INVALID_OPTION", `${name} needs a dataset or { X: Float64Array, rows, cols${extra} } with whole-number rows and cols.`);
+  }
+  if (X.length !== rows * cols) {
+    throw new PatworksError("SHAPE_MISMATCH", `${name}: X has ${X.length} values, not rows x cols = ${rows} x ${cols}.`, { id: "patworks:arguments:Size" });
+  }
+  return { X, rows, cols };
+}
+
 /**
  * A reference value, MATLAB-shaped: a number; a flat list (one value per
  * variable, e.g. a reference spectrum); or nested lists [[...]] read as a
@@ -2725,20 +2758,21 @@ export function interpolateAxis(input, options = {}) {
  */
 function referenceArray(value, name, rows, cols) {
   const fail = (message, id = "patworks:adaptation:InvalidMetadataValue") => new PatworksError("INVALID_OPTION", `${message} (${id})`, { id });
-  const numeric = (v) => typeof v === "number";
+  // MATLAB's metadataArray takes logical values as 0 and 1.
+  const numeric = (v) => typeof v === "number" || typeof v === "boolean";
   let shape;
   let data;
   if (numeric(value)) {
     shape = [1, 1];
-    data = [value];
-  } else if (ArrayBuffer.isView(value) || (Array.isArray(value) && value.every(numeric))) {
-    data = Array.from(value);
+    data = [Number(value)];
+  } else if ((ArrayBuffer.isView(value) && !(value instanceof DataView)) || (Array.isArray(value) && value.every(numeric))) {
+    data = Array.from(value, Number);
     shape = [1, data.length];
   } else if (Array.isArray(value) && value.length && value.every((r) => (Array.isArray(r) || ArrayBuffer.isView(r)) && Array.from(r).every(numeric))) {
     const width = value[0].length;
     if (!value.every((r) => r.length === width)) throw fail(`${name} rows must have equal lengths.`);
     shape = [value.length, width];
-    data = value.flatMap((r) => Array.from(r));
+    data = value.flatMap((r) => Array.from(r, Number));
   } else {
     throw fail(`${name} must be a real numeric scalar or nonempty two-dimensional array.`);
   }
@@ -2755,11 +2789,7 @@ function referenceArray(value, name, rows, cols) {
 
 function referenceHelper(name, key, operation, check) {
   return (input, value) => {
-    const { X, rows } = input ?? {};
-    const cols = input?.cols ?? (rows ? X?.length / rows : 0);
-    if (!(X instanceof Float64Array) || !Number.isInteger(rows) || !Number.isInteger(cols)) {
-      throw new PatworksError("INVALID_OPTION", `${name}() needs a dataset or { X: Float64Array, rows, cols }.`);
-    }
+    const { X, rows, cols } = plainMatrix(input, `${name}()`);
     const reference = referenceArray(value, key, rows, cols);
     check?.(reference);
     const out = new Float64Array(rows * cols);

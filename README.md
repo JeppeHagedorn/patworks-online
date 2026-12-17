@@ -389,20 +389,25 @@ Options use PATworks' names in camelCase (MATLAB's capitalisation works too)
 and are checked as PATworks' constructors check them; errors carry
 PATworks' identifier in `details.id` (`patworks:adaptation:TooManyComponents`
 is `COMPONENTS_UNAVAILABLE`, `SourceSize` is `SHAPE_MISMATCH`). The
-standards are paired row for row, as in PATworks; the API refuses the same
-ids in a different order (`PAIRING_MISMATCH`), a different number of rows,
-and standards on two different axes (`AXIS_MISMATCH`: resample first, see
-below). `transform` refuses spectra on any other axis. `transfer.map()`
-gives the fitted map as a dense matrix, `X T + bias`.
+standards are paired row for row, as in PATworks; the API refuses an id
+that sits in different rows on the two instruments (`PAIRING_MISMATCH`; two
+entirely different id schemes are paired by row), a different number of
+rows, and standards on two different axes (`AXIS_MISMATCH`: resample first,
+see below). `transform` refuses spectra on any other axis. `transfer.map()`
+gives the fitted map as a dense matrix, `X T + bias`. A map is limited to
+2²⁵ values (256 MiB): `map()` of more than 5792 variables, and PDS whose
+local maps or pooled windows would hold more, are refused (`TOO_LARGE`)
+before anything is allocated, so the engine never runs out of memory; a
+failure of the WebAssembly engine itself is `ENGINE_FAILED` (reload).
 
 **In a recipe** a fitted transfer is its `describe()`: the method, every
 option resolved, the number of standards, their ids on each instrument (with
-each dataset's name and source digest) and the axis, but not the fitted
-map, which is as large as the axis squared (dense PDS, DS) and is
+each dataset's name and source digest) and the axis (its values too), but
+not the fitted map, which is as large as the axis squared (dense PDS, DS) and is
 recomputed from the standards. `pw.refitTransfer(description, { primary,
 secondary })` picks the standards from the two datasets by id, in the
-recorded order, and refits;
-the fit is deterministic, so the map is the same bit for bit (checked).
+recorded order, checks that the data are on the recorded axis, value for
+value, and refits; the fit is deterministic, so the map is the same bit for bit (checked).
 `pw.transferTemplate(description)` rebuilds the unfitted method.
 
 **Resampling onto a common axis.** `pw.interpolateAxis(dataset, {
@@ -419,7 +424,9 @@ ranges or set the fills.
 `divideByReference`, `scaleByFactor` and `addOffset` port PATworks' helpers
 of the same names: the value is a number, a flat list (one per variable, a
 reference spectrum) or nested lists read as a MATLAB matrix (1 × p, n × 1:
-one per spectrum, n × p); `divideByReference` refuses zeros.
+one per spectrum, n × p); booleans count as 1 and 0, as MATLAB's logicals
+do; `divideByReference` refuses zeros. A plain `{ X, rows, cols }` must
+have exactly rows × cols values.
 
 Checked (`cargo test`, `tools/check_transfer.mjs` through the WebAssembly
 module): all 29 numeric `adaptation_*` cases of PATworks'
@@ -453,8 +460,8 @@ beers as transfer standards, the primary SNV + 4-LV PLS1 model:
 
 Predictions agree with the NumPy reference (NIPALS PLS there, IKPLS here) to
 7·10⁻¹³ % Plato. SST below the primary RMSEP is chance on 20 test beers, not
-a better model. The transfer code adds about 49 kB to the WebAssembly module
-(DS, PDS and SST 39 kB, the interpolators 10 kB).
+a better model. The transfer code adds about 55 kB to the WebAssembly module
+(DS, PDS and SST about 45 kB, the interpolators 10 kB).
 
 `patworks.io.FeatureSchema` is not ported: it checks that new spectra have
 the calibration axis, column order and units (or reorders named columns) and
@@ -1183,17 +1190,21 @@ identifiers. Indices and fold numbers are 0-based.
   fitted without `Metadata.XSource` warn `MissingSource` and return the
   spectra unchanged; `fit()` here requires `{ primary, secondary }` (so the
   three `*_identity` reference cases are skipped). The API also refuses
-  standards on two different axes, the same ids in a different order, and
-  NaN in the standards or in the spectra to map; PATworks pairs any two
-  matrices of one size. PDS always keeps its local coefficients in band form
+  standards on two different axes, an id in different rows on the two
+  instruments, and NaN in the standards or in the spectra to map; PATworks
+  pairs any two matrices of one size. Maps above 2²⁵ values are refused
+  (`TOO_LARGE`, above). PDS always keeps its local coefficients in band form
   (`storage` is accepted and recorded but changes only PATworks' memory
   layout; there is no `CoefBand`, `InteriorStart` or `InteriorEnd`), and
   `map()` gives SST's effective map (with the SD scaling), not PATworks'
   unscaled `T`. MATLAB's `rcond` estimate is computed exactly in
   `uncenteredPLS1` (it chooses between `\` and `pinv`, only for nearly
   singular windows). SST asked for more components than the standards'
-  rank uses a zero direction where LAPACK returns an arbitrary one, as for
-  PCA. Warnings are text in `transfer.warnings`, not MATLAB warnings.
+  rank (NumComponents equal to the number of standards, with the default
+  WithMean) sets the directions of round-off singular values (at most
+  max(n, 2p)·eps·s₁) to zero, so the map is the one with the rank's count;
+  LAPACK returns arbitrary unit directions there, so PATworks' map depends
+  on round-off. Warnings are text in `transfer.warnings`, not MATLAB warnings.
 - **`interpolateAxis` needs finite spectra** (PATworks' transformers check
   `mustBeFinite`) and gives cubic and pchip an error for a one-point axis,
   as MATLAB's `spline` does; `NJobs` (parallel rows) is not ported.

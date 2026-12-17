@@ -121,6 +121,35 @@ pub struct Transfer {
     pub unstable_windows: usize,
 }
 
+/// The most values a fitted map may hold: a dense p x p map, PDS's local
+/// coefficients, or one PDS window's stacked predictors (2^25 values,
+/// 256 MiB). Larger maps are refused before anything is allocated, so a
+/// WebAssembly engine (4 GiB at most) never runs out of memory.
+pub const MAX_MAP_VALUES: usize = 1 << 25;
+
+fn too_large(what: &str, values: f64) -> Error {
+    Error::new(
+        "patworks:adaptation:TooLarge",
+        format!(
+            "{what} would hold {values:.0} values ({:.0} MiB); at most {MAX_MAP_VALUES} (256 MiB) are allowed. Narrow the axis or the window.",
+            values * 8.0 / 1048576.0
+        ),
+    )
+}
+
+/// `len` zeros, refused when above [`MAX_MAP_VALUES`] or not allocatable.
+fn zeros_checked(len: usize, what: &str) -> Result<Vec<f64>> {
+    if len > MAX_MAP_VALUES {
+        return Err(too_large(what, len as f64));
+    }
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(len)
+        .map_err(|_| too_large(what, len as f64))?;
+    values.resize(len, 0.0);
+    Ok(values)
+}
+
 fn invalid(id: &'static str, message: impl Into<String>) -> Error {
     Error::new(id, message)
 }
@@ -266,10 +295,38 @@ impl Transfer {
                 ),
             ));
         }
-        let pool = (pooling_window - 1) / 2;
+        // Neighbours beyond the axis never qualify: clamping keeps the
+        // offsets of pooled_windows within isize.
+        let pool = ((pooling_window - 1) / 2).min(p);
+        // Sizes before any work: every local map's coefficients, and the
+        // largest window of stacked predictors.
+        let mut total = 0f64;
+        let mut largest = 0f64;
+        for variable in 0..p {
+            let first = variable.saturating_sub(half_width);
+            let last = variable.saturating_add(half_width).min(p - 1);
+            let width = (last - first + 1) as f64;
+            let neighbours = if pool == 0 {
+                1.0
+            } else {
+                let (lo, hi) = (variable - first, last - variable);
+                let from = lo.max(variable.saturating_sub(pool));
+                let to = (p - 1 - hi).min(variable + pool);
+                (to + 1 - from) as f64
+            };
+            total += width;
+            largest = largest.max(width * neighbours * samples as f64);
+        }
+        if total > MAX_MAP_VALUES as f64 {
+            return Err(too_large("The local PDS maps", total));
+        }
+        if largest > MAX_MAP_VALUES as f64 {
+            return Err(too_large("A pooled PDS window", largest));
+        }
         let mut start = Vec::with_capacity(p);
         let mut offset = Vec::with_capacity(p + 1);
-        let mut coefficients = Vec::new();
+        let mut coefficients = zeros_checked(total as usize, "The local PDS maps")?;
+        coefficients.clear();
         let mut bias = vec![0.0; p];
         let mut unstable = 0usize;
         let mut fewest = count;
@@ -383,7 +440,21 @@ impl Transfer {
                 ),
             ));
         }
-        let directions = svd_econ(&combined).v; // 2p x k
+        let svd = svd_econ(&combined);
+        let mut directions = svd.v; // 2p x k
+                                    // Directions of singular values at round-off level (more components
+                                    // than the standards' rank, e.g. NumComponents = n with WithMean)
+                                    // are arbitrary; they are set to zero, as DS drops them, so the map
+                                    // equals the one with the rank's count of components.
+        let largest = svd.s.first().copied().unwrap_or(0.0);
+        let tolerance = n.max(2 * p) as f64 * largest * f64::EPSILON;
+        for (c, s) in svd.s.iter().enumerate().take(directions.cols) {
+            if *s <= tolerance {
+                for j in 0..2 * p {
+                    directions.data[j * directions.cols + c] = 0.0;
+                }
+            }
+        }
         let mut p1 = Mat::zeros(count, p);
         let mut p2 = Mat::zeros(count, p);
         for c in 0..count {
@@ -521,9 +592,17 @@ impl Transfer {
     }
 
     /// The map as a dense p x p matrix T, so that `transform(X) = X T + bias`.
-    pub fn dense(&self) -> Mat {
+    /// Refused (`patworks:adaptation:TooLarge`) above [`MAX_MAP_VALUES`].
+    pub fn dense(&self) -> Result<Mat> {
         let p = self.columns;
-        let mut t = Mat::zeros(p, p);
+        let len = p
+            .checked_mul(p)
+            .ok_or_else(|| too_large("The dense map", (p as f64) * (p as f64)))?;
+        let mut t = Mat {
+            rows: p,
+            cols: p,
+            data: zeros_checked(len, "The dense map")?,
+        };
         match &self.map {
             TransferMap::Direct { v, b } => {
                 for i in 0..p {
@@ -564,7 +643,7 @@ impl Transfer {
                 }
             }
         }
-        t
+        Ok(t)
     }
 }
 

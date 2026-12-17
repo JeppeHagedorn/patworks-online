@@ -2,10 +2,42 @@
 //! resampling (`patworks_core::interpolate`). Options arrive checked and
 //! resolved by `web/patworks.js`; counts cross as JS numbers (see `whole`).
 
-use super::{js_error, matrix_of, whole};
+use super::{js_error, number, whole};
 use patworks_core::interpolate::{Fill, Interpolator, Method};
 use patworks_core::transfer::{DsOptions, PdsOptions, SstOptions, Transfer};
+use patworks_core::{Error, Mat};
 use wasm_bindgen::prelude::*;
+
+/// A row-major matrix whose shape crosses as JS numbers; a wrong count of
+/// values is reported with the numbers given (not clamped to usize).
+fn shaped(x: &[f64], rows: f64, cols: f64) -> Result<Mat, JsError> {
+    let (r, c) = (whole("rows", rows, 0)?, whole("cols", cols, 0)?);
+    if rows * cols != x.len() as f64 || r.checked_mul(c) != Some(x.len()) {
+        return Err(js_error(Error::new(
+            "patworks:arguments:Size",
+            format!(
+                "Expected {} x {} values, received {}.",
+                number(rows),
+                number(cols),
+                x.len()
+            ),
+        )));
+    }
+    Mat::new(r, c, x.to_vec()).map_err(js_error)
+}
+
+/// A count as given, for messages: above usize::MAX `whole` clamps it, and
+/// the engine's message would show the clamped value.
+fn given(result: Result<Transfer, Error>, count: f64) -> Result<TransferModel, JsError> {
+    result.map(TransferModel).map_err(|mut error| {
+        if count > usize::MAX as f64 {
+            error.message = error
+                .message
+                .replace(&usize::MAX.to_string(), &number(count));
+        }
+        js_error(error)
+    })
+}
 
 /// A fitted transfer map from the secondary to the primary instrument.
 #[wasm_bindgen]
@@ -27,8 +59,8 @@ impl TransferModel {
             background_correction,
         };
         Transfer::direct(
-            &matrix_of(secondary, rows, cols)?,
-            &matrix_of(primary, rows, cols)?,
+            &shaped(secondary, rows, cols)?,
+            &shaped(primary, rows, cols)?,
             options,
         )
         .map(TransferModel)
@@ -56,13 +88,14 @@ impl TransferModel {
             pooling_window: whole("PoolingWindow", pooling_window, 1)?,
             background_correction,
         };
-        Transfer::piecewise(
-            &matrix_of(secondary, rows, cols)?,
-            &matrix_of(primary, rows, cols)?,
-            options,
+        given(
+            Transfer::piecewise(
+                &shaped(secondary, rows, cols)?,
+                &shaped(primary, rows, cols)?,
+                options,
+            ),
+            num_components,
         )
-        .map(TransferModel)
-        .map_err(js_error)
     }
 
     /// `SpectralSpaceTransform`.
@@ -82,26 +115,28 @@ impl TransferModel {
             with_mean,
             with_std,
         };
-        Transfer::spectral_space(
-            &matrix_of(secondary, rows, cols)?,
-            &matrix_of(primary, rows, cols)?,
-            options,
+        given(
+            Transfer::spectral_space(
+                &shaped(secondary, rows, cols)?,
+                &shaped(primary, rows, cols)?,
+                options,
+            ),
+            num_components,
         )
-        .map(TransferModel)
-        .map_err(js_error)
     }
 
     /// Map secondary spectra (rows x cols, the standards' width) into the
     /// primary space.
     pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
-        let x = matrix_of(x, rows, self.0.columns as f64)?;
+        let x = shaped(x, rows, self.0.columns as f64)?;
         Ok(self.0.transform(&x).map_err(js_error)?.data)
     }
 
     /// The dense p x p map T (row-major): transform(X) = X T + bias.
+    /// Refused above 2^25 values (`patworks:adaptation:TooLarge`).
     #[wasm_bindgen(js_name = denseMap)]
-    pub fn dense_map(&self) -> Vec<f64> {
-        self.0.dense().data
+    pub fn dense_map(&self) -> Result<Vec<f64>, JsError> {
+        Ok(self.0.dense().map_err(js_error)?.data)
     }
 
     #[wasm_bindgen(getter)]
@@ -150,6 +185,6 @@ pub fn interpolate_axis(
         fill(right),
     )
     .map_err(js_error)?;
-    let x = matrix_of(x, rows, cols)?;
+    let x = shaped(x, rows, cols)?;
     Ok(interpolator.transform(&x, axis).map_err(js_error)?.data)
 }

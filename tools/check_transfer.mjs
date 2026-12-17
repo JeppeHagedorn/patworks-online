@@ -283,6 +283,64 @@ const resampled = pw.interpolateAxis(test, { commonXAxis: Array.from({ length: 5
 check("interpolateAxis returns a dataset on the common axis", resampled instanceof pw.Dataset && resampled.cols === 50 && resampled.axis[0] === 1100 && resampled.ids.join() === test.ids.join());
 const blank = pw.subtractReference(test, Array.from(test.axis, () => 0.1));
 check("subtractReference with a reference spectrum returns a dataset", blank instanceof pw.Dataset && Math.abs(blank.X[3] - (test.X[3] - 0.1)) === 0);
+// Review findings on b3c7077 (each failed there).
+const det = (rows, cols, seed, ids) =>
+  new pw.Dataset({
+    name: `d${seed}`, axis: Float64Array.from({ length: cols }, (_, j) => j + 1), axisName: "x", axisUnit: "", responseName: "y", responseUnit: "",
+    X: Float64Array.from({ length: rows * cols }, (_, k) => 2 + Math.sin(0.37 * k * seed + seed)), y: new Float64Array(rows),
+    ids: ids ?? Array.from({ length: rows }, (_, i) => `S${i + 1}`), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i),
+  });
+{
+  const three = cal.take([0, 1, 2]);
+  const secondary3 = new pw.Dataset({ ...three, X: Float64Array.from(three.X, (v, k) => 1.02 * v + 0.01 + 1e-3 * Math.sin(k)) });
+  const mapOf = async (k) => (await pw.spectralSpaceTransform({ numComponents: k }).fit({ primary: three, secondary: secondary3 })).map();
+  const [m2, m3] = [await mapOf(2), await mapOf(3)];
+  let d = 0;
+  m2.T.forEach((v, i) => (d = Math.max(d, Math.abs(v - m3.T[i]))));
+  m2.bias.forEach((v, i) => (d = Math.max(d, Math.abs(v - m3.bias[i]))));
+  check(`SST with numComponents = standards (rank + 1) equals the rank's map (${d.toExponential(1)})`, d < 1e-12);
+}
+{
+  const masked = await outcome(() => pw.scaleByFactor({ X: Float64Array.from([1, 2, 3, 4, 5, 6]), rows: 2, cols: 3 }, [true, false, true]).X.join());
+  const scalar = await outcome(() => pw.scaleByFactor({ X: Float64Array.from([1, 2]), rows: 1, cols: 2 }, true).X.join());
+  check("reference helpers take booleans as 1 and 0 (metadataArray)", masked.value === "1,0,3,4,0,6" && scalar.value === "1,2", masked.error?.message);
+}
+const wideTransfer = await pw.directStandardization().fit({ primary: det(3, 6000, 1), secondary: det(3, 6000, 2) });
+await expectCode("map() of a 6000-variable transfer (3.6e7 values)", () => wideTransfer.map(), "TOO_LARGE");
+check("the engine still works after the refusal", (await outcome(() => wideTransfer.transform(det(2, 6000, 3)))).value?.rows === 2);
+wideTransfer.dispose();
+await expectCode("PDS with windowLength 1e9 on 6000 variables", () => pw.piecewiseDirectStandardization({ windowLength: 1e9, numComponents: 1 }).fit({ primary: det(3, 6000, 1), secondary: det(3, 6000, 2) }), "TOO_LARGE");
+{
+  const [a, b] = [det(5, 20, 1), det(5, 20, 2)];
+  const mapped = async (poolingWindow) => (await (await pw.piecewiseDirectStandardization({ windowLength: 3, poolingWindow }).fit({ primary: a, secondary: b })).transform(b)).X;
+  const all = await mapped(41);
+  let same = true;
+  for (const huge of [4294967295, 2 ** 32 + 5, Number.MAX_SAFE_INTEGER]) {
+    const run = await outcome(() => mapped(huge));
+    same &&= !run.error && run.value.every((v, i) => Object.is(v, all[i]));
+  }
+  check("poolingWindow of 2^32 - 1 and more pools every neighbour, as 41 does", same);
+}
+await expectCode("standards with partly shared ids in other rows", () => pw.directStandardization().fit({ primary: det(5, 20, 1), secondary: det(5, 20, 2, ["S2", "S1", "S3", "S4", "X"]) }), "PAIRING_MISMATCH");
+check("disjoint id schemes are paired by row", (await pw.directStandardization().fit({ primary: det(5, 20, 1), secondary: det(5, 20, 2, ["A", "B", "C", "D", "E"]) })).standards.count === 5);
+{
+  const [a, b] = [det(6, 30, 1), det(6, 30, 2)];
+  const d = (await pw.piecewiseDirectStandardization({ windowLength: 3 }).fit({ primary: a, secondary: b })).describe();
+  const moved = (x) => new pw.Dataset({ ...x, axis: Float64Array.from(x.axis, (v, j) => (j === 5 ? 6.5 : v)) });
+  await expectCode("refitTransfer on an axis with the same ends", () => pw.refitTransfer(d, { primary: moved(a), secondary: moved(b) }), "AXIS_MISMATCH");
+  await expectCode("refitTransfer with ids that are not a list", () => pw.refitTransfer({ ...d, standards: { ...d.standards, primary: { ids: "S1" } } }, { primary: a, secondary: b }), "INVALID_OPTION");
+}
+await expectCode("reference helper with X shorter than rows x cols", () => pw.subtractReference({ X: Float64Array.from([1, 2, 3, 4]), rows: 2, cols: 3 }, 2), "SHAPE_MISMATCH");
+await expectCode("reference helper with X longer than rows x cols", () => pw.addOffset({ X: new Float64Array(7), rows: 2, cols: 3 }, 2), "SHAPE_MISMATCH");
+await expectCode("transform() of a plain object", () => results.ds.transfer.transform({ ...testSecondary, axis: Array.from(testSecondary.axis), X: testSecondary.X, ids: testSecondary.ids, rows: testSecondary.rows }), "INVALID_OPTION");
+await expectCode("fit() with a plain object as primary", () => pw.directStandardization().fit({ primary: { X: std1.X, ids: std1.ids, axis: std1.axis }, secondary: std2 }), "INVALID_OPTION");
+{
+  const { error } = await outcome(() => pw.piecewiseDirectStandardization({ numComponents: 1e300 }).fit({ primary: det(5, 20, 1), secondary: det(5, 20, 2) }));
+  check("numComponents 1e300 is reported as given", error?.code === "COMPONENTS_UNAVAILABLE" && /1e\+?300/.test(error.message), error?.message);
+  const rows = 2 ** 32 + 2;
+  const run = await outcome(() => pw.interpolateAxis({ X: new Float64Array(8), rows, cols: 4, axis: [1, 2, 3, 4] }, { commonXAxis: [1.5, 2.5] }));
+  check("interpolateAxis with 2^32 + 2 rows is refused with the count given", run.error?.code === "SHAPE_MISMATCH" && run.error.message.includes(String(rows)), run.error?.message);
+}
 pds.dispose();
 await expectCode("disposed transfer", () => pds.transform(testSecondary), "STALE_HANDLE");
 for (const r of Object.values(results)) r.transfer?.dispose();

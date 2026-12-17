@@ -3248,6 +3248,7 @@ export class TransferModel {
     }
     /**
      * The dense p x p map T (row-major): transform(X) = X T + bias.
+     * Refused above 2^25 values (`patworks:adaptation:TooLarge`).
      * @returns {Float64Array}
      */
     denseMap() {
@@ -3256,6 +3257,11 @@ export class TransferModel {
             wasm.transfermodel_denseMap(retptr, this.__wbg_ptr);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
             var v1 = getArrayF64FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_0(r0, r1 * 8, 8);
             return v1;
