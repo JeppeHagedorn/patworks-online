@@ -274,7 +274,7 @@ fn standardise(x: &Mat, mean: &[f64], scale: &[f64]) -> Mat {
 /// The `position`-th smallest (1-based) of `values`, NaN sorted last.
 fn order_statistic(values: &[f64], position: usize) -> f64 {
     let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    crate::sort::sort_f64(&mut sorted);
     let mut finite: Vec<f64> = sorted.iter().cloned().filter(|v| !v.is_nan()).collect();
     finite.extend(sorted.iter().filter(|v| v.is_nan()));
     finite[position - 1]
@@ -297,7 +297,7 @@ fn map_prefix(error: Error, message: &str) -> Error {
 fn bins(values: &[f64], num_bins: usize) -> Vec<f64> {
     let n = values.len();
     let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    crate::sort::sort_f64(&mut sorted);
     let (first, last) = (sorted[0], sorted[n - 1]);
     let mut edges = vec![f64::NEG_INFINITY];
     if first != last {
@@ -314,7 +314,7 @@ fn bins(values: &[f64], num_bins: usize) -> Vec<f64> {
                 interior.push(value);
             }
         }
-        interior.sort_by(f64::total_cmp);
+        crate::sort::sort_f64(&mut interior);
         interior.dedup();
         edges.extend(interior);
     }

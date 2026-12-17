@@ -20,7 +20,6 @@
 
 use crate::error::{Error, Result};
 use crate::feature_selection::{selectivity_ratios, vip_scores};
-use crate::interval_pls::sort_by_keys;
 use crate::matrix::Mat;
 use crate::pls::Pls;
 
@@ -207,7 +206,7 @@ pub fn score_support_mask(
     // sort(values, 'descend'): stable, equal values keep column order.
     let mut by_value: Vec<usize> = eligible.clone();
     let negated: Vec<f64> = scores.iter().map(|v| -v).collect();
-    sort_by_keys(&mut by_value, &negated);
+    crate::sort::sort_by_f64_keys(&mut by_value, &negated);
     // A gap within the tolerance (or Inf - Inf) continues a run of ties;
     // ties keep column order.
     let mut order: Vec<usize> = Vec::with_capacity(by_value.len());
@@ -219,7 +218,7 @@ pub fn score_support_mask(
         };
         if ends {
             let mut run = by_value[run_start..k2].to_vec();
-            run.sort_unstable();
+            crate::sort::sort_usize(&mut run);
             order.extend(run);
             run_start = k2;
         }

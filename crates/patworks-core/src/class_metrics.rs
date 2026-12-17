@@ -155,7 +155,9 @@ impl Labels {
     /// Positions 0..len in label order (one O(n log n) sort).
     fn sorted_order(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.len()).collect();
-        order.sort_unstable_by(|&a, &b| self.cmp_with(a, self, b).then(a.cmp(&b)));
+        crate::sort::sort_indices_by(&mut order, &mut |a, b| {
+            self.cmp_with(a, self, b).then(a.cmp(&b))
+        });
         order
     }
 

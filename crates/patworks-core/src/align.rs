@@ -351,7 +351,7 @@ pub fn align_measurements(
     }
     for (r, rows) in members.iter().enumerate() {
         let mut sorted: Vec<f64> = rows.iter().map(|&i| scan_t[i]).collect();
-        sorted.sort_by(f64::total_cmp);
+        crate::sort::sort_f64(&mut sorted);
         if sorted.windows(2).any(|w| w[1] - w[0] == 0.0) {
             return Err(error(
                 "patworks:monitoring:AlignDuplicateTime",

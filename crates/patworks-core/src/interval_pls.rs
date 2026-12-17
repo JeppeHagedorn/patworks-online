@@ -65,7 +65,7 @@ fn resolve_features(spec: &FeatureSpec, p: usize) -> Result<Vec<usize>> {
                 .all(|v| v.is_finite() && *v >= 0.0 && *v < p as f64 && v.fract() == 0.0) =>
         {
             let mut out: Vec<usize> = values.iter().map(|v| *v as usize).collect();
-            out.sort_unstable();
+            crate::sort::sort_usize(&mut out);
             out.dedup();
             Ok(out)
         }
@@ -203,7 +203,7 @@ pub fn interval_windows(
 /// `setdiff(union(window, mandatory), excluded)`, sorted.
 fn window_features(window: &[usize], mandatory: &[usize], excluded: &[usize]) -> Vec<usize> {
     let mut out: Vec<usize> = window.iter().chain(mandatory).copied().collect();
-    out.sort_unstable();
+    crate::sort::sort_usize(&mut out);
     out.dedup();
     out.retain(|j| !excluded.contains(j));
     out
@@ -370,7 +370,7 @@ fn check_components(components: &[usize]) -> Result<()> {
         ));
     }
     let mut sorted = components.to_vec();
-    sorted.sort_unstable();
+    crate::sort::sort_usize(&mut sorted);
     sorted.dedup();
     if sorted.len() != components.len() {
         return Err(Error::new(
@@ -382,36 +382,6 @@ fn check_components(components: &[usize]) -> Result<()> {
 }
 
 // ------------------------------------------------------------------ folds
-
-/// Stable sort of `indices` by ascending `keys[index]` (no NaN keys): equal
-/// keys keep their order. A small merge sort shared by the ranks, TopK and
-/// the median, instead of one monomorphised library sort per comparator.
-pub(crate) fn sort_by_keys(indices: &mut [usize], keys: &[f64]) {
-    let n = indices.len();
-    let mut buffer = indices.to_vec();
-    let mut width = 1;
-    while width < n {
-        let mut start = 0;
-        while start < n {
-            let middle = (start + width).min(n);
-            let end = (start + 2 * width).min(n);
-            let (mut i, mut j) = (start, middle);
-            for slot in &mut buffer[start..end] {
-                let take_left = j >= end || (i < middle && keys[indices[i]] <= keys[indices[j]]);
-                if take_left {
-                    *slot = indices[i];
-                    i += 1;
-                } else {
-                    *slot = indices[j];
-                    j += 1;
-                }
-            }
-            start = end;
-        }
-        indices.copy_from_slice(&buffer);
-        width *= 2;
-    }
-}
 
 /// One training/test split.
 #[derive(Clone, Debug, PartialEq)]
@@ -430,7 +400,7 @@ pub fn splits_from_fold_ids(fold_ids: &[usize], n: usize) -> Result<Vec<Split>> 
         ));
     }
     let mut values = fold_ids.to_vec();
-    values.sort_unstable();
+    crate::sort::sort_usize(&mut values);
     values.dedup();
     if values.len() < 2 {
         return Err(Error::new(
@@ -844,7 +814,7 @@ fn path_search(
             Direction::Maximize => -r.selection_score,
         })
         .collect();
-    sort_by_keys(&mut ranked, &signed);
+    crate::sort::sort_by_f64_keys(&mut ranked, &signed);
     for (place, r) in ranked.into_iter().enumerate() {
         rows[r].rank = Some(place + 1);
     }
@@ -1171,7 +1141,7 @@ impl MultiState<'_> {
             for &w in set {
                 features.extend_from_slice(&self.intervals[w]);
             }
-            features.sort_unstable();
+            crate::sort::sort_usize(&mut features);
             features.dedup();
             self.records.push(SubsetRecord {
                 intervals: set.clone(),
@@ -1408,7 +1378,7 @@ pub fn multi_interval_pls_search(
                         .map(|&w| {
                             let mut set = current.clone();
                             set.push(w);
-                            set.sort_unstable();
+                            crate::sort::sort_usize(&mut set);
                             set
                         })
                         .collect()
@@ -1632,7 +1602,7 @@ impl IntervalPlsSelector {
                 "MaxIntervals must be at least MinIntervals.",
             ));
         }
-        self.components.sort_unstable();
+        crate::sort::sort_usize(&mut self.components);
         self.components.dedup();
         Ok(self)
     }
@@ -1812,19 +1782,6 @@ mod tests {
             interval_steps(10, &[5], &[], &spec, None, None).unwrap(),
             vec![vec![5, 6, 7, 8, 9]]
         );
-    }
-
-    #[test]
-    fn sort_by_keys_is_stable() {
-        let keys = [3.0, 1.0, 2.0, 1.0, f64::INFINITY, -0.0, 0.0, 2.0];
-        let mut idx: Vec<usize> = (0..keys.len()).collect();
-        sort_by_keys(&mut idx, &keys);
-        assert_eq!(idx, vec![5, 6, 1, 3, 2, 7, 0, 4]);
-        let mut one = vec![0];
-        sort_by_keys(&mut one, &[1.0]);
-        assert_eq!(one, vec![0]);
-        let mut none: Vec<usize> = vec![];
-        sort_by_keys(&mut none, &[]);
     }
 
     #[test]

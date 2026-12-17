@@ -305,7 +305,7 @@ pub fn latent_diagnostics(
         None => None,
         Some(c) => {
             let mut seen = c.to_vec();
-            seen.sort_unstable();
+            crate::sort::sort_usize(&mut seen);
             seen.dedup();
             if c.is_empty() || seen.len() != c.len() || c.iter().any(|&k| k < 1 || k > g.count) {
                 return Err(Error::new(

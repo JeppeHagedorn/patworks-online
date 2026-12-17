@@ -295,7 +295,7 @@ fn correct(prediction: &Mat, intercept: &[f64], slope: &[f64]) -> Mat {
 /// of an even count, `a + (b - a)/2` unless their signs differ).
 pub(crate) fn median(values: &[f64]) -> f64 {
     let mut order: Vec<usize> = (0..values.len()).collect();
-    crate::interval_pls::sort_by_keys(&mut order, values);
+    crate::sort::sort_by_f64_keys(&mut order, values);
     let sorted: Vec<f64> = order.iter().map(|&i| values[i]).collect();
     let n = sorted.len();
     if n % 2 == 1 {

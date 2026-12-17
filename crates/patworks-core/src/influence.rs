@@ -542,7 +542,7 @@ pub fn regression_influence(
                 ));
             }
             let mut seen = counts.clone();
-            seen.sort_unstable();
+            crate::sort::sort_usize(&mut seen);
             seen.dedup();
             if counts.is_empty()
                 || seen.len() != counts.len()
@@ -766,7 +766,7 @@ fn influence_refit(
         None => (0..n).collect(),
         Some(rows) => {
             let mut seen = rows.to_vec();
-            seen.sort_unstable();
+            crate::sort::sort_usize(&mut seen);
             seen.dedup();
             if rows.iter().any(|&r| r >= n) || seen.len() != rows.len() {
                 return Err(Error::new(

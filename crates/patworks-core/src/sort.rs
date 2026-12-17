@@ -11,7 +11,8 @@
 //! values that compare equal are indistinguishable (under `f64::total_cmp`
 //! only identical bit patterns are equal), so a stable and an unstable sort
 //! give the same result. Sort indices or records whose ties must keep their
-//! order with [`sort_indices_by`], which is stable.
+//! order with [`sort_indices_by`] or, by `f64` keys, [`sort_by_f64_keys`] /
+//! [`order_by_f64_keys`]; both are stable.
 
 use std::cmp::Ordering;
 
@@ -36,6 +37,46 @@ pub fn sort_indices_by(indices: &mut [usize], compare: &mut dyn FnMut(usize, usi
     indices.sort_by(|a, b| compare(*a, *b));
 }
 
+/// Stable sort of `indices` by ascending `keys[index]`: equal keys (-0 and
+/// 0 too) keep their order, as MATLAB's `sort` and `sortrows` do. A
+/// bottom-up merge sort that takes the left run's index unless the right
+/// key is strictly smaller (`keys[left] <= keys[right]`); a NaN key compares
+/// neither way, so callers pass keys without NaN. No closure, so no
+/// monomorphised copy per caller.
+pub fn sort_by_f64_keys(indices: &mut [usize], keys: &[f64]) {
+    let n = indices.len();
+    let mut buffer = indices.to_vec();
+    let mut width = 1;
+    while width < n {
+        let mut start = 0;
+        while start < n {
+            let middle = (start + width).min(n);
+            let end = (start + 2 * width).min(n);
+            let (mut i, mut j) = (start, middle);
+            for slot in &mut buffer[start..end] {
+                let take_left = j >= end || (i < middle && keys[indices[i]] <= keys[indices[j]]);
+                if take_left {
+                    *slot = indices[i];
+                    i += 1;
+                } else {
+                    *slot = indices[j];
+                    j += 1;
+                }
+            }
+            start = end;
+        }
+        indices.copy_from_slice(&buffer);
+        width *= 2;
+    }
+}
+
+/// The positions `0..keys.len()` in [`sort_by_f64_keys`] order.
+pub fn order_by_f64_keys(keys: &[f64]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    sort_by_f64_keys(&mut order, keys);
+    order
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,5 +99,15 @@ mod tests {
         let mut u = [3, 1, 2, 1];
         sort_usize(&mut u);
         assert_eq!(u, [1, 1, 2, 3]);
+    }
+
+    #[test]
+    fn f64_keys_stable() {
+        let keys = [3.0, 1.0, 2.0, 1.0, f64::INFINITY, -0.0, 0.0, 2.0];
+        assert_eq!(order_by_f64_keys(&keys), vec![5, 6, 1, 3, 2, 7, 0, 4]);
+        let mut one = vec![0];
+        sort_by_f64_keys(&mut one, &[1.0]);
+        assert_eq!(one, vec![0]);
+        assert!(order_by_f64_keys(&[]).is_empty());
     }
 }

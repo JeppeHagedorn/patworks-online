@@ -141,6 +141,55 @@ pub enum IntensityUnit {
     Pseudoabsorbance,
 }
 
+/// WhittakerFilter's default LambdaGrid, `10.^(-2:0.25:6)`: 10^(-2 + k/4)
+/// for k = 0..=40, correctly rounded (as glibc's and NumPy's `pow` give
+/// them). Written out rather than computed with `powf`: an optimised build
+/// may fold that call with the build machine's math library or call the
+/// module's own `pow`, which differ in the last bit for some of these.
+const DEFAULT_LAMBDA_GRID: [f64; 41] = [
+    0.01,
+    0.01778279410038923,
+    0.03162277660168379,
+    0.05623413251903491,
+    0.1,
+    0.1778279410038923,
+    0.31622776601683794,
+    0.5623413251903491,
+    1.0,
+    1.7782794100389228,
+    3.1622776601683795,
+    5.623413251903491,
+    10.0,
+    17.78279410038923,
+    31.622776601683793,
+    56.23413251903491,
+    100.0,
+    177.82794100389228,
+    316.22776601683796,
+    562.341325190349,
+    1000.0,
+    1778.2794100389228,
+    3162.2776601683795,
+    5623.413251903491,
+    10000.0,
+    17782.794100389227,
+    31622.776601683792,
+    56234.13251903491,
+    100000.0,
+    177827.94100389228,
+    316227.7660168379,
+    562341.3251903491,
+    1000000.0,
+    1778279.410038923,
+    3162277.6601683795,
+    5623413.251903491,
+    10000000.0,
+    17782794.100389227,
+    31622776.60168379,
+    56234132.51903491,
+    100000000.0,
+];
+
 /// A preprocessing step and its options.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -1125,11 +1174,9 @@ impl Step {
                         ),
                     ));
                 }
-                let mut grid = o.vector("LambdaGrid")?.unwrap_or_else(|| {
-                    (0..=40)
-                        .map(|k| 10f64.powf(-2.0 + 0.25 * k as f64))
-                        .collect()
-                });
+                let mut grid = o
+                    .vector("LambdaGrid")?
+                    .unwrap_or_else(|| DEFAULT_LAMBDA_GRID.to_vec());
                 if grid.iter().any(|v| *v <= 0.0) {
                     return Err(option_error(
                         "WhittakerFilter: LambdaGrid must hold positive numbers.",

@@ -45,38 +45,10 @@ pub fn randperm(stream: &mut Mt19937, n: usize) -> Vec<usize> {
 }
 
 /// The positions that sort `keys` ascending, equal keys (-0 and 0 too) in
-/// position order, as MATLAB's `sort` and `sortrows` do. A bottom-up merge
-/// sort: stable, O(n log n), and much smaller in WebAssembly than the
-/// standard library's sorts.
+/// position order, as MATLAB's `sort` and `sortrows` do
+/// ([`crate::sort::order_by_f64_keys`]).
 pub fn sorted_order(keys: &[f64]) -> Vec<usize> {
-    let n = keys.len();
-    let mut order: Vec<usize> = (0..n).collect();
-    let mut merged = vec![0; n];
-    let mut width = 1;
-    while width < n {
-        let mut start = 0;
-        while start < n {
-            let middle = (start + width).min(n);
-            let end = (start + 2 * width).min(n);
-            let (mut left, mut right) = (start, middle);
-            for slot in &mut merged[start..end] {
-                // The left run wins unless the right key is strictly smaller.
-                let take_left =
-                    left < middle && (right >= end || keys[order[right]] >= keys[order[left]]);
-                if take_left {
-                    *slot = order[left];
-                    left += 1;
-                } else {
-                    *slot = order[right];
-                    right += 1;
-                }
-            }
-            start = end;
-        }
-        std::mem::swap(&mut order, &mut merged);
-        width *= 2;
-    }
-    order
+    crate::sort::order_by_f64_keys(keys)
 }
 
 /// `rand(stream)`, not inlined (the generator's state update is large).
