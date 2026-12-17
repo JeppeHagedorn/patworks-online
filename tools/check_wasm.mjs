@@ -301,6 +301,27 @@ check(
   check("an unknown option (ddof on a scaler) is refused", ddof === "INVALID_STEP" ? 0 : 1, 0);
 }
 
+// Outlier diagnostics through the API agree with the page's analysis and
+// with the independent recomputation (tools/make_outlier_reference.py).
+{
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+  const both = await fitted.diagnostics(beer);
+  const independent = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/outliers_independent.json", "utf8")).cases.find((c) => c.name === "pls4_snv_c0.95");
+  const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
+  check("diagnostics: T² new-row limit vs scipy.stats", rel(both.limits.t2, independent.t2PredictionLimit), 1e-12);
+  check("diagnostics: Q Jackson-Mudholkar limit vs numpy/scipy", rel(both.limits.q, independent.qJacksonMudholkar), 1e-9);
+  check("diagnostics: DModX limit", rel(both.limits.dmodx, independent.dmodxLimit), 1e-12);
+  const calRows = both.rows.filter((r) => r.cohort === "calibration");
+  const newRows = both.rows.filter((r) => r.cohort === "new");
+  check("diagnostics: calibration T² and Q", Math.max(maxAbs(calRows.map((r) => r.t2), independent.t2Cal) / 10, maxAbs(calRows.map((r) => r.q), independent.qCal)), 1e-12);
+  check("diagnostics: test T² and DModX as new rows", Math.max(maxAbs(newRows.map((r) => r.t2), independent.t2Test) / 10, maxAbs(newRows.map((r) => r.dmodx), independent.dmodxTest)), 1e-11);
+  const page = analyze(wasm, study, { first: 0, last: 926, preprocess: "snv", cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: 4, pcaComponents: 6 });
+  check("diagnostics: the page's outlier panel uses the same numbers", Math.max(maxAbs(page.outliers.q, independent.qCal), maxAbs(page.outliers.qTest, independent.qTest), rel(page.outliers.limits.q, both.limits.q)), 1e-12);
+  fitted.dispose();
+}
+
 // A1.4 moving-block SD: one channel [0 2 2 2 2], block 2, threshold 0.1, three
 // blocks: SDs [sqrt 2, 0, 0, 0], end point at the fifth scan (index 4). With
 // times [0 1 2 20 21] s and a reset for gaps over 5 s, no end point.

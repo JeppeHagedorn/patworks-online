@@ -203,6 +203,19 @@ fn main() {
             "msc",
             Some(time(|| drop(msc.fit_transform(&x, None).unwrap()))),
         ));
+        let model8 = Pls::fit(&x, &y, 8, false).unwrap();
+        timings.push((
+            "outliers_pls8",
+            Some(time(|| {
+                use patworks_core::outliers::{DModX, HotellingT2, Latent, QResiduals};
+                let m = Latent::Pls(&model8);
+                let t2 = HotellingT2::fit(m, 0.95).unwrap();
+                drop(t2.statistics(m, &x).unwrap());
+                std::hint::black_box(QResiduals::limits(m, &x, 0.95).unwrap());
+                let d = DModX::fit(m, &x, true, 0.95).unwrap();
+                drop(d.statistics(m, &x, true).unwrap());
+            })),
+        ));
         timings.push((
             "cv5_msc_pls10",
             Some(time(|| {

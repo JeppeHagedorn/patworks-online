@@ -155,27 +155,20 @@ pub fn linear_percentile(values: &[f64], probability: f64) -> f64 {
 /// chi-square outside the approximation's range).
 pub fn jackson_mudholkar(eigenvalues: &[f64], confidence: f64) -> f64 {
     let theta = |k: i32| eigenvalues.iter().map(|l| l.powi(k)).sum::<f64>();
-    let (t1, t2, t3) = (theta(1), theta(2), theta(3));
-    let z = norm_ppf(confidence);
-    let h0 = 1.0 - (2.0 * t1 * t3) / (3.0 * t2 * t2);
-    if h0.abs() < 1e-6 {
-        return t1 * (z * (2.0 * t2).sqrt() / t1 - t2 / (t1 * t1)).exp();
-    }
-    let base = 1.0 + z * h0 * (2.0 * t2).sqrt() / t1 + t2 * h0 * (h0 - 1.0) / (t1 * t1);
-    if base > 0.0 {
-        t1 * base.powf(1.0 / h0)
-    } else if base.is_finite() {
-        t2 / t1 * chi2_quantile(confidence, t1 * t1 / t2)
-    } else {
-        f64::NAN
-    }
+    jackson_mudholkar_thetas([theta(1), theta(2), theta(3)], confidence)
 }
 
-/// Non-zero covariance eigenvalues (N - 1 divisor) of residual spectra,
-/// above 1e-12 times the total variance of the model input `x` (PATworks
-/// `residualEigenvalues`). From the cross-product on the smaller side,
-/// which has the same non-zero eigenvalues as the residual's SVD.
-fn residual_eigenvalues(residual: &Mat, x: &Mat) -> Vec<f64> {
+/// theta_j = sum of the j-th powers of the non-zero covariance eigenvalues
+/// (N - 1 divisor) of residual spectra, j = 1, 2, 3, which is all the
+/// parametric Q limits need. PATworks takes the eigenvalues from an SVD and
+/// keeps those above 1e-12 times the total variance of the model input `x`;
+/// here the traces of the cross-product G on the smaller side give the same
+/// sums (theta1 = tr G, theta2 = ||G||_F^2, theta3 = tr G^3, scaled), without
+/// the O(k^3) eigen-decomposition. Eigenvalues below the cutoff are rounding
+/// noise and change the sums by far less than the limits' precision, except
+/// when every eigenvalue is below it (an exact fit): then `None`, as PATworks'
+/// empty eigenvalue list.
+fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
     let (n, p) = (residual.rows, residual.cols);
     let mean = residual.column_means();
     let mut c = residual.clone();
@@ -198,8 +191,9 @@ fn residual_eigenvalues(residual: &Mat, x: &Mat) -> Vec<f64> {
         for r in 0..n {
             let row = c.row(r);
             for i in 0..p {
-                for j in 0..=i {
-                    g[i * k + j] += row[i] * row[j];
+                let ri = row[i];
+                for (t, rj) in g[i * k..i * k + i + 1].iter_mut().zip(&row[..=i]) {
+                    *t += ri * rj;
                 }
             }
         }
@@ -209,6 +203,8 @@ fn residual_eigenvalues(residual: &Mat, x: &Mat) -> Vec<f64> {
             }
         }
     }
+    let scale = (n - 1) as f64;
+    let theta1 = (0..k).map(|i| g[i * k + i]).sum::<f64>() / scale;
     let x_mean = x.column_means();
     let total: f64 = (0..x.cols)
         .map(|j| {
@@ -218,11 +214,43 @@ fn residual_eigenvalues(residual: &Mat, x: &Mat) -> Vec<f64> {
                 / (x.rows - 1) as f64
         })
         .sum();
-    crate::topsvd::symmetric_eigenvalues(g, k)
-        .into_iter()
-        .map(|l| l / (n - 1) as f64)
-        .filter(|l| *l > 1e-12 * total)
-        .collect()
+    // Largest eigenvalue <= theta1: every one below the cutoff when theta1 is.
+    if !(theta1 > 1e-12 * total) {
+        return None;
+    }
+    let theta2 = g.iter().map(|v| v * v).sum::<f64>() / (scale * scale);
+    // tr G^3 = sum_ij (G^2)_ij G_ij with (G^2)_ij = <G_i, G_j> (G symmetric).
+    let mut cube = 0.0;
+    for i in 0..k {
+        let gi = &g[i * k..(i + 1) * k];
+        cube += dot(gi, gi) * gi[i];
+        for j in 0..i {
+            cube += 2.0 * dot(gi, &g[j * k..(j + 1) * k]) * gi[j];
+        }
+    }
+    Some([theta1, theta2, cube / (scale * scale * scale)])
+}
+
+/// Jackson-Mudholkar limit from theta1..3 (see `jackson_mudholkar`).
+fn jackson_mudholkar_thetas([t1, t2, t3]: [f64; 3], confidence: f64) -> f64 {
+    let z = norm_ppf(confidence);
+    let h0 = 1.0 - (2.0 * t1 * t3) / (3.0 * t2 * t2);
+    if h0.abs() < 1e-6 {
+        return t1 * (z * (2.0 * t2).sqrt() / t1 - t2 / (t1 * t1)).exp();
+    }
+    let base = 1.0 + z * h0 * (2.0 * t2).sqrt() / t1 + t2 * h0 * (h0 - 1.0) / (t1 * t1);
+    if base > 0.0 {
+        t1 * base.powf(1.0 / h0)
+    } else if base.is_finite() {
+        box_limit([t1, t2, t3], confidence)
+    } else {
+        f64::NAN
+    }
+}
+
+/// Box's scaled chi-square limit from theta1, theta2.
+fn box_limit([t1, t2, _]: [f64; 3], confidence: f64) -> f64 {
+    t2 / t1 * chi2_quantile(confidence, t1 * t1 / t2)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -242,26 +270,33 @@ pub struct QResiduals {
 
 impl QResiduals {
     pub fn fit(model: Latent, xcal: &Mat, method: QLimit, confidence: f64) -> Result<Self> {
-        check_confidence(confidence)?;
-        model.check(xcal)?;
-        let residual = model.residual(xcal)?;
+        let [jm, chi, pct] = Self::limits(model, xcal, confidence)?;
         let critical_value = match method {
-            QLimit::Percentile => linear_percentile(&row_sums_of_squares(&residual), confidence),
-            _ => {
-                let eigenvalues = residual_eigenvalues(&residual, xcal);
-                if method == QLimit::ChiSquare {
-                    let t1: f64 = eigenvalues.iter().sum();
-                    let t2: f64 = eigenvalues.iter().map(|l| l * l).sum();
-                    t2 / t1 * chi2_quantile(confidence, t1 * t1 / t2)
-                } else {
-                    jackson_mudholkar(&eigenvalues, confidence)
-                }
-            }
+            QLimit::JacksonMudholkar => jm,
+            QLimit::ChiSquare => chi,
+            QLimit::Percentile => pct,
         };
         Ok(QResiduals {
             method,
             confidence,
             critical_value,
+        })
+    }
+
+    /// The three limits (Jackson-Mudholkar, Box's chi-square, percentile)
+    /// from one pass over the calibration residuals.
+    pub fn limits(model: Latent, xcal: &Mat, confidence: f64) -> Result<[f64; 3]> {
+        check_confidence(confidence)?;
+        model.check(xcal)?;
+        let residual = model.residual(xcal)?;
+        let percentile = linear_percentile(&row_sums_of_squares(&residual), confidence);
+        Ok(match residual_thetas(&residual, xcal) {
+            Some(thetas) => [
+                jackson_mudholkar_thetas(thetas, confidence),
+                box_limit(thetas, confidence),
+                percentile,
+            ],
+            None => [f64::NAN, f64::NAN, percentile],
         })
     }
 

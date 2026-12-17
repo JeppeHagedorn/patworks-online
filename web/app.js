@@ -1102,6 +1102,18 @@ function update() {
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
   $("pca-hint").textContent =
     `Coloured by ${info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${corrected} spectra.`;
+  {
+    const flags = outlierFlags();
+    const named = (set) => flags[set].flatMap((f, i) => (f ? [idOf(set, i)] : []));
+    const cal = named("cal");
+    const test = hasTest() ? named("test") : [];
+    const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
+    $("outliers-hint").textContent =
+      `The ${lv}-LV PLS model; dashed lines are 95 % limits (T² for a new ${info().noun}, Q by Jackson–Mudholkar). ` +
+      (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
+      (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
+      " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
+  }
   $("coef-hint").textContent =
     `${lv} latent variable${lv > 1 ? "s" : ""}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.`;
   $("spectra-hint").textContent =
@@ -1675,6 +1687,76 @@ function hoverScores(position, chart) {
   setHover({ set: best.set, index: best.index });
 }
 
+// ---------------------------------------------------------------- outliers
+
+function outlierPoints() {
+  const o = result.outliers;
+  return { cal: { x: o.t2, y: o.q }, test: { x: o.t2Test, y: o.qTest } };
+}
+
+/** Rows beyond the T² or the Q limit, per set. */
+function outlierFlags() {
+  const o = result.outliers;
+  const beyond = (t2, q) => Array.from(t2, (v, i) => v > o.limits.t2 || q[i] > o.limits.q);
+  return { cal: beyond(o.t2, o.q), test: beyond(o.t2Test, o.qTest) };
+}
+
+function drawOutliers(ctx, chart) {
+  const theme = chart.theme;
+  const p = chart.plot;
+  const o = result.outliers;
+  ctx.strokeStyle = theme.ink2;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  const x = Math.round(chart.sx(o.limits.t2)) + 0.5;
+  const y = Math.round(chart.sy(o.limits.q)) + 0.5;
+  if (x >= p.x && x <= p.x + p.w) {
+    ctx.moveTo(x, p.y);
+    ctx.lineTo(x, p.y + p.h);
+  }
+  if (y >= p.y && y <= p.y + p.h) {
+    ctx.moveTo(p.x, y);
+    ctx.lineTo(p.x + p.w, y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = theme.ink2;
+  ctx.font = `11px ${theme.font}`;
+  ctx.textAlign = "right";
+  if (y >= p.y && y <= p.y + p.h) ctx.fillText("Q limit", p.x + p.w - 4, y - 4);
+  ctx.save();
+  ctx.translate(x - 4, p.y + 4);
+  ctx.rotate(-Math.PI / 2);
+  if (x >= p.x && x <= p.x + p.w) ctx.fillText("T² limit", 0, 0);
+  ctx.restore();
+  const points = outlierPoints();
+  for (const set of visibleSets()) {
+    const { x: xs, y: ys } = points[set];
+    for (let i = 0; i < xs.length; i++) {
+      marker(ctx, set === "cal" ? "circle" : "diamond", chart.sx(xs[i]), chart.sy(ys[i]), 4.5, extractColour(set, i, theme), theme.surface);
+    }
+  }
+}
+
+function hoverOutliers(position, chart) {
+  const points = outlierPoints();
+  const best = position.inside ? nearestPoint(points, visibleSets(), position, chart) : null;
+  if (!best) return clearHover();
+  const o = result.outliers;
+  const t2 = points[best.set].x[best.index];
+  const q = points[best.set].y[best.index];
+  const dmodx = (best.set === "cal" ? o.dmodx : o.dmodxTest)[best.index];
+  const share = (value, limit) => `${value.toPrecision(3)} (${(value / limit).toFixed(2)} × limit)`;
+  showTip(position, beerName(best.set, best.index), [
+    [capital(info().responseName), extractText(best.set, best.index)],
+    [`Hotelling T² (${o.components} LV)`, share(t2, o.limits.t2)],
+    ["Q residual", share(q, o.limits.q)],
+    ["DModX", share(dmodx, o.limits.dmodx)],
+  ]);
+  setHover({ set: best.set, index: best.index });
+}
+
 // ---------------------------------------------------------------- coefficients
 
 function drawCoef(ctx, chart) {
@@ -1764,6 +1846,12 @@ function renderAll() {
     padded(...extent(sets.map((set) => scores[set].y)), 0.08),
   );
 
+  const flagged = outlierPoints();
+  const o = result.outliers;
+  charts.outliers.setDomain(
+    [0, Math.max(o.limits.t2, ...sets.flatMap((set) => Array.from(flagged[set].x))) * 1.08 || 1],
+    [0, Math.max(o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))) * 1.08 || 1],
+  );
   charts.coef.setDomain([result.axis[0], result.axis[result.p - 1]], padded(...extent([pls.coef, [0]]), 0.06));
   for (const chart of Object.values(charts)) chart.render();
 }
@@ -1840,6 +1928,15 @@ function createCharts() {
     onMove: (position) => hoverScores(position, charts.scores),
     onLeave: clearHover,
     onClick: (position) => selectNearest(scorePoints(), visibleSets(), position, charts.scores),
+  });
+  charts.outliers = new Chart($("chart-outliers"), {
+    xLabel: () => `Hotelling T² (${result.outliers.components} LV)`,
+    yLabel: () => "Q residual",
+    draw: drawOutliers,
+    overlay: (ctx, chart) => ringMarked(ctx, chart, outlierPoints(), visibleSets()),
+    onMove: (position) => hoverOutliers(position, charts.outliers),
+    onLeave: clearHover,
+    onClick: (position) => selectNearest(outlierPoints(), visibleSets(), position, charts.outliers),
   });
   charts.coef = new Chart($("chart-coef"), {
     xLabel: axisLabel,
@@ -2419,9 +2516,10 @@ async function start(saved) {
   globalThis.patworksPage = {
     state: () => structuredClone(state),
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
+    outliers: () => result?.outliers ?? null,
     point(chartName, set, index) {
       const chart = charts[chartName];
-      const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints }[chartName]?.();
+      const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints, outliers: outlierPoints }[chartName]?.();
       const rect = chart.canvas.getBoundingClientRect();
       if (points) return { x: rect.left + chart.sx(points[set].x[index]), y: rect.top + chart.sy(points[set].y[index]) };
       const source = spectraSource();

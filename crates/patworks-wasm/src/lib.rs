@@ -684,9 +684,12 @@ fn outliers_of(
     use core::outliers::{DModX, HotellingT2, QLimit, QResiduals};
     let e = js_error;
     let t2 = HotellingT2::fit(model, confidence).map_err(e)?;
-    let q = QResiduals::fit(model, x, QLimit::JacksonMudholkar, confidence).map_err(e)?;
-    let q_chi = QResiduals::fit(model, x, QLimit::ChiSquare, confidence).map_err(e)?;
-    let q_pct = QResiduals::fit(model, x, QLimit::Percentile, confidence).map_err(e)?;
+    let [q_jm, q_chi, q_pct] = QResiduals::limits(model, x, confidence).map_err(e)?;
+    let q = QResiduals {
+        method: QLimit::JacksonMudholkar,
+        confidence,
+        critical_value: q_jm,
+    };
     let dmodx = DModX::fit(model, x, true, confidence).map_err(e)?;
     let none = other.rows == 0;
     Ok(OutlierOutput {
@@ -712,9 +715,9 @@ fn outliers_of(
         limits: vec![
             t2.prediction_limit,
             t2.calibration_limit,
-            q.critical_value,
-            q_chi.critical_value,
-            q_pct.critical_value,
+            q_jm,
+            q_chi,
+            q_pct,
             dmodx.critical_value,
         ],
     })
