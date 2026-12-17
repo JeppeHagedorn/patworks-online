@@ -662,15 +662,21 @@ the calibration rows of the model and calls `fitted.sampleDiagnostics()`
 (the calibration rows as `trainingRows`, every other row as a new sample)
 and `fitted.diagnostics()` (DModX), at 95 % (`web/sample-diagnostics.js`).
 It computes only while it is open, again when the model or blind mode
-changes, in a worker of its own (`web/diagnostics-worker.js`; on the page
-where a worker cannot start); an answer overtaken by newer settings is
-dropped, and a request overtaken while still running after 1.5 s is stopped
-by restarting the worker. The page check compares every number with the
+changes, in a worker of its own (`web/diagnostics-worker.js`), which first
+loads the engine with its extras module and says it is ready; where a worker
+cannot start, does not load the engine within 20 s or fails to, the card
+computes on the page. An answer overtaken by newer settings is dropped; in
+the worker, a request overtaken while still running after 1.5 s is stopped
+by restarting it (on the page the newest request waits for the running one).
+Closing the card stops its worker; another study's numbers are cleared at
+once, and numbers of an earlier model are dimmed and cannot be tapped. The page check compares every number with the
 same calls made from the API (identical) and T², Q and DModX with the
 *Outliers* panel.
 
 - The **influence plot** draws the studentized residual (measured − fitted,
-  over its expected spread) against the leverage of each calibration sample
+  over its expected spread, as PATworks defines it; the residual plot, the
+  bar under the tiles and the Predictions export use predicted − measured,
+  the opposite sign) against the leverage of each calibration sample
   of the model; excluded samples are hollow (scored as new samples). The
   horizontal lines are sampleDiagnostics' |studentized| = 2; samples whose
   Cook's distance is above 4/N are red, larger and named (both screening
@@ -689,9 +695,14 @@ same calls made from the API (identical) and T², Q and DModX with the
 - With a calibration sample selected, *Exclude from calibration* (with an
   optional reason) and *Restore* in the card are the page's own exclusion
   and restore: the same checks, curation log and blind-mode entry as under
-  *Selected beer*.
+  *Selected beer*. A reason belongs to the sample it was typed for: it is
+  cleared when the selection changes (in the card and under *Selected
+  beer*), and a second tap while a decision is being recorded does nothing,
+  so one decision gives one log entry.
 - **Blind mode**: while the test set is hidden, the test references are not
-  even sent to the computation (they are NaN, a missing reference), so the
+  even sent to the computation: the study the card hands its worker (or
+  computes with on the page) has NaN, a missing reference, for every test
+  row, and is sent again when blind mode changes, so the
   test rows' studentized residuals and triage are absent and the card shows
   "hidden"; their leverage, T², Q and DModX need no reference and stay.
   Opening the card logs nothing; after *Lock and show test results* it is
@@ -1926,7 +1937,7 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 | --- | --- |
 | Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. |
 | Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
-| Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
+| Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`, `not-assessed`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
 | Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. |
 | PCA scores | `id`, `role`, `excluded`, `cohort`, `pc1` … `pc6` (fewer when the calibration set is small), `t2`, `q` (of the PCA, with its components). The PCA is fitted on the preprocessed calibration rows of the model; test and excluded rows are projected. |
 | PCA loadings | `<axis>`, `source_column`, `mean` (the preprocessed calibration mean the scores are centred on), `pc1` … `pc6`. |
@@ -2084,10 +2095,14 @@ node tools/check_glucose.mjs
   diagnostics card (nothing computed while closed; every number equal to the
   API's at default settings, with an exclusion and blind; T², Q, DModX equal
   to the Outliers panel's; sorting by tap and keyboard; selecting by tapping a
-  point or a row; Exclude and Restore through the page's curation and its
-  log; blind mode withholding the test references and logging nothing;
-  quick LV changes; the CSV, its escaping and the page fallback without a
-  worker). This is Chromium emulating an iPad, not Safari on one.
+  point or a row; a reason cleared when the selection changes, in the card
+  and under *Selected beer*; Exclude and Restore through the page's curation
+  and its log, a double tap on either Exclude giving one entry; blind mode
+  posting no test reference to the worker, its answer having no test
+  residual, and logging nothing; a slow worker restarted on quick LV changes
+  with only the last answer drawn, and on the page one computation at a
+  time; a study switch mid-computation; the CSV and its escaping; the page
+  fallback when the worker cannot start or cannot load the engine). This is Chromium emulating an iPad, not Safari on one.
 - `tools/check_transfer.mjs` runs calibration transfer, axis resampling and
   the reference helpers through the public API against both transfer
   fixtures (below), beer with a simulated second instrument, and the API's

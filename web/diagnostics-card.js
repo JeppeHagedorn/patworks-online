@@ -19,7 +19,8 @@
 //   modelText()           the model in words
 //   noun(plural)          "beer" / "beers"
 //   isExcluded(set, i), selected(), select(item), hover(), setHover(item), showTip(...), clearHover()
-//   excludeSample(index, reason), restoreSample(id), curationStatus() (what the curation last said)
+//   excludeSample(index, reason), restoreSample(id), curated(id) (excluded now, by the curation log),
+//   curationStatus() (what the curation last said)
 //   csv: { cell, num, flag, beyondFlag, text }, exportName(kind), download(name, text, type)
 //   register(chart)       adds the chart to the page's linked charts
 // }
@@ -33,6 +34,9 @@ const CONFIDENCE = 0.95;
 // long is stopped by restarting the worker (on beer every request takes a
 // few milliseconds; on a large study the conditional diagnostics take seconds).
 const RESTART_MS = 1500;
+// A worker that has not loaded the engine (with its extras) by then is given
+// up, and the card computes on the page.
+const READY_MS = 20000;
 const ARCHETYPES = {
   inlier: "inlier",
   "good-leverage": "good leverage",
@@ -56,15 +60,29 @@ export function attachDiagnosticsCard(host) {
   // ---------------------------------------------------------------- computing
 
   let worker = null; // null: not started; false: none (compute on the page)
-  let sentDataset = null;
+  let workerReady = false; // the worker loaded patworks.js and the engine's extras
+  let readyTimer = null;
+  let sent = null; // { dataset, hidden }: the study the worker holds
   let workerKey = "";
   let keys = 0;
   let seq = 0;
-  let running = null; // { seq, timer }
+  let restarts = 0;
+  let onPage = 0; // computations running on the page, and the most at once (for checks)
+  let mostOnPage = 0;
+  const drawnSeqs = []; // requests whose answers were drawn (for checks)
+  let running = null; // { seq, inWorker, timer }
   let wanted = null; // { result, hidden, seq, request }: the newest request
-  let shown = null; // { result, hidden, out, where, seq }: the numbers drawn
+  let shown = null; // { result, hidden, dataset, out, where, seq, request }: the numbers drawn
   let failure = null; // { result, hidden, message }
   let computedOn = null;
+
+  /** The study as sent for computing: while hidden, the test references are NaN (they never leave the page). */
+  function studyFor(hidden) {
+    const dataset = host.dataset();
+    if (!hidden) return dataset;
+    const test = new Set(host.ids().test);
+    return new pw.Dataset({ ...dataset, y: dataset.y.map((v, i) => (test.has(dataset.ids[i]) ? NaN : v)) });
+  }
 
   function startWorker() {
     try {
@@ -73,23 +91,53 @@ export function attachDiagnosticsCard(host) {
       worker = false;
       return;
     }
-    sentDataset = null;
-    worker.onmessage = ({ data }) => answered(data);
+    workerReady = false;
+    sent = null;
+    // A worker that does not load the engine in time is given up for the page.
+    readyTimer = setTimeout(() => giveUpWorker(), READY_MS);
+    worker.onmessage = ({ data }) => {
+      if (data?.type === "ready") {
+        clearTimeout(readyTimer);
+        workerReady = true;
+        dispatch();
+      } else if (data?.type === "load-failed") giveUpWorker();
+      else answered(data, "worker");
+    };
     worker.onerror = (event) => {
       // The worker could not start (or died): compute on the page from now on.
       event.preventDefault?.();
-      worker?.terminate?.();
-      worker = false;
-      clearTimeout(running?.timer);
-      running = null;
-      dispatch();
+      giveUpWorker();
     };
   }
 
+  /** No worker from now on: the same calls on the page. */
+  function giveUpWorker() {
+    clearTimeout(readyTimer);
+    if (worker) worker.terminate();
+    worker = false;
+    workerReady = false;
+    if (running?.inWorker) {
+      clearTimeout(running.timer);
+      running = null;
+    }
+    dispatch();
+  }
+
+  /** Stop the worker (an overtaken request runs long, or the card closed); a new one starts when needed. */
+  function stopWorker() {
+    clearTimeout(readyTimer);
+    if (worker) worker.terminate();
+    if (worker) worker = null;
+    workerReady = false;
+    if (running?.inWorker) {
+      clearTimeout(running.timer);
+      running = null;
+    }
+  }
+
   function restartWorker() {
-    worker?.terminate?.();
-    worker = null;
-    running = null;
+    restarts++;
+    stopWorker();
     dispatch();
   }
 
@@ -102,9 +150,11 @@ export function attachDiagnosticsCard(host) {
     if (wanted?.result === result && wanted.hidden === hidden) return;
     if (failure?.result === result && failure.hidden === hidden) return;
     const request = host.request();
-    // While blind the test references never leave the page.
+    // While blind the test references are withheld (the study sent has none, and the rows are named here too).
     request.blankIds = hidden ? request.testIds.slice() : [];
     request.confidence = CONFIDENCE;
+    // For tools/check_page.mjs only: make the worker slow, to exercise overtaken requests.
+    if (globalThis.patworksDiagnosticsTestDelay > 0) request.testDelayMs = globalThis.patworksDiagnosticsTestDelay;
     wanted = { result, hidden, seq: ++seq, request };
     failure = null;
     refreshBusy();
@@ -115,46 +165,59 @@ export function attachDiagnosticsCard(host) {
   function dispatch() {
     if (!wanted || (shown && shown.seq === wanted.seq)) return;
     // Asked for a model that is no longer on screen (the card was closed since): forget it.
-    if (wanted.result !== host.result() || wanted.hidden !== host.hidden()) {
+    if (wanted.result !== host.result() || wanted.hidden !== host.hidden() || !panel.open) {
       wanted = null;
       refreshBusy();
       return;
     }
     if (running) {
-      // Overtaken: let it finish if it is quick, otherwise stop it.
-      if (running.seq !== wanted.seq && !running.timer) running.timer = setTimeout(restartWorker, RESTART_MS);
+      // Overtaken: a worker running long is stopped; on the page the running
+      // computation cannot be stopped, so the newest request waits for it.
+      if (running.seq !== wanted.seq && running.inWorker && !running.timer) running.timer = setTimeout(restartWorker, RESTART_MS);
       return;
     }
     const job = wanted;
     if (worker === null) startWorker();
     if (worker) {
+      if (!workerReady) return; // dispatched again once it is ready
       const dataset = host.dataset();
-      if (sentDataset !== dataset) {
+      if (sent?.dataset !== dataset || sent.hidden !== job.hidden) {
         workerKey = `${host.studyKey()}#${++keys}`;
-        worker.postMessage({ type: "study", key: workerKey, fields: { ...dataset } });
-        sentDataset = dataset;
+        worker.postMessage({ type: "study", key: workerKey, fields: { ...studyFor(job.hidden) } });
+        sent = { dataset, hidden: job.hidden };
       }
-      running = { seq: job.seq, timer: null };
+      running = { seq: job.seq, inWorker: true, timer: null };
       worker.postMessage({ type: "compute", key: workerKey, seq: job.seq, request: job.request });
       return;
     }
-    // No worker: the same calls on the page.
-    running = { seq: job.seq, timer: null };
-    computeSampleDiagnostics(pw, host.dataset(), job.request).then(
-      (out) => answered({ type: "result", seq: job.seq, out }, "page"),
-      (error) => answered({ type: "error", seq: job.seq, message: error?.message ?? String(error) }, "page"),
-    );
+    // No worker: the same calls on the page, one at a time.
+    running = { seq: job.seq, inWorker: false, timer: null };
+    onPage++;
+    mostOnPage = Math.max(mostOnPage, onPage);
+    const dataset = studyFor(job.hidden);
+    // For tools/check_page.mjs only: a slow computation (without blocking the page).
+    new Promise((resolve) => setTimeout(resolve, job.request.testDelayMs ?? 0))
+      .then(() => computeSampleDiagnostics(pw, dataset, job.request))
+      .then(
+        (out) => ({ type: "result", seq: job.seq, out }),
+        (error) => ({ type: "error", seq: job.seq, message: error?.message ?? String(error) }),
+      )
+      .then((answer) => {
+        onPage--;
+        answered(answer, "page");
+      });
   }
 
-  function answered(data, where = "worker") {
+  function answered(data, where) {
     if (!running || data?.seq !== running.seq) return;
     clearTimeout(running.timer);
     running = null;
     if (wanted && data.seq === wanted.seq && (wanted.result !== host.result() || wanted.hidden !== host.hidden())) wanted = null;
     else if (wanted && data.seq === wanted.seq) {
       if (data.type === "result") {
-        shown = { result: wanted.result, hidden: wanted.hidden, out: data.out, where, seq: wanted.seq, request: wanted.request };
+        shown = { result: wanted.result, hidden: wanted.hidden, dataset: host.dataset(), out: data.out, where, seq: wanted.seq, request: wanted.request };
         computedOn = where;
+        drawnSeqs.push(wanted.seq);
         index();
         draw();
       } else {
@@ -314,7 +377,7 @@ export function attachDiagnosticsCard(host) {
   }
 
   function overlay(ctx, chart) {
-    if (!shown) return;
+    if (!fresh()) return;
     const p = chart.plot;
     const ring = (item, radius, width, label) => {
       const row = item && plotted().find((r) => r.set === item.set && r.index === item.index);
@@ -362,7 +425,7 @@ export function attachDiagnosticsCard(host) {
     return [
       ["Role", row.role === "calibration" ? "calibration (in the model)" : row.role === "excluded" ? "excluded: scored as a new sample" : "test: scored as a new sample"],
       ["Leverage", fixed(row.leverage, 4)],
-      ["Studentized residual", withheld(row) ? "hidden (blind)" : signed(row.studentizedResidual)],
+      ["Studentized residual (measured − fitted)", withheld(row) ? "hidden (blind)" : signed(row.studentizedResidual)],
       ["Cook's distance", row.role === "calibration" ? `${precise(row.cooksDistance)}${finite(l.cooksDistance) ? ` (4/N = ${precise(l.cooksDistance)})` : ""}` : "– (calibration rows only)"],
       ["Hotelling T²", precise(row.t2) + ratio(row.t2, t2Limit(row))],
       ["Q residual", precise(row.q) + ratio(row.q, l.q)],
@@ -378,14 +441,15 @@ export function attachDiagnosticsCard(host) {
     draw: (ctx, c) => drawPlot(ctx, c),
     overlay: (ctx, c) => overlay(ctx, c),
     onMove: (position) => {
-      const row = shown && position.inside ? nearest(position, chart) : null;
+      // Numbers of an earlier model (or study) are not offered: their rows may name other samples now.
+      const row = fresh() && position.inside ? nearest(position, chart) : null;
       if (!row) return host.clearHover();
       host.showTip(position, `${row.set === "cal" ? "Calibration" : "Test"} ${host.noun()} ${row.id}`, tipRows(row));
       host.setHover({ set: row.set, index: row.index });
     },
     onLeave: () => host.clearHover(),
     onClick: (position) => {
-      if (!fresh()) return;
+      if (!fresh()) return staleTap();
       const row = nearest(position, chart);
       if (row) host.select({ set: row.set, index: row.index });
     },
@@ -478,6 +542,7 @@ export function attachDiagnosticsCard(host) {
       });
       tr.addEventListener("click", () => {
         if (fresh()) host.select({ set: row.set, index: row.index });
+        else staleTap();
       });
     }
     const missing = shown.out.notes;
@@ -492,17 +557,22 @@ export function attachDiagnosticsCard(host) {
 
   // ---------------------------------------------------------------- selection and curation
 
-  // The curation's last answer, shown while the same sample stays selected.
-  let actionFor = null;
-  const selectedKey = () => (host.selected() ? `${host.selected().set}:${host.selected().index}` : null);
+  // The sample the typed reason and the curation's last answer belong to:
+  // when the selection changes both are cleared, so a reason is never
+  // recorded for another sample than the one it was typed for.
+  let actionsFor = null;
+  const selectedKey = () => (host.selected() ? `${host.studyKey()}|${host.selected().set}|${host.selected().index}` : null);
   function actionStatus(text) {
-    actionFor = selectedKey();
     $("diagnostics-action-status").textContent = text;
   }
 
   function drawActions() {
     const selected = host.selected();
-    if (actionFor !== selectedKey()) $("diagnostics-action-status").textContent = "";
+    if (actionsFor !== selectedKey()) {
+      $("diagnostics-reason").value = "";
+      $("diagnostics-action-status").textContent = "";
+      actionsFor = selectedKey();
+    }
     const actions = $("diagnostics-actions");
     if (!selected || !host.result()) {
       actions.hidden = true;
@@ -515,13 +585,14 @@ export function attachDiagnosticsCard(host) {
     strong.textContent = `${selected.set === "cal" ? "Calibration" : "Test"} ${host.noun()} ${id}`;
     const detail =
       row && fresh()
-        ? `: leverage ${fixed(row.leverage)}, studentized residual ${withheld(row) ? "hidden (blind)" : signed(row.studentizedResidual)}` +
+        ? `: leverage ${fixed(row.leverage)}, studentized residual (measured − fitted) ${withheld(row) ? "hidden (blind)" : signed(row.studentizedResidual)}` +
           (row.role === "calibration" ? `, Cook's distance ${precise(row.cooksDistance)}` : row.role === "excluded" ? ", excluded (scored as a new sample)" : "") +
           `; beyond: ${flagsOf(row).join(", ") || "no limit"}.`
         : ".";
     $("diagnostics-selected").replaceChildren(strong, detail);
     const cal = selected.set === "cal";
-    const excluded = cal && host.isExcluded("cal", selected.index);
+    // As the curation log says now (the model may still be refitting).
+    const excluded = cal && host.curated(id);
     $("diagnostics-reason").hidden = !cal || excluded;
     $("diagnostics-exclude").hidden = !cal || excluded;
     $("diagnostics-restore").hidden = !excluded;
@@ -531,6 +602,7 @@ export function attachDiagnosticsCard(host) {
   $("diagnostics-exclude").addEventListener("click", async () => {
     const selected = host.selected();
     if (selected?.set !== "cal") return;
+    if (selectedKey() !== actionsFor) return actionStatus("The selection changed; type the reason again for this sample.");
     // The page's own exclusion: the same checks, reason, curation log and blind-mode entry as Exclude from calibration.
     const done = await host.excludeSample(selected.index, $("diagnostics-reason").value);
     if (done) $("diagnostics-reason").value = "";
@@ -604,34 +676,39 @@ export function attachDiagnosticsCard(host) {
 
   // ---------------------------------------------------------------- drawing
 
+  /** A live region is read out when its text changes: change it only then. */
+  function say(text, fail = false) {
+    const className = fail ? "code-status fail" : "code-status";
+    if (status.className !== className) status.className = className;
+    if (status.textContent !== text) status.textContent = text;
+  }
+
+  function staleTap() {
+    say(host.result() ? "These numbers belong to an earlier model; the new ones are being computed. Tap again once they are drawn." : "Waiting for the model to be fitted.");
+  }
+
   function showStatus() {
+    say(statusText(), Boolean(failure && failure.result === host.result() && failure.hidden === host.hidden()));
+  }
+
+  function statusText() {
     const result = host.result();
-    if (!result) {
-      status.textContent = "";
-      return;
-    }
-    if (failure && failure.result === result && failure.hidden === host.hidden()) {
-      status.textContent = `The sample diagnostics could not be computed for this model: ${failure.message}`;
-      status.className = "code-status fail";
-      return;
-    }
-    status.className = "code-status";
-    if (!fresh()) {
-      status.textContent = `Computing the sample diagnostics of ${host.modelText()}…`;
-      return;
-    }
+    if (!result) return panel.open ? "Waiting for the model to be fitted." : "";
+    if (failure && failure.result === result && failure.hidden === host.hidden()) return `The sample diagnostics could not be computed for this model: ${failure.message}`;
+    if (!fresh()) return `Computing the sample diagnostics of ${host.modelText()}…`;
     const l = shown.out.limits;
     const counts = { excluded: rows.filter((r) => r.role === "excluded").length, test: rows.filter((r) => r.role === "test").length };
     const nouns = (count) => `${count} ${host.noun(count !== 1)}`;
     const others = [...(counts.excluded ? [`${counts.excluded} excluded`] : []), ...(counts.test ? [`${counts.test} test`] : [])];
-    status.textContent =
+    return (
       `${host.modelText()}: ${nouns(l.numTraining)} in the model` +
       (others.length ? `; ${others.join(" and ")} scored as new samples` : "") +
       `. Lines: |studentized residual| = ${l.studentized} and, in red, Cook's distance above 4/N = ${precise(l.cooksDistance)} (screening lines, not confidence limits)` +
       `; 95 % limits: T² ${precise(l.t2Calibration)} for a calibration row and ${precise(l.t2Prediction)} for a new one, Q ${precise(l.q)} (Jackson–Mudholkar), DModX ${precise(l.dmodx)}.` +
       (l.stableComponents < l.components ? ` Only ${l.stableComponents} of ${l.components} components are stable; the diagnostics use those.` : "") +
       (shown.out.notes.length ? ` Not scored: ${shown.out.notes.map((note) => note.id).join(", ")}.` : "") +
-      (host.hidden() && counts.test ? ` Blind: the test ${host.noun(true)}' studentized residuals are hidden until you lock the model.` : "");
+      (host.hidden() && counts.test ? ` Blind: the test ${host.noun(true)}' studentized residuals are hidden until you lock the model.` : "")
+    );
   }
 
   function draw() {
@@ -656,15 +733,31 @@ export function attachDiagnosticsCard(host) {
     if (panel.open) {
       want();
       draw();
-    } else refreshBusy();
+    } else {
+      // Closed: free the worker's memory (an iPad has little); reopening starts a new one.
+      stopWorker();
+      wanted = null;
+      refreshBusy();
+    }
   });
+
+  /** Numbers of another study are dropped at once: their rows would name other samples. */
+  function forgetOtherStudy() {
+    if (shown && shown.dataset !== host.dataset()) {
+      shown = null;
+      rows = [];
+      return true;
+    }
+    return false;
+  }
 
   return {
     /** The model or blind state changed (the page redrew). */
     update() {
+      const forgotten = forgetOtherStudy();
       if (!panel.open) return;
       want();
-      draw();
+      if (forgotten || host.result() || shown) draw();
     },
     /** The selected sample changed. */
     selectionChanged() {
@@ -700,6 +793,11 @@ export function attachDiagnosticsCard(host) {
           return row ? { x: rect.left + chart.sx(row.leverage), y: rect.top + chart.sy(row.studentizedResidual) } : null;
         },
         requests: seq,
+        restarts,
+        mostOnPage,
+        drawnSeqs: drawnSeqs.slice(),
+        // Test rows of the answer drawn whose studentized residual is a number (0 while blind: no reference reached the computation).
+        rawFiniteTestResiduals: shown ? rows.filter((row) => row.role === "test" && finite(row.studentizedResidual)).length : null,
         // References withheld from the computation drawn (blind: the test rows).
         blanked: shown ? shown.request.blankIds.length : null,
       };

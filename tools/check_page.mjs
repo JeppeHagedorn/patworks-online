@@ -3456,6 +3456,19 @@ await offlineContext.close();
   dg.on("console", (message) => message.type() === "error" && errors.push(`diagnostics: ${message.text()}`));
   dg.on("pageerror", (error) => errors.push(`diagnostics: ${error.message}`));
   dg.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  // What the page hands the card's worker: per study message, how many test rows carry a finite reference.
+  await dg.addInitScript(() => {
+    globalThis.__studiesPosted = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message?.type === "study" && message.fields?.roles) {
+        const { roles, y } = message.fields;
+        globalThis.__studiesPosted.push({ test: roles.filter((r) => r === "test").length, finiteTest: roles.filter((r, i) => r === "test" && Number.isFinite(y[i])).length });
+      }
+      return post.call(this, message, ...rest);
+    };
+  });
+  const lastStudyPosted = () => dg.evaluate(() => globalThis.__studiesPosted.at(-1) ?? null);
   await dg.goto(`${origin}/?lv=4`);
   await dg.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
   const card = () => dg.evaluate(() => globalThis.patworksPage.diagnostics?.() ?? null);
@@ -3589,14 +3602,31 @@ await offlineContext.close();
       .filter(([, h]) => h < 44),
   );
   check("diagnostics: every control of the card is at least 44 px tall on an iPad", small, []);
-  // Exclude C7 from the card: the page's exclusion, with its reason in the curation log.
+  // A reason belongs to the sample it was typed for: selecting another clears it, in the card and under Selected.
+  await dg.locator("#diagnostics-reason").fill("C7 reference typo");
+  await dg.locator("#exclude-reason").fill("typed for C7");
+  await dg.locator('#table-diagnostics tr[data-id="C21"] td').nth(2).tap();
+  check(
+    "diagnostics: selecting C21 clears the reasons typed for C7, in the card and in the page's own field",
+    [await dg.evaluate(() => globalThis.patworksPage.state().selected), await dg.inputValue("#diagnostics-reason"), await dg.inputValue("#exclude-reason")],
+    [{ set: "cal", index: 20 }, "", ""],
+  );
+  await dg.locator('#table-diagnostics tr[data-id="C7"] td').nth(2).tap();
+  // Exclude C7 from the card, with a double tap: the page's exclusion, once, with its reason in the curation log.
   await dg.locator("#diagnostics-reason").fill("high leverage, Cook above 4/N");
-  await dg.locator("#diagnostics-exclude").tap();
+  await dg.locator("#exclude-reason").fill("page text");
+  await dg.evaluate(() => {
+    const button = document.getElementById("diagnostics-exclude");
+    button.click();
+    button.click();
+  });
+  await idle(dg);
   await ready();
+  check("diagnostics: the card's Exclude leaves the page's own reason field alone", await dg.inputValue("#exclude-reason"), "page text");
   d = await card();
   const curationLines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
   check(
-    "diagnostics: Exclude in the card excludes C7 through the page's curation (model, curation list, log with the reason)",
+    "diagnostics: a double tap on Exclude in the card excludes C7 once, through the page's curation (model, one log entry with the reason, curation list)",
     [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, curationLines.length, /^C7 excluded \(“high leverage, Cook above 4\/N”\)/.test(curationLines[0] ?? ""), /C7.*high leverage/.test(await dg.textContent("#curation-list")), await dg.isVisible("#diagnostics-restore"), await dg.textContent("#diagnostics-action-status")],
     [["C7"], 1, true, true, true, "C7 excluded from calibration; it is now predicted as a new sample."],
   );
@@ -3636,6 +3666,65 @@ await offlineContext.close();
   await dg.locator("#diagnostics-restore").tap();
   await ready();
   check("diagnostics: Restore in the card restores C7 through the page (two log entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length, (await card()).limits.numTraining], [[], 2, 40]);
+  // The page's own Exclude, double-tapped: one entry, with the reason typed for that sample, and its field cleared.
+  await dg.locator('#table-diagnostics tr[data-id="C21"] td').nth(2).tap();
+  await dg.locator("#exclude-reason").fill("typed for C21");
+  await dg.evaluate(() => {
+    const button = document.getElementById("exclude-sample");
+    button.click();
+    button.click();
+  });
+  await idle(dg);
+  await ready();
+  const pageLines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: a double tap on the page's Exclude from calibration logs C21 once, with its own reason, and clears that field",
+    [pageLines.length, /^C21 excluded \(“typed for C21”\)/.test(pageLines.at(-1)), await dg.inputValue("#exclude-reason")],
+    [3, true, ""],
+  );
+  await dg.locator("#diagnostics-restore").tap();
+  await idle(dg);
+  await ready();
+  check("diagnostics: …and Restore in the card brings it back (four entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length], [[], 4]);
+  // Overtaken requests in a slow worker (a hook of the card for this check): the worker is restarted, and only the last answer is drawn.
+  const drawnBefore = (await card()).drawnSeqs.length;
+  await dg.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 2500));
+  await dg.selectOption("#lv", "3");
+  await dg.selectOption("#lv", "6");
+  await dg.selectOption("#lv", "5");
+  await ready();
+  d = await card();
+  check(
+    "diagnostics: with a slow worker, three LV changes restart it and draw only the last model's answer (5 LV)",
+    [d.fresh, d.limits.components, d.restarts >= 1, d.drawnSeqs.slice(drawnBefore), d.where],
+    [true, 5, true, [d.requests], "worker"],
+  );
+  // A study switch while the worker computes: the old study's numbers are cleared at once and never drawn.
+  await dg.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 6000));
+  await dg.selectOption("#lv", "4");
+  const switchSeqs = (await card()).drawnSeqs.length;
+  {
+    const [example] = await Promise.all([dg.waitForEvent("download"), dg.locator("#script-example").tap()]);
+    const rows = (await readFile(await example.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+    rows.slice(1).forEach((cells, i) => (cells[0] = `S${i + 1}`));
+    await dg.setInputFiles("#spectra-open", { name: "renamed.csv", mimeType: "text/csv", buffer: Buffer.from(rows.map((cells) => cells.join(",")).join("\n")) });
+    await dg.waitForFunction(() => /^Opened renamed\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(dg);
+    const during = await card();
+    check("diagnostics: right after switching studies mid-computation, nothing of beer is plotted or listed", [during.plotted.length, during.tableOrder.length, during.fresh], [0, 0, false]);
+    await ready();
+    d = await card();
+    check(
+      "diagnostics: …then the new study's numbers alone are drawn (the beer request's answer was dropped)",
+      [d.fresh, d.rows[0].id, d.drawnSeqs.length - switchSeqs, d.drawnSeqs.at(-1) === d.requests],
+      [true, "S1", 1, true],
+    );
+    await dg.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 0));
+    await dg.locator("#study-beer").tap();
+    await idle(dg);
+    await dg.selectOption("#lv", "4");
+    await ready();
+  }
   // Quick changes: only the last model's diagnostics are drawn.
   await dg.evaluate(() => {
     const lv = document.getElementById("lv");
@@ -3662,6 +3751,11 @@ await offlineContext.close();
     [true, 20, 20, true],
   );
   check(
+    "diagnostics: blind, the study posted to the worker has no finite test reference, and the worker's answer no finite test residual",
+    [await lastStudyPosted(), d.rawFiniteTestResiduals],
+    [{ test: 20, finiteTest: 0 }, 0],
+  );
+  check(
     "diagnostics: …the table says hidden, and leverage, T², Q, DModX of the test beers (no reference needed) stay",
     [await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(3).textContent(), await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(9).textContent(), Number.isFinite(testRows[5].leverage) && Number.isFinite(testRows[5].t2)],
     ["hidden", "hidden", true],
@@ -3679,7 +3773,11 @@ await offlineContext.close();
   await dg.locator("#reveal").tap();
   await ready();
   d = await card();
-  check("diagnostics: Lock and show test results brings the test residuals back, computed with the references", [d.blanked, d.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2)], [0, "5.43"]);
+  check(
+    "diagnostics: Lock and show test results brings the test residuals back, computed with the references (sent again)",
+    [d.blanked, d.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2), await lastStudyPosted(), d.rawFiniteTestResiduals],
+    [0, "5.43", { test: 20, finiteTest: 20 }, 20],
+  );
   check("diagnostics: the blind-mode log has the lock entry only (the card adds none)", (await dg.evaluate(() => globalThis.patworksPage.logLines("blind"))).length, blindBefore + 1);
   // From the export list too.
   await dg.locator("#export-panel summary").tap();
@@ -3711,6 +3809,29 @@ await offlineContext.close();
   await noWorker.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh, null, { timeout: 30000 });
   const onPage = await noWorker.evaluate(() => globalThis.patworksPage.diagnostics());
   check("diagnostics: when its worker cannot start, the card computes on the page", [onPage.where, onPage.plotted.length, onPage.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2)], ["page", 40, "5.43"]);
+  // On the page a running computation cannot be stopped: overtaken, the newest request waits for it (never two at once).
+  const pageDrawn = onPage.drawnSeqs.length;
+  await noWorker.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 2500));
+  for (const lv of ["3", "6", "5"]) await noWorker.selectOption("#lv", lv);
+  await noWorker.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh && !document.body.dataset.diagnosticsBusy, null, { timeout: 30000 });
+  const slowPage = await noWorker.evaluate(() => globalThis.patworksPage.diagnostics());
+  check(
+    "diagnostics: on the page, three quick LV changes run one computation at a time and draw only the last (5 LV)",
+    [slowPage.limits.components, slowPage.mostOnPage, slowPage.drawnSeqs.slice(pageDrawn), slowPage.restarts],
+    [5, 1, [slowPage.requests], 0],
+  );
+  // A worker that starts but cannot load the engine says so, and the card computes on the page.
+  const failing = await noWorkerContext.newPage();
+  failing.on("pageerror", (error) => errors.push(`diagnostics, failing worker: ${error.message}`));
+  await failing.route("**/diagnostics-worker.js", (route) =>
+    route.fulfill({ status: 200, contentType: "text/javascript", body: 'self.postMessage({ type: "load-failed", message: "no engine here (a check)" });' }),
+  );
+  await failing.goto(`${origin}/?lv=4`);
+  await failing.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–" && globalThis.patworksPage.diagnostics());
+  await failing.locator("#diagnostics-panel summary").tap();
+  await failing.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh, null, { timeout: 30000 });
+  const fellBack = await failing.evaluate(() => globalThis.patworksPage.diagnostics());
+  check("diagnostics: a worker that reports it could not load the engine is given up, and the card computes on the page", [fellBack.where, fellBack.plotted.length], ["page", 40]);
   await noWorkerContext.close();
   }
   await dgContext.close();
