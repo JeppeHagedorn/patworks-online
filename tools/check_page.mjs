@@ -3527,7 +3527,12 @@ await broken.close();
   await mc.selectOption("#perm-count", "999");
   await mc.locator("#perm-run").tap();
   await mc.waitForFunction(() => globalThis.patworksModelChecks.running() === "permutation");
-  await mc.waitForFunction(() => /Running… \d+ of 999 shuffles/.test(document.getElementById("perm-status").textContent), null, { timeout: 20000 });
+  await mc.waitForFunction(() => /Running… \d+ of 999 shuffles/.test(document.getElementById("perm-progress").textContent), null, { timeout: 20000 });
+  check(
+    "checks: the start of a run is announced once; the running count is not in a live region",
+    [await mc.textContent("#perm-status"), await mc.getAttribute("#perm-status", "aria-live"), await mc.getAttribute("#perm-progress", "aria-live")],
+    ["Running the permutation test…", "polite", null],
+  );
   await mc.selectOption("#lv", "5"); // the page keeps fitting while a check runs
   const tileWhileRunning = await mc.textContent("#tile-lv");
   await mc.locator("#perm-stop").tap();
@@ -3623,7 +3628,25 @@ await broken.close();
     [(await mc.evaluate(() => globalThis.patworksPage.state())).preprocess, await mc.isChecked("#derivative-1"), await mc.textContent("#tile-lv"), await mc.textContent("#tile-rmsecv")],
     ["snv>sg(15,2,1)", true, String(d1[1]), d1[2].toFixed(3)],
   );
-  check("checks: Apply made the comparison stale", (await checks(mc)).grid.stale, true);
+  check(
+    "checks: the comparison stays current after Apply (it does not depend on the preprocessing in use); the in-use row moved",
+    [(await checks(mc)).grid.stale, await row.locator("td").first().textContent(), await row.locator("button").isDisabled(), await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled()],
+    [false, "SNV, 1st derivative (SG 15, order 2) (in use) · lowest", true, false],
+  );
+  // While a newer fit is pending, nothing may be applied; an LV-only change leaves the comparison current.
+  const pendingButtons = await mc.evaluate(() => {
+    const lv = document.getElementById("lv");
+    lv.value = "5";
+    lv.dispatchEvent(new Event("change"));
+    return [...document.querySelectorAll("#grid-table button")].map((b) => b.disabled);
+  });
+  await idle(mc);
+  check(
+    "checks: Apply is disabled while the page refits newer settings, and back once the LV-only change is drawn",
+    [pendingButtons, await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled(), (await checks(mc)).grid.stale],
+    [[true, true, true, true, true], false, false],
+  );
+  await mc.selectOption("#lv", "auto");
 
   // Exclusions: the checks use the curated calibration rows and keep excluded variables out.
   await mc.locator('label[for="derivative-0"]').tap();
@@ -3675,7 +3698,150 @@ await broken.close();
     return lines[0];
   }, await mc.textContent("#perm-code"));
   check("checks: the permutation code, run, gives the card's numbers", [codeRun.pValue, codeRun.rmsecv], [curated.permutation.data.pValue, curated.permutation.data.observedStatistic]);
+  // Review fixes (each of these failed on 1ea1d6e).
+  // 2: with "Lowest RMSECV", every shuffle chooses the count again (the API with a gridSearch workflow);
+  // the real responses' statistic is the page's RMSECV.
+  // (C3 and 1400-1600 nm are still excluded from above: the API call below excludes them too.)
+  await mc.selectOption("#lv", "auto");
+  await mc.selectOption("#perm-count", "99");
+  check("checks: with Lowest RMSECV the shuffles must choose the count again (box on and fixed)", [await mc.isChecked("#perm-rechoose"), await mc.isDisabled("#perm-rechoose")], [true, true]);
+  await runCheck(mc, "#perm-run");
+  const rechosen = (await checks(mc)).permutation.data;
+  const rechooseApi = async (comps) =>
+    api(
+      mc,
+      `const s = globalThis.patworksPage.state();
+       const kept = []; let start = -1;
+       for (let j = 0; j <= cal.cols; j++) { const keep = j < cal.cols && !s.excludedRanges.some(([a, b]) => cal.axis[j] >= a && cal.axis[j] <= b); if (keep && start < 0) start = j; if (!keep && start >= 0) { kept.push([cal.axis[start], cal.axis[j - 1]]); start = -1; } }
+       const sel = s.excludedRanges.length ? [pw.selectRange({ ranges: kept })] : [];
+       const lowest = async (d) => { const g = await pw.gridSearch(({ components }) => pw.pipeline(pw.snv(), ...sel, pw.pls({ components, scale: false })), pw.parameterGrid({ components: arg }), d, { method: "venetian", folds: 5, blockSize: 1, refit: false }); return { score: g.bestScore, scoring: g.scoring }; };
+       const r = await pw.permutationTest(lowest, cal, { numPermutations: 99, seed: 2300 });
+       return { pValue: r.pValue, observed: r.observedStatistic, nulls: Array.from(r.nullStatistics) };`,
+      comps,
+    );
+  const autoApi = await rechooseApi([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const autoShown = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "checks: re-choosing permutation test = pw.permutationTest with the lowest-RMSECV gridSearch workflow; its statistic is the page's RMSECV and LV",
+    [rechosen.rechoose, rechosen.pValue, same(rechosen.nullStatistics, autoApi.nulls), rechosen.observedStatistic === autoApi.observed, Math.abs(rechosen.observedStatistic - autoShown.rmsecv) < 1e-9, rechosen.observedComponents],
+    [true, autoApi.pValue, true, true, true, autoShown.lv],
+  );
+  check("checks: the re-choosing code makes the same calls", /pw\.permutationTest\(lowestRmsecv, cal, \{ numPermutations: 99, seed: 2300 \}\)/.test(await mc.textContent("#perm-code")), true);
+  // A count set by hand: the box is offered (off), and on it gives the same test.
+  await mc.selectOption("#lv", "3");
+  check("checks: with a count set by hand the box is offered, off", [await mc.isChecked("#perm-rechoose"), await mc.isDisabled("#perm-rechoose")], [false, false]);
+  await mc.locator("#perm-rechoose").check();
+  await runCheck(mc, "#perm-run");
+  const byHand = (await checks(mc)).permutation.data;
+  check("checks: by hand with the box on, the shuffles choose again too (= the API)", [byHand.rechoose, byHand.pValue, same(byHand.nullStatistics, autoApi.nulls)], [true, autoApi.pValue, true]);
+  check("checks: the text says the model shown uses 3 LV", /the model shown uses 3 LV/.test(await mc.textContent("#perm-text")), true);
+
+  // 1: the preprocessing comparison keeps the excluded variables out; its in-use row is the page's model.
+  await mc.selectOption("#lv", "auto");
+  await runCheck(mc, "#grid-run");
+  const excludedNow = (await mc.evaluate(() => globalThis.patworksPage.state())).excludedRanges.length;
+  const pageNow = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  const inUse = mc.locator('#grid-table tr[data-token="snv"]');
+  check(
+    "checks: with excluded variables, the comparison's in-use row is the page's LV and RMSECV",
+    [excludedNow > 0, await inUse.locator("td").nth(1).textContent(), await inUse.locator("td").nth(2).textContent(), /pw\.selectRange/.test(await mc.textContent("#grid-code"))],
+    [true, String(pageNow.lv), pageNow.rmsecv.toFixed(4), true],
+  );
+  const mscRow = mc.locator('#grid-table tr[data-token="msc"]');
+  const promised = [await mscRow.locator("td").nth(1).textContent(), await mscRow.locator("td").nth(2).textContent()];
+  await mscRow.locator("button").tap();
+  const applied = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check("checks: Apply with excluded variables gives the LV and RMSECV the table promised", [String(applied.lv), applied.rmsecv.toFixed(4)], promised);
   await mcContext.close();
+
+  // 3: a worker that cannot load gives an error every time, and never hangs.
+  const brokenContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  await brokenContext.route("**/model-checks-worker.js", (route) => route.fulfill({ status: 404, body: "" }));
+  const bk = await brokenContext.newPage();
+  await ready(bk, `${origin}/?lv=4`);
+  await bk.locator("#checks-panel > summary").tap();
+  await bk.waitForFunction(() => globalThis.patworksModelChecks);
+  const brokenRuns = [];
+  for (const button of ["#perm-run", "#ipls-run"]) {
+    await bk.locator(button).tap();
+    await bk.waitForFunction(() => !globalThis.patworksModelChecks.running(), null, { timeout: 15000 }).catch(() => {});
+    brokenRuns.push([await bk.evaluate(() => globalThis.patworksModelChecks.running()), /^The check failed/.test(await bk.textContent(button === "#perm-run" ? "#perm-status" : "#ipls-status"))]);
+  }
+  check("checks: with the worker missing, two runs give two errors and nothing hangs", brokenRuns, [[null, true], [null, true]]);
+  await brokenContext.close();
+
+  // 4: a window button names the window the page will set (at least 10 variables) and is off for the window in use.
+  const nw = await (await browser.newContext({ ...devices["iPad (gen 7) landscape"] })).newPage();
+  nw.on("pageerror", (error) => errors.push(`checks narrow: ${error.message}`));
+  await ready(nw, `${origin}/?lv=auto&from=1100&to=1118&pre=none`);
+  await nw.locator("#checks-panel > summary").tap();
+  await nw.waitForFunction(() => globalThis.patworksModelChecks);
+  await nw.selectOption("#ipls-count", "20");
+  await nw.selectOption("#ipls-mode", "forward");
+  await runCheck(nw, "#ipls-run");
+  const narrow = (await checks(nw)).intervals.data;
+  const buttons = await nw.locator("#ipls-actions button").evaluateAll((list) => list.map((b) => [b.id, b.textContent, b.disabled]));
+  const hull = buttons.find(([id]) => id === "ipls-use-hull");
+  const bestButton = buttons.find(([id]) => id === "ipls-use-best");
+  const single = narrow.windows[narrow.bestInterval].span;
+  const labelled = /\((\d+)–(\d+) nm\)/.exec(bestButton?.[1] ?? "");
+  check(
+    "checks: one-variable intervals: the hull is the window in use (disabled); the best interval's button names the widened window",
+    [hull?.[1], hull?.[2], single[0] === single[1], Number(labelled?.[2]) - Number(labelled?.[1]), bestButton?.[2]],
+    ["Use the hull (1100–1118 nm): in use", true, true, 18, false],
+  );
+  await nw.locator("#ipls-use-best").tap();
+  check("checks: that button sets exactly the window it names", await nw.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to]), [Number(labelled[1]), Number(labelled[2])]);
+
+  // 9: opening another study ends a running check.
+  await nw.selectOption("#perm-count", "999");
+  await nw.locator("#perm-run").tap();
+  await nw.waitForFunction(() => globalThis.patworksModelChecks.running() === "permutation");
+  await nw.setInputFiles("#spectra-open", fixtures.jcamp.map(({ name, buffer }) => ({ name, mimeType: "application/octet-stream", buffer })));
+  await nw.waitForFunction(() => /^Opened/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(nw);
+  check(
+    "checks: opening another study stops a running check and says why",
+    [await nw.evaluate(() => globalThis.patworksModelChecks.running()), /^Stopped after .* \(another study was opened\)/.test(await nw.textContent("#perm-status"))],
+    [null, true],
+  );
+  await nw.context().close();
+
+  // 7: a study with groups of equal size: whole groups are shuffled (pw.permutationTest's groups: true),
+  // and the library's advice is put in the page's terms.
+  {
+    const beerJson = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
+    const lines = [["id", "role", "batch", "extract (% Plato)", ...beerJson.axis].join(",")];
+    beerJson.calibration.X.forEach((x, i) => lines.push([`C${i + 1}`, "calibration", `B${Math.floor(i / 5)}`, beerJson.calibration.y[i], ...x].join(",")));
+    beerJson.test.X.forEach((x, i) => lines.push([`T${i + 1}`, "test", `B${8 + Math.floor(i / 5)}`, beerJson.test.y[i], ...x].join(",")));
+    const gp = await (await browser.newContext({ ...devices["iPad (gen 7) landscape"] })).newPage();
+    gp.on("pageerror", (error) => errors.push(`checks groups: ${error.message}`));
+    await ready(gp, `${origin}/?lv=4`);
+    await gp.setInputFiles("#spectra-open", { name: "beer-batches.csv", mimeType: "text/csv", buffer: Buffer.from(lines.join("\n")) });
+    await gp.waitForFunction(() => /^Opened beer-batches/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(gp);
+    await gp.selectOption("#lv", "4");
+    await gp.locator("#checks-panel > summary").tap();
+    await gp.waitForFunction(() => globalThis.patworksModelChecks);
+    await gp.selectOption("#perm-count", "99");
+    await runCheck(gp, "#perm-run");
+    const grouped = (await checks(gp)).permutation.data;
+    const groupedApi = await gp.evaluate(async () => {
+      const pw = await import(new URL("patworks.js", location.href).href);
+      await pw.load();
+      const cal = (await pw.datasets.load("beer")).role("calibration");
+      const data = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `B${Math.floor(i / 5)}`), groupName: "batch" });
+      const r = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), data, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 99, seed: 2300, groups: true });
+      return { pValue: r.pValue, nulls: Array.from(r.nullStatistics), units: r.numPermutationUnits };
+    });
+    const text = await gp.textContent("#perm-text");
+    check(
+      "checks groups: 8 batches of 5 are shuffled whole (= pw.permutationTest with groups: true), and said so in the page's terms",
+      [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /do not keep a group together/.test(text), /method: "groups"/.test(text)],
+      [true, groupedApi.pValue, true, 8, true, true, false],
+    );
+    await gp.context().close();
+  }
 
   // Blind mode: the checks run, receive calibration rows only, log nothing and show no test number.
   const blindContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });

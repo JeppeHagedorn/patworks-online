@@ -14,7 +14,8 @@
 // the page never even posts one (these checks are allowed in blind mode).
 // A result belongs to the model it was run on (its key): when the model on
 // screen changes, the result is kept but marked stale, and what it offers
-// to apply is disabled until it is run again.
+// to apply is disabled until it is run again (and while a newer fit of the
+// page is pending). Results keep a summary of that model, not its rows.
 
 import { Chart, padded } from "./plot.js";
 
@@ -26,13 +27,35 @@ const fixed = (value, digits = 4) => (Number.isFinite(value) ? value.toFixed(dig
 const range = (from, to) => (to < from ? [to, from] : [from, to]);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
 
-/** Model step as code: pw.pls({ ... }) or pw.pcr({ ... }), with `components` as given. */
+/** Model step (without its count) as code: pw.pls({ components, ... }) or pw.pcr(...), with `components` as given. */
 function modelCode(step, components) {
-  const name = { pls1: "pls", pcr: "pcr", mlr: "mlr" }[step.op] ?? step.op;
+  const name = { pls1: "pls", pcr: "pcr" }[step.op] ?? step.op;
   const options = Object.entries(step)
-    .filter(([key]) => !["op", "version", "center"].includes(key))
-    .map(([key, value]) => `${key}: ${key === "components" ? components : JSON.stringify(value)}`);
-  return `pw.${name}({ ${options.join(", ")} })`;
+    .filter(([key]) => !["op", "version", "center", "components"].includes(key))
+    .map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
+  return `pw.${name}({ ${[`components${components === "components" ? "" : `: ${components}`}`, ...options].join(", ")} })`;
+}
+
+const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** What a result keeps of the model it was run on (no rows, no template). */
+function summary(model) {
+  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "lv", "lvAuto", "maxComponents", "rmsecv"];
+  return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), excludedRanges: Boolean(model.keptRanges) };
+}
+
+/**
+ * Library warnings in the page's terms: the page's cross-validation designs
+ * cannot hold out whole groups, so the advice to use { method: "groups" } is
+ * replaced by what it means here.
+ */
+function pageWarnings(warnings) {
+  return warnings.map((text) => {
+    const spread = /^(\d+) of (\d+) groups \(([^)]*)\) have rows in more than one fold/.exec(text);
+    return spread
+      ? `${spread[1]} of ${spread[2]} groups (${spread[3]}) have rows in more than one fold: the page's cross-validation designs do not keep a group together, so these statistics are optimistic for new groups.`
+      : text;
+  });
 }
 
 /** The lowest finite value of a list and its first position (ties keep the earlier one). */
@@ -50,12 +73,14 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
   let jobs = 0;
   let lastSent = null; // what the last job was given (ids and roles), for the page checks
   let shown = null; // the model on screen, as current() last gave it (refresh())
-  const results = { permutation: null, intervals: null, grid: null }; // { model, data, ms, code, ... }
+  const results = { permutation: null, intervals: null, grid: null }; // { model: summary(), data, ms, code, ... }
+  // status: announced (start and end of a run); progress: the running count, not announced.
   const blocks = {
-    permutation: { run: $("perm-run"), stop: $("perm-stop"), status: $("perm-status"), box: $("check-perm") },
-    intervals: { run: $("ipls-run"), stop: $("ipls-stop"), status: $("ipls-status"), box: $("check-ipls") },
-    grid: { run: $("grid-run"), stop: $("grid-stop"), status: $("grid-status"), box: $("check-grid") },
+    permutation: { run: $("perm-run"), stop: $("perm-stop"), status: $("perm-status"), progress: $("perm-progress"), box: $("check-perm"), name: "permutation test" },
+    intervals: { run: $("ipls-run"), stop: $("ipls-stop"), status: $("ipls-status"), progress: $("ipls-progress"), box: $("check-ipls"), name: "interval PLS" },
+    grid: { run: $("grid-run"), stop: $("grid-stop"), status: $("grid-status"), progress: $("grid-progress"), box: $("check-grid"), name: "preprocessing comparison" },
   };
+  let rechooseByHand = false; // the user's choice for a count set by hand
 
   // ------------------------------------------------------------ charts
 
@@ -169,7 +194,10 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       worker.onmessage = onMessage;
       worker.onerror = (event) => {
         event.preventDefault?.();
-        finish("failed", { message: event.message || "The worker failed to start." });
+        // A worker that failed (it could not load, or crashed) is not reused.
+        worker?.terminate();
+        worker = null;
+        finish("failed", { message: event.message || "The checks' worker could not start (model-checks-worker.js did not load)." });
       };
     }
     return worker;
@@ -189,14 +217,15 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     const id = ++jobs;
     const data = { ...model.calibration };
     lastSent = { kind, ids: [...data.ids], roles: [...data.roles] };
-    running = { kind, id, started: performance.now(), model, code, extra, timer: null, done: 0, total: 0 };
+    running = { kind, id, started: performance.now(), model: summary(model), code, extra, timer: null, done: 0, total: 0 };
     const block = blocks[kind];
     block.status.className = "code-status";
+    block.status.textContent = `Running the ${block.name}…`;
     const tick = () => {
       if (!running || running.id !== id) return;
       const ms = performance.now() - running.started;
       const left = running.done ? ((running.total - running.done) * ms) / running.done : NaN;
-      block.status.textContent = running.total
+      block.progress.textContent = running.total
         ? `Running… ${running.done} of ${running.total} ${extra.unit ?? "steps"} (${seconds(ms)}${running.done < running.total && Number.isFinite(left) ? `, about ${seconds(left)} left` : ""}). Stop ends it.`
         : `Running… (${seconds(ms)}). Stop ends it.`;
     };
@@ -229,11 +258,13 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     clearInterval(job.timer);
     running = null;
     const block = blocks[job.kind];
+    block.progress.textContent = "";
+    block.status.className = "code-status";
     if (outcome === "done") {
       results[job.kind] = { model: job.model, data: message.result, ms: message.ms, code: job.code, ...job.extra };
-      block.status.textContent = "";
+      block.status.textContent = `Done in ${seconds(message.ms)}.`;
     } else if (outcome === "stopped") {
-      block.status.textContent = `Stopped after ${seconds(performance.now() - job.started)}; ${results[job.kind] ? "the result below is from an earlier run." : "no result."}`;
+      block.status.textContent = `Stopped after ${seconds(performance.now() - job.started)}${message?.reason ? ` (${message.reason})` : ""}; ${results[job.kind] ? "the result below is from an earlier run." : "no result."}`;
     } else {
       block.status.className = "code-status fail";
       block.status.textContent = `The check failed: ${message.message}`;
@@ -242,29 +273,53 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     render(job.kind);
   }
 
-  function stop() {
+  function stop(reason) {
     if (!running) return;
     worker?.terminate();
     worker = null;
-    finish("stopped");
+    finish("stopped", { reason: typeof reason === "string" ? reason : null });
   }
 
   // ------------------------------------------------------------ runs
+
+  /** Whether the shuffles choose the count again: always when the page chose it, else the user's choice. */
+  const rechoosing = (model) => Boolean(model?.lvAuto || rechooseByHand);
 
   function runPermutation() {
     const model = (shown = current());
     if (!model) return;
     const count = Number($("perm-count").value);
-    const steps = model.template.steps;
+    const rechoose = rechoosing(model);
+    const components = Array.from({ length: model.maxComponents }, (_, k) => k + 1);
+    // Groups (batches) of equal size are shuffled whole; the API cannot exchange groups of different sizes.
+    const data = model.calibration;
+    const sizes = new Map();
+    for (const g of data.groups ?? []) sizes.set(g, (sizes.get(g) ?? 0) + 1);
+    const groups = sizes.size > 1 && new Set(sizes.values()).size === 1;
+    const options = `numPermutations: ${count}, seed: ${PERMUTATION_SEED}${groups ? ", groups: true" : ""}`;
     const code = [
       `// Permutation test of the model on screen: calibration rows only (no test row is read).`,
       ...model.prelude,
       ``,
-      `const template = ${model.templateCode};`,
-      `const perm = await pw.permutationTest(template, cal, { cv: ${model.cvCode}, numPermutations: ${count}, seed: ${PERMUTATION_SEED} });`,
+      ...(rechoose
+        ? [
+            `// Every shuffle chooses the count again as the page does: the lowest RMSECV of 1-${model.maxComponents} LV (ties: fewer).`,
+            `const lowestRmsecv = async (d) => {`,
+            `  const search = await pw.gridSearch(({ components }) => pw.pipeline(${[...model.modelPreCode, modelCode(model.modelStep, "components")].join(", ")}), pw.parameterGrid({ components: [${components.join(", ")}] }), d, { ...${model.cvCode}, refit: false });`,
+            `  return { score: search.bestScore, scoring: search.scoring };`,
+            `};`,
+            `const perm = await pw.permutationTest(lowestRmsecv, cal, { ${options} });`,
+          ]
+        : [`const template = ${model.templateCode};`, `const perm = await pw.permutationTest(template, cal, { cv: ${model.cvCode}, ${options} });`]),
       `console.log({ rmsecv: perm.observedStatistic, pValue: perm.pValue, extremeCount: perm.extremeCount, numPermutations: perm.numPermutations });`,
     ].join("\n");
-    start("permutation", { steps, cv: model.cv, numPermutations: count, seed: PERMUTATION_SEED }, model, code, { unit: "shuffles" });
+    start(
+      "permutation",
+      { steps: model.template.steps, pre: model.modelPre, model: model.modelStep, components, rechoose, groups, cv: model.cv, numPermutations: count, seed: PERMUTATION_SEED },
+      model,
+      code,
+      { unit: "shuffles", groupNames: sizes.size, groupName: data.groupName },
+    );
   }
 
   function runIntervals() {
@@ -312,7 +367,7 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     if (!model) return;
     const list = candidates();
     const components = Array.from({ length: model.maxComponents }, (_, k) => k + 1);
-    const modelStep = model.template.steps[model.template.steps.length - 1];
+    const modelStep = model.modelStep;
     const code = [
       `// Preprocessing chains compared on the calibration rows of the model on screen (no test row is read).`,
       ...model.prelude,
@@ -336,11 +391,17 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
 
   // ------------------------------------------------------------ results
 
-  const stale = (kind) => Boolean(results[kind] && results[kind].model.key !== shown?.key);
+  // The comparison of preprocessing does not depend on the preprocessing or the count in use.
+  const keyOf = (kind, model) => (kind === "grid" ? model?.gridKey : model?.key);
+  const stale = (kind) => Boolean(results[kind] && keyOf(kind, results[kind].model) !== keyOf(kind, shown));
+  // Nothing may be applied from a stale result, nor while the page refits newer settings.
+  const frozen = (kind) => stale(kind) || Boolean(shown?.pending);
 
   function staleNote(kind) {
     const r = results[kind];
-    return stale(kind) ? `Stale: computed for ${r.model.text}. The model on screen has changed since; run the check again.` : "";
+    if (stale(kind)) return `Stale: computed for ${r.model.text}. The model on screen has changed since; run the check again.`;
+    if (r && shown?.pending) return "The settings above changed and the model is being refitted: applying waits for it.";
+    return "";
   }
 
   function renderPermutation() {
@@ -359,13 +420,20 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
         : pValue <= 0.05
           ? `${extremeCount} of the ${numPermutations} models fitted to shuffled reference values did at least as well as the real one: chance alone rarely gives an RMSECV this low.`
           : `${extremeCount} of the ${numPermutations} models fitted to shuffled reference values did at least as well as the real one: the model does not clearly beat chance correlation.`;
+    const statistic = r.data.rechoose
+      ? `the lowest RMSECV of 1–${m.maxComponents} LV, the count chosen again in every shuffle as "Lowest RMSECV" does (${r.data.observedComponents} LV with the real responses${m.lvAuto ? "" : `; the model shown uses ${m.lv} LV, RMSECV ${fixed(m.rmsecv)}${unit}`})`
+      : `the RMSECV of the model with ${m.lv} LV, the same count in every shuffle (this tests that one model; if its count was picked from the RMSECV curve, choosing it again in every shuffle is the honest test)`;
+    const shuffled = r.data.groups
+      ? `whole groups (${r.groupName ?? "group"}: ${plural(r.data.numPermutationUnits, "group")} of equal size) are shuffled, so replicates stay together`
+      : r.groupNames > 1
+        ? `rows are shuffled one by one, because the groups (${r.groupName ?? "group"}) differ in size and only groups of equal size can be exchanged whole, so replicates within a group make p optimistic`
+        : "rows are shuffled one by one";
     $("perm-text").textContent =
-      `Calibration cross-validation only. RMSECV with the real reference values ${fixed(observedStatistic)}${unit}; ` +
+      `Calibration cross-validation only. Real responses: ${fixed(observedStatistic)}${unit}; ` +
       `p = (1 + ${extremeCount}) / (1 + ${numPermutations}) = ${pValue.toPrecision(3)}` +
       `${extremeCount === 0 ? ` (the smallest possible, 1/${numPermutations + 1} = ${smallest.toPrecision(3)})` : ""}. ${reading} ` +
-      `${m.lv} latent variables in every shuffle${m.lvAuto ? " (chosen on the real responses as the lowest RMSECV and not chosen again per shuffle, so p is slightly optimistic)" : ""}; ` +
-      `${r.data.rows} calibration ${r.data.rows === 1 ? m.noun : m.nouns}, the folds above, seed ${seed}; ${seconds(r.ms)} in a worker.` +
-      (warnings.length ? ` ${warnings.join(" ")}` : "");
+      `Statistic: ${statistic}. ${plural(r.data.rows, `calibration ${m.noun}`, `calibration ${m.nouns}`)}, the folds above, seed ${seed}; ${shuffled}; ${seconds(r.ms)} in a worker.` +
+      (warnings.length ? ` ${pageWarnings(warnings).join(" ")}` : "");
     $("chart-perm").setAttribute(
       "aria-label",
       `Histogram of the RMSECV of ${numPermutations} models fitted to shuffled reference values, from ${fixed(least)} to ${fixed(Math.max(...finite))}, with the real RMSECV ${fixed(observedStatistic)} marked.`,
@@ -402,31 +470,35 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     $("ipls-text").textContent =
       `Calibration cross-validation only. ${what}; the whole window gives ${fixed(m.rmsecv)}${unit} with ${m.lv} LV (dashed line). ` +
       `Bars: the lowest RMSECV of each interval over 1–${components[components.length - 1]} LV (the count above each bar). ` +
-      `${windows.length} intervals of ${r.data.width} variables of ${axis(m.from, m.to)}, ${m.preprocess === "none" ? "no preprocessing" : "preprocessed over the whole window before each interval is cut"}; ` +
+      `${windows.length} intervals of ${plural(r.data.width, "variable")} of ${axis(m.from, m.to)}, ${m.preprocess === "none" ? "no preprocessing" : "preprocessed over the whole window before each interval is cut"}; ` +
       `the best of many intervals is optimistic. ${seconds(r.ms)} in a worker.`;
-    $("ipls-text").textContent += r.data.warnings.length ? ` ${r.data.warnings.join(" ")}` : "";
+    $("ipls-text").textContent += r.data.warnings.length ? ` ${pageWarnings(r.data.warnings).join(" ")}` : "";
     // What the page's window (one range) can take.
     const actions = $("ipls-actions");
     actions.replaceChildren();
+    // Each button names the window the page will actually set (at least 10 variables), and
+    // is disabled when that is the window asked for already.
     const offer = (label, from, to, id) => {
       const button = document.createElement("button");
       button.type = "button";
       button.id = id;
-      button.textContent = label;
-      button.disabled = stale("intervals");
-      button.addEventListener("click", () => setWindow(from, to));
+      const set = shown && !stale("intervals") ? shown.windowFor(from, to) : { from, to };
+      const same = Boolean(shown) && set.from === shown.requestedWindow[0] && set.to === shown.requestedWindow[1];
+      button.textContent = `${label} (${axis(set.from, set.to)})${same ? ": in use" : ""}`;
+      button.disabled = frozen("intervals") || same;
+      button.addEventListener("click", () => setWindow(set.from, set.to));
       actions.append(button);
     };
     const note = $("ipls-note");
     if (contiguous) {
       const [from, to] = bounds(chosen);
-      offer(`Use this window (${axis(from, to)})`, from, to, "ipls-use");
-      note.textContent = `Sets the wavelength window above, as typing it would; the model is then refitted with the preprocessing on that window alone, so its RMSECV differs from the bar's.`;
+      offer("Use this window", from, to, "ipls-use");
+      note.textContent = `Sets the window above, as typing it would (a window of fewer than 10 variables is widened about its centre, as there); the model is then refitted with the preprocessing on that window alone, so its RMSECV differs from the bar's.`;
     } else {
       const [from, to] = bounds(chosen);
       const [bFrom, bTo] = windows[bestInterval].span;
-      offer(`Use the hull (${axis(from, to)})`, from, to, "ipls-use-hull");
-      offer(`Use the best single interval (${axis(bFrom, bTo)})`, bFrom, bTo, "ipls-use-best");
+      offer("Use the hull", from, to, "ipls-use-hull");
+      offer("Use the best single interval", bFrom, bTo, "ipls-use-best");
       note.textContent = `The chosen intervals are not adjacent, but the page's window is one range: the hull spans them and every variable between them (excluding variables in between is up to you, under Exclude); the best single interval is the one interval with the lowest RMSECV.`;
     }
     // The table: every interval.
@@ -458,7 +530,7 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     const best = lowest(w.rmsecv);
     const unit = r.model.unit ? ` ${r.model.unit}` : "";
     $("ipls-detail").textContent =
-      `Interval ${k + 1}: ${Math.min(...w.span)}–${Math.max(...w.span)}${r.model.axisUnit ? ` ${r.model.axisUnit}` : ""}, ${w.columns} variables; ` +
+      `Interval ${k + 1}: ${Math.min(...w.span)}–${Math.max(...w.span)}${r.model.axisUnit ? ` ${r.model.axisUnit}` : ""}, ${plural(w.columns, "variable")}; ` +
       (best.index >= 0 ? `lowest RMSECV ${fixed(best.value)}${unit} with ${r.data.components[best.index]} LV.` : "no count could be fitted.");
   }
 
@@ -497,15 +569,20 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       button.type = "button";
       button.textContent = "Apply";
       button.setAttribute("aria-label", `Apply ${row.candidate.label}`);
-      button.disabled = stale("grid") || inUse || row.lv === null;
+      button.disabled = frozen("grid") || inUse || row.lv === null;
       button.addEventListener("click", () => usePreprocess(row.candidate.token));
       cell.append(button);
     });
+    const now = shown && !stale("grid") ? shown : null;
     $("grid-text").textContent =
-      `Calibration cross-validation only, on the same folds for every chain, with 1–${m.maxComponents} LV each; ` +
+      (now ? `The model on screen: ${describeInUse(now)}. ` : "") +
+      `Calibration cross-validation only, on the same folds for every chain, with 1–${m.maxComponents} LV each${m.excludedRanges ? ", without the excluded variables" : ""}; ` +
       `the lowest RMSECV of each chain and its count, as the page's "Lowest RMSECV" would choose them. Apply sets the preprocessing above (the latent variables keep their setting). ` +
-      `Choosing the lowest of several is optimistic. ${seconds(r.ms)} in a worker.`;
+      `Choosing the lowest of several is optimistic. ${seconds(r.ms)} in a worker.` +
+      (r.data.warnings?.length ? ` ${pageWarnings(r.data.warnings).join(" ")}` : "");
   }
+
+  const describeInUse = (model) => `${model.lv} LV${model.lvAuto ? " (lowest RMSECV)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}`;
 
   const RENDER = { permutation: renderPermutation, intervals: renderIntervals, grid: renderGrid };
 
@@ -513,10 +590,10 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     const kinds = kind ? [kind] : Object.keys(RENDER);
     for (const k of kinds) {
       RENDER[k]();
-      const isStale = stale(k);
-      blocks[k].box.classList.toggle("stale", isStale);
-      $(`${blocks[k].box.id}-stale`).textContent = staleNote(k);
-      $(`${blocks[k].box.id}-stale`).hidden = !isStale;
+      const note = staleNote(k);
+      blocks[k].box.classList.toggle("stale", stale(k));
+      $(`${blocks[k].box.id}-stale`).textContent = note;
+      $(`${blocks[k].box.id}-stale`).hidden = !note;
     }
     renderCode();
   }
@@ -532,13 +609,17 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
   let shownKey;
   function refresh() {
     const model = (shown = current());
+    // A check of another study is of no use: end it.
+    if (running && model?.studyKey !== running.model.studyKey) stop("another study was opened");
     // Drawn again with the same model (a selection, the theme): repaint the charts only.
-    if (model?.key === shownKey) {
+    const key = model ? JSON.stringify([model.key, model.gridKey, model.pending, model.requestedWindow]) : null;
+    if (key === shownKey) {
       if (results.permutation) permChart.render();
       if (results.intervals) iplsChart.render();
       return;
     }
-    shownKey = model?.key;
+    shownKey = key;
+    syncRechoose();
     $("checks-model").textContent = model
       ? `Checks the model on screen: ${model.text}; ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns}${model.lvAuto ? " (latent variables: lowest RMSECV)" : ""}.`
       : "";
@@ -547,6 +628,21 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
   }
 
   // ------------------------------------------------------------ controls
+
+  /** The "choose the count again" box: always on (and fixed) when the page chose the count. */
+  function syncRechoose() {
+    const box = $("perm-rechoose");
+    const auto = Boolean(shown?.lvAuto);
+    box.checked = rechoosing(shown);
+    box.disabled = auto;
+    const max = shown?.maxComponents ?? 10;
+    $("perm-rechoose-note").textContent = auto
+      ? `The page chose the count (lowest RMSECV), so every shuffle chooses it again by the same rule, over 1–${max} LV: otherwise the shuffles would not face the choice the real responses had, and p would be too small. This takes longer than a fixed count (about 2–3 times on beer).`
+      : `Off: every shuffle uses your ${shown?.lv ?? ""} LV, which tests that one model. On (recommended if you picked the count from the RMSECV curve): every shuffle chooses the lowest RMSECV of 1–${max} LV, so the test also covers that choice; it takes longer (about 2–3 times on beer).`;
+  }
+  $("perm-rechoose").addEventListener("change", () => {
+    if (!shown?.lvAuto) rechooseByHand = $("perm-rechoose").checked;
+  });
 
   // A check that cannot even start (the model's rows cannot be read) says why.
   const guarded = (kind, run) => () => {

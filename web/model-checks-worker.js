@@ -25,25 +25,41 @@ const pipelineOf = (steps) => pw.pipeline(...steps);
 /** Plain numbers for postMessage (typed arrays to arrays). */
 const list = (values) => Array.from(values ?? []);
 
+/**
+ * The page's rule for the latent variables as a workflow: cross-validate
+ * every count in `components` (gridSearch, the same folds) and score the
+ * lowest RMSECV, ties to the smaller count, as "Lowest RMSECV" does.
+ */
+function lowestRmsecv(job, seen) {
+  return async (data) => {
+    const search = await pw.gridSearch(({ components }) => pw.pipeline(...job.pre, { ...job.model, components }), pw.parameterGrid({ components: job.components }), data, { ...job.cv, refit: false });
+    // The first call is on the real responses: keep its choice and warnings.
+    seen.first ??= { components: search.bestParameters.components, warnings: search.warnings ?? [] };
+    return { score: search.bestScore, scoring: search.scoring };
+  };
+}
+
 async function permutation(job, progress) {
   const data = datasetOf(job.data);
-  const template = pipelineOf(job.steps);
-  const out = await pw.permutationTest(template, data, {
-    cv: job.cv,
-    numPermutations: job.numPermutations,
-    seed: job.seed,
-    onProgress: progress,
-  });
+  const seen = {};
+  const options = { numPermutations: job.numPermutations, seed: job.seed, onProgress: progress, ...(job.groups ? { groups: true } : {}) };
+  const out = job.rechoose
+    ? await pw.permutationTest(lowestRmsecv(job, seen), data, options)
+    : await pw.permutationTest(pipelineOf(job.steps), data, { ...options, cv: job.cv });
   return {
     pValue: out.pValue,
     observedStatistic: out.observedStatistic,
     nullStatistics: list(out.nullStatistics),
     extremeCount: out.extremeCount,
     numPermutations: out.numPermutations,
+    numPermutationUnits: out.numPermutationUnits,
     seed: out.seed,
     direction: out.direction,
     scoring: out.scoring,
-    warnings: out.warnings ?? [],
+    rechoose: Boolean(job.rechoose),
+    observedComponents: job.rechoose ? seen.first.components : job.steps[job.steps.length - 1].components,
+    warnings: job.rechoose ? seen.first.warnings : (out.warnings ?? []),
+    groups: Boolean(job.groups),
     rows: data.rows,
   };
 }
@@ -110,6 +126,7 @@ async function grid(job, progress) {
       errorMessage: row.errorMessage ?? null,
     })),
     scoring: search.scoring ?? "rmse",
+    warnings: search.warnings ?? [],
     rows: data.rows,
   };
 }

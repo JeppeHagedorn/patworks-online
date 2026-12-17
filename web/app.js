@@ -2177,6 +2177,7 @@ async function compute() {
     pcaComponents: PCA_COMPONENTS,
   };
   const mine = ++revision;
+  modelChecks?.refresh(); // the settings now differ from the model shown
   const request = {
     preprocess: state.preprocess,
     from: state.from,
@@ -2384,8 +2385,18 @@ function checkedModel() {
   const rows = () => (calibration ??= curatedDataset(studyDataset.window(shown.from, shown.to).role("calibration")));
   const pre = apiSteps(shown.preprocess, null);
   const { needs, source, calibration: calCode } = dataCode(shown, ids);
+  const template = templateFor(lv);
+  const { components, ...modelStep } = template.steps[template.steps.length - 1];
   return {
+    studyKey: info().key,
     key: `${info().key}|${modelKey()}`,
+    // What the preprocessing comparison depends on: everything but the preprocessing and the count.
+    gridKey: JSON.stringify([info().key, shown.from, shown.to, cvOptions(), ids, ranges, modelStep]),
+    // A newer fit is asked for (the settings above differ from the model shown).
+    pending: result.request?.revision !== revision,
+    // The window the page's window controls would set, and the one asked for now.
+    windowFor,
+    requestedWindow: [state.from, state.to],
     text: modelText(),
     noun: info().noun,
     nouns: info().nouns,
@@ -2406,10 +2417,14 @@ function checkedModel() {
       const axis = rows().axis;
       return ranges ? [...axis.keys()].filter((j) => !ranges.some(([lo, hi]) => axis[j] >= lo && axis[j] <= hi)) : [];
     },
-    template: templateFor(lv),
+    template,
     templateCode: `pw.pipeline(${[...apiSteps(shown.preprocess, ranges).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`].join(", ")})`,
     pre: pre.map((s) => s.step()),
     preCode: pre.map((s) => s.code),
+    // The template's steps before the model (with the excluded variables), and its model step without the count.
+    modelPre: template.steps.slice(0, -1),
+    modelPreCode: apiSteps(shown.preprocess, ranges).map((s) => s.code),
+    modelStep,
     keptRanges: ranges,
     axisLabel: info().axisUnit ? `${capital(info().axisName)} (${info().axisUnit})` : capital(info().axisName),
     cv: cvOptions(),
@@ -2421,10 +2436,15 @@ function checkedModel() {
 /** The preprocessing chains the Model checks card compares: tokens of the page's grammar (extend here). */
 const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)"];
 
-/** Each candidate the page can represent, with its public-API steps and its name. */
+/**
+ * Each candidate the page can represent, with its public-API steps (and the
+ * excluded variables of the model shown, as the page would apply them) and
+ * its name.
+ */
 function checkCandidates() {
+  const { ranges } = shownCuration();
   return CHECK_CANDIDATES.filter(isPreprocessToken).map((token) => {
-    const steps = apiSteps(token, null);
+    const steps = apiSteps(token, ranges);
     return { token, label: capital(describePreprocess(token)), steps: steps.map((s) => s.step()), code: steps.map((s) => s.code) };
   });
 }
@@ -3326,7 +3346,11 @@ async function runCode() {
   }
 }
 
-function setWindow(from, to) {
+/**
+ * The window setWindow(from, to) sets: the nearest axis points, widened
+ * around their centre to at least MIN_WINDOW_COLUMNS variables.
+ */
+function windowFor(from, to) {
   // In index order, so that a descending axis (wavenumbers) works too.
   const a = nearestIndex(study.axis, from);
   const b = nearestIndex(study.axis, to);
@@ -3337,8 +3361,11 @@ function setWindow(from, to) {
     first = Math.max(0, Math.min(study.axis.length - MIN_WINDOW_COLUMNS, centre - MIN_WINDOW_COLUMNS / 2));
     last = first + MIN_WINDOW_COLUMNS - 1;
   }
-  state.from = study.axis[first];
-  state.to = study.axis[last];
+  return { from: study.axis[first], to: study.axis[last] };
+}
+
+function setWindow(from, to) {
+  ({ from: state.from, to: state.to } = windowFor(from, to));
   return compute();
 }
 

@@ -256,7 +256,7 @@
 
         <section class="mcheck" id="check-perm" aria-labelledby="perm-title">
           <h3 id="perm-title">Permutation test: does the model beat chance?</h3>
-          <p class="hint">The reference values are shuffled among the calibration rows and the model (same preprocessing, latent variables and folds) is cross-validated again for every shuffle. A real RMSECV below nearly all the shuffled ones means the model found more than chance correlation. p = (1 + shuffles at least as good) / (1 + shuffles).</p>
+          <p class="hint">The reference values are shuffled among the calibration rows and the model (same preprocessing, latent variables and folds) is cross-validated again for every shuffle. A real RMSECV below nearly all the shuffled ones means the model found more than chance correlation. When the number of latent variables was chosen from the RMSECV, every shuffle must choose it again by the same rule, or p comes out too small. p = (1 + shuffles at least as good) / (1 + shuffles).</p>
           <div class="row check-controls">
             <label class="inline" for="perm-count">Shuffles
               <select id="perm-count"><option value="99">99</option><option value="199" selected>199</option><option value="999">999</option></select>
@@ -265,7 +265,10 @@
             <button type="button" id="perm-run" class="primary">Run permutation test</button>
             <button type="button" id="perm-stop" disabled>Stop</button>
           </div>
+          <label class="check check-option" for="perm-rechoose"><input type="checkbox" id="perm-rechoose" aria-describedby="perm-rechoose-note"> Choose the number of latent variables again in every shuffle</label>
+          <p class="hint" id="perm-rechoose-note"></p>
           <p class="code-status" id="perm-status" aria-live="polite"></p>
+          <p class="code-status" id="perm-progress"></p>
           <p class="check-stale" id="check-perm-stale" role="status" hidden></p>
           <div id="perm-result" hidden>
             <canvas id="chart-perm" class="chart short" role="img" aria-label="Histogram of the RMSECV of models fitted to shuffled reference values"></canvas>
@@ -288,6 +291,7 @@
             <button type="button" id="ipls-stop" disabled>Stop</button>
           </div>
           <p class="code-status" id="ipls-status" aria-live="polite"></p>
+          <p class="code-status" id="ipls-progress"></p>
           <p class="check-stale" id="check-ipls-stale" role="status" hidden></p>
           <div id="ipls-result" hidden>
             <canvas id="chart-ipls" class="chart short" role="img" aria-label="RMSECV of each interval"></canvas>
@@ -303,12 +307,13 @@
 
         <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
           <h3 id="grid-title">Compare preprocessing</h3>
-          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15), each cross-validated on the same folds with every number of latent variables (<code>pw.gridSearch</code>).</p>
+          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
           <div class="row check-controls">
             <button type="button" id="grid-run" class="primary">Compare preprocessing</button>
             <button type="button" id="grid-stop" disabled>Stop</button>
           </div>
           <p class="code-status" id="grid-status" aria-live="polite"></p>
+          <p class="code-status" id="grid-progress"></p>
           <p class="check-stale" id="check-grid-stale" role="status" hidden></p>
           <div id="grid-result" hidden>
             <div class="table-scroll"><table id="grid-table"></table></div>

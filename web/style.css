@@ -322,3 +322,5 @@ footer strong { color: var(--ink); font-weight: 600; }
 .chart.short { height: 220px; cursor: default; }
 .check-stale { margin: 0; padding: 6px 10px; border-left: 3px solid var(--series-2); font-size: 13px; color: var(--ink); background: var(--wash); }
 .mcheck.stale canvas, .mcheck.stale .table-scroll, .mcheck.stale .check-text { opacity: 0.5; }
+.check-option { min-height: 44px; align-self: flex-start; }
+.check-option input { width: 20px; height: 20px; }
