@@ -14,7 +14,7 @@
 mod common;
 
 use common::{flat, load, load_beer, matrix};
-use patworks_core::selection::{selectivity_ratios, vip_scores};
+use patworks_core::feature_selection::{selectivity_ratios, vip_scores};
 use patworks_core::{Mat, Mlr, Pcr, Pls, RegressionOptions};
 use serde_json::Value;
 
