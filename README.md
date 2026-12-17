@@ -19,7 +19,7 @@ interactive plots.
 | Is it fast enough to be interactive? | On beer (40 × 926), SNV + 5-fold CV of 10 latent variables + PLS + PCA takes about 20 ms; a 115-variable window takes about 2 ms. |
 | Does it reproduce the handoff's first calculation? | Yes. SNV, full range, 4-LV PLS1: RMSECV 1.1864142820, RMSEP 0.7921665930, bias +0.0042708778, R² 0.8946486220, and T1 + T2 carry 70.32 % of the squared test error, as in Appendix A2. Row-level predictions agree with the handoff's independent deflation oracle to 3.0e-14 % Plato. |
 | A larger real study? | Glucose (786 × 2729, five runs held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus run-weighted RMSE reversal of Appendix A3 is reproduced, also through the public API with the runs as groups. About 0.5 s in WebAssembly under Node. |
-| Own data? | `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring. In the page this works through the script cell; the charts still show beer. |
+| Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
 | How big is it? | 88 kB of WebAssembly (34 kB gzipped) and 37 kB of generated bindings. No runtime dependencies. |
@@ -256,8 +256,23 @@ const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 5 }
 console.log(cv.rmse);
 ```
 
-The rest of the page (charts, tiles, blind mode) still shows the beer study;
-analysing your own data happens in the script cell for now.
+### In the page
+
+*Open spectra…* (at the top) opens such a file in the page itself, from Files
+on an iPad: every chart, tile, the selection, blind mode, the CSV export, the
+code panel and *Save analysis* then work on it, with its own ids, response
+name and unit. The axis may run either way (wavenumbers high to low are drawn
+that way); the window presets are beer's, so only *Full* is offered. A file
+without a test set (no `role` column, or only calibration rows) is judged by
+cross-validation alone: the test tiles say so and the test-set parts step
+aside. The page refuses, with the reason, a file without a response, with
+missing values, with fewer than 6 calibration rows or with fewer than 10
+points per spectrum. The file stays on the device: it is attached to the
+script cell (so the generated code runs), not stored by the browser and not
+put in the offline copy; after a reload the page shows beer again. Blind
+mode and the script are kept per file (by its SHA-256), and a saved analysis
+names the file it was made from and is refused in another study. *Back to
+beer* returns to the bundled study.
 
 ## Batches: grouped validation and scoring
 
@@ -340,7 +355,10 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
 9. Tap *Example CSV* and keep `beer.csv` in Files. Tap *Attach files…*, pick
    it, and run
    `const pw = await import("./patworks.js"); await pw.load(); const d = pw.datasets.fromCSV(files["beer.csv"]); print(d.rows, d.cols);`
-   expecting `60 926`. Then try a CSV of your own.
+   expecting `60 926`.
+10. Tap *Open spectra…* and pick `beer.csv` (or a CSV of your own): the page
+    now shows that file. With `beer.csv` and 4 latent variables, expect
+    RMSEP 0.792 again. *Back to beer* returns.
 
 Record the device, iPadOS version, Safari or home-screen mode, the build id
 and anything that differs.

@@ -304,6 +304,23 @@ check(
     : 1,
   0,
 );
+// The page's pipeline on a dataset read from CSV: beer through CSV gives
+// bit-identical results to beer from its JSON; an all-calibration file runs
+// with an empty test set.
+const { studyFromDataset } = await import("../web/analysis.js");
+const viaCsv = analyze(wasm, studyFromDataset(fromCsv), { first: 0, last: 926, preprocess: "snv", cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: 4, pcaComponents: 6 });
+const viaJson = analyze(wasm, study, { first: 0, last: 926, preprocess: "snv", cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: 4, pcaComponents: 6 });
+check(
+  "page pipeline: beer through CSV is bit-identical to beer from JSON",
+  same(viaCsv.cv.rmsecv, viaJson.cv.rmsecv) && same(viaCsv.pls.predicted[3], viaJson.pls.predicted[3]) && same(viaCsv.pca.scores, viaJson.pca.scores) ? 0 : 1,
+  0,
+);
+const calOnly = analyze(wasm, studyFromDataset(fromCsv.role("calibration")), { first: 0, last: 926, preprocess: "snv", cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 6 });
+check(
+  "page pipeline: no test rows, cross-validation only",
+  calOnly.nTest === 0 && calOnly.pls.predicted[0].length === 0 && Number.isNaN(calOnly.pls.rmsep[0]) && Math.abs(calOnly.cv.rmsecv[3] - 1.186414282) < 1e-9 ? 0 : 1,
+  0,
+);
 const gappy = pw.datasets.fromCSV("id,y,1,2,3\na,1.5,1,2,3\nb,2.5,2,NA,1\nc,3.1,3,1,2\n");
 typed("a missing value read from CSV is refused at fit, naming the row: NON_FINITE", await expectError("NON_FINITE", () => pw.pipeline(pw.pls({ components: 1 })).fit(gappy)));
 console.log("");

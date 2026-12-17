@@ -5,6 +5,8 @@
 
 /** Tick positions at 1, 2 or 5 times a power of ten. */
 export function niceTicks(min, max, target = 6) {
+  // A reversed domain (wavenumbers, high to low) has the same ticks.
+  if (min > max) [min, max] = [max, min];
   const span = max - min || 1;
   const raw = span / target;
   const magnitude = 10 ** Math.floor(Math.log10(raw));

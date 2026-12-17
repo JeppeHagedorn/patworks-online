@@ -33,6 +33,28 @@ export function prepareStudy(json) {
   };
 }
 
+/**
+ * The same shape from a patworks.js Dataset (for example one read from CSV):
+ * rows with role "calibration" and "test", each with its ids. A dataset
+ * without test rows gives an empty test set.
+ */
+export function studyFromDataset(dataset) {
+  const part = (role) => {
+    const positions = [];
+    dataset.roles.forEach((r, i) => r === role && positions.push(i));
+    const p = dataset.axis.length;
+    const data = new Float64Array(positions.length * p);
+    positions.forEach((row, k) => data.set(dataset.X.subarray(row * p, (row + 1) * p), k * p));
+    return {
+      X: { data, rows: positions.length, cols: p },
+      y: Float64Array.from(positions, (row) => dataset.y[row]),
+      ids: positions.map((row) => dataset.ids[row]),
+      groups: dataset.groups ? positions.map((row) => dataset.groups[row]) : null,
+    };
+  };
+  return { meta: null, axis: Float64Array.from(dataset.axis), cal: part("calibration"), test: part("test") };
+}
+
 /** Index of the axis value nearest to `value`. */
 export function nearestIndex(axis, value) {
   let best = 0;
@@ -88,7 +110,7 @@ export function analyze(wasm, study, settings) {
 
   if (settings.preprocess === "snv") {
     X = wasm.snv(X, n, p);
-    XTest = wasm.snv(XTest, nTest, p);
+    if (nTest) XTest = wasm.snv(XTest, nTest, p);
   }
   lap("snv");
 
@@ -115,8 +137,9 @@ export function analyze(wasm, study, settings) {
     settings.numComponents === "auto" ? cv.best : Math.max(1, Math.min(settings.numComponents, maxComponents));
   const model = wasm.PlsModel.fit(X, y, n, p, maxComponents, false);
   const fitted = rows(model.predictAll(X, n), maxComponents, n);
-  const predicted = rows(model.predictAll(XTest, nTest), maxComponents, nTest);
-  const testMetrics = predicted.map((row) => wasm.regressionMetrics(yTest, row));
+  // Without test rows there is nothing to predict: empty rows, NaN metrics.
+  const predicted = nTest ? rows(model.predictAll(XTest, nTest), maxComponents, nTest) : rows(new Float64Array(0), maxComponents, 0);
+  const testMetrics = predicted.map((row) => (nTest ? wasm.regressionMetrics(yTest, row) : [NaN, NaN, NaN]));
   const pls = {
     maxComponents,
     numComponents,
@@ -136,11 +159,11 @@ export function analyze(wasm, study, settings) {
   const pcaComponents = Math.max(2, Math.min(settings.pcaComponents, n - 1, p));
   const pcaModel = wasm.PcaModel.fit(X, n, p, pcaComponents);
   const calDiagnostics = pcaModel.diagnostics(X, n);
-  const testDiagnostics = pcaModel.diagnostics(XTest, nTest);
+  const testDiagnostics = nTest ? pcaModel.diagnostics(XTest, nTest) : new Float64Array(0);
   const pca = {
     numComponents: pcaComponents,
     scores: pcaModel.scores,
-    testScores: pcaModel.transform(XTest, nTest),
+    testScores: nTest ? pcaModel.transform(XTest, nTest) : new Float64Array(0),
     explainedVariance: pcaModel.explainedVariance,
     explainedVarianceRatio: pcaModel.explainedVarianceRatio,
     components: pcaModel.components,

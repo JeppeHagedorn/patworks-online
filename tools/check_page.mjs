@@ -507,6 +507,70 @@ check(
 );
 await noWorker.close();
 
+// Your own spectra in the page: beer opened as a CSV gives the same numbers;
+// a file with a descending axis and no test set runs on cross-validation;
+// a saved analysis of one study is refused in another; back to beer.
+const ownContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const own = await ownContext.newPage();
+own.on("console", (message) => message.type() === "error" && errors.push(`own: ${message.text()}`));
+own.on("pageerror", (error) => errors.push(`own: ${error.message}`));
+await own.goto(origin);
+await own.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+const [beerCsv] = await Promise.all([own.waitForEvent("download"), own.locator("#script-example").tap()]);
+const openSpectra = async (name, content) => {
+  await own.setInputFiles("#spectra-open", { name, mimeType: "text/csv", buffer: Buffer.from(content) });
+  await own.waitForFunction((n) => document.getElementById("file-status").textContent.includes(n), name, { timeout: 30000 });
+  await idle(own);
+  return own.textContent("#file-status");
+};
+const beerText = await readFile(await beerCsv.path(), "utf8");
+check("own: beer.csv opens in the page", /^Opened beer\.csv: 60 spectra of 926 points, 40 calibration, 20 test/.test(await openSpectra("beer.csv", beerText)), true);
+await own.selectOption("#lv", "4");
+check(
+  "own: the page computes Appendix A2 from the CSV, with its labels",
+  [await own.textContent("#tile-rmsecv"), await own.textContent("#tile-rmsep"), await own.textContent("#tile-rmsep-note"), /^beer\.csv: 60 spectra/.test(await own.textContent("#lede"))],
+  ["1.186", "0.792", "% Plato, 20 test samples", true],
+);
+await own.locator("#code-panel summary").tap();
+await own.locator("#code-run").tap();
+await own.waitForFunction(() => /results/.test(document.getElementById("code-status").textContent));
+check("own: Run it here agrees with the plots", /^Same results/.test(await own.textContent("#code-status")), true);
+await own.locator("#script-insert").tap();
+await own.locator("#script-run").tap();
+await own.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check("own: the generated script runs on the opened file (attached automatically)", /^Done/.test(await own.textContent("#script-status")), true);
+const [ownSaved] = await Promise.all([own.waitForEvent("download"), own.locator("#analysis-save").tap()]);
+// Calibration beers only, axis reversed (descending, like wavenumbers), no role column.
+const beerRows = beerText.trim().split("\n").map((line) => line.split(","));
+const header = beerRows[0];
+const reversed = [
+  ["id", header[2], ...header.slice(3).reverse()].join(","),
+  ...beerRows.slice(1).filter((cells) => cells[1] === "calibration").map((cells) => [cells[0], cells[2], ...cells.slice(3).reverse()].join(",")),
+].join("\n");
+check("own: a descending, calibration-only file opens", /40 calibration \(no test set: cross-validation only\)/.test(await openSpectra("calibration-reversed.csv", reversed)), true);
+await own.selectOption("#lv", "4");
+check(
+  "own: …computes cross-validation on the reversed axis, and the test-set parts step aside",
+  [
+    await own.textContent("#tile-rmsecv"),
+    await own.textContent("#tile-rmsep"),
+    await own.evaluate(() => [document.getElementById("share-card").hidden, document.getElementById("test-set-controls").hidden, document.querySelectorAll(".beer-only:not([hidden])").length]),
+  ],
+  ["1.186", "–", [true, true, 0]],
+);
+await own.setInputFiles("#analysis-open", await ownSaved.path());
+await own.waitForFunction(() => /was made from/.test(document.getElementById("file-status").textContent));
+check("own: an analysis of another study is refused, naming it", /was made from beer\.csv; open that/.test(await own.textContent("#file-status")), true);
+check("own: a file that is not spectra is refused with the reason", /was not opened\. NO_AXIS/.test(await openSpectra("notes.csv", "a,b\n1,2\n")), true);
+await own.locator("#study-beer").tap();
+await idle(own);
+check(
+  "own: back to beer",
+  [await own.textContent("#tile-rmsecv"), await own.textContent("#tile-rmsep-note"), await own.evaluate(() => document.querySelectorAll(".beer-only:not([hidden])").length)],
+  ["1.089", "% Plato, 20 test beers", 2],
+);
+await ownContext.close();
+
 // Offline: every file of web/ is in the service worker's list; after one
 // online visit, the page reloads, computes and runs scripts with no network.
 const { readdirSync, statSync } = await import("node:fs");

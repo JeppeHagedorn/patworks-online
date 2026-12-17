@@ -15,7 +15,7 @@ self.onmessage = async ({ data }) => {
     await ready;
     if (data.type === "study") {
       study = data.study;
-      self.postMessage({ type: "ready", engine: wasm.version() });
+      self.postMessage({ type: "ready", engine: wasm.version(), studyKey: data.key ?? null });
       return;
     }
     if (data.type === "analyze") {

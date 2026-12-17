@@ -17,11 +17,14 @@
 <header class="masthead">
   <div>
     <h1>PATworks Online</h1>
-    <p class="lede">Beer study: 60 visible/NIR spectra, original extract in % Plato. SNV, PCA, PLS and cross-validation run in your browser, in Rust compiled to WebAssembly. Nothing is uploaded.</p>
+    <p class="lede" id="lede">Beer study: 60 visible/NIR spectra, original extract in % Plato. SNV, PCA, PLS and cross-validation run in your browser, in Rust compiled to WebAssembly. Nothing is uploaded.</p>
   </div>
   <div class="masthead-side">
     <p class="engine" id="engine" aria-live="polite">Starting WebAssembly…</p>
     <div class="file-actions">
+      <input type="file" id="spectra-open" class="visually-hidden" accept=".csv,.tsv,.txt,text/csv,text/plain">
+      <label class="button" for="spectra-open">Open spectra…</label>
+      <button type="button" id="study-beer" hidden>Back to beer</button>
       <button type="button" id="analysis-save">Save analysis</button>
       <label class="button" for="analysis-open">Open analysis…</label>
       <input type="file" id="analysis-open" class="visually-hidden" accept=".json,application/json">
@@ -46,14 +49,14 @@
     </fieldset>
 
     <fieldset>
-      <legend>Wavelength window (nm)</legend>
+      <legend id="window-legend">Wavelength window (nm)</legend>
       <div class="row">
         <input type="number" id="window-from" min="400" max="2250" step="2" value="400" aria-label="Window start in nm">
         <span class="dash">to</span>
         <input type="number" id="window-to" min="400" max="2250" step="2" value="2250" aria-label="Window end in nm">
-        <button type="button" class="preset" data-from="400" data-to="2250">Full</button>
-        <button type="button" class="preset" data-from="400" data-to="1328">400–1328</button>
-        <button type="button" class="preset" data-from="1100" data-to="1328">1100–1328</button>
+        <button type="button" class="preset" id="preset-full" data-from="400" data-to="2250">Full</button>
+        <button type="button" class="preset beer-only" data-from="400" data-to="1328">400–1328</button>
+        <button type="button" class="preset beer-only" data-from="1100" data-to="1328">1100–1328</button>
       </div>
     </fieldset>
 
@@ -80,7 +83,7 @@
       <select id="lv" aria-label="Number of latent variables"></select>
     </fieldset>
 
-    <fieldset>
+    <fieldset id="test-set-controls">
       <legend>Test set</legend>
       <div class="row">
         <label class="check" for="blind"><input type="checkbox" id="blind"> Blind</label>
@@ -92,9 +95,9 @@
 
   <section class="tiles" aria-label="Model summary">
     <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="tile-lv">–</span><span class="tile-note" id="tile-lv-note"></span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note">% Plato, calibration fit</span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span></div>
     <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="tile-note" id="tile-rmsecv-note">% Plato</span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note">% Plato, 20 test beers</span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span></div>
     <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span></div>
   </section>
 
@@ -118,8 +121,8 @@
           <input type="radio" name="view" id="view-model" value="model">
           <label for="view-model">As modelled</label>
         </div>
-        <label class="check" for="show-test"><input type="checkbox" id="show-test" checked> Test set</label>
-        <div class="legend"><span id="ramp-min"></span><i class="ramp" id="ramp"></i><span id="ramp-max"></span><span class="legend-unit">% Plato</span></div>
+        <label class="check" for="show-test" id="show-test-label"><input type="checkbox" id="show-test" checked> Test set</label>
+        <div class="legend"><span id="ramp-min"></span><i class="ramp" id="ramp"></i><span id="ramp-max"></span><span class="legend-unit" id="ramp-unit">% Plato</span></div>
       </div>
     </div>
     <canvas id="chart-spectra" class="chart tall" role="img" aria-label="Spectra of the calibration and test beers, coloured by original extract"></canvas>
@@ -137,7 +140,7 @@
     <section class="card">
       <div class="card-head">
         <div><h2>Predicted against measured</h2><p class="hint" id="predicted-hint"></p></div>
-        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span><i class="key key-3 diamond"></i>Test</span></div>
+        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-predicted" class="chart" role="img" aria-label="Predicted against measured original extract for cross-validation and test samples"></canvas>
     </section>
@@ -145,14 +148,14 @@
     <section class="card">
       <div class="card-head">
         <div><h2>Residuals</h2><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div>
-        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span><i class="key key-3 diamond"></i>Test</span></div>
+        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-residuals" class="chart" role="img" aria-label="Residuals, predicted minus measured original extract, against measured original extract"></canvas>
     </section>
 
-    <section class="card">
+    <section class="card" id="share-card">
       <div class="card-head">
-        <div><h2>Which test beers drive the error</h2><p class="hint" id="share-hint"></p></div>
+        <div><h2 id="share-title">Which test beers drive the error</h2><p class="hint" id="share-hint"></p></div>
       </div>
       <ol class="share-list" id="share-list" aria-label="Test beers ranked by their share of the squared test error"></ol>
     </section>
@@ -163,7 +166,7 @@
         <div class="card-tools">
           <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
           <label class="inline" for="pc-y">y <select id="pc-y"></select></label>
-          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span><i class="key diamond ink"></i>Test</span></div>
+          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="test-only"><i class="key diamond ink"></i>Test</span></div>
         </div>
       </div>
       <canvas id="chart-scores" class="chart" role="img" aria-label="PCA score plot of calibration and test spectra, coloured by original extract"></canvas>
@@ -203,10 +206,10 @@
       <summary>Table: errors by number of latent variables</summary>
       <div class="table-scroll"><table id="table-lv"></table></div>
     </details>
-    <details>
+    <details id="test-table-panel">
       <summary>Table: test set predictions</summary>
       <div class="table-scroll"><table id="table-test"></table></div>
-      <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint">All 60 beers: id, role, source row, measured, predicted, residual and share of the squared test error, at full precision.</span></p>
+      <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint" id="csv-hint">All 60 beers: id, role, source row, measured, predicted, residual and share of the squared test error, at full precision.</span></p>
     </details>
     <details id="code-panel">
       <summary>Reproduce this analysis from code</summary>
@@ -225,7 +228,7 @@
   </section>
 </main>
 
-<footer>
+<footer id="footer">
   <p><strong>Data.</strong> L. Nørgaard, A. Saudland, J. Wagner, J. P. Nielsen, L. Munck and S. B. Engelsen (2000). Interval Partial Least-Squares Regression (iPLS): A Comparative Chemometric Study with an Example from Near-Infrared Spectroscopy. <em>Applied Spectroscopy</em> 54(3), 413–419. <a href="https://doi.org/10.1366/0003702001949500">doi:10.1366/0003702001949500</a>. Spectra: Lars Nørgaard, University of Copenhagen Chemometrics (formerly KVL). Extract reference values: Carlsberg A/S. 40 calibration and 20 test beers, the authors' split.</p>
   <p><strong>Method.</strong> A port of the PATworks MATLAB toolbox: SNV with the population standard deviation, PLS by Improved Kernel PLS algorithm 1 (mean-centred, unscaled), PCA by singular value decomposition, pooled RMSECV. Centring is learned inside every training fold.</p>
 </footer>
