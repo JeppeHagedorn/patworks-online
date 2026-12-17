@@ -29,8 +29,8 @@
 
 use crate::banded::{Method, Penalty, WhittakerFactor};
 use crate::baselines::{
-    hampel, interferent_loadings, lambda_criteria, pooled_choice, reweighted_baseline, rnv,
-    rubberband, EmscModel, Reweighting, WhittakerSmoother,
+    first_minimum, hampel, interferent_loadings, pooled_choice, reweighted_baseline, rnv,
+    rubberband, search_lambda, EmscModel, Reweighting, WhittakerSmoother,
 };
 use crate::error::{Error, Result};
 use crate::json::Value;
@@ -99,9 +99,10 @@ pub enum PositionUnits {
 
 /// PATworks' `Solver` option of the Whittaker steps: "banded" factors the
 /// system as `chol` does and refuses one that is not positive definite
-/// (`SingularSystem`); "sparse" uses a pivoted LU with no such check, so a
-/// singular system gives non-finite numbers and a nearly singular one
-/// numbers, as PATworks' `A \ b` and `lu` do (see [`crate::banded`]).
+/// (`SingularSystem`); "sparse" uses a pivoted LU with no such check, as
+/// PATworks' `A \ b` and `lu`: a singular or nearly singular system gives
+/// whatever numbers the elimination produces, non-finite only when a pivot
+/// is exactly zero (see [`crate::banded`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Solver {
     Banded,
@@ -328,6 +329,15 @@ pub enum Step {
 }
 
 const INTERFERENCE_SIZE: &str = "patworks:preprocessing:InterferenceSize";
+
+/// Most candidate lambdas a WhittakerFilter takes (PATworks has no limit;
+/// its default grid has 41). Every candidate costs a factorisation and a
+/// solve per spectrum, so a longer grid would run for hours.
+pub const MAX_LAMBDA_GRID: usize = 10_000;
+
+/// Largest rows x grid criteria matrix kept to reuse a calibration lambda
+/// search across cross-validation folds (2^24 values, 128 MB).
+const CRITERIA_CACHE_LIMIT: usize = 1 << 24;
 
 fn option_error(message: impl Into<String>) -> Error {
     Error::new("patworks:preprocessing:InvalidOption", message)
@@ -1104,6 +1114,17 @@ impl Step {
                         "WhittakerFilter: LambdaGrid must be a non-empty vector.",
                     ));
                 }
+                if o.get("LambdaGrid")
+                    .and_then(Value::as_array)
+                    .is_some_and(|g| g.len() > MAX_LAMBDA_GRID)
+                {
+                    return Err(Error::new(
+                        "patworks:preprocessing:LambdaGridTooLong",
+                        format!(
+                            "WhittakerFilter: LambdaGrid holds at most {MAX_LAMBDA_GRID} values (each costs a smoothing of every spectrum)."
+                        ),
+                    ));
+                }
                 let mut grid = o.vector("LambdaGrid")?.unwrap_or_else(|| {
                     (0..=40)
                         .map(|k| 10f64.powf(-2.0 + 0.25 * k as f64))
@@ -1593,7 +1614,12 @@ impl Step {
                 require_finite(x)?;
                 let weights = whittaker_weights(weights, x.cols)?;
                 let gcv = *lambda == SmoothingLambda::Gcv;
-                Ok(Some(lambda_criteria(x, grid, gcv, &weights, false)?.0))
+                // Kept for reuse only while it is small (128 MB of
+                // criteria); past that the folds search again.
+                if x.rows.saturating_mul(grid.len()) > CRITERIA_CACHE_LIMIT {
+                    return Ok(None);
+                }
+                Ok(search_lambda(x, grid, gcv, &weights, true, false)?.criteria)
             }
             _ => Ok(None),
         }
@@ -2010,8 +2036,8 @@ impl Step {
                             Some((criteria, rows)) => pooled_choice(criteria, rows),
                             None => {
                                 let gcv = *lambda == SmoothingLambda::Gcv;
-                                let criteria = lambda_criteria(x, grid, gcv, &weights, false)?.0;
-                                pooled_choice(&criteria, &(0..n).collect::<Vec<_>>())
+                                let search = search_lambda(x, grid, gcv, &weights, false, false)?;
+                                first_minimum(&search.totals)
                             }
                         }],
                     ),
@@ -2288,9 +2314,12 @@ impl Fitted {
             SmoothingLambda::Fixed(v) => (vec![*v; x.rows], Mat::zeros(x.rows, 0)),
             _ => {
                 let gcv = *lambda == SmoothingLambda::Gcv;
-                let (criteria, best) = lambda_criteria(x, grid, gcv, weights, true)?;
-                let chosen = best.map(|(_, chosen)| chosen).unwrap_or_default();
-                (chosen.iter().map(|k| grid[*k]).collect(), criteria)
+                let search = search_lambda(x, grid, gcv, weights, true, true)?;
+                let chosen = search.best.map(|(_, chosen)| chosen).unwrap_or_default();
+                (
+                    chosen.iter().map(|k| grid[*k]).collect(),
+                    search.criteria.unwrap_or_else(|| Mat::zeros(x.rows, 0)),
+                )
             }
         }))
     }
@@ -2366,7 +2395,9 @@ impl Fitted {
                 }
                 None => {
                     let gcv = *lambda == SmoothingLambda::Gcv;
-                    if let Some((smoothed, _)) = lambda_criteria(x, grid, gcv, weights, true)?.1 {
+                    if let Some((smoothed, _)) =
+                        search_lambda(x, grid, gcv, weights, false, true)?.best
+                    {
                         out = smoothed;
                     }
                 }

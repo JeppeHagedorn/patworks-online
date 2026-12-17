@@ -6,7 +6,7 @@
 //! function here names the PATworks source it follows.
 
 use crate::banded::{Method, Penalty, WhittakerFactor};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::svd::svd_econ;
 
@@ -170,31 +170,66 @@ impl WhittakerSmoother {
 /// Each row smoothed at its best lambda, and that lambda's grid index.
 pub type BestSmoothing = (Mat, Vec<usize>);
 
-/// The criterion of every row of `x` at every grid value (rows x grid),
-/// PATworks `searchSmoothingLambda`: "gcv" `mean(W R^2) / (1 - tr(H)/m)^2`
-/// or "cv" `sqrt(mean(W (R / (1 - h))^2))` over the `m` variables with a
-/// nonzero weight, Inf where undefined. Always by Cholesky, as PATworks'
-/// `smootherAt`. With `keep_best`, also each row smoothed at its own best
-/// lambda (the row itself when every value is infinite) and that lambda's
-/// grid index; ties go to the smaller lambda.
-pub fn lambda_criteria(
+/// What [`search_lambda`] found.
+pub struct LambdaSearch {
+    /// The criterion of every row at every grid value (rows x grid), when
+    /// asked for.
+    pub criteria: Option<Mat>,
+    /// The criteria summed over the rows, in row order, per grid value.
+    pub totals: Vec<f64>,
+    /// Each row smoothed at its own best lambda, when asked for.
+    pub best: Option<BestSmoothing>,
+}
+
+/// A rows x grid matrix of criteria, refused with
+/// `patworks:preprocessing:CriteriaTooLarge` (not a WebAssembly trap) when
+/// memory cannot hold it.
+fn criteria_matrix(n: usize, g: usize) -> Result<Mat> {
+    let too_large = || {
+        Error::new(
+            "patworks:preprocessing:CriteriaTooLarge",
+            format!(
+                "The criteria of {n} spectra at {g} lambdas do not fit in memory; use a shorter LambdaGrid or fewer spectra."
+            ),
+        )
+    };
+    let size = n.checked_mul(g).ok_or_else(too_large)?;
+    let mut data: Vec<f64> = Vec::new();
+    data.try_reserve_exact(size).map_err(|_| too_large())?;
+    data.resize(size, 0.0);
+    Mat::new(n, g, data)
+}
+
+/// PATworks `searchSmoothingLambda` for the Whittaker smoother, one grid
+/// value at a time: the criterion of each row of `x` at each lambda, "gcv"
+/// `mean(W R^2) / (1 - tr(H)/m)^2` or "cv" `sqrt(mean(W (R / (1 - h))^2))`
+/// over the `m` variables with a nonzero weight, Inf where undefined.
+/// Always by Cholesky, as PATworks' `smootherAt`. Memory does not grow with
+/// the grid: the summed criteria are always returned, the full rows x grid
+/// matrix only with `matrix` (`selectLambda`, or reuse across the folds of a
+/// cross-validation), and with `best` each row smoothed at its own best
+/// lambda (the row itself when every value is infinite; ties go to the
+/// smaller lambda) and that lambda's grid index.
+pub fn search_lambda(
     x: &Mat,
     grid: &[f64],
     gcv: bool,
     weights: &[f64],
-    keep_best: bool,
-) -> Result<(Mat, Option<BestSmoothing>)> {
+    matrix: bool,
+    best: bool,
+) -> Result<LambdaSearch> {
     let (n, p) = (x.rows, x.cols);
     let used: Vec<usize> = (0..p).filter(|j| weights[*j] != 0.0).collect();
     let m = used.len() as f64;
-    let mut criteria = Mat::zeros(n, grid.len());
-    let mut best = vec![f64::INFINITY; n];
-    let mut chosen = vec![0usize; n];
-    let mut out = if keep_best {
-        x.clone()
+    let mut criteria = if matrix {
+        Some(criteria_matrix(n, grid.len())?)
     } else {
-        Mat::zeros(0, p)
+        None
     };
+    let mut totals = vec![0.0; grid.len()];
+    let mut lowest = vec![f64::INFINITY; n];
+    let mut chosen = vec![0usize; n];
+    let mut out = if best { x.clone() } else { Mat::zeros(0, p) };
     let mut z = vec![0.0; p];
     let mut factor = WhittakerFactor::new(Method::Cholesky, p);
     for (k, lambda) in grid.iter().enumerate() {
@@ -237,31 +272,49 @@ pub fn lambda_criteria(
             if value.is_nan() {
                 value = f64::INFINITY;
             }
-            criteria.row_mut(i)[k] = value;
-            if keep_best && value < best[i] {
-                best[i] = value;
+            totals[k] += value;
+            if let Some(c) = criteria.as_mut() {
+                c.row_mut(i)[k] = value;
+            }
+            if best && value < lowest[i] {
+                lowest[i] = value;
                 chosen[i] = k;
                 out.row_mut(i).copy_from_slice(&z);
             }
         }
     }
-    Ok((criteria, keep_best.then_some((out, chosen))))
+    Ok(LambdaSearch {
+        criteria,
+        totals,
+        best: best.then_some((out, chosen)),
+    })
 }
 
-/// The pooled choice (`searchSmoothingLambda` with POOLED true): the grid
-/// index minimising the criteria summed over `rows`, in that order (the
-/// first on ties, as MATLAB's `min`).
-pub fn pooled_choice(criteria: &Mat, rows: &[usize]) -> usize {
+/// The first index of the smallest total (MATLAB's `min`; ties to the
+/// smaller lambda): the pooled choice of `searchSmoothingLambda`.
+pub fn first_minimum(totals: &[f64]) -> usize {
     let mut index = 0;
-    let mut lowest = f64::NAN;
-    for k in 0..criteria.cols {
-        let total: f64 = rows.iter().map(|i| criteria.get(*i, k)).sum();
-        if k == 0 || total < lowest {
-            lowest = total;
+    for (k, total) in totals.iter().enumerate() {
+        if *total < totals[index] {
             index = k;
         }
     }
     index
+}
+
+/// The pooled choice over `rows` of a criteria matrix: the criteria summed
+/// over those rows in that order, then [`first_minimum`].
+pub fn pooled_choice(criteria: &Mat, rows: &[usize]) -> usize {
+    let totals: Vec<f64> = (0..criteria.cols)
+        .map(|k| {
+            let mut total = 0.0;
+            for i in rows {
+                total += criteria.get(*i, k);
+            }
+            total
+        })
+        .collect();
+    first_minimum(&totals)
 }
 
 /// PATworks `lowerConvexBaseline`: the lower convex hull of one spectrum
@@ -466,6 +519,45 @@ impl EmscModel {
         for (j, (o, x)) in out.iter_mut().zip(row).enumerate() {
             let baseline = crate::matrix::dot(self.design.row(j), &coefficients);
             *o = (x - baseline) / slope;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_criteria_matrix_too_large_for_memory_is_an_error_not_a_trap() {
+        for (n, g) in [(usize::MAX / 2, 4), (1 << 31, 1 << 31)] {
+            assert_eq!(
+                criteria_matrix(n, g).unwrap_err().id,
+                "patworks:preprocessing:CriteriaTooLarge"
+            );
+        }
+        assert_eq!(criteria_matrix(3, 4).unwrap().data.len(), 12);
+    }
+
+    #[test]
+    fn streamed_totals_choose_as_the_matrix_does() {
+        let x = Mat::new(
+            3,
+            30,
+            (0..90).map(|k| ((k * 7919) % 23) as f64 / 7.0).collect(),
+        )
+        .unwrap();
+        let grid = [0.1, 1.0, 10.0, 100.0];
+        for gcv in [true, false] {
+            let s = search_lambda(&x, &grid, gcv, &[1.0; 30], true, true).unwrap();
+            let criteria = s.criteria.unwrap();
+            assert_eq!(
+                first_minimum(&s.totals),
+                pooled_choice(&criteria, &[0, 1, 2])
+            );
+            let (_, chosen) = s.best.unwrap();
+            for (i, k) in chosen.iter().enumerate() {
+                assert_eq!(*k, first_minimum(criteria.row(i)));
+            }
         }
     }
 }

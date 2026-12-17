@@ -674,6 +674,15 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
   const elapsed = performance.now() - start;
   typed("EMSC Order 1e9: INVALID_STEP", huge);
   check("EMSC Order 1e5 refused with patworks:preprocessing:TooManyTerms within a second", /TooManyTerms/.test(message) && elapsed < 1000 ? 0 : 1, 0);
+  // A grid of 700000 lambdas used to allocate rows x grid criteria up front.
+  let gridError = "";
+  const gridStart = performance.now();
+  try {
+    await pw.pipeline(pw.whittaker({ lambda: "gcv", lambdaGrid: Array.from({ length: 700000 }, (_, k) => 1 + k) }), pw.pls({ components: 2 })).fit(cal);
+  } catch (error) {
+    gridError = error.message;
+  }
+  check("a 700000-value LambdaGrid refused at once (LambdaGridTooLong)", /LambdaGridTooLong/.test(gridError) && performance.now() - gridStart < 2000 ? 0 : 1, 0);
   const after = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
   check("…and the module still fits SNV-PLS afterwards", after.coef.length === cal.cols ? 0 : 1, 0);
   after.dispose();

@@ -13,10 +13,19 @@
 //!   pivots are the `d_i`, and it fails the same way when one is not
 //!   positive or is NaN. The square-root-free form is used for speed (the
 //!   reweighted baselines factor every iteration); it rounds differently
-//!   from `chol` only in the last bits.
+//!   from `chol` only in the last bits. On a positive definite system that
+//!   is all it changes; on a singular or nearly singular one (AsLS with
+//!   Asymmetry 0 or 1 gives weight 0 to every point on one side) the last
+//!   bits decide whether a pivot comes out as a tiny positive number or as
+//!   zero or less, so whether such a system is refused depends on rounding,
+//!   here as in MATLAB (whose sparse `chol` is CHOLMOD, with its own order
+//!   of operations).
 //! - "sparse": `A \ rhs` or `lu(A)`, with no check: a singular or
 //!   indefinite system gives whatever numbers the elimination produces
-//!   (MATLAB warns; Inf or NaN for an exactly singular one).
+//!   (MATLAB warns). They are non-finite only when a pivot is exactly zero;
+//!   many exactly singular systems give arbitrary finite numbers, which
+//!   differ between LU codes (SciPy's `splu` and LAPACK's `dgbsv` disagree
+//!   on them too).
 //!   [`Method::Lu`] is Gaussian elimination with partial pivoting on the band
 //!   (the band LU of LAPACK `dgbtrf`: lower bandwidth 2, upper 4 after
 //!   pivoting), likewise without a check.

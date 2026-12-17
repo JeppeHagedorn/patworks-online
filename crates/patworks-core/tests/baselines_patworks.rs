@@ -1132,6 +1132,21 @@ fn option_values_follow_patworks_validation() {
         &Value::parse(r#"{"step":"WhittakerFilter","Lambda":"GCV"}"#).unwrap()
     )
     .is_ok());
+    // A grid longer than 10000 lambdas is refused at once (it used to be
+    // searched with a rows x grid matrix allocated up front, which a long
+    // grid made exhaust the WebAssembly memory).
+    let long: Vec<String> = (0..10_001).map(|k| format!("{}", 1.0 + k as f64)).collect();
+    let grid = |values: &[String]| {
+        format!(
+            r#"{{"step":"WhittakerFilter","Lambda":"cv","LambdaGrid":[{}]}}"#,
+            values.join(",")
+        )
+    };
+    assert_eq!(
+        step_error(&grid(&long)),
+        "patworks:preprocessing:LambdaGridTooLong"
+    );
+    assert!(Step::from_json(&Value::parse(&grid(&long[..10_000])).unwrap()).is_ok());
     // The constructors' own shape checks and their identifiers.
     for (json, id) in [
         (
