@@ -34,6 +34,12 @@ fn whole(name: &str, value: f64, minimum: usize) -> Result<usize, JsError> {
     })
 }
 
+/// A matrix whose shape crosses as JS numbers (f64), so that a count of
+/// 2^32 + 40 rows cannot wrap to 40 at the boundary.
+fn matrix_of(x: &[f64], rows: f64, cols: f64) -> Result<Mat, JsError> {
+    matrix(x, whole("rows", rows, 0)?, whole("cols", cols, 0)?)
+}
+
 fn regression_options(fit_intercept: bool, scale: bool) -> core::RegressionOptions {
     core::RegressionOptions {
         fit_intercept,
@@ -497,8 +503,8 @@ pub fn cross_validate_model(
     model: &str,
     x: &[f64],
     y: &[f64],
-    rows: usize,
-    cols: usize,
+    rows: f64,
+    cols: f64,
     axis: &[f64],
     fold_ids: &[u32],
     max_components: f64,
@@ -527,7 +533,7 @@ pub fn cross_validate_model(
     let ids: Vec<usize> = fold_ids.iter().map(|id| *id as usize).collect();
     let axis = if axis.is_empty() { None } else { Some(axis) };
     core::pipeline::cross_validate_pipeline(
-        &matrix(x, rows, cols)?,
+        &matrix_of(x, rows, cols)?,
         y,
         axis,
         &steps,
@@ -991,11 +997,11 @@ impl PlsModel {
     pub fn selectivity_ratio(
         &self,
         x: &[f64],
-        rows: usize,
+        rows: f64,
         threshold: f64,
         center: bool,
     ) -> Result<FeatureScores, JsError> {
-        let x = matrix(x, rows, self.0.x_mean.len())?;
+        let x = matrix_of(x, rows, self.0.x_mean.len() as f64)?;
         core::SrSelector::new(threshold, center)
             .and_then(|s| s.fit(&self.0, &x))
             .map(FeatureScores)
@@ -1017,15 +1023,15 @@ impl PcrModel {
     pub fn fit(
         x: &[f64],
         y: &[f64],
-        rows: usize,
-        cols: usize,
+        rows: f64,
+        cols: f64,
         num_components: f64,
         fit_intercept: bool,
         scale: bool,
     ) -> Result<PcrModel, JsError> {
         let count = whole("num_components", num_components, 1)?;
         core::Pcr::fit(
-            &matrix(x, rows, cols)?,
+            &matrix_of(x, rows, cols)?,
             y,
             count,
             regression_options(fit_intercept, scale),
@@ -1094,28 +1100,28 @@ impl PcrModel {
     }
 
     /// Predictions of `rows` samples with `components` components.
-    pub fn predict(&self, x: &[f64], rows: usize, components: f64) -> Result<Vec<f64>, JsError> {
+    pub fn predict(&self, x: &[f64], rows: f64, components: f64) -> Result<Vec<f64>, JsError> {
         let components = whole("components", components, 1)?;
         self.0
-            .predict_with(&matrix(x, rows, self.0.x_mean.len())?, components)
+            .predict_with(&matrix_of(x, rows, self.0.x_mean.len() as f64)?, components)
             .map_err(js_error)
     }
 
     /// A x rows predictions, row `a` with `a + 1` components, row-major.
     #[wasm_bindgen(js_name = predictAll)]
-    pub fn predict_all(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+    pub fn predict_all(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         Ok(self
             .0
-            .predict_all_components(&matrix(x, rows, self.0.x_mean.len())?)
+            .predict_all_components(&matrix_of(x, rows, self.0.x_mean.len() as f64)?)
             .map_err(js_error)?
             .data)
     }
 
     /// Scores of new samples, rows x A row-major.
-    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+    pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         Ok(self
             .0
-            .transform(&matrix(x, rows, self.0.x_mean.len())?)
+            .transform(&matrix_of(x, rows, self.0.x_mean.len() as f64)?)
             .map_err(js_error)?
             .data)
     }
@@ -1125,16 +1131,16 @@ impl PcrModel {
     pub fn outliers(
         &self,
         x: &[f64],
-        rows: usize,
+        rows: f64,
         other: &[f64],
-        other_rows: usize,
+        other_rows: f64,
         confidence: f64,
     ) -> Result<OutlierOutput, JsError> {
         let cols = self.0.x_mean.len();
         outliers_of(
             core::outliers::Latent::Pcr(&self.0),
-            &matrix(x, rows, cols)?,
-            &matrix(other, other_rows, cols)?,
+            &matrix_of(x, rows, cols as f64)?,
+            &matrix_of(other, other_rows, cols as f64)?,
             confidence,
         )
     }
@@ -1150,13 +1156,13 @@ impl MlrModel {
     pub fn fit(
         x: &[f64],
         y: &[f64],
-        rows: usize,
-        cols: usize,
+        rows: f64,
+        cols: f64,
         fit_intercept: bool,
         scale: bool,
     ) -> Result<MlrModel, JsError> {
         core::Mlr::fit(
-            &matrix(x, rows, cols)?,
+            &matrix_of(x, rows, cols)?,
             y,
             regression_options(fit_intercept, scale),
         )
@@ -1186,9 +1192,9 @@ impl MlrModel {
         self.0.x_mean.clone()
     }
 
-    pub fn predict(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+    pub fn predict(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         self.0
-            .predict(&matrix(x, rows, self.0.x_mean.len())?)
+            .predict(&matrix_of(x, rows, self.0.x_mean.len() as f64)?)
             .map_err(js_error)
     }
 }
@@ -1207,22 +1213,31 @@ impl Pls2Model {
     pub fn fit(
         x: &[f64],
         y: &[f64],
-        rows: usize,
-        cols: usize,
-        responses: usize,
+        rows: f64,
+        cols: f64,
+        responses: f64,
         num_components: f64,
         scale: bool,
         algorithm: f64,
     ) -> Result<Pls2Model, JsError> {
-        let algorithm = core::pls2::Algorithm::parse(&algorithm.to_string()).map_err(js_error)?;
+        let algorithm = match algorithm {
+            1.0 => core::pls2::Algorithm::Ikpls1,
+            2.0 => core::pls2::Algorithm::Ikpls2,
+            other => {
+                return Err(js_error(core::Error::new(
+                    "patworks:regression:InvalidAlgorithm",
+                    format!("algorithm must be 1 or 2 (IKPLS algorithm 1 or 2); got {other}."),
+                )))
+            }
+        };
         let options = core::Pls2Options {
             num_components: whole("num_components", num_components, 1)?,
             scale,
             algorithm,
         };
         core::Pls2::fit(
-            &matrix(x, rows, cols)?,
-            &matrix(y, rows, responses)?,
+            &matrix_of(x, rows, cols)?,
+            &matrix_of(y, rows, responses)?,
             &options,
         )
         .map(Pls2Model)
@@ -1323,29 +1338,29 @@ impl Pls2Model {
     }
 
     /// rows x q predictions with `components` LVs, row-major.
-    pub fn predict(&self, x: &[f64], rows: usize, components: f64) -> Result<Vec<f64>, JsError> {
+    pub fn predict(&self, x: &[f64], rows: f64, components: f64) -> Result<Vec<f64>, JsError> {
         let components = whole("components", components, 1)?;
         self.0
-            .predict_with(&matrix(x, rows, self.0.x_mean.len())?, components)
+            .predict_with(&matrix_of(x, rows, self.0.x_mean.len() as f64)?, components)
             .map(|m| m.data)
             .map_err(js_error)
     }
 
     /// A x rows x q predictions (entry `a` with `a + 1` LVs), flat.
     #[wasm_bindgen(js_name = predictAll)]
-    pub fn predict_all(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+    pub fn predict_all(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         let all = self
             .0
-            .predict_all_components(&matrix(x, rows, self.0.x_mean.len())?)
+            .predict_all_components(&matrix_of(x, rows, self.0.x_mean.len() as f64)?)
             .map_err(js_error)?;
         Ok(all.into_iter().flat_map(|m| m.data).collect())
     }
 
     /// Scores of new samples, rows x A row-major.
-    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+    pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         Ok(self
             .0
-            .transform(&matrix(x, rows, self.0.x_mean.len())?)
+            .transform(&matrix_of(x, rows, self.0.x_mean.len() as f64)?)
             .map_err(js_error)?
             .data)
     }
@@ -1354,16 +1369,16 @@ impl Pls2Model {
     pub fn outliers(
         &self,
         x: &[f64],
-        rows: usize,
+        rows: f64,
         other: &[f64],
-        other_rows: usize,
+        other_rows: f64,
         confidence: f64,
     ) -> Result<OutlierOutput, JsError> {
         let cols = self.0.x_mean.len();
         outliers_of(
             core::outliers::Latent::Pls2(&self.0),
-            &matrix(x, rows, cols)?,
-            &matrix(other, other_rows, cols)?,
+            &matrix_of(x, rows, cols as f64)?,
+            &matrix_of(other, other_rows, cols as f64)?,
             confidence,
         )
     }

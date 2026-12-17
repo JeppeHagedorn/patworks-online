@@ -13,7 +13,12 @@
 //! `ExplainedVariance`), with the residual in original units,
 //! `X - ((T V') .* XScale + XMean)`. Centred and unscaled, this is exactly
 //! PCA of the same rows. PATworks ports no PCR diagnostics; this follows
-//! its PCA and PLS detectors.
+//! its PCA and PLS detectors. A PCR without intercept
+//! (`fit_intercept = false`) is refused (`patworks:outliers:UncenteredModel`):
+//! its scores are not centred, so `s^2 / (N - 1)` is a mean square rather
+//! than a variance, the F and Beta limits of T² (which assume zero-mean
+//! scores) do not hold, and a row far out along the mean spectrum is not
+//! flagged; DModX's degrees of freedom assume centring too.
 
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
@@ -126,7 +131,22 @@ impl Latent<'_> {
         }
     }
 
+    /// Refuse a model whose scores are not centred (see the module notes).
+    fn check_model(&self) -> Result<()> {
+        if let Latent::Pcr(m) = self {
+            if !m.options.fit_intercept {
+                return Err(Error::new(
+                    "patworks:outliers:UncenteredModel",
+                    "Outlier statistics need a centred model: a PCR without intercept has \
+                     uncentred scores, for which the T² and DModX limits do not hold.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check(&self, x: &Mat) -> Result<()> {
+        self.check_model()?;
         if x.cols != self.input_width() {
             return Err(Error::new(
                 "patworks:estimator:FeatureMismatch",
@@ -380,6 +400,7 @@ pub fn hotelling_limits(n: usize, a: usize, confidence: f64) -> (f64, f64) {
 
 impl HotellingT2 {
     pub fn fit(model: Latent, confidence: f64) -> Result<Self> {
+        model.check_model()?;
         check_confidence(confidence)?;
         let variances = model.score_variances();
         let largest = variances.iter().map(|v| v.sqrt()).fold(0.0, f64::max);
@@ -720,5 +741,23 @@ mod tests {
             .statistics(Latent::Pcr(&full), &other)
             .unwrap();
         assert!(q_full.iter().all(|v| *v < 1e-25), "{q_full:?}");
+    }
+
+    #[test]
+    fn a_pcr_without_intercept_is_refused() {
+        use crate::linear::RegressionOptions;
+        let x = Mat::new(12, 5, noise(12, 5, 9)).unwrap();
+        let y: Vec<f64> = (0..12).map(|i| x.get(i, 1)).collect();
+        let options = RegressionOptions {
+            fit_intercept: false,
+            scale: false,
+        };
+        let pcr = Pcr::fit(&x, &y, 2, options).unwrap();
+        let model = Latent::Pcr(&pcr);
+        let id = "patworks:outliers:UncenteredModel";
+        assert_eq!(HotellingT2::fit(model, 0.95).unwrap_err().id, id);
+        assert_eq!(QResiduals::limits(model, &x, 0.95).unwrap_err().id, id);
+        assert_eq!(DModX::fit(model, &x, true, 0.95).unwrap_err().id, id);
+        assert_eq!(leverage(model, &x).unwrap_err().id, id);
     }
 }

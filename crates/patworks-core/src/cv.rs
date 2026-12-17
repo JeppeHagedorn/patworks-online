@@ -177,10 +177,7 @@ pub(crate) fn check_folds(
 /// refuses more components than the rank of a fold's training rows.
 fn in_fold(mut error: Error, fold: usize) -> Error {
     if error.id == "patworks:regression:TooManyComponents" {
-        error.message = format!(
-            "{} (training rows of fold {fold}, 0-based)",
-            error.message.trim_end_matches('.')
-        );
+        error.message = format!("Training rows of fold {fold} (0-based): {}", error.message);
     }
     error
 }
@@ -369,6 +366,12 @@ mod tests {
         assert!(cross_validate(&low, &y, &folds, &model, 2).is_ok());
         let error = cross_validate(&low, &y, &folds, &model, 3).unwrap_err();
         assert_eq!(error.id, "patworks:regression:TooManyComponents");
-        assert!(error.message.contains("fold 0"), "{}", error.message);
+        assert!(
+            error
+                .message
+                .starts_with("Training rows of fold 0 (0-based): NumComponents (3)"),
+            "{}",
+            error.message
+        );
     }
 }

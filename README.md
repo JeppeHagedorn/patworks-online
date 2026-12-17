@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 478 kB of WebAssembly (182 kB gzipped) and 111 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio 42 kB and the raw PLS2 binding 41 kB.) |
+| How big is it? | 475 kB of WebAssembly (182 kB gzipped) and 111 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -154,12 +154,17 @@ vip.selected.axis;  // wavelengths with VIP > 1; vip.selected.columns indexes th
 
 `pcr()` ports `patworks.regression.PCR` (one response): components above
 the numerical rank of the calibration rows are refused
-(`COMPONENTS_UNAVAILABLE`), and its components are nested, so the RMSECV
-curve costs one fit per fold, as for PLS. `fitted.diagnostics()` reads a PCR
-as the PCA of the (preprocessed) spectra it regresses on. `mlr()` ports
+(`COMPONENTS_UNAVAILABLE`, naming the count and the rank, and in a
+cross-validation the fold, or the group held out), and its components are
+nested, so the RMSECV curve costs one fit per fold, as for PLS.
+`fitted.diagnostics()` reads a centred PCR as the PCA of the (preprocessed)
+spectra it regresses on; with `fitIntercept: false` it is refused
+(`UNSUPPORTED_MODEL`), because uncentred scores have no variance for the T²
+limits to assume. `mlr()` ports
 `patworks.regression.MLR` (one response): least squares, minimum-norm on the
-numerical rank; with more variables than calibration rows it reproduces the
-calibration references exactly and `fitted.warnings` says so (`fitted.rank`
+numerical rank; once the rank (plus the intercept) reaches the number of
+calibration rows it reproduces the calibration references exactly and
+`fitted.warnings` says so, as do `crossValidate`'s warnings (`fitted.rank`
 gives the rank), so select a few variables first. It has no components
 (`crossValidate` gives one RMSECV, `bestComponents` is null) and no
 diagnostics (`UNSUPPORTED_MODEL`). `fitted.vip()` and
@@ -168,6 +173,10 @@ diagnostics (`UNSUPPORTED_MODEL`). `fitted.vip()` and
 wavelength of a `selectRange`), the variables strictly above `threshold`
 (default 1) in `selected`; other models are refused (`UNSUPPORTED_MODEL`).
 The selectivity ratio is computed on the preprocessed calibration rows.
+Model templates and these methods refuse unknown options and non-boolean
+`scale`, `fitIntercept` and `center` (`INVALID_OPTION`); a model step rebuilt
+from a recipe is checked by the same rules, so one without its component
+count is an error.
 
 PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
 is a raw binding only, `Pls2Model` in `web/pkg/patworks_wasm.js`: `fit(X, Y,
@@ -280,7 +289,10 @@ For a `pcr()` pipeline the model space is the PCA of the preprocessed
 calibration spectra the regression uses (its scores, score variances
 s²/(N − 1), and residuals in the units of the spectra, scaled back when the
 PCR autoscales); PATworks ports no PCR diagnostics, so this follows its PCA
-detectors. An `mlr()` pipeline has no scores or X residual, and
+detectors. A PCR without intercept is refused: its first score is not
+centred (on raw beer its mean lies about 400 of its standard deviations from zero), so
+s²/(N − 1) is a mean square, the T² limits do not hold and a spectrum far
+out along the mean spectrum would pass. An `mlr()` pipeline has no scores or X residual, and
 `diagnostics()` refuses it (`UNSUPPORTED_MODEL`).
 
 These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and

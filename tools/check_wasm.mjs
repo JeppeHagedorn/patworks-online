@@ -392,7 +392,7 @@ check(
   fittedMlr.dispose();
   typed("mlr({ components: 3 }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.mlr({ components: 3 })));
   const wide = await pw.pipeline(pw.snv(), pw.mlr()).fit(cal);
-  check("MLR on 926 wavelengths: rank 39, the exact-fit warning", wide.rank === 39 && /reproduce the calibration references exactly/.test(wide.warnings[0] ?? "") ? 0 : 1, 0);
+  check("MLR on 926 wavelengths: rank 39, the exact-fit warning", wide.rank === 39 && wide.warnings.some((w) => /reproduces the calibration references exactly/.test(w)) ? 0 : 1, 0);
   wide.dispose();
 
   // VIP and selectivity ratio of SNV -> 1100-1700 nm -> PLS5: one score per wavelength of the window.
@@ -491,6 +491,98 @@ check(
     /InvalidAlgorithm/.test(badAlgorithm) && /TooManyComponents/.test(wrapped) && /TooManyComponents/.test(tooMany) ? 0 : 1,
     0,
   );
+}
+
+// Review findings on the model wiring (each failed on the first version).
+{
+  console.log("\npatworks.js API, model wiring review findings");
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  // 1: a PCR without intercept has uncentred scores; its diagnostics are refused.
+  const uncentred = await pw.pipeline(pw.pcr({ components: 3, fitIntercept: false })).fit(cal);
+  const meanSpectrum = Float64Array.from({ length: cal.cols }, (_, j) => (2 * cal.X.reduce((t, v, k) => (k % cal.cols === j ? t + v : t), 0)) / cal.rows);
+  const farOut = new pw.Dataset({ ...test.take([0]), X: meanSpectrum });
+  typed("pcr({ fitIntercept: false }).diagnostics: UNSUPPORTED_MODEL", await expectError("UNSUPPORTED_MODEL", () => uncentred.diagnostics(farOut)));
+  typed("…and diagnostics() of its calibration rows too", await expectError("UNSUPPORTED_MODEL", () => uncentred.diagnostics()));
+  const rawUncentred = (() => {
+    try {
+      uncentred.model.outliers(uncentred.calibration.X, cal.rows, new Float64Array(0), 0, 0.95).free();
+      return "no error";
+    } catch (error) {
+      return error.message;
+    }
+  })();
+  check("raw PcrModel.outliers without intercept: patworks:outliers:UncenteredModel", /UncenteredModel/.test(rawUncentred) ? 0 : 1, 0);
+  uncentred.dispose();
+  const centred = await pw.pipeline(pw.pcr({ components: 3 })).fit(cal);
+  check("the centred PCR flags twice the mean spectrum (T² beyond its limit)", (await centred.diagnostics(farOut)).rows[0].t2Ratio > 1 ? 0 : 1, 0);
+  centred.dispose();
+  // 2: options that must be booleans.
+  typed('pcr({ scale: "false" }): INVALID_OPTION', await expectError("INVALID_OPTION", () => pw.pcr({ components: 3, scale: "false" })));
+  typed('pcr({ fitIntercept: "false" }): INVALID_OPTION', await expectError("INVALID_OPTION", () => pw.pcr({ components: 3, fitIntercept: "false" })));
+  typed('mlr({ scale: "false" }): INVALID_OPTION', await expectError("INVALID_OPTION", () => pw.mlr({ scale: "false" })));
+  typed("pls({ scale: 1 }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.pls({ components: 3, scale: 1 })));
+  // 3: unknown options are refused everywhere.
+  typed("pls({ fitIntercept: false }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.pls({ components: 3, fitIntercept: false })));
+  const fittedPls = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+  typed("vip({ thresh: 2 }): INVALID_OPTION", await expectError("INVALID_OPTION", () => fittedPls.vip({ thresh: 2 })));
+  typed("selectivityRatio({ centre: false }): INVALID_OPTION", await expectError("INVALID_OPTION", () => fittedPls.selectivityRatio({ centre: false })));
+  typed("vip(null): INVALID_OPTION, not a TypeError", await expectError("INVALID_OPTION", () => fittedPls.vip(null)));
+  typed('selectivityRatio({ center: "no" }): INVALID_OPTION', await expectError("INVALID_OPTION", () => fittedPls.selectivityRatio({ center: "no" })));
+  let quoted = "";
+  try {
+    await fittedPls.vip({ threshold: "1" });
+  } catch (error) {
+    quoted = error.message;
+  }
+  check('vip({ threshold: "1" }) says the value was a string', /got "1"/.test(quoted) ? 0 : 1, 0);
+  fittedPls.dispose();
+  // 4: 39 variables and an intercept on 40 rows interpolate: warned at fit and in crossValidate.
+  const cols39 = Array.from({ length: 39 }, (_, k) => 20 * k);
+  const mlr39 = pw.pipeline(pw.selectFeatures({ features: cols39 }), pw.mlr());
+  const fitted39 = await mlr39.fit(cal);
+  check("MLR, 39 variables on 40 rows: the exact-fit warning", fitted39.rank === 39 && fitted39.warnings.some((w) => /exactly/.test(w)) ? 0 : 1, 0);
+  fitted39.dispose();
+  const cv39 = await pw.crossValidate(mlr39, cal, { folds: 5 });
+  check("…and crossValidate warns that RMSEC is zero", cv39.warnings.some((w) => /RMSEC is zero/.test(w)) ? 0 : 1, 0);
+  // 5: the PCR refusal names the count, the rank and, with groups, the group.
+  let rankMessage = "";
+  try {
+    await pw.pipeline(pw.pcr({ components: 40 })).fit(cal);
+  } catch (error) {
+    rankMessage = `${error.code} ${error.message}`;
+  }
+  check("pcr 40 components: COMPONENTS_UNAVAILABLE naming 40 and the rank 39", /^COMPONENTS_UNAVAILABLE .*\(40\).*rank \(39\)/.test(rankMessage) ? 0 : 1, 0);
+  const lots = cal.ids.map((_, i) => (i < 18 ? "Lot-A" : i < 29 ? "Lot-B" : "Lot-C"));
+  const grouped = new pw.Dataset({ ...cal, groups: lots, groupName: "lot" });
+  let groupMessage = "";
+  try {
+    await pw.crossValidate(pw.pipeline(pw.pcr({ components: 22 })), grouped, { method: "groups" });
+  } catch (error) {
+    groupMessage = `${error.code} ${error.message}`;
+  }
+  check('grouped CV: the refusal names lot "Lot-A" and the rank 21', /^COMPONENTS_UNAVAILABLE .*lot "Lot-A".*\(22\).*rank \(21\)/.test(groupMessage) ? 0 : 1, 0);
+  // 6: a model step without its count (or with one it cannot have) is refused.
+  typed("a pls1 step without components: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.crossValidate(pw.pipeline({ op: "pls1", version: 1 }), cal, { folds: 5 })));
+  typed("an mlr step with components: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.pipeline({ op: "mlr", version: 1, components: 3 })));
+  typed('a pcr step with components "3": INVALID_OPTION', await expectError("INVALID_OPTION", () => pw.pipeline({ op: "pcr", version: 1, components: "3" })));
+  const rebuilt = pw.pipeline(...JSON.parse(JSON.stringify(pw.pipeline(pw.snv(), pw.pcr({ components: 4 })).describe())));
+  check("a recipe's steps rebuild a working pipeline", (await pw.crossValidate(rebuilt, cal, { folds: 5 })).components === 4 ? 0 : 1, 0);
+  // 7: raw PLS2 shapes and algorithm.
+  const rawMessage = (run) => {
+    try {
+      run().free();
+      return "no error";
+    } catch (error) {
+      return error.message;
+    }
+  };
+  const wrappedResponses = rawMessage(() => wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 2 ** 32 + 1, 2, false, 1));
+  const wrappedRows = rawMessage(() => wasm.PcrModel.fit(cal.X, cal.y, 2 ** 32 + 40, cal.cols, 2, true, false));
+  const algorithmText = rawMessage(() => wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 2, false, 3));
+  check("raw Pls2Model: 2^32 + 1 responses refused (no wrap to 1)", wrappedResponses === "no error" ? 1 : 0, 0);
+  check("raw PcrModel: 2^32 + 40 rows refused (no wrap to 40)", wrappedRows === "no error" ? 1 : 0, 0);
+  check("raw Pls2Model: algorithm 3 says 1 or 2, no strings", /algorithm must be 1 or 2/.test(algorithmText) && !/ikpls/.test(algorithmText) ? 0 : 1, 0);
 }
 
 // A1.4 moving-block SD: one channel [0 2 2 2 2], block 2, threshold 0.1, three
