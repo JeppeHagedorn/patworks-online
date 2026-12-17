@@ -594,7 +594,10 @@ mod tests {
             for j in 0..p {
                 let w = j as f64 / (p - 1) as f64;
                 let v: f64 = (0..3)
-                    .map(|b| (0.6 + 0.8 * c[i * 3 + b]) * (-((w - 0.3 - 0.2 * b as f64) / 0.08).powi(2)).exp())
+                    .map(|b| {
+                        (0.6 + 0.8 * c[i * 3 + b])
+                            * (-((w - 0.3 - 0.2 * b as f64) / 0.08).powi(2)).exp()
+                    })
                     .sum();
                 // Six significant digits, as "%.6g" writes them.
                 let digits = 5 - v.abs().log10().floor() as i32;
