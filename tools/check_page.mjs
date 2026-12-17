@@ -1504,7 +1504,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   const fullOpen = await openIn(tab, "curated.json", curatedFile);
   check(
     "review3 G: with storage full, a saved analysis that would change the curation is not opened; nothing changes",
-    [/^curated\.json was not opened: (this browser's storage is full|its log entries need \d+ kB more, and this site's storage)/.test(fullOpen), await excludedNow(tab), await tab.textContent("#tile-lv")],
+    [/^curated\.json (\([\d.]+ [kM]B\) )?was not opened: (this browser's storage is full|its log entries would need [\d.]+ [kM]B more of this browser's storage for this site)/.test(fullOpen), await excludedNow(tab), await tab.textContent("#tile-lv")],
     [true, [], "4"],
   );
   await freeStorage(tab);
@@ -1775,7 +1775,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await idle(tab);
   check(
     "review4 4: a saved analysis refused because storage is full leaves storage as it was: blind mode stays off",
-    [/^blind-file\.json was not opened: (this browser's storage is full|its log entries need \d+ kB more, and this site's storage)/.test(status4), after4 === before4, await tab.isChecked("#blind"), await tab.textContent("#tile-rmsep")],
+    [/^blind-file\.json (\([\d.]+ [kM]B\) )?was not opened: (this browser's storage is full|its log entries would need [\d.]+ [kM]B more of this browser's storage for this site)/.test(status4), after4 === before4, await tab.isChecked("#blind"), await tab.textContent("#tile-rmsep")],
     [true, true, false, "0.792"],
   );
   await context.close();
@@ -1825,8 +1825,11 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     [/this study's logs \d+ kB/.test(warning5), /Nothing was lost: what could not be stored was refused/.test(warning5), await tab.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).count(), /other sites/.test(warning5)],
     [true, true, 1, false],
   );
-  const [kept5] = await Promise.all([tab.waitForEvent("download"), tab.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click()]);
+  // The file is saved after the answer (in the study's lock, from the latest log).
+  const kept5Saved = tab.waitForEvent("download");
+  await tab.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click();
   await answer(tab, true);
+  const kept5 = await kept5Saved;
   const keptJson = JSON.parse(await readFile(await kept5.path(), "utf8"));
   const summarised = await storedOf(tab, "exposures");
   check(
@@ -1961,8 +1964,10 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await fillStorage(tabA);
   await tabB.selectOption("#lv", "6"); // B shows 6 LV: its entry cannot be stored
   await exclude2(tabA, "C7"); // refused: A's warning offers the summary
-  await Promise.all([tabA.waitForEvent("download"), tabA.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click()]);
+  const saved5 = tabA.waitForEvent("download");
+  await tabA.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click();
   await answer(tabA, true);
+  await saved5;
   await tabB.waitForTimeout(1000);
   // Room again: B's next write stores what it still holds.
   await freeStorage(tabA);
@@ -2115,12 +2120,14 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
   await ready(tabB, `${origin}/?lv=4`);
   await fillStorage(tabA);
   await exclude2(tabA, "C7");
-  await Promise.all([tabA.waitForEvent("download"), tabA.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click()]);
+  const saved6 = tabA.waitForEvent("download");
+  await tabA.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click();
   await tabA.locator("#ask[open]").waitFor();
   // While A's question is open, B frees some room and makes a decision.
   await freeStorage(tabB);
   await exclude2(tabB, "C9", "made in B meanwhile");
   await answer(tabA, true);
+  await saved6;
   await tabB.waitForTimeout(800);
   const record6 = await storedOf(tabA, "curation");
   check(
@@ -2186,8 +2193,10 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
   const offer = tab.locator("#storage-warning button", { hasText: "Save the history of beer-copy.csv, then summarise its logs" });
   const offered = await offer.count();
   const removal = await tab.locator("#storage-warning button", { hasText: "remove them" }).count();
-  await Promise.all([tab.waitForEvent("download"), offer.click()]);
+  const history6 = tab.waitForEvent("download");
+  await offer.click();
   await answer(tab, true);
+  await history6;
   const other6 = await storedOf(tab, "curation", copyKey);
   await freeStorage(tab);
   await tab.setInputFiles("#spectra-open", { name: "beer-copy.csv", mimeType: "text/csv", buffer: Buffer.from(await readFile(await csv6.path(), "utf8")) });
@@ -2224,8 +2233,8 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
   const start6 = Date.now();
   const hugeStatus = await openIn(tab, "huge.json", huge);
   check(
-    `review6 5, 7: a file whose logs could never fit is refused at once (${Date.now() - start6} ms), with the sizes, without asking`,
-    [/^huge\.json was not opened: its logs take \d+ kB, more than the about 10486 kB a browser keeps for this site/.test(hugeStatus), await tab.locator("#ask[open]").count(), Date.now() - start6 < 3000],
+    `review6 5, 7; review7 7: a file whose logs could never fit is refused at once (${Date.now() - start6} ms), with its size and the room its logs would need, in plain words, without asking`,
+    [/^huge\.json \([\d.]+ MB\) was not opened: its logs alone would need [\d.]+ MB of this browser's storage for this site \(the browser stores two bytes per character\), more than the 10\.5 MB it keeps for a site/.test(hugeStatus), await tab.locator("#ask[open]").count(), Date.now() - start6 < 3000],
     [true, 0, true],
   );
   await context.close();
@@ -2239,11 +2248,11 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
   await other.goto(`${origin}/sw.js`);
   await other.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 99 }));
   await tab.waitForTimeout(300);
-  await exclude2(tab, "C7");
+  // Nothing but Reload can be used (the decision form is inert).
   check(
     "review6 6: when a newer build announces itself, this page says to reload and writes nothing",
-    [await tab.isVisible("#outdated"), await excludedNow(tab), await storedOf(tab, "curation")],
-    [true, [], null],
+    [await tab.isVisible("#outdated"), await tab.evaluate(() => Boolean(document.getElementById("exclude-id-button").closest("[inert]"))), await excludedNow(tab), await storedOf(tab, "curation")],
+    [true, true, [], null],
   );
   await context.close();
 }
@@ -2297,7 +2306,339 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
   check(
     "review6 8: a long log pages through every entry in full text (no tooltip-only content), with each entry's place, and downloads as CSV",
     [styles[0] !== "nowrap", styles[1], Number(styles[2]) >= 1, styles[3], styles[4], logTable.header.join(","), logTable.rows.length >= 450],
-    [true, "clip", true, String(await tab.evaluate(() => globalThis.patworksPage.state().exposures.length)), "", "n,time,kind,subject,reason,test_seen,by_opening,recorded,from_file,notes", true],
+    [true, "clip", true, String(await tab.evaluate(() => globalThis.patworksPage.state().exposures.length)), "", "n,time,kind,subject,reason,test_seen,by_opening,saved_in,recorded,from_file,notes", true],
+  );
+  await context.close();
+}
+
+// ------------------------------------------------------------------
+// Round 7 of review (each of these failed on 82e563b).
+// Another page that holds this study's lock until told: decisions and commits queue behind it, in order.
+const lockHolder = async (context) => {
+  const holder = await context.newPage();
+  await holder.goto(`${origin}/sw.js`);
+  await holder.evaluate(() => new Promise((held) => navigator.locks.request("patworks-online:beer", () => (held(), new Promise((release) => (window.release = release))))));
+  return {
+    pending: async (n) => {
+      for (let i = 0; i < 600; i++) {
+        if ((await holder.evaluate(() => navigator.locks.query().then((q) => q.pending.length))) >= n) return true;
+        await holder.waitForTimeout(50);
+      }
+      return false;
+    },
+    release: () => holder.evaluate(() => window.release()),
+    // Ask for the lock again (queued behind what waits now); resolves once it is held.
+    again: () =>
+      holder.evaluate(() => {
+        window.heldAgain = new Promise((held) => navigator.locks.request("patworks-online:beer", () => (held(), new Promise((release) => (window.releaseAgain = release)))));
+      }),
+    heldAgain: () => holder.evaluate(() => window.heldAgain),
+    releaseAgain: () => holder.evaluate(() => window.releaseAgain()),
+    page: holder,
+  };
+};
+// A decision started without waiting for the page to settle (its write waits for the lock).
+const startExclusion = (target, id, reason) =>
+  target.evaluate(([id, reason]) => {
+    document.getElementById("curation-form-panel").open = true;
+    document.getElementById("exclude-id").value = id;
+    document.getElementById("exclude-id-reason").value = reason;
+    document.getElementById("exclude-id-button").click();
+  }, [id, reason]);
+// A saved analysis opened without waiting for the page to settle.
+const startOpening = (target, name, json) =>
+  target.evaluate(([name, text]) => {
+    const input = document.getElementById("analysis-open");
+    const files = new DataTransfer();
+    files.items.add(new File([text], name, { type: "application/json" }));
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, [name, JSON.stringify(json)]);
+const shownAndState = (target) =>
+  target.evaluate(() => {
+    const p = globalThis.patworksPage;
+    return { screen: p.numbers().excludedIds, state: p.state().excluded.map((e) => e.id), invariant: p.invariant().ok };
+  });
+const consoleErrors = (pages, label) => {
+  const list = [];
+  for (const target of pages) {
+    target.on("console", (message) => message.type() === "error" && list.push(message.text()) && errors.push(`${label}: ${message.text()}`));
+    target.on("pageerror", (error) => list.push(error.message) && errors.push(`${label}: ${error.message}`));
+  }
+  return list;
+};
+// 1: another tab writes after a file's fit and before its commit: the screen's model ends on the replay of the log.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabA = await context.newPage();
+  const tabB = await context.newPage();
+  const errors7 = consoleErrors([tabA, tabB], "review7 1");
+  await ready(tabA, `${origin}/?lv=4`);
+  await ready(tabB, `${origin}/?lv=4`);
+  const file7 = await saveFrom(tabB);
+  file7.settings.excluded = [{ id: "C5", reason: "from the file" }];
+  const lock = await lockHolder(context);
+  // A's decision queues first, then this page again; B's file is fitted, and its commit queues last.
+  await startExclusion(tabA, "C9", "A, while B opens a file");
+  await lock.pending(1);
+  await lock.again();
+  await lock.pending(2);
+  await tabB.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  await startOpening(tabB, "colleague7.json", file7);
+  const queued = await lock.pending(3);
+  // A writes; B hears of it while its commit still waits.
+  await lock.release();
+  await lock.heldAgain();
+  await tabB.waitForTimeout(600);
+  await lock.releaseAgain();
+  await tabB.waitForFunction(() => /colleague7\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  for (const t of [tabA, tabB, tabA, tabB]) await idle(t);
+  await tabB.waitForTimeout(800);
+  for (const t of [tabA, tabB]) await idle(t);
+  const viewB = await shownAndState(tabB);
+  const viewA = await shownAndState(tabA);
+  check(
+    "review7 1: when another tab writes after a file's fit and before its changes are stored, the model on screen is refitted to the replay of the log (screen = state = log, in both tabs)",
+    [queued, viewB, viewA, errors7],
+    [true, { screen: ["C5"], state: ["C5"], invariant: true }, { screen: ["C5"], state: ["C5"], invariant: true }, []],
+  );
+  await context.close();
+}
+// 2: a page marked outdated hides test results, offers no Lock, refuses decisions saying why, and opens nothing.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  const errors7 = consoleErrors([tab], "review7 2");
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  const shownBefore = (await tab.evaluate(() => globalThis.patworksPage.numbers().rmsep)) !== null;
+  const storedBefore = await storedOf(tab, "exposures");
+  const lock = await lockHolder(context);
+  await startExclusion(tab, "C9", "decided just before the update");
+  await lock.pending(1);
+  await lock.page.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 }));
+  await tab.locator("#outdated").waitFor();
+  await lock.release();
+  await tab.waitForFunction(() => /C9 was not excluded/.test(document.getElementById("curation-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  const view = await tab.evaluate(() => ({
+    rmsep: globalThis.patworksPage.numbers().rmsep,
+    tile: document.getElementById("tile-rmsep").textContent,
+    lock: !document.getElementById("reveal").hidden || !document.getElementById("reblind").hidden,
+    inert: ["controls", "exclude-id-button", "analysis-open", "spectra-open", "script-run", "blind"].map((id) => Boolean(document.getElementById(id)?.closest("[inert]"))),
+    reload: !document.getElementById("outdated-reload").closest("[inert]"),
+    bar: document.getElementById("outdated").textContent,
+    status: document.getElementById("curation-status").textContent,
+    warning: !document.getElementById("storage-warning").hidden,
+  }));
+  const storedAfter = await storedOf(tab, "exposures");
+  // A tab opened while the stored record is of a newer build: outdated from the start, with nothing of the test set shown.
+  const fresh = await context.newPage();
+  consoleErrors([fresh], "review7 2");
+  await fresh.goto(`${origin}/sw.js`);
+  await fresh.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4"));
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ ...record, schema: 5 }));
+  });
+  await ready(fresh, `${origin}/?lv=4`);
+  const freshView = await fresh.evaluate(() => [globalThis.patworksPage.numbers().rmsep, !document.getElementById("outdated").hidden, document.getElementById("reveal").hidden]);
+  check(
+    "review7 2: a page told that a newer build runs hides test results, offers no Lock, refuses a decision because it is outdated (not 'storage is full'), leaves Reload the only action, and logs nothing",
+    [
+      shownBefore,
+      view.rmsep,
+      view.tile,
+      view.lock,
+      view.inert,
+      view.reload,
+      /This page was updated in another tab — reload to continue\./.test(view.bar) && !/logs are kept/.test(view.bar),
+      /^C9 was not excluded: this page was updated in another tab — reload to continue\. Nothing changed\.$/.test(view.status),
+      view.warning,
+      storedAfter.exposures.length === storedBefore.exposures.length && storedAfter.curation.length === storedBefore.curation.length,
+      freshView,
+      errors7,
+    ],
+    [true, null, "hidden", false, [true, true, true, true, true, true], true, true, true, false, true, [null, true, true], []],
+  );
+  await context.close();
+}
+// 3, 9: entries another tab makes while the summary question is open are in the saved file; the summary's file is in saved_in.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabA = await context.newPage();
+  const tabB = await context.newPage();
+  await ready(tabA, `${origin}/?lv=4&blind=1`);
+  await tabA.locator("#reveal").click();
+  for (const lv of ["5", "6", "7", "8", "9", "3", "2", "1", "10", "8"]) await tabA.selectOption("#lv", lv);
+  await ready(tabB, `${origin}/?lv=4`);
+  await fillStorage(tabA);
+  await exclude2(tabA, "C7");
+  const saving = tabA.waitForEvent("download");
+  await tabA.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click();
+  await tabA.locator("#ask[open]").waitFor();
+  await freeStorage(tabB);
+  await exclude2(tabB, "C9", "B, while A is asked");
+  await tabB.selectOption("#lv", "6");
+  const shownInB = await tabB.evaluate(() => globalThis.patworksPage.state().exposures.findLast((e) => !e.imported));
+  await answer(tabA, true);
+  const savedFile = await saving;
+  const saved7 = JSON.parse(await readFile(await savedFile.path(), "utf8"));
+  await idle(tabA);
+  const csv7 = parseCsv(await tabA.evaluate(() => globalThis.patworksPage.logCsv?.("curation") ?? "n\n"));
+  const summaryRow = csv7.rows.find((row) => row[csv7.header.indexOf("kind")] === "summary");
+  check(
+    "review7 3, 9: what another tab recorded while the summary question was open is in the file saved for the summary; the summary row's file is in saved_in, not by_opening",
+    [
+      saved7.curation.log.some((e) => e.reason === "B, while A is asked"),
+      saved7.blind.exposures.some((e) => e.key === shownInB?.key && e.at === shownInB?.at),
+      csv7.header.join(","),
+      summaryRow?.[csv7.header.indexOf("by_opening")],
+      summaryRow?.[csv7.header.indexOf("saved_in")],
+    ],
+    [true, true, "n,time,kind,subject,reason,test_seen,by_opening,saved_in,recorded,from_file,notes", "", savedFile.suggestedFilename()],
+  );
+  await context.close();
+}
+// 4: without Web Locks, a write that merges another tab's decision makes the page follow it at once.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined, configurable: true }));
+  const tabA = await context.newPage();
+  const tabB = await context.newPage();
+  // B hears of A's decision only through its own write (its storage event is late).
+  await tabB.addInitScript(() => {
+    const add = window.addEventListener;
+    window.addEventListener = function (type, ...rest) {
+      return type === "storage" ? undefined : add.call(this, type, ...rest);
+    };
+  });
+  const errors7 = consoleErrors([tabA, tabB], "review7 4");
+  await ready(tabA, `${origin}/?lv=4`);
+  await ready(tabB, `${origin}/?lv=4&blind=1`);
+  await tabB.locator("#reveal").click();
+  await exclude2(tabA, "C9", "A, without locks");
+  await tabB.selectOption("#lv", "6"); // B logs what it shows: its write merges A's decision
+  await idle(tabB);
+  await tabB.waitForTimeout(300);
+  await idle(tabB);
+  const viewB = await shownAndState(tabB);
+  check(
+    "review7 4: without Web Locks, a tab whose write takes in another tab's decision follows it (exclusions and model) at once, with no broken invariant",
+    [viewB, errors7],
+    [{ screen: ["C9"], state: ["C9"], invariant: true }, []],
+  );
+  await context.close();
+}
+// 5, 9: after another study's logs are summarised, the warning is gone and decisions are stored; that summary names the downloaded file.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}/sw.js`);
+  const secretHex = "ef".repeat(32);
+  await tab.evaluate(([hex, record]) => {
+    localStorage.setItem("patworks-online:secret", hex);
+    localStorage.setItem("patworks-online:zzz-other:logs:v4", JSON.stringify({ v: 4, schema: 4, name: "Other study", generation: 0, audit: true, blind: true, revealed: true, ...record }));
+  }, [secretHex, signedLogs(secretHex, 2000, "zzz-other")]);
+  await ready(tab, `${origin}/?lv=4`);
+  await exclude2(tab, "C3", "stored before storage filled"); // this study has a stored record
+  await fillStorage(tab);
+  await exclude2(tab, "C7"); // refused: the warning offers the other study's summary
+  const refused = await tab.isVisible("#storage-warning");
+  const history = tab.waitForEvent("download");
+  await tab.locator("#storage-warning button", { hasText: "Save the history of Other study, then summarise its logs" }).click();
+  await answer(tab, true);
+  await history;
+  await idle(tab);
+  const warningAfter = await tab.isVisible("#storage-warning");
+  await exclude2(tab, "C9", "after the room was freed");
+  const other = await storedOf(tab, "curation", "zzz-other");
+  await freeStorage(tab);
+  check(
+    "review7 5, 9: once another study's logs are summarised the storage warning is gone and the next decision is stored; that summary's blind-mode kind names the downloaded log file",
+    [refused, warningAfter, await excludedNow(tab), (await storedOf(tab, "curation")).curation.some((e) => e.id === "C9"), other.exposures.filter((e) => !e.imported).map((e) => e.how)],
+    [true, false, ["C3", "C9"], true, ["earlier entries summarised (kept in full in a downloaded log file)"]],
+  );
+  await context.close();
+}
+// 6: paging a log with the keyboard keeps the focus on the pager when the button pressed becomes disabled.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}/sw.js`);
+  await tab.evaluate((record) => localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 4, schema: 4, generation: 0, audit: true, blind: false, revealed: false, ...record })), signedLogs("cd".repeat(32), 450));
+  await ready(tab, `${origin}/?lv=4`);
+  const focused = () => tab.evaluate(() => document.activeElement?.id ?? "");
+  await tab.locator("#blind-earlier").press("Enter");
+  const middle = await focused();
+  await tab.locator("#blind-earlier").press("Enter"); // the first page: Earlier is now disabled
+  const first = await focused();
+  await tab.locator("#blind-latest").press("Enter"); // Latest is now disabled
+  const latest = await focused();
+  check("review7 6: the log pager keeps the keyboard focus on an enabled button (never the page body)", [middle, first, latest], ["blind-earlier", "blind-later", "blind-earlier"]);
+  await context.close();
+}
+// 7, 8: a file refused for want of room says so in plain words and shows the controls that make room; after them it opens.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}/sw.js`);
+  const secretHex = "ab".repeat(32);
+  await tab.evaluate(([hex, record]) => {
+    localStorage.setItem("patworks-online:secret", hex);
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 4, schema: 4, generation: 0, audit: true, blind: false, revealed: false, ...record }));
+  }, [secretHex, signedLogs(secretHex, 6000)]);
+  await ready(tab, `${origin}/?lv=4`);
+  const own7 = await saveFrom(tab);
+  const room7 = {
+    ...own7,
+    blind: { ...own7.blind, exposures: Array.from({ length: 12000 }, (_, i) => ({ at: new Date(Date.UTC(2025, 0, 1) + i * 1000).toISOString(), how: "seen after locking", model: `colleague ${i} ${"m".repeat(150)}`, key: `r${i}` })) },
+  };
+  const status7 = await openIn(tab, "room.json", room7);
+  const warning7 = (await tab.isVisible("#storage-warning")) ? await tab.textContent("#storage-warning") : "";
+  const offer7 = tab.locator("#storage-warning button", { hasText: "Save analysis, then summarise this study's logs" });
+  const offered7 = await offer7.isVisible();
+  let reopened = "";
+  if (offered7) {
+    const saving7 = tab.waitForEvent("download");
+    await offer7.click();
+    await answer(tab, true);
+    await saving7;
+    reopened = await openIn(tab, "room.json", room7, { answer: true });
+  }
+  check(
+    "review7 7, 8: a file refused for want of room gives its size and the room its log entries would need in plain words, shows the storage panel with what makes room, and opens after it",
+    [
+      /^room\.json \([\d.]+ MB\) was not opened: its log entries would need [\d.]+ MB more of this browser's storage for this site, which \(about 10\.5 MB\) already holds [\d.]+ MB\. The storage panel under the tiles now offers what makes room/.test(status7),
+      /There is not room in this browser's storage for this site to open room\.json\. Nothing was changed\./.test(warning7),
+      offered7,
+      /^Opened room\.json/.test(reopened),
+      await tab.isVisible("#storage-warning"),
+    ],
+    [true, true, true, true, false],
+  );
+  await context.close();
+}
+// 10: a summary in the previous build's record (…:logs:v3) is never taken as this browser's own.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}/sw.js`);
+  const t1 = Date.UTC(2026, 5, 1);
+  const t2 = t1 + 60000;
+  await tab.evaluate(([t1, t2]) => {
+    const flags = { generation: 0, audit: false, blind: false, revealed: false, exposures: [] };
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 4, schema: 4, ...flags, curation: [{ at: new Date(t1).toISOString(), seq: t1, action: "excluded", id: "C9", reason: "new build", testSeen: false }] }));
+    localStorage.setItem(
+      "patworks-online:beer:logs:v3",
+      JSON.stringify({ v: 3, ...flags, curation: [{ at: new Date(t2).toISOString(), seq: t2, action: "summary", excluded: [{ id: "C5", reason: "old build" }], ranges: [], covers: { seq: t1 - 1, count: 30 }, reason: "", testSeen: false, file: "old.json" }] }),
+    );
+  }, [t1, t2]);
+  await ready(tab, `${origin}/?lv=4`);
+  const summary10 = await tab.evaluate(() => globalThis.patworksPage.state().curationLog.find((e) => e.action === "summary"));
+  check(
+    "review7 10: a summary written by the previous build (…:logs:v3) is kept as a copied entry and never sets this browser's exclusions",
+    [await excludedNow(tab), summary10?.imported],
+    [["C9"], "an earlier test build of this page"],
   );
   await context.close();
 }

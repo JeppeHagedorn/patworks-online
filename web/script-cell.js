@@ -238,7 +238,12 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
     entries = 0;
     charts = [];
     workerReady = false;
-    beforeRun?.();
+    // beforeRun may refuse the run by returning a reason.
+    const refused = beforeRun?.();
+    if (typeof refused === "string") {
+      setStatus(refused, "fail");
+      return;
+    }
     try {
       worker = new Worker(workerUrl, { type: "module" });
     } catch (error) {

@@ -126,9 +126,12 @@ code lists the excluded ids with their reasons, fits on
 
 One rule holds after every operation (a decision, opening a file, a reload,
 a change made in another tab, a removal or summary): the exclusions the page
-uses are the replay of this study's own log entries. It is checked each
-time, and a break would be reported as an error (the page checks fail on
-any).
+uses are the replay of this study's own log entries, and so are those of the
+model drawn on screen. Whenever the page takes in a log (its own write, which
+merges what other tabs stored, or another tab's write) and the replay
+differs from the exclusions of the model shown or being fitted, it refits.
+Both are checked each time the page is drawn, and a break would be reported
+as an error (the page checks fail on any).
 
 Opening a saved analysis takes its exclusions without setting them
 directly: the page replays its own entries together with the file's entries
@@ -186,33 +189,44 @@ adding only their own entries that were never stored. Questions before such
 actions are asked in the page (not a blocking dialog), and the record is
 read after the answer, inside the lock.
 
-While a saved analysis is fitted, changes other tabs store wait; the file's
-changes are then worked out, in the lock, from the latest log (a decision
-another tab made meanwhile is part of the starting point), and the page
-follows the log and refits if another tab changed it since. A file refused
+While a saved analysis is fitted and its changes are stored, changes other
+tabs store wait; the file's changes are worked out, in the lock, from the
+latest log (a decision another tab made meanwhile is part of the starting
+point), and the page then follows the log and refits if another tab changed
+it since. A file refused
 on the way leaves the exclusions on the replay of the log (with what other
 tabs decided meanwhile), never a list saved before.
 
 The record carries the format it is written in (`schema`). A page of an
 earlier build that finds a newer one, or hears from a newer build's tab
-(`BroadcastChannel`), stops writing and asks to be reloaded. Earlier builds'
-keys (`…:logs:v3`, `…:exposures`, `…:exposures:v2`, `…:curation:v2`,
+(`BroadcastChannel`), shows "This page was updated in another tab — reload
+to continue" with a *Reload* button, the only thing that can be used: it
+writes nothing and, since it could not log them, hides test results (as
+blind mode does), offers no *Lock*, and refuses decisions (saying it is
+outdated), opening files and script runs. Earlier builds' keys
+(`…:logs:v3`, `…:exposures`, `…:exposures:v2`, `…:curation:v2`,
 `…:curation`) are read to move their logs over and never written; entries a
 tab of an earlier build left open adds there are taken as this browser's
-own, once each, except those a summary already covers. The deployed page
+own, once each, except those a summary already covers. A summary in
+`…:logs:v3` is never taken as own: it is kept as a copied entry ("an earlier
+test build of this page"), shown but not replayed, so a summary written by
+such a tab cannot undo decisions made in this build. The deployed page
 before curation wrote only `…:exposures`; the other keys come from test
 builds of curation that were never deployed, so only such test tabs, which
 cannot be told to stop, keep writing a key this page merely reads.
 
 *Save analysis, then summarise* (offered when storage is full and it frees
-room) saves the analysis with both logs in full, then replaces this study's
+room) asks first, then, in the study's lock and from the latest log (with
+what other tabs recorded while the question was open), saves the analysis
+with both logs in full and replaces this study's
 own entries by one signed summary per log: what is excluded, with the
 reasons, whether test results had been seen, and whether this browser had
 locked. Nothing in effect changes, the full history is in the saved file,
 and opening that file later adds nothing the summary covers (own entries up
 to its sequence number are not taken again). Another study's logs are
 summarised the same way after their full history is downloaded (a JSON file
-to keep; the page does not open it); its exclusions and blind state stay.
+to keep; the page does not open it), its blind-mode summary saying "kept in
+full in a downloaded log file"; its exclusions and blind state stay.
 
 When a write fails (storage full or unavailable), a warning under the tiles
 says so; how much the site's storage holds, of it this study's logs (and the
@@ -223,14 +237,20 @@ analysis* keeps them) or nothing was lost; and offers only what frees this
 site's storage: the summaries, when they free room, and *Remove copied
 entries*. When other pages' data fills most of it, the warning says that
 this page cannot free it and to clear the site's data after saving. Once a
-remedy has made room, the warning goes. Until a write succeeds, exclusions
+remedy has made room (for this study or another), the page writes again
+what it could not store, of every study it holds, and the warning goes.
+Until a write succeeds, exclusions
 and restores, and opening a saved analysis that would change the curation
 or add to the logs, are refused. The page tries the write again when it is
 hidden or closed. A saved analysis whose logs could never fit (about 5
-million characters, what Chromium and Safari give a site) or that needs more
-room than is free is refused at once, with the sizes, before anything is
-asked; a file within reach but over the copied-entry budget is opened only
-if the person says so.
+million characters, 10.5 MB as browsers count it, two bytes per character)
+or that needs more room than is free is refused at once, before anything is
+asked, with the file's size and the room its logs would take in this
+browser's storage. When the summaries and the removal of copied entries
+(of this study or others) would make room, the storage panel opens with
+those buttons and the file can be opened after them; otherwise the file
+itself is the record. A file within reach but over the copied-entry budget
+is opened only if the person says so.
 
 Opening a file checks the signatures of its entries that are not already
 held with WebCrypto's HMAC (asynchronous, native); 7,000 entries per log
@@ -239,9 +259,11 @@ Chromium whether held or checked anew.
 
 Long logs show their latest 200 entries, each in full; *Earlier entries*
 and *Later entries* page through every entry (each with its place in the
-whole for screen readers), and *Download the log (CSV)* gives all of it:
-columns `n`, `time`, `kind`, `subject` (sample, range, or model), `reason`,
+whole for screen readers; the keyboard focus stays on the pager), and
+*Download the log (CSV)* gives all of it: columns `n`, `time`, `kind`,
+`subject` (sample, range, or model; for a summary, its text), `reason`,
 `test_seen`, `by_opening` (the file whose opening made the change),
+`saved_in` (for a summary, the file that keeps the entries it covers),
 `recorded` (`own` or `copied`), `from_file` (where a copied entry came
 from), `notes`. With 10,000 entries per log an exclusion takes about a
 quarter of a second in desktop Chromium.
