@@ -33,6 +33,17 @@
 //! The floor `eps(total)` is relative (MATLAB `eps` of the column's sum of
 //! squares), so the ratio does not depend on the units of X.
 //!
+//! A model whose regression vector is all zero or not finite (a constant
+//! response: no stable component, `coef = 0`) has no target projection. In
+//! PATworks `b / ||b||` is then NaN and `numpyPinv` fails in `svd`; here
+//! [`selectivity_ratios`] returns the same error id,
+//! `MATLAB:svd:matrixWithNaNInf`, instead of NaN scores.
+//!
+//! As PATworks' `Transformer.fit` and `transform` (`patworks.internal.matrix`),
+//! the selectors and [`FeatureSelection::transform`] refuse X that is not
+//! finite (`MATLAB:validators:mustBeFinite`) or is empty
+//! (`MATLAB:validators:mustBeNonempty`) before checking its width.
+//!
 //! Not ported: several responses (pooled PLS2 VIP, PLS-DA), pipelines (pass
 //! the preprocessed data), feature names and metadata, and the
 //! `NoFeaturesSelected` warning (an empty selection is returned silently).
@@ -69,7 +80,16 @@ pub fn vip_scores(model: &Pls) -> Vec<f64> {
 
 /// Selectivity ratio of every variable (`SRSelector.FeatureScores`).
 pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>> {
+    check_matrix(x)?;
     check_width(x, model.x_mean.len())?;
+    let norm_b = dot(&model.coef, &model.coef).sqrt();
+    if !(norm_b.is_finite() && norm_b > 0.0) {
+        return Err(Error::new(
+            "MATLAB:svd:matrixWithNaNInf",
+            "The model's regression vector is zero or not finite (no stable component), \
+             so there is no target projection.",
+        ));
+    }
     let (n, p) = (x.rows, x.cols);
     let mut data = x.clone();
     if center {
@@ -80,7 +100,6 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
             }
         }
     }
-    let norm_b = dot(&model.coef, &model.coef).sqrt();
     let direction: Vec<f64> = model.coef.iter().map(|b| b / norm_b).collect();
     let scores: Vec<f64> = (0..n).map(|i| dot(data.row(i), &direction)).collect();
     let tt = dot(&scores, &scores);
@@ -128,6 +147,7 @@ impl VipSelector {
     /// (VIP itself uses only the model).
     pub fn fit(&self, model: &Pls, x: &Mat) -> Result<FeatureSelection> {
         check_threshold(self.threshold)?;
+        check_matrix(x)?;
         check_width(x, model.x_mean.len())?;
         Ok(FeatureSelection::new(vip_scores(model), self.threshold))
     }
@@ -200,6 +220,7 @@ impl FeatureSelection {
 
     /// The kept columns of `x`.
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
+        check_matrix(x)?;
         check_width(x, self.num_features_in())?;
         let kept = self.support_indices();
         let mut data = Vec::with_capacity(x.rows * kept.len());
@@ -242,6 +263,23 @@ fn check_threshold(threshold: f64) -> Result<()> {
         return Err(Error::new(
             "patworks:featureSelection:InvalidThreshold",
             "Threshold must be nonnegative.",
+        ));
+    }
+    Ok(())
+}
+
+/// `patworks.internal.matrix`: finite and nonempty.
+fn check_matrix(x: &Mat) -> Result<()> {
+    if !x.is_finite() {
+        return Err(Error::new(
+            "MATLAB:validators:mustBeFinite",
+            "Spectra must be finite (no NaN or Inf).",
+        ));
+    }
+    if x.rows == 0 || x.cols == 0 {
+        return Err(Error::new(
+            "MATLAB:validators:mustBeNonempty",
+            "Spectra must be nonempty.",
         ));
     }
     Ok(())
@@ -397,5 +435,43 @@ mod tests {
         assert!(fitted.feature_scores.iter().all(|v| v.is_nan()));
         assert_eq!(fitted.num_features_out(), 0);
         assert_eq!(fitted.transform(&x).unwrap().cols, 0);
+        // The selectivity ratio has no target projection: PATworks fails in svd.
+        for center in [true, false] {
+            assert_eq!(
+                SrSelector::new(1.0, center)
+                    .unwrap()
+                    .fit(&model, &x)
+                    .unwrap_err()
+                    .id,
+                "MATLAB:svd:matrixWithNaNInf"
+            );
+        }
+    }
+
+    #[test]
+    fn non_finite_or_empty_spectra_are_refused() {
+        let (x, y) = toy();
+        let model = Pls::fit(&x, &y, 2, false).unwrap();
+        let fitted = VipSelector::default().fit(&model, &x).unwrap();
+        let mut bad = x.clone();
+        bad.data[5] = f64::NAN;
+        let empty = Mat::zeros(0, x.cols);
+        for (input, id) in [
+            (&bad, "MATLAB:validators:mustBeFinite"),
+            (&empty, "MATLAB:validators:mustBeNonempty"),
+        ] {
+            assert_eq!(
+                VipSelector::default().fit(&model, input).unwrap_err().id,
+                id
+            );
+            assert_eq!(SrSelector::default().fit(&model, input).unwrap_err().id, id);
+            assert_eq!(fitted.transform(input).unwrap_err().id, id);
+        }
+        let mut infinite = x.clone();
+        infinite.data[0] = f64::INFINITY;
+        assert_eq!(
+            selectivity_ratios(&model, &infinite, false).unwrap_err().id,
+            "MATLAB:validators:mustBeFinite"
+        );
     }
 }

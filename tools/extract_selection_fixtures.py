@@ -4,7 +4,7 @@
     python3 -I tools/extract_selection_fixtures.py /path/to/patworks
 
 Writes crates/patworks-core/tests/fixtures/patworks_selection.json, read by
-crates/patworks-core/tests/selection_reference.rs. (tools/extract_patworks_fixtures.py
+crates/patworks-core/tests/feature_selection_reference.rs. (tools/extract_patworks_fixtures.py
 writes the other PATworks fixtures and is left unchanged.)
 
 Sources in the PATworks repository:

@@ -4,7 +4,7 @@
     python3 -I tools/make_selection_reference.py
 
 Writes crates/patworks-core/tests/fixtures/selection_reference.json, read by
-crates/patworks-core/tests/beer_selection_reference.rs. Data: web/data/beer.json
+crates/patworks-core/tests/beer_feature_selection_reference.rs. Data: web/data/beer.json
 (40 calibration rows, 20 test rows, 926 variables).
 
 Nothing here shares code with the Rust port or with PATworks:
@@ -31,9 +31,13 @@ Nothing here shares code with the Rust port or with PATworks:
   MLR   numpy.linalg.lstsq on [1 X] for six wavelengths (MATLAB's
         round(linspace(1, 926, 6))), with and without intercept; for all
         926 wavelengths (more variables than samples) the minimum-norm
-        solution numpy.linalg.pinv(Xc) yc of the centred data (also
-        autoscaled), with the rank cutoff of numpy.linalg.lstsq
-        (eps * max(n, p) * s_1).
+        solution numpy.linalg.pinv(Xc) yc of the centred data, with the
+        rank cutoff of numpy.linalg.lstsq (eps * max(n, p) * s_1).
+        Centring leaves rank 39 and a 40th singular value of rounding size,
+        36 times below the cutoff. Autoscaled, that value is only 3.4 times
+        below the cutoff: whether it counts depends on how the rounding of
+        centring and scaling falls, so the autoscaled wide case is not
+        written (the six-wavelength cases are run with and without Scale).
 """
 import json
 import pathlib

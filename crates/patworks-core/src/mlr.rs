@@ -15,7 +15,13 @@
 //!
 //! The SVD is [`crate::svd::svd_econ`] (one-sided Jacobi) where PATworks calls
 //! LAPACK; the rank and the solution are the same up to rounding as long as
-//! no singular value lies within rounding of the tolerance.
+//! no singular value lies within rounding of the tolerance. LAPACK scales
+//! internally; the Jacobi SVD forms sums of squares, which overflow above
+//! about 1e154 and lose digits below about 1e-154. So, as
+//! [`crate::pca`] does, `Z` is first multiplied by an exact power of two
+//! near its largest magnitude when that magnitude is beyond `2^±64`, and the
+//! solution is scaled back (the rank test is unchanged by an exact power of
+//! two).
 //!
 //! Not ported: several responses, `NJobs`, `diagnostics` and `score`.
 
@@ -79,7 +85,24 @@ pub fn linear_solve(a: &Mat, rhs: &[f64]) -> (Vec<f64>, usize) {
     if a.rows == 0 || p == 0 {
         return (vec![0.0; p], 0);
     }
-    let svd = svd_econ(a);
+    // Solve (a * 2^-e) b' = rhs, then b = b' * 2^-e: exact powers of two.
+    let largest = a.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let exponent = if largest > 0.0 && largest.is_finite() {
+        largest.log2().round() as i32
+    } else {
+        0
+    };
+    let rescale = exponent.abs() > 64;
+    let svd = if rescale {
+        let scaled: Vec<f64> = a
+            .data
+            .iter()
+            .map(|v| times_power_of_two(*v, -exponent))
+            .collect();
+        svd_econ(&Mat::new(a.rows, p, scaled).unwrap())
+    } else {
+        svd_econ(a)
+    };
     let tolerance = a.rows.max(p) as f64 * linear::spacing(svd.s[0]);
     let rank = svd.s.iter().take_while(|s| **s > tolerance).count();
     let mut b = vec![0.0; p];
@@ -89,7 +112,19 @@ pub fn linear_solve(a: &Mat, rhs: &[f64]) -> (Vec<f64>, usize) {
             *target += v * g;
         }
     }
+    if rescale {
+        for value in b.iter_mut() {
+            *value = times_power_of_two(*value, -exponent);
+        }
+    }
     (b, rank)
+}
+
+/// `value * 2^k` in two steps, so that neither factor overflows for
+/// `|k|` up to about 2100 (the range of exponents of finite doubles).
+fn times_power_of_two(value: f64, k: i32) -> f64 {
+    let half = k / 2;
+    value * 2f64.powi(half) * 2f64.powi(k - half)
 }
 
 #[cfg(test)]
@@ -169,6 +204,50 @@ mod tests {
         assert_eq!(model.rank, 3);
         for (a, b) in model.predict(&x).unwrap().iter().zip(&y) {
             assert!((a - b).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn extreme_magnitudes_give_the_exact_solution() {
+        // Overflow of the Jacobi sums of squares (1e160) or loss of digits
+        // (1e-160) gave rank 0 or 5 correct digits before rescaling.
+        for scale in [1e160, 1e-160, 1e200, 1e-200, 1e300, 1e-300] {
+            let x = Mat::new(4, 1, vec![scale, 2.0 * scale, 3.0 * scale, 4.0 * scale]).unwrap();
+            let model = Mlr::fit(&x, &[0.0, 2.0, 4.0, 10.0], RegressionOptions::default()).unwrap();
+            assert_eq!(model.rank, 1, "scale {scale:e}");
+            assert!(
+                (model.coef[0] * scale / 3.2 - 1.0).abs() < 1e-14,
+                "scale {scale:e}"
+            );
+            assert!((model.intercept + 4.0).abs() < 1e-13, "scale {scale:e}");
+            let at = Mat::new(1, 1, vec![5.0 * scale]).unwrap();
+            assert!((model.predict(&at).unwrap()[0] - 12.0).abs() < 1e-12);
+
+            // Three variables, y exactly linear: coef = beta / scale.
+            let design = [
+                [1.0, 0.0, 2.0],
+                [0.0, 1.0, 1.0],
+                [2.0, 1.0, 0.0],
+                [1.0, 3.0, 1.0],
+                [4.0, 0.0, 1.0],
+                [0.0, 2.0, 5.0],
+            ];
+            let beta = [1.5, -2.0, 0.25];
+            let data: Vec<f64> = design.iter().flatten().map(|v| v * scale).collect();
+            let y: Vec<f64> = design
+                .iter()
+                .map(|r| 3.0 + r.iter().zip(&beta).map(|(a, b)| a * b).sum::<f64>())
+                .collect();
+            let x = Mat::new(6, 3, data).unwrap();
+            let model = Mlr::fit(&x, &y, RegressionOptions::default()).unwrap();
+            assert_eq!(model.rank, 3, "scale {scale:e}");
+            for (c, b) in model.coef.iter().zip(&beta) {
+                assert!(
+                    (c * scale / b - 1.0).abs() < 1e-13,
+                    "scale {scale:e}: {c:e}"
+                );
+            }
+            assert!((model.intercept - 3.0).abs() < 1e-12, "scale {scale:e}");
         }
     }
 

@@ -194,8 +194,12 @@ fn mlr_matches_numpy_least_squares_on_beer() {
         }
     }
     for case in reference["mlrWide"].as_array().unwrap() {
-        println!("MLR, all 926 wavelengths (minimum-norm)");
-        let model = Mlr::fit(&beer.x, &beer.y, RegressionOptions::default()).unwrap();
+        let options = RegressionOptions {
+            fit_intercept: true,
+            scale: case["scale"].as_bool().unwrap(),
+        };
+        println!("MLR, all 926 wavelengths (minimum-norm), {options:?}");
+        let model = Mlr::fit(&beer.x, &beer.y, options).unwrap();
         assert_eq!(model.rank as u64, case["rank"].as_u64().unwrap());
         limit("Coef", &model.coef, &case["coef"], 1e-12);
         limit("Intercept", &[model.intercept], &case["intercept"], 3e-12);
