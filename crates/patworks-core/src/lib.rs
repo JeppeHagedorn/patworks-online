@@ -5,7 +5,7 @@
 //!
 //! | Module    | PATworks source                                             |
 //! |-----------|-------------------------------------------------------------|
-//! | [`snv`]   | `+patworks/+preprocessing/SNV.m`                            |
+//! | [`snv`](mod@snv) | `+patworks/+preprocessing/SNV.m`                            |
 //! | [`pls`]   | `+patworks/+regression/PLS.m`, `+internal/fitIKPLS.m`       |
 //! | [`pls2`]  | `PLS.m` for q >= 1 responses, IKPLS algorithms 1 and 2      |
 //! | [`pca`]   | `+patworks/+decomposition/PCA.m` (Solver="full")            |
