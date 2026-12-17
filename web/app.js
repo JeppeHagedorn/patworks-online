@@ -2323,6 +2323,9 @@ async function compute() {
       if (result?.request) {
         for (const key of ["preprocess", "model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
         syncControls();
+        // fitFailed() refreshed the Model checks card with the timed-out
+        // request's window; it follows the reverted settings instead.
+        modelChecks?.refresh();
       }
       // A curation decision stays logged (the log only grows), so the model on
       // screen may no longer be the one the log describes: the page says so,
