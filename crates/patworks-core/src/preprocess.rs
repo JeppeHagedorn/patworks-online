@@ -141,11 +141,13 @@ pub enum IntensityUnit {
     Pseudoabsorbance,
 }
 
-/// WhittakerFilter's default LambdaGrid, `10.^(-2:0.25:6)`: 10^(-2 + k/4)
-/// for k = 0..=40, correctly rounded (as glibc's and NumPy's `pow` give
-/// them). Written out rather than computed with `powf`: an optimised build
-/// may fold that call with the build machine's math library or call the
-/// module's own `pow`, which differ in the last bit for some of these.
+/// WhittakerFilter's default LambdaGrid, PATworks' `10.^(-2:0.25:8)`:
+/// 10^(-2 + k/4) for k = 0..=40, each correctly rounded (as glibc's `pow`
+/// and an exact decimal computation give them; NumPy 2.5's vectorised
+/// `np.power` is 1 ulp off at k = 3, 11, 18 and 34). Written out rather than
+/// computed with `powf`: an optimised build may fold that call with the
+/// build machine's math library or call the module's own `pow`, which
+/// differ in the last bit for some of these.
 const DEFAULT_LAMBDA_GRID: [f64; 41] = [
     0.01,
     0.01778279410038923,

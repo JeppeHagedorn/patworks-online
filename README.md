@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 537 kB of WebAssembly (202 kB gzipped) and 110 kB of generated bindings; the rest of the engine, 945 kB (339 kB gzipped) and 197 kB of bindings, loads the first time a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1245 kB (472 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
+| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 975 kB (350 kB gzipped) and 201 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -120,13 +120,17 @@ node examples/beer_snv_pls4.mjs
 The engine is two WebAssembly modules: `pkg/patworks_wasm` (`pw.load()`
 starts it: preprocessing, PLS, PCR, MLR, PCA, cross-validation, outliers,
 VIP and selectivity ratio, the metrics) and `pkg/patworks_extra` (everything
-else), which `patworks.js` loads the first time an async function needs it;
-nothing in the API changes. Under Node, `pw.load({ module })` takes the bytes
-of `pkg/patworks_wasm_bg.wasm` and the extras are read from next to
-`patworks.js` (or pass their bytes as `extra`). The diagnostics of a fitted
-pipeline run in the extras module on a copy of its model refitted there from
-the same rows, so the same model bit for bit. `tools/wasm_modules.mjs` loads
-both for scripts that call the bindings directly.
+else), which `pw.load()` starts downloading (`pw.load({ prefetch: false })`
+does not; the page does not) and `patworks.js` compiles the first time an
+async function needs it; nothing in the API changes, and a call reads its
+arguments when it is made, also while the extras are still loading. Under
+Node, `pw.load({ module })` takes the bytes of `pkg/patworks_wasm_bg.wasm`
+and the extras are read from next to `patworks.js` (or pass their bytes as
+`extra`). The diagnostics of a fitted pipeline run in the extras module on
+its model rebuilt there from the model's state (every field copied, no
+refit), so the same model bit for bit. `tools/wasm_modules.mjs` loads both
+for scripts that call the bindings directly; `tools/check_split.mjs` checks
+these promises.
 
 Any ported preprocessing step can go before `pls()`, with PATworks' option
 names in camelCase (MATLAB's capitalisation works too):
@@ -1694,6 +1698,10 @@ node tools/check_glucose.mjs
   diagnostics and the raw `Pls2Model` against
   `tools/make_model_api_reference.py`, with SNV and with MSC refitted in
   every fold, and their refusals.
+- `tools/check_split.mjs` checks that the start and extras modules behave as
+  one: diagnostics describe the model as fitted, calls read their arguments
+  when made (also while the extras load), extras of another build are
+  refused.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares

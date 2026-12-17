@@ -267,38 +267,59 @@ The page needs only part of the engine at start, so `tools/build.sh` builds
 the bindings crate twice: with the `start` feature (`pkg/patworks_wasm`,
 loaded by `pw.load()`: preprocessing, PLS, PCR, MLR, PCA, cross-validation,
 outliers, VIP/SR, the metrics, and the option checks behind the API's
-synchronous functions) and with `extra` (`pkg/patworks_extra`, loaded on
-first use by `patworks.js`: diagnostics, workflows, PLS-DA, the interval
-searches and bias correction, transfer, the monitoring models, sample
-selection, regression statistics, PLS2). Each module carries its own copy of
-the runtime, the JSON code and the preprocessing the extras also need:
+synchronous functions) and with `extra` (`pkg/patworks_extra`, compiled on
+first use: diagnostics, workflows, PLS-DA, the interval searches and bias
+correction, transfer, the monitoring models, sample selection, regression
+statistics, PLS2). Each module carries its own copy of the runtime, the
+JSON code and the preprocessing the extras also need. After the merge of
+the Krylov PCA route:
 
-| Module ("s", shared sorts) | raw | gzip | brotli | bindings (JS) |
+| Module | raw | gzip | brotli | bindings (JS) |
 |---|--:|--:|--:|--:|
-| one module (before the split) | 1,056,373 | 376,571 | 301,478 | 243,833 |
-| **start** | **536,663** | **201,554** | **166,417** | **109,628** |
-| extras | 945,458 | 338,742 | 273,311 | 197,484 |
-| extras without the monitoring models (measured, not used) | 871,622 | 313,850 | 254,088 | |
+| one module, opt-level 3 (main) | 1,270,705 | 481,321 | 370,028 | 244,246 |
+| **start ("s", shared sorts)** | **562,013** | **211,010** | **174,273** | **111,995** |
+| extras ("s", shared sorts) | 975,080 | 350,309 | 282,021 | 200,551 |
 
-A third module for monitoring would save its users 74 kB of extras but cost
-another copy of the shared code (about 300 kB), so there is one extras
-module. Startup with the split (fresh Chromium, gzip, 40 ms round trip, the
-page's first result, medians of 4–6 interleaved loads):
+Before that merge, an extras module without the monitoring models measured
+871,622 bytes against 945,458: a third module for monitoring would save its
+users 74 kB but cost another copy of the shared code (about 300 kB), so
+there is one extras module.
 
-| Connection | one module, opt-level 3 | one module, "s" | start module, "s" |
-|---|--:|--:|--:|
-| 3 Mbit/s | 2,740 ms | 2,472 ms | **1,958 ms** |
-| 10 Mbit/s | 1,105 ms | 1,032 ms | **855 ms** |
-| unthrottled | 510 ms | 459 ms | **438 ms** |
+First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
+yet; medians of 4 interleaved loads; ms):
+
+| | main (one module, opt-level 3) | split |
+|---|--:|--:|
+| the page's first result, 3 Mbit/s | 2,831 | **2,073** |
+| the page's first result, 10 Mbit/s | 1,162 | **913** |
+| a script's first `regressionStatistics()` after `pw.load()`, 3 Mbit/s | **1,901** | 2,166 |
+| the same, 10 Mbit/s | **766** | 833 |
+| the same, unthrottled | 65 | 72 |
+
+A script whose first call needs the extras downloads more than the single
+module (the two modules repeat the shared code), so it waits 9–14 % longer.
+`pw.load()` starts the extras download alongside the start module for that
+reason (without it: 2,208 and 907 ms); the page does not
+(`pw.load({ prefetch: false })`), as sharing the connection made its first
+result 29 % later at 3 Mbit/s (2,661 ms).
 
 Compiling the start module takes 2.5 ms in Chromium (4.3 ms for the single
 opt-level 3 module); with lazy compilation off in Node, 14 ms against 26 ms.
-The extras module compiles in about 3 ms (20 ms eagerly) the first time a
-script needs it. The offline copy stores both, so installing it downloads
-more than before (540 kB gzipped instead of 472 kB). Speed is unchanged (the
-benchmark operations and the heavy API operations above are 0.67–1.27× of
-opt-level 3 with the split), and every engine result through every check is
-the same bit for bit (48,001 results compared in call order).
+The extras module compiles in about 3 ms (20 ms eagerly). The offline copy
+stores both (installing it downloads 561 kB gzipped instead of 481 kB), and
+sw.js stores a copy only when every engine file matches `pkg/build.json`, so
+a refresh during a deploy never saves modules of two builds.
+
+The diagnostics run in the extras module on the fitted model rebuilt there
+from its state (`state()` in the start module, `fromState()` in the extras;
+every field copied, no refit), so a first diagnostic costs what it did with
+one module, apart from instantiating the extras module (about 80 ms the
+first time on 786 × 2729). Each module keeps its own high-water memory, so
+diagnostics on 786 × 2729 leave 152 MiB of WebAssembly memory against 116
+MiB with one module. Speed is unchanged (the benchmark operations and the
+heavy API operations above are 0.67–1.27× of opt-level 3 with the split),
+and every engine result through every check is the same bit for bit as the
+single module's.
 
 To repeat: build with `cargo build -p patworks-wasm --target
 wasm32-unknown-unknown --profile wasm --config 'profile.wasm.opt-level=3'`

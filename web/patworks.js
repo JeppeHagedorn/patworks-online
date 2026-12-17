@@ -50,9 +50,11 @@ let wasmBytes = null;
  * Start the WebAssembly engine once. In a browser call it with no argument;
  * in Node pass the bytes of pkg/patworks_wasm_bg.wasm as `module` (and, if
  * you like, those of pkg/patworks_extra_bg.wasm as `extra`; otherwise they
- * are read from next to this file when first needed).
+ * are read from next to this file). The extras module downloads alongside
+ * the start module unless `prefetch` is false (the page passes false, so
+ * that its first result does not share the connection).
  */
-export function load({ module, extra } = {}) {
+export function load({ module, extra, prefetch = true } = {}) {
   if (extra && !extraBytes) extraBytes = extra;
   if (!loading) {
     if (module) {
@@ -66,6 +68,10 @@ export function load({ module, extra } = {}) {
       });
     }
   }
+  // The extras module downloads alongside (at low priority, not compiled
+  // until first needed), so that a script's first call that needs it does
+  // not wait for a second download after the first.
+  if (prefetch) downloadExtras().catch(() => {});
   return loading.then(() => ({ api: API_VERSION, engine: engine.version() }));
 }
 
@@ -73,34 +79,133 @@ export function load({ module, extra } = {}) {
 // start module, loaded by load(), with what the page and every synchronous
 // function need; and the extras module (diagnostics, workflows, PLS-DA, the
 // PLS family's searches, transfer, the monitoring models, sample selection,
-// regression statistics), loaded the first time an async function needs it.
-// Both come from one build (sourceId), and the offline copy keeps both.
+// regression statistics), downloaded by load() and compiled the first time
+// an async function needs it. Both come from one build (sourceId), and the
+// offline copy keeps both (sw.js checks them against pkg/build.json).
 let extraBytes = null;
+let extraDownload = null;
 let extraModule = null;
 let extraLoading = null;
+
+const inNode = () => typeof process !== "undefined" && Boolean(process.versions?.node) && !globalThis.window;
+
+/** The extras module's bindings and its WebAssembly (bytes, or a response), fetched once. */
+function downloadExtras() {
+  extraDownload ??= (async () => {
+    const url = new URL("./pkg/patworks_extra_bg.wasm", import.meta.url);
+    let source = extraBytes;
+    if (!source && inNode()) {
+      const { readFile } = await import("node:fs/promises");
+      source = readFile(url);
+    } else if (!source) {
+      source = fetch(url, { priority: "low" }).then((response) => {
+        if (!response.ok) throw new Error(`${url.pathname} answered HTTP ${response.status}`);
+        return response;
+      });
+    }
+    // Settled here so that a download nobody waits for is not reported.
+    const settled = Promise.resolve(source).then((value) => ({ value }), (error) => ({ error }));
+    const glue = await import("./pkg/patworks_extra.js");
+    return { glue, settled };
+  })();
+  extraDownload.catch(() => (extraDownload = null));
+  return extraDownload;
+}
 
 /** The extras module, loaded once (async functions await it before use). */
 function extras() {
   requireEngine();
   extraLoading ??= (async () => {
-    const glue = await import("./pkg/patworks_extra.js");
-    let bytes = extraBytes;
-    if (!bytes && typeof process !== "undefined" && process.versions?.node && !globalThis.window) {
-      const { readFile } = await import("node:fs/promises");
-      bytes = await readFile(new URL("./pkg/patworks_extra_bg.wasm", import.meta.url));
-    }
-    if (bytes) glue.initSync({ module: bytes });
-    else await glue.default();
+    const { glue, settled } = await downloadExtras();
+    const { value, error } = await settled;
+    if (error) throw error;
+    if (typeof Response === "function" && value instanceof Response) await glue.default({ module_or_path: value });
+    else glue.initSync({ module: value });
     if (glue.sourceId() !== engine.sourceId()) {
-      throw new PatworksError("ENGINE_FAILED", "The engine's two modules come from different builds (the page was updated while open): reload the page.");
+      throw new PatworksError(
+        "ENGINE_FAILED",
+        "The engine's extras module comes from another build than its start module (the site was updated while this page was open, or a download mixed two versions). Reload the page while online.",
+      );
     }
     extraModule = glue;
     return glue;
   })().catch((error) => {
     extraLoading = null;
+    extraDownload = null;
     throw error instanceof PatworksError ? error : new PatworksError("ENGINE_FAILED", `The engine's extras module did not load (${error?.message ?? error}).`);
   });
   return extraLoading;
+}
+
+/**
+ * Run `run` (an API function that calls the extras module through
+ * xengine()) at once when the extras module is loaded, so that it reads its
+ * arguments when called, as functions of the start module do; otherwise
+ * once it has loaded, on copies of the arguments as they are now.
+ */
+function viaExtras(run, self, args) {
+  if (extraModule) return run.apply(self, args);
+  const copies = args.map((value) => stable(value));
+  return extras().then(() => run.apply(self, copies));
+}
+
+/** crossValidate() needs the extras module for PLS-DA and selector steps. */
+function crossValidateUsesExtras(template) {
+  try {
+    return template instanceof ClassifierPipeline || hasSelectorSteps(template.steps.slice(0, -1));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A copy of an argument with everything a caller could still change copied:
+ * datasets (their arrays), pipelines (their steps), typed arrays, arrays,
+ * plain objects and dates. Functions, fitted models and other objects are
+ * kept as they are.
+ */
+function stable(value, seen = new Map()) {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return seen.get(value);
+  let copy = value;
+  if (ArrayBuffer.isView(value)) copy = value.slice();
+  else if (value instanceof Date) copy = new Date(value.getTime());
+  else if (Array.isArray(value)) {
+    copy = [];
+    seen.set(value, copy);
+    for (const item of value) copy.push(stable(item, seen));
+    if (Object.isFrozen(value)) Object.freeze(copy);
+  } else if (value instanceof Dataset) {
+    const fields = {};
+    for (const key of Object.keys(value)) fields[key] = stable(value[key], seen);
+    try {
+      copy = new Dataset(fields);
+    } catch {
+      copy = value;
+    }
+  } else if (value instanceof Pipeline || value instanceof ClassifierPipeline) {
+    try {
+      copy = pipeline(...value.steps.map((step) => stable(step, seen)));
+    } catch {
+      copy = value;
+    }
+  } else if (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null) {
+    copy = Object.create(Object.getPrototypeOf(value));
+    seen.set(value, copy);
+    for (const key of Reflect.ownKeys(value)) {
+      const d = Object.getOwnPropertyDescriptor(value, key);
+      if ("value" in d) d.value = stable(d.value, seen);
+      Object.defineProperty(copy, key, d);
+    }
+    if (Object.isFrozen(value)) Object.freeze(copy);
+  }
+  seen.set(value, copy);
+  return copy;
+}
+
+/** `value` while the extras module is loaded; a stable() copy until then. */
+function stableUntilLoaded(value) {
+  return extraModule ? value : stable(value);
 }
 
 /** The extras module, once an async caller has awaited extras(). */
@@ -1019,17 +1124,17 @@ const MODELS = {
   pls1: {
     name: "pls()",
     engine: "pls",
-    fit: (m, X, y, rows, cols, e = engine) => e.PlsModel.fit(X, y, rows, cols, m.components, m.scale),
+    fit: (m, X, y, rows, cols) => engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale),
   },
   pcr: {
     name: "pcr()",
     engine: "pcr",
-    fit: (m, X, y, rows, cols, e = engine) => e.PcrModel.fit(X, y, rows, cols, m.components, m.fitIntercept, m.scale),
+    fit: (m, X, y, rows, cols) => engine.PcrModel.fit(X, y, rows, cols, m.components, m.fitIntercept, m.scale),
   },
   mlr: {
     name: "mlr()",
     engine: "mlr",
-    fit: (m, X, y, rows, cols, e = engine) => e.MlrModel.fit(X, y, rows, cols, m.fitIntercept, m.scale),
+    fit: (m, X, y, rows, cols) => engine.MlrModel.fit(X, y, rows, cols, m.fitIntercept, m.scale),
   },
 };
 const isModel = (step) => Object.hasOwn(MODELS, step?.op ?? "");
@@ -1229,23 +1334,26 @@ class Predictions {
   }
 }
 
-// The diagnostics run in the extras module, on a copy of a fitted model
-// refitted there from the same preprocessed rows and responses: the same
-// computation, so the same model bit for bit. Made on first use, freed with
-// the pipeline.
-const FIT_INPUTS = new WeakMap();
-const EXTRA_MODELS = new WeakMap();
+// The diagnostics run in the extras module, on the fitted model rebuilt
+// there from its state (PlsModel.state() / fromState(): every field copied,
+// so the same model bit for bit, and no refit). The state is read when the
+// call is made; the copy is freed after it. Once the extras module is
+// loaded the whole call runs at once, as before the split.
+const STATE_CLASSES = { pls1: "PlsModel", pcr: "PcrModel", mlr: "MlrModel" };
 
-async function diagnosticsModel(fitted) {
-  const x = await extras();
+function withExtrasModel(fitted, use) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-  let model = EXTRA_MODELS.get(fitted);
-  if (!model) {
-    const { last, y, cols } = FIT_INPUTS.get(fitted);
-    model = MODELS[last.op].fit(last, fitted.calibration.X, y, fitted.calibration.rows, cols, x);
-    EXTRA_MODELS.set(fitted, model);
-  }
-  return model;
+  const kind = STATE_CLASSES[fitted.modelType];
+  const state = fitted.model.state();
+  const run = (x) => {
+    const model = x[kind].fromState(state);
+    try {
+      return use(model);
+    } finally {
+      model.free();
+    }
+  };
+  return extraModule ? run(extraModule) : extras().then(run);
 }
 
 class FittedPipeline {
@@ -1311,7 +1419,6 @@ class FittedPipeline {
     this.outputAxis = prepared.axis;
     // The preprocessed calibration rows: the outlier limits come from them.
     this.calibration = { X: Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
-    FIT_INPUTS.set(this, { last: steps[steps.length - 1], y: Float64Array.from(dataset.y), cols: prepared.cols });
   }
 
   /**
@@ -1500,8 +1607,6 @@ class FittedPipeline {
   /** Release the engine's copy of the model. */
   dispose() {
     this.model?.free();
-    EXTRA_MODELS.get(this)?.free();
-    EXTRA_MODELS.delete(this);
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
@@ -1524,29 +1629,31 @@ class Pipeline {
   }
 
   /** Fit on the rows of `dataset` alone and return a new fitted pipeline. */
-  async fit(dataset) {
-    const last = this.steps[this.steps.length - 1];
-    requireFinite(dataset, { response: true });
-    if (hasSelectorSteps(this.steps.slice(0, -1))) await extras();
-    const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
-    let model;
-    try {
-      const limit = Math.min(dataset.rows, prepared.cols);
-      // Refused here so that the message names the count asked for (the
-      // engine's PLS names only the limit); PCR's engine refuses a count
-      // above the rank and names it.
-      if (last.op === "pls1" && last.components > limit) {
-        throw new PatworksError(
-          "COMPONENTS_UNAVAILABLE",
-          `${MODELS[last.op].name} with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
-        );
+  fit(...args) {
+    const run = async (dataset) => {
+      const last = this.steps[this.steps.length - 1];
+      requireFinite(dataset, { response: true });
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      let model;
+      try {
+        const limit = Math.min(dataset.rows, prepared.cols);
+        // Refused here so that the message names the count asked for (the
+        // engine's PLS names only the limit); PCR's engine refuses a count
+        // above the rank and names it.
+        if (last.op === "pls1" && last.components > limit) {
+          throw new PatworksError(
+            "COMPONENTS_UNAVAILABLE",
+            `${MODELS[last.op].name} with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
+          );
+        }
+        model = MODELS[last.op].fit(last, prepared.X, dataset.y, dataset.rows, prepared.cols);
+      } catch (error) {
+        prepared.handle?.free();
+        throw modelError(error, "FIT_FAILED");
       }
-      model = MODELS[last.op].fit(last, prepared.X, dataset.y, dataset.rows, prepared.cols);
-    } catch (error) {
-      prepared.handle?.free();
-      throw modelError(error, "FIT_FAILED");
-    }
-    return new FittedPipeline(this.steps, model, dataset, prepared);
+      return new FittedPipeline(this.steps, model, dataset, prepared);
+    };
+    return hasSelectorSteps(this.steps.slice(0, -1)) ? viaExtras(run, this, args) : run(...args);
   }
 
   /** The steps with every parameter resolved, for a recipe. */
@@ -1603,110 +1710,112 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  * count with the lowest RMSECV); mlr() has no components, so its curve is
  * one value and bestComponents is null.
  */
-export async function crossValidate(template, dataset, options = {}) {
-  if (template instanceof ClassifierPipeline) return crossValidateClasses(template, dataset, options);
-  const last = template.steps[template.steps.length - 1];
-  const names = dataset.groupNames();
-  const split = resolveSplit(dataset.rows, options, names.length);
-  requireFinite(dataset, { response: true });
-  const steps = template.steps.slice(0, -1);
-  checkFlat(steps, dataset);
-  // Leave one group out: the fold of a row is its group's place in groupNames().
-  const foldIds =
-    split.method === "groups"
-      ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
-      : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
-  // Leading row-wise steps run once on all rows; steps that learn from the
-  // data (MSC, scaling) are fitted inside every training fold.
-  // mlr() has no components: one "component" in the engine's curve.
-  const components = last.components ?? 1;
-  if (hasSelectorSteps(steps)) await extras();
-  let out;
-  try {
-    out = (hasSelectorSteps(steps) ? xengine().crossValidateChain : engine.crossValidateModel)(
-      engineSteps(steps),
-      MODELS[last.op].engine,
-      dataset.X,
-      dataset.y,
-      dataset.rows,
-      dataset.cols,
-      Float64Array.from(dataset.axis),
-      foldIds,
-      components,
-      last.fitIntercept ?? true,
-      last.scale,
-    );
-  } catch (error) {
-    const message = error?.message ?? String(error);
-    if (/patworks:preprocessing:/.test(message)) throw preprocessError(error, dataset);
-    // The engine names a fold by its 0-based index; name what it holds out:
-    // the group, the one row (leave-one-out), or fold k of K with its rows.
-    const numFolds = Math.max(...foldIds) + 1;
-    const named = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
-      const k = Number(index);
-      const held = dataset.ids.filter((_, i) => foldIds[i] === k);
-      const what =
-        split.method === "groups"
-          ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
-          : held.length === 1
-            ? `without ${held[0]}`
-            : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-      return `${t}raining rows ${what}`;
-    });
-    throw modelError(named === message ? error : new Error(named), "CV_FAILED");
-  }
-  try {
-    if (out.maxComponents < components) {
-      throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
+export function crossValidate(...args) {
+  const run = async (template, dataset, options = {}) => {
+    if (template instanceof ClassifierPipeline) return crossValidateClasses(template, dataset, options);
+    const last = template.steps[template.steps.length - 1];
+    const names = dataset.groupNames();
+    const split = resolveSplit(dataset.rows, options, names.length);
+    requireFinite(dataset, { response: true });
+    const steps = template.steps.slice(0, -1);
+    checkFlat(steps, dataset);
+    // Leave one group out: the fold of a row is its group's place in groupNames().
+    const foldIds =
+      split.method === "groups"
+        ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
+        : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+    // Leading row-wise steps run once on all rows; steps that learn from the
+    // data (MSC, scaling) are fitted inside every training fold.
+    // mlr() has no components: one "component" in the engine's curve.
+    const components = last.components ?? 1;
+    let out;
+    try {
+      out = (hasSelectorSteps(steps) ? xengine().crossValidateChain : engine.crossValidateModel)(
+        engineSteps(steps),
+        MODELS[last.op].engine,
+        dataset.X,
+        dataset.y,
+        dataset.rows,
+        dataset.cols,
+        Float64Array.from(dataset.axis),
+        foldIds,
+        components,
+        last.fitIntercept ?? true,
+        last.scale,
+      );
+    } catch (error) {
+      const message = error?.message ?? String(error);
+      if (/patworks:preprocessing:/.test(message)) throw preprocessError(error, dataset);
+      // The engine names a fold by its 0-based index; name what it holds out:
+      // the group, the one row (leave-one-out), or fold k of K with its rows.
+      const numFolds = Math.max(...foldIds) + 1;
+      const named = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
+        const k = Number(index);
+        const held = dataset.ids.filter((_, i) => foldIds[i] === k);
+        const what =
+          split.method === "groups"
+            ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
+            : held.length === 1
+              ? `without ${held[0]}`
+              : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
+        return `${t}raining rows ${what}`;
+      });
+      throw modelError(named === message ? error : new Error(named), "CV_FAILED");
     }
-    const all = out.outOfFoldPredictions;
-    const values = Float64Array.from(all.subarray((components - 1) * dataset.rows, components * dataset.rows));
-    const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
-    // Warnings: a row-wise split of grouped data puts rows of one group in
-    // several folds (optimistic for new groups); groups whose names differ
-    // only in case or leading zeros may be one batch written two ways.
-    const warnings = [];
-    if (names.length && split.method !== "groups") {
-      const foldsOf = new Map();
-      dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-      const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
-      if (spread) {
-        warnings.push(
-          `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
-        );
+    try {
+      if (out.maxComponents < components) {
+        throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
       }
-    }
-    // MLR with as many variables as rows interpolates: RMSEC is zero.
-    if (last.op === "mlr") {
-      const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
-      const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
-      if (out.rmsec[0] <= 1e-8 * spread) {
-        warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
+      const all = out.outOfFoldPredictions;
+      const values = Float64Array.from(all.subarray((components - 1) * dataset.rows, components * dataset.rows));
+      const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
+      // Warnings: a row-wise split of grouped data puts rows of one group in
+      // several folds (optimistic for new groups); groups whose names differ
+      // only in case or leading zeros may be one batch written two ways.
+      const warnings = [];
+      if (names.length && split.method !== "groups") {
+        const foldsOf = new Map();
+        dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
+        const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
+        if (spread) {
+          warnings.push(
+            `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
+          );
+        }
       }
+      // MLR with as many variables as rows interpolates: RMSEC is zero.
+      if (last.op === "mlr") {
+        const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
+        const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
+        if (out.rmsec[0] <= 1e-8 * spread) {
+          warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
+        }
+      }
+      const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
+      const byKey = new Map();
+      for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
+      const alike = [...byKey.values()].filter((list) => list.length > 1);
+      if (alike.length) {
+        warnings.push(`Groups that differ only in case or leading zeros: ${alike.map((list) => list.join(" / ")).join("; ")}. Are they the same ${dataset.groupName ?? "group"}?`);
+      }
+      return {
+        ...split,
+        ...(split.method === "groups" ? { foldNames: names } : {}),
+        warnings,
+        numFolds: out.numFolds,
+        foldIds: Array.from(foldIds),
+        predictions,
+        rmse: out.rmsecv[components - 1],
+        components: last.components ?? null,
+        rmsecv: Float64Array.from(out.rmsecv),
+        rmsec: Float64Array.from(out.rmsec),
+        bestComponents: last.components === undefined ? null : out.bestNumComponents,
+      };
+    } finally {
+      out.free();
     }
-    const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
-    const byKey = new Map();
-    for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
-    const alike = [...byKey.values()].filter((list) => list.length > 1);
-    if (alike.length) {
-      warnings.push(`Groups that differ only in case or leading zeros: ${alike.map((list) => list.join(" / ")).join("; ")}. Are they the same ${dataset.groupName ?? "group"}?`);
-    }
-    return {
-      ...split,
-      ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings,
-      numFolds: out.numFolds,
-      foldIds: Array.from(foldIds),
-      predictions,
-      rmse: out.rmsecv[components - 1],
-      components: last.components ?? null,
-      rmsecv: Float64Array.from(out.rmsecv),
-      rmsec: Float64Array.from(out.rmsec),
-      bestComponents: last.components === undefined ? null : out.bestNumComponents,
-    };
-  } finally {
-    out.free();
-  }
+  };
+  return crossValidateUsesExtras(args[0]) ? viaExtras(run, this, args) : run(...args);
 }
 
 // ------------------------------------------------------------------ metrics
@@ -2141,52 +2250,54 @@ function labelList(value, name, count) {
  * of predicted on reference; a constant reference gives NaN R², slope,
  * intercept and Syx (patworks.metrics.evaluate's R² gives 1 or 0 there).
  */
-export async function regressionStatistics(reference, predicted, options = {}) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) {
-    throw new PatworksError("INVALID_OPTION", "regressionStatistics options must be an object, e.g. { batches }.");
-  }
-  const observed = responseMatrix(reference, "reference");
-  const estimate = responseMatrix(predicted, "predicted");
-  if (!observed.values.length) throw new PatworksError("EMPTY", "There are no reference values.");
-  if (observed.rows !== estimate.rows || observed.cols !== estimate.cols) {
-    throw new PatworksError("SHAPE_MISMATCH", `reference is ${observed.rows} x ${observed.cols} but predicted is ${estimate.rows} x ${estimate.cols}.`);
-  }
-  if (observed.ids && estimate.ids && observed.ids.some((id, i) => id !== estimate.ids[i])) {
-    throw new PatworksError("SHAPE_MISMATCH", "reference and predicted carry the same ids in a different order, or different ids; score the same rows in the same order.");
-  }
-  const resolved = {};
-  for (const [key, value] of Object.entries(options)) {
-    const name = STATISTICS_OPTIONS.find((option) => option.toLowerCase() === key.toLowerCase());
-    if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of regressionStatistics (${STATISTICS_OPTIONS.join(", ")}).`);
-    if (value === undefined || value === null) continue;
-    if (LABEL_OPTIONS.includes(name)) {
-      const labels = labelList(value, name, name === "responseNames" ? observed.cols : observed.rows);
-      if (labels) resolved[name] = labels;
-    } else if (name === "confidence") {
-      if (typeof value !== "number" || !(value > 0 && value < 1)) throw new PatworksError("INVALID_OPTION", `confidence must be a number between 0 and 1 (exclusive); got ${value}.`);
-      resolved[name] = value;
-    } else {
-      const max = name === "seed" ? 4294967295 : 1e9;
-      if (!Number.isInteger(value) || value < 0 || value > max) throw new PatworksError("INVALID_OPTION", `${name} must be a whole number from 0 to ${max}; got ${value}.`);
-      resolved[name] = value;
+export function regressionStatistics(...args) {
+  const run = async (reference, predicted, options = {}) => {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new PatworksError("INVALID_OPTION", "regressionStatistics options must be an object, e.g. { batches }.");
     }
-  }
-  await extras();
-  let text;
-  try {
-    text = xengine().regressionStatistics(observed.values, estimate.values, observed.rows, observed.cols, JSON.stringify(resolved));
-  } catch (error) {
-    throw metricsError(error, "STATISTICS_FAILED");
-  }
-  const result = JSON.parse(text, (key, value) => (value === null && key !== "batches" ? NaN : value));
-  return {
-    ...result,
-    rows: observed.rows,
-    responses: observed.cols,
-    observed: observed.values,
-    predicted: estimate.values,
-    residuals: Float64Array.from(estimate.values, (p, k) => p - observed.values[k]),
+    const observed = responseMatrix(reference, "reference");
+    const estimate = responseMatrix(predicted, "predicted");
+    if (!observed.values.length) throw new PatworksError("EMPTY", "There are no reference values.");
+    if (observed.rows !== estimate.rows || observed.cols !== estimate.cols) {
+      throw new PatworksError("SHAPE_MISMATCH", `reference is ${observed.rows} x ${observed.cols} but predicted is ${estimate.rows} x ${estimate.cols}.`);
+    }
+    if (observed.ids && estimate.ids && observed.ids.some((id, i) => id !== estimate.ids[i])) {
+      throw new PatworksError("SHAPE_MISMATCH", "reference and predicted carry the same ids in a different order, or different ids; score the same rows in the same order.");
+    }
+    const resolved = {};
+    for (const [key, value] of Object.entries(options)) {
+      const name = STATISTICS_OPTIONS.find((option) => option.toLowerCase() === key.toLowerCase());
+      if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of regressionStatistics (${STATISTICS_OPTIONS.join(", ")}).`);
+      if (value === undefined || value === null) continue;
+      if (LABEL_OPTIONS.includes(name)) {
+        const labels = labelList(value, name, name === "responseNames" ? observed.cols : observed.rows);
+        if (labels) resolved[name] = labels;
+      } else if (name === "confidence") {
+        if (typeof value !== "number" || !(value > 0 && value < 1)) throw new PatworksError("INVALID_OPTION", `confidence must be a number between 0 and 1 (exclusive); got ${value}.`);
+        resolved[name] = value;
+      } else {
+        const max = name === "seed" ? 4294967295 : 1e9;
+        if (!Number.isInteger(value) || value < 0 || value > max) throw new PatworksError("INVALID_OPTION", `${name} must be a whole number from 0 to ${max}; got ${value}.`);
+        resolved[name] = value;
+      }
+    }
+    let text;
+    try {
+      text = xengine().regressionStatistics(observed.values, estimate.values, observed.rows, observed.cols, JSON.stringify(resolved));
+    } catch (error) {
+      throw metricsError(error, "STATISTICS_FAILED");
+    }
+    const result = JSON.parse(text, (key, value) => (value === null && key !== "batches" ? NaN : value));
+    return {
+      ...result,
+      rows: observed.rows,
+      responses: observed.cols,
+      observed: observed.values,
+      predicted: estimate.values,
+      residuals: Float64Array.from(estimate.values, (p, k) => p - observed.values[k]),
+    };
   };
+  return viaExtras(run, this, args);
 }
 
 // ------------------------------------------------------------------ sample selection
@@ -2231,150 +2342,151 @@ const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "solv
  * is optimistic (a warning says so). dataset.assignRoles(selection) makes
  * the selected rows calibration and the rest test.
  */
-export async function selectSamples(dataset, options = {}) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) {
-    throw new PatworksError("INVALID_OPTION", "selectSamples options must be an object, e.g. { count: 20 }.");
-  }
-  for (const key of Object.keys(options)) {
-    if (!SELECTION_OPTIONS.includes(key)) {
-      throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of selectSamples (${SELECTION_OPTIONS.join(", ")}).`);
+export function selectSamples(...args) {
+  const run = async (dataset, options = {}) => {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new PatworksError("INVALID_OPTION", "selectSamples options must be an object, e.g. { count: 20 }.");
     }
-  }
-  const { count, method = "kennard-stone", on = "x", steps = [], components, solver, scale = false, by, included } = options;
-  if (!SELECTION_METHODS.includes(method)) throw new PatworksError("INVALID_OPTION", `method must be "kennard-stone" or "duplex"; got "${method}".`);
-  if (!SELECTION_SPACES.includes(on)) throw new PatworksError("INVALID_OPTION", `on must be "x", "scores" or "y"; got "${on}".`);
-  if (!Number.isInteger(count) || count < 0) throw new PatworksError("INVALID_OPTION", `count must be a whole number of at least 0; got ${count}.`);
-  if (typeof scale !== "boolean") throw new PatworksError("INVALID_OPTION", `scale must be true or false; got ${scale}.`);
-  if (on === "scores" ? !Number.isInteger(components) || components < 1 : components !== undefined) {
-    throw new PatworksError("INVALID_OPTION", on === "scores" ? `on: "scores" needs a whole number of components, at least 1; got ${components}.` : `components applies to on: "scores" only.`);
-  }
-  if (solver !== undefined && (on !== "scores" || !["auto", "full"].includes(solver))) {
-    throw new PatworksError("INVALID_OPTION", on === "scores" ? `solver must be "auto" or "full"; got "${solver}".` : `solver applies to on: "scores" only.`);
-  }
-  if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s))) {
-    throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
-  }
-  if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
-  if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `selectSamples can select by "group" only, not "${by}".`);
-  if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Selecting by group needs a dataset with groups.");
-
-  // Candidate rows (positions, ascending).
-  let candidates = dataset.ids.map((_, i) => i);
-  if (included !== undefined) {
-    if (!Array.isArray(included) || !included.length) {
-      throw new PatworksError("INVALID_OPTION", "included must list the ids of at least one row; leave it out for every row.");
-    }
-    const position = new Map(dataset.ids.map((id, i) => [id, i]));
-    candidates = included.map((id) => {
-      if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `No row has the id "${id}".`);
-      return position.get(id);
-    });
-    if (new Set(candidates).size !== candidates.length) throw new PatworksError("INVALID_OPTION", "included lists a row more than once.");
-    candidates.sort((a, b) => a - b);
-  }
-  const codeOf = new Map();
-  const groupCodes = by === "group" ? Uint32Array.from(dataset.groups, (g) => (codeOf.has(g) ? codeOf.get(g) : (codeOf.set(g, codeOf.size), codeOf.size - 1))) : new Uint32Array(0);
-  // Count against the candidate units. With groups, a group that `included`
-  // cuts is refused first (by the engine), in PATworks' order.
-  if (by === "group") {
-    const isCandidate = new Uint8Array(dataset.rows);
-    candidates.forEach((i) => (isCandidate[i] = 1));
-    const inside = new Set(candidates.map((i) => dataset.groups[i]));
-    const cut = dataset.groups.some((g, i) => inside.has(g) && !isCandidate[i]);
-    if (!cut && count > inside.size) {
-      throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${inside.size} candidate groups.`);
-    }
-  } else if (count > candidates.length) {
-    throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${candidates.length} candidate rows.`);
-  }
-
-  // The coordinates the distances are measured in, computed for the
-  // candidate rows only: rows outside `included` are never checked,
-  // preprocessed or projected (a flat or missing spectrum there is no error).
-  const fitRows = candidates.length === dataset.rows ? dataset : dataset.take(candidates);
-  let Xc;
-  let cols;
-  if (on === "y") {
-    const bad = fitRows.ids.filter((_, i) => !Number.isFinite(fitRows.y[i]));
-    if (bad.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${bad.join(", ")}.`, { ids: bad });
-    Xc = Float64Array.from(fitRows.y);
-    cols = 1;
-  } else {
-    requireFinite(fitRows);
-    Xc = fitRows.X;
-    cols = fitRows.cols;
-    if (steps.length) {
-      await extras();
-      const prepared = fitPreprocessing(steps, fitRows);
-      prepared.handle?.free();
-      Xc = prepared.X;
-      cols = prepared.cols;
-    }
-    if (on === "scores") {
-      const limit = Math.min(fitRows.rows, cols);
-      if (components > limit) {
-        throw new PatworksError("COMPONENTS_UNAVAILABLE", `components (${components}) exceeds min(candidate rows, variables) = ${limit}.`);
-      }
-      const pca = engineCall("COMPONENTS_UNAVAILABLE", () => engine.PcaModel.fit(Xc, fitRows.rows, cols, components, solver ?? "auto"));
-      try {
-        Xc = pca.scores;
-        cols = components;
-      } finally {
-        pca.free();
+    for (const key of Object.keys(options)) {
+      if (!SELECTION_OPTIONS.includes(key)) {
+        throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of selectSamples (${SELECTION_OPTIONS.join(", ")}).`);
       }
     }
-  }
-  // Every row for the engine; rows outside `included` are zeros, which it
-  // never uses (the centre and distances come from the candidates alone).
-  let X = Xc;
-  if (fitRows !== dataset) {
-    X = new Float64Array(dataset.rows * cols);
-    candidates.forEach((row, k) => X.set(Xc.subarray(k * cols, (k + 1) * cols), row * cols));
-  }
+    const { count, method = "kennard-stone", on = "x", steps = [], components, solver, scale = false, by, included } = options;
+    if (!SELECTION_METHODS.includes(method)) throw new PatworksError("INVALID_OPTION", `method must be "kennard-stone" or "duplex"; got "${method}".`);
+    if (!SELECTION_SPACES.includes(on)) throw new PatworksError("INVALID_OPTION", `on must be "x", "scores" or "y"; got "${on}".`);
+    if (!Number.isInteger(count) || count < 0) throw new PatworksError("INVALID_OPTION", `count must be a whole number of at least 0; got ${count}.`);
+    if (typeof scale !== "boolean") throw new PatworksError("INVALID_OPTION", `scale must be true or false; got ${scale}.`);
+    if (on === "scores" ? !Number.isInteger(components) || components < 1 : components !== undefined) {
+      throw new PatworksError("INVALID_OPTION", on === "scores" ? `on: "scores" needs a whole number of components, at least 1; got ${components}.` : `components applies to on: "scores" only.`);
+    }
+    if (solver !== undefined && (on !== "scores" || !["auto", "full"].includes(solver))) {
+      throw new PatworksError("INVALID_OPTION", on === "scores" ? `solver must be "auto" or "full"; got "${solver}".` : `solver applies to on: "scores" only.`);
+    }
+    if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s))) {
+      throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
+    }
+    if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
+    if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `selectSamples can select by "group" only, not "${by}".`);
+    if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Selecting by group needs a dataset with groups.");
 
-  await extras();
-  let out;
-  try {
-    out = xengine().selectSamples(X, dataset.rows, cols, count, method, groupCodes, Uint32Array.from(candidates), scale);
-  } catch (error) {
-    const message = error?.message ?? String(error);
-    const code = /SelectionCount/.test(message)
-      ? "SELECTION_COUNT"
-      : /PartialSelectionGroup/.test(message)
-        ? "PARTIAL_GROUP"
-        : /SelectionNumerics/.test(message)
-          ? "SELECTION_NUMERICS"
-          : "SELECTION_FAILED";
-    throw new PatworksError(code, message);
-  }
-  try {
-    const positions = Array.from(out.indices);
-    const order = Array.from(out.selectionOrder, (i) => dataset.ids[i]);
-    const testIds = Array.from(out.testIndices, (i) => dataset.ids[i]);
-    const names = [...codeOf.keys()];
-    const labels = out.unitLabels;
-    const warnings =
-      method === "kennard-stone" && count > 0 && testIds.length
-        ? ["Kennard-Stone selects the most extreme rows, so the rows left over are interior: a test error on them is optimistic."]
-        : [];
-    return {
-      method,
-      on,
-      count,
-      scale,
-      ...(on === "scores" ? { components } : {}),
-      ...(steps.length ? { steps: steps.slice() } : {}),
-      ...(by === "group" ? { by, groups: Array.from(out.unitSelectionOrder, (u) => names[labels[u]]) } : {}),
-      ids: positions.map((i) => dataset.ids[i]),
-      order,
-      testIds,
-      excludedIds: Array.from(out.excludedIndices, (i) => dataset.ids[i]),
-      positions,
-      warnings,
-    };
-  } finally {
-    out.free();
-  }
+    // Candidate rows (positions, ascending).
+    let candidates = dataset.ids.map((_, i) => i);
+    if (included !== undefined) {
+      if (!Array.isArray(included) || !included.length) {
+        throw new PatworksError("INVALID_OPTION", "included must list the ids of at least one row; leave it out for every row.");
+      }
+      const position = new Map(dataset.ids.map((id, i) => [id, i]));
+      candidates = included.map((id) => {
+        if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `No row has the id "${id}".`);
+        return position.get(id);
+      });
+      if (new Set(candidates).size !== candidates.length) throw new PatworksError("INVALID_OPTION", "included lists a row more than once.");
+      candidates.sort((a, b) => a - b);
+    }
+    const codeOf = new Map();
+    const groupCodes = by === "group" ? Uint32Array.from(dataset.groups, (g) => (codeOf.has(g) ? codeOf.get(g) : (codeOf.set(g, codeOf.size), codeOf.size - 1))) : new Uint32Array(0);
+    // Count against the candidate units. With groups, a group that `included`
+    // cuts is refused first (by the engine), in PATworks' order.
+    if (by === "group") {
+      const isCandidate = new Uint8Array(dataset.rows);
+      candidates.forEach((i) => (isCandidate[i] = 1));
+      const inside = new Set(candidates.map((i) => dataset.groups[i]));
+      const cut = dataset.groups.some((g, i) => inside.has(g) && !isCandidate[i]);
+      if (!cut && count > inside.size) {
+        throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${inside.size} candidate groups.`);
+      }
+    } else if (count > candidates.length) {
+      throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${candidates.length} candidate rows.`);
+    }
+
+    // The coordinates the distances are measured in, computed for the
+    // candidate rows only: rows outside `included` are never checked,
+    // preprocessed or projected (a flat or missing spectrum there is no error).
+    const fitRows = candidates.length === dataset.rows ? dataset : dataset.take(candidates);
+    let Xc;
+    let cols;
+    if (on === "y") {
+      const bad = fitRows.ids.filter((_, i) => !Number.isFinite(fitRows.y[i]));
+      if (bad.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${bad.join(", ")}.`, { ids: bad });
+      Xc = Float64Array.from(fitRows.y);
+      cols = 1;
+    } else {
+      requireFinite(fitRows);
+      Xc = fitRows.X;
+      cols = fitRows.cols;
+      if (steps.length) {
+        const prepared = fitPreprocessing(steps, fitRows);
+        prepared.handle?.free();
+        Xc = prepared.X;
+        cols = prepared.cols;
+      }
+      if (on === "scores") {
+        const limit = Math.min(fitRows.rows, cols);
+        if (components > limit) {
+          throw new PatworksError("COMPONENTS_UNAVAILABLE", `components (${components}) exceeds min(candidate rows, variables) = ${limit}.`);
+        }
+        const pca = engineCall("COMPONENTS_UNAVAILABLE", () => engine.PcaModel.fit(Xc, fitRows.rows, cols, components, solver ?? "auto"));
+        try {
+          Xc = pca.scores;
+          cols = components;
+        } finally {
+          pca.free();
+        }
+      }
+    }
+    // Every row for the engine; rows outside `included` are zeros, which it
+    // never uses (the centre and distances come from the candidates alone).
+    let X = Xc;
+    if (fitRows !== dataset) {
+      X = new Float64Array(dataset.rows * cols);
+      candidates.forEach((row, k) => X.set(Xc.subarray(k * cols, (k + 1) * cols), row * cols));
+    }
+
+    let out;
+    try {
+      out = xengine().selectSamples(X, dataset.rows, cols, count, method, groupCodes, Uint32Array.from(candidates), scale);
+    } catch (error) {
+      const message = error?.message ?? String(error);
+      const code = /SelectionCount/.test(message)
+        ? "SELECTION_COUNT"
+        : /PartialSelectionGroup/.test(message)
+          ? "PARTIAL_GROUP"
+          : /SelectionNumerics/.test(message)
+            ? "SELECTION_NUMERICS"
+            : "SELECTION_FAILED";
+      throw new PatworksError(code, message);
+    }
+    try {
+      const positions = Array.from(out.indices);
+      const order = Array.from(out.selectionOrder, (i) => dataset.ids[i]);
+      const testIds = Array.from(out.testIndices, (i) => dataset.ids[i]);
+      const names = [...codeOf.keys()];
+      const labels = out.unitLabels;
+      const warnings =
+        method === "kennard-stone" && count > 0 && testIds.length
+          ? ["Kennard-Stone selects the most extreme rows, so the rows left over are interior: a test error on them is optimistic."]
+          : [];
+      return {
+        method,
+        on,
+        count,
+        scale,
+        ...(on === "scores" ? { components } : {}),
+        ...(steps.length ? { steps: steps.slice() } : {}),
+        ...(by === "group" ? { by, groups: Array.from(out.unitSelectionOrder, (u) => names[labels[u]]) } : {}),
+        ids: positions.map((i) => dataset.ids[i]),
+        order,
+        testIds,
+        excludedIds: Array.from(out.excludedIndices, (i) => dataset.ids[i]),
+        positions,
+        warnings,
+      };
+    } finally {
+      out.free();
+    }
+  };
+  return viaExtras(run, this, args);
 }
 
 // ------------------------------------------------------------------ monitoring
@@ -2403,35 +2515,37 @@ function mbsdArguments({ blockSize = 10, statistic = "mean", relative = false, t
  *
  * `scans` is a dataset (its rows in time order) or { X, rows, cols }.
  */
-export async function movingBlockSD(scans, { time, ...options } = {}) {
-  const args = mbsdArguments(options);
-  const X = scans.X;
-  const rows = scans.rows;
-  const cols = scans.cols ?? X.length / rows;
-  const stamps = time === undefined ? new Float64Array(0) : Float64Array.from(time);
-  if (time !== undefined && stamps.length !== rows) throw new PatworksError("INVALID_OPTION", `time needs one value per scan (${rows}); got ${stamps.length}.`);
-  await extras();
-  const out = engineCall("MONITORING_FAILED", () =>
-    xengine().movingBlockSD(X, rows, cols, stamps, args.blockSize, args.statistic, args.relative, args.threshold, args.consecutive, args.maxGap),
-  );
-  try {
-    const value = Float64Array.from(out.value);
-    const last = Array.from(out.last);
-    const times = Array.from(out.time);
-    const below = Array.from(out.below, Boolean);
-    const gap = Array.from(out.gap, Boolean);
-    const ids = scans.ids;
-    const endScan = out.endPoint;
-    return {
-      options: { ...options, blockSize: args.blockSize, statistic: args.statistic, relative: args.relative, consecutive: args.consecutive },
-      value,
-      variableSd: Float64Array.from(out.variableSd),
-      blocks: last.map((scan, k) => ({ first: scan - args.blockSize + 1, last: scan, time: times[k], value: value[k], below: args.threshold === args.threshold ? below[k] : null, gap: gap[k] })),
-      endPoint: endScan < 0 ? null : { scan: endScan, id: ids?.[endScan], block: out.endPointBlock, time: out.endPointTime },
-    };
-  } finally {
-    out.free();
-  }
+export function movingBlockSD(...args) {
+  const run = async (scans, { time, ...options } = {}) => {
+    const args = mbsdArguments(options);
+    const X = scans.X;
+    const rows = scans.rows;
+    const cols = scans.cols ?? X.length / rows;
+    const stamps = time === undefined ? new Float64Array(0) : Float64Array.from(time);
+    if (time !== undefined && stamps.length !== rows) throw new PatworksError("INVALID_OPTION", `time needs one value per scan (${rows}); got ${stamps.length}.`);
+    const out = engineCall("MONITORING_FAILED", () =>
+      xengine().movingBlockSD(X, rows, cols, stamps, args.blockSize, args.statistic, args.relative, args.threshold, args.consecutive, args.maxGap),
+    );
+    try {
+      const value = Float64Array.from(out.value);
+      const last = Array.from(out.last);
+      const times = Array.from(out.time);
+      const below = Array.from(out.below, Boolean);
+      const gap = Array.from(out.gap, Boolean);
+      const ids = scans.ids;
+      const endScan = out.endPoint;
+      return {
+        options: { ...options, blockSize: args.blockSize, statistic: args.statistic, relative: args.relative, consecutive: args.consecutive },
+        value,
+        variableSd: Float64Array.from(out.variableSd),
+        blocks: last.map((scan, k) => ({ first: scan - args.blockSize + 1, last: scan, time: times[k], value: value[k], below: args.threshold === args.threshold ? below[k] : null, gap: gap[k] })),
+        endPoint: endScan < 0 ? null : { scan: endScan, id: ids?.[endScan], block: out.endPointBlock, time: out.endPointTime },
+      };
+    } finally {
+      out.free();
+    }
+  };
+  return viaExtras(run, this, args);
 }
 
 /** The same rule for scans as they arrive: `push(scan, time)` returns the block it completes, or null. */
@@ -2632,57 +2746,59 @@ class TransferTemplate {
    * Metadata.XSource) and `secondary` (PATworks' X). Both must have the same
    * rows and the same axis (resample one with pw.interpolateAxis first).
    */
-  async fit(standards) {
-    if (!standards || typeof standards !== "object" || !("primary" in standards) || !("secondary" in standards)) {
-      throw new PatworksError(
-        "INVALID_OPTION",
-        "fit() needs { primary, secondary }: the transfer standards measured on the primary instrument and the same samples, row for row, on the secondary.",
-      );
-    }
-    const { primary, secondary } = standards;
-    checkDataset(primary, "primary");
-    checkDataset(secondary, "secondary");
-    if (primary.rows !== secondary.rows) {
-      throw new PatworksError(
-        "SHAPE_MISMATCH",
-        `The primary standards have ${primary.rows} rows and the secondary ${secondary.rows}: the same samples are needed on both instruments, row for row (patworks:adaptation:SourceSize).`,
-        { id: "patworks:adaptation:SourceSize" },
-      );
-    }
-    if (!sameAxis(primary.axis, secondary.axis)) {
-      throw new PatworksError(
-        "AXIS_MISMATCH",
-        `The two instruments' standards are on different axes (${describeAxis(primary.axis, primary.axisUnit)}; ${describeAxis(secondary.axis, secondary.axisUnit)}): resample one onto the other's axis with pw.interpolateAxis first.`,
-      );
-    }
-    // An id on both instruments in different rows would pair the wrong
-    // spectra; ids that differ entirely (two naming schemes) are trusted.
-    const primaryRow = new Map(primary.ids.map((id, i) => [id, i]));
-    const crossed = secondary.ids.filter((id, i) => primaryRow.has(id) && primaryRow.get(id) !== i);
-    if (crossed.length) {
-      throw new PatworksError(
-        "PAIRING_MISMATCH",
-        `Standards are paired row for row, but ${crossed.slice(0, 5).join(", ")}${crossed.length > 5 ? ", ..." : ""} sit in different rows on the two instruments; put them in the same order (secondary.select(primary.ids)).`,
-        { ids: crossed },
-      );
-    }
-    requireFiniteSpectra(primary, "primary standards");
-    requireFiniteSpectra(secondary, "secondary standards");
-    const o = this.options;
-    await extras();
-    const fit = {
-      DirectStandardization: () => xengine().TransferModel.fitDirect(secondary.X, primary.X, primary.rows, primary.cols, o.backgroundCorrection),
-      PiecewiseDirectStandardization: () =>
-        xengine().TransferModel.fitPiecewise(secondary.X, primary.X, primary.rows, primary.cols, o.windowLength, o.numComponents, o.scale, o.poolingWindow, o.backgroundCorrection),
-      SpectralSpaceTransform: () => xengine().TransferModel.fitSpectralSpace(secondary.X, primary.X, primary.rows, primary.cols, o.numComponents, o.withMean, o.withStd),
-    }[this.method];
-    let handle;
-    try {
-      handle = fit();
-    } catch (error) {
-      throw transferError(error, "FIT_FAILED");
-    }
-    return new FittedTransfer(this, handle, primary, secondary);
+  fit(...args) {
+    const run = async (standards) => {
+      if (!standards || typeof standards !== "object" || !("primary" in standards) || !("secondary" in standards)) {
+        throw new PatworksError(
+          "INVALID_OPTION",
+          "fit() needs { primary, secondary }: the transfer standards measured on the primary instrument and the same samples, row for row, on the secondary.",
+        );
+      }
+      const { primary, secondary } = standards;
+      checkDataset(primary, "primary");
+      checkDataset(secondary, "secondary");
+      if (primary.rows !== secondary.rows) {
+        throw new PatworksError(
+          "SHAPE_MISMATCH",
+          `The primary standards have ${primary.rows} rows and the secondary ${secondary.rows}: the same samples are needed on both instruments, row for row (patworks:adaptation:SourceSize).`,
+          { id: "patworks:adaptation:SourceSize" },
+        );
+      }
+      if (!sameAxis(primary.axis, secondary.axis)) {
+        throw new PatworksError(
+          "AXIS_MISMATCH",
+          `The two instruments' standards are on different axes (${describeAxis(primary.axis, primary.axisUnit)}; ${describeAxis(secondary.axis, secondary.axisUnit)}): resample one onto the other's axis with pw.interpolateAxis first.`,
+        );
+      }
+      // An id on both instruments in different rows would pair the wrong
+      // spectra; ids that differ entirely (two naming schemes) are trusted.
+      const primaryRow = new Map(primary.ids.map((id, i) => [id, i]));
+      const crossed = secondary.ids.filter((id, i) => primaryRow.has(id) && primaryRow.get(id) !== i);
+      if (crossed.length) {
+        throw new PatworksError(
+          "PAIRING_MISMATCH",
+          `Standards are paired row for row, but ${crossed.slice(0, 5).join(", ")}${crossed.length > 5 ? ", ..." : ""} sit in different rows on the two instruments; put them in the same order (secondary.select(primary.ids)).`,
+          { ids: crossed },
+        );
+      }
+      requireFiniteSpectra(primary, "primary standards");
+      requireFiniteSpectra(secondary, "secondary standards");
+      const o = this.options;
+      const fit = {
+        DirectStandardization: () => xengine().TransferModel.fitDirect(secondary.X, primary.X, primary.rows, primary.cols, o.backgroundCorrection),
+        PiecewiseDirectStandardization: () =>
+          xengine().TransferModel.fitPiecewise(secondary.X, primary.X, primary.rows, primary.cols, o.windowLength, o.numComponents, o.scale, o.poolingWindow, o.backgroundCorrection),
+        SpectralSpaceTransform: () => xengine().TransferModel.fitSpectralSpace(secondary.X, primary.X, primary.rows, primary.cols, o.numComponents, o.withMean, o.withStd),
+      }[this.method];
+      let handle;
+      try {
+        handle = fit();
+      } catch (error) {
+        throw transferError(error, "FIT_FAILED");
+      }
+      return new FittedTransfer(this, handle, primary, secondary);
+    };
+    return viaExtras(run, this, args);
   }
 }
 
@@ -3215,7 +3331,6 @@ async function callScore(fn, truth, predicted, weights, allowNaN) {
  */
 async function cvScores(scoring, y, predicted, foldIds, weights) {
   if (scoring.metric) {
-    await extras();
     let out;
     try {
       out = xengine().cvScore(scoring.metric, scoring.aggregation, y, predicted, foldIds, weights ?? new Float64Array(0));
@@ -3405,140 +3520,142 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * bestScore is optimistic, since it was used to choose: validate the whole
  * search with nestedValidate.
  */
-export async function gridSearch(factory, candidates, dataset, options = {}) {
-  const o = workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS);
-  if (typeof factory !== "function") throw new PatworksError("INVALID_OPTION", "gridSearch needs a factory: (settings) => pw.pipeline(...).");
-  const grid = isPlainObject(candidates) ? parameterGrid(candidates) : candidates;
-  if (!Array.isArray(grid) || !grid.length) {
-    throw workflowError("patworks:modelSelection:InvalidGrid", "candidates must be a nonempty list of settings (parameterGrid's) or a grid object.");
-  }
-  if (grid.length > MAX_GRID_CANDIDATES) {
-    throw workflowError("patworks:modelSelection:GridTooLarge", `${grid.length} candidates are more than the ${MAX_GRID_CANDIDATES} a grid search may hold.`);
-  }
-  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "gridSearch needs a dataset.");
-  const errorAction = oneOf(o.errorAction ?? "record", "errorAction", ["record", "error"]);
-  const refit = o.refit ?? true;
-  if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
-  const onProgress = callback(o.onProgress, "onProgress");
-  const scoring = searchScoring("gridSearch", o);
-  requireFinite(dataset, { response: true });
-  const plan = workflowFolds(dataset, o);
-  const weights = rowWeights(o.weights, dataset.rows);
-  const total = grid.length;
+export function gridSearch(...args) {
+  const run = async (factory, candidates, dataset, options = {}) => {
+    const o = workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS);
+    if (typeof factory !== "function") throw new PatworksError("INVALID_OPTION", "gridSearch needs a factory: (settings) => pw.pipeline(...).");
+    const grid = isPlainObject(candidates) ? parameterGrid(candidates) : candidates;
+    if (!Array.isArray(grid) || !grid.length) {
+      throw workflowError("patworks:modelSelection:InvalidGrid", "candidates must be a nonempty list of settings (parameterGrid's) or a grid object.");
+    }
+    if (grid.length > MAX_GRID_CANDIDATES) {
+      throw workflowError("patworks:modelSelection:GridTooLarge", `${grid.length} candidates are more than the ${MAX_GRID_CANDIDATES} a grid search may hold.`);
+    }
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "gridSearch needs a dataset.");
+    const errorAction = oneOf(o.errorAction ?? "record", "errorAction", ["record", "error"]);
+    const refit = o.refit ?? true;
+    if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
+    const onProgress = callback(o.onProgress, "onProgress");
+    const scoring = searchScoring("gridSearch", o);
+    requireFinite(dataset, { response: true });
+    const plan = workflowFolds(dataset, o);
+    const weights = rowWeights(o.weights, dataset.rows);
+    const total = grid.length;
 
-  // Build every candidate and check its options, as PATworks' constructors
-  // do inside the factory: a candidate that fails fails alone. The factory
-  // gets a copy of its settings, and the results keep another, so a
-  // factory that changes its argument cannot rewrite what is reported.
-  const parameters = grid.map((settings) => frozenCopy(settings));
-  const outcomes = grid.map(() => ({}));
-  const templates = [];
-  const specs = [];
-  const built = [];
-  for (let k = 0; k < total; k++) {
-    try {
-      const template = await factory(plainCopy(grid[k]));
-      if (!(template instanceof Pipeline)) {
-        throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a pipeline template (pw.pipeline(...)); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : shown(template)}.`);
-      }
-      const pre = template.steps.slice(0, -1);
-      if (pre.length) resolveSteps(pre);
-      specs.push(candidateSpec(template));
-      templates[k] = template;
-      built.push(k);
-    } catch (error) {
-      outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
-    }
-  }
-  await extras();
-  let numCrossValidations = 0;
-  if (built.length) {
-    let run;
-    try {
-      run = new (xengine().GridSearchRun)(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds);
-    } catch (error) {
-      run?.free();
-      throw engineFailure(error, "GRID_SEARCH_FAILED", dataset, plan);
-    }
-    try {
-      numCrossValidations = run.numUnits;
-      const failed = total - built.length;
-      while (run.step()) await report(onProgress, { stage: "cross-validation", done: failed + run.numEvaluated, total });
-      built.forEach((k, j) => {
-        const message = run.error(j);
-        if (message) outcomes[k].error = engineFailure(new Error(message), "CV_FAILED", dataset, plan);
-        else outcomes[k].predictions = run.predictions(j);
-      });
-    } finally {
-      run.free();
-    }
-  }
-
-  const scores = new Float64Array(total).fill(NaN);
-  const results = [];
-  for (let k = 0; k < total; k++) {
-    const outcome = outcomes[k];
-    let s = null;
-    if (outcome.predictions) {
+    // Build every candidate and check its options, as PATworks' constructors
+    // do inside the factory: a candidate that fails fails alone. The factory
+    // gets a copy of its settings, and the results keep another, so a
+    // factory that changes its argument cannot rewrite what is reported.
+    const parameters = grid.map((settings) => frozenCopy(settings));
+    const outcomes = grid.map(() => ({}));
+    const templates = [];
+    const specs = [];
+    const built = [];
+    for (let k = 0; k < total; k++) {
       try {
-        s = await cvScores(scoring, dataset.y, outcome.predictions, plan.foldIds, weights);
-        if (!Number.isFinite(s.score)) throw workflowError("patworks:modelSelection:InvalidScore", "Candidate selection score is undefined or nonfinite and cannot be ranked.");
-        scores[k] = s.score;
+        const template = await factory(plainCopy(grid[k]));
+        if (!(template instanceof Pipeline)) {
+          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a pipeline template (pw.pipeline(...)); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : shown(template)}.`);
+        }
+        const pre = template.steps.slice(0, -1);
+        if (pre.length) resolveSteps(pre);
+        specs.push(candidateSpec(template));
+        templates[k] = template;
+        built.push(k);
       } catch (error) {
-        outcome.error = asPatworksError(error, "INVALID_SCORE");
-        s = null;
+        outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
       }
     }
-    results.push({
-      candidate: k,
-      parameters: parameters[k],
-      score: s ? s.score : NaN,
-      meanScore: s ? s.meanScore : NaN,
-      pooledScore: s ? s.pooledScore : NaN,
-      foldScores: s ? s.foldScores : [],
-      rank: null,
-      status: s ? "passed" : "failed",
-      errorCode: s ? null : outcome.error.code,
-      errorMessage: s ? null : outcome.error.message,
-    });
-  }
-  if (errorAction === "error") {
-    const first = outcomes.find((outcome) => outcome.error);
-    if (first) throw first.error;
-  }
-  const ranked = xengine().rankScores(scores, scoring.maximize);
-  if (!ranked.length) {
-    throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${total} candidates failed. First failure [${results[0].errorCode}]: ${results[0].errorMessage}`);
-  }
-  results.forEach((row, k) => (row.rank = ranked[k] || null));
-  const best = ranked[total];
-  const bestRow = results[best];
-  let bestEstimator = null;
-  if (refit) {
-    await report(onProgress, { stage: "refit", done: total, total });
-    bestEstimator = await templates[best].fit(dataset);
-  }
-  return {
-    results,
-    bestIndex: best,
-    bestParameters: parameters[best],
-    bestScore: bestRow.score,
-    bestCV: {
-      predictions: new Predictions(dataset.ids.slice(), Float64Array.from(outcomes[best].predictions), dataset.responseName, dataset.responseUnit),
-      score: bestRow.score,
-      pooledScore: bestRow.pooledScore,
-      meanScore: bestRow.meanScore,
-      foldScores: bestRow.foldScores,
-    },
-    bestEstimator,
-    scoring: scoring.label,
-    direction: scoring.direction,
-    aggregation: scoring.aggregation,
-    ...splitRecord(plan),
-    numCandidates: total,
-    numCrossValidations,
-    warnings: plan.warnings,
+    let numCrossValidations = 0;
+    if (built.length) {
+      let run;
+      try {
+        run = new (xengine().GridSearchRun)(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds);
+      } catch (error) {
+        run?.free();
+        throw engineFailure(error, "GRID_SEARCH_FAILED", dataset, plan);
+      }
+      try {
+        numCrossValidations = run.numUnits;
+        const failed = total - built.length;
+        while (run.step()) await report(onProgress, { stage: "cross-validation", done: failed + run.numEvaluated, total });
+        built.forEach((k, j) => {
+          const message = run.error(j);
+          if (message) outcomes[k].error = engineFailure(new Error(message), "CV_FAILED", dataset, plan);
+          else outcomes[k].predictions = run.predictions(j);
+        });
+      } finally {
+        run.free();
+      }
+    }
+
+    const scores = new Float64Array(total).fill(NaN);
+    const results = [];
+    for (let k = 0; k < total; k++) {
+      const outcome = outcomes[k];
+      let s = null;
+      if (outcome.predictions) {
+        try {
+          s = await cvScores(scoring, dataset.y, outcome.predictions, plan.foldIds, weights);
+          if (!Number.isFinite(s.score)) throw workflowError("patworks:modelSelection:InvalidScore", "Candidate selection score is undefined or nonfinite and cannot be ranked.");
+          scores[k] = s.score;
+        } catch (error) {
+          outcome.error = asPatworksError(error, "INVALID_SCORE");
+          s = null;
+        }
+      }
+      results.push({
+        candidate: k,
+        parameters: parameters[k],
+        score: s ? s.score : NaN,
+        meanScore: s ? s.meanScore : NaN,
+        pooledScore: s ? s.pooledScore : NaN,
+        foldScores: s ? s.foldScores : [],
+        rank: null,
+        status: s ? "passed" : "failed",
+        errorCode: s ? null : outcome.error.code,
+        errorMessage: s ? null : outcome.error.message,
+      });
+    }
+    if (errorAction === "error") {
+      const first = outcomes.find((outcome) => outcome.error);
+      if (first) throw first.error;
+    }
+    const ranked = xengine().rankScores(scores, scoring.maximize);
+    if (!ranked.length) {
+      throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${total} candidates failed. First failure [${results[0].errorCode}]: ${results[0].errorMessage}`);
+    }
+    results.forEach((row, k) => (row.rank = ranked[k] || null));
+    const best = ranked[total];
+    const bestRow = results[best];
+    let bestEstimator = null;
+    if (refit) {
+      await report(onProgress, { stage: "refit", done: total, total });
+      bestEstimator = await templates[best].fit(dataset);
+    }
+    return {
+      results,
+      bestIndex: best,
+      bestParameters: parameters[best],
+      bestScore: bestRow.score,
+      bestCV: {
+        predictions: new Predictions(dataset.ids.slice(), Float64Array.from(outcomes[best].predictions), dataset.responseName, dataset.responseUnit),
+        score: bestRow.score,
+        pooledScore: bestRow.pooledScore,
+        meanScore: bestRow.meanScore,
+        foldScores: bestRow.foldScores,
+      },
+      bestEstimator,
+      scoring: scoring.label,
+      direction: scoring.direction,
+      aggregation: scoring.aggregation,
+      ...splitRecord(plan),
+      numCandidates: total,
+      numCrossValidations,
+      warnings: plan.warnings,
+    };
   };
+  return viaExtras(run, this, args);
 }
 
 const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "onProgress"];
@@ -3720,173 +3837,175 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  * ported step reads the response), so a shuffle costs the model fits; its
  * cross-validation's warnings (grouped data split row-wise) are returned.
  */
-export async function permutationTest(workflow, dataset, options = {}) {
-  const o = workflowOptions("permutationTest", options, PERMUTATION_OPTIONS);
-  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "permutationTest needs a dataset.");
-  const n = dataset.rows;
-  const drawCount0 = wholeNumber(o.numPermutations ?? 199, "numPermutations", 1, MAX_PERMUTATIONS);
-  const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
-  const requested = oneOf(o.direction ?? "auto", "direction", ["auto", "minimize", "maximize"]);
-  const keep = o.returnPermutations ?? false;
-  if (typeof keep !== "boolean") throw new PatworksError("INVALID_OPTION", "returnPermutations must be true or false.");
-  const onProgress = callback(o.onProgress, "onProgress");
-  if (!dataset.y.every(Number.isFinite)) throw workflowError("patworks:modelSelection:ResponseSize", "Y must contain finite responses or labels in sample rows.");
-  const exchangeId = "patworks:modelSelection:PermutationExchangeability";
-  const labelMessage = "Group/block labels must contain one finite nonmissing label per row.";
-  const blocks = labelCodes(o.exchangeabilityBlocks, n, "exchangeabilityBlocks", exchangeId, labelMessage);
-  let groupLabels = o.groups;
-  if (groupLabels === true) {
-    if (!dataset.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a dataset with groups.");
-    groupLabels = dataset.groups;
-  } else if (groupLabels === false) {
-    groupLabels = undefined;
-  }
-  const groups = labelCodes(groupLabels, n, "groups", exchangeId, labelMessage);
-  requireEngine();
-
-  let supplied = null;
-  if (o.permutations !== undefined) {
-    // One order may be given alone (a list of row positions).
-    const given = o.permutations;
-    const single = ArrayBuffer.isView(given) || (Array.isArray(given) && given.length && !Array.isArray(given[0]) && !ArrayBuffer.isView(given[0]));
-    const list = single ? [given] : given;
-    if (!Array.isArray(list) || !list.length) throw workflowError("patworks:modelSelection:PermutationIndices", "permutations must be a list of row orders, each a list of all row positions (0-based).");
-    if (list.length > MAX_PERMUTATIONS) {
-      throw new PatworksError("INVALID_OPTION", `permutations holds ${list.length} row orders; at most ${MAX_PERMUTATIONS} (pw.MAX_PERMUTATIONS) are run.`);
+export function permutationTest(...args) {
+  const run = async (workflow, dataset, options = {}) => {
+    const o = workflowOptions("permutationTest", options, PERMUTATION_OPTIONS);
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "permutationTest needs a dataset.");
+    const n = dataset.rows;
+    const drawCount0 = wholeNumber(o.numPermutations ?? 199, "numPermutations", 1, MAX_PERMUTATIONS);
+    const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+    const requested = oneOf(o.direction ?? "auto", "direction", ["auto", "minimize", "maximize"]);
+    const keep = o.returnPermutations ?? false;
+    if (typeof keep !== "boolean") throw new PatworksError("INVALID_OPTION", "returnPermutations must be true or false.");
+    const onProgress = callback(o.onProgress, "onProgress");
+    if (!dataset.y.every(Number.isFinite)) throw workflowError("patworks:modelSelection:ResponseSize", "Y must contain finite responses or labels in sample rows.");
+    const exchangeId = "patworks:modelSelection:PermutationExchangeability";
+    const labelMessage = "Group/block labels must contain one finite nonmissing label per row.";
+    const blocks = labelCodes(o.exchangeabilityBlocks, n, "exchangeabilityBlocks", exchangeId, labelMessage);
+    let groupLabels = o.groups;
+    if (groupLabels === true) {
+      if (!dataset.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a dataset with groups.");
+      groupLabels = dataset.groups;
+    } else if (groupLabels === false) {
+      groupLabels = undefined;
     }
-    supplied = list.map((rows) => {
-      const sorted = rows && typeof rows.length === "number" ? Array.from(rows).sort((a, b) => a - b) : [];
-      if (sorted.length !== n || sorted.some((v, i) => v !== i)) {
-        throw workflowError("patworks:modelSelection:PermutationIndices", "Each supplied column must permute all original row indices once.");
+    const groups = labelCodes(groupLabels, n, "groups", exchangeId, labelMessage);
+    requireEngine();
+
+    let supplied = null;
+    if (o.permutations !== undefined) {
+      // One order may be given alone (a list of row positions).
+      const given = o.permutations;
+      const single = ArrayBuffer.isView(given) || (Array.isArray(given) && given.length && !Array.isArray(given[0]) && !ArrayBuffer.isView(given[0]));
+      const list = single ? [given] : given;
+      if (!Array.isArray(list) || !list.length) throw workflowError("patworks:modelSelection:PermutationIndices", "permutations must be a list of row orders, each a list of all row positions (0-based).");
+      if (list.length > MAX_PERMUTATIONS) {
+        throw new PatworksError("INVALID_OPTION", `permutations holds ${list.length} row orders; at most ${MAX_PERMUTATIONS} (pw.MAX_PERMUTATIONS) are run.`);
       }
-      return Array.from(rows);
-    });
-  }
-  const drawCount = supplied ? supplied.length : drawCount0;
-
-  await extras();
-  let draws;
-  let runner = null;
-  try {
-    try {
-      draws = new (xengine().PermutationDraws)(n, blocks, groups, seed);
-    } catch (error) {
-      throw engineFailure(error, "PERMUTATION_EXCHANGEABILITY");
+      supplied = list.map((rows) => {
+        const sorted = rows && typeof rows.length === "number" ? Array.from(rows).sort((a, b) => a - b) : [];
+        if (sorted.length !== n || sorted.some((v, i) => v !== i)) {
+          throw workflowError("patworks:modelSelection:PermutationIndices", "Each supplied column must permute all original row indices once.");
+        }
+        return Array.from(rows);
+      });
     }
-    if (supplied) {
-      for (const rows of supplied) {
-        try {
-          draws.check(Float64Array.from(rows));
-        } catch (error) {
-          throw engineFailure(error, "PERMUTATION_EXCHANGEABILITY");
+    const drawCount = supplied ? supplied.length : drawCount0;
+
+    let draws;
+    let runner = null;
+    try {
+      try {
+        draws = new (xengine().PermutationDraws)(n, blocks, groups, seed);
+      } catch (error) {
+        throw engineFailure(error, "PERMUTATION_EXCHANGEABILITY");
+      }
+      if (supplied) {
+        for (const rows of supplied) {
+          try {
+            draws.check(Float64Array.from(rows));
+          } catch (error) {
+            throw engineFailure(error, "PERMUTATION_EXCHANGEABILITY");
+          }
         }
       }
-    }
-    // The statistic of the workflow for responses `y`: [value, scoring],
-    // scoring "" when the workflow names no metric (a number, or a scoring
-    // function: "custom").
-    let evaluate;
-    let warnings = [];
-    if (workflow instanceof Pipeline) {
-      const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
-      // A scoring function names no metric: permutationTest's direction
-      // must then be given (PATworks: an unnamed Scoring).
-      const custom = typeof cv.scoring === "function";
-      const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
-      requireFinite(dataset, { response: true });
-      const plan = workflowFolds(dataset, cv);
-      warnings = plan.warnings;
-      const weights = rowWeights(cv.weights, n);
-      const last = workflow.steps[workflow.steps.length - 1];
-      const pre = workflow.steps.slice(0, -1);
-      checkFlat(pre, dataset);
-      try {
-        runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
-      } catch (error) {
-        throw engineFailure(error, "CV_FAILED", dataset, plan);
-      }
-      evaluate = async (y) => {
-        let predicted;
+      // The statistic of the workflow for responses `y`: [value, scoring],
+      // scoring "" when the workflow names no metric (a number, or a scoring
+      // function: "custom").
+      let evaluate;
+      let warnings = [];
+      if (workflow instanceof Pipeline) {
+        const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
+        // A scoring function names no metric: permutationTest's direction
+        // must then be given (PATworks: an unnamed Scoring).
+        const custom = typeof cv.scoring === "function";
+        const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
+        requireFinite(dataset, { response: true });
+        const plan = workflowFolds(dataset, cv);
+        warnings = plan.warnings;
+        const weights = rowWeights(cv.weights, n);
+        const last = workflow.steps[workflow.steps.length - 1];
+        const pre = workflow.steps.slice(0, -1);
+        checkFlat(pre, dataset);
         try {
-          predicted = runner.run(y);
+          runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
         } catch (error) {
           throw engineFailure(error, "CV_FAILED", dataset, plan);
         }
-        return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
-      };
-    } else if (typeof workflow === "function") {
-      evaluate = async (y) => {
-        const result = await workflow(new Dataset({ ...dataset, y }));
-        let value = result;
-        let scoring = "";
-        if (value && typeof value === "object" && "score" in value) {
-          // gridSearch and nestedValidate report a scoring function as "custom".
-          if (typeof value.scoring === "string" && value.scoring !== "custom") scoring = value.scoring;
-          value = value.score;
-        }
-        // Only the score is kept: free the models a search result holds
-        // (each shuffle refits them; WebAssembly memory is not collected).
-        releaseFitted(result);
-        if (typeof value !== "number" || !Number.isFinite(value)) {
-          throw workflowError("patworks:modelSelection:InvalidScore", "The complete workflow must return one finite real statistic (or an object with score).");
-        }
-        return [value, scoring];
-      };
-    } else {
-      throw new PatworksError("INVALID_OPTION", "permutationTest needs a workflow: a pipeline template, or (dataset) => number | { score, scoring }.");
-    }
+        evaluate = async (y) => {
+          let predicted;
+          try {
+            predicted = runner.run(y);
+          } catch (error) {
+            throw engineFailure(error, "CV_FAILED", dataset, plan);
+          }
+          return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+        };
+      } else if (typeof workflow === "function") {
+        evaluate = async (y) => {
+          const result = await workflow(new Dataset({ ...dataset, y }));
+          let value = result;
+          let scoring = "";
+          if (value && typeof value === "object" && "score" in value) {
+            // gridSearch and nestedValidate report a scoring function as "custom".
+            if (typeof value.scoring === "string" && value.scoring !== "custom") scoring = value.scoring;
+            value = value.score;
+          }
+          // Only the score is kept: free the models a search result holds
+          // (each shuffle refits them; WebAssembly memory is not collected).
+          releaseFitted(result);
+          if (typeof value !== "number" || !Number.isFinite(value)) {
+            throw workflowError("patworks:modelSelection:InvalidScore", "The complete workflow must return one finite real statistic (or an object with score).");
+          }
+          return [value, scoring];
+        };
+      } else {
+        throw new PatworksError("INVALID_OPTION", "permutationTest needs a workflow: a pipeline template, or (dataset) => number | { score, scoring }.");
+      }
 
-    const y = Float64Array.from(dataset.y);
-    const [observed, scoring] = await evaluate(y);
-    // Direction: an explicit one must agree with a named metric; "auto"
-    // follows the metric the workflow reports.
-    let direction = requested;
-    const named = scoring.length > 0 && scoring.toLowerCase() !== "model";
-    if (named) {
-      const natural = metricDefinition(scoring).direction;
-      if (requested !== "auto" && requested !== natural) {
+      const y = Float64Array.from(dataset.y);
+      const [observed, scoring] = await evaluate(y);
+      // Direction: an explicit one must agree with a named metric; "auto"
+      // follows the metric the workflow reports.
+      let direction = requested;
+      const named = scoring.length > 0 && scoring.toLowerCase() !== "model";
+      if (named) {
+        const natural = metricDefinition(scoring).direction;
+        if (requested !== "auto" && requested !== natural) {
+          throw workflowError(
+            "patworks:modelSelection:DirectionConflict",
+            `The workflow scores by "${scoring}", which should be ${natural === "none" ? "brought to its target" : `${natural}d`}, but direction "${requested}" was given.`,
+          );
+        }
+        if (requested === "auto") direction = natural;
+      }
+      if (direction !== "minimize" && direction !== "maximize") {
         throw workflowError(
-          "patworks:modelSelection:DirectionConflict",
-          `The workflow scores by "${scoring}", which should be ${natural === "none" ? "brought to its target" : `${natural}d`}, but direction "${requested}" was given.`,
+          "patworks:modelSelection:MissingDirection",
+          'direction "auto" needs a workflow that returns { score, scoring } with a named metric (a pipeline template does); otherwise set direction "minimize" (errors such as RMSE) or "maximize" (R²).',
         );
       }
-      if (requested === "auto") direction = natural;
+      const nullStatistics = new Float64Array(drawCount);
+      const permutations = keep ? [] : null;
+      for (let d = 0; d < drawCount; d++) {
+        const rows = supplied ? supplied[d] : draws.next();
+        nullStatistics[d] = (await evaluate(Float64Array.from(rows, (r) => y[r])))[0];
+        if (keep) permutations.push(Array.from(rows));
+        await report(onProgress, { stage: "permutations", done: d + 1, total: drawCount });
+      }
+      const maximize = direction === "maximize";
+      const extremeCount = nullStatistics.filter((v) => (maximize ? v >= observed : v <= observed)).length;
+      return {
+        pValue: (1 + extremeCount) / (1 + drawCount),
+        observedStatistic: observed,
+        nullStatistics,
+        extremeCount,
+        direction,
+        scoring,
+        numPermutations: drawCount,
+        numEvaluations: drawCount + 1,
+        numPermutationUnits: draws.numUnits,
+        numExchangeabilityBlocks: draws.numBlocks,
+        seed,
+        permutations,
+        warnings,
+      };
+    } finally {
+      draws?.free();
+      runner?.free();
     }
-    if (direction !== "minimize" && direction !== "maximize") {
-      throw workflowError(
-        "patworks:modelSelection:MissingDirection",
-        'direction "auto" needs a workflow that returns { score, scoring } with a named metric (a pipeline template does); otherwise set direction "minimize" (errors such as RMSE) or "maximize" (R²).',
-      );
-    }
-    const nullStatistics = new Float64Array(drawCount);
-    const permutations = keep ? [] : null;
-    for (let d = 0; d < drawCount; d++) {
-      const rows = supplied ? supplied[d] : draws.next();
-      nullStatistics[d] = (await evaluate(Float64Array.from(rows, (r) => y[r])))[0];
-      if (keep) permutations.push(Array.from(rows));
-      await report(onProgress, { stage: "permutations", done: d + 1, total: drawCount });
-    }
-    const maximize = direction === "maximize";
-    const extremeCount = nullStatistics.filter((v) => (maximize ? v >= observed : v <= observed)).length;
-    return {
-      pValue: (1 + extremeCount) / (1 + drawCount),
-      observedStatistic: observed,
-      nullStatistics,
-      extremeCount,
-      direction,
-      scoring,
-      numPermutations: drawCount,
-      numEvaluations: drawCount + 1,
-      numPermutationUnits: draws.numUnits,
-      numExchangeabilityBlocks: draws.numBlocks,
-      seed,
-      permutations,
-      warnings,
-    };
-  } finally {
-    draws?.free();
-    runner?.free();
-  }
+  };
+  return viaExtras(run, this, args);
 }
 
 /**
@@ -3921,54 +4040,56 @@ const RANDOMIZATION_OPTIONS = ["groups", "loss", "tail", "numPermutations", "see
  * MAE), numSamples, numUnits, numPermutations, exact and null (the mean
  * differences of the patterns).
  */
-export async function randomizationTest(reference, predictionsA, predictionsB, options = {}) {
-  const o = workflowOptions("randomizationTest", options, RANDOMIZATION_OPTIONS);
-  // A single row of values is a vector, as MATLAB's columnwise reads it.
-  const vector = (m) => (m.rows === 1 && m.cols > 1 ? { ...m, rows: m.cols, cols: 1 } : m);
-  const inputs = [responseMatrix(reference, "reference"), responseMatrix(predictionsA, "predictionsA"), responseMatrix(predictionsB, "predictionsB")].map(vector);
-  if (inputs.some((m) => m.cols !== 1)) {
-    throw new PatworksError("INVALID_OPTION", "randomizationTest scores one response in JavaScript; test each response on its own (the Rust randomization_test takes several).");
-  }
-  const [y, a, b] = inputs;
-  if (a.rows !== y.rows || b.rows !== y.rows) {
-    throw workflowError("patworks:metrics:RandomizationSize", `Y, PA and PB must be vectors or matrices of the same size; got ${y.rows}, ${a.rows} and ${b.rows} rows.`);
-  }
-  const withIds = inputs.filter((m) => m.ids);
-  if (withIds.some((m) => m.ids.some((id, i) => id !== withIds[0].ids[i]))) {
-    throw new PatworksError("SHAPE_MISMATCH", "The reference and the predictions carry different ids, or the same ids in a different order; compare the same rows in the same order.");
-  }
-  let labels = o.groups;
-  if (labels === true) {
-    if (!(reference instanceof Dataset) || !reference.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a reference dataset with groups.");
-    labels = reference.groups;
-  }
-  const groups = labelCodes(labels, y.rows, "groups", "patworks:metrics:RandomizationGroups", `Groups must hold one label per sample (${y.rows}).`);
-  const loss = o.loss ?? "squared";
-  const tail = o.tail ?? "both";
-  const numPermutations = wholeNumber(o.numPermutations ?? 1999, "numPermutations", 0, Number.MAX_SAFE_INTEGER);
-  const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
-  await extras();
-  let out;
-  try {
-    out = xengine().randomizationTest(y.values, a.values, b.values, y.rows, 1, groups, String(loss), String(tail), numPermutations, seed);
-  } catch (error) {
-    throw engineFailure(error, "RANDOMIZATION_FAILED");
-  }
-  // [pValue, difference, scoreA, scoreB, numUnits, numPermutations, exact, null...]
-  return {
-    pValue: out[0],
-    difference: out[1],
-    scoreA: out[2],
-    scoreB: out[3],
-    numSamples: y.rows,
-    numUnits: out[4],
-    numPermutations: out[5],
-    exact: out[6] === 1,
-    null: out.slice(7),
-    loss,
-    tail,
-    seed,
+export function randomizationTest(...args) {
+  const run = async (reference, predictionsA, predictionsB, options = {}) => {
+    const o = workflowOptions("randomizationTest", options, RANDOMIZATION_OPTIONS);
+    // A single row of values is a vector, as MATLAB's columnwise reads it.
+    const vector = (m) => (m.rows === 1 && m.cols > 1 ? { ...m, rows: m.cols, cols: 1 } : m);
+    const inputs = [responseMatrix(reference, "reference"), responseMatrix(predictionsA, "predictionsA"), responseMatrix(predictionsB, "predictionsB")].map(vector);
+    if (inputs.some((m) => m.cols !== 1)) {
+      throw new PatworksError("INVALID_OPTION", "randomizationTest scores one response in JavaScript; test each response on its own (the Rust randomization_test takes several).");
+    }
+    const [y, a, b] = inputs;
+    if (a.rows !== y.rows || b.rows !== y.rows) {
+      throw workflowError("patworks:metrics:RandomizationSize", `Y, PA and PB must be vectors or matrices of the same size; got ${y.rows}, ${a.rows} and ${b.rows} rows.`);
+    }
+    const withIds = inputs.filter((m) => m.ids);
+    if (withIds.some((m) => m.ids.some((id, i) => id !== withIds[0].ids[i]))) {
+      throw new PatworksError("SHAPE_MISMATCH", "The reference and the predictions carry different ids, or the same ids in a different order; compare the same rows in the same order.");
+    }
+    let labels = o.groups;
+    if (labels === true) {
+      if (!(reference instanceof Dataset) || !reference.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a reference dataset with groups.");
+      labels = reference.groups;
+    }
+    const groups = labelCodes(labels, y.rows, "groups", "patworks:metrics:RandomizationGroups", `Groups must hold one label per sample (${y.rows}).`);
+    const loss = o.loss ?? "squared";
+    const tail = o.tail ?? "both";
+    const numPermutations = wholeNumber(o.numPermutations ?? 1999, "numPermutations", 0, Number.MAX_SAFE_INTEGER);
+    const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+    let out;
+    try {
+      out = xengine().randomizationTest(y.values, a.values, b.values, y.rows, 1, groups, String(loss), String(tail), numPermutations, seed);
+    } catch (error) {
+      throw engineFailure(error, "RANDOMIZATION_FAILED");
+    }
+    // [pValue, difference, scoreA, scoreB, numUnits, numPermutations, exact, null...]
+    return {
+      pValue: out[0],
+      difference: out[1],
+      scoreA: out[2],
+      scoreB: out[3],
+      numSamples: y.rows,
+      numUnits: out[4],
+      numPermutations: out[5],
+      exact: out[6] === 1,
+      null: out.slice(7),
+      loss,
+      tail,
+      seed,
+    };
   };
+  return viaExtras(run, this, args);
 }
 
 // ------------------------------------------------------------------ classification (PLS-DA)
@@ -4196,27 +4317,29 @@ class ClassifierPipeline {
   }
 
   /** Fit on the rows of `dataset` (its spectra and class labels). */
-  async fit(dataset) {
-    const last = this.steps[this.steps.length - 1];
-    const classes = requireClasses(dataset, "plsda()");
-    requireFinite(dataset);
-    await extras();
-    const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
-    let model;
-    try {
-      const limit = Math.min(dataset.rows, prepared.cols);
-      if (last.components > limit) {
-        throw new PatworksError(
-          "COMPONENTS_UNAVAILABLE",
-          `plsda() with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
-        );
+  fit(...args) {
+    const run = async (dataset) => {
+      const last = this.steps[this.steps.length - 1];
+      const classes = requireClasses(dataset, "plsda()");
+      requireFinite(dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      let model;
+      try {
+        const limit = Math.min(dataset.rows, prepared.cols);
+        if (last.components > limit) {
+          throw new PatworksError(
+            "COMPONENTS_UNAVAILABLE",
+            `plsda() with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
+          );
+        }
+        model = xengine().PlsdaModel.fit(prepared.X, dataset.rows, prepared.cols, labelJSON(classes), last.components, last.scale, last.algorithm);
+      } catch (error) {
+        prepared.handle?.free();
+        throw error instanceof PatworksError ? error : classError(error, "FIT_FAILED");
       }
-      model = xengine().PlsdaModel.fit(prepared.X, dataset.rows, prepared.cols, labelJSON(classes), last.components, last.scale, last.algorithm);
-    } catch (error) {
-      prepared.handle?.free();
-      throw error instanceof PatworksError ? error : classError(error, "FIT_FAILED");
-    }
-    return new FittedClassifier(this.steps, model, dataset, prepared);
+      return new FittedClassifier(this.steps, model, dataset, prepared);
+    };
+    return viaExtras(run, this, args);
   }
 
   /** The steps with every parameter resolved, for a recipe. */
@@ -4324,7 +4447,6 @@ async function crossValidateClasses(template, dataset, options) {
   requireClasses(dataset, "crossValidate of plsda()");
   const foldIds = classFolds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
-  await extras();
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
   try {
     const summary = JSON.parse(search.summary);
@@ -4376,97 +4498,99 @@ async function crossValidateClasses(template, dataset, options) {
  * components and score, atUpperComponentLimit, the best row's out-of-fold
  * predictions, and bestEstimator (the refitted pipeline).
  */
-export async function plsdaPathSearch(candidates, components, dataset, options = {}) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "plsdaPathSearch options must be an object.");
-  const known = ["method", "folds", "blockSize", "seed", "scoring", "scoreTolerance", "direction", "aggregation", "weights", "modelOptions", "errorAction", "refit"];
-  for (const key of Object.keys(options)) {
-    if (!known.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of plsdaPathSearch (${known.join(", ")}).`);
-  }
-  if (!Array.isArray(candidates) || !candidates.length || !candidates.every(Array.isArray)) {
-    throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
-  }
-  for (const steps of candidates) {
-    if (steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
-      throw new PatworksError("INVALID_OPTION", "A candidate holds preprocessing steps only; the model is plsda() with modelOptions.");
+export function plsdaPathSearch(...args) {
+  const run = async (candidates, components, dataset, options = {}) => {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "plsdaPathSearch options must be an object.");
+    const known = ["method", "folds", "blockSize", "seed", "scoring", "scoreTolerance", "direction", "aggregation", "weights", "modelOptions", "errorAction", "refit"];
+    for (const key of Object.keys(options)) {
+      if (!known.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of plsdaPathSearch (${known.join(", ")}).`);
     }
-  }
-  if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
-    throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
-  }
-  const { scoring = "balancedAccuracy", scoreTolerance, direction = "auto", aggregation = "auto", weights, modelOptions = {}, errorAction = "record", refit = true } = options;
-  if (modelOptions && typeof modelOptions === "object" && Object.keys(modelOptions).some((k) => k.toLowerCase() === "components" || k.toLowerCase() === "numcomponents")) {
-    throw new PatworksError("INVALID_OPTION", "Set component counts through components, not modelOptions. (patworks:modelSelection:PathModelOptions)");
-  }
-  const model = plsda({ components: 1, ...modelOptions });
-  if (!["auto", "maximize", "minimize"].includes(direction)) throw new PatworksError("INVALID_OPTION", `direction must be "auto", "maximize" or "minimize"; got ${shown(direction)}.`);
-  if (!["auto", "pooled", "mean-fold"].includes(aggregation)) throw new PatworksError("INVALID_OPTION", `aggregation must be "auto", "pooled" or "mean-fold"; got ${shown(aggregation)}.`);
-  if (!["record", "error"].includes(errorAction)) throw new PatworksError("INVALID_OPTION", `errorAction must be "record" or "error"; got ${shown(errorAction)}.`);
-  if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
-  if (scoreTolerance !== undefined && !(typeof scoreTolerance === "number" && Number.isFinite(scoreTolerance) && scoreTolerance >= 0)) {
-    throw new PatworksError("INVALID_OPTION", `scoreTolerance must be a finite number of at least 0; got ${shown(scoreTolerance)}.`);
-  }
-  let w;
-  if (weights !== undefined) {
-    if (!weights || weights.length !== dataset.rows || !Array.from(weights).every((v) => typeof v === "number")) {
-      throw new PatworksError("INVALID_OPTION", `weights must hold one number per row (${dataset.rows}).`);
+    if (!Array.isArray(candidates) || !candidates.length || !candidates.every(Array.isArray)) {
+      throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
     }
-    w = Float64Array.from(weights);
-  }
-  const resolved = classScoring(scoring);
-  const names = dataset.groupNames();
-  const split = resolveSplit(dataset.rows, options, names.length);
-  requireClasses(dataset, "plsdaPathSearch");
-  const foldIds = classFolds(dataset, split, names);
-  await extras();
-  const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction });
-  let summary;
-  let bestLabels;
-  try {
-    summary = JSON.parse(search.summary);
-    bestLabels = Array.from(search.predictions(summary.bestIndex), (k) => summary.classes[k]);
-  } finally {
-    search.free();
-  }
-  const results = summary.rows.map((r) => ({
-    candidate: r.candidate,
-    components: r.numComponents,
-    status: r.passed ? "passed" : "failed",
-    selectionScore: r.selectionScore ?? NaN,
-    pooledScore: r.pooledScore ?? NaN,
-    meanScore: r.meanScore ?? NaN,
-    foldScores: Float64Array.from(r.foldScores, (v) => v ?? NaN),
-    rank: r.rank,
-    errorId: r.errorId,
-    errorMessage: r.errorMessage,
-  }));
-  const best = results[summary.bestIndex];
-  const bestSteps = candidates[best.candidate];
-  const bestEstimator = refit ? await pipeline(...bestSteps, plsda({ ...modelOptions, components: best.components })).fit(dataset) : null;
-  return {
-    ...split,
-    ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: groupWarnings(dataset, split, foldIds, names),
-    numFolds: summary.numFolds,
-    foldIds: Array.from(foldIds),
-    scoring: summary.scoring,
-    direction: summary.direction,
-    aggregation: summary.aggregation,
-    scoreTolerance: summary.scoreTolerance,
-    classes: summary.classes,
-    results,
-    bestIndex: summary.bestIndex,
-    bestCandidate: best.candidate,
-    bestSteps,
-    bestComponents: summary.bestNumComponents,
-    bestScore: summary.bestScore,
-    optimalIndex: summary.optimalIndex,
-    optimalComponents: summary.optimalNumComponents,
-    optimalScore: summary.optimalScore,
-    atUpperComponentLimit: summary.atUpperComponentLimit,
-    optimalAtUpperComponentLimit: summary.optimalAtUpperComponentLimit,
-    bestPredictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: bestLabels, classes: summary.classes, className: dataset.className, components: best.components }),
-    bestEstimator,
+    for (const steps of candidates) {
+      if (steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
+        throw new PatworksError("INVALID_OPTION", "A candidate holds preprocessing steps only; the model is plsda() with modelOptions.");
+      }
+    }
+    if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
+      throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
+    }
+    const { scoring = "balancedAccuracy", scoreTolerance, direction = "auto", aggregation = "auto", weights, modelOptions = {}, errorAction = "record", refit = true } = options;
+    if (modelOptions && typeof modelOptions === "object" && Object.keys(modelOptions).some((k) => k.toLowerCase() === "components" || k.toLowerCase() === "numcomponents")) {
+      throw new PatworksError("INVALID_OPTION", "Set component counts through components, not modelOptions. (patworks:modelSelection:PathModelOptions)");
+    }
+    const model = plsda({ components: 1, ...modelOptions });
+    if (!["auto", "maximize", "minimize"].includes(direction)) throw new PatworksError("INVALID_OPTION", `direction must be "auto", "maximize" or "minimize"; got ${shown(direction)}.`);
+    if (!["auto", "pooled", "mean-fold"].includes(aggregation)) throw new PatworksError("INVALID_OPTION", `aggregation must be "auto", "pooled" or "mean-fold"; got ${shown(aggregation)}.`);
+    if (!["record", "error"].includes(errorAction)) throw new PatworksError("INVALID_OPTION", `errorAction must be "record" or "error"; got ${shown(errorAction)}.`);
+    if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
+    if (scoreTolerance !== undefined && !(typeof scoreTolerance === "number" && Number.isFinite(scoreTolerance) && scoreTolerance >= 0)) {
+      throw new PatworksError("INVALID_OPTION", `scoreTolerance must be a finite number of at least 0; got ${shown(scoreTolerance)}.`);
+    }
+    let w;
+    if (weights !== undefined) {
+      if (!weights || weights.length !== dataset.rows || !Array.from(weights).every((v) => typeof v === "number")) {
+        throw new PatworksError("INVALID_OPTION", `weights must hold one number per row (${dataset.rows}).`);
+      }
+      w = Float64Array.from(weights);
+    }
+    const resolved = classScoring(scoring);
+    const names = dataset.groupNames();
+    const split = resolveSplit(dataset.rows, options, names.length);
+    requireClasses(dataset, "plsdaPathSearch");
+    const foldIds = classFolds(dataset, split, names);
+    const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction });
+    let summary;
+    let bestLabels;
+    try {
+      summary = JSON.parse(search.summary);
+      bestLabels = Array.from(search.predictions(summary.bestIndex), (k) => summary.classes[k]);
+    } finally {
+      search.free();
+    }
+    const results = summary.rows.map((r) => ({
+      candidate: r.candidate,
+      components: r.numComponents,
+      status: r.passed ? "passed" : "failed",
+      selectionScore: r.selectionScore ?? NaN,
+      pooledScore: r.pooledScore ?? NaN,
+      meanScore: r.meanScore ?? NaN,
+      foldScores: Float64Array.from(r.foldScores, (v) => v ?? NaN),
+      rank: r.rank,
+      errorId: r.errorId,
+      errorMessage: r.errorMessage,
+    }));
+    const best = results[summary.bestIndex];
+    const bestSteps = candidates[best.candidate];
+    const bestEstimator = refit ? await pipeline(...bestSteps, plsda({ ...modelOptions, components: best.components })).fit(dataset) : null;
+    return {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings: groupWarnings(dataset, split, foldIds, names),
+      numFolds: summary.numFolds,
+      foldIds: Array.from(foldIds),
+      scoring: summary.scoring,
+      direction: summary.direction,
+      aggregation: summary.aggregation,
+      scoreTolerance: summary.scoreTolerance,
+      classes: summary.classes,
+      results,
+      bestIndex: summary.bestIndex,
+      bestCandidate: best.candidate,
+      bestSteps,
+      bestComponents: summary.bestNumComponents,
+      bestScore: summary.bestScore,
+      optimalIndex: summary.optimalIndex,
+      optimalComponents: summary.optimalNumComponents,
+      optimalScore: summary.optimalScore,
+      atUpperComponentLimit: summary.atUpperComponentLimit,
+      optimalAtUpperComponentLimit: summary.optimalAtUpperComponentLimit,
+      bestPredictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: bestLabels, classes: summary.classes, className: dataset.className, components: best.components }),
+      bestEstimator,
+    };
   };
+  return viaExtras(run, this, args);
 }
 
 /** Weights and class order of the metric functions, checked. */
@@ -4768,7 +4892,8 @@ function readInfluence(ids, detector) {
   };
 }
 
-async function influenceOf(fitted, calibration, options, detector) {
+function influenceOf(fitted, calibration, options, detector) {
+  calibration = stableUntilLoaded(calibration);
   const what = detector ? "cooksDistance()" : "regressionInfluence()";
   onlyOptions(what, options, detector ? ["components", "method", "threshold"] : ["components", "method", "refitRows"]);
   const { components, method = "conditional", threshold, refitRows } = options;
@@ -4781,13 +4906,15 @@ async function influenceOf(fitted, calibration, options, detector) {
   const X = modelInput(fitted, calibration, what, { response: true });
   const rows = refitRows === undefined ? new Float64Array(0) : Float64Array.from(idPositions(calibration, refitRows, "refitRows"));
   const [refit, steps, raw, rawCols, axis] = refitArguments(fitted, calibration, method);
-  const model = await diagnosticsModel(fitted);
-  const out = diagnosticsCall(
-    "DIAGNOSTICS_FAILED",
-    () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, refit, steps, raw, rawCols, axis, rows),
-    readInfluence(calibration.ids, detector),
-  );
-  return { method, ...out };
+  const read = readInfluence(calibration.ids, detector);
+  return withExtrasModel(fitted, (model) => ({
+    method,
+    ...diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, refit, steps, raw, rawCols, axis, rows),
+      read,
+    ),
+  }));
 }
 
 Object.assign(FittedPipeline.prototype, {
@@ -4844,22 +4971,25 @@ Object.assign(FittedPipeline.prototype, {
    */
   async studentizedResiduals(calibration, options = {}) {
     onlyOptions("studentizedResiduals()", options, ["confidence", "dataset"]);
-    const { confidence = 0.95, dataset } = options;
+    calibration = stableUntilLoaded(calibration);
+    const { confidence = 0.95 } = options;
+    const dataset = stableUntilLoaded(options.dataset);
     if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     if (this.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `studentizedResiduals() needs a pipeline ending with pls() (PATworks: continuous-response PLS); this one ends with ${MODELS[this.modelType].name}.`);
     checkConfidence(confidence);
     const X = modelInput(this, calibration, "studentizedResiduals()", { response: true });
     const other = dataset === undefined ? null : modelInput(this, dataset, "studentizedResiduals()", { response: true });
-    const model = await diagnosticsModel(this);
-    return diagnosticsCall(
-      "DIAGNOSTICS_FAILED",
-      () => model.studentizedResiduals(X, calibration.rows, calibration.y, other ?? new Float64Array(0), dataset?.rows ?? 0, dataset?.y ?? new Float64Array(0), confidence),
-      (v) => {
-        const [n, m, q, criticalValue] = v;
-        const values = v.subarray(4 + q);
-        const rows = (ids, start) => ids.map((id, i) => ({ id, value: values[start + i * q], beyond: values[start + i * q] > criticalValue }));
-        return { confidence, criticalValue, spread: v[4], calibration: rows(calibration.ids, 0), rows: dataset === undefined ? null : rows(dataset.ids.slice(0, m), n * q) };
-      },
+    return withExtrasModel(this, (model) =>
+      diagnosticsCall(
+        "DIAGNOSTICS_FAILED",
+        () => model.studentizedResiduals(X, calibration.rows, calibration.y, other ?? new Float64Array(0), dataset?.rows ?? 0, dataset?.y ?? new Float64Array(0), confidence),
+        (v) => {
+          const [n, m, q, criticalValue] = v;
+          const values = v.subarray(4 + q);
+          const rows = (ids, start) => ids.map((id, i) => ({ id, value: values[start + i * q], beyond: values[start + i * q] > criticalValue }));
+          return { confidence, criticalValue, spread: v[4], calibration: rows(calibration.ids, 0), rows: dataset === undefined ? null : rows(dataset.ids.slice(0, m), n * q) };
+        },
+      ),
     );
   },
 
@@ -4886,6 +5016,7 @@ Object.assign(FittedPipeline.prototype, {
    */
   async sampleDiagnostics(dataset, options = {}) {
     onlyOptions("sampleDiagnostics()", options, ["confidence", "method", "trainingRows"]);
+    dataset = stableUntilLoaded(dataset);
     const { confidence = 0.95, method = "conditional", trainingRows } = options;
     requireLatent(this, "sampleDiagnostics()");
     if (this.modelType === "pcr" && !this.steps[this.steps.length - 1].fitIntercept) {
@@ -4913,21 +5044,22 @@ Object.assign(FittedPipeline.prototype, {
     const others = order.slice(n);
     const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
     const [refit, steps, raw, rawCols, axis] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
-    const model = await diagnosticsModel(this);
-    return diagnosticsCall(
-      "DIAGNOSTICS_FAILED",
-      () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, refit, steps, raw, rawCols, axis),
-      (v, codes, kind) => {
-        const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
-        const rows = new Array(dataset.rows);
-        order.forEach((i, k) => {
-          const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
-          SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
-          row.archetype = ARCHETYPES[codes[k]];
-          rows[i] = row;
-        });
-        return { modelKind: kind, method, confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
-      },
+    return withExtrasModel(this, (model) =>
+      diagnosticsCall(
+        "DIAGNOSTICS_FAILED",
+        () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, refit, steps, raw, rawCols, axis),
+        (v, codes, kind) => {
+          const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
+          const rows = new Array(dataset.rows);
+          order.forEach((i, k) => {
+            const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
+            SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
+            row.archetype = ARCHETYPES[codes[k]];
+            rows[i] = row;
+          });
+          return { modelKind: kind, method, confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
+        },
+      ),
     );
   },
 
@@ -4950,56 +5082,60 @@ Object.assign(FittedPipeline.prototype, {
    */
   async latentDiagnostics(reference, options = {}) {
     onlyOptions("latentDiagnostics()", options, ["test", "validation", "components", "confidence"]);
-    const { test, validation, components, confidence = 0.95 } = options;
+    reference = stableUntilLoaded(reference);
+    const { components, confidence = 0.95 } = options;
+    const test = stableUntilLoaded(options.test);
+    const validation = stableUntilLoaded(options.validation);
     requireLatent(this, "latentDiagnostics()");
     checkConfidence(confidence);
     const counts = componentCounts("components", components);
     const own = reference === undefined || reference === null;
-    const X = own ? this.calibration.X : modelInput(this, reference, "latentDiagnostics()");
+    const X = own ? (extraModule ? this.calibration.X : this.calibration.X.slice()) : modelInput(this, reference, "latentDiagnostics()");
     const rows = own ? this.calibration.rows : reference.rows;
     const ids = own ? this.calibration.ids : reference.ids;
     const cohort = (dataset) => (dataset === undefined ? [new Float64Array(0), 0] : [modelInput(this, dataset, "latentDiagnostics()"), dataset.rows]);
     const [testX, testRows] = cohort(test);
     const [validationX, validationRows] = cohort(validation);
-    const model = await diagnosticsModel(this);
-    return diagnosticsCall(
-      "DIAGNOSTICS_FAILED",
-      () => model.latentDiagnostics(X, rows, testX, testRows, validationX, validationRows, counts, confidence),
-      (v, codes, text) => {
-        const meta = JSON.parse(text);
-        const k = v[0];
-        let at = 2;
-        const take = (count) => v.slice(at, (at += count));
-        const returned = Array.from(take(k));
-        const qLimit = take(k);
-        const t2Limit = take(k);
-        const read = (cohortIds) => {
-          const m = v[at++];
-          const [q, t2, t2Increment, scores] = [0, 1, 2, 3].map(() => {
-            const out = Array.from({ length: m }, (_, i) => v.slice(at + i * k, at + (i + 1) * k));
-            at += m * k;
-            return out;
-          });
-          return { ids: cohortIds, q, t2, t2Increment, scores };
-        };
-        const calibration = read(ids.slice());
-        const testOut = read(test?.ids.slice() ?? []);
-        const validationOut = read(validation?.ids.slice() ?? []);
-        return {
-          kind: meta.kind,
-          componentLabel: meta.label,
-          confidence,
-          components: returned,
-          validComponents: Array.from(codes, Boolean),
-          invalidReasons: meta.reasons,
-          qLimit,
-          t2Limit,
-          stableComponents: v[1],
-          calibration,
-          test: test === undefined ? null : testOut,
-          validation: validation === undefined ? null : validationOut,
-        };
-      },
+    return withExtrasModel(this, (model) =>
+      diagnosticsCall(
+        "DIAGNOSTICS_FAILED",
+        () => model.latentDiagnostics(X, rows, testX, testRows, validationX, validationRows, counts, confidence),
+        (v, codes, text) => {
+          const meta = JSON.parse(text);
+          const k = v[0];
+          let at = 2;
+          const take = (count) => v.slice(at, (at += count));
+          const returned = Array.from(take(k));
+          const qLimit = take(k);
+          const t2Limit = take(k);
+          const read = (cohortIds) => {
+            const m = v[at++];
+            const [q, t2, t2Increment, scores] = [0, 1, 2, 3].map(() => {
+              const out = Array.from({ length: m }, (_, i) => v.slice(at + i * k, at + (i + 1) * k));
+              at += m * k;
+              return out;
+            });
+            return { ids: cohortIds, q, t2, t2Increment, scores };
+          };
+          const calibration = read(ids.slice());
+          const testOut = read(test?.ids.slice() ?? []);
+          const validationOut = read(validation?.ids.slice() ?? []);
+          return {
+            kind: meta.kind,
+            componentLabel: meta.label,
+            confidence,
+            components: returned,
+            validComponents: Array.from(codes, Boolean),
+            invalidReasons: meta.reasons,
+            qLimit,
+            t2Limit,
+            stableComponents: v[1],
+            calibration,
+            test: test === undefined ? null : testOut,
+            validation: validation === undefined ? null : validationOut,
+          };
+        },
+      ),
     );
   },
 });
@@ -5033,45 +5169,47 @@ function matrixInput(value, name) {
  * points, or [low, high] for one component), outside (one boolean per
  * point) }.
  */
-export async function scoreEllipse(scores, options = {}) {
-  requireEngine();
-  onlyOptions("scoreEllipse()", options, ["components", "confidence", "points", "numVertices"]);
-  const { confidence = 0.95, points, numVertices = 241 } = options;
-  const components = ArrayBuffer.isView(options.components) ? Array.from(options.components) : options.components ?? [1, 2];
-  checkConfidence(confidence);
-  if (!Array.isArray(components) || !components.every((c) => Number.isInteger(c) && c >= 1)) {
-    throw new PatworksError("INVALID_OPTION", `components must be one or two whole numbers of at least 1; got ${shown(JSON.stringify(components))}.`);
-  }
-  if (!Number.isInteger(numVertices) || numVertices < 3 || numVertices > 100000) {
-    throw new PatworksError("INVALID_OPTION", `numVertices must be a whole number from 3 to 100000; got ${shown(numVertices)}.`);
-  }
-  const s = matrixInput(scores, "scores");
-  const p = points === undefined ? { X: new Float64Array(0), rows: 0, cols: 0 } : matrixInput(points, "points");
-  await extras();
-  return diagnosticsCall(
-    "DIAGNOSTICS_FAILED",
-    () => xengine().scoreEllipse(s.X, s.rows, s.cols, Float64Array.from(components), confidence, p.X, p.rows, p.cols, numVertices),
-    (v, codes) => {
-      const k = v[0];
-      let at = 2;
-      const take = (count) => Array.from(v.subarray(at, (at += count)));
-      const center = take(k);
-      const cov = take(k * k);
-      const radii = take(k);
-      const rest = take(v.length - at);
-      const curve = k === 2 ? Array.from({ length: rest.length / 2 }, (_, i) => [rest[2 * i], rest[2 * i + 1]]) : rest;
-      return {
-        components: components.slice(),
-        confidence,
-        limit: v[1],
-        center,
-        covariance: Array.from({ length: k }, (_, r) => cov.slice(r * k, (r + 1) * k)),
-        radii,
-        curve,
-        outside: Array.from(codes, Boolean),
-      };
-    },
-  );
+export function scoreEllipse(...args) {
+  const run = async (scores, options = {}) => {
+    requireEngine();
+    onlyOptions("scoreEllipse()", options, ["components", "confidence", "points", "numVertices"]);
+    const { confidence = 0.95, points, numVertices = 241 } = options;
+    const components = ArrayBuffer.isView(options.components) ? Array.from(options.components) : options.components ?? [1, 2];
+    checkConfidence(confidence);
+    if (!Array.isArray(components) || !components.every((c) => Number.isInteger(c) && c >= 1)) {
+      throw new PatworksError("INVALID_OPTION", `components must be one or two whole numbers of at least 1; got ${shown(JSON.stringify(components))}.`);
+    }
+    if (!Number.isInteger(numVertices) || numVertices < 3 || numVertices > 100000) {
+      throw new PatworksError("INVALID_OPTION", `numVertices must be a whole number from 3 to 100000; got ${shown(numVertices)}.`);
+    }
+    const s = matrixInput(scores, "scores");
+    const p = points === undefined ? { X: new Float64Array(0), rows: 0, cols: 0 } : matrixInput(points, "points");
+    return diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => xengine().scoreEllipse(s.X, s.rows, s.cols, Float64Array.from(components), confidence, p.X, p.rows, p.cols, numVertices),
+      (v, codes) => {
+        const k = v[0];
+        let at = 2;
+        const take = (count) => Array.from(v.subarray(at, (at += count)));
+        const center = take(k);
+        const cov = take(k * k);
+        const radii = take(k);
+        const rest = take(v.length - at);
+        const curve = k === 2 ? Array.from({ length: rest.length / 2 }, (_, i) => [rest[2 * i], rest[2 * i + 1]]) : rest;
+        return {
+          components: components.slice(),
+          confidence,
+          limit: v[1],
+          center,
+          covariance: Array.from({ length: k }, (_, r) => cov.slice(r * k, (r + 1) * k)),
+          radii,
+          curve,
+          outside: Array.from(codes, Boolean),
+        };
+      },
+    );
+  };
+  return viaExtras(run, this, args);
 }
 
 // ------------------------------------------------------------------ PLS family: bias correction, fold-local selectors, interval PLS
@@ -5456,7 +5594,6 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
   const { split, foldIds, names } = searchFolds(dataset, options);
   const { request, recipes, counts } = searchRequest(kind, options, extra);
   for (const recipe of recipes) checkFlat(recipe, dataset);
-  await extras();
   const run = kind === "intervalPLSSearch" ? xengine().intervalPlsSearch : xengine().multiIntervalPlsSearch;
   let out;
   try {
@@ -5542,22 +5679,25 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
  * split, foldIds, warnings }. bestScore is optimistic after choosing among
  * many windows: validate on other rows.
  */
-export async function intervalPLSSearch(dataset, options = {}) {
-  const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
-  const counts = common.components;
-  const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
-  for (const r of out.rows) if (r.recipe === out.bestRecipe) scores[r.interval][counts.indexOf(r.components)] = num(r.selectionScore);
-  const results = out.rows.map((r) => ({ interval: r.interval, recipe: r.recipe, ...row(r) }));
-  const bestEstimator = refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null;
-  return {
-    ...common,
-    scores,
-    ...(out.scoring === "rmse" ? { rmsecv: scores } : {}),
-    results,
-    bestInterval: out.bestInterval,
-    bestCV,
-    bestEstimator,
+export function intervalPLSSearch(...args) {
+  const run = async (dataset, options = {}) => {
+    const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
+    const counts = common.components;
+    const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
+    for (const r of out.rows) if (r.recipe === out.bestRecipe) scores[r.interval][counts.indexOf(r.components)] = num(r.selectionScore);
+    const results = out.rows.map((r) => ({ interval: r.interval, recipe: r.recipe, ...row(r) }));
+    const bestEstimator = refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null;
+    return {
+      ...common,
+      scores,
+      ...(out.scoring === "rmse" ? { rmsecv: scores } : {}),
+      results,
+      bestInterval: out.bestInterval,
+      bestCV,
+      bestEstimator,
+    };
   };
+  return viaExtras(run, this, args);
 }
 
 /**
@@ -5579,33 +5719,36 @@ export async function intervalPLSSearch(dataset, options = {}) {
  * intervals, bestCV and bestEstimator (with refit, as PATworks; else null),
  * and the resolved split }.
  */
-export async function multiIntervalPLSSearch(dataset, options = {}) {
-  const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
-  const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
-  const subsets = out.records.map((r) => ({
-    intervals: r.intervals,
-    score: num(r.bestScore),
-    components: r.bestComponents,
-    recipe: r.bestRecipe,
-    stage: r.stage,
-    status: r.status,
-    ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
-  }));
-  const results = out.rows.map((r) => ({ subset: r.subset, intervals: out.records[r.subset].intervals, recipe: r.recipe, stage: r.stage, ...row(r) }));
-  return {
-    ...common,
-    strategy: out.strategy,
-    minIntervals: out.minIntervals,
-    maxIntervals: out.maxIntervals,
-    maxCandidates: out.maxCandidates,
-    selectedIntervals: out.selectedIntervals,
-    subsets,
-    results,
-    evaluatedCandidates: subsets.length,
-    searchTruncated: out.truncated,
-    bestCV: refit ? bestCV : null,
-    bestEstimator: refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null,
+export function multiIntervalPLSSearch(...args) {
+  const run = async (dataset, options = {}) => {
+    const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
+    const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
+    const subsets = out.records.map((r) => ({
+      intervals: r.intervals,
+      score: num(r.bestScore),
+      components: r.bestComponents,
+      recipe: r.bestRecipe,
+      stage: r.stage,
+      status: r.status,
+      ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
+    }));
+    const results = out.rows.map((r) => ({ subset: r.subset, intervals: out.records[r.subset].intervals, recipe: r.recipe, stage: r.stage, ...row(r) }));
+    return {
+      ...common,
+      strategy: out.strategy,
+      minIntervals: out.minIntervals,
+      maxIntervals: out.maxIntervals,
+      maxCandidates: out.maxCandidates,
+      selectedIntervals: out.selectedIntervals,
+      subsets,
+      results,
+      evaluatedCandidates: subsets.length,
+      searchTruncated: out.truncated,
+      bestCV: refit ? bestCV : null,
+      bestEstimator: refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null,
+    };
   };
+  return viaExtras(run, this, args);
 }
 
 /**
@@ -5827,14 +5970,16 @@ export function batchMonitor(options = {}) {
   const settings = Object.freeze({ ...resolved, preprocessing: steps.slice() });
   return Object.freeze({
     options: settings,
-    async fit(calibration) {
-      const data = spectraInput(calibration, "The calibration spectra");
-      monitorFiniteSpectra(data, "The calibration spectra");
-      await extras();
-      const model = monitoringCall(() =>
-        xengine().BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
-      );
-      return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
+    fit(...args) {
+      const run = async (calibration) => {
+        const data = spectraInput(calibration, "The calibration spectra");
+        monitorFiniteSpectra(data, "The calibration spectra");
+        const model = monitoringCall(() =>
+          xengine().BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
+        );
+        return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
+      };
+      return viaExtras(run, this, args);
     },
   });
 }
@@ -6365,206 +6510,208 @@ function identifierList(values, name) {
  * candidate scan), weights (sparse: [sample, scan, weight] entries, 0-based
  * rows), averaged, availability and settings.
  */
-export async function alignMeasurements(scans, samples, window, options = {}) {
-  requireEngine();
-  const o = { lag: 0, timeUnit: "seconds", aggregation: "mean", minScans: 1, minCoverage: 0, causal: false, ...monitoringOptions("alignMeasurements", options, ALIGN_OPTIONS) };
-  if (!Object.hasOwn(UNIT_SECONDS, o.timeUnit)) throw failWith("MATLAB:validators:mustBeMember", `timeUnit must be "seconds", "minutes" or "hours"; got ${shown(o.timeUnit)}.`);
-  if (!["mean", "overlap"].includes(o.aggregation)) throw failWith("MATLAB:validators:mustBeMember", `aggregation must be "mean" or "overlap"; got ${shown(o.aggregation)}.`);
-  if (!isNumber(o.minScans) || !Number.isInteger(o.minScans) || o.minScans < 1) throw failWith("MATLAB:validators:mustBeInteger", `minScans must be a positive whole number; got ${shown(o.minScans)}.`);
-  if (!isNumber(o.minCoverage) || !(o.minCoverage >= 0 && o.minCoverage <= 1)) throw failWith("MATLAB:validators:mustBeLessThanOrEqual", `minCoverage must be a number from 0 to 1; got ${shown(o.minCoverage)}.`);
-  if (typeof o.causal !== "boolean") throw failWith("MATLAB:validators:mustBeA", "causal must be true or false.");
-  const s = tableColumns(scans, "scans");
-  const a = tableColumns(samples, "samples");
-  requireColumns(s, ["RunID", "ScanID", "ScanTime"], "scans");
-  requireColumns(a, ["RunID", "SampleID", "SampleTime"], "samples");
-  if (s.rows === 0) throw failWith("patworks:monitoring:AlignClock", "Supply at least one scan.");
-  const hasStart = Boolean(s.find("ExposureStart"));
-  if (hasStart !== Boolean(s.find("ExposureEnd"))) throw failWith("patworks:monitoring:AlignExposure", "Give both ExposureStart and ExposureEnd, or neither.");
-  const hasAvailable = Boolean(a.find("AvailableTime")) || a.empty;
-  // A table with no columns (PATworks' default table()) means every scan.
-  const hasPredictions = o.predictionTimes !== undefined && o.predictionTimes !== null && tableColumns(o.predictionTimes, "PredictionTimes").width > 0;
-  if (hasPredictions && !o.causal) throw failWith("patworks:monitoring:AlignCausal", "PredictionTimes needs Causal=true.");
-  const clash = ALIGN_RESERVED.filter((name) => a.find(name));
-  if (clash.length) throw failWith("patworks:monitoring:AlignColumns", `The samples table already has output column(s): ${clash.join(", ")}.`);
-  // The clock: numbers (in timeUnit) or Dates (seconds from the first scan).
-  const scanTimes = s.get("ScanTime");
-  const dates = scanTimes[0] instanceof Date;
-  if (!dates && !scanTimes.every((t) => t === null || isNumber(t))) throw failWith("patworks:monitoring:AlignClock", "ScanTime must be numbers or Dates.");
-  const unit = UNIT_SECONDS[o.timeUnit];
-  const origin = dates ? scanTimes[0].getTime() : 0;
-  const perUnit = dates ? unit : 1;
-  const internal = (values, name) =>
-    values.map((t) => {
-      if (t === null || t === undefined) return NaN;
-      if (dates ? !(t instanceof Date) : !isNumber(t)) throw failWith("patworks:monitoring:AlignClock", `${name} does not use the clock of ScanTime (${dates ? "Dates" : "numbers"}): use numbers or Dates throughout.`);
-      return dates ? (t.getTime() - origin) / 1000 : t;
-    });
-  const back = (v) => (Number.isNaN(v) ? (dates ? null : NaN) : dates ? new Date(origin + v * 1000) : v);
-  const span = (value, name, positive) => {
-    if (!isNumber(value)) throw failWith("patworks:monitoring:AlignWindow", `${name} must be a real number.`);
-    if (!Number.isFinite(value) || (positive && value <= 0)) throw failWith("patworks:monitoring:AlignWindow", positive ? `${name} must be positive and finite.` : `${name} must be finite.`);
-    return value * perUnit;
-  };
-  const lag = span(o.lag, "Lag", false);
-  const width = span(window, "The window", true);
-  let present = 0;
-  const text = {
-    scanRun: identifierList(s.get("RunID"), "RunID"),
-    scanId: identifierList(s.get("ScanID"), "ScanID"),
-    sampleRun: identifierList(a.get("RunID"), "RunID"),
-    sampleId: identifierList(a.get("SampleID"), "SampleID"),
-  };
-  const scanT = internal(scanTimes, "ScanTime");
-  let start = [];
-  let end = [];
-  if (hasStart) {
-    present |= 1;
-    start = internal(s.get("ExposureStart"), "ExposureStart");
-    end = internal(s.get("ExposureEnd"), "ExposureEnd");
-  }
-  let excluded = [];
-  if (s.find("Excluded")) {
-    excluded = s.get("Excluded");
-    if (!excluded.every((v) => typeof v === "boolean")) throw failWith("patworks:monitoring:AlignColumns", "Excluded must be a logical column.");
-    present |= 2;
-  }
-  let sequence = [];
-  if (s.find("Sequence")) {
-    sequence = s.get("Sequence");
-    if (!sequence.every(isNumber)) throw failWith("patworks:monitoring:AlignID", "Sequence must be a finite numeric column.");
-    present |= 4;
-  }
-  const sampleT = internal(a.get("SampleTime"), "SampleTime");
-  let available = [];
-  if (hasAvailable) {
-    available = internal(a.get("AvailableTime"), "AvailableTime");
-    present |= 8;
-  }
-  if (a.find("Role")) {
-    const roles = a.get("Role");
-    if (!roles.every((r) => typeof r === "string")) throw failWith("patworks:monitoring:AlignRole", 'Role must be "calibration" or "evaluation" for every sample.');
-    text.role = roles;
-    present |= 16;
-  }
-  let sampleValue = [];
-  const valueColumn = a.get("Value");
-  if (valueColumn && valueColumn.every((v) => v === null || isNumber(v))) {
-    sampleValue = valueColumn.map(nanOf);
-    present |= 32;
-  }
-  let predictionTime = [];
-  if (hasPredictions) {
-    const p = tableColumns(o.predictionTimes, "PredictionTimes");
-    requireColumns(p, ["RunID", "Time"], "PredictionTimes");
-    text.predictionRun = identifierList(p.get("RunID"), "RunID");
-    predictionTime = internal(p.get("Time"), "PredictionTimes.Time");
-    present |= 64;
-  }
-  let values = { data: [], cols: 1 };
-  if (o.values !== undefined && o.values !== null) {
-    const v = o.values.X ? spectraInput(o.values, "values") : monitorMatrixInput(o.values, "values");
-    values = { data: Array.from(v.X ?? v.data), cols: v.cols, rows: v.rows };
-    if (values.rows !== s.rows) throw failWith("patworks:monitoring:AlignValues", `Values must have one row per scan (${s.rows} rows).`);
-    present |= 128;
-  }
-  await extras();
-  const out = monitoringCall(() =>
-    xengine().alignMeasurements(JSON.stringify(text), Float64Array.from(scanT), Float64Array.from(start), Float64Array.from(end), Uint8Array.from(excluded, Number), Float64Array.from(sequence), Float64Array.from(sampleT), Float64Array.from(available), Float64Array.from(sampleValue), Float64Array.from(predictionTime), present, Float64Array.from(values.data), values.cols, lag, width, o.aggregation, o.minScans, o.minCoverage, o.causal),
-  );
-  let r;
-  let averagedData;
-  try {
-    r = JSON.parse(out.json);
-    averagedData = out.averaged;
-  } finally {
-    out.free();
-  }
-  const sampleRows = Array.from({ length: a.rows }, (_, i) => Object.fromEntries(Object.keys(a.columns).filter((k) => k !== "__rows").map((k) => [k, a.columns[k][i]])));
-  const matched = sampleRows.map((row, i) => {
-    const m = {
-      ...row,
-      correctedTime: back(nanOf(r.correctedTime[i])),
-      windowStart: back(nanOf(r.windowStart[i])),
-      windowEnd: back(nanOf(r.windowEnd[i])),
-      numScans: r.numScans[i],
-      coverage: nanOf(r.coverage[i]),
-      adequate: r.adequate[i],
-      status: r.status[i],
-      reason: r.reason[i],
+export function alignMeasurements(...args) {
+  const run = async (scans, samples, window, options = {}) => {
+    requireEngine();
+    const o = { lag: 0, timeUnit: "seconds", aggregation: "mean", minScans: 1, minCoverage: 0, causal: false, ...monitoringOptions("alignMeasurements", options, ALIGN_OPTIONS) };
+    if (!Object.hasOwn(UNIT_SECONDS, o.timeUnit)) throw failWith("MATLAB:validators:mustBeMember", `timeUnit must be "seconds", "minutes" or "hours"; got ${shown(o.timeUnit)}.`);
+    if (!["mean", "overlap"].includes(o.aggregation)) throw failWith("MATLAB:validators:mustBeMember", `aggregation must be "mean" or "overlap"; got ${shown(o.aggregation)}.`);
+    if (!isNumber(o.minScans) || !Number.isInteger(o.minScans) || o.minScans < 1) throw failWith("MATLAB:validators:mustBeInteger", `minScans must be a positive whole number; got ${shown(o.minScans)}.`);
+    if (!isNumber(o.minCoverage) || !(o.minCoverage >= 0 && o.minCoverage <= 1)) throw failWith("MATLAB:validators:mustBeLessThanOrEqual", `minCoverage must be a number from 0 to 1; got ${shown(o.minCoverage)}.`);
+    if (typeof o.causal !== "boolean") throw failWith("MATLAB:validators:mustBeA", "causal must be true or false.");
+    const s = tableColumns(scans, "scans");
+    const a = tableColumns(samples, "samples");
+    requireColumns(s, ["RunID", "ScanID", "ScanTime"], "scans");
+    requireColumns(a, ["RunID", "SampleID", "SampleTime"], "samples");
+    if (s.rows === 0) throw failWith("patworks:monitoring:AlignClock", "Supply at least one scan.");
+    const hasStart = Boolean(s.find("ExposureStart"));
+    if (hasStart !== Boolean(s.find("ExposureEnd"))) throw failWith("patworks:monitoring:AlignExposure", "Give both ExposureStart and ExposureEnd, or neither.");
+    const hasAvailable = Boolean(a.find("AvailableTime")) || a.empty;
+    // A table with no columns (PATworks' default table()) means every scan.
+    const hasPredictions = o.predictionTimes !== undefined && o.predictionTimes !== null && tableColumns(o.predictionTimes, "PredictionTimes").width > 0;
+    if (hasPredictions && !o.causal) throw failWith("patworks:monitoring:AlignCausal", "PredictionTimes needs Causal=true.");
+    const clash = ALIGN_RESERVED.filter((name) => a.find(name));
+    if (clash.length) throw failWith("patworks:monitoring:AlignColumns", `The samples table already has output column(s): ${clash.join(", ")}.`);
+    // The clock: numbers (in timeUnit) or Dates (seconds from the first scan).
+    const scanTimes = s.get("ScanTime");
+    const dates = scanTimes[0] instanceof Date;
+    if (!dates && !scanTimes.every((t) => t === null || isNumber(t))) throw failWith("patworks:monitoring:AlignClock", "ScanTime must be numbers or Dates.");
+    const unit = UNIT_SECONDS[o.timeUnit];
+    const origin = dates ? scanTimes[0].getTime() : 0;
+    const perUnit = dates ? unit : 1;
+    const internal = (values, name) =>
+      values.map((t) => {
+        if (t === null || t === undefined) return NaN;
+        if (dates ? !(t instanceof Date) : !isNumber(t)) throw failWith("patworks:monitoring:AlignClock", `${name} does not use the clock of ScanTime (${dates ? "Dates" : "numbers"}): use numbers or Dates throughout.`);
+        return dates ? (t.getTime() - origin) / 1000 : t;
+      });
+    const back = (v) => (Number.isNaN(v) ? (dates ? null : NaN) : dates ? new Date(origin + v * 1000) : v);
+    const span = (value, name, positive) => {
+      if (!isNumber(value)) throw failWith("patworks:monitoring:AlignWindow", `${name} must be a real number.`);
+      if (!Number.isFinite(value) || (positive && value <= 0)) throw failWith("patworks:monitoring:AlignWindow", positive ? `${name} must be positive and finite.` : `${name} must be finite.`);
+      return value * perUnit;
     };
-    if (r.usableFrom) {
-      m.usableFrom = back(nanOf(r.usableFrom[i]));
-      m.updateStatus = r.updateStatus[i];
-    }
-    return m;
-  });
-  const scanIds = s.get("ScanID");
-  const sampleIds = a.get("SampleID");
-  const runs = a.get("RunID");
-  const audit = r.audit.map(([i, j, included, weight, overlap, note]) => {
-    const row = {
-      runId: runs[i],
-      sampleId: sampleIds[i],
-      scanId: j < 0 ? null : scanIds[j],
-      scanRow: j < 0 ? null : j,
-      included,
-      weight: nanOf(weight),
-      overlap: Number.isNaN(nanOf(overlap)) ? NaN : nanOf(overlap) / perUnit,
-      scanTime: j < 0 ? back(NaN) : back(scanT[j]),
+    const lag = span(o.lag, "Lag", false);
+    const width = span(window, "The window", true);
+    let present = 0;
+    const text = {
+      scanRun: identifierList(s.get("RunID"), "RunID"),
+      scanId: identifierList(s.get("ScanID"), "ScanID"),
+      sampleRun: identifierList(a.get("RunID"), "RunID"),
+      sampleId: identifierList(a.get("SampleID"), "SampleID"),
     };
+    const scanT = internal(scanTimes, "ScanTime");
+    let start = [];
+    let end = [];
     if (hasStart) {
-      row.exposureStart = j < 0 ? back(NaN) : back(start[j]);
-      row.exposureEnd = j < 0 ? back(NaN) : back(end[j]);
+      present |= 1;
+      start = internal(s.get("ExposureStart"), "ExposureStart");
+      end = internal(s.get("ExposureEnd"), "ExposureEnd");
     }
-    Object.assign(row, {
-      sampleTime: back(sampleT[i]),
-      correctedTime: back(nanOf(r.correctedTime[i])),
-      windowStart: back(nanOf(r.windowStart[i])),
-      windowEnd: back(nanOf(r.windowEnd[i])),
-      lag: lag / perUnit,
-      coverage: nanOf(r.coverage[i]),
-      note,
-    });
-    return row;
-  });
-  const averaged = present & 128 ? { X: Float64Array.from(averagedData), rows: a.rows, cols: values.cols } : null;
-  let availability = null;
-  if (r.availability) {
-    const runOfScan = s.get("RunID");
-    const predictionRuns = hasPredictions ? tableColumns(o.predictionTimes, "PredictionTimes").get("RunID") : null;
-    availability = r.availability.map(([, scan, time, ready, pending, latest, latestValue], k) => {
-      const row = {
-        runId: scan >= 0 ? runOfScan[scan] : predictionRuns[k],
-        scanId: scan >= 0 ? scanIds[scan] : null,
-        time: back(nanOf(time)),
-        numAvailable: ready.length,
-        availableSampleIds: ready.map((i) => sampleIds[i]),
-        numPending: pending.length,
-        pendingSampleIds: pending.map((i) => sampleIds[i]),
-        latestSampleId: latest >= 0 ? sampleIds[latest] : null,
+    let excluded = [];
+    if (s.find("Excluded")) {
+      excluded = s.get("Excluded");
+      if (!excluded.every((v) => typeof v === "boolean")) throw failWith("patworks:monitoring:AlignColumns", "Excluded must be a logical column.");
+      present |= 2;
+    }
+    let sequence = [];
+    if (s.find("Sequence")) {
+      sequence = s.get("Sequence");
+      if (!sequence.every(isNumber)) throw failWith("patworks:monitoring:AlignID", "Sequence must be a finite numeric column.");
+      present |= 4;
+    }
+    const sampleT = internal(a.get("SampleTime"), "SampleTime");
+    let available = [];
+    if (hasAvailable) {
+      available = internal(a.get("AvailableTime"), "AvailableTime");
+      present |= 8;
+    }
+    if (a.find("Role")) {
+      const roles = a.get("Role");
+      if (!roles.every((r) => typeof r === "string")) throw failWith("patworks:monitoring:AlignRole", 'Role must be "calibration" or "evaluation" for every sample.');
+      text.role = roles;
+      present |= 16;
+    }
+    let sampleValue = [];
+    const valueColumn = a.get("Value");
+    if (valueColumn && valueColumn.every((v) => v === null || isNumber(v))) {
+      sampleValue = valueColumn.map(nanOf);
+      present |= 32;
+    }
+    let predictionTime = [];
+    if (hasPredictions) {
+      const p = tableColumns(o.predictionTimes, "PredictionTimes");
+      requireColumns(p, ["RunID", "Time"], "PredictionTimes");
+      text.predictionRun = identifierList(p.get("RunID"), "RunID");
+      predictionTime = internal(p.get("Time"), "PredictionTimes.Time");
+      present |= 64;
+    }
+    let values = { data: [], cols: 1 };
+    if (o.values !== undefined && o.values !== null) {
+      const v = o.values.X ? spectraInput(o.values, "values") : monitorMatrixInput(o.values, "values");
+      values = { data: Array.from(v.X ?? v.data), cols: v.cols, rows: v.rows };
+      if (values.rows !== s.rows) throw failWith("patworks:monitoring:AlignValues", `Values must have one row per scan (${s.rows} rows).`);
+      present |= 128;
+    }
+    const out = monitoringCall(() =>
+      xengine().alignMeasurements(JSON.stringify(text), Float64Array.from(scanT), Float64Array.from(start), Float64Array.from(end), Uint8Array.from(excluded, Number), Float64Array.from(sequence), Float64Array.from(sampleT), Float64Array.from(available), Float64Array.from(sampleValue), Float64Array.from(predictionTime), present, Float64Array.from(values.data), values.cols, lag, width, o.aggregation, o.minScans, o.minCoverage, o.causal),
+    );
+    let r;
+    let averagedData;
+    try {
+      r = JSON.parse(out.json);
+      averagedData = out.averaged;
+    } finally {
+      out.free();
+    }
+    const sampleRows = Array.from({ length: a.rows }, (_, i) => Object.fromEntries(Object.keys(a.columns).filter((k) => k !== "__rows").map((k) => [k, a.columns[k][i]])));
+    const matched = sampleRows.map((row, i) => {
+      const m = {
+        ...row,
+        correctedTime: back(nanOf(r.correctedTime[i])),
+        windowStart: back(nanOf(r.windowStart[i])),
+        windowEnd: back(nanOf(r.windowEnd[i])),
+        numScans: r.numScans[i],
+        coverage: nanOf(r.coverage[i]),
+        adequate: r.adequate[i],
+        status: r.status[i],
+        reason: r.reason[i],
       };
-      if (present & 32) row.latestValue = nanOf(latestValue);
+      if (r.usableFrom) {
+        m.usableFrom = back(nanOf(r.usableFrom[i]));
+        m.updateStatus = r.updateStatus[i];
+      }
+      return m;
+    });
+    const scanIds = s.get("ScanID");
+    const sampleIds = a.get("SampleID");
+    const runs = a.get("RunID");
+    const audit = r.audit.map(([i, j, included, weight, overlap, note]) => {
+      const row = {
+        runId: runs[i],
+        sampleId: sampleIds[i],
+        scanId: j < 0 ? null : scanIds[j],
+        scanRow: j < 0 ? null : j,
+        included,
+        weight: nanOf(weight),
+        overlap: Number.isNaN(nanOf(overlap)) ? NaN : nanOf(overlap) / perUnit,
+        scanTime: j < 0 ? back(NaN) : back(scanT[j]),
+      };
+      if (hasStart) {
+        row.exposureStart = j < 0 ? back(NaN) : back(start[j]);
+        row.exposureEnd = j < 0 ? back(NaN) : back(end[j]);
+      }
+      Object.assign(row, {
+        sampleTime: back(sampleT[i]),
+        correctedTime: back(nanOf(r.correctedTime[i])),
+        windowStart: back(nanOf(r.windowStart[i])),
+        windowEnd: back(nanOf(r.windowEnd[i])),
+        lag: lag / perUnit,
+        coverage: nanOf(r.coverage[i]),
+        note,
+      });
       return row;
     });
-  }
-  return {
-    matched,
-    audit,
-    weights: { rows: a.rows, cols: s.rows, entries: r.weights },
-    averaged,
-    availability,
-    settings: {
-      lag: lag / perUnit,
-      window: width / perUnit,
-      timeUnit: o.timeUnit,
-      aggregation: o.aggregation,
-      minScans: o.minScans,
-      minCoverage: o.minCoverage,
-      causal: o.causal,
-      clock: dates ? "datetime" : "numeric",
-      boundary: "[CorrectedTime - Window/2, CorrectedTime + Window/2): start included, end excluded",
-    },
+    const averaged = present & 128 ? { X: Float64Array.from(averagedData), rows: a.rows, cols: values.cols } : null;
+    let availability = null;
+    if (r.availability) {
+      const runOfScan = s.get("RunID");
+      const predictionRuns = hasPredictions ? tableColumns(o.predictionTimes, "PredictionTimes").get("RunID") : null;
+      availability = r.availability.map(([, scan, time, ready, pending, latest, latestValue], k) => {
+        const row = {
+          runId: scan >= 0 ? runOfScan[scan] : predictionRuns[k],
+          scanId: scan >= 0 ? scanIds[scan] : null,
+          time: back(nanOf(time)),
+          numAvailable: ready.length,
+          availableSampleIds: ready.map((i) => sampleIds[i]),
+          numPending: pending.length,
+          pendingSampleIds: pending.map((i) => sampleIds[i]),
+          latestSampleId: latest >= 0 ? sampleIds[latest] : null,
+        };
+        if (present & 32) row.latestValue = nanOf(latestValue);
+        return row;
+      });
+    }
+    return {
+      matched,
+      audit,
+      weights: { rows: a.rows, cols: s.rows, entries: r.weights },
+      averaged,
+      availability,
+      settings: {
+        lag: lag / perUnit,
+        window: width / perUnit,
+        timeUnit: o.timeUnit,
+        aggregation: o.aggregation,
+        minScans: o.minScans,
+        minCoverage: o.minCoverage,
+        causal: o.causal,
+        clock: dates ? "datetime" : "numeric",
+        boundary: "[CorrectedTime - Window/2, CorrectedTime + Window/2): start included, end excluded",
+      },
+    };
   };
+  return viaExtras(run, this, args);
 }
 
 // ------------------------------------------- OPUS, MRSpectra and tidy tables

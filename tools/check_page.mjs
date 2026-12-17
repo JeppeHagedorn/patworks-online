@@ -1006,6 +1006,31 @@ const swSource = readFileSync(join(web, "sw.js"), "utf8");
 const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/,\s*\]/, "]"));
 const served = listFiles(web).filter((file) => file !== "sw.js").sort();
 check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
+// A refresh that gets the engine's two modules from different builds (a
+// deploy in progress, a cache serving files of mixed age) is refused: the
+// files must match pkg/build.json, and no copy is marked complete.
+{
+  const mixedContext = await browser.newContext();
+  const mixed = await mixedContext.newPage();
+  const extra = readFileSync(join(web, "pkg/patworks_extra_bg.wasm"));
+  await mixedContext.route("**/pkg/patworks_extra_bg.wasm", (route) =>
+    route.fulfill({ status: 200, contentType: "application/wasm", body: Buffer.concat([extra, Buffer.from([0])]) }),
+  );
+  await mixed.goto(`${origin}/patworks-online/?lv=4`);
+  await mixed.waitForFunction(() => /could not be updated/.test(document.getElementById("offline-status").textContent), null, { timeout: 30000 });
+  check(
+    "offline: a refresh with engine files of two builds is refused, and no copy is saved",
+    [
+      /patworks_extra_bg\.wasm is not from the build/.test(await mixed.textContent("#offline-status")),
+      await mixed.evaluate(async () => {
+        for (const name of await caches.keys()) if (await (await caches.open(name)).match("__complete__")) return "complete copy saved";
+        return "no complete copy";
+      }),
+    ],
+    [true, "no complete copy"],
+  );
+  await mixedContext.close();
+}
 const offlineContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
 const offline = await offlineContext.newPage();
 offline.on("pageerror", (error) => errors.push(`offline: ${error.message}`));

@@ -1842,6 +1842,28 @@ export class MlrModel {
         return ret;
     }
     /**
+     * The model `state()` describes, the same bit for bit.
+     * @param {Float64Array} state
+     * @returns {MlrModel}
+     */
+    static fromState(state) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(state, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.mlrmodel_fromState(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return MlrModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * regressionInfluence (or, with `detector`, CooksDistance with
      * `threshold`, NaN for 4/N) of the calibration rows `x` (model
      * input) and their responses `y` (rows x q). `components`:
@@ -2332,6 +2354,28 @@ export class PcrModel {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_pcrmodel_free(ptr, 0);
+    }
+    /**
+     * The model `state()` describes, the same bit for bit.
+     * @param {Float64Array} state
+     * @returns {PcrModel}
+     */
+    static fromState(state) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(state, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.pcrmodel_fromState(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return PcrModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     /**
      * A x rows predictions, row `a` with `a + 1` components, row-major.
@@ -3451,6 +3495,28 @@ export class PlsModel {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_plsmodel_free(ptr, 0);
+    }
+    /**
+     * The model `state()` describes, the same bit for bit.
+     * @param {Float64Array} state
+     * @returns {PlsModel}
+     */
+    static fromState(state) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(state, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.plsmodel_fromState(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return PlsModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     /**
      * Outlier statistics of the calibration rows `x` (those the model was

@@ -33,6 +33,7 @@ const ASSETS = [
   "pkg/patworks_wasm_bg.wasm",
   "pkg/patworks_extra.js",
   "pkg/patworks_extra_bg.wasm",
+  "pkg/build.json",
   "data/beer.json",
   "data/bench-reference.json",
   "bench.html",
@@ -58,6 +59,25 @@ async function currentCopy() {
 
 let refreshing = null;
 
+/**
+ * The engine's files must all come from one build (the start module and the
+ * extras module are loaded separately and must match): pkg/build.json, written
+ * by tools/build.sh, lists the SHA-256 of each. A refresh that fetched files
+ * of two builds (a deploy in progress, a cache serving files of mixed age) is
+ * refused, and the previous copy is kept.
+ */
+async function checkBuild(bodies) {
+  const body = (path) => bodies.find(([p]) => p === path)?.[2];
+  const manifest = body("pkg/build.json");
+  if (!manifest) return;
+  const { files } = JSON.parse(new TextDecoder().decode(manifest));
+  for (const [name, sha256] of Object.entries(files)) {
+    const bytes = body(`pkg/${name}`);
+    const digest = bytes && Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+    if (digest !== sha256) throw new Error(`pkg/${name} is not from the build pkg/build.json describes (an update is under way; try again later)`);
+  }
+}
+
 /** Fetch every file in full, store them in a new cache, then mark it complete. */
 function refreshAll() {
   refreshing ??= (async () => {
@@ -67,9 +87,10 @@ function refreshAll() {
         if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
         // The whole body before anything is stored.
         const body = await response.arrayBuffer();
-        return [path, new Response(body, { status: 200, headers: response.headers })];
+        return [path, new Response(body, { status: 200, headers: response.headers }), body];
       }),
     );
+    await checkBuild(bodies);
     const name = `${PREFIX}${new Date().toISOString()}`;
     const cache = await caches.open(name);
     try {

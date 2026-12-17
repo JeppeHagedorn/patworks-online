@@ -24,6 +24,7 @@ mod classification;
 mod diagnostics;
 mod monitoring;
 mod plsfam;
+mod state;
 mod transfer;
 #[cfg(feature = "extra")]
 mod workflows;

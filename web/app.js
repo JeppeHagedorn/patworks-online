@@ -2687,7 +2687,9 @@ async function start(saved) {
         if (!response.ok) throw new Error(`data/beer.json answered HTTP ${response.status}`);
         return response.json();
       }),
-      pw.load(),
+      // The extras module is not needed for the page's analysis: it loads
+      // when a script first needs it (and the offline copy has it already).
+      pw.load({ prefetch: false }),
     ]);
     study = prepareStudy(json);
     studyDataset = pw.datasets.fromJSON(json);

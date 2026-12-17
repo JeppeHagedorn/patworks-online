@@ -1472,6 +1472,23 @@ export class MlrModel {
         const ret = wasm.mlrmodel_intercept(this.__wbg_ptr);
         return ret;
     }
+    /**
+     * The fitted model as numbers, for `fromState` in another module.
+     * @returns {Float64Array}
+     */
+    state() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.mlrmodel_state(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
 }
 
 const OutlierOutputFinalization = (typeof FinalizationRegistry === 'undefined')
@@ -1880,6 +1897,23 @@ export class PcrModel {
         wasm.__wbg_pcrmodel_free(ptr, 0);
     }
     /**
+     * The fitted model as numbers, for `fromState` in another module.
+     * @returns {Float64Array}
+     */
+    state() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pcrmodel_state(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * A x rows predictions, row `a` with `a + 1` components, row-major.
      * @param {Float64Array} x
      * @param {number} rows
@@ -2214,6 +2248,23 @@ export class PlsModel {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_plsmodel_free(ptr, 0);
+    }
+    /**
+     * The fitted model as numbers, for `fromState` in another module.
+     * @returns {Float64Array}
+     */
+    state() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.plsmodel_state(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     /**
      * Outlier statistics of the calibration rows `x` (those the model was
