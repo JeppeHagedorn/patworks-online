@@ -126,13 +126,32 @@
     </div>
     <button type="button" id="restore-sample" hidden>Restore to calibration</button>
     <button type="button" id="selection-clear" hidden>Clear selection</button>
+    <details class="curation-form-panel" id="curation-form-panel">
+      <summary>Exclude by id or range</summary>
+      <div class="curation-form">
+        <div class="row">
+          <select id="exclude-id" aria-label="Calibration sample to exclude"></select>
+          <input type="text" id="exclude-id-reason" maxlength="200" placeholder="Reason (optional)" aria-label="Reason for excluding it (optional)" autocomplete="off">
+          <button type="button" id="exclude-id-button">Exclude sample</button>
+        </div>
+        <div class="row">
+          <span class="inline">Variables<span id="curation-form-axis"></span></span>
+          <input type="number" id="range-from" step="any" aria-label="Exclude variables from">
+          <span class="dash">to</span>
+          <input type="number" id="range-to" step="any" aria-label="Exclude variables to">
+          <button type="button" id="exclude-range-button">Exclude range</button>
+        </div>
+      </div>
+    </details>
   </section>
 
-  <section class="curation" id="curation" aria-label="Curation" hidden>
-    <p id="curation-summary"></p>
-    <ul class="curation-list" id="curation-list"></ul>
+  <section class="curation" id="curation" aria-labelledby="curation-title" hidden>
+    <p class="curation-head"><span class="curation-title" id="curation-title" tabindex="-1">Curation</span> <span id="curation-summary"></span></p>
+    <ul class="curation-list" id="curation-list" aria-label="Excluded now" hidden></ul>
     <p class="code-status" id="curation-status" aria-live="polite"></p>
-    <details id="curation-log-panel" hidden><summary id="curation-log-title">Curation log</summary><ol class="curation-log" id="curation-log"></ol></details>
+    <div class="curation-more">
+      <details id="curation-log-panel" hidden><summary id="curation-log-title">Curation log</summary><ol class="curation-log" id="curation-log"></ol></details>
+    </div>
   </section>
 
   <section class="card wide">
@@ -254,7 +273,7 @@
     <details id="test-table-panel">
       <summary>Table: test set predictions</summary>
       <div class="table-scroll"><table id="table-test"></table></div>
-      <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint" id="csv-hint">All 60 beers: id, role, source row, measured, predicted, residual and share of the squared test error, at full precision.</span></p>
+      <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint" id="csv-hint">All 60 beers: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits, at full precision (as Export: Predictions).</span></p>
     </details>
     <details id="export-panel">
       <summary>Export: predictions, outliers, coefficients, PCA (CSV)</summary>

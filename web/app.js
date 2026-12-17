@@ -106,7 +106,17 @@ function apiSteps(token, ranges = null) {
 let sgWindowChoice = 15;
 
 const slug = (text) => String(text ?? "").replace(/\.[a-z]+$/i, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "study";
-const csvCell = (text) => (/[",\r\n]/.test(text) ? `"${String(text).replace(/"/g, '""')}"` : text);
+/**
+ * A text cell of an exported CSV file (ids, reasons): a cell that a
+ * spreadsheet would read as a formula (starting with =, +, -, @, a tab or a
+ * carriage return) gets a leading apostrophe, as OWASP's CSV-injection
+ * guidance says, then RFC 4180 quoting. Numbers are never written through
+ * this, so they stay numbers.
+ */
+const csvCell = (value) => {
+  const text = /^[=+\-@\t\r]/.test(String(value)) ? `'${value}` : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
 const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
 const testHidden = () => state.blind && !state.revealed;
 /** Session snapshot (hot reload): the state, and which study it belongs to. */
@@ -284,29 +294,99 @@ const EXPOSURE_KINDS = new Set([
   "variables excluded after test results were seen",
   "variables restored after test results were seen",
 ]);
-const MAX_EXPOSURES = 1000;
+// How many entries a saved analysis may add to a log. Entries this browser
+// recorded are never dropped or changed to make room.
+const MAX_IMPORTED = 1000;
+// A file's entries dated later than this ahead of the clock are refused.
+const FUTURE_SLACK_MS = 24 * 3600 * 1000;
+
+const cleanTime = (at) => (typeof at === "string" && Number.isFinite(Date.parse(at)) ? new Date(Date.parse(at)).toISOString() : null);
+
+/**
+ * Where a log entry came from, kept with it: `imported` names the saved
+ * analysis it was copied from (absent: recorded in this browser), and
+ * `conflict` marks a copied entry whose time and subject match an entry
+ * this browser holds but whose content differs.
+ */
+function withProvenance(clean, entry) {
+  if (typeof entry.imported === "string" && entry.imported) clean.imported = cleanReason(entry.imported) || "a saved analysis";
+  if (clean.imported && entry.conflict === true) clean.conflict = true;
+  return clean;
+}
+const provenanceText = (entry) =>
+  entry.imported ? ` (from ${entry.imported}${entry.conflict ? "; differs from this browser's entry of the same time, which is kept" : ""})` : "";
 
 /** A log entry as stored, or null when it is malformed. */
 function cleanEntry(entry) {
   if (!entry || typeof entry !== "object") return null;
-  const at = typeof entry.at === "string" && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null;
+  const at = cleanTime(entry.at);
   const how = typeof entry.how === "string" && EXPOSURE_KINDS.has(entry.how) ? entry.how : null;
   const model = typeof entry.model === "string" && entry.model.length <= 300 ? entry.model : null;
   const key = typeof entry.key === "string" && entry.key.length <= 300 ? entry.key : "";
-  return at && how && model ? { at, how, model, key } : null;
+  return at && how && model ? withProvenance({ at, how, model, key }, entry) : null;
 }
 
-/** The union of exposure logs, one entry per (time, model, kind), oldest first. */
-function mergeLogs(...logs) {
-  const byIdentity = new Map();
+/** Entries without where they came from: two copies of one record compare equal. */
+const contentOf = ({ imported, conflict, ...entry }) => JSON.stringify(entry);
+
+/**
+ * Logs held in this browser (storage, other tabs, memory) merged: every
+ * entry once, oldest first. Nothing is dropped: only files are capped.
+ */
+function mergeHeld(logs, clean) {
+  const byContent = new Map();
   for (const log of logs) {
     for (const raw of Array.isArray(log) ? log : []) {
-      const entry = cleanEntry(raw);
-      if (entry) byIdentity.set(`${entry.at}|${entry.key}|${entry.how}`, entry);
+      const entry = clean(raw);
+      if (entry && !byContent.has(JSON.stringify(entry))) byContent.set(JSON.stringify(entry), entry);
     }
   }
-  return [...byIdentity.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_EXPOSURES);
+  return [...byContent.values()].sort((a, b) => a.at.localeCompare(b.at));
 }
+
+/** The union of exposure logs held in this browser, oldest first. */
+const mergeLogs = (...logs) => mergeHeld(logs, cleanEntry);
+
+/**
+ * Add a saved analysis's log to the log this browser holds. Held entries
+ * never change: a file entry with the same content as one held is already
+ * there; one whose time and subject match a held entry but whose content
+ * differs (a changed reason, testSeen cleared, another model) is kept beside
+ * it, marked as a conflict; entries dated in the future are refused, and at
+ * most MAX_IMPORTED entries are added in all. Every added entry names the file.
+ */
+function importLog(held, incoming, { clean, identity, from }) {
+  const out = held.slice();
+  const contents = new Set(held.map(contentOf));
+  const identities = new Set(held.filter((e) => !e.imported).map(identity));
+  const room = Math.max(0, MAX_IMPORTED - held.filter((e) => e.imported).length);
+  const now = Date.now();
+  let added = 0;
+  let conflicts = 0;
+  let refused = 0;
+  for (const raw of Array.isArray(incoming) ? incoming : []) {
+    const entry = clean({ ...raw, imported: undefined, conflict: undefined });
+    if (!entry || Date.parse(entry.at) > now + FUTURE_SLACK_MS) {
+      refused++;
+      continue;
+    }
+    const content = contentOf(entry);
+    if (contents.has(content)) continue;
+    if (added >= room) {
+      refused++;
+      continue;
+    }
+    const conflict = identities.has(identity(entry));
+    out.push({ ...entry, imported: from, ...(conflict ? { conflict: true } : {}) });
+    contents.add(content);
+    added++;
+    if (conflict) conflicts++;
+  }
+  out.sort((a, b) => a.at.localeCompare(b.at));
+  return { log: out, added, conflicts, refused };
+}
+const exposureIdentity = (entry) => `${entry.at}|${entry.key}|${entry.how}`;
+const curationIdentity = (entry) => `${entry.at}|${entry.action}|${entry.id ?? entry.range.join("-")}`;
 
 function readStore() {
   try {
@@ -409,7 +489,7 @@ function updateBlind() {
     for (const entry of state.exposures) {
       const item = document.createElement("li");
       const time = new Date(entry.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
-      item.textContent = `${entry.model}: ${entry.how}, ${time}`;
+      item.textContent = `${entry.model}: ${entry.how}, ${time}${provenanceText(entry)}`;
       list.append(item);
     }
     parts.push(list);
@@ -422,7 +502,6 @@ function updateBlind() {
 // ---------------------------------------------------------------- curation
 
 const CURATION_ACTIONS = new Set(["excluded", "restored", "variables excluded", "variables restored"]);
-const MAX_CURATION = 1000;
 const MAX_REASON = 200;
 /** Free text from a person or a file: one line, no control characters, at most 200 characters. */
 const cleanReason = (text) =>
@@ -433,7 +512,7 @@ const sameRange = (a, b) => Math.min(...a) === Math.min(...b) && Math.max(...a) 
 /** A curation log entry as stored, or null when it is malformed. */
 function cleanCurationEntry(entry) {
   if (!entry || typeof entry !== "object") return null;
-  const at = typeof entry.at === "string" && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null;
+  const at = cleanTime(entry.at);
   const action = typeof entry.action === "string" && CURATION_ACTIONS.has(entry.action) ? entry.action : null;
   if (!at || !action) return null;
   const clean = { at, action, reason: cleanReason(entry.reason), testSeen: entry.testSeen === true };
@@ -444,22 +523,35 @@ function cleanCurationEntry(entry) {
     if (typeof entry.id !== "string" || !entry.id || entry.id.length > 300) return null;
     clean.id = entry.id;
   }
-  return clean;
+  // `file`: this browser made the change by opening that saved analysis.
+  if (typeof entry.file === "string" && entry.file) clean.file = cleanReason(entry.file);
+  return withProvenance(clean, entry);
 }
 
-/** The union of curation logs, one entry per (time, action, sample or range), oldest first. */
-function mergeCurationLogs(...logs) {
-  const byIdentity = new Map();
-  for (const log of logs) {
-    for (const raw of Array.isArray(log) ? log : []) {
-      const entry = cleanCurationEntry(raw);
-      if (entry) byIdentity.set(`${entry.at}|${entry.action}|${entry.id ?? entry.range.join("-")}`, entry);
-    }
+/** This browser's curation logs (storage, other tabs, memory) merged; duplicates once, oldest first. */
+const mergeCurationLogs = (...logs) => mergeHeld(logs, cleanCurationEntry);
+
+/**
+ * The calibration ids and variable ranges excluded now: a replay of this
+ * browser's own decisions in the log, in time order. Entries copied from a
+ * saved analysis's log are history from elsewhere and change nothing; the
+ * changes that opening a file made here are logged as this browser's own.
+ */
+function replayCuration(log) {
+  const samples = new Map();
+  let ranges = [];
+  for (const entry of log) {
+    if (entry.imported) continue;
+    if (entry.action === "excluded") samples.set(entry.id, { id: entry.id, reason: entry.reason, at: entry.at });
+    else if (entry.action === "restored") samples.delete(entry.id);
+    else if (entry.action === "variables excluded" && !ranges.some((r) => sameRange(r, entry.range))) ranges.push(entry.range.slice());
+    else if (entry.action === "variables restored") ranges = ranges.filter((r) => !sameRange(r, entry.range));
   }
-  return [...byIdentity.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_CURATION);
+  const known = new Set(study.cal.ids);
+  return { excluded: study.cal.ids.filter((id) => samples.has(id)).map((id) => samples.get(id)).filter((e) => known.has(e.id)), excludedRanges: ranges };
 }
 
-/** Current exclusions from a file or storage: known calibration ids, once each; and ranges. */
+/** Current exclusions from a file: known calibration ids, once each. */
 function cleanExcluded(list, ignored = []) {
   const out = [];
   for (const entry of Array.isArray(list) ? list : []) {
@@ -468,8 +560,7 @@ function cleanExcluded(list, ignored = []) {
       ignored.push(id ?? "?");
       continue;
     }
-    const at = typeof entry.at === "string" && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null;
-    out.push({ id, reason: cleanReason(entry.reason), at });
+    out.push({ id, reason: cleanReason(entry.reason), at: cleanTime(entry.at) });
   }
   return out;
 }
@@ -498,47 +589,54 @@ function readCuration(key = study.info.key) {
 }
 
 /**
- * Write the curation of the study on screen. The stored log is merged in
- * first, so another tab can add to it but never shorten it.
+ * Write the curation log of the study on screen. The stored log (other
+ * tabs) is merged in first, so it can be added to but never shortened; the
+ * exclusions are a replay of it, so two tabs never overwrite each other.
  */
 function saveCuration() {
   const stored = readCuration();
   state.curationLog = mergeCurationLogs(stored?.log, state.curationLog);
-  curationRecords.set(info().key, { excluded: state.excluded.slice(), excludedRanges: state.excludedRanges.slice(), log: state.curationLog.slice() });
+  curationRecords.set(info().key, { log: state.curationLog.slice() });
   try {
-    localStorage.setItem(storeKey("curation"), JSON.stringify({ excluded: state.excluded, excludedRanges: state.excludedRanges, log: state.curationLog }));
+    localStorage.setItem(storeKey("curation"), JSON.stringify({ log: state.curationLog }));
   } catch {
-    // no storage: the session snapshot and saved analyses still carry it
+    // no storage: memory, the session snapshot and saved analyses still carry it
   }
   snapshot();
 }
 
-/** Restore the stored curation of the study on screen (on start and when switching studies). */
+/** Restore the curation of the study on screen (on start, when switching studies, and when another tab changes it). */
 function loadCuration() {
   const stored = readCuration();
   const record = curationRecords.get(info().key);
-  const source = record ?? stored;
-  state.excluded = cleanExcluded(source?.excluded);
-  state.excludedRanges = cleanRanges(source?.excludedRanges);
   state.curationLog = mergeCurationLogs(record?.log, stored?.log);
+  Object.assign(state, replayCuration(state.curationLog));
 }
 
-/** Have test results of this study been shown (now, or ever while the log ran)? */
-const testSeen = () => hasTest() && (!testHidden() || state.exposures.length > 0);
+/**
+ * Have test results of this study been shown: on screen now, or anything in
+ * the blind-mode log, this tab's or the one stored by another tab?
+ */
+const testSeen = () => hasTest() && (!testHidden() || state.exposures.length > 0 || (readStore()?.exposures?.length ?? 0) > 0 || readStore()?.revealed === true);
+
+const CURATION_HOW = { excluded: "sample excluded", restored: "sample restored", "variables excluded": "variables excluded", "variables restored": "variables restored" };
 
 /**
  * Log a curation decision. Once test results have been seen it also goes
- * into the blind-mode log (when that runs), so that a calibration changed
- * after looking at the test set is on record.
+ * into the blind-mode log (when that runs, here or in another tab), so that
+ * a calibration changed after looking at the test set is on record.
  */
 function logCuration(entry, words) {
   const seen = testSeen();
   const at = new Date().toISOString();
   state.curationLog = mergeCurationLogs(state.curationLog, [{ ...entry, at, testSeen: seen }]);
-  if (seen && state.audit && result) {
-    const how = { excluded: "sample excluded", restored: "sample restored", "variables excluded": "variables excluded", "variables restored": "variables restored" }[entry.action];
-    state.exposures.push({ at, how: `${how} after test results were seen`, model: `${modelText()}; ${words}`.slice(0, 300), key: `${modelKey()}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) });
+  const stored = readStore();
+  if (seen && (state.audit || stored?.audit) && result) {
+    state.audit = true;
+    state.exposures = mergeLogs(stored?.exposures, state.exposures);
+    state.exposures.push({ at, how: `${CURATION_HOW[entry.action]} after test results were seen`, model: `${modelText()}; ${words}`.slice(0, 300), key: `${modelKey()}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) });
     saveExposures();
+    updateBlind();
   }
   saveCuration();
 }
@@ -557,53 +655,75 @@ function curationStatus(text) {
   updateCuration();
 }
 
-function excludeSample(index, reasonText) {
+/** Keep the keyboard where the person is: `target` (an element or id) once the panel is drawn. */
+function focusLater(target) {
+  const element = typeof target === "string" ? $(target) : target;
+  if (element && !element.hidden) element.focus({ preventScroll: false });
+}
+
+function excludeSample(index, reasonText, { focus = "restore-sample" } = {}) {
   const id = study.cal.ids[index];
-  if (exclusionOf(id)) return;
+  if (exclusionOf(id)) {
+    curationStatus(`${id} is already excluded.`);
+    return false;
+  }
   const { remaining, needed } = remainingRows([...state.excluded.map((e) => e.id), id]);
   if (remaining < needed) {
     curationStatus(`${id} was not excluded: ${remaining} calibration ${remaining === 1 ? info().noun : info().nouns} would be left, and this cross-validation needs at least ${needed}.`);
-    return;
+    return false;
   }
   const reason = cleanReason(reasonText);
   state.excluded = [...state.excluded, { id, reason, at: new Date().toISOString() }];
   logCuration({ action: "excluded", id, reason }, `excluded ${id}${quoted(reason)}`);
   $("exclude-reason").value = "";
   curationStatus(`${id} excluded from calibration; it is now predicted as a new sample.`);
+  updateSelection();
+  if (focus) focusLater(focus);
   compute();
+  return true;
 }
 
-function restoreSample(id) {
+function restoreSample(id, { focus = null } = {}) {
   if (!exclusionOf(id)) return;
   state.excluded = state.excluded.filter((entry) => entry.id !== id);
   logCuration({ action: "restored", id, reason: "" }, `restored ${id}`);
   curationStatus(`${id} is back in the calibration.`);
+  updateSelection();
+  if (focus) focusLater(focus);
   compute();
 }
 
 /** Exclude the variables from `a` to `b` (axis units, snapped to the axis) inside the window. */
 function excludeRange(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    curationStatus("Give both ends of the range to exclude.");
+    return false;
+  }
   const i = nearestIndex(study.axis, a);
   const j = nearestIndex(study.axis, b);
   const range = [Math.min(study.axis[i], study.axis[j]), Math.max(study.axis[i], study.axis[j])];
   const windowAxis = study.axis.slice(nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to) + 1);
   const next = [...state.excludedRanges, range];
+  const before = keptRanges(windowAxis, state.excludedRanges);
   const kept = keptRanges(windowAxis, next);
   const keptCount = kept ? windowAxis.filter((v) => kept.some(([lo, hi]) => v >= lo && v <= hi)).length : windowAxis.length;
   const text = axisRange(range[0], range[1]);
-  if (state.excludedRanges.some((r) => sameRange(r, range))) return;
-  if (!kept) {
-    curationStatus(`${text} lies outside the window; nothing was excluded.`);
-    return;
+  // Only a range that takes variables out of the model is a decision.
+  if (JSON.stringify(before) === JSON.stringify(kept)) {
+    const lo = Math.min(...windowAxis);
+    const hi = Math.max(...windowAxis);
+    curationStatus(range[1] < lo || range[0] > hi ? `${text} lies outside the window; nothing was excluded.` : `${text} is already excluded; nothing changed.`);
+    return false;
   }
   if (keptCount < MIN_WINDOW_COLUMNS) {
     curationStatus(`${text} was not excluded: ${keptCount} variable${keptCount === 1 ? "" : "s"} of the window would be left, and the model needs at least ${MIN_WINDOW_COLUMNS}.`);
-    return;
+    return false;
   }
   state.excludedRanges = next;
   logCuration({ action: "variables excluded", range, reason: "" }, `excluded ${text}`);
   curationStatus(`${text} excluded from the model (after the preprocessing).`);
   compute();
+  return true;
 }
 
 function restoreRange(range) {
@@ -616,47 +736,83 @@ function restoreRange(range) {
   compute();
 }
 
+/**
+ * Another tab changed the stored curation (or blind-mode log): take its
+ * decisions, and refit if the exclusions changed.
+ */
+function curationFromStorage() {
+  if (!study?.info || !result) return;
+  const before = JSON.stringify([excludedIdsOf(state.excluded), state.excludedRanges]);
+  loadCuration();
+  const after = JSON.stringify([excludedIdsOf(state.excluded), state.excludedRanges]);
+  if (before !== after) {
+    $("curation-status").textContent = "The exclusions were changed in another tab of this browser; this page follows them.";
+    compute();
+  }
+  updateCuration();
+}
+
+/** "C12 excluded (“drift”), 12/17/26, 11:26; test results had been seen", with where it came from. */
+function curationLogText(entry, time) {
+  const what = entry.id ?? axisRange(entry.range[0], entry.range[1]);
+  const action = entry.action.startsWith("variables") ? entry.action.replace("variables ", "") : entry.action;
+  return (
+    `${what} ${action}${quoted(entry.reason)}${entry.file ? ` by opening ${entry.file}` : ""}, ${time(entry.at)}` +
+    `${entry.testSeen ? "; test results had been seen" : ""}${provenanceText(entry)}`
+  );
+}
+
 /** The curation panel: what is excluded now, with Restore, and the log. */
 function updateCuration() {
-  const panel = $("curation");
   const list = $("curation-list");
   const shown = displayed();
-  const status = $("curation-status").textContent;
-  panel.hidden = !state.excluded.length && !state.excludedRanges.length && !state.curationLog.length && !status;
+  // Shown once there is something to show, so an uncurated page keeps its layout.
+  $("curation").hidden = !state.excluded.length && !state.excludedRanges.length && !state.curationLog.length && !$("curation-status").textContent;
+  // Keep the keyboard on the control it was on, across the rebuild.
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const focusedIndex = focused ? [...list.querySelectorAll("button[data-key]")].findIndex((b) => b.dataset.key === focused) : -1;
   list.replaceChildren();
   const time = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "");
   const n = state.excluded.length;
   const lead = document.createElement("strong");
   lead.textContent = n
-    ? `${n} calibration ${n > 1 ? info().nouns : info().noun} excluded.`
+    ? `${n} calibration ${n > 1 ? info().nouns : info().noun} excluded${state.excludedRanges.length ? `, and ${state.excludedRanges.length} variable range${state.excludedRanges.length > 1 ? "s" : ""}` : ""}.`
     : state.excludedRanges.length
-      ? "Variables excluded."
+      ? `${state.excludedRanges.length} variable range${state.excludedRanges.length > 1 ? "s" : ""} excluded.`
       : "Nothing excluded.";
   const summary = [lead];
   if (n) summary.push(` Left out of the fit and the cross-validation, predicted as new samples by the model of the others, drawn hollow and grey.`);
   if (state.excludedRanges.length) summary.push(` Excluded variables are taken out after the preprocessing (the hatched bands in Spectra).`);
-  if (!n && !state.excludedRanges.length) summary.push(` Select a calibration ${info().noun} to exclude it, or choose Drag: Exclude in Spectra to exclude variables.`);
+  if (!n && !state.excludedRanges.length) summary.push(` Select a calibration ${info().noun} to exclude it, choose Drag: Exclude in Spectra to exclude variables, or use Exclude by id or range (beside the selection).`);
   $("curation-summary").replaceChildren(...summary);
   const ordered = [...state.excluded].sort((a, b) => study.cal.ids.indexOf(a.id) - study.cal.ids.indexOf(b.id));
-  const restoreButton = (label, aria, action) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.setAttribute("aria-label", aria);
-    button.addEventListener("click", action);
-    return button;
+  const button = (label, aria, key, action, className = "") => {
+    const element = document.createElement("button");
+    element.type = "button";
+    element.textContent = label;
+    element.className = className;
+    element.dataset.key = key;
+    element.setAttribute("aria-label", aria);
+    element.addEventListener("click", action);
+    return element;
+  };
+  const restoreFromList = (key, action) => () => {
+    const index = [...list.querySelectorAll("button.restore")].findIndex((b) => b.dataset.key === key);
+    action();
+    // Focus the next entry's Restore, or the panel's heading.
+    const buttons = [...list.querySelectorAll("button.restore")];
+    focusLater(buttons[Math.min(index, buttons.length - 1)] ?? $("curation-title"));
   };
   for (const entry of ordered) {
     const item = document.createElement("li");
-    const name = document.createElement("button");
-    name.type = "button";
-    name.className = "row-id";
-    name.textContent = entry.id;
-    name.setAttribute("aria-label", `Select ${entry.id}`);
-    name.addEventListener("click", () => selectById(entry.id));
     const text = document.createElement("span");
+    text.className = "curation-reason";
     text.textContent = `${entry.reason ? `“${entry.reason}”` : "no reason given"}${entry.at ? `, ${time(entry.at)}` : ""}`;
-    item.append(name, text, restoreButton("Restore", `Restore ${entry.id} to the calibration`, () => restoreSample(entry.id)));
+    item.append(
+      button(entry.id, `Select ${entry.id}`, `select:${entry.id}`, () => selectById(entry.id), "row-id"),
+      text,
+      button("Restore", `Restore ${entry.id} to the calibration`, `restore:${entry.id}`, restoreFromList(`restore:${entry.id}`, () => restoreSample(entry.id)), "restore"),
+    );
     list.append(item);
   }
   const lo = Math.min(shown.from, shown.to);
@@ -667,22 +823,39 @@ function updateCuration() {
     name.className = "range-name";
     name.textContent = axisRange(range[0], range[1]);
     const text = document.createElement("span");
+    text.className = "curation-reason";
     text.textContent = range[1] < lo || range[0] > hi ? "variables, outside the window (no effect now)" : "variables";
-    item.append(name, text, restoreButton("Restore", `Restore ${axisRange(range[0], range[1])} to the model`, () => restoreRange(range)));
+    const key = `range:${range.join("-")}`;
+    item.append(name, text, button("Restore", `Restore ${axisRange(range[0], range[1])} to the model`, key, restoreFromList(key, () => restoreRange(range)), "restore"));
     list.append(item);
+  }
+  list.hidden = !list.children.length;
+  // Long lists scroll inside the panel, so the plots stay where they are.
+  list.classList.toggle("long", list.children.length > 3);
+  if (focused) {
+    const again = [...list.querySelectorAll("button[data-key]")].find((b) => b.dataset.key === focused);
+    if (again) again.focus();
+    else if (focusedIndex >= 0) focusLater([...list.querySelectorAll("button.restore")][0] ?? $("curation-title"));
   }
   const log = $("curation-log");
   log.replaceChildren();
   for (const entry of state.curationLog) {
     const item = document.createElement("li");
-    const what = entry.id ?? axisRange(entry.range[0], entry.range[1]);
-    const action = entry.action.startsWith("variables") ? entry.action.replace("variables ", "") : entry.action;
-    item.textContent = `${what} ${action}${quoted(entry.reason)}, ${time(entry.at)}${entry.testSeen ? "; test results had been seen" : ""}`;
+    item.textContent = curationLogText(entry, time);
     log.append(item);
   }
   const count = state.curationLog.length;
   $("curation-log-title").textContent = `Curation log, ${count} entr${count === 1 ? "y" : "ies"}`;
   $("curation-log-panel").hidden = !count;
+  // Keyboard route: the calibration ids not yet excluded.
+  const select = $("exclude-id");
+  const ids = study.cal.ids.filter((id) => !exclusionOf(id));
+  const current = select.value;
+  if (select.options.length !== ids.length + 1 || [...select.options].slice(1).some((o, k) => o.value !== ids[k])) {
+    select.replaceChildren(new Option(`Calibration ${info().noun}…`, ""), ...ids.map((id) => new Option(id, id)));
+    select.value = ids.includes(current) ? current : "";
+  }
+  $("curation-form-axis").textContent = info().axisUnit ? ` (${info().axisUnit})` : "";
 }
 
 function testShares() {
@@ -998,16 +1171,26 @@ function analysisCode({ relative = false } = {}) {
       ? [
           `const fitted = await template.fit(cal);`,
           ...(test ? [`const evaluation = await pw.evaluate(test, await fitted.predict(test));`] : []),
-          ...(curated ? [`const excludedPredictions = await fitted.predict(calibration.select(excluded.map((entry) => entry.id)));`] : []),
+          ...(curated
+            ? [
+                `// One at a time: a spectrum the preprocessing cannot take (such as a flat one before SNV) gets no prediction.`,
+                `const excludedPredictions = [];`,
+                `for (const { id } of excluded) {`,
+                `  try {`,
+                `    excludedPredictions.push({ id, measured: calibration.row(id).reference, predicted: (await fitted.predict(calibration.select([id]))).values[0] });`,
+                `  } catch (error) {`,
+                `    excludedPredictions.push({ id, measured: calibration.row(id).reference, predicted: NaN, error: \`\${error.code}: \${error.message}\` });`,
+                `  }`,
+                `}`,
+              ]
+            : []),
           `fitted.dispose();`,
         ]
       : []),
     ``,
     test ? `console.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });` : `console.log({ rmsecv: cv.rmse });`,
     ...(test ? [`console.table(evaluation.rows);`] : []),
-    ...(curated
-      ? [`console.table(Array.from(excludedPredictions.ids, (id, i) => ({ id, measured: calibration.row(id).reference, predicted: excludedPredictions.values[i] })));`]
-      : []),
+    ...(curated ? [`console.table(excludedPredictions);`] : []),
     `({ ${["cv", ...results].join(", ")} });`,
   ].join("\n");
 }
@@ -1084,7 +1267,7 @@ function currentRecipe() {
     recipe.confirmation = {
       blind: state.blind,
       testResultsShown: !testHidden(),
-      exposures: state.exposures.map(({ at, how, model }) => ({ at, how, model })),
+      exposures: state.exposures.map(({ at, how, model, imported, conflict }) => ({ at, how, model, ...(imported ? { imported } : {}), ...(conflict ? { conflict } : {}) })),
     };
   }
   return recipe;
@@ -1351,24 +1534,34 @@ async function openAnalysis(file) {
     if (ok(s[key])) state[key] = s[key];
     else ignored.push(key);
   }
-  // Curation: the file's exclusions replace those on screen (a file without
-  // any, such as one of version 1, had none); its log is merged with ours.
+  // Curation: the file's exclusions become those on screen (a file without
+  // any, such as one of version 1, had none). Each change is logged below as
+  // this browser's decision, made by opening the file. A sample excluded
+  // here and in the file keeps this browser's reason.
   const excludedBefore = excludedIdsOf(state.excluded);
+  const rangesBefore = state.excludedRanges.map((r) => r.slice());
   const unknown = [];
   if (Object.hasOwn(s, "excluded") && !Array.isArray(s.excluded)) ignored.push("excluded");
-  state.excluded = cleanExcluded(s.excluded, unknown);
+  state.excluded = cleanExcluded(s.excluded, unknown).map((entry) => exclusionOf(entry.id, previous.excluded) ?? entry);
   if (unknown.length) ignored.push(`excluded (${unknown.slice(0, 5).join(", ")}${unknown.length > 5 ? ", …" : ""})`);
   if (Object.hasOwn(s, "excludedRanges") && !Array.isArray(s.excludedRanges)) ignored.push("excludedRanges");
-  state.excludedRanges = cleanRanges(s.excludedRanges);
-  state.curationLog = mergeCurationLogs(state.curationLog, saved.curation?.log);
+  const [axisLo, axisHi] = [Math.min(...study.axis), Math.max(...study.axis)];
+  const offAxis = [];
+  state.excludedRanges = cleanRanges(s.excludedRanges).filter((r) => (r[1] >= axisLo && r[0] <= axisHi) || !offAxis.push(r));
+  if (offAxis.length) ignored.push(`excludedRanges (${offAxis.slice(0, 3).map(([a, c]) => `${a}–${c}`).join(", ")}: outside the spectra)`);
   const excludedAfter = excludedIdsOf(state.excluded);
+  // The file's logs are history from elsewhere: added beside this browser's
+  // entries, never over them (see importLog).
+  const importedCuration = importLog(state.curationLog, saved.curation?.log, { clean: cleanCurationEntry, identity: curationIdentity, from: file.name });
+  state.curationLog = importedCuration.log;
 
   // Blind state. While the test set is hidden here, opening a file keeps it
   // hidden: only Lock shows results. Otherwise a file can switch blind mode on
   // (and start the log); a file whose results were shown is logged as such.
   const b = saved.blind && typeof saved.blind === "object" ? saved.blind : {};
   const wasHidden = testHidden();
-  state.exposures = mergeLogs(state.exposures, b.exposures);
+  const importedExposures = importLog(state.exposures, b.exposures, { clean: cleanEntry, identity: exposureIdentity, from: file.name });
+  state.exposures = importedExposures.log;
   if (!wasHidden && b.blind === true) {
     state.blind = true;
     state.audit = true;
@@ -1392,16 +1585,46 @@ async function openAnalysis(file) {
   const fitting = setWindow(state.from, state.to);
   exposureReasons.set(revision, "shown by opening a saved analysis");
   const fitted = await fitting;
-  if (fitted === "superseded") {
-    status.textContent = `Opened ${file.name}, but the settings were changed before it was fitted; nothing was compared.`;
-    return;
-  }
   if (!fitted) {
     // The saved settings could not be fitted: go back to what was on screen.
     Object.assign(state, previous);
     saveCuration();
     await setWindow(state.from, state.to);
     status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
+    return;
+  }
+  // The exclusions this file changed, one log entry each (and in the
+  // blind-mode log once test results have been seen), as for a tap.
+  const changes = [];
+  for (const id of excludedAfter.filter((id) => !excludedBefore.includes(id))) {
+    const reason = exclusionOf(id)?.reason ?? "";
+    logCuration({ action: "excluded", id, reason, file: file.name }, `excluded ${id}${quoted(reason)} by opening ${file.name}`);
+    changes.push(`excluded ${id}`);
+  }
+  for (const id of excludedBefore.filter((id) => !excludedAfter.includes(id))) {
+    logCuration({ action: "restored", id, reason: "", file: file.name }, `restored ${id} by opening ${file.name}`);
+    changes.push(`restored ${id}`);
+  }
+  for (const range of state.excludedRanges.filter((r) => !rangesBefore.some((b) => sameRange(b, r)))) {
+    logCuration({ action: "variables excluded", range, reason: "", file: file.name }, `excluded ${axisRange(range[0], range[1])} by opening ${file.name}`);
+    changes.push(`excluded ${axisRange(range[0], range[1])}`);
+  }
+  for (const range of rangesBefore.filter((r) => !state.excludedRanges.some((b) => sameRange(b, r)))) {
+    logCuration({ action: "variables restored", range, reason: "", file: file.name }, `restored ${axisRange(range[0], range[1])} by opening ${file.name}`);
+    changes.push(`restored ${axisRange(range[0], range[1])}`);
+  }
+  if (changes.length) updateCuration();
+  const changed = changes.length
+    ? `Opening it changed the curation, as logged: ${changes.length > 6 ? `${changes.slice(0, 6).join(", ")} and ${changes.length - 6} more` : changes.join(", ")}.`
+    : "";
+  const imports = [importedCuration, importedExposures];
+  const conflicts = imports.reduce((t, i) => t + i.conflicts, 0);
+  const refused = imports.reduce((t, i) => t + i.refused, 0);
+  const logNote =
+    (conflicts ? ` ${conflicts} entr${conflicts > 1 ? "ies" : "y"} of its logs differ from this browser's entries of the same time; this browser's are kept, the file's are added beside them and marked.` : "") +
+    (refused ? ` ${refused} entr${refused > 1 ? "ies" : "y"} of its logs ${refused > 1 ? "were" : "was"} not added (malformed, dated in the future, or more than ${MAX_IMPORTED} from files).` : "");
+  if (fitted === "superseded") {
+    status.textContent = `Opened ${file.name}, but the settings were changed before it was fitted; nothing was compared. ${changed}${logNote}`.trim();
     return;
   }
   if (testHidden()) concealOutputs();
@@ -1416,11 +1639,14 @@ async function openAnalysis(file) {
   let mismatchedShape = false;
   const compare = (savedValues, now) => {
     if (savedValues === undefined) return;
-    if (!Array.isArray(savedValues) || savedValues.length !== now.length || !savedValues.every(Number.isFinite)) {
+    // A prediction that does not exist (an excluded spectrum the
+    // preprocessing cannot take) is saved as null and matches NaN.
+    const matches = (v, i) => (v === null ? Number.isNaN(now[i]) : Number.isFinite(v) && Number.isFinite(now[i]));
+    if (!Array.isArray(savedValues) || savedValues.length !== now.length || !savedValues.every(matches)) {
       mismatchedShape = true;
       return;
     }
-    for (let i = 0; i < now.length; i++) worst = Math.max(worst, Math.abs(savedValues[i] - now[i]));
+    for (let i = 0; i < now.length; i++) if (savedValues[i] !== null) worst = Math.max(worst, Math.abs(savedValues[i] - now[i]));
     compared += now.length;
   };
   compare(r.outOfFoldPredictions, includedValues(result.cv.outOfFold[lv - 1]));
@@ -1433,10 +1659,9 @@ async function openAnalysis(file) {
   const builds = typeof saved.app?.build === "string" && buildId && saved.app.build !== buildId ? `Saved with build ${saved.app.build}; this is ${buildId}.` : "";
   if (builds) notes.push(builds);
   if (excludedAfter.length) notes.push(`Excluded from calibration, as saved: ${idList(excludedAfter)}.`);
-  if (excludedBefore.length && excludedBefore.join("\n") !== excludedAfter.join("\n")) {
-    notes.push(`The exclusions on screen before (${idList(excludedBefore)}) were replaced by the file's; the curation log keeps them.`);
-  }
-  if (state.excludedRanges.length) notes.push(`Variables excluded: ${rangesText(state.excludedRanges, Math.min(...study.axis), Math.max(...study.axis))}.`);
+  if (state.excludedRanges.length) notes.push(`Variables excluded: ${rangesText(state.excludedRanges, axisLo, axisHi)}.`);
+  if (changed) notes.push(changed);
+  if (logNote) notes.push(logNote.trim());
   let verdict;
   if (savedLv !== null && savedLv !== lv) verdict = `the saved model had ${savedLv} LV, this one has ${lv}`;
   else if (mismatchedShape) verdict = "the saved predictions do not fit this model";
@@ -1453,12 +1678,15 @@ async function openAnalysis(file) {
 // Blob URL: nothing is uploaded. The first line is the header (stable column
 // names, listed in the README), numbers are written at full precision (the
 // shortest text that reads back as the same double), a value that does not
-// exist is an empty cell, and flags are 1 or 0. The settings are in the file
-// name.
+// exist is an empty cell, flags are 1 or 0 (empty when what they judge does
+// not exist), and text that a spreadsheet would take for a formula starts
+// with an apostrophe (csvCell). The settings are in the file name.
 
 /** A number for a CSV cell: shortest round-trip text, empty when not finite. */
 const num = (value) => (Number.isFinite(value) ? String(value) : "");
 const flag = (on) => (on ? "1" : "0");
+/** 1 beyond the limit, 0 within it, empty when the value or the limit does not exist. */
+const beyondFlag = (value, limit) => (Number.isFinite(value) && Number.isFinite(limit) ? flag(value > limit) : "");
 /** "_pct_plato" for % Plato: the unit as a header suffix (beer's headers as they always were). */
 const unitTag = () => (U() ? `_${slug(U().replace(/%/g, "pct ")).replace(/-/g, "_")}` : "");
 /** The axis column's header: "wavelength_nm" for beer, the axis name and unit otherwise. */
@@ -1494,13 +1722,13 @@ function predictionsCsv() {
   ];
   const rows = allRows().map(([set, i]) => {
     const o = outlierRow(set, i);
-    const stats = [num(o.t2), num(o.t2Limit), flag(o.t2Beyond), num(o.q), num(o.qLimit), flag(o.qBeyond)];
+    const stats = [num(o.t2), num(o.t2Limit), beyondFlag(o.t2, o.t2Limit), num(o.q), num(o.qLimit), beyondFlag(o.q, o.qLimit)];
     if (set === "test") {
       return [csvCell(idOf("test", i)), "test", i + 1, "", hidden ? "" : num(result.yTest[i]), num(predicted[i]), "external", hidden ? "" : num(residual[i]), hidden ? "" : num(share[i]), "0", "", ...stats];
     }
     if (isExcluded("cal", i)) {
       const reason = exclusionOf(idOf("cal", i), displayed().excluded ?? [])?.reason ?? "";
-      return [csvCell(idOf("cal", i)), "calibration", i + 1, "", num(result.y[i]), num(out[i]), "new sample", num(out[i] - result.y[i]), "", "1", csvCell(reason), ...stats];
+      return [csvCell(idOf("cal", i)), "calibration", i + 1, "", num(result.y[i]), num(out[i]), Number.isFinite(out[i]) ? "new sample" : "not predicted", num(out[i] - result.y[i]), "", "1", csvCell(reason), ...stats];
     }
     return [csvCell(idOf("cal", i)), "calibration", i + 1, result.cv.foldIds[i] + 1, num(result.y[i]), num(oof[i]), "cross-validation", num(oof[i] - result.y[i]), "", "0", "", ...stats];
   });
@@ -1515,7 +1743,8 @@ function outliersCsv() {
     return [
       csvCell(idOf(set, i)), set === "cal" ? "calibration" : "test", flag(isExcluded(set, i)), o.cohort,
       num(o.t2), num(o.t2Limit), num(o.t2 / o.t2Limit), num(o.q), num(o.qLimit), num(o.q / o.qLimit), num(o.dmodx), num(o.dmodxLimit), num(o.dmodx / o.dmodxLimit),
-      flag(o.t2Beyond || o.qBeyond),
+      // Beyond either limit; empty when neither statistic can be judged.
+      [beyondFlag(o.t2, o.t2Limit), beyondFlag(o.q, o.qLimit)].includes("1") ? "1" : [beyondFlag(o.t2, o.t2Limit), beyondFlag(o.q, o.qLimit)].includes("0") ? "0" : "",
     ];
   });
   return csvText(header, rows);
@@ -1648,7 +1877,19 @@ async function runCode() {
     if (test || excludedIds.length) {
       const fitted = await template.fit(cal);
       if (test) evaluation = await pw.evaluate(test, await fitted.predict(test));
-      if (excludedIds.length) excludedPredictions = await fitted.predict(calibration.select(excludedIds));
+      if (excludedIds.length) {
+        // One at a time, as the generated code does: a spectrum the
+        // preprocessing cannot take gets NaN, as on the page.
+        const values = [];
+        for (const id of excludedIds) {
+          try {
+            values.push((await fitted.predict(calibration.select([id]))).values[0]);
+          } catch {
+            values.push(NaN);
+          }
+        }
+        excludedPredictions = { values };
+      }
       fitted.dispose();
     }
     const elapsed = performance.now() - start;
@@ -1659,7 +1900,11 @@ async function runCode() {
     };
     compare(cv.predictions.values, includedValues(shown.cv.outOfFold[lv - 1], shown));
     compare([cv.rmse], [shown.cv.rmsecv[lv - 1]]);
-    if (excludedPredictions) compare(excludedPredictions.values, excludedValues(shown.pls.excludedPredicted[lv - 1], shown));
+    if (excludedPredictions) {
+      const page = excludedValues(shown.pls.excludedPredicted[lv - 1], shown);
+      // Both without a prediction, or both with the same one.
+      excludedPredictions.values.forEach((v, i) => (worst = Number.isNaN(v) && Number.isNaN(page[i]) ? worst : Math.max(worst, Math.abs(v - page[i]) || (Number.isNaN(v - page[i]) ? Infinity : 0))));
+    }
     if (evaluation) {
       compare(Float64Array.from(evaluation.rows, (row) => row.predicted), shown.pls.predicted[lv - 1]);
       compare([evaluation.rmse], [shown.pls.rmsep[lv - 1]]);
@@ -2759,7 +3004,51 @@ function bindControls() {
     }
   });
   $("restore-sample").addEventListener("click", () => {
-    if (state.selected?.set === "cal") restoreSample(study.cal.ids[state.selected.index]);
+    if (state.selected?.set === "cal") restoreSample(study.cal.ids[state.selected.index], { focus: "exclude-reason" });
+  });
+  // The same without a pointer: a calibration id and a reason, or a range.
+  const excludeById = () => {
+    const id = $("exclude-id").value;
+    if (!id) {
+      curationStatus(`Choose the calibration ${info().noun} to exclude.`);
+      $("exclude-id").focus();
+      return;
+    }
+    if (excludeSample(study.cal.ids.indexOf(id), $("exclude-id-reason").value, { focus: null })) $("exclude-id-reason").value = "";
+  };
+  $("exclude-id-button").addEventListener("click", excludeById);
+  $("exclude-id-reason").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      excludeById();
+    }
+  });
+  const excludeTyped = () => {
+    const read = (id) => ($(id).value.trim() === "" ? NaN : Number($(id).value));
+    if (excludeRange(read("range-from"), read("range-to"))) {
+      $("range-from").value = "";
+      $("range-to").value = "";
+    }
+  };
+  $("exclude-range-button").addEventListener("click", excludeTyped);
+  for (const id of ["range-from", "range-to"]) {
+    $(id).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        excludeTyped();
+      }
+    });
+  }
+  // Another tab of this browser changed the curation or the blind-mode log.
+  window.addEventListener("storage", (event) => {
+    if (!study?.info) return;
+    if (event.key === storeKey("curation")) curationFromStorage();
+    if (event.key === storeKey("exposures")) {
+      const stored = readStore();
+      state.exposures = mergeLogs(state.exposures, stored?.exposures);
+      state.audit = state.audit || Boolean(stored?.audit);
+      updateBlind();
+    }
   });
   for (const radio of document.querySelectorAll('input[name="drag"]')) {
     radio.addEventListener("change", () => {
@@ -2978,7 +3267,7 @@ function setStudyText() {
   $("tile-rmsep-note").textContent = nTest ? `${unitPrefix}${nTest} test ${i.nouns}` : "no test set";
   $("ramp-unit").textContent = i.unit;
   $("share-title").textContent = `Which test ${i.nouns} drive the error`;
-  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, measured, predicted, residual and share of the squared test error, at full precision.`;
+  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits, at full precision (as Export: Predictions).`;
   for (const button of document.querySelectorAll(".beer-only")) button.hidden = !i.bundled;
   const full = $("preset-full");
   full.dataset.from = String(study.axis[0]);
@@ -3386,10 +3675,9 @@ async function start(saved) {
   if (new URLSearchParams(location.search).get("blind") === "1") saveExposures();
   // Curation: what is stored for beer, and the session's own if it has one.
   loadCuration();
-  if (saved?.studyKey === "beer" && Array.isArray(saved.excluded)) {
-    state.excluded = cleanExcluded(saved.excluded);
-    state.excludedRanges = cleanRanges(saved.excludedRanges);
+  if (saved?.studyKey === "beer" && Array.isArray(saved.curationLog)) {
     state.curationLog = mergeCurationLogs(state.curationLog, saved.curationLog);
+    Object.assign(state, replayCuration(state.curationLog));
   }
   const pick = saved?.selected;
   const size = { cal: study.cal.y.length, test: study.test.y.length };

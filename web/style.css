@@ -192,17 +192,33 @@ main.stale .tiles, main.stale canvas, main.stale .share-list { opacity: 0.55; tr
 /* 16 px: Safari on iPad zooms into any text field set smaller. */
 #exclude-reason { font: 16px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 10px; width: 15em; max-width: 100%; }
 .curation { display: flex; flex-direction: column; gap: 6px; padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--ink-2); }
-.curation strong { color: var(--ink); font-weight: 600; }
+.curation strong, .curation-title { color: var(--ink); font-weight: 600; }
+.curation-title { display: block; font-size: 14px; margin-bottom: 2px; }
+.curation-title:focus { outline: none; }
+.curation-title:focus-visible { outline: 2px solid var(--accent); }
+/* At most about four entries tall: longer lists scroll inside, so the plots stay where they are. */
 .curation-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.curation-list:empty { display: none; }
-.curation-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-variant-numeric: tabular-nums; }
+.curation-list.long { max-height: 184px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+/* Id, reason, Restore on one row; the reason wraps, Restore stays beside its id. */
+.curation-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; font-variant-numeric: tabular-nums; }
+.curation-list li + li { border-top: 1px solid var(--grid); padding-top: 4px; }
+.curation-reason { min-width: 0; overflow-wrap: anywhere; }
 .curation-list button { height: 40px; min-width: 44px; }
-.curation-list button.row-id { font-weight: 600; color: var(--ink); }
+.curation-list button.row-id { font-weight: 600; color: var(--ink); max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .curation-list .range-name { font-weight: 600; color: var(--ink); min-width: 5em; }
-.curation-list li > span:nth-child(2) { flex: 1 1 12em; }
-.curation details { padding: 4px 10px; }
-.curation-log { margin: 6px 0 2px; padding-left: 20px; font-variant-numeric: tabular-nums; }
+.curation-more { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.curation-more details { padding: 4px 10px; flex: 1 1 280px; min-width: 0; }
+/* The keyboard route to curation, closed beside the selection, a full row when open. */
+.selection .curation-form-panel { padding: 0 10px; border-radius: 6px; font-size: 13px; }
+.selection .curation-form-panel summary { line-height: 38px; font-weight: 500; color: var(--ink-2); }
+.selection .curation-form-panel[open] { flex: 1 1 100%; padding-bottom: 6px; }
+.curation-form { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
+.curation-form select, .curation-form button, .curation-form input { height: 40px; }
+/* 16 px: Safari on iPad zooms into any text field set smaller. */
+#exclude-id-reason { font: 16px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 10px; width: 13em; max-width: 100%; }
+.curation-log { margin: 6px 0 2px; padding-left: 2.6em; font-variant-numeric: tabular-nums; max-height: 200px; overflow-y: auto; overflow-wrap: anywhere; }
 .curation .code-status:empty { display: none; }
+.selection p { overflow-wrap: anywhere; }
 
 .share-list { list-style: none; margin: 0; padding: 0; height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .share-list button { width: 100%; height: auto; min-height: 32px; display: grid; grid-template-columns: 3.2em 4.8em minmax(40px, 1fr) 3.6em; align-items: center; gap: 10px; padding: 4px 8px; border-color: transparent; text-align: left; font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -220,11 +236,6 @@ td button.row-id { -webkit-tap-highlight-color: transparent; touch-action: manip
 .share-list .bar { height: 10px; border-radius: 0 4px 4px 0; background: var(--series-3); min-width: 2px; }
 
 .export { margin: 8px 0 4px; }
-.export-intro { margin-top: 8px; }
-.export-list { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.export-list li { display: grid; grid-template-columns: minmax(11em, max-content) 1fr; align-items: center; gap: 4px 12px; }
-.export-list button { height: 40px; text-align: left; }
-@media (max-width: 600px) { .export-list li { grid-template-columns: 1fr; } }
 td button.row-id { height: 26px; padding: 0 8px; font-weight: 600; }
 .code-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .code-status { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }

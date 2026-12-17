@@ -85,7 +85,16 @@ residual is still shown. *Restore to calibration* (or *Restore* under
 *Curation*) puts it back. Test beers cannot be excluded: they never enter the
 model, and dropping one from the test set would change the RMSEP, not the
 model. The page refuses an exclusion that would leave fewer than 6
-calibration rows, or fewer rows than folds.
+calibration rows, or fewer rows than folds. Without a pointer, *Exclude by
+id or range* (at the end of the selection bar) takes a calibration id (a
+list) and a reason, or the two ends of a range of variables; after Exclude
+or Restore the keyboard focus moves to the control that undoes it.
+
+An excluded sample whose spectrum the preprocessing cannot take (a flat
+spectrum before SNV) stays excluded without a prediction: the page, the
+generated code (which predicts the excluded samples one at a time and
+records the error), *Run it here* and Save/Open all agree on that (a saved
+`null` matches it).
 
 *Drag: Exclude* in *Spectra* turns a drag across the spectra into an
 excluded range of variables (snapped to the axis, inclusive), drawn hatched.
@@ -94,19 +103,38 @@ Excluded variables are taken out after the preprocessing, by a PATworks
 so a derivative or SNV is still computed on the whole window and only the
 regression, its diagnostics and the PCA lose those variables. The window
 (*Drag: Window*, the fields and presets) is applied first, as before; ranges
-outside the window are kept but have no effect. At least 10 variables must
+outside the window are kept but have no effect. A range that takes no
+variable out of the model (outside the window, or inside a range already
+excluded) is refused with a note and not logged. At least 10 variables must
 remain.
 
-The *Curation* panel lists what is excluded, with the reasons, and a log of
-every decision (excluded, restored; samples and variable ranges) with its
-time and whether test results had been seen by then (shown on screen, or
-any entry in the blind-mode log). Both are kept per study in the browser
-(they survive a reload, like blind mode), are written into saved analyses
-and the recipe, and the log only grows: it is merged across tabs and with the
-log of any saved analysis that is opened. The generated code, *Run it here*
-and the script cell reproduce the curated model exactly: the code lists the
-excluded ids with their reasons, fits on `calibration.select(...)` without
-them, and predicts them as new samples (`excludedPredictions`).
+The *Curation* panel (under the selection bar) lists what is excluded, with
+the reasons; beyond three entries the list scrolls inside the panel, so the
+plots do not move down. Its log records every decision (excluded, restored;
+samples and variable ranges) with its time and whether test results had been
+seen by then (shown on screen, or any entry in the blind-mode log, also one
+written by another tab). The log is kept per study in the browser and is
+the record: what is excluded now is a replay of this browser's decisions in
+it, in time order. So two tabs never overwrite each other (each follows the
+other's decisions, and says so), and a reload changes nothing. The log only
+grows; it is written into saved analyses and the recipe. The generated code,
+*Run it here* and the script cell reproduce the curated model exactly: the
+code lists the excluded ids with their reasons, fits on
+`calibration.select(...)` without them, and predicts them as new samples
+(`excludedPredictions`, one `{ id, measured, predicted }` each).
+
+Opening a saved analysis takes its exclusions, and every change it makes
+(each sample or range excluded or restored, also when a version 1 file
+restores everything) is logged as a decision of this browser "by opening"
+that file, with testSeen and, once test results have been seen, in the
+blind-mode log. The file's own logs are history from elsewhere: their
+entries are added marked with the file's name and never change or displace
+an entry this browser holds. A file entry with the time and subject of a
+held entry but another content (a changed reason, testSeen cleared, another
+model text) is added beside it and marked as differing; entries dated more
+than a day ahead are refused, and files add at most 1000 entries to each
+log in all, so a file cannot push this browser's entries out. Copied
+entries never change what is excluded.
 
 ## Blind mode
 
@@ -123,7 +151,9 @@ the test results. From then on every further model whose test results are
 shown is logged as "seen after locking" (or "seen without locking" if nothing
 was ever locked); switching blind mode off while the results are hidden,
 running a script while blind and opening a saved analysis that shows results
-are logged too, and so is every curation decision (a sample or variable range
+are logged too (entries copied from a saved analysis are kept as they came,
+marked with its name, beside this browser's own, which a file never changes
+or pushes out; see *Curation*), and so is every curation decision (a sample or variable range
 excluded or restored) taken once test results had been seen, as "sample
 excluded after test results were seen" with the model and the reason; the
 model that follows is then logged as seen after locking. Exclusions decided
@@ -910,7 +940,13 @@ as the same double (JavaScript's `String(number)`), a value that does not
 exist is an empty cell, flags are `1` or `0`, and text cells are quoted as RFC
 4180 says. The file name carries the study, the preprocessing, the number of
 latent variables, the window, the validation, `-excluded<n>` and
-`-variables` when curated, `-blind` and the build. The model is the one on
+`-variables` when curated, `-blind` and the build. A text cell (an id, a
+reason) that a spreadsheet would read as a formula, because it starts with
+`=`, `+`, `-`, `@`, a tab or a carriage return, is written with a leading
+apostrophe (`'=1+2`), as the OWASP guidance on CSV injection says, so Excel
+shows it as text; numbers are never changed. A flag (`t2_beyond`, `q_beyond`,
+`beyond_limit`) is empty when the value or its limit does not exist, and an
+excluded sample without a prediction says `not predicted`. The model is the one on
 screen (*Latent variables*); T² and Q are the outlier panel's (95 %).
 `<unit>` is the response unit as a suffix (`_pct_plato` for beer, nothing
 without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
