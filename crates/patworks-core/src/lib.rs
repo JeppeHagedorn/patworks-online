@@ -24,7 +24,11 @@
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
+//! | [`plsda`] | `+patworks/+classification/PLSDA.m`                         |
+//! | [`plsda_search`] | `+patworks/+modelSelection/plsdaPathSearch.m`        |
+//! | [`class_metrics`] | `+patworks/+metrics` classification metrics and report |
 
+pub mod class_metrics;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
@@ -42,6 +46,8 @@ pub mod pcr;
 pub mod pipeline;
 pub mod pls;
 pub mod pls2;
+pub mod plsda;
+pub mod plsda_search;
 pub mod preprocess;
 pub mod regression_statistics;
 pub mod selection;

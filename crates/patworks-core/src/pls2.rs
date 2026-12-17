@@ -58,7 +58,7 @@
 //! pins this, so that a change is a deliberate departure.
 //!
 //! Not ported: SIMPLS and DSPLS, single precision, missing values
-//! (`MissingX`, `MissingY`, `StoreCovariance`), PLS-DA.
+//! (`MissingX`, `MissingY`, `StoreCovariance`). PLS-DA is [`crate::plsda`].
 
 use crate::error::{Error, Result};
 use crate::matrix::{dot, norm, Mat};

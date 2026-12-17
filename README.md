@@ -824,6 +824,94 @@ and pandas (weights, groups, NaN pairs, n = 1 and 2, constant references,
 specimens, bootstrap intervals): metrics agree to 6·10⁻¹⁶ and the tables,
 intervals included, to 1.5·10⁻¹⁴ relative, natively and in WebAssembly.
 
+## Classification: PLS-DA
+
+`pw.plsda({ components, scale, algorithm })` ports
+`patworks.classification.PLSDA` and ends a pipeline like `pls()`. The
+classes are coded as 0/1 indicator responses (one column per class, in
+sorted order) and fitted by PLS2 (IKPLS algorithm 1 or 2, mean-centred;
+`scale: true` autoscales X and the indicators); each class's centroid is the
+mean of its calibration scores, and a row is assigned to the class whose
+centroid is nearest in plain Euclidean distance over the score columns. As
+in PATworks, the predicted indicators are not used (no largest-Ŷ or 0.5
+rule), the scores are not whitened, class sizes are ignored and ties go to
+the first class in sorted order. `probabilities` are the softmax of minus
+the distances, not calibrated probabilities; `decision` is minus the
+distances, or with two classes the distance to the first class minus that
+to the second.
+
+Class labels live on the dataset beside the numeric response, as PATworks'
+`SpectralData` keeps a class column apart from `Y`: `dataset.classes` (all
+non-empty strings or all finite numbers, one per row) and
+`dataset.className`. `pw.datasets.withClasses(dataset, labels)` sets them
+from a list or a function of each row (`{ id, role, reference, group,
+position }`); they follow the rows through `role()`, `select()`, `take()`,
+`window()` and `assignRoles()` (`stack()` and the file readers do not carry
+them). `y` and `groups` are untouched, so a classifier can still be
+validated by batch.
+
+```js
+const beer = pw.datasets.withClasses(await pw.datasets.load("beer"),
+  (row) => (row.reference < 10.6 ? "low" : row.reference < 11.5 ? "medium" : "high"), { name: "extract class" });
+const cal = beer.role("calibration").window(1100, 1328);
+const test = beer.role("test").window(1100, 1328);
+const template = pw.pipeline(pw.snv(), pw.plsda({ components: 2 }));
+const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+cv.scores;               // pooled balanced accuracy with 1..2 components; cv.curve.accuracy, .mcc
+const fitted = await template.fit(cal);
+const predicted = await fitted.predict(test);       // labels, probabilities, decision, scores
+const scored = await pw.evaluate(test, predicted);  // accuracy, balancedAccuracy, mcc, confusion, report
+const search = await pw.plsdaPathSearch([[pw.snv()], [pw.msc()]], [1, 2, 3, 4, 5, 6], cal, { folds: 5 });
+search.bestComponents; search.results;  search.bestEstimator;  // refitted on all of cal
+```
+
+`crossValidate` of a `plsda()` pipeline gives the out-of-fold labels with
+1..`components` components (one fit per fold; MSC and scaling refitted in
+every training fold), scored on all held-out rows together: `scores` (the
+`scoring` metric, balanced accuracy by default), `curve` (accuracy,
+balanced accuracy and MCC), `bestComponents` (the highest score, the fewest
+components on ties) and `outOfFold`. `pw.plsdaPathSearch(candidates,
+components, data, options)` ports `modelSelection.plsdaPathSearch`: every
+preprocessing candidate (a list of steps, `[]` for none) with every count,
+ranked by the pooled (or `aggregation: "mean-fold"`) score; a count above
+what a training fold supports fails on its own; `scoreTolerance` chooses
+the fewest components within that absolute difference of the best;
+`weights`, `direction`, `errorAction: "record" | "error"`, `modelOptions:
+{ scale, algorithm }` and `refit` as in PATworks. The split options are
+those of `crossValidate` (fold ids); PATworks' advice to use stratified
+folds holds; venetian blinds over rows sorted by class keep every class of
+two or more rows in every training fold.
+
+The metrics port `patworks.metrics`: `pw.accuracy`, `pw.balancedAccuracy`,
+`pw.matthewsCorrelation` (Gorodkin's R_K for several classes, NaN when
+undefined, where scikit-learn reports 0), `pw.confusionMatrix` (true
+classes in rows) and `pw.classificationScore` (`evaluate` with every
+detail: recall and one-vs-rest MCC per class), each with `weights` and
+`classOrder`; `pw.classificationReport(truth, predicted, { classes })`
+gives per class support, TP, FN, FP, TN, sensitivity, specificity,
+precision, F1 and MCC, and the overall accuracy, balanced accuracy, macro F1
+and MCC; a prediction `""`, `null` or `NaN` is "not assigned", and a
+membership matrix (one list of true/false per row, one entry per class of
+`classes`) is judged class model by class model, as for SIMCA. Labels are
+lists of numbers or of strings; the report compares them as text (numbers
+as MATLAB's `string` writes them). `pw.evaluate(data, classPredictions)`
+scores class predictions against `data.classes` with all of these.
+
+Checked against PATworks' five PLS-DA cases of `models_reference.json`
+(IKPLS oracle; scores, centroids, probabilities and decisions agree to
+6·10⁻¹⁵, labels exactly, within its 2·10⁻¹⁰), its MCC fixture
+(scikit-learn) and the cases written into `MetricsTest`,
+`ClassificationMetricsTest`, `ClassificationReportTest`, `PLSModelTest`,
+`PLSDAPathSearchTest` and `CrossValidationTest`; and against an independent
+Python reference: an SVD-deflation PLS2 cross-checked with ikpls and
+scikit-learn's `PLSRegression` + `NearestCentroid` (the scikit-learn PLS-DA
+with the same rule) on iris, a synthetic set and beer classes, path
+searches with refitted scaling and MSC, weights, mean-fold scores and a
+tolerance, and scikit-learn's metrics: labels, ranks and the chosen
+combination identical, scores within 3·10⁻¹⁵ relative, probabilities and
+decisions within 5·10⁻¹⁴, metric values within 4·10⁻¹⁵, natively and
+(`tools/check_plsda.mjs`) through the built module.
+
 ## Save and open
 
 *Save analysis* offers a JSON file for download (on an iPad, Safari asks
@@ -906,6 +994,10 @@ node tools/check_io.mjs
 ```
 
 ```bash
+node tools/check_plsda.mjs
+```
+
+```bash
 python3 tools/convert_glucose.py /path/to/patworks
 ```
 
@@ -944,6 +1036,10 @@ node tools/check_glucose.mjs
   the study key across a reload and a different file order, every refusal,
   and binary attachments reaching scripts as `Uint8Array`. This is
   Chromium emulating an iPad, not Safari on one.
+- `tools/check_plsda.mjs` runs PLS-DA, its path search and the
+  classification metrics through the built module and the public API against
+  PATworks' cases (`plsda_patworks.json`) and the Python reference
+  (`plsda_reference.json`), and checks the typed errors.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -984,7 +1080,10 @@ node tools/check_glucose.mjs
 | `linear` | `regression.internal.LinearRegressor` | Centring, scaling and prediction shared by PCR and MLR. |
 | `feature_selection` | `featureSelection.VIPSelector`, `SRSelector` | VIP and selectivity ratio of a PLS1 model, strictly-above-threshold selection. JS: `fitted.vip()`, `fitted.selectivityRatio()`. |
 | `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
-| `metrics` | `metrics.evaluate`, `metrics.definition` (with `rmse`, `mse`, `mae`, `r2`, `sep`, `slope`, `syx`) | Every regression metric with `SampleWeights`, matrices of responses, PATworks' special cases and error identifiers; plus bias. Classification metrics are named by `definition` but not computed. |
+| `metrics` | `metrics.evaluate`, `metrics.definition` (with `rmse`, `mse`, `mae`, `r2`, `sep`, `slope`, `syx`) | Every regression metric with `SampleWeights`, matrices of responses, PATworks' special cases and error identifiers; plus bias. Classification names score numeric labels through `class_metrics`. |
+| `class_metrics` | `metrics.accuracy`, `balancedAccuracy`, `matthewsCorrelation`, `confusionMatrix`, `classificationReport`, `evaluate` (classification) | Numeric or text labels, `SampleWeights`, `ClassOrder`, per-class recall and one-vs-rest MCC; the report with labels ("not assigned" included) or a membership matrix. JS: `pw.classificationScore`, `pw.accuracy`, ..., `pw.classificationReport`, `pw.evaluate` of class predictions. |
+| `plsda` | `classification.PLSDA` | Indicator coding, PLS2 (algorithms 1 and 2, `Scale`), centroids, `predict`, `predictProba`, `decisionFunction`, `predictClassPath`, `score` with weights. JS: `pw.plsda()`. |
+| `plsda_search` | `modelSelection.plsdaPathSearch` | Candidates × component counts over fold ids, preprocessing refitted per fold, pooled or mean-fold scores, weights, `ScoreTolerance`, `Direction`, `ErrorAction`. JS: `pw.plsdaPathSearch`, and `pw.crossValidate` of a `plsda()` pipeline. |
 | `regression_statistics` | `metrics.regressionStatistics` | Summary per cohort and response, per batch, whole-batch bootstrap intervals, specimen means and repeatability, NaN pairs skipped. |
 | `mt19937` | MATLAB `RandStream('mt19937ar')` | `rand` and `randi` bit for bit (the bootstrap's stream). |
 | `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA, PLS (one or more responses) and PCR models (PCR read as the PCA of its X); limits as above. |
@@ -1052,7 +1151,7 @@ identifiers. Indices and fold numbers are 0-based.
   `Scale`, to avoid it.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
-  `ScoreTolerance`, the remaining preprocessing classes (baselines such as
+  `ScoreTolerance` (except in `plsdaPathSearch`), the remaining preprocessing classes (baselines such as
   AsLS/arPLS, EMSC, RNV, OSC/EPO, filters such as the modified sinc), and
   every other PATworks method.
 - **Labels.** Numeric labels of `regressionStatistics` are written as
@@ -1070,6 +1169,25 @@ identifiers. Indices and fold numbers are 0-based.
   than PATworks' `InvalidResponses` error (the page and scripts relied on
   this before the metrics were ported); the Rust `metrics::evaluate` refuses
   them as PATworks does.
+- **PLS-DA and the classification metrics.** Labels are numbers or
+  strings: MATLAB's logical, integer-typed and categorical labels have no
+  counterpart (use numbers or text; PATworks orders categorical classes by
+  their text too, and so does the port, by UTF-16 code units as MATLAB).
+  Dataset classes may not be empty strings (PATworks' `PLSDA` accepts `""`
+  as a class; `classificationReport` reads it as "not assigned"). `plsda()`
+  needs `components`, like `pls()` (PATworks defaults to 2). Not ported:
+  `MissingX`, single precision, `diagnostics()` of a PLS-DA pipeline
+  (refused, `UNSUPPORTED_MODEL`), metadata. `plsdaPathSearch` takes the
+  split designs of `crossValidate` (fold ids; no stratified, repeated or
+  partial splits), metric names only (no scoring callbacks), no `Groups`
+  check (a warning says when groups span folds, as in `crossValidate`), no
+  `Seed` or `NJobs`, and refits through the pipeline. `crossValidate` of a
+  `plsda()` pipeline is the path search with one candidate: it scores the
+  curve and chooses `bestComponents` by balanced accuracy, the default of
+  `plsdaPathSearch`, where PATworks' `crossValidate` of one classifier
+  defaults to accuracy (both are returned). `evaluate` of class predictions
+  weights every metric but the report (PATworks' report takes no weights)
+  and does not score by group.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -1085,8 +1203,23 @@ identifiers. Indices and fold numbers are 0-based.
   and the full-solver PCA case of `EcosystemCompanionTest`.
 - `crates/patworks-core/tests/fixtures/pls2_patworks_reference.json` is copied
   by `tools/extract_pls2_fixtures.py`: every regression case of
-  `ModelsReferenceTest` (17 of 22; the five PLS-DA cases are skipped), run by
-  `tests/pls2_reference.rs` with that test's checks and tolerances.
+  `ModelsReferenceTest` (17 of 22; the five PLS-DA cases are in
+  `plsda_patworks.json`), run by `tests/pls2_reference.rs` with that test's
+  checks and tolerances.
+- `crates/patworks-core/tests/fixtures/plsda_patworks.json` is copied and
+  transcribed by `tools/extract_plsda_fixtures.py`: the five PLS-DA cases of
+  `ModelsReferenceTest`, the MCC fixture of `ClassificationMetricsTest`, and
+  the cases written into `MetricsTest`, `ClassificationMetricsTest`,
+  `ClassificationReportTest`, `PLSModelTest`, `PLSDAPathSearchTest` and
+  `CrossValidationTest` (each quoting its MATLAB lines; the script stops if
+  one is gone), read by `tests/plsda_patworks.rs` and
+  `tools/check_plsda.mjs`.
+- `crates/patworks-core/tests/fixtures/plsda_reference.json` is written by
+  `tools/make_plsda_reference.py` (NumPy SVD PLS2 checked against
+  `ikpls==6.1.2` and scikit-learn's `PLSRegression` with `NearestCentroid`;
+  scikit-learn's classification metrics): PLS-DA on iris, synthetic spectra
+  and beer classes, path searches and the beer test set, read by
+  `tests/plsda_reference.rs` and `tools/check_plsda.mjs`.
 - `crates/patworks-core/tests/fixtures/pls2_python_reference.json` is written
   by `tools/make_pls2_reference.py` (`ikpls==6.1.2` algorithms 1 and 2,
   scikit-learn `PLSRegression`): beer with three responses, and synthetic sets

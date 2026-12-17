@@ -5,6 +5,8 @@
 //! copies its inputs into WASM memory and its outputs back out; fitted models
 //! stay in WASM memory behind a handle that JS must `free()`.
 
+mod classification;
+
 use patworks_core as core;
 use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
