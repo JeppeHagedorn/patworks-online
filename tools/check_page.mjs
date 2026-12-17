@@ -1074,8 +1074,22 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   await context.unroute("**/patworks-online/sw.js");
   await context.route("**/pkg/patworks_extra_bg.wasm", (route) => route.fulfill({ status: 503, body: "" }));
   await page.reload();
-  // The browser checks sw.js for an update (as it does on navigation).
-  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.update());
+  // The browser checks sw.js for an update (as it does on navigation). In
+  // CI's Chromium the first update() right after the route change can fail
+  // ("Not found"); retry a few times, as a browser re-checks on later loads.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const outcome = await page.evaluate(async () => {
+      try {
+        await (await navigator.serviceWorker.getRegistration())?.update();
+        return "ok";
+      } catch (error) {
+        return String(error?.message ?? error);
+      }
+    });
+    if (outcome === "ok") break;
+    await page.waitForTimeout(500);
+    if (attempt % 3 === 2) await page.reload();
+  }
   let status = null;
   for (let k = 0; k < 60 && !(status?.protocol >= 2); k++) {
     await page.waitForTimeout(500);
