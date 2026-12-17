@@ -482,6 +482,78 @@ class FittedPipeline {
     // their axis values: coef has one value per kept column.
     this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
     this.outputAxis = prepared.axis;
+    // The preprocessed calibration rows: the outlier limits come from them.
+    this.calibration = { X: Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
+  }
+
+  /**
+   * Outlier statistics against this model (patworks.outliers: Hotelling T²
+   * with N-1 score variances, Q residual, DModX), with limits at
+   * `confidence` set by the calibration rows: T² for a new row (Tracy, Young &
+   * Mason) and for a calibration row, Q by Jackson-Mudholkar, Box's
+   * chi-square and the percentile, DModX by its F limit.
+   *
+   * Every row of `dataset` is scored as a new sample. Rows are never
+   * recognised as calibration rows by their ids (two files can share ids
+   * such as R1): call diagnostics() with no dataset, or pass
+   * { cohort: "calibration" } with the calibration rows themselves, to score
+   * the model's own rows (T² against the calibration-row limit, DModX with
+   * the workset correction, as PATworks' sampleDiagnostics).
+   */
+  async diagnostics(dataset, { confidence = 0.95, cohort = "new" } = {}) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${confidence}.`);
+    if (cohort !== "new" && cohort !== "calibration") throw new PatworksError("INVALID_OPTION", `cohort must be "new" or "calibration"; got "${cohort}".`);
+    const cal = this.calibration;
+    const own = dataset === undefined || dataset === null || cohort === "calibration";
+    let X = cal.X;
+    let rows = cal.rows;
+    let ids = cal.ids;
+    if (dataset !== undefined && dataset !== null) {
+      if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+      requireFinite(dataset);
+      X = dataset.X;
+      if (this.preprocessor) {
+        checkFlat(this.steps.slice(0, -1), dataset);
+        try {
+          X = this.preprocessor.transform(X, dataset.rows);
+        } catch (error) {
+          throw preprocessError(error, dataset);
+        }
+      }
+      rows = dataset.rows;
+      ids = dataset.ids;
+      if (own) {
+        // The calibration rows themselves: same ids in the same order and the same spectra.
+        const same = rows === cal.rows && ids.every((id, i) => id === cal.ids[i]) && X.every((v, i) => v === cal.X[i]);
+        if (!same) {
+          throw new PatworksError("NOT_CALIBRATION", "cohort \"calibration\" needs the exact rows the model was fitted on (same ids, order and spectra).");
+        }
+      }
+    }
+    const out = engineCall("DIAGNOSTICS_FAILED", () =>
+      this.model.outliers(cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence),
+    );
+    try {
+      const [t2, t2Calibration, q, qChiSquare, qPercentile, dmodx] = out.limits;
+      const limits = { t2, t2Calibration, q, qChiSquare, qPercentile, dmodx };
+      const T2 = own ? out.t2 : out.t2Other;
+      const Q = own ? out.q : out.qOther;
+      const D = own ? out.dmodx : out.dmodxOther;
+      const t2Limit = own ? t2Calibration : t2;
+      const result = ids.map((id, i) => {
+        const row = { id, cohort: own ? "calibration" : "new", t2: T2[i], q: Q[i], dmodx: D[i] };
+        row.t2Ratio = row.t2 / t2Limit;
+        row.qRatio = row.q / q;
+        row.dmodxRatio = row.dmodx / dmodx;
+        // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
+        row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
+        return row;
+      });
+      return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result };
+    } finally {
+      out.free();
+    }
   }
 
   /** Predict every row of `dataset`; it must be on the training axis. */

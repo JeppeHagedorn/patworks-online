@@ -624,3 +624,144 @@ impl MbsdStream {
         self.0.end_point.map_or(-1, |v| v as i32)
     }
 }
+
+/// Outlier statistics of calibration and other rows against a fitted
+/// model, with their limits. Port of `patworks.outliers.HotellingT2`,
+/// `QResiduals` and `DModX` (the model is fitted on the calibration rows,
+/// which are also the detectors' calibration rows).
+#[wasm_bindgen]
+pub struct OutlierOutput {
+    t2: Vec<f64>,
+    t2_other: Vec<f64>,
+    q: Vec<f64>,
+    q_other: Vec<f64>,
+    dmodx: Vec<f64>,
+    dmodx_other: Vec<f64>,
+    limits: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl OutlierOutput {
+    /// Hotelling T² of the calibration rows.
+    #[wasm_bindgen(getter)]
+    pub fn t2(&self) -> Vec<f64> {
+        self.t2.clone()
+    }
+    #[wasm_bindgen(getter, js_name = t2Other)]
+    pub fn t2_other(&self) -> Vec<f64> {
+        self.t2_other.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn q(&self) -> Vec<f64> {
+        self.q.clone()
+    }
+    #[wasm_bindgen(getter, js_name = qOther)]
+    pub fn q_other(&self) -> Vec<f64> {
+        self.q_other.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn dmodx(&self) -> Vec<f64> {
+        self.dmodx.clone()
+    }
+    #[wasm_bindgen(getter, js_name = dmodxOther)]
+    pub fn dmodx_other(&self) -> Vec<f64> {
+        self.dmodx_other.clone()
+    }
+    /// [T² new-row limit, T² calibration-row limit, Q Jackson-Mudholkar,
+    /// Q chi-square (Box), Q percentile, DModX limit].
+    #[wasm_bindgen(getter)]
+    pub fn limits(&self) -> Vec<f64> {
+        self.limits.clone()
+    }
+}
+
+fn outliers_of(
+    model: core::outliers::Latent,
+    x: &Mat,
+    other: &Mat,
+    confidence: f64,
+) -> Result<OutlierOutput, JsError> {
+    use core::outliers::{DModX, HotellingT2, QLimit, QResiduals};
+    let e = js_error;
+    let t2 = HotellingT2::fit(model, confidence).map_err(e)?;
+    let [q_jm, q_chi, q_pct] = QResiduals::limits(model, x, confidence).map_err(e)?;
+    let q = QResiduals {
+        method: QLimit::JacksonMudholkar,
+        confidence,
+        critical_value: q_jm,
+    };
+    let dmodx = DModX::fit(model, x, true, confidence).map_err(e)?;
+    let none = other.rows == 0;
+    Ok(OutlierOutput {
+        t2: t2.statistics(model, x).map_err(e)?,
+        t2_other: if none {
+            Vec::new()
+        } else {
+            t2.statistics(model, other).map_err(e)?
+        },
+        q: q.statistics(model, x).map_err(e)?,
+        q_other: if none {
+            Vec::new()
+        } else {
+            q.statistics(model, other).map_err(e)?
+        },
+        // Calibration rows as the workset (SIMCA correction), others as new rows.
+        dmodx: dmodx.statistics(model, x, true).map_err(e)?,
+        dmodx_other: if none {
+            Vec::new()
+        } else {
+            dmodx.statistics(model, other, false).map_err(e)?
+        },
+        limits: vec![
+            t2.prediction_limit,
+            t2.calibration_limit,
+            q_jm,
+            q_chi,
+            q_pct,
+            dmodx.critical_value,
+        ],
+    })
+}
+
+#[wasm_bindgen]
+impl PlsModel {
+    /// Outlier statistics of the calibration rows `x` (those the model was
+    /// fitted on) and of `other` rows, with limits at `confidence`.
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: usize,
+        other: &[f64],
+        other_rows: usize,
+        confidence: f64,
+    ) -> Result<OutlierOutput, JsError> {
+        let cols = self.0.x_mean.len();
+        outliers_of(
+            core::outliers::Latent::Pls(&self.0),
+            &matrix(x, rows, cols)?,
+            &matrix(other, other_rows, cols)?,
+            confidence,
+        )
+    }
+}
+
+#[wasm_bindgen]
+impl PcaModel {
+    /// As `PlsModel.outliers`, for the PCA model.
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: usize,
+        other: &[f64],
+        other_rows: usize,
+        confidence: f64,
+    ) -> Result<OutlierOutput, JsError> {
+        let cols = self.0.mean.len();
+        outliers_of(
+            core::outliers::Latent::Pca(&self.0),
+            &matrix(x, rows, cols)?,
+            &matrix(other, other_rows, cols)?,
+            confidence,
+        )
+    }
+}
