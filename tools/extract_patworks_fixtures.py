@@ -44,6 +44,12 @@ PREPROCESSING_CLASSES = [
 CASE_FIELDS = ["name", "matlabClass", "options", "Xtrain", "Xtest", "absoluteTolerance",
                "expectedTrain", "expectedTest"]
 
+# Outlier detectors ported to crates/patworks-core/src/outliers.rs, on the
+# models ported so far (PCA, single-response PLS).
+OUTLIER_DETECTORS = ["HotellingT2", "QResiduals", "DModX", "Leverage"]
+OUTLIER_FIELDS = ["Xtrain", "Ytrain", "Xcal", "Ycal", "Xtest", "criticalValue", "calStats", "testStats",
+                  "fitStats", "trainSSE"]
+
 PLS_FIELDS = [
     "Xtrain", "Ytrain", "Xtest", "prediction", "allPredictions", "trainXScores", "testXScores",
     "xWeights", "xLoadings", "xRotations", "yLoadings", "coef", "xMean", "yMean", "xStd", "yStd",
@@ -137,6 +143,37 @@ def main() -> None:
         "cases": cases,
     }
     fixture_dir = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures"
+
+    outliers = json.loads((fixtures / "outliers_reference.json").read_text())
+    outlier_cases = []
+    for case in outliers["cases"]:
+        if case["modelKind"] not in ("pca", "pls") or case["detectorKind"] not in OUTLIER_DETECTORS:
+            continue
+        entry = {
+            "name": case["name"],
+            "modelKind": case["modelKind"],
+            "detectorKind": case["detectorKind"],
+            "modelOptions": json.loads(case["modelOptionsJson"]),
+            "detectorOptions": json.loads(case["detectorOptionsJson"]),
+            "prefix": json.loads(case["prefixJson"]),
+            "numSamples": case["numSamples"],
+            "numComponents": case["numComponents"],
+            "numModelFeatures": case["numModelFeatures"],
+        }
+        for field in OUTLIER_FIELDS:
+            value = unpack(case[field])
+            entry[field] = encode(value if value.ndim > 1 else value.ravel())
+        outlier_cases.append(entry)
+    (fixture_dir / "outliers_reference.json").write_text(json.dumps({
+        "source": "https://github.com/JeppeHagedorn/patworks",
+        "patworksCommit": commit,
+        "file": "tests/fixtures/outliers_reference.json",
+        "test": "tests/OutliersReferenceTest.m (AbsTol 2e-9, RelTol 5e-9; PATworks departures applied)",
+        "generator": outliers["metadata"],
+        "totalCases": len(outliers["cases"]),
+        "cases": outlier_cases,
+    }, separators=(",", ":")))
+    print(f"wrote outliers_reference.json: {len(outlier_cases)} of {len(outliers['cases'])} cases")
     (fixture_dir / "upstream_preprocessing.json").write_text(json.dumps(preprocessing, separators=(",", ":")))
     print(f"wrote upstream_preprocessing.json: {len(cases)} of {len(upstream['cases'])} cases")
 

@@ -179,6 +179,31 @@ pub fn svd_top(a: &Mat, keep: usize) -> TopSvd {
     }
 }
 
+/// All eigenvalues of the symmetric k x k matrix `g` (row-major), descending:
+/// Householder tridiagonalisation and bisection. Absolute accuracy about
+/// eps times the largest magnitude.
+#[allow(dead_code)]
+pub(crate) fn symmetric_eigenvalues(g: Vec<f64>, k: usize) -> Vec<f64> {
+    if k == 0 {
+        return Vec::new();
+    }
+    let tri = tridiagonalize(g, k);
+    let norm = tri
+        .d
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            d.abs()
+                + if i > 0 { tri.e[i - 1].abs() } else { 0.0 }
+                + tri.e.get(i).map_or(0.0, |e| e.abs())
+        })
+        .fold(0.0, f64::max);
+    (0..k)
+        .rev()
+        .map(|index| kth_eigenvalue(&tri.d, &tri.e, index, norm))
+        .collect()
+}
+
 struct Tridiagonal {
     d: Vec<f64>,
     e: Vec<f64>,
