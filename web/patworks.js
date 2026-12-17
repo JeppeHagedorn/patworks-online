@@ -2391,3 +2391,454 @@ export function recipe({ study, window, template, validation = {}, evaluation = 
     evaluation,
   };
 }
+
+// ================================================== calibration transfer
+//
+// patworks.adaptation: DirectStandardization, PiecewiseDirectStandardization,
+// SpectralSpaceTransform (paired transfer standards), XAxisInterpolator
+// (resampling onto a common axis) and the reference helpers
+// subtractReference, divideByReference, scaleByFactor and addOffset.
+//
+//   const pds = pw.piecewiseDirectStandardization({ windowLength: 7, numComponents: 2 });
+//   const transfer = await pds.fit({ primary: std1, secondary: std2 });   // same samples, row for row
+//   const mapped = await transfer.transform(secondaryTest);               // into the primary space
+//   const predictions = await primaryModel.predict(mapped);              // or transfer.withModel(primaryModel)
+//
+// A fitted transfer is recorded in a recipe by transfer.describe(): the
+// method, every option resolved, and the ids of the standards on each
+// instrument (with their datasets' names and source digests), not the
+// fitted map. pw.refitTransfer(description, { primary, secondary }) picks
+// those rows by id and refits; the fit is deterministic, so the map is the
+// same bit for bit. transfer.map() gives the map itself (X T + bias).
+
+const TRANSFER_METHODS = {
+  DirectStandardization: { factory: "directStandardization()", defaults: { backgroundCorrection: false } },
+  PiecewiseDirectStandardization: {
+    factory: "piecewiseDirectStandardization()",
+    defaults: { windowLength: 25, numComponents: 2, scale: false, poolingWindow: 1, backgroundCorrection: true, storage: "dense" },
+  },
+  SpectralSpaceTransform: { factory: "spectralSpaceTransform()", defaults: { numComponents: 2, withMean: true, withStd: false } },
+};
+
+const TRANSFER_CODES = {
+  "patworks:adaptation:SourceSize": "SHAPE_MISMATCH",
+  "patworks:adaptation:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+  "patworks:regression:TooFewSamples": "COMPONENTS_UNAVAILABLE",
+  "patworks:regression:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+  "patworks:adaptation:EvenSecondWindow": "INVALID_OPTION",
+  "patworks:adaptation:InvalidAxis": "INVALID_AXIS",
+  "patworks:adaptation:AxisSize": "INVALID_AXIS",
+  "patworks:adaptation:MissingAxis": "INVALID_AXIS",
+  "MATLAB:chckxy:NotEnoughPts": "INVALID_AXIS",
+  "patworks:estimator:FeatureMismatch": "AXIS_MISMATCH",
+  "MATLAB:validators:mustBeFinite": "NON_FINITE",
+  "MATLAB:validators:mustBeNonempty": "SHAPE_MISMATCH",
+  "patworks:arguments:Size": "SHAPE_MISMATCH",
+  "patworks:adaptation:TooLarge": "TOO_LARGE",
+};
+
+/** An engine error of the transfer bindings, typed by its PATworks id (kept in details.id). */
+function transferError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) {
+    // A trap (no PATworks id) can leave the module's memory unusable.
+    const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    return new PatworksError(trapped ? "ENGINE_FAILED" : fallback, trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
+  }
+  return new PatworksError(TRANSFER_CODES[id] ?? (id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback), message, { id });
+}
+
+/**
+ * Options of a transfer method, checked as PATworks' constructor checks them
+ * and resolved: camelCase names (MATLAB's capitalisation works too), every
+ * default filled in.
+ */
+function transferOptions(method, options) {
+  const { factory, defaults } = TRANSFER_METHODS[method];
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `Options of ${factory} must be an object.`);
+  }
+  const resolved = { ...defaults };
+  const seen = new Set();
+  for (const [key, value] of Object.entries(options)) {
+    const name = Object.keys(defaults).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${factory} (${Object.keys(defaults).join(", ")}).`);
+    if (seen.has(name)) throw new PatworksError("INVALID_OPTION", `${factory} got ${name} twice.`);
+    seen.add(name);
+    if (value !== undefined) resolved[name] = value;
+  }
+  for (const [name, value] of Object.entries(resolved)) {
+    const fallback = defaults[name];
+    if (typeof fallback === "boolean" && typeof value !== "boolean") {
+      throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be true or false; got ${shown(value)}.`);
+    }
+    if (typeof fallback === "number" && !(Number.isInteger(value) && value >= 1)) {
+      throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be a whole number of at least 1; got ${shown(value)}.`);
+    }
+  }
+  if (method === "PiecewiseDirectStandardization") {
+    if (resolved.storage !== "dense" && resolved.storage !== "band") {
+      throw new PatworksError("INVALID_OPTION", `storage of ${factory} must be "dense" or "band"; got ${shown(resolved.storage)}.`);
+    }
+    if (resolved.poolingWindow % 2 === 0) {
+      throw new PatworksError("INVALID_OPTION", "poolingWindow must be an odd full window width (patworks:adaptation:EvenSecondWindow).", {
+        id: "patworks:adaptation:EvenSecondWindow",
+      });
+    }
+  }
+  return Object.freeze(resolved);
+}
+
+const datasetName = (dataset) => (typeof dataset.name === "string" ? dataset.name : null);
+
+/** The rows of a dataset with NaN or infinite spectra, refused (the reference values may be missing). */
+function requireFiniteSpectra(dataset, what) {
+  try {
+    requireFinite(dataset);
+  } catch (error) {
+    throw new PatworksError(error.code, `${what}: ${error.message}`, error.details);
+  }
+}
+
+function checkDataset(dataset, what) {
+  if (!(dataset instanceof Dataset)) {
+    throw new PatworksError("INVALID_OPTION", `${what} must be a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).`);
+  }
+}
+
+class TransferTemplate {
+  constructor(method, options) {
+    this.method = method;
+    this.options = transferOptions(method, options);
+    Object.freeze(this);
+  }
+
+  /** The method and its resolved options, as a recipe records them. */
+  describe() {
+    return { op: this.method, version: 1, ...this.options };
+  }
+
+  /**
+   * Fit on transfer standards measured on both instruments, row for row:
+   * `primary` (the instrument the model was calibrated on; PATworks'
+   * Metadata.XSource) and `secondary` (PATworks' X). Both must have the same
+   * rows and the same axis (resample one with pw.interpolateAxis first).
+   */
+  async fit(standards) {
+    if (!standards || typeof standards !== "object" || !("primary" in standards) || !("secondary" in standards)) {
+      throw new PatworksError(
+        "INVALID_OPTION",
+        "fit() needs { primary, secondary }: the transfer standards measured on the primary instrument and the same samples, row for row, on the secondary.",
+      );
+    }
+    const { primary, secondary } = standards;
+    checkDataset(primary, "primary");
+    checkDataset(secondary, "secondary");
+    if (primary.rows !== secondary.rows) {
+      throw new PatworksError(
+        "SHAPE_MISMATCH",
+        `The primary standards have ${primary.rows} rows and the secondary ${secondary.rows}: the same samples are needed on both instruments, row for row (patworks:adaptation:SourceSize).`,
+        { id: "patworks:adaptation:SourceSize" },
+      );
+    }
+    if (!sameAxis(primary.axis, secondary.axis)) {
+      throw new PatworksError(
+        "AXIS_MISMATCH",
+        `The two instruments' standards are on different axes (${describeAxis(primary.axis, primary.axisUnit)}; ${describeAxis(secondary.axis, secondary.axisUnit)}): resample one onto the other's axis with pw.interpolateAxis first.`,
+      );
+    }
+    // An id on both instruments in different rows would pair the wrong
+    // spectra; ids that differ entirely (two naming schemes) are trusted.
+    const primaryRow = new Map(primary.ids.map((id, i) => [id, i]));
+    const crossed = secondary.ids.filter((id, i) => primaryRow.has(id) && primaryRow.get(id) !== i);
+    if (crossed.length) {
+      throw new PatworksError(
+        "PAIRING_MISMATCH",
+        `Standards are paired row for row, but ${crossed.slice(0, 5).join(", ")}${crossed.length > 5 ? ", ..." : ""} sit in different rows on the two instruments; put them in the same order (secondary.select(primary.ids)).`,
+        { ids: crossed },
+      );
+    }
+    requireFiniteSpectra(primary, "primary standards");
+    requireFiniteSpectra(secondary, "secondary standards");
+    const o = this.options;
+    const fit = {
+      DirectStandardization: () => engine.TransferModel.fitDirect(secondary.X, primary.X, primary.rows, primary.cols, o.backgroundCorrection),
+      PiecewiseDirectStandardization: () =>
+        engine.TransferModel.fitPiecewise(secondary.X, primary.X, primary.rows, primary.cols, o.windowLength, o.numComponents, o.scale, o.poolingWindow, o.backgroundCorrection),
+      SpectralSpaceTransform: () => engine.TransferModel.fitSpectralSpace(secondary.X, primary.X, primary.rows, primary.cols, o.numComponents, o.withMean, o.withStd),
+    }[this.method];
+    let handle;
+    try {
+      handle = fit();
+    } catch (error) {
+      throw transferError(error, "FIT_FAILED");
+    }
+    return new FittedTransfer(this, handle, primary, secondary);
+  }
+}
+
+class FittedTransfer {
+  #handle;
+
+  constructor(template, handle, primary, secondary) {
+    this.#handle = handle;
+    this.method = template.method;
+    this.options = template.options;
+    this.axis = Float64Array.from(primary.axis);
+    this.axisUnit = primary.axisUnit;
+    const part = (d) => ({ name: datasetName(d), ids: d.ids.slice(), ...(d.source?.sha256 ? { sha256: d.source.sha256 } : {}) });
+    this.standards = { count: primary.rows, primary: part(primary), secondary: part(secondary) };
+    // PATworks' warnings (PDS windows with fewer stable components, SST constant variables).
+    this.warnings = handle.warnings;
+    this.unstableWindows = handle.unstableWindows;
+  }
+
+  #live() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted transfer was disposed.");
+    return this.#handle;
+  }
+
+  /** Map secondary spectra into the primary space: a dataset with the same rows, ids, roles and references. */
+  async transform(dataset) {
+    const handle = this.#live();
+    checkDataset(dataset, "transform()");
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError(
+        "AXIS_MISMATCH",
+        `The transfer was fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`,
+      );
+    }
+    requireFiniteSpectra(dataset, "transform()");
+    let X;
+    try {
+      X = Float64Array.from(handle.transform(dataset.X, dataset.rows));
+    } catch (error) {
+      throw transferError(error, "TRANSFORM_FAILED");
+    }
+    return new Dataset({ ...dataset, X });
+  }
+
+  /** The map as a dense matrix: transform(X) = X T + bias, T row-major (cols x cols). */
+  map() {
+    const handle = this.#live();
+    let T;
+    try {
+      T = Float64Array.from(handle.denseMap());
+    } catch (error) {
+      throw transferError(error, "MAP_FAILED");
+    }
+    return { T, bias: Float64Array.from(handle.bias), size: handle.columns };
+  }
+
+  /** For a recipe: method, resolved options and the standards' ids (see pw.refitTransfer). */
+  describe() {
+    const axis = this.axis;
+    return {
+      op: this.method,
+      version: 1,
+      ...this.options,
+      standards: {
+        count: this.standards.count,
+        primary: { ...this.standards.primary, ids: this.standards.primary.ids.slice() },
+        secondary: { ...this.standards.secondary, ids: this.standards.secondary.ids.slice() },
+        axis: { count: axis.length, first: axis[0], last: axis[axis.length - 1], unit: this.axisUnit, values: Array.from(axis) },
+      },
+    };
+  }
+
+  /**
+   * A model of the primary instrument applied to secondary spectra:
+   * predict(dataset) and diagnostics(dataset, options) map first, then call
+   * the fitted pipeline's own.
+   */
+  withModel(fitted) {
+    if (!fitted || typeof fitted.predict !== "function" || !fitted.axis) {
+      throw new PatworksError("INVALID_OPTION", "withModel() needs a fitted pipeline (await template.fit(primaryCalibration)).");
+    }
+    if (!sameAxis(fitted.axis, this.axis)) {
+      throw new PatworksError("AXIS_MISMATCH", "The model and the transfer are on different axes.");
+    }
+    return Object.freeze({
+      transfer: this,
+      model: fitted,
+      predict: async (dataset) => fitted.predict(await this.transform(dataset)),
+      diagnostics: async (dataset, options) => fitted.diagnostics(await this.transform(dataset), options),
+    });
+  }
+
+  /** Release the engine's copy of the map. */
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/** Direct standardization (Wang, Veltkamp & Kowalski 1991): one global least-squares map; { backgroundCorrection }. */
+export const directStandardization = (options = {}) => new TransferTemplate("DirectStandardization", options);
+/**
+ * Piecewise direct standardization: a local PLS map per variable from the
+ * secondary variables within windowLength (a half-width) of it;
+ * { windowLength: 25, numComponents: 2, scale: false, poolingWindow: 1, backgroundCorrection: true, storage: "dense" }.
+ */
+export const piecewiseDirectStandardization = (options = {}) => new TransferTemplate("PiecewiseDirectStandardization", options);
+/** Spectral space transformation (Du et al. 2011): { numComponents: 2, withMean: true, withStd: false }. */
+export const spectralSpaceTransform = (options = {}) => new TransferTemplate("SpectralSpaceTransform", options);
+
+/** A transfer template from describe() output (its standards are ignored). */
+export function transferTemplate(description) {
+  const { op, version, standards, ...options } = description ?? {};
+  if (!Object.hasOwn(TRANSFER_METHODS, op ?? "")) {
+    throw new PatworksError("INVALID_OPTION", `Unknown transfer method ${shown(op)}; known: ${Object.keys(TRANSFER_METHODS).join(", ")}.`);
+  }
+  if (version !== undefined && version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 transfers; got version ${shown(version)}.`);
+  return new TransferTemplate(op, options);
+}
+
+/**
+ * Refit a transfer recorded by describe(): its standards are taken from
+ * `primary` and `secondary` by their recorded ids, in the recorded order.
+ */
+export async function refitTransfer(description, { primary, secondary } = {}) {
+  const template = transferTemplate(description);
+  const recorded = description.standards;
+  const idList = (ids) => Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === "string");
+  if (!idList(recorded?.primary?.ids) || !idList(recorded?.secondary?.ids)) {
+    throw new PatworksError("INVALID_OPTION", "refitTransfer() needs the standards' ids that describe() records (lists of id strings).");
+  }
+  const values = recorded.axis?.values;
+  if (!Array.isArray(values) || !values.every((v) => typeof v === "number")) {
+    throw new PatworksError("INVALID_OPTION", "refitTransfer() needs the axis values that describe() records.");
+  }
+  checkDataset(primary, "primary");
+  checkDataset(secondary, "secondary");
+  if (!sameAxis(primary.axis, values)) {
+    throw new PatworksError("AXIS_MISMATCH", "These data are not on the axis the transfer was fitted on.");
+  }
+  return template.fit({ primary: primary.select(recorded.primary.ids), secondary: secondary.select(recorded.secondary.ids) });
+}
+
+const INTERPOLATION_METHODS = ["linear", "cubic", "pchip"];
+
+/**
+ * Resample spectra onto a common axis (patworks.adaptation.XAxisInterpolator):
+ * { commonXAxis (required: at least two strictly monotonic values; the output
+ * columns follow its order), method: "cubic" (not-a-knot spline, MATLAB
+ * spline) | "pchip" | "linear", left, right }. Grid points below / above the
+ * input axis get `left` / `right`: NaN by default, a number, or null for the
+ * spectrum's own end value (MATLAB []). Nothing is extrapolated.
+ *
+ * `input` is a dataset (returns a dataset on commonXAxis, same rows) or
+ * { X, rows, cols, axis } with `axis` one value per column or one axis per
+ * row (rows x cols, row-major), returning { X, rows, cols, axis }. Each
+ * input axis must be strictly monotonic; a descending (wavenumber) axis is
+ * fine.
+ */
+export function interpolateAxis(input, options = {}) {
+  onlyOptions("interpolateAxis()", options, ["commonXAxis", "method", "left", "right"]);
+  const { commonXAxis, method = "cubic", left = NaN, right = NaN } = options;
+  if (!(Array.isArray(commonXAxis) || ArrayBuffer.isView(commonXAxis)) || !Array.from(commonXAxis).every((v) => typeof v === "number" && Number.isFinite(v))) {
+    throw new PatworksError("INVALID_OPTION", "commonXAxis must be a list of finite numbers.");
+  }
+  if (!INTERPOLATION_METHODS.includes(method)) throw new PatworksError("INVALID_OPTION", `method must be "linear", "cubic" or "pchip"; got ${shown(method)}.`);
+  for (const [name, value] of [["left", left], ["right", right]]) {
+    if (value !== null && typeof value !== "number") {
+      throw new PatworksError("INVALID_OPTION", `${name} must be a number (NaN by default) or null for the end value (patworks:adaptation:InvalidFill).`, {
+        id: "patworks:adaptation:InvalidFill",
+      });
+    }
+  }
+  const isDataset = input instanceof Dataset;
+  const { X, rows, cols } = plainMatrix(input, "interpolateAxis()", ", axis");
+  const given = input.axis ?? [];
+  if (!(Array.isArray(given) || ArrayBuffer.isView(given)) || !Array.from(given).every((v) => typeof v === "number")) {
+    throw new PatworksError("INVALID_OPTION", "The axis must be a list of numbers: one per column, or one per value of X (an axis per row).");
+  }
+  const axis = Float64Array.from(given);
+  const grid = Float64Array.from(commonXAxis);
+  let out;
+  try {
+    out = Float64Array.from(engine.interpolateAxis(X, rows, cols, axis, grid, method, left ?? undefined, right ?? undefined));
+  } catch (error) {
+    throw transferError(error, "INTERPOLATION_FAILED");
+  }
+  if (!isDataset) return { X: out, rows, cols: grid.length, axis: grid };
+  return new Dataset({ ...input, axis: grid, X: out });
+}
+
+/** { X, rows, cols } of a dataset or a plain matrix object, checked: X.length must be rows * cols. */
+function plainMatrix(input, name, extra = "") {
+  if (input instanceof Dataset) return { X: input.X, rows: input.rows, cols: input.cols };
+  const { X, rows, cols } = input ?? {};
+  const count = (v) => Number.isSafeInteger(v) && v >= 0;
+  if (!(X instanceof Float64Array) || !count(rows) || !count(cols)) {
+    throw new PatworksError("INVALID_OPTION", `${name} needs a dataset or { X: Float64Array, rows, cols${extra} } with whole-number rows and cols.`);
+  }
+  if (X.length !== rows * cols) {
+    throw new PatworksError("SHAPE_MISMATCH", `${name}: X has ${X.length} values, not rows x cols = ${rows} x ${cols}.`, { id: "patworks:arguments:Size" });
+  }
+  return { X, rows, cols };
+}
+
+/**
+ * A reference value, MATLAB-shaped: a number; a flat list (one value per
+ * variable, e.g. a reference spectrum); or nested lists [[...]] read as a
+ * MATLAB matrix: 1 x cols, rows x 1 (one value per spectrum) or rows x cols.
+ * Returns { at(i, j) }, checked against the spectra's shape (implicit
+ * expansion) as PATworks' metadataArray does.
+ */
+function referenceArray(value, name, rows, cols) {
+  const fail = (message, id = "patworks:adaptation:InvalidMetadataValue") => new PatworksError("INVALID_OPTION", `${message} (${id})`, { id });
+  // MATLAB's metadataArray takes logical values as 0 and 1.
+  const numeric = (v) => typeof v === "number" || typeof v === "boolean";
+  let shape;
+  let data;
+  if (numeric(value)) {
+    shape = [1, 1];
+    data = [Number(value)];
+  } else if ((ArrayBuffer.isView(value) && !(value instanceof DataView)) || (Array.isArray(value) && value.every(numeric))) {
+    data = Array.from(value, Number);
+    shape = [1, data.length];
+  } else if (Array.isArray(value) && value.length && value.every((r) => (Array.isArray(r) || ArrayBuffer.isView(r)) && Array.from(r).every(numeric))) {
+    const width = value[0].length;
+    if (!value.every((r) => r.length === width)) throw fail(`${name} rows must have equal lengths.`);
+    shape = [value.length, width];
+    data = value.flatMap((r) => Array.from(r, Number));
+  } else {
+    throw fail(`${name} must be a real numeric scalar or nonempty two-dimensional array.`);
+  }
+  if (!data.length) throw fail(`${name} must be a real numeric scalar or nonempty two-dimensional array.`);
+  if (data.length > 1 && !data.every(Number.isFinite)) throw fail(`Array-valued ${name} must contain only finite values.`);
+  const [r, c] = shape;
+  if ((r !== 1 && r !== rows) || (c !== 1 && c !== cols)) {
+    throw new PatworksError("SHAPE_MISMATCH", `${name} is ${r} x ${c}; the spectra are ${rows} x ${cols} (it must be a scalar, 1 x ${cols}, ${rows} x 1 or ${rows} x ${cols}).`, {
+      id: "MATLAB:sizeDimensionsMustMatch",
+    });
+  }
+  return { data, at: (i, j) => data[(r === 1 ? 0 : i) * c + (c === 1 ? 0 : j)] };
+}
+
+function referenceHelper(name, key, operation, check) {
+  return (input, value) => {
+    const { X, rows, cols } = plainMatrix(input, `${name}()`);
+    const reference = referenceArray(value, key, rows, cols);
+    check?.(reference);
+    const out = new Float64Array(rows * cols);
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) out[i * cols + j] = operation(X[i * cols + j], reference.at(i, j));
+    return input instanceof Dataset ? new Dataset({ ...input, X: out }) : { ...input, X: out };
+  };
+}
+
+/** X - reference (patworks.adaptation.subtractReference): a blank or background spectrum, one value per spectrum, or a matrix. */
+export const subtractReference = referenceHelper("subtractReference", "reference", (x, r) => x - r);
+/** X ./ reference (divideByReference), e.g. single-beam intensities to transmittance; zeros are refused. */
+export const divideByReference = referenceHelper("divideByReference", "reference", (x, r) => x / r, (reference) => {
+  if (reference.data.some((v) => v === 0)) {
+    throw new PatworksError("INVALID_OPTION", "Reference values must be nonzero (patworks:adaptation:ZeroReference).", { id: "patworks:adaptation:ZeroReference" });
+  }
+});
+/** X .* factor (scaleByFactor), e.g. a dilution or path-length factor per spectrum. */
+export const scaleByFactor = referenceHelper("scaleByFactor", "factor", (x, f) => x * f);
+/** X + offset (addOffset). */
+export const addOffset = referenceHelper("addOffset", "offset", (x, o) => x + o);

@@ -26,12 +26,15 @@
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
+//! | [`transfer`]| `patworks.adaptation.{DirectStandardization,PiecewiseDirectStandardization,SpectralSpaceTransform}` |
+//! | [`interpolate`]| `patworks.adaptation.XAxisInterpolator`                |
 
 pub mod banded;
 pub mod baselines;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
+pub mod interpolate;
 pub mod json;
 pub mod linear;
 pub mod lstsq;
@@ -54,6 +57,7 @@ pub mod specfun;
 pub mod splits;
 pub mod svd;
 pub mod topsvd;
+pub mod transfer;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
