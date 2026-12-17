@@ -529,7 +529,12 @@ const data = pw.datasets.withReferences(spectra, files["refs.csv"], { name: "ref
   without a zone (the file's clock): JCAMP-DX `##LONG DATE=`, the SPC file
   date, and per SPC subfile the file date plus its Z offset when Z is a
   time (`zOffsetSeconds`), to the millisecond; `null` when there is none or
-  it is not a real date. Files may be up to 64 MB (JCAMP-DX: 64 million
+  it is not a real date. A year outside 0000-9999 (a Z offset of centuries)
+  is written in ISO 8601's expanded form, sign and six digits
+  (`+014702-05-15T22:27:08.000`, `-001143-12-31T00:24:28.000`), as PATworks
+  keeps such a datetime too; beyond what a JavaScript Date holds (about
+  275,000 years either way) the timestamp is `null` and `zOffsetSeconds`
+  is kept. Files may be up to 64 MB (JCAMP-DX: 64 million
   characters or bytes) in all, checked before any is decoded, and at most
   50 million values and 200,000 spectra. A table is decoded straight into
   its output array, so reading takes about the memory of the result.
@@ -870,8 +875,10 @@ identifiers. Indices and fold numbers are 0-based.
   `TruncatedFile` as `TRUNCATED` and so on. They also refuse an axis that is
   not strictly monotonic or has one point (a dataset needs one), read header
   numbers strictly (`##NPOINTS=1,000` is refused; MATLAB's `str2double`
-  reads 1000), stop a DUP count that would exceed `##NPOINTS=` before
-  expanding it, give no timestamp for an impossible date (MATLAB rolls
+  reads 1000), do not expand a DUP run value by value once the table holds
+  more values than `##NPOINTS=` (they still read the rest of the table, so
+  a later bad character or Y check is reported first, as in PATworks, and
+  the count error last), give no timestamp for an impossible date (MATLAB rolls
   31 February over), have fixed size limits instead of `MaxBytes`, and no
   `SortByTime`. Ids are titles or file names (`run1.spc#2`), not full paths.
   They accept two files PATworks refuses: JCAMP-DX bytes that start with a

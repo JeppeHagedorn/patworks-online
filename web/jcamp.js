@@ -216,7 +216,11 @@ export function calendarTime(year, month, day, hour, minute, second) {
   return date.getTime();
 }
 
-/** "yyyy-mm-ddThh:mm:ss.sss" (no zone) of a time in ms, or null outside what a Date can hold. */
+/**
+ * "yyyy-mm-ddThh:mm:ss.sss" (no zone) of a time in ms; a year outside
+ * 0000-9999 in ISO 8601's expanded form ("+014702-..." or "-001143-...",
+ * as Date.toISOString writes it); null outside what a Date can hold.
+ */
 export function isoTime(ms) {
   if (ms === null || !Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
   return new Date(Math.round(ms)).toISOString().slice(0, -1);
@@ -370,9 +374,14 @@ function readXYData(text, block, budget) {
 /**
  * Decode an ##XYDATA= table straight into one Float64Array of at most
  * NPOINTS values (grown by doubling): DUP expansion, DIF sums and Y checks in
- * place, with no per-token or per-line arrays. A table holding more values
- * than ##NPOINTS= stops at the first value too many. Per line only its X and
- * point are checked as it goes (the first line that is out of step is kept).
+ * place, with no per-token or per-line arrays. Two passes over the lines, so
+ * that errors come in PATworks' order (jcampParse.m tokenizes the whole
+ * table, then checks it, then the Y checks, then the count): the first pass
+ * checks every line's tokens, the second decodes. Values past ##NPOINTS= are
+ * not kept, but the table is still read to its end for its Y checks; a DUP
+ * count past it is applied at once, not value by value (a count of 10^12
+ * neither fills the memory nor takes hours). Per line only its X and point
+ * are checked as it goes (the first line that is out of step is kept).
  */
 function decodeXYData(text, block, nPoints, forced, geometry) {
   const { start, end, line: firstLine } = block.data;
@@ -389,9 +398,56 @@ function decodeXYData(text, block, nPoints, forced, geometry) {
   const encoding = forced ?? (marked ? "ASDF" : "AFFN");
   const pattern = encoding === "ASDF" ? ASDF_TOKEN : AFFN_TOKEN;
 
+  // Pass 1: the first problem of each kind, raised in PATworks' order.
+  let junkAt = null;
+  let notX = 0;
+  let misplacedDup = 0;
+  let badCount = 0;
+  let difFirst = 0;
+  let tokens = 0;
+  let yLines = 0;
+  eachLine(text, start, end, firstLine, (line, number) => {
+    if (line === "") return;
+    let n = 0;
+    let after = 0;
+    let previous = -1;
+    pattern.lastIndex = 0;
+    for (let match = pattern.exec(line); match; match = pattern.exec(line)) {
+      if (!separators(line, after, match.index)) {
+        junkAt ??= { text: line.slice(after, match.index), number };
+        return;
+      }
+      after = match.index + match[0].length;
+      classify(match[0]);
+      if (n === 0) {
+        if (tokenKind !== NUMBER) notX ||= number;
+      } else {
+        if (tokenKind === DUP && (n === 1 || previous === DUP)) misplacedDup ||= number;
+        if (tokenKind === DUP && !(Number.isInteger(tokenValue) && tokenValue >= 1)) badCount ||= number;
+        if (n === 1 && tokenKind === DIF) difFirst ||= number;
+        previous = tokenKind;
+      }
+      n++;
+    }
+    if (!separators(line, after, line.length)) {
+      junkAt ??= { text: line.slice(after), number };
+      return;
+    }
+    tokens += n;
+    if (n > 1) yLines++;
+  });
+  if (junkAt) junk(junkAt.text, where, junkAt.number);
+  if (!tokens) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no values.`, { block: block.title });
+  if (notX) fail("JCAMP_FORMAT", `${block.where}, line ${notX}: every data line must start with an X value.`, { block: block.title, line: notX });
+  if (!yLines) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no Y values.`, { block: block.title });
+  if (misplacedDup) fail("JCAMP_COMPRESSION", `${block.where}, line ${misplacedDup}: a DUP character must follow a value on the same line.`, { block: block.title, line: misplacedDup });
+  if (badCount) fail("JCAMP_COMPRESSION", `${block.where}, line ${badCount}: DUP counts must be positive integers.`, { block: block.title, line: badCount });
+  if (difFirst) fail("JCAMP_COMPRESSION", `${block.where}, line ${difFirst}: a data line cannot start with a DIF value.`, { block: block.title, line: difFirst });
+
+  // Pass 2: decode.
   let values = new Float64Array(Math.min(nPoints, 1 << 16));
   let count = 0;
-  let tokens = 0;
+  let overflow = 0; // the line of the first value past ##NPOINTS=
   let head = null;
   let bad = null;
   let tailX = NaN;
@@ -413,53 +469,29 @@ function decodeXYData(text, block, nPoints, forced, geometry) {
       }
       return;
     }
+    if (overflow) return;
     if (count === values.length) {
-      // At most NPOINTS values: one more cannot match ##NPOINTS=, so stop
-      // (a DUP count of 10^12 must not fill the memory).
-      if (count >= nPoints) fail("JCAMP_NPOINTS", `${block.where}: ##NPOINTS=${nPoints} but the data table holds more values (line ${lineNumber}).`, { block: block.title, line: lineNumber });
+      if (count >= nPoints) {
+        overflow = lineNumber;
+        return;
+      }
       const larger = new Float64Array(Math.min(nPoints, 2 * values.length));
       larger.set(values);
       values = larger;
     }
     values[count++] = current;
   };
-
   eachLine(text, start, end, firstLine, (line, number) => {
     if (line === "") return;
-    // Check the line's tokens: separators only between them, an X first,
-    // DUP after a value, whole DUP counts, no DIF first.
-    let n = 0;
-    let after = 0;
-    let x = NaN;
-    let previous = -1;
-    let firstY = -1;
-    let badCount = false;
     pattern.lastIndex = 0;
-    for (let match = pattern.exec(line); match; match = pattern.exec(line)) {
-      if (!separators(line, after, match.index)) junk(line.slice(after, match.index), where, number);
-      after = match.index + match[0].length;
-      classify(match[0]);
-      if (n === 0) {
-        if (tokenKind !== NUMBER) fail("JCAMP_FORMAT", `${block.where}, line ${number}: every data line must start with an X value.`, { block: block.title, line: number });
-        x = tokenValue;
-      } else {
-        if (tokenKind === DUP && (n === 1 || previous === DUP)) {
-          fail("JCAMP_COMPRESSION", `${block.where}, line ${number}: a DUP character must follow a value on the same line.`, { block: block.title, line: number });
-        }
-        if (tokenKind === DUP && !(Number.isInteger(tokenValue) && tokenValue >= 1)) badCount = true;
-        if (n === 1) firstY = tokenKind;
-        previous = tokenKind;
-      }
-      n++;
-    }
-    if (!separators(line, after, line.length)) junk(line.slice(after), where, number);
-    tokens += n;
-    if (n < 2) return; // nothing, or an X without Y values (as PATworks: passed over)
-    if (badCount) fail("JCAMP_COMPRESSION", `${block.where}, line ${number}: DUP counts must be positive integers.`, { block: block.title, line: number });
-    if (firstY === DIF) fail("JCAMP_COMPRESSION", `${block.where}, line ${number}: a data line cannot start with a DIF value.`, { block: block.title, line: number });
-
-    // Decode: after a line that ends in DIF form, this line's first value
-    // repeats that line's last (the Y check) and is not kept.
+    let match = pattern.exec(line);
+    if (!match) return;
+    classify(match[0]);
+    const x = tokenValue;
+    match = pattern.exec(line);
+    if (!match) return; // an X without Y values (as PATworks: passed over)
+    // After a line that ends in DIF form, this line's first value repeats
+    // that line's last (the Y check) and is not kept.
     lineNumber = number;
     checked = previousKind === DIF;
     index = 0;
@@ -467,13 +499,17 @@ function decodeXYData(text, block, nPoints, forced, geometry) {
     const point = count + 1 - (checked ? 1 : 0);
     let lastKind = -1;
     let lastValue = NaN;
-    let t = 0;
-    pattern.lastIndex = 0;
-    for (let match = pattern.exec(line); match; match = pattern.exec(line), t++) {
-      if (t === 0) continue;
+    for (; match; match = pattern.exec(line)) {
       classify(match[0]);
       if (tokenKind === DUP) {
-        for (let r = 1; r < tokenValue; r++) emit(lastKind, lastValue);
+        let r = 1;
+        for (; r < tokenValue && !overflow; r++) emit(lastKind, lastValue);
+        if (r < tokenValue) {
+          // Past ##NPOINTS=: the rest of the run at once, nothing kept.
+          const rest = tokenValue - r;
+          current = lastKind === DIF ? current + lastValue * rest : lastValue;
+          index += rest;
+        }
       } else {
         lastKind = tokenKind;
         lastValue = tokenValue;
@@ -489,8 +525,7 @@ function decodeXYData(text, block, nPoints, forced, geometry) {
     tailLine = number;
     if (!bad && !(Math.abs(x * geometry.xFactor - (geometry.firstX + (point - 1) * geometry.deltaX)) <= geometry.tolerance)) bad = info;
   });
-  if (!tokens) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no values.`, { block: block.title });
-  if (!head) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no Y values.`, { block: block.title });
+  if (overflow) fail("JCAMP_NPOINTS", `${block.where}: ##NPOINTS=${nPoints} but the data table holds more values (from line ${overflow}).`, { block: block.title, line: overflow });
   return { values, count, head, tail: { x: tailX, point: tailPoint, line: tailLine }, bad, encoding };
 }
 

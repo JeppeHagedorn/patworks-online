@@ -44,14 +44,21 @@ def store(name, values):
 def linspace(first, last, n):
     """MATLAB's linspace.m (R2014b on; PATworks uses it): d1 + ((0:n1).*(d2-d1))./n1,
     evaluated left to right, so first + (k*(last-first))/(n-1); then y(1) = d1 and
-    y(end) = d2, or every point d1 when d1 == d2. (Its overflow branches are not
-    needed for these axes.) NumPy's linspace is first + k*((last-first)/(n-1)) and
-    differs in the last bit at many points of an axis with an inexact step.
+    y(end) = d2, or every point d1 when d1 == d2. When (d2-d1)*(n1-1) overflows it
+    takes d1 + (0:n1).*((d2-d1)./n1), or, when d2-d1 itself overflows,
+    d1 + (d2./n1).*(0:n1) - (d1./n1).*(0:n1). NumPy's linspace is
+    first + k*((last-first)/(n-1)) and differs in the last bit at many points of an
+    axis with an inexact step.
     """
     n1 = n - 1
     d = last - first
-    assert not math.isinf(d * (n1 - 1))
-    values = [first + (k * d) / n1 for k in range(n)]
+    if math.isinf(d * (n1 - 1)):
+        if math.isinf(d):
+            values = [first + (last / n1) * k - (first / n1) * k for k in range(n)]
+        else:
+            values = [first + k * (d / n1) for k in range(n)]
+    else:
+        values = [first + (k * d) / n1 for k in range(n)]
     if first == last:
         return [float(first)] * n
     values[0] = float(first)
@@ -59,11 +66,30 @@ def linspace(first, last, n):
     return values
 
 
+def civil(days):
+    """Proleptic Gregorian (year, month, day) of a day count from 1970-01-01 (H. Hinnant's civil_from_days)."""
+    z = days + 719468
+    era = z // 146097
+    doe = z - era * 146097
+    yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    mp = (5 * doy + 2) // 153
+    day = doy - (153 * mp + 2) // 5 + 1
+    month = mp + 3 if mp < 10 else mp - 9
+    return yoe + era * 400 + (month <= 2), month, day
+
+
 def iso_ms(ms):
-    """The readers' timestamp text: yyyy-mm-ddThh:mm:ss.sss of ms since 1970 (UTC clock), rounded half up to the ms."""
+    """The readers' timestamp text of ms since 1970 (UTC clock), rounded half up to the ms:
+    yyyy-mm-ddThh:mm:ss.sss, a year outside 0000-9999 as ISO 8601's expanded +yyyyyy / -yyyyyy."""
     whole = math.floor(ms + 0.5)
-    t = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=whole)
-    return f"{t.year:04d}-{t.month:02d}-{t.day:02d}T{t.hour:02d}:{t.minute:02d}:{t.second:02d}.{t.microsecond // 1000:03d}"
+    days, rest = divmod(whole, 86400000)
+    year, month, day = civil(days)
+    y = f"{year:04d}" if 0 <= year <= 9999 else f"{'+' if year > 0 else '-'}{abs(year):06d}"
+    hours, rest = divmod(rest, 3600000)
+    minutes, rest = divmod(rest, 60000)
+    seconds, millis = divmod(rest, 1000)
+    return f"{y}-{month:02d}-{day:02d}T{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
 
 
 def epoch_ms(year, month, day, hour=0, minute=0, second=0):
@@ -414,6 +440,42 @@ ok("JCAMP bytes 0x80-0xFF are ISO-8859-1 characters (title and unit)", "jcamp", 
 write("utf8_bom.jdx", b"\xef\xbb\xbf" + small().replace("##TITLE=bad", "##TITLE=\u00b5-probe \u2013 1").encode("utf-8"))
 ok("JCAMP bytes with a UTF-8 byte-order mark are UTF-8", "jcamp", ["utf8_bom.jdx"], ["\u00b5-probe \u2013 1"], "small_axis", ["small_y"],
    "Wavenumber", "cm^-1", given="bytes")
+# Error order: a table with more values than ##NPOINTS= is still read to its
+# end, so a later bad character or Y check is reported, as PATworks does
+# (it checks the whole table before the count); a DUP run past the count is
+# applied at once.
+over = {"FIRSTX": "1", "LASTX": "3", "NPOINTS": "3"}
+write("bad_overflow_then_junk.jdx", small(over, lines=["1 1 2 3 4", "5 1 x"]))
+bad("JCAMP more values than ##NPOINTS=, then a bad character: the character", "jcamp", ["bad_overflow_then_junk.jdx"], "JCAMP_FORMAT")
+write("bad_overflow_then_ycheck.jdx", small({"FIRSTX": "1", "LASTX": "2", "NPOINTS": "2"}, lines=["1 A J J", "3 D"]))
+bad("JCAMP more values than ##NPOINTS=, then a failed Y check: the Y check", "jcamp", ["bad_overflow_then_ycheck.jdx"], "JCAMP_YCHECK")
+write("bad_dup_huge_then_ycheck.jdx", small({"FIRSTX": "1", "LASTX": "2", "NPOINTS": "2"}, lines=["1A%Z99999999999999", "9B"]))
+bad("JCAMP a DUP run of 10^14 past ##NPOINTS=, then a failed Y check: the Y check", "jcamp", ["bad_dup_huge_then_ycheck.jdx"], "JCAMP_YCHECK")
+
+# A LINK file whose blocks have the same length on shifted axes, or the same
+# numbers in other units; a "?" carried through a DIF Y check; line breaks
+# CR only and LF only; a ##LONG DATE= at second 60.
+def mini(title, first, last, units="1/CM"):
+    return jcamp_block(title, ["##DATA TYPE=INFRARED SPECTRUM", f"##XUNITS={units}", "##YUNITS=ABSORBANCE", f"##FIRSTX={first}",
+                               f"##LASTX={last}", "##NPOINTS=3"], "##XYDATA=(X++(Y..Y))", [f"{first} 1 2 3"], version=None)
+
+
+write("bad_link_shifted.jdx", text(link_head + mini("a", 1, 3) + mini("b", 2, 4) + ["##END="]))
+bad("JCAMP LINK blocks of the same length on shifted axes are refused", "jcamp", ["bad_link_shifted.jdx"], "AXIS_MISMATCH")
+write("bad_link_units.jdx", text(link_head + mini("a", 1, 3) + mini("b", 1, 3, "NANOMETERS") + ["##END="]))
+bad("JCAMP LINK blocks on the same numbers in other units are refused", "jcamp", ["bad_link_units.jdx"], "AXIS_MISMATCH")
+write("nan_ycheck.jdx", small({"FIRSTX": "1", "LASTX": "4", "NPOINTS": "4"}, lines=["1A?J1", "3?J"]))
+store("axis_1_4", linspace(1.0, 4.0, 4))
+store("nan_y", [1.0, float("nan"), float("nan"), float("nan")])
+ok("JCAMP a missing value (?) through DIF and its Y check", "jcamp", ["nan_ycheck.jdx"], ["bad"], "axis_1_4", ["nan_y"], "Wavenumber", "cm^-1")
+write("small_cr.jdx", small().replace("\r\n", "\r"))
+write("small_lf.jdx", small().replace("\r\n", "\n"))
+ok("JCAMP line breaks CR only", "jcamp", ["small_cr.jdx"], ["bad"], "small_axis", ["small_y"], "Wavenumber", "cm^-1")
+ok("JCAMP line breaks LF only", "jcamp", ["small_lf.jdx"], ["bad"], "small_axis", ["small_y"], "Wavenumber", "cm^-1")
+write("second60.jdx", small().replace("##XUNITS=1/CM", "##LONG DATE=2026/11/15 09:37:60\r\n##XUNITS=1/CM"))
+ok("JCAMP ##LONG DATE= at second 60 rolls over to the next minute", "jcamp", ["second60.jdx"], ["bad"], "small_axis", ["small_y"], "Wavenumber",
+   "cm^-1", extra={"timestamp": iso_ms(epoch_ms(2026, 11, 15, 9, 38, 0))})
+
 write("bom_latin1.jdx", b"\xef\xbb\xbf" + small().replace("##TITLE=bad", "##TITLE=\xb5-probe").encode("latin-1"))
 ok("JCAMP a byte-order mark before bytes that are not UTF-8: dropped, the rest ISO-8859-1", "jcamp", ["bom_latin1.jdx"], ["\xb5-probe"], "small_axis",
    ["small_y"], "Wavenumber", "cm^-1", given="bytes")
@@ -612,6 +674,23 @@ offsets = [float(np.float32(z)) * 60 for z in z_min]
 ok("SPC Z in fractions of minutes: timestamps to the millisecond, as the offsets", "spc", ["z_minutes.spc"], [f"z_minutes.spc#{k}" for k in (1, 2, 3)],
    "axis_1_3", ["one_two_three"] * 3, "Wavenumber", "cm^-1",
    extra={"timestamps": [iso_ms(epoch_ms(2026, 11, 15, 9, 37) + o * 1000) for o in offsets], "zOffsets": offsets})
+
+# Axes that take linspace's overflow branches: (last-first)*(n-2) overflows;
+# last-first itself overflows.
+for name, first, last, n in [("linspace_overflow.spc", 0.0, 1e308, 4), ("linspace_overflow_span.spc", -1e308, 1e308, 5)]:
+    write(name, spc([[float(k + 1) for k in range(n)]], first=first, last=last, xtype=0))
+    store(name, linspace(first, last, n))
+    store(name + "_y", [float(k + 1) for k in range(n)])
+    ok(f"SPC even axis from {first} to {last}: MATLAB linspace's overflow branch", "spc", [name], [name], name, [name + "_y"], "Coordinate", "")
+
+# Z offsets that put the time beyond year 9999 or before year 0: the
+# expanded ISO year.
+far_z = [0.0, 4e11, -1e11]
+write("far_z.spc", spc([[1.0, 2.0, 3.0]] * 3, flags=TMULTI, first=1.0, last=3.0, zs=far_z, ztype=4))
+far32 = [float(np.float32(z)) for z in far_z]
+ok("SPC timestamps beyond year 9999 and before year 0: ISO expanded years", "spc", ["far_z.spc"], [f"far_z.spc#{k}" for k in (1, 2, 3)], "axis_1_3",
+   ["one_two_three"] * 3, "Wavenumber", "cm^-1",
+   extra={"timestamps": [iso_ms(epoch_ms(2026, 11, 15, 9, 37) + z * 1000) for z in far32], "zOffsets": far32})
 
 # Malformed SPC files.
 good = spc([nir_float(0)], first=1100.0, last=2500.0, xtype=3)
