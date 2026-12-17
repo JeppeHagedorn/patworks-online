@@ -28,6 +28,7 @@ export const OPERATIONS = [
   { name: "sg15_d1", label: "Savitzky-Golay 1st derivative, window 15, order 2" },
   { name: "msc", label: "MSC, fit and transform" },
   { name: "cv5_msc_pls10", label: "5-fold CV with MSC refitted per fold, PLS1 1-10 LV, and the refit" },
+  { name: "outliers_pls8", label: "Outlier statistics of PLS1, 8 LV: T², Q with three limits, DModX" },
   // Reference only: scikit-learn's default solver for few components.
   { name: "pca6_sklearn_default", label: "PCA, 6 components, scikit-learn default solver", referenceOnly: true, skip: (w) => w.n * w.n * w.p > 3e9 },
 ];
@@ -137,6 +138,7 @@ export function runWorkload(wasm, workload, data, options = {}) {
   const { X, y } = data;
   const folds = wasm.makeFoldIds(n, "venetian", 5, 1, 0);
   const model = wasm.PlsModel.fit(X, y, n, p, 10, false);
+  const model8 = wasm.PlsModel.fit(X, y, n, p, 8, false);
   const ops = {
     snv: () => wasm.snv(X, n, p),
     pls10_fit: () => wasm.PlsModel.fit(X, y, n, p, 10, false).free(),
@@ -146,6 +148,7 @@ export function runWorkload(wasm, workload, data, options = {}) {
     sg15_d1: () => wasm.Preprocessor.fit(SG_STEPS, X, n, p, new Float64Array(0)).free(),
     msc: () => wasm.Preprocessor.fit(MSC_STEPS, X, n, p, new Float64Array(0)).free(),
     cv5_msc_pls10: () => wasm.crossValidatePipeline(MSC_STEPS, X, y, n, p, new Float64Array(0), folds, 10, false).free(),
+    outliers_pls8: () => model8.outliers(X, n, new Float64Array(0), 0, 0.95).free(),
   };
   const results = {};
   for (const op of OPERATIONS) {
@@ -158,5 +161,6 @@ export function runWorkload(wasm, workload, data, options = {}) {
     options.onProgress?.(workload.name, op.name, results[op.name]);
   }
   model.free();
+  model8.free();
   return results;
 }

@@ -140,6 +140,9 @@ export function describePreprocess(token) {
   ].join(", ");
 }
 
+/** Confidence of the outlier limits shown in the page. */
+export const OUTLIER_CONFIDENCE = 0.95;
+
 /**
  * Run the whole analysis.
  *
@@ -246,6 +249,27 @@ export function analyze(wasm, study, settings) {
   model.free();
   lap("pls");
 
+  // Outlier statistics of the chosen model (PATworks sampleDiagnostics'
+  // T², Q and DModX): calibration rows as the model's own rows, test rows as
+  // new samples; limits at 95 %.
+  const chosen = wasm.PlsModel.fit(X, y, n, p, numComponents, false);
+  const diagnostics = chosen.outliers(X, n, nTest ? XTest : new Float64Array(0), nTest, OUTLIER_CONFIDENCE);
+  const [t2Limit, t2CalibrationLimit, qLimit, qChiSquareLimit, qPercentileLimit, dmodxLimit] = diagnostics.limits;
+  const outliers = {
+    confidence: OUTLIER_CONFIDENCE,
+    components: numComponents,
+    t2: diagnostics.t2,
+    t2Test: diagnostics.t2Other,
+    q: diagnostics.q,
+    qTest: diagnostics.qOther,
+    dmodx: diagnostics.dmodx,
+    dmodxTest: diagnostics.dmodxOther,
+    limits: { t2: t2Limit, t2Calibration: t2CalibrationLimit, q: qLimit, qChiSquare: qChiSquareLimit, qPercentile: qPercentileLimit, dmodx: dmodxLimit },
+  };
+  diagnostics.free();
+  chosen.free();
+  lap("outliers");
+
   const pcaComponents = Math.max(2, Math.min(settings.pcaComponents, n - 1, p));
   const pcaModel = wasm.PcaModel.fit(X, n, p, pcaComponents);
   const calDiagnostics = pcaModel.diagnostics(X, n);
@@ -279,6 +303,7 @@ export function analyze(wasm, study, settings) {
     cv,
     pls,
     pca,
+    outliers,
     componentLimit: limit,
     timings,
   };

@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 317 kB of WebAssembly (127 kB gzipped) and 57 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need.) |
+| How big is it? | 395 kB of WebAssembly (155 kB gzipped) and 73 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -163,6 +163,97 @@ of latent variables at once for the plots; `patworks.js` fits one model at a
 time. Both are thin layers over the same WebAssembly engine, and the checks
 hold them to the same numbers (*Run it here*, `check_wasm`, `check_page`), but
 they are two layers, not one.
+
+## Sample selection: Kennard-Stone and DUPLEX
+
+`pw.selectSamples(dataset, options)` ports
+`patworks.modelSelection.selectSamples`: it picks `count` rows that cover
+the data evenly, to choose which samples to send for reference analysis or
+to split a study into calibration and test sets that span the same range.
+Kennard-Stone (Kennard and Stone 1969) starts with the two most distant rows
+and repeatedly adds the row farthest from those already chosen; DUPLEX (Snee
+1977) does the same for a calibration and a test set in turn.
+
+```js
+const split = await pw.selectSamples(beer, { count: 40, method: "duplex", steps: [pw.snv()] });
+split.ids;        // the 40 selected, in dataset order; split.order: in pick order
+split.testIds;    // the other 20 (DUPLEX's test set)
+const designed = beer.assignRoles(split);   // selected -> calibration, rest -> test
+const cal = designed.role("calibration");
+// Also: { on: "scores", components: 5 } (PCA scores), { on: "y" } (the
+// reference values), { scale: true }, { by: "group" } (whole batches, by
+// their mean spectra), { included: ids } (the candidate rows).
+```
+
+As in PATworks: Euclidean distances after centring on the candidates' mean
+(with `scale`, each variable divided by its standard deviation); one row is
+the row farthest from the centroid; ties go to the earlier row (the first
+pair in row order, then the first of the farthest), so the result never
+depends on chance. `assignRoles` keeps every id, so a beer `T3` can become
+calibration. With `included`, only the candidate rows are checked,
+preprocessed and projected: a flat or missing spectrum (or reference value)
+outside them is no error, unlike PATworks, which requires every row of X to
+be finite. Kennard-Stone puts the extreme rows in the selection, so the
+rows left over are interior and a test error on them is optimistic; the
+result's `warnings` say so, as PATworks' help does.
+
+Checked: every hand case of PATworks' `SampleSelectionExpansionTest`, in
+Rust and through the API, and 68 selections from an independent NumPy
+implementation of the two papers (`tools/make_sample_selection_reference.py`:
+beer raw, after SNV, as PCA scores and as extract values; groups, included
+rows, scaling; synthetic data full of exact ties and duplicated rows), every
+index equal, natively and in WebAssembly. At the glucose study's shape (786
+× 2729) either method takes about 0.3 s natively and 0.35–0.4 s in
+WebAssembly under Node, whatever the count: nearly all of it is the 786 ×
+786 distance matrix.
+
+## Outliers: Hotelling T², Q residuals, DModX
+
+The page's *Outliers* panel plots each beer's Q residual (its distance from
+the model plane) against its Hotelling T² (its distance inside the plane)
+for the chosen PLS model, with 95 % limits, and names the samples beyond a
+limit. Tap a point to follow that beer through the other plots. The hint
+recalls that at 95 % about one in twenty is expected beyond each limit by
+chance.
+
+From code, `fitted.diagnostics(dataset, { confidence })` scores every row of
+`dataset` as a new sample; `fitted.diagnostics()` (or `{ cohort:
+"calibration" }` with the exact calibration rows) scores the model's own rows,
+with the calibration-row T² limit and DModX's workset correction, as
+PATworks' `sampleDiagnostics`. Rows are never recognised by their ids (two
+files can both have rows R1, R2, …). Each row gets T², Q and DModX, each also
+as a ratio to its limit; the limits are:
+
+- **T²** over the informative components with N − 1 score variances (also for
+  PLS), limit for a new row A(N² − 1)/(N(N − A)) F⁻¹(c; A, N − A) and for a
+  calibration row (N − 1)²/N Beta⁻¹(c; A/2, (N − A − 1)/2) (Tracy, Young &
+  Mason 1992);
+- **Q**, limits by Jackson & Mudholkar (1979), Box's scaled χ², and the
+  linear percentile of the calibration rows;
+- **DModX** (SIMCA) with its F limit, calibration rows with the workset
+  correction √(N/(N − A − 1)).
+
+These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and
+`Leverage`, with PATworks' departures from the chemotools originals. All
+24 PCA and PLS cases of PATworks' `OutliersReferenceTest` (one and two
+responses) pass at 1.5·10⁻⁶ of its tolerance,
+and an independent recomputation with `scipy.stats` and NumPy on beer
+(PCA and PLS, 4 and 8 components, raw and SNV, 95 and 99 %) agrees to
+4·10⁻¹⁴. The quantiles come from `specfun.rs` (regularised incomplete beta
+and gamma and their inverses, the normal quantile), checked against 6371
+SciPy and 40-digit reference values.
+
+The Q limits need θ₁, θ₂, θ₃, the sums of powers of the residual covariance's
+eigenvalues above PATworks' cutoff (10⁻¹² of the total variance). The port
+takes them as traces of the residual's cross-product on the smaller side when
+the eigenvalues that could sit below the cutoff are provably negligible
+(together under 10⁻¹⁰ of θ₁), and otherwise computes every eigenvalue and
+applies the cutoff one by one, as PATworks does; an exact fit gives NaN
+limits, as in PATworks. At the glucose study's shape (786 × 2729, 8 LV) the
+whole set of statistics takes about 1.6 s in WebAssembly on the build VM,
+most of it that cross-product; on beer it is instantaneous. The page draws
+both T² limits (calibration and new rows) and says so when a limit is
+undefined.
 
 ## Blend monitoring: moving-block SD
 
@@ -489,6 +580,7 @@ node tools/check_glucose.mjs
 | `preprocess` | `preprocessing.*` (17 classes) | `SNV`, `MSC`, `SavGol`, `NorrisWilliamsDerivative`, `PolynomialBaseline`, `LinearBaseline`, `VectorNormalizer`, `RangeNormalizer`, `StandardScaler`, `ParetoScaler`, `MeanCenter`, `NonNegativeClip`, `MeanFilter`, `MedianFilter`, `IntensityConverter`, `IndexSelector`, `RangeSelector`, with PATworks' options, defaults, padding modes and error identifiers. All 100 cases of these classes in PATworks' `upstream_reference.json` pass at `ReferenceTest`'s tolerances, and 75 more cases on beer spectra agree with SciPy, NumPy and scikit-learn to 4·10⁻¹⁴. |
 | `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, scaling) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
+| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
 | `krylov` | (none: a faster route to the same PCA) | Leading singular triplets: block Golub–Kahan–Lanczos with full reorthogonalisation from a fixed-seed start, Rayleigh–Ritz on the data, residual-based stopping rule. |
@@ -497,6 +589,8 @@ node tools/check_glucose.mjs
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
 | `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
 | `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
+| `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA and PLS models (one or more responses); limits as above. |
+| `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
@@ -530,7 +624,19 @@ identifiers. Indices and fold numbers are 0-based.
 - **A pipeline refuses NaN and infinite output** of any step
   (`patworks:preprocessing:NonFiniteOutput`, naming the row), and a flat
   spectrum before SNV (`FlatSpectrum`); PATworks warns and passes NaN on.
-- **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
+- **Autoscaling treats a constant column as constant only if its computed
+  standard deviation is at most eps** (`Pls2`, `scale = true`), as PATworks'
+  `preparePLSBlocks` does; this is PATworks behaviour, kept for parity. A
+  constant whose mean does not round exactly (fifteen values of 1000.1 have
+  a computed mean of 1000.1000000000003 and a std of about 10⁻¹³) is
+  divided by that tiny std. A constant response then stops the fit at zero
+  components for every response (the model predicts the means), and a
+  constant predictor gets a spurious coefficient; the unit test
+  `known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale`
+  pins both. Constants such
+  as 3.0 or 1.5 are unaffected; remove constant columns, or fit without
+  `Scale`, to avoid it.
+- **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as
   AsLS/arPLS, EMSC, RNV, OSC/EPO, filters such as the modified sinc), and
@@ -548,6 +654,15 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks' `tests/fixtures` by `tools/extract_patworks_fixtures.py`: the SNV
   case of `ReferenceTest`, seven one-response cases of `ModelsReferenceTest`,
   and the full-solver PCA case of `EcosystemCompanionTest`.
+- `crates/patworks-core/tests/fixtures/pls2_patworks_reference.json` is copied
+  by `tools/extract_pls2_fixtures.py`: every regression case of
+  `ModelsReferenceTest` (17 of 22; the five PLS-DA cases are skipped), run by
+  `tests/pls2_reference.rs` with that test's checks and tolerances.
+- `crates/patworks-core/tests/fixtures/pls2_python_reference.json` is written
+  by `tools/make_pls2_reference.py` (`ikpls==6.1.2` algorithms 1 and 2,
+  scikit-learn `PLSRegression`): beer with three responses, and synthetic sets
+  with 3, 6 and 2 responses (the second with more responses than variables),
+  plus the same fits with X and Y in units 10⁴⁰ times larger.
 - `crates/patworks-core/tests/fixtures/upstream_preprocessing.json` is copied
   by the same script: every case of the ported preprocessing classes from
   PATworks' `upstream_reference.json` (chemotools and scikit-learn oracles).
