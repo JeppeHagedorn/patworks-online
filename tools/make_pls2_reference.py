@@ -30,6 +30,9 @@ Beer is fitted by ikpls 1 and 2 and sklearn, centred and autoscaled; the
 synthetic sets by ikpls 1 and 2 centred, ikpls 1 autoscaled and sklearn
 centred.
 
+For the tall and responses sets, ikpls 1 and 2 predictions are also stored
+with X and Y (and the test X) multiplied by 1e40 ("unitScaled").
+
 Stored per fit: predictions for every component count on the test rows,
 the original-unit coefficients (q x p) with all components (beer: every 8th
 wavelength), the training X scores and the Y loadings (their signs are
@@ -48,6 +51,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # Beer coefficients are stored for every 8th of the 926 wavelengths to keep
 # the fixture small; predictions exercise the whole coefficient vector.
 BEER_COEF_STRIDE = 8
+# X and Y in other units: the tall set (q < p, the S'S route) and the
+# responses set (q > p, the SS' route) multiplied by 1e40, centred, fitted by
+# ikpls 1 and 2. Their Gram eigenproblems have entries beyond 1e154, whose
+# squares overflow unless the solver scales (LAPACK does). 1e-40 is checked
+# in Rust against the unscaled fit only: ikpls's stopping test is absolute
+# (|w| <= eps), so it stops at once on data that small.
+UNIT_SCALED = ("tall", "responses")
+UNIT_FACTOR = 1e40
 
 
 def synthetic(seed, n, n_test, p, q, factors, noise):
@@ -151,6 +162,12 @@ def main() -> None:
             "coefStride": 1,
             "fits": fits(Xs, Ys, Xt, count, synthetic_fits),
         })
+        if name in UNIT_SCALED:
+            datasets[-1]["unitScaled"] = [
+                {"factor": UNIT_FACTOR, "algorithm": algorithm,
+                 "predictions": ikpls_fit(Xs * UNIT_FACTOR, Ys * UNIT_FACTOR, Xt * UNIT_FACTOR,
+                                          count, algorithm, False)["predictions"].tolist()}
+                for algorithm in (1, 2)]
     out = {
         "generator": "tools/make_pls2_reference.py",
         "versions": {"numpy": np.__version__, "scikit-learn": sklearn.__version__,

@@ -40,6 +40,17 @@ fn pls2_matches_every_patworks_models_reference_regression_case() {
         .iter()
         .map(|s| s["name"].as_str().unwrap())
         .collect();
+    // ModelsReferenceTest.m checks the oracle's provenance for every case.
+    assert_eq!(
+        fixture["generator"]["sourceCommit"].as_str(),
+        Some("d6e26c5bd5e652722e74d242021f8b327de34599"),
+        "generator.sourceCommit"
+    );
+    assert_eq!(
+        fixture["generator"]["ikplsVersion"].as_str(),
+        Some("6.1.2"),
+        "generator.ikplsVersion"
+    );
     // 22 cases: 17 regression cases run here, 5 PLS-DA cases skipped.
     assert_eq!(fixture["totalCases"].as_u64(), Some(22));
     assert_eq!(cases.len(), 17);

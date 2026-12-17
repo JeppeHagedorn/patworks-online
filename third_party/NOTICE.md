@@ -27,8 +27,9 @@ which was adapted from IKPLS 6.1.2.
 Changes from upstream: rewritten in Rust (`pls.rs` for one response), with row-major
 storage, the PATworks stopping rule for unstable components, and explained
 variance computed from scores and loadings. The Python package itself is used
-only by `tools/make_beer_reference.py` and `tools/make_pls2_reference.py` to
-produce independent reference values.
+only by the tools under `tools/`: `make_beer_reference.py` and
+`make_pls2_reference.py` to produce independent reference values, and
+`bench_python.py` as the benchmark reference.
 
 ## chemotools
 

@@ -43,6 +43,20 @@
 //! scores, weights and loadings are zero and later coefficients repeat the
 //! last stable fit.
 //!
+//! Known PATworks behaviour, kept for parity: with `scale = true` a column
+//! counts as constant (and keeps a standard deviation of one) only when its
+//! computed standard deviation is at most eps, an absolute test
+//! (`preparePLSBlocks.m`). A constant column whose mean does not round
+//! exactly, e.g. 1000.1 in 15 rows (the mean computes as
+//! 1000.1000000000003), has a computed std of about 1e-13 and is divided by
+//! it. A constant response then makes `mean(Y)./YStd` about 4e15, which
+//! raises S0 so that no component is extracted for any response; a constant
+//! predictor gets a spurious coefficient. Constants that round exactly
+//! (3.0, 1.5) are unaffected. ikpls, whose stopping test differs, keeps its
+//! components on such data. The unit test
+//! `known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale`
+//! pins this, so that a change is a deliberate departure.
+//!
 //! Not ported: SIMPLS and DSPLS, single precision, missing values
 //! (`MissingX`, `MissingY`, `StoreCovariance`), PLS-DA.
 
@@ -870,7 +884,21 @@ fn dominant_direction(
 /// `dsyev`) is replaced by Jacobi, which computes every eigenpair of a small
 /// symmetric matrix to working accuracy; the eigenvector's sign is
 /// arbitrary, as in MATLAB, and the PLS model does not depend on it.
+///
+/// The matrix is first scaled by a power of two that brings its largest
+/// entry near one (exact: no rounding), and the eigenvalue scaled back, so
+/// the squared entries of the convergence test neither overflow nor
+/// underflow for data in any units (X and Y of order 1e+-40 give Gram
+/// entries beyond 1e+-154, whose squares do), as LAPACK scales internally.
 fn dominant_eigenpair(mut a: Vec<f64>, k: usize) -> (f64, Vec<f64>) {
+    let largest = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let exponent = if largest > 0.0 && largest.is_finite() {
+        largest.log2().floor() as i32
+    } else {
+        0
+    };
+    a.iter_mut()
+        .for_each(|x| *x = times_power_of_two(*x, -exponent));
     let mut v = vec![0.0; k * k];
     for i in 0..k {
         v[i * k + i] = 1.0;
@@ -928,7 +956,15 @@ fn dominant_eigenpair(mut a: Vec<f64>, k: usize) -> (f64, Vec<f64>) {
         }
     }
     let vector: Vec<f64> = (0..k).map(|m| v[m * k + best]).collect();
-    (a[best * k + best], vector)
+    (times_power_of_two(a[best * k + best], exponent), vector)
+}
+
+/// `x * 2^e`, exact unless the result over- or underflows; the factor is
+/// applied in two halves so that it is itself representable for any
+/// exponent of a finite double.
+fn times_power_of_two(x: f64, e: i32) -> f64 {
+    let half = e / 2;
+    x * 2f64.powi(half) * 2f64.powi(e - half)
 }
 
 /// `pinv(L')` for the q x A loadings `L`, as PATworks' `relativePinv`:
@@ -1060,6 +1096,28 @@ mod tests {
         (x, y)
     }
 
+    /// n x p uniform(-0.5, 0.5) values from a 64-bit LCG.
+    fn uniform(n: usize, p: usize, seed: u64) -> Mat {
+        let mut state = seed;
+        let data = (0..n * p)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5
+            })
+            .collect();
+        Mat::new(n, p, data).unwrap()
+    }
+
+    /// Sample standard deviation of column j, as prepare_block computes it.
+    fn column_std(m: &Mat, j: usize) -> f64 {
+        let column = m.column(j);
+        let mean = m.column_means()[j];
+        let ss: f64 = column.iter().map(|v| (v - mean) * (v - mean)).sum();
+        (ss / (m.rows - 1) as f64).sqrt()
+    }
+
     fn options(count: usize, scale: bool, algorithm: Algorithm) -> Pls2Options {
         Pls2Options {
             num_components: count,
@@ -1079,6 +1137,159 @@ mod tests {
         assert!((norm(&vector) - 1.0).abs() < 1e-15);
         // Characteristic polynomial check: the trace bounds the others.
         assert!(value > 4.0 && value < 5.0);
+    }
+
+    #[test]
+    fn jacobi_is_unaffected_by_the_scale_of_the_matrix() {
+        // Entries of 1e+-150 square to 1e+-300 in the convergence test; the
+        // solver scales by a power of two first, so the eigenvector is the
+        // same bits and the eigenvalue exactly scaled.
+        let s = uniform(10, 4, 7);
+        let mut gram = vec![0.0; 16];
+        for i in 0..10 {
+            for a in 0..4 {
+                for b in 0..4 {
+                    gram[a * 4 + b] += s.get(i, a) * s.get(i, b);
+                }
+            }
+        }
+        let (value, vector) = dominant_eigenpair(gram.clone(), 4);
+        for factor in [1e150, 1e-150, 1e300, 1e-300] {
+            let big: Vec<f64> = gram.iter().map(|v| v * factor).collect();
+            let (scaled_value, scaled_vector) = dominant_eigenpair(big.clone(), 4);
+            for (a, b) in vector.iter().zip(&scaled_vector) {
+                assert!((a - b).abs() < 1e-14, "factor {factor:e}");
+            }
+            assert!((scaled_value / factor - value).abs() < 1e-14 * value);
+            for i in 0..4 {
+                let av: f64 = (0..4).map(|j| big[i * 4 + j] * scaled_vector[j]).sum();
+                assert!((av - scaled_value * scaled_vector[i]).abs() < 1e-13 * scaled_value);
+            }
+        }
+    }
+
+    #[test]
+    fn units_of_x_and_y_do_not_change_the_fit() {
+        let (x, y) = toy();
+        // q = 3 < p = 6 (S'S route) and q = 3 >= p = 3 (SS' route).
+        for (xs, count) in [(x.clone(), 4), (x.select_columns(0, 3), 2)] {
+            for algorithm in [Algorithm::Ikpls1, Algorithm::Ikpls2] {
+                let base = Pls2::fit(&xs, &y, &options(count, false, algorithm)).unwrap();
+                let reference = base.predict(&xs).unwrap();
+                for factor in [1e40, 1e-40] {
+                    let scale = |m: &Mat| {
+                        Mat::new(m.rows, m.cols, m.data.iter().map(|v| v * factor).collect())
+                            .unwrap()
+                    };
+                    let (xf, yf) = (scale(&xs), scale(&y));
+                    let model = Pls2::fit(&xf, &yf, &options(count, false, algorithm)).unwrap();
+                    assert_eq!(model.max_stable_components, count);
+                    let predicted = model.predict(&xf).unwrap();
+                    for (a, b) in predicted.data.iter().zip(&reference.data) {
+                        assert!((a / factor - b).abs() < 1e-12, "factor {factor:e}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stopping_reference_floor_stops_on_constant_responses_that_do_not_centre_exactly() {
+        // y = [0.1, 0.2] in every row: the mean of ten 0.1 is not 0.1, so
+        // the centred Y is round-off (~1e-17), not zero. Only the S0 floor
+        // 4 sqrt(n) ||X||_F ||mean(Y)./std(Y)|| recognises its X'Y as
+        // negligible; without it, three spurious components are extracted.
+        let x = uniform(10, 5, 3);
+        let y = Mat::new(10, 2, [0.1, 0.2].repeat(10)).unwrap();
+        assert_ne!(
+            y.column_means()[0],
+            0.1,
+            "precondition: the mean must round"
+        );
+        for scale in [false, true] {
+            for algorithm in [Algorithm::Ikpls1, Algorithm::Ikpls2] {
+                let model = Pls2::fit(&x, &y, &options(3, scale, algorithm)).unwrap();
+                assert_eq!(model.max_stable_components, 0, "scale {scale}");
+                assert!(model.coef.data.iter().all(|v| *v == 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn std_floor_leaves_a_constant_column_of_tiny_spread_unscaled() {
+        // A constant column of 0.1 has a computed sample std of ~1e-17 (the
+        // mean rounds): at or below eps it is replaced by one, so the column
+        // stays round-off and the fit equals the fit without it. Without the
+        // floor the column is divided by 1e-17 and dominates the model.
+        let mut x = uniform(20, 6, 9);
+        let y_source = uniform(20, 2, 10);
+        let mut y = Mat::zeros(20, 2);
+        for i in 0..20 {
+            let r = x.row(i);
+            y.data[i * 2] = r[0] - 0.5 * r[4] + 0.1 * y_source.get(i, 0);
+            y.data[i * 2 + 1] = r[1] + r[5] + 0.1 * y_source.get(i, 1);
+        }
+        for i in 0..20 {
+            x.data[i * 6 + 3] = 0.1;
+        }
+        let spread = column_std(&x, 3);
+        assert!(
+            spread > 0.0 && spread <= f64::EPSILON,
+            "precondition: {spread:e}"
+        );
+        let model = Pls2::fit(&x, &y, &options(4, true, Algorithm::Ikpls1)).unwrap();
+        assert_eq!(model.x_std[3], 1.0);
+        let kept: Vec<usize> = vec![0, 1, 2, 4, 5];
+        let mut reduced = Mat::zeros(20, 5);
+        for i in 0..20 {
+            for (c, &j) in kept.iter().enumerate() {
+                reduced.data[i * 5 + c] = x.get(i, j);
+            }
+        }
+        let without = Pls2::fit(&reduced, &y, &options(4, true, Algorithm::Ikpls1)).unwrap();
+        for k in 0..2 {
+            assert!(model.coef.get(k, 3).abs() < 1e-14);
+            for (c, &j) in kept.iter().enumerate() {
+                assert!((model.coef.get(k, j) - without.coef.get(k, c)).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale() {
+        // Pins behaviour inherited from PATworks' preparePLSBlocks (absolute
+        // `std <= eps` test, kept for parity): a constant column whose mean
+        // does not round exactly (fifteen 1000.1 sum to 1000.1000000000003
+        // x 15) has a computed std of ~1e-13 > eps, so with Scale=true it is
+        // divided by it instead of being left unscaled. A constant response
+        // then puts mean(Y)./YStd near 4e15, the stopping reference S0 with
+        // it, and no component is extracted for ANY response; a constant
+        // predictor gets a spurious coefficient. A change here must be a
+        // deliberate departure from PATworks (README, "Differences").
+        let x = uniform(15, 5, 21);
+        let mut y = uniform(15, 3, 22);
+        for i in 0..15 {
+            y.data[i * 3 + 1] = 1000.1;
+        }
+        let model = Pls2::fit(&x, &y, &options(3, true, Algorithm::Ikpls1)).unwrap();
+        assert!(model.y_std[1] > f64::EPSILON && model.y_std[1] < 1e-10);
+        assert_eq!(model.max_stable_components, 0);
+        assert_eq!(model.score(&x, &y, None).unwrap(), 0.0);
+        let centred_only = Pls2::fit(&x, &y, &options(3, false, Algorithm::Ikpls1)).unwrap();
+        assert_eq!(centred_only.max_stable_components, 3);
+
+        let mut x = uniform(15, 6, 23);
+        for i in 0..15 {
+            x.data[i * 6 + 2] = 7.3;
+        }
+        let y = uniform(15, 3, 24);
+        let model = Pls2::fit(&x, &y, &options(3, true, Algorithm::Ikpls1)).unwrap();
+        assert!(model.x_std[2] > f64::EPSILON && model.x_std[2] < 1e-10);
+        let spurious = (0..3).fold(0.0f64, |m, k| m.max(model.coef.get(k, 2).abs()));
+        assert!(
+            spurious > 1e-6,
+            "constant predictor coefficient {spurious:e}"
+        );
     }
 
     #[test]

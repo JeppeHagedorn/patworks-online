@@ -525,6 +525,18 @@ identifiers. Indices and fold numbers are 0-based.
 - **A pipeline refuses NaN and infinite output** of any step
   (`patworks:preprocessing:NonFiniteOutput`, naming the row), and a flat
   spectrum before SNV (`FlatSpectrum`); PATworks warns and passes NaN on.
+- **Autoscaling treats a constant column as constant only if its computed
+  standard deviation is at most eps** (`Pls2`, `scale = true`), as PATworks'
+  `preparePLSBlocks` does; this is PATworks behaviour, kept for parity. A
+  constant whose mean does not round exactly (fifteen values of 1000.1 have
+  a computed mean of 1000.1000000000003 and a std of about 10⁻¹³) is
+  divided by that tiny std. A constant response then stops the fit at zero
+  components for every response (the model predicts the means), and a
+  constant predictor gets a spurious coefficient; the unit test
+  `known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale`
+  pins both. Constants such
+  as 3.0 or 1.5 are unaffected; remove constant columns, or fit without
+  `Scale`, to avoid it.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as
@@ -549,7 +561,9 @@ identifiers. Indices and fold numbers are 0-based.
   `tests/pls2_reference.rs` with that test's checks and tolerances.
 - `crates/patworks-core/tests/fixtures/pls2_python_reference.json` is written
   by `tools/make_pls2_reference.py` (`ikpls==6.1.2` algorithms 1 and 2,
-  scikit-learn `PLSRegression`): three responses on beer and synthetic sets.
+  scikit-learn `PLSRegression`): beer with three responses, and synthetic sets
+  with 3, 6 and 2 responses (the second with more responses than variables),
+  plus the same fits with X and Y in units 10⁴⁰ times larger.
 - `crates/patworks-core/tests/fixtures/upstream_preprocessing.json` is copied
   by the same script: every case of the ported preprocessing classes from
   PATworks' `upstream_reference.json` (chemotools and scikit-learn oracles).
