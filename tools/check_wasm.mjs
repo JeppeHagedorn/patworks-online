@@ -241,6 +241,69 @@ check(
 const odd = new pw.Dataset({ ...pw.datasets.fromCSV("id,glucose (enzymatic),1,2\na,1,Infinity,2\n", { response: "glucose (enzymatic)" }) });
 const oddBack = pw.datasets.fromCSV(pw.datasets.toCSV(odd));
 check("CSV round trip keeps a bracketed name and Infinity", oddBack.responseName === odd.responseName && oddBack.X[0] === Infinity ? 0 : 1, 0);
+// A1.5 scoring units: one batch with one zero error, another with three
+// errors of 2. Pooled RMSE sqrt(3), equal-batch sqrt(2), mean batch RMSE 1;
+// duplicating the larger batch's predictions changes the pooled score only.
+const units = (rows) =>
+  new pw.Dataset({
+    name: "units",
+    axis: Float64Array.from([1, 2]),
+    axisName: "x",
+    axisUnit: "",
+    responseName: "y",
+    responseUnit: "",
+    X: new Float64Array(rows.length * 2),
+    y: Float64Array.from(rows, () => 0),
+    ids: rows.map((_, i) => `r${i}`),
+    roles: rows.map(() => "calibration"),
+    groups: rows.map(([group]) => group),
+    sourceRows: rows.map((_, i) => i),
+  });
+const scoreUnits = async (rows) => {
+  const data = units(rows);
+  return (await pw.evaluate(data, { ids: data.ids, values: Float64Array.from(rows, ([, error]) => error) }, { by: "group" })).rmseByGroup;
+};
+const a15 = await scoreUnits([["A", 0], ["B", 2], ["B", 2], ["B", 2]]);
+const a15twice = await scoreUnits([["A", 0], ["B", 2], ["B", 2], ["B", 2], ["B", 2], ["B", 2], ["B", 2]]);
+check(
+  "A1.5 pooled, equal-batch and mean-batch RMSE: sqrt(3), sqrt(2), 1",
+  maxAbs([a15.pooled, a15.equalGroup, a15.meanGroup], [Math.sqrt(3), Math.sqrt(2), 1]),
+  1e-15,
+);
+check(
+  "A1.5 duplicating the larger batch changes the pooled score only",
+  maxAbs([a15twice.equalGroup, a15twice.meanGroup], [a15.equalGroup, a15.meanGroup]) === 0 && a15twice.pooled > a15.pooled ? 0 : 1,
+  0,
+);
+const grouped = pw.datasets.fromCSV("id,batch,y,1,2,3\na,B2,1.5,1,2,3\nb,B10,2.5,2,1,1\nc,B2,3.1,3,1,2\nd,B1,2.2,1,1,2\n");
+check("CSV batch column: groups read and sorted naturally", JSON.stringify(grouped.groupNames()) === JSON.stringify(["B1", "B2", "B10"]) ? 0 : 1, 0);
+const runAsResponse = new pw.Dataset({ ...units([["A", 0], ["B", 0]]), groups: undefined, responseName: "run", y: Float64Array.from([3.2, 4.1]) });
+const runBack = pw.datasets.fromCSV(pw.datasets.toCSV(runAsResponse));
+const twoGroupColumns = pw.datasets.fromCSV("id,batch,run,y,1,2\na,B1,3,1.5,1,2\nb,B1,3,2.5,2,1\nc,B2,7,3.1,1,1\n", { group: "batch" });
+// Rows a and c (both B2) fall in folds 0 and 2 of three venetian folds.
+const leaky = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), grouped, { method: "venetian", folds: 3 });
+const alikeCv = await pw.crossValidate(
+  pw.pipeline(pw.pls({ components: 1 })),
+  pw.datasets.fromCSV("id,batch,y,1,2,3\na,B1,1.5,1,2,3\nb,b1,2.5,2,1,1\nc,B2,3.1,3,1,2\nd,B02,2.2,1,1,2\ne,B3,2.9,2,2,1\n"),
+  { method: "groups" },
+);
+check(
+  "groups: response named run reads back, batch and run need naming, leaks and look-alike names are warned about",
+  JSON.stringify([
+    runBack.responseName,
+    Array.from(runBack.y),
+    runBack.groups,
+    csvError("id,batch,run,1,2\na,B1,3,1,2\nb,B1,3,2,1\n"),
+    pw.datasets.fromCSV("id,batch,run,1,2\na,B1,3.5,1,2\nb,B2,4.5,2,1\n", { response: "run" }).y[1],
+    twoGroupColumns.groupNames(),
+    /have rows in more than one fold/.test(leaky.warnings[0] ?? ""),
+    /(B1 \/ b1|b1 \/ B1).*(B02 \/ B2|B2 \/ B02)/.test(alikeCv.warnings.join(" ")),
+    pw.datasets.fromCSV("id,lot,y,1,2\na,Lote\u0301,1.5,1,2\nb,Lot\u00e9,2.5,2,1\nc,X,3.5,1,1\n").groupNames().length,
+  ]) === JSON.stringify(["run", [3.2, 4.1], null, "AMBIGUOUS_GROUP", 4.5, ["B1", "B2"], true, true, 2])
+    ? 0
+    : 1,
+  0,
+);
 const gappy = pw.datasets.fromCSV("id,y,1,2,3\na,1.5,1,2,3\nb,2.5,2,NA,1\nc,3.1,3,1,2\n");
 typed("a missing value read from CSV is refused at fit, naming the row: NON_FINITE", await expectError("NON_FINITE", () => pw.pipeline(pw.pls({ components: 1 })).fit(gappy)));
 console.log("");

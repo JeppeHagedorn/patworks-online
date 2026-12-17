@@ -67,6 +67,39 @@ for (const label of ["raw", "snv"]) {
     `${summaries[label].map((v) => v.toFixed(6)).join(", ")} (max |difference| ${off.toExponential(1)})`,
   );
 }
+// The same through the public API: a dataset with runs as groups,
+// leave-one-group-out cross-validation, scoring by group.
+const pw = await import("../web/patworks.js");
+await pw.load({ module: readFileSync(new URL("web/pkg/patworks_wasm_bg.wasm", root)) });
+const glucose = new pw.Dataset({
+  name: "glucose",
+  axis: Float64Array.from(meta.axis),
+  axisName: "Wavenumber",
+  axisUnit: "",
+  responseName: "glucose",
+  responseUnit: "g/L",
+  X,
+  y,
+  ids: meta.batch.map((_, i) => `S${i + 1}`),
+  roles: meta.batch.map(() => "calibration"),
+  groups: meta.batch.map((b) => `run ${b}`),
+  groupName: "run",
+  sourceRows: meta.batch.map((_, i) => i),
+});
+for (const label of ["raw", "snv"]) {
+  const template = label === "snv" ? pw.pipeline(pw.snv(), pw.pls({ components: 12 })) : pw.pipeline(pw.pls({ components: 12 }));
+  const cv = await pw.crossValidate(template, glucose, { method: "groups" });
+  const scored = await pw.evaluate(glucose, cv.predictions, { by: "group" });
+  const api = [scored.rmseByGroup.pooled, scored.rmseByGroup.equalGroup, scored.rmseByGroup.meanGroup];
+  const off = Math.max(...api.map((v, k) => Math.abs(v - summaries[label][k])));
+  let worstApi = 0;
+  for (let i = 0; i < n; i++) worstApi = Math.max(worstApi, Math.abs(cv.predictions.values[i] - oracle[label].predictions[i]));
+  check(
+    `${label} through the API: leave-one-run-out, scored by run`,
+    off < 1e-12 && worstApi < 1e-8 && cv.numFolds === 5 && scored.byGroup.map((g) => g.n).join() === "333,171,122,129,31",
+    `${api.map((v) => v.toFixed(6)).join(", ")}; ${cv.numFolds} folds; predictions within ${worstApi.toExponential(1)} g/L of the oracle`,
+  );
+}
 check("pooled RMSE prefers raw", summaries.raw[0] < summaries.snv[0]);
 check("equal-batch and mean-batch RMSE prefer SNV", summaries.snv[1] < summaries.raw[1] && summaries.snv[2] < summaries.raw[2]);
 if (failures) {

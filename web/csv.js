@@ -165,6 +165,7 @@ const ROLES = {
   prediction: "test",
 };
 const ID_NAMES = new Set(["id", "sample", "sample id", "sample_id", "sampleid", "name"]);
+const GROUP_NAMES = new Set(["group", "batch", "run", "lot"]);
 
 /** "original extract (% Plato)" -> name and unit; "extract (orig) ()" keeps the parentheses in the name. */
 export function nameAndUnit(header) {
@@ -203,11 +204,27 @@ function readRows(rows, delimiter, options) {
   const idColumn = otherColumns.find((j) => ID_NAMES.has(lower(j)));
   const roleColumn = otherColumns.find((j) => lower(j) === "role");
   const unnamed = otherColumns.filter((j) => header[j] === "");
-  const rest = otherColumns.filter((j) => j !== idColumn && j !== roleColumn && header[j] !== "");
+  const named = (j, name) => header[j] === name || nameAndUnit(header[j]).name === name;
+  // A column named as the response is the response, whatever its name.
+  const explicitResponse = options.response !== undefined ? otherColumns.find((j) => j !== idColumn && j !== roleColumn && named(j, options.response)) : undefined;
+  if (options.response !== undefined && explicitResponse === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
+  // Group columns (batch, run, lot, group): never a response. With several,
+  // name the one that defines the groups.
+  const groupCandidates = otherColumns.filter((j) => GROUP_NAMES.has(lower(j)) && j !== explicitResponse);
+  let groupColumn;
+  if (options.group !== undefined) {
+    groupColumn = otherColumns.find((j) => j !== idColumn && j !== roleColumn && j !== explicitResponse && header[j] === options.group);
+    if (groupColumn === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.group}".`);
+  } else if (groupCandidates.length > 1) {
+    throw new CsvError(
+      "AMBIGUOUS_GROUP",
+      `Several columns could define the groups (${groupCandidates.map((j) => `"${header[j]}"`).join(", ")}); name one with { group: "..." }.`,
+    );
+  } else groupColumn = groupCandidates[0];
+  const rest = otherColumns.filter((j) => j !== idColumn && j !== roleColumn && j !== groupColumn && !groupCandidates.includes(j) && header[j] !== "");
   let responseColumn;
-  if (options.response !== undefined) {
-    responseColumn = rest.find((j) => header[j] === options.response || nameAndUnit(header[j]).name === options.response);
-    if (responseColumn === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
+  if (explicitResponse !== undefined) {
+    responseColumn = explicitResponse;
   } else if (rest.length === 1) {
     responseColumn = rest[0];
   } else if (rest.length > 1) {
@@ -242,6 +259,7 @@ function readRows(rows, delimiter, options) {
   const y = new Float64Array(n).fill(NaN);
   const ids = [];
   const roles = [];
+  const groups = groupColumn !== undefined ? [] : null;
   const sourceRows = [];
   const lines = [];
   body.forEach(({ cells, line }, i) => {
@@ -258,6 +276,11 @@ function readRows(rows, delimiter, options) {
       if (!role) throw new CsvError("UNKNOWN_ROLE", `Line ${line}: role "${cells[roleColumn]}" is not calibration or test.`, { line });
       roles.push(role);
     } else roles.push("calibration");
+    if (groups) {
+      const group = cells[groupColumn].trim().normalize("NFC");
+      if (group === "") throw new CsvError("INVALID_CSV", `Line ${line} has no ${header[groupColumn]}.`, { line });
+      groups.push(group);
+    }
     sourceRows.push(i);
     lines.push(line);
   });
@@ -300,6 +323,8 @@ function readRows(rows, delimiter, options) {
     y,
     ids,
     roles,
+    groups,
+    groupName: groupColumn !== undefined ? header[groupColumn] : null,
     sourceRows,
     source: { file: options.name ?? null, layout: "rows", delimiter, decimalMark: mark, ignoredColumns: unnamed.length },
   };
@@ -344,6 +369,8 @@ function readColumns(rows, delimiter, options) {
     y: new Float64Array(n).fill(NaN),
     ids,
     roles: ids.map(() => "calibration"),
+    groups: null,
+    groupName: null,
     sourceRows: ids.map((_, i) => i),
     source: { file: options.name ?? null, layout: "columns", delimiter, decimalMark: mark, ignoredColumns: 0 },
   };

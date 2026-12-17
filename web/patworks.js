@@ -85,11 +85,17 @@ export class Dataset {
   /**
    * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
    * responseUnit, X (Float64Array, rows x axis.length), y (Float64Array),
-   * ids, roles, sourceRows (arrays, one entry per row), source (provenance).
+   * ids, roles, sourceRows (arrays, one entry per row), source (provenance);
+   * optionally groups (one string per row: batch, run, lot) and groupName.
    */
   constructor(fields) {
     Object.assign(this, fields);
+    this.groups ??= null;
+    this.groupName ??= null;
     const rows = this.ids.length;
+    if (this.groups !== null && (!Array.isArray(this.groups) || this.groups.length !== rows || !this.groups.every((g) => typeof g === "string" && g !== ""))) {
+      throw new PatworksError("SHAPE_MISMATCH", "groups must hold one non-empty name per row.");
+    }
     if (this.X.length !== rows * this.axis.length || this.y.length !== rows) {
       throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
     }
@@ -164,8 +170,16 @@ export class Dataset {
       y: Float64Array.from(positions, (row) => this.y[row]),
       ids: positions.map((row) => this.ids[row]),
       roles: positions.map((row) => this.roles[row]),
+      groups: this.groups ? positions.map((row) => this.groups[row]) : null,
       sourceRows: positions.map((row) => this.sourceRows[row]),
     });
+  }
+
+  /** The distinct groups in a stable order (natural sort), or [] without groups. */
+  groupNames() {
+    if (!this.groups) return [];
+    // Natural order, then code units, so the order is the same whatever the row order.
+    return [...new Set(this.groups)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0));
   }
 
   /** The rows of one role, e.g. "calibration" or "test". */
@@ -262,16 +276,17 @@ export const datasets = {
       ? ""
       : unit
         ? `${dataset.responseName} ${/[()]/.test(unit) ? `[${unit}]` : `(${unit})`}`
-        : /[)\]]\s*$/.test(dataset.responseName)
-          ? `${dataset.responseName} ()`
+        : /[)\]]\s*$/.test(dataset.responseName) || /^(group|batch|run|lot)$/i.test(dataset.responseName.trim())
+          ? `${dataset.responseName} ()` // read back as this name, not as a group column
           : dataset.responseName;
-    const header = ["id", "role", ...(response ? [response] : []), ...Array.from(dataset.axis, String)].map(quote).join(",");
+    const groupHeader = dataset.groups ? [dataset.groupName && /^(group|batch|run|lot)$/i.test(dataset.groupName) ? dataset.groupName : "group"] : [];
+    const header = ["id", "role", ...groupHeader, ...(response ? [response] : []), ...Array.from(dataset.axis, String)].map(quote).join(",");
     const lines = [header];
     for (let i = 0; i < dataset.rows; i++) {
       const cell = (v) => (Number.isNaN(v) ? "" : String(v)); // Infinity and -Infinity are written as such
       const values = Array.from(dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols), cell);
       const y = cell(dataset.y[i]);
-      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...(response ? [y] : []), ...values].join(","));
+      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(response ? [y] : []), ...values].join(","));
     }
     return lines.join("\n") + "\n";
   },
@@ -425,16 +440,20 @@ export function pipeline(...steps) {
 
 // ------------------------------------------------------------------ validation
 
-const SPLIT_METHODS = ["venetian", "contiguous", "kfold", "loo"];
+const SPLIT_METHODS = ["venetian", "contiguous", "kfold", "loo", "groups"];
 
 /**
  * Validate split options and fill every default, so that a recipe can record
  * exactly what ran. method: "venetian" (row i in fold floor(i / blockSize)
  * mod folds), "contiguous", "kfold" (shuffled with `seed`) or "loo".
  */
-export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize = 1, seed = 0 } = {}) {
+export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize = 1, seed = 0 } = {}, groupCount = 0) {
   if (!SPLIT_METHODS.includes(method)) throw new PatworksError("INVALID_SPLIT", `Unknown split method "${method}".`);
   if (method === "loo") return { method, folds: rows, blockSize: 1, seed: 0 };
+  if (method === "groups") {
+    if (groupCount < 2) throw new PatworksError("INVALID_SPLIT", "Holding out one group at a time needs a dataset with at least two groups.");
+    return { method, folds: groupCount, blockSize: 1, seed: 0 };
+  }
   if (!Number.isInteger(folds) || folds < 2 || folds > rows) {
     throw new PatworksError("INVALID_SPLIT", `folds must be a whole number from 2 to ${rows}; got ${folds}.`);
   }
@@ -458,10 +477,15 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  */
 export async function crossValidate(template, dataset, options = {}) {
   const last = template.steps[template.steps.length - 1];
-  const split = resolveSplit(dataset.rows, options);
+  const names = dataset.groupNames();
+  const split = resolveSplit(dataset.rows, options, names.length);
   requireFinite(dataset, { response: true });
   const X = applyRowLocal(template.steps.slice(0, -1), dataset);
-  const foldIds = engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+  // Leave one group out: the fold of a row is its group's place in groupNames().
+  const foldIds =
+    split.method === "groups"
+      ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
+      : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
   const out = engineCall("CV_FAILED", () =>
     engine.crossValidatePls(X, dataset.y, dataset.rows, dataset.cols, foldIds, last.components, last.scale),
   );
@@ -472,8 +496,31 @@ export async function crossValidate(template, dataset, options = {}) {
     const all = out.outOfFoldPredictions;
     const values = Float64Array.from(all.subarray((last.components - 1) * dataset.rows, last.components * dataset.rows));
     const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
+    // Warnings: a row-wise split of grouped data puts rows of one group in
+    // several folds (optimistic for new groups); groups whose names differ
+    // only in case or leading zeros may be one batch written two ways.
+    const warnings = [];
+    if (names.length && split.method !== "groups") {
+      const foldsOf = new Map();
+      dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
+      const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
+      if (spread) {
+        warnings.push(
+          `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
+        );
+      }
+    }
+    const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
+    const byKey = new Map();
+    for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
+    const alike = [...byKey.values()].filter((list) => list.length > 1);
+    if (alike.length) {
+      warnings.push(`Groups that differ only in case or leading zeros: ${alike.map((list) => list.join(" / ")).join("; ")}. Are they the same ${dataset.groupName ?? "group"}?`);
+    }
     return {
       ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings,
       numFolds: out.numFolds,
       foldIds: Array.from(foldIds),
       predictions,
@@ -489,8 +536,10 @@ export async function crossValidate(template, dataset, options = {}) {
  * row id. Error is prediction minus reference; R² is 1 - SSE/SST (not the
  * squared correlation). Each row reports its share of the squared error.
  */
-export async function evaluate(dataset, predictions) {
+export async function evaluate(dataset, predictions, { by } = {}) {
   if (!predictions.ids.length) throw new PatworksError("EMPTY", "There are no predictions to score.");
+  if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `evaluate can score by "group" only, not "${by}".`);
+  if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Scoring by group needs a dataset with groups.");
   const position = new Map(dataset.ids.map((id, i) => [id, i]));
   const reference = new Float64Array(predictions.ids.length);
   predictions.ids.forEach((id, k) => {
@@ -500,7 +549,7 @@ export async function evaluate(dataset, predictions) {
   const [rmse, r2, bias] = engineCall("EVALUATE_FAILED", () => engine.regressionMetrics(reference, predictions.values));
   const residual = Float64Array.from(predictions.values, (p, k) => p - reference[k]);
   const sse = residual.reduce((total, e) => total + e * e, 0);
-  return {
+  const scored = {
     n: residual.length,
     unit: dataset.responseUnit,
     rmse,
@@ -514,6 +563,32 @@ export async function evaluate(dataset, predictions) {
       squaredErrorShare: sse > 0 ? (residual[k] * residual[k]) / sse : 0,
     })),
   };
+  if (by !== "group") return scored;
+  // The physical unit is often the batch, not the row. Three summaries,
+  // which can rank models differently:
+  //   pooled       sqrt(mean of all squared errors): rows weigh equally
+  //   equalGroup   sqrt(mean of the groups' mean squared errors)
+  //   meanGroup    mean of the groups' RMSEs
+  const byGroup = new Map();
+  predictions.ids.forEach((id, k) => {
+    const group = dataset.groups[position.get(id)];
+    const entry = byGroup.get(group) ?? { group, n: 0, sse: 0, sum: 0 };
+    entry.n++;
+    entry.sse += residual[k] * residual[k];
+    entry.sum += residual[k];
+    byGroup.set(group, entry);
+  });
+  const groups = [...byGroup.values()]
+    .sort((a, b) => a.group.localeCompare(b.group, undefined, { numeric: true }))
+    .map(({ group, n, sse: groupSse, sum }) => ({ group, n, rmse: Math.sqrt(groupSse / n), bias: sum / n }));
+  scored.byGroup = groups;
+  scored.rmseByGroup = {
+    pooled: rmse,
+    equalGroup: Math.sqrt(groups.reduce((total, g) => total + g.rmse * g.rmse, 0) / groups.length),
+    meanGroup: groups.reduce((total, g) => total + g.rmse, 0) / groups.length,
+    groups: groups.length,
+  };
+  return scored;
 }
 
 /**
@@ -522,7 +597,8 @@ export async function evaluate(dataset, predictions) {
  * digest but is not itself the data.
  */
 export function recipe({ study, window, template, validation = {}, evaluation = { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" } }) {
-  const fitRows = study.role("calibration").rows;
+  const fitting = study.role("calibration");
+  const fitRows = fitting.rows;
   return {
     schema: "patworks.recipe",
     version: 1,
@@ -540,7 +616,13 @@ export function recipe({ study, window, template, validation = {}, evaluation = 
     selection: { fitRole: "calibration", externalRole: "test" },
     steps: template.describe(),
     // Split options with every default filled in (see resolveSplit).
-    validation: { role: "calibration", rows: fitRows, ...validation, ...resolveSplit(fitRows, validation) },
+    validation: {
+      role: "calibration",
+      rows: fitRows,
+      ...validation,
+      ...resolveSplit(fitRows, validation, fitting.groupNames().length),
+      ...(validation.method === "groups" ? { groupColumn: fitting.groupName, groups: fitting.groupNames() } : {}),
+    },
     evaluation,
   };
 }

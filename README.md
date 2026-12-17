@@ -206,8 +206,9 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
 - Every column whose header is a number is a point on the axis (wavelength or
   wavenumber), in file order; the axis must be strictly increasing or
   decreasing, and those columns must be next to each other.
-- The id column (`id`, `sample`, `sample id` or `name`), `role` and one
-  response column are optional. Without an id, rows are named `R1`, `R2`, …;
+- The id column (`id`, `sample`, `sample id` or `name`), `role`, a group
+  column (`group`, `batch`, `run` or `lot`; see below) and one response
+  column are optional. Without an id, rows are named `R1`, `R2`, …;
   without `role`, every row is calibration (roles: calibration, cal, train,
   training; test, validation, val, prediction). A column with an empty
   header, such as the row index pandas or R write, is ignored. The response
@@ -255,6 +256,42 @@ console.log(cv.rmse);
 
 The rest of the page (charts, tiles, blind mode) still shows the beer study;
 analysing your own data happens in the script cell for now.
+
+## Batches: grouped validation and scoring
+
+In process data the independent unit is usually the batch or run, not the
+spectrum: spectra of one batch share its material, time and reference
+method. A CSV column named `group`, `batch`, `run` or `lot` becomes the
+dataset's groups (`dataset.groups`, `dataset.groupNames()`), and:
+
+- `pw.crossValidate(template, data, { method: "groups" })` holds out one
+  group at a time (folds in `groupNames()` order, in `foldNames`). Its
+  `warnings` say when a row-wise split of grouped data puts rows of one group
+  in several folds (optimistic for new batches), and when group names differ
+  only in case or leading zeros (`B1` and `b1`, `B2` and `B02`): perhaps one
+  batch written two ways. Group names are compared after Unicode
+  normalisation; a file with more than one group-like column needs
+  `fromCSV(text, { group: "batch" })`, and a group-named column is never
+  taken as the response unless `{ response: "run" }` says so;
+- `pw.evaluate(data, predictions, { by: "group" })` adds `byGroup` (n, RMSE
+  and bias of each group) and `rmseByGroup` with three summaries that can
+  rank models differently: `pooled` (every spectrum weighs the same),
+  `equalGroup` (the square root of the mean of the groups' mean squared
+  errors) and `meanGroup` (the mean of the groups' RMSEs).
+
+Checked against the handoff: the hand example of Appendix A1.5 (pooled √3,
+equal-batch √2, mean batch RMSE 1, and duplicating a batch moves the pooled
+score only), and the glucose study of A3 through the API (each of five runs
+held out, 12 LV): pooled RMSE prefers raw spectra (2.9655 against 2.9954)
+while both run-weighted summaries prefer SNV (`tools/check_glucose.mjs`).
+
+```js
+const data = pw.datasets.fromCSV(files["runs.csv"]);            // with a "run" column
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 8 })), data, { method: "groups" });
+const scored = await pw.evaluate(data, cv.predictions, { by: "group" });
+console.table(scored.byGroup);
+console.log(scored.rmseByGroup);
+```
 
 ## Save and open
 
