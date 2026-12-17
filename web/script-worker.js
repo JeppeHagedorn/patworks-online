@@ -11,7 +11,9 @@
 //   plot.scatter({ x, y, labels?, xLabel?, yLabel?, title? })
 //   plot.line({ x, ys: [[...], ...], names?, xLabel?, yLabel?, title? })
 //   select(id)                                  select a beer on the page, e.g. "T2"
-//   files                                       attached files, name -> text
+//   files                                       attached files, name -> text,
+//                                               or bytes (Uint8Array) for SPC
+//                                               and other binary files
 
 // At most this many outputs per run: an endless print loop must not flood
 // the page, or Stop could not be pressed.

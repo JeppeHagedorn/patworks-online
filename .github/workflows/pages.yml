@@ -65,6 +65,8 @@ jobs:
           done
       - name: WebAssembly against the references
         run: node tools/check_wasm.mjs
+      - name: JCAMP-DX and SPC readers against their fixtures
+        run: node tools/check_io.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
       - name: Page in Chromium, desktop and emulated iPad

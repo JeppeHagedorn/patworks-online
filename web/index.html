@@ -22,13 +22,14 @@
   <div class="masthead-side">
     <p class="engine" id="engine" aria-live="polite">Starting WebAssembly…</p>
     <div class="file-actions">
-      <input type="file" id="spectra-open" class="visually-hidden" accept=".csv,.tsv,.txt,text/csv,text/plain">
-      <label class="button" for="spectra-open">Open spectra…</label>
+      <input type="file" id="spectra-open" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/octet-stream" aria-describedby="spectra-open-hint">
+      <label class="button" for="spectra-open" title="One CSV file of spectra, or JCAMP-DX and SPC files with one reference table">Open spectra…</label>
       <button type="button" id="study-beer" hidden>Back to beer</button>
       <button type="button" id="analysis-save">Save analysis</button>
       <label class="button" for="analysis-open">Open analysis…</label>
       <input type="file" id="analysis-open" class="visually-hidden" accept=".json,application/json">
     </div>
+    <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp) and SPC (.spc) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
     <p class="code-status" id="file-status" aria-live="polite"></p>
     <p class="code-status" id="offline-status" aria-live="polite"></p>
   </div>
@@ -208,13 +209,13 @@
     <div class="card-head">
       <div>
         <h2 id="script-title">Script</h2>
-        <p class="hint">JavaScript against <code>patworks.js</code>, run on this device in a Web Worker, so Stop always works and the page stays usable. <code>console.log</code>, <code>console.table</code>, <code>plot.scatter({x, y})</code> and <code>plot.line({x, ys})</code> write below; <code>select("T2")</code> selects a beer on the page. Attached files are in <code>files["name.csv"]</code>; <code>pw.datasets.fromCSV(text)</code> reads spectra from one (<em>Example CSV</em> shows the layout). Each run starts fresh. It is your code running with this page's access, not a sandbox: run only scripts you trust.</p>
+        <p class="hint">JavaScript against <code>patworks.js</code>, run on this device in a Web Worker, so Stop always works and the page stays usable. <code>console.log</code>, <code>console.table</code>, <code>plot.scatter({x, y})</code> and <code>plot.line({x, ys})</code> write below; <code>select("T2")</code> selects a beer on the page. Attached files are in <code>files["name.csv"]</code>: text as a string, SPC and other binary files as bytes (a <code>Uint8Array</code>). <code>pw.datasets.fromCSV(text)</code> reads spectra from a CSV file (<em>Example CSV</em> shows the layout), <code>fromJCAMP</code> and <code>fromSPC</code> from instrument files. Each run starts fresh. It is your code running with this page's access, not a sandbox: run only scripts you trust.</p>
       </div>
       <div class="card-tools">
         <button type="button" id="script-run" class="primary">Run</button>
         <button type="button" id="script-stop" disabled>Stop</button>
         <button type="button" id="script-insert">Use the settings above</button>
-        <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,text/csv,text/plain">
+        <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/octet-stream">
         <label class="button" for="script-files-input">Attach files…</label>
         <button type="button" id="script-example">Example CSV</button>
       </div>
