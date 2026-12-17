@@ -1,7 +1,7 @@
 //! Outlier statistics and limits against PATworks' OutliersReferenceTest
 //! fixtures (chemotools / ikpls / scikit-learn oracles), PCA and PLS models,
-//! with PATworks' documented departures applied exactly as the MATLAB test
-//! applies them:
+//! (two-response cases through `Pls2`), with PATworks' documented departures
+//! applied exactly as the MATLAB test applies them:
 //! - Hotelling T²: PLS statistics are the upstream values times (N-1)/N
 //!   (N-1 score variances); the limit is the upstream limit times (N+1)/N
 //!   (the exact new-row limit).
@@ -13,6 +13,7 @@
 use patworks_core::json::Value;
 use patworks_core::outliers::{DModX, HotellingT2, Latent, Leverage, QLimit, QResiduals};
 use patworks_core::pipeline::Preprocessing;
+use patworks_core::pls2::{Algorithm, Pls2, Pls2Options};
 use patworks_core::specfun::f_quantile;
 use patworks_core::{Mat, Pca, Pls};
 
@@ -76,12 +77,11 @@ fn outlier_detectors_match_patworks_reference_cases() {
     let fixture = Value::parse(&text).unwrap();
     let mut failures = Vec::new();
     let mut worst: f64 = 0.0;
-    let mut skipped = Vec::new();
     let cases = fixture.get_ci("cases").unwrap().as_array().unwrap();
     for case in cases {
         let name = case.get_ci("name").unwrap().as_str().unwrap();
         let kind = case.get_ci("modelKind").unwrap().as_str().unwrap();
-        // PLS fitted on two responses needs PLS2, not ported yet.
+        // PLS fitted on several responses goes through Pls2.
         let responses = case
             .get_ci("Ytrain")
             .unwrap()
@@ -89,10 +89,6 @@ fn outlier_detectors_match_patworks_reference_cases() {
             .and_then(|rows| rows.first())
             .and_then(Value::as_array)
             .map_or(1, <[Value]>::len);
-        if kind == "pls" && responses > 1 {
-            skipped.push(name);
-            continue;
-        }
         let detector = case.get_ci("detectorKind").unwrap().as_str().unwrap();
         let model_options = case.get_ci("modelOptions").unwrap();
         let options = case.get_ci("detectorOptions").unwrap();
@@ -140,6 +136,7 @@ fn outlier_detectors_match_patworks_reference_cases() {
 
         let pca;
         let pls;
+        let pls2;
         let model = if kind == "pca" {
             pca = Pca::fit(&xtrain, Some(components)).unwrap();
             Latent::Pca(&pca)
@@ -150,9 +147,28 @@ fn outlier_detectors_match_patworks_reference_cases() {
                 .get_ci("Scale")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            let y = vector(case.get_ci("Ytrain").unwrap());
-            pls = Pls::fit(&xtrain, &y, components, scale).unwrap();
-            Latent::Pls(&pls)
+            if responses > 1 {
+                let y = matrix(case.get_ci("Ytrain").unwrap());
+                let algorithm = match model_options.get_ci("Algorithm").and_then(Value::as_f64) {
+                    Some(a) if a == 2.0 => Algorithm::Ikpls2,
+                    _ => Algorithm::Ikpls1,
+                };
+                pls2 = Pls2::fit(
+                    &xtrain,
+                    &y,
+                    &Pls2Options {
+                        num_components: components,
+                        scale,
+                        algorithm,
+                    },
+                )
+                .unwrap();
+                Latent::Pls2(&pls2)
+            } else {
+                let y = vector(case.get_ci("Ytrain").unwrap());
+                pls = Pls::fit(&xtrain, &y, components, scale).unwrap();
+                Latent::Pls(&pls)
+            }
         };
         let n = case.get_ci("numSamples").unwrap().as_f64().unwrap();
         let expected = |field: &str| vector(case.get_ci(field).unwrap());
@@ -260,13 +276,9 @@ fn outlier_detectors_match_patworks_reference_cases() {
         ));
     }
     println!(
-        "outlier detectors: {} of {} cases pass; worst error {worst:.1e} of the tolerance; skipped (PLS2, not ported): {}",
-        cases.len() - skipped.len(),
-        cases.len(),
-        skipped.join(", ")
+        "outlier detectors: {} cases (PCA, PLS1 and two-response PLS), worst error {worst:.1e} of the tolerance",
+        cases.len()
     );
-    // Eight PLS cases use two responses; they wait for PLS2.
-    assert_eq!(skipped.len(), 8, "skipped cases changed: {skipped:?}");
     assert!(
         failures.is_empty(),
         "{} failures:\n{}",

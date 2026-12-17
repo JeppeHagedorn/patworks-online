@@ -12,6 +12,7 @@ use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
 use crate::pca::Pca;
 use crate::pls::Pls;
+use crate::pls2::Pls2;
 use crate::specfun::{beta_inc_inv, chi2_quantile, f_quantile, norm_ppf};
 
 /// The latent model a detector reads.
@@ -19,6 +20,8 @@ use crate::specfun::{beta_inc_inv, chi2_quantile, f_quantile, norm_ppf};
 pub enum Latent<'a> {
     Pca(&'a Pca),
     Pls(&'a Pls),
+    /// PLS with one or more responses (`pls2::Pls2`).
+    Pls2(&'a Pls2),
 }
 
 impl Latent<'_> {
@@ -26,6 +29,7 @@ impl Latent<'_> {
         match self {
             Latent::Pca(m) => m.mean.len(),
             Latent::Pls(m) => m.x_mean.len(),
+            Latent::Pls2(m) => m.x_mean.len(),
         }
     }
 
@@ -33,6 +37,7 @@ impl Latent<'_> {
         match self {
             Latent::Pca(m) => m.num_components,
             Latent::Pls(m) => m.num_components,
+            Latent::Pls2(m) => m.num_components,
         }
     }
 
@@ -41,6 +46,7 @@ impl Latent<'_> {
         match self {
             Latent::Pca(m) => m.num_samples,
             Latent::Pls(m) => m.x_scores.rows,
+            Latent::Pls2(m) => m.x_scores.rows,
         }
     }
 
@@ -48,6 +54,7 @@ impl Latent<'_> {
         match self {
             Latent::Pca(m) => m.transform(x),
             Latent::Pls(m) => m.transform(x),
+            Latent::Pls2(m) => m.transform(x),
         }
     }
 
@@ -72,6 +79,7 @@ impl Latent<'_> {
                 }
                 out
             }
+            Latent::Pls2(m) => m.inverse_transform(&scores)?,
         };
         let mut residual = x.clone();
         for (r, b) in residual.data.iter_mut().zip(&rebuilt.data) {
@@ -84,17 +92,8 @@ impl Latent<'_> {
     fn score_variances(&self) -> Vec<f64> {
         match self {
             Latent::Pca(m) => m.explained_variance.clone(),
-            Latent::Pls(m) => {
-                let t = &m.x_scores;
-                (0..t.cols)
-                    .map(|c| {
-                        let column = t.column(c);
-                        let mean = column.iter().sum::<f64>() / t.rows as f64;
-                        column.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
-                            / (t.rows - 1) as f64
-                    })
-                    .collect()
-            }
+            Latent::Pls(m) => column_variances(&m.x_scores),
+            Latent::Pls2(m) => column_variances(&m.x_scores),
         }
     }
 
@@ -117,6 +116,17 @@ impl Latent<'_> {
         }
         Ok(())
     }
+}
+
+/// Column variances with an N - 1 divisor (PLS score variances, as PCA's).
+fn column_variances(t: &Mat) -> Vec<f64> {
+    (0..t.cols)
+        .map(|c| {
+            let column = t.column(c);
+            let mean = column.iter().sum::<f64>() / t.rows as f64;
+            column.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (t.rows - 1) as f64
+        })
+        .collect()
 }
 
 /// The detectors' calibration rows: PATworks requires them non-empty, and

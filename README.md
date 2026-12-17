@@ -192,8 +192,8 @@ as a ratio to its limit; the limits are:
 
 These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and
 `Leverage`, with PATworks' departures from the chemotools originals. All
-16 PCA and single-response PLS cases of PATworks' `OutliersReferenceTest`
-pass at 1.5·10⁻⁶ of its tolerance (8 two-response PLS cases wait for PLS2),
+24 PCA and PLS cases of PATworks' `OutliersReferenceTest` (one and two
+responses) pass at 1.5·10⁻⁶ of its tolerance,
 and an independent recomputation with `scipy.stats` and NumPy on beer
 (PCA and PLS, 4 and 8 components, raw and SNV, 95 and 99 %) agrees to
 4·10⁻¹⁴. The quantiles come from `specfun.rs` (regularised incomplete beta
@@ -545,7 +545,7 @@ node tools/check_glucose.mjs
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
 | `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
 | `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
-| `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA and PLS1 models; limits as above. |
+| `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA and PLS models (one or more responses); limits as above. |
 | `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 
