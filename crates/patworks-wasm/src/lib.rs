@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 
 mod transfer;
 mod workflows;
+mod diagnostics;
 
 fn js_error(error: core::Error) -> JsError {
     JsError::new(&error.to_string())
@@ -206,13 +207,10 @@ pub struct PcaModel(core::Pca);
 #[wasm_bindgen]
 impl PcaModel {
     /// Fit `num_components` principal components to the rows of `x`.
-    pub fn fit(
-        x: &[f64],
-        rows: usize,
-        cols: usize,
-        num_components: usize,
-    ) -> Result<PcaModel, JsError> {
-        core::Pca::fit(&matrix(x, rows, cols)?, Some(num_components))
+    pub fn fit(x: &[f64], rows: f64, cols: f64, num_components: f64) -> Result<PcaModel, JsError> {
+        let x = matrix_of(x, rows, cols)?;
+        let count = whole("num_components", num_components, 1)?;
+        core::Pca::fit(&x, Some(count))
             .map(PcaModel)
             .map_err(js_error)
     }
@@ -250,21 +248,21 @@ impl PcaModel {
     }
 
     /// Scores of new samples, rows x A row-major.
-    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.mean.len();
+    pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.mean.len() as f64;
         Ok(self
             .0
-            .transform(&matrix(x, rows, cols)?)
+            .transform(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?
             .data)
     }
 
     /// Hotelling T2 then Q residuals of the samples: `[t2 (rows), q (rows)]`.
-    pub fn diagnostics(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.mean.len();
+    pub fn diagnostics(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.mean.len() as f64;
         let d = self
             .0
-            .diagnostics(&matrix(x, rows, cols)?)
+            .diagnostics(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?;
         let mut out = d.hotelling_t2;
         out.extend(d.q_residuals);
@@ -282,14 +280,25 @@ impl PlsModel {
     pub fn fit(
         x: &[f64],
         y: &[f64],
-        rows: usize,
-        cols: usize,
-        num_components: usize,
+        rows: f64,
+        cols: f64,
+        num_components: f64,
         scale: bool,
     ) -> Result<PlsModel, JsError> {
-        core::Pls::fit(&matrix(x, rows, cols)?, y, num_components, scale)
+        let x = matrix_of(x, rows, cols)?;
+        let count = whole("num_components", num_components, 1)?;
+        core::Pls::fit(&x, y, count, scale)
             .map(PlsModel)
             .map_err(js_error)
+    }
+
+    /// A component count of this model, 1 to A.
+    fn count(&self, components: f64) -> Result<usize, JsError> {
+        let count = whole("components", components, 1)?;
+        if count > self.0.num_components {
+            return Err(JsError::new("Component count outside the fitted range."));
+        }
+        Ok(count)
     }
 
     #[wasm_bindgen(getter, js_name = numComponents)]
@@ -332,20 +341,14 @@ impl PlsModel {
     }
 
     /// Regression coefficients in original units using `components` LVs.
-    pub fn coef(&self, components: usize) -> Result<Vec<f64>, JsError> {
-        if components < 1 || components > self.0.num_components {
-            return Err(JsError::new("Component count outside the fitted range."));
-        }
-        Ok(self.0.coef_with(components))
+    pub fn coef(&self, components: f64) -> Result<Vec<f64>, JsError> {
+        Ok(self.0.coef_with(self.count(components)?))
     }
 
     /// Intercept in original units using `components` LVs, so that
     /// `prediction = x . coef(components) + intercept(components)`.
-    pub fn intercept(&self, components: usize) -> Result<f64, JsError> {
-        if components < 1 || components > self.0.num_components {
-            return Err(JsError::new("Component count outside the fitted range."));
-        }
-        let coef = self.0.coef_with(components);
+    pub fn intercept(&self, components: f64) -> Result<f64, JsError> {
+        let coef = self.0.coef_with(self.count(components)?);
         Ok(self.0.y_mean
             - self
                 .0
@@ -363,30 +366,31 @@ impl PlsModel {
     }
 
     /// Predictions of `rows` samples using `components` LVs.
-    pub fn predict(&self, x: &[f64], rows: usize, components: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.x_mean.len();
+    pub fn predict(&self, x: &[f64], rows: f64, components: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.x_mean.len() as f64;
+        let components = whole("components", components, 1)?;
         self.0
-            .predict_with(&matrix(x, rows, cols)?, components)
+            .predict_with(&matrix_of(x, rows, cols)?, components)
             .map_err(js_error)
     }
 
     /// A x rows predictions, row `a` using `a + 1` LVs, row-major.
     #[wasm_bindgen(js_name = predictAll)]
-    pub fn predict_all(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.x_mean.len();
+    pub fn predict_all(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.x_mean.len() as f64;
         Ok(self
             .0
-            .predict_all_components(&matrix(x, rows, cols)?)
+            .predict_all_components(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?
             .data)
     }
 
     /// Scores of new samples, rows x A row-major.
-    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.x_mean.len();
+    pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.x_mean.len() as f64;
         Ok(self
             .0
-            .transform(&matrix(x, rows, cols)?)
+            .transform(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?
             .data)
     }
@@ -1013,16 +1017,16 @@ impl PlsModel {
     pub fn outliers(
         &self,
         x: &[f64],
-        rows: usize,
+        rows: f64,
         other: &[f64],
-        other_rows: usize,
+        other_rows: f64,
         confidence: f64,
     ) -> Result<OutlierOutput, JsError> {
-        let cols = self.0.x_mean.len();
+        let cols = self.0.x_mean.len() as f64;
         outliers_of(
             core::outliers::Latent::Pls(&self.0),
-            &matrix(x, rows, cols)?,
-            &matrix(other, other_rows, cols)?,
+            &matrix_of(x, rows, cols)?,
+            &matrix_of(other, other_rows, cols)?,
             confidence,
         )
     }
@@ -1034,16 +1038,16 @@ impl PcaModel {
     pub fn outliers(
         &self,
         x: &[f64],
-        rows: usize,
+        rows: f64,
         other: &[f64],
-        other_rows: usize,
+        other_rows: f64,
         confidence: f64,
     ) -> Result<OutlierOutput, JsError> {
-        let cols = self.0.mean.len();
+        let cols = self.0.mean.len() as f64;
         outliers_of(
             core::outliers::Latent::Pca(&self.0),
-            &matrix(x, rows, cols)?,
-            &matrix(other, other_rows, cols)?,
+            &matrix_of(x, rows, cols)?,
+            &matrix_of(other, other_rows, cols)?,
             confidence,
         )
     }

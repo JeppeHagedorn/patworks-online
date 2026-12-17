@@ -24,6 +24,9 @@
 //! | [`banded`]| Whittaker system: banded `L D L'` and pivoted LU (`solveWhittaker`, `bandedSelectedInverse`) |
 //! | [`pipeline`]| the transformer part of `patworks.Pipeline`               |
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
+//! | [`influence`]| `patworks.diagnostics.regressionInfluence`, `outliers.CooksDistance` |
+//! | [`sample_diagnostics`]| `diagnostics.sampleDiagnostics`, `outliers.StudentizedResiduals` |
+//! | [`latent_diagnostics`]| `diagnostics.latentDiagnostics`, `outliers.scoreEllipse` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
 //! | [`transfer`]| `patworks.adaptation.{DirectStandardization,PiecewiseDirectStandardization,SpectralSpaceTransform}` |
@@ -41,7 +44,9 @@ pub mod cv;
 pub mod error;
 pub mod feature_selection;
 pub mod interpolate;
+pub mod influence;
 pub mod json;
+pub mod latent_diagnostics;
 pub mod linear;
 pub mod lstsq;
 pub mod matrix;
@@ -61,6 +66,7 @@ pub mod plsda_search;
 pub mod preprocess;
 pub mod regression_statistics;
 pub mod search;
+pub mod sample_diagnostics;
 pub mod selection;
 pub mod snv;
 pub mod specfun;

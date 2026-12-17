@@ -1462,8 +1462,9 @@ class Pipeline {
     let model;
     try {
       const limit = Math.min(dataset.rows, prepared.cols);
-      // PlsModel takes the count as an unsigned integer (2^32 + 2 would wrap
-      // to 2); PCR's engine refuses a count above the rank and names it.
+      // Refused here so that the message names the count asked for (the
+      // engine's PLS names only the limit); PCR's engine refuses a count
+      // above the rank and names it.
       if (last.op === "pls1" && last.components > limit) {
         throw new PatworksError(
           "COMPONENTS_UNAVAILABLE",
@@ -4539,4 +4540,444 @@ async function evaluateClasses(dataset, predictions, options) {
     report: classificationReport(truth, labels),
     rows: predictions.ids.map((id, k) => ({ id, reference: truth[k], predicted: labels[k], correct: truth[k] === labels[k] })),
   };
+}
+
+// ------------------------------------------------------------------ influence and sample diagnostics
+//
+// Batch 2 of the porting plan: patworks.diagnostics.regressionInfluence,
+// sampleDiagnostics and latentDiagnostics, and patworks.outliers.CooksDistance,
+// StudentizedResiduals and scoreEllipse, as methods of a fitted pipeline and
+// pw.scoreEllipse (Rust: patworks_core::{influence, sample_diagnostics,
+// latent_diagnostics}; bindings: crates/patworks-wasm/src/diagnostics.rs).
+
+const INFLUENCE_METHODS = ["conditional", "refit"];
+const REFIT_STATUS = ["", "ok", "failed", "unstable-deleted-components", "deleted-design-not-estimable", "not-requested"];
+const ARCHETYPES = ["inlier", "good-leverage", "spectral-residual", "influential-assay-suspect", "not-assessed"];
+const SAMPLE_COLUMNS = ["reference", "predicted", "residual", "leverage", "studentizedResidual", "t2", "q", "cooksDistance", "reducedT2", "reducedQ", "normalizedCooksD", "absStudentizedY"];
+
+// An engine error of these diagnostics as a PatworksError, typed by its
+// PATworks identifier (kept in details.id).
+function diagnosticsError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) return metricsError(error, fallback);
+  const code =
+    {
+      "patworks:diagnostics:InfluenceCalibrationOnly": "NOT_CALIBRATION",
+      "patworks:diagnostics:UnsupportedModel": "UNSUPPORTED_MODEL",
+      "patworks:outliers:ContinuousPLSRequired": "UNSUPPORTED_MODEL",
+      "patworks:outliers:UncenteredModel": "UNSUPPORTED_MODEL",
+      "patworks:outliers:SingularScores": "SINGULAR_SCORES",
+      "patworks:outliers:TooFewSamples": "TOO_FEW_ROWS",
+      "patworks:outliers:PointsSize": "SHAPE_MISMATCH",
+      "patworks:estimator:FeatureMismatch": "SHAPE_MISMATCH",
+    }[id] ?? (/InfluenceComponents|InvalidComponent|InfluenceRows|EllipseComponents|outliers:Components|InvalidConfidence|InvalidTarget/.test(id) || id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback);
+  return new PatworksError(code, message, { id });
+}
+
+// Run an engine call that returns a Diagnostics handle; return what `read`
+// makes of it and free the handle.
+function diagnosticsCall(code, run, read) {
+  let out;
+  try {
+    out = run();
+  } catch (error) {
+    throw diagnosticsError(error, code);
+  }
+  try {
+    return read(out.numbers, out.codes, out.text);
+  } finally {
+    out.free();
+  }
+}
+
+function checkConfidence(confidence) {
+  if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) {
+    throw new PatworksError("INVALID_OPTION", `confidence must be a number between 0 and 1; got ${shown(confidence)}.`);
+  }
+}
+
+// Component counts: undefined (the default), or distinct whole numbers of at least 1.
+function componentCounts(name, components) {
+  if (components === undefined) return new Float64Array(0);
+  if (ArrayBuffer.isView(components)) components = Array.from(components);
+  if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1) || new Set(components).size !== components.length) {
+    throw new PatworksError("INVALID_OPTION", `${name} must be a list of distinct whole numbers of at least 1; got ${shown(JSON.stringify(components))}.`);
+  }
+  return Float64Array.from(components);
+}
+
+function influenceMethod(method) {
+  if (!INFLUENCE_METHODS.includes(method)) throw new PatworksError("INVALID_OPTION", `method must be "conditional" or "refit"; got ${shown(method)}.`);
+  return method;
+}
+
+// Positions of `ids` in `dataset` (distinct, all present).
+function idPositions(dataset, ids, name) {
+  if (!Array.isArray(ids) || new Set(ids).size !== ids.length) throw new PatworksError("INVALID_OPTION", `${name} must be a list of distinct row ids.`);
+  const position = new Map(dataset.ids.map((id, i) => [id, i]));
+  return ids.map((id) => {
+    if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `No row has the id ${shown(id)}.`);
+    return position.get(id);
+  });
+}
+
+// The rows of `dataset` as the model sees them: on its axis, finite (with
+// `response`, their references too), through the fitted preprocessing.
+function modelInput(fitted, dataset, what, { response = false } = {}) {
+  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
+  if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+  requireFinite(dataset, { response });
+  if (!fitted.preprocessor) return dataset.X;
+  checkFlat(fitted.steps.slice(0, -1), dataset);
+  try {
+    return fitted.preprocessor.transform(dataset.X, dataset.rows);
+  } catch (error) {
+    throw preprocessError(error, dataset);
+  }
+}
+
+// The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis].
+function refitArguments(fitted, dataset, method) {
+  if (method !== "refit") return [false, "[]", new Float64Array(0), 0, new Float64Array(0)];
+  return [true, engineSteps(fitted.steps.slice(0, -1)), dataset.X, dataset.cols, Float64Array.from(dataset.axis)];
+}
+
+function requireLatent(fitted, what) {
+  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (fitted.modelType === "mlr") {
+    throw new PatworksError("UNSUPPORTED_MODEL", `${what} needs a latent-variable model, pls() or pcr(): mlr() regresses on the variables themselves and has no scores. For MLR use regressionInfluence() (leverage and Cook's distance).`);
+  }
+}
+
+// regressionInfluence / CooksDistance output (one response): see
+// crates/patworks-wasm/src/diagnostics.rs for the layout.
+function readInfluence(ids, detector) {
+  return (v, codes, text) => {
+    const [n, q, paths, threshold, criticalValue] = v;
+    const meta = JSON.parse(text);
+    let k = 5;
+    const info = [];
+    for (let p = 0; p < paths; p++, k += 4) info.push({ components: v[k], designRank: v[k + 1], residualDf: v[k + 2], validComponents: v[k + 3] === 1 });
+    const take = (count) => v.subarray(k, (k += count));
+    const parts = info.map(() => ({ cook: take(n * q), leverage: take(n), residual: take(n * q), fitted: take(n * q), errorVariance: take(q) }));
+    const labels = detector ? info.map(() => take(n * q)) : null;
+    const status = (p, i) => REFIT_STATUS[codes[paths * n * q + p * n + i]];
+    const result = info.map((path, p) => ({
+      ...path,
+      errorVariance: parts[p].errorVariance[0],
+      perfectFit: Boolean(codes[p * n * q] & 4),
+      rows: ids.map((id, i) => {
+        const flags = codes[(p * n + i) * q];
+        const row = { id, cooksDistance: parts[p].cook[i * q], leverage: parts[p].leverage[i], residual: parts[p].residual[i * q], fitted: parts[p].fitted[i * q], defined: Boolean(flags & 1), highLeverage: Boolean(flags & 2) };
+        if (status(p, i)) row.refitStatus = status(p, i);
+        if (labels) row.label = labels[p][i * q];
+        return row;
+      }),
+    }));
+    return { threshold, criticalValue, definition: meta.definition, paths: result, refitFailures: meta.failures.map(([row, errorId, message]) => ({ id: ids[row], errorId, message })) };
+  };
+}
+
+function influenceOf(fitted, calibration, options, detector) {
+  const what = detector ? "cooksDistance()" : "regressionInfluence()";
+  onlyOptions(what, options, detector ? ["components", "method", "threshold"] : ["components", "method", "refitRows"]);
+  const { components, method = "conditional", threshold, refitRows } = options;
+  const counts = componentCounts("components", components);
+  influenceMethod(method);
+  if (threshold !== undefined && !(typeof threshold === "number" && Number.isFinite(threshold) && threshold >= 0)) {
+    throw new PatworksError("INVALID_OPTION", `threshold must be a finite number of at least 0; got ${shown(threshold)}.`);
+  }
+  if (refitRows !== undefined && method !== "refit") throw new PatworksError("INVALID_OPTION", 'refitRows applies to method "refit" only.');
+  const X = modelInput(fitted, calibration, what, { response: true });
+  const rows = refitRows === undefined ? new Float64Array(0) : Float64Array.from(idPositions(calibration, refitRows, "refitRows"));
+  const [refit, steps, raw, rawCols, axis] = refitArguments(fitted, calibration, method);
+  const out = diagnosticsCall(
+    "DIAGNOSTICS_FAILED",
+    () => fitted.model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, refit, steps, raw, rawCols, axis, rows),
+    readInfluence(calibration.ids, detector),
+  );
+  return { method, ...out };
+}
+
+Object.assign(FittedPipeline.prototype, {
+  /**
+   * Cook's distance, leverage and residual of every calibration row
+   * (patworks.diagnostics.regressionInfluence; Cook 1977), for each
+   * component count (default 1..A; mlr() has the one full-design path).
+   * `calibration` must be the rows the model was fitted on, in order:
+   * PATworks checks their means, scores and fit against the model
+   * (NOT_CALIBRATION otherwise). method "conditional" (default) keeps the
+   * fitted scores and preprocessing fixed; "refit" refits the preprocessing
+   * and the model without each row (`refitRows`: ids, default all) and
+   * measures how far all predictions move. Cook's distance is NaN where it is
+   * undefined (unit leverage, an exact fit, no residual degrees of freedom,
+   * a PLS count beyond its stable components). `threshold` is the 4/N
+   * screening line, not a confidence limit.
+   *
+   * Returns { method, definition, threshold, paths: [{ components,
+   * designRank, residualDf, validComponents, errorVariance, perfectFit,
+   * rows: [{ id, cooksDistance, leverage, residual, fitted, defined,
+   * highLeverage, refitStatus? }] }], refitFailures: [{ id, errorId,
+   * message }] }.
+   */
+  async regressionInfluence(calibration, options = {}) {
+    const out = influenceOf(this, calibration, options, false);
+    delete out.criticalValue;
+    return out;
+  },
+
+  /**
+   * Cook's distance as a detector (patworks.outliers.CooksDistance): the
+   * calibration rows above `threshold` (default 4/N) are labelled -1, the
+   * others 1, NaN where it is undefined. Without `components` only the
+   * fitted count is evaluated. Same inputs and checks as
+   * regressionInfluence(); returns { method, definition, criticalValue,
+   * threshold (4/N), paths: [{ components, rows: [{ id, cooksDistance,
+   * label, ... }] }], rows (those of the last path) }.
+   */
+  async cooksDistance(calibration, options = {}) {
+    const out = influenceOf(this, calibration, options, true);
+    return { ...out, rows: out.paths[out.paths.length - 1].rows };
+  },
+
+  /**
+   * Studentized residuals of a pls() pipeline
+   * (patworks.outliers.StudentizedResiduals; Cook & Weisberg 1982), set by
+   * the `calibration` rows: s = sqrt(SSE/(N-A-1)) and the leverage
+   * h = 1/N + (t - tbar) inv(Tc'Tc) (t - tbar)'. Calibration rows get
+   * e/(s sqrt(1-h)), the rows of `dataset` (as new samples) e/(s sqrt(1+h)).
+   * The limit is the `confidence` percentile of the calibration values; a
+   * row is `beyond` when its signed value is above it (one-sided, as in
+   * PATworks). Returns { confidence, criticalValue, spread, calibration:
+   * [{ id, value, beyond }], rows: [...] or null without `dataset` }.
+   */
+  async studentizedResiduals(calibration, options = {}) {
+    onlyOptions("studentizedResiduals()", options, ["confidence", "dataset"]);
+    const { confidence = 0.95, dataset } = options;
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (this.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `studentizedResiduals() needs a pipeline ending with pls() (PATworks: continuous-response PLS); this one ends with ${MODELS[this.modelType].name}.`);
+    checkConfidence(confidence);
+    const X = modelInput(this, calibration, "studentizedResiduals()", { response: true });
+    const other = dataset === undefined ? null : modelInput(this, dataset, "studentizedResiduals()", { response: true });
+    return diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => this.model.studentizedResiduals(X, calibration.rows, calibration.y, other ?? new Float64Array(0), dataset?.rows ?? 0, dataset?.y ?? new Float64Array(0), confidence),
+      (v) => {
+        const [n, m, q, criticalValue] = v;
+        const values = v.subarray(4 + q);
+        const rows = (ids, start) => ids.map((id, i) => ({ id, value: values[start + i * q], beyond: values[start + i * q] > criticalValue }));
+        return { confidence, criticalValue, spread: v[4], calibration: rows(calibration.ids, 0), rows: dataset === undefined ? null : rows(dataset.ids.slice(0, m), n * q) };
+      },
+    );
+  },
+
+  /**
+   * One row per row of `dataset`, in its order (patworks.diagnostics.
+   * sampleDiagnostics): reference, prediction, residual, leverage,
+   * studentized residual, Hotelling T², Q, Cook's distance (training rows
+   * only), each over its limit, and a triage archetype ("inlier",
+   * "good-leverage", "spectral-residual", "influential-assay-suspect").
+   * Training rows (default: role "calibration"; `trainingRows`: ids) must be
+   * the model's own calibration rows in order (NOT_CALIBRATION otherwise)
+   * and set every limit; the other rows are projected as new samples, and a
+   * missing reference gives NaN in their response columns. T² limits:
+   * calibration rows (N-1)²/N Beta⁻¹, other rows the F limit (Tracy, Young &
+   * Mason 1992); Q: Jackson & Mudholkar (1979); Cook: 4/N; |studentized|: 2.
+   * `method` "refit" computes Cook's distance from deletion refits.
+   * pls() and pcr() (with intercept) only.
+   *
+   * Returns { modelKind, method, confidence, limits: { t2Calibration,
+   * t2Prediction, q, cooksDistance, studentized, numTraining, components,
+   * stableComponents }, rows: [{ position, id, cohort, training, reference,
+   * predicted, residual, leverage, studentizedResidual, t2, q, cooksDistance,
+   * reducedT2, reducedQ, normalizedCooksD, absStudentizedY, archetype }] }.
+   */
+  async sampleDiagnostics(dataset, options = {}) {
+    onlyOptions("sampleDiagnostics()", options, ["confidence", "method", "trainingRows"]);
+    const { confidence = 0.95, method = "conditional", trainingRows } = options;
+    requireLatent(this, "sampleDiagnostics()");
+    if (this.modelType === "pcr" && !this.steps[this.steps.length - 1].fitIntercept) {
+      throw new PatworksError("UNSUPPORTED_MODEL", "sampleDiagnostics() supports pcr() with fitIntercept: true only: without centring the scores are not centred, so Hotelling T² and the 1/N term of the leverage are undefined. Use regressionInfluence() instead.");
+    }
+    checkConfidence(confidence);
+    influenceMethod(method);
+    const X = modelInput(this, dataset, "sampleDiagnostics()");
+    const training = new Array(dataset.rows).fill(false);
+    if (trainingRows === undefined) dataset.roles.forEach((role, i) => (training[i] = role === "calibration"));
+    else idPositions(dataset, trainingRows, "trainingRows").forEach((i) => (training[i] = true));
+    const order = [...dataset.ids.keys()].filter((i) => training[i]);
+    if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
+    const missing = order.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
+    if (missing.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${missing.join(", ")}.`, { ids: missing });
+    order.push(...[...dataset.ids.keys()].filter((i) => !training[i]));
+    const p = X.length / dataset.rows;
+    const block = (positions) => {
+      const out = new Float64Array(positions.length * p);
+      positions.forEach((i, k) => out.set(X.subarray(i * p, (i + 1) * p), k * p));
+      return out;
+    };
+    const n = training.filter(Boolean).length;
+    const train = order.slice(0, n);
+    const others = order.slice(n);
+    const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
+    const [refit, steps, raw, rawCols, axis] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
+    return diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => this.model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, refit, steps, raw, rawCols, axis),
+      (v, codes, kind) => {
+        const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
+        const rows = new Array(dataset.rows);
+        order.forEach((i, k) => {
+          const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
+          SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
+          row.archetype = ARCHETYPES[codes[k]];
+          rows[i] = row;
+        });
+        return { modelKind: kind, method, confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
+      },
+    );
+  },
+
+  /**
+   * Q and Hotelling T² of every row with the first 1, 2, ..., A fitted
+   * components (patworks.diagnostics.latentDiagnostics; no refitting), with
+   * the `confidence` percentile of the `reference` rows (default: the
+   * calibration rows) as descriptive limits; `test` and `validation`
+   * datasets are scored with the same fixed geometry. T² divides by the
+   * fitted score variances (PLS: N-1 training variances; PCR: its
+   * eigenvalues). Counts beyond the stable components, or with a zero
+   * score variance, are invalid (NaN, with a reason); by default only valid
+   * counts are returned. pls() and pcr() (also without intercept).
+   *
+   * Returns { kind, componentLabel, confidence, components,
+   * validComponents, invalidReasons, qLimit, t2Limit, stableComponents,
+   * calibration, test, validation }; each cohort is { ids, q, t2,
+   * t2Increment, scores }, one Float64Array per row with one value per
+   * returned count (scores: per component), or null when not given.
+   */
+  async latentDiagnostics(reference, options = {}) {
+    onlyOptions("latentDiagnostics()", options, ["test", "validation", "components", "confidence"]);
+    const { test, validation, components, confidence = 0.95 } = options;
+    requireLatent(this, "latentDiagnostics()");
+    checkConfidence(confidence);
+    const counts = componentCounts("components", components);
+    const own = reference === undefined || reference === null;
+    const X = own ? this.calibration.X : modelInput(this, reference, "latentDiagnostics()");
+    const rows = own ? this.calibration.rows : reference.rows;
+    const ids = own ? this.calibration.ids : reference.ids;
+    const cohort = (dataset) => (dataset === undefined ? [new Float64Array(0), 0] : [modelInput(this, dataset, "latentDiagnostics()"), dataset.rows]);
+    const [testX, testRows] = cohort(test);
+    const [validationX, validationRows] = cohort(validation);
+    return diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => this.model.latentDiagnostics(X, rows, testX, testRows, validationX, validationRows, counts, confidence),
+      (v, codes, text) => {
+        const meta = JSON.parse(text);
+        const k = v[0];
+        let at = 2;
+        const take = (count) => v.slice(at, (at += count));
+        const returned = Array.from(take(k));
+        const qLimit = take(k);
+        const t2Limit = take(k);
+        const read = (cohortIds) => {
+          const m = v[at++];
+          const [q, t2, t2Increment, scores] = [0, 1, 2, 3].map(() => {
+            const out = Array.from({ length: m }, (_, i) => v.slice(at + i * k, at + (i + 1) * k));
+            at += m * k;
+            return out;
+          });
+          return { ids: cohortIds, q, t2, t2Increment, scores };
+        };
+        const calibration = read(ids.slice());
+        const testOut = read(test?.ids.slice() ?? []);
+        const validationOut = read(validation?.ids.slice() ?? []);
+        return {
+          kind: meta.kind,
+          componentLabel: meta.label,
+          confidence,
+          components: returned,
+          validComponents: Array.from(codes, Boolean),
+          invalidReasons: meta.reasons,
+          qLimit,
+          t2Limit,
+          stableComponents: v[1],
+          calibration,
+          test: test === undefined ? null : testOut,
+          validation: validation === undefined ? null : validationOut,
+        };
+      },
+    );
+  },
+});
+
+// A matrix given as { X, rows, cols } or as an array of rows.
+function matrixInput(value, name) {
+  if (Array.isArray(value)) {
+    const cols = value[0]?.length ?? 0;
+    if (!value.every((row) => Array.isArray(row) || ArrayBuffer.isView(row)) || !value.every((row) => row.length === cols)) {
+      throw new PatworksError("SHAPE_MISMATCH", `${name} must be rows of equal length.`);
+    }
+    return { X: Float64Array.from(value.flatMap((row) => Array.from(row))), rows: value.length, cols };
+  }
+  if (value && (ArrayBuffer.isView(value.X) || Array.isArray(value.X)) && Number.isInteger(value.rows)) {
+    const cols = value.cols ?? (value.rows ? value.X.length / value.rows : 0);
+    if (!Number.isInteger(cols) || value.X.length !== value.rows * cols) throw new PatworksError("SHAPE_MISMATCH", `${name}: X has ${value.X.length} values for ${value.rows} rows.`);
+    return { X: Float64Array.from(value.X), rows: value.rows, cols };
+  }
+  throw new PatworksError("INVALID_OPTION", `${name} must be { X, rows, cols } or an array of rows.`);
+}
+
+/**
+ * The Hotelling T² confidence ellipse of one or two score columns
+ * (patworks.outliers.scoreEllipse; Tracy, Young & Mason 1992): the new-row
+ * limit k(n²-1)/(n(n-k)) F⁻¹(confidence; k, n-k) around the mean and
+ * covariance (n-1) of the calibration `scores` (n x A, { X, rows, cols } or
+ * an array of rows). `components`: one or two 1-based score columns (default
+ * [1, 2]); `points`: rows of scores to test; `numVertices` (default 241) on
+ * the curve, at most 100000 (PATworks sets no limit). Returns {
+ * components, confidence, limit, center, covariance, radii, curve ([x, y]
+ * points, or [low, high] for one component), outside (one boolean per
+ * point) }.
+ */
+export async function scoreEllipse(scores, options = {}) {
+  requireEngine();
+  onlyOptions("scoreEllipse()", options, ["components", "confidence", "points", "numVertices"]);
+  const { confidence = 0.95, points, numVertices = 241 } = options;
+  const components = ArrayBuffer.isView(options.components) ? Array.from(options.components) : options.components ?? [1, 2];
+  checkConfidence(confidence);
+  if (!Array.isArray(components) || !components.every((c) => Number.isInteger(c) && c >= 1)) {
+    throw new PatworksError("INVALID_OPTION", `components must be one or two whole numbers of at least 1; got ${shown(JSON.stringify(components))}.`);
+  }
+  if (!Number.isInteger(numVertices) || numVertices < 3 || numVertices > 100000) {
+    throw new PatworksError("INVALID_OPTION", `numVertices must be a whole number from 3 to 100000; got ${shown(numVertices)}.`);
+  }
+  const s = matrixInput(scores, "scores");
+  const p = points === undefined ? { X: new Float64Array(0), rows: 0, cols: 0 } : matrixInput(points, "points");
+  return diagnosticsCall(
+    "DIAGNOSTICS_FAILED",
+    () => engine.scoreEllipse(s.X, s.rows, s.cols, Float64Array.from(components), confidence, p.X, p.rows, p.cols, numVertices),
+    (v, codes) => {
+      const k = v[0];
+      let at = 2;
+      const take = (count) => Array.from(v.subarray(at, (at += count)));
+      const center = take(k);
+      const cov = take(k * k);
+      const radii = take(k);
+      const rest = take(v.length - at);
+      const curve = k === 2 ? Array.from({ length: rest.length / 2 }, (_, i) => [rest[2 * i], rest[2 * i + 1]]) : rest;
+      return {
+        components: components.slice(),
+        confidence,
+        limit: v[1],
+        center,
+        covariance: Array.from({ length: k }, (_, r) => cov.slice(r * k, (r + 1) * k)),
+        radii,
+        curve,
+        outside: Array.from(codes, Boolean),
+      };
+    },
+  );
 }

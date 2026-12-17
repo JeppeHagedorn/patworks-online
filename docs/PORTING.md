@@ -227,21 +227,21 @@ Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 la
 | `HotellingT2` | ported | core | easy | prediction and calibration limits; PCA, PLS, PLS2, PCR (with intercept); page outlier panel |
 | `Leverage` | ported | medium | easy | PCA, PLS, PLS2, PCR (with intercept) |
 | `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; page outlier panel |
-| `CooksDistance` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | later | high | moderate |  |
 | `OneClassSVM` | not planned for the browser | low | hard | a large SMO port for low PAT value. T2/Q covers novelty detection. |
-| `scoreEllipse` | planned, batch 2 | medium | easy | Outlier diagnostics and limits |
-| `StudentizedResiduals` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `scoreEllipse` | ported | medium | easy | one or two components, points; JS `pw.scoreEllipse()`; curve may start at another point (eigenvector signs) |
+| `StudentizedResiduals` | ported | high | easy | PLS, one or more responses; JS `fitted.studentizedResiduals()` |
 
 ## diagnostics
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `latentDiagnostics` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (robust models not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics` |
 | `modelContributions` | later | high | easy |  |
 | `plsInnerRelations` | later | medium | easy |  |
-| `regressionInfluence` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
-| `sampleDiagnostics` | planned, batch 2 | core | easy | Outlier diagnostics and limits |
+| `regressionInfluence` | ported | high | easy | conditional and refit with RefitRows; MLR, PCR, PLS; no NJobs or metadata; JS `fitted.regressionInfluence()` |
+| `sampleDiagnostics` | partly ported | core | easy | PLS and PCR (PLS-DA, RobustPLS, KernelPLS not ported); ids instead of SampleID/Occurrence, no Unavailable tables; JS `fitted.sampleDiagnostics()` |
 | `sampleDiagnosticsSupport` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `summarizeWorkflow` | not yet scheduled | medium | easy |  |
 
