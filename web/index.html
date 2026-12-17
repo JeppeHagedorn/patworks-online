@@ -6,6 +6,11 @@
 <title>PATworks Online beer calibration</title>
 <meta name="claude:search" content="PATworks Online is a browser chemometrics workbench running on the beer near-infrared study. Choose SNV preprocessing, a wavelength window and a cross-validation design, and it fits PCA and PLS models in WebAssembly and shows spectra, RMSECV curve, predicted versus measured, scores and regression coefficients as linked interactive plots. A PLS calibration tool, similar to a small PLS_Toolbox or Unscrambler session.">
 <link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PATworks">
+<meta name="theme-color" content="#1b64be">
 <script src="boot.js"></script>
 </head>
 <body>
@@ -22,6 +27,7 @@
       <input type="file" id="analysis-open" class="visually-hidden" accept=".json,application/json">
     </div>
     <p class="code-status" id="file-status" aria-live="polite"></p>
+    <p class="code-status" id="offline-status" aria-live="polite"></p>
   </div>
 </header>
 

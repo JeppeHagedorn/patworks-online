@@ -1867,6 +1867,42 @@ function bindControls() {
   });
 }
 
+// ---------------------------------------------------------------- offline
+
+/**
+ * Keep an offline copy (sw.js). Once the page has started online, ask the
+ * service worker to refresh the whole copy, so offline it is this build.
+ * Where service workers are unavailable (an embedded frame, private
+ * browsing) the page simply works online only.
+ */
+async function registerOffline() {
+  const status = $("offline-status");
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  const time = (iso) => new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  const standalone = window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+  const where = standalone ? "this Home Screen app" : "this browser";
+  navigator.serviceWorker.addEventListener("message", ({ data }) => {
+    if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
+    else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
+    else if (data?.type === "status") {
+      status.textContent = data.at
+        ? `Offline copy in ${where} from ${time(data.at)}.`
+        : navigator.onLine
+          ? "Saving an offline copy…"
+          : `No offline copy in ${where} yet: open it once with a network.`;
+    }
+  });
+  try {
+    const registration = await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    const worker = registration.active ?? navigator.serviceWorker.controller;
+    worker?.postMessage({ type: "status" });
+    if (navigator.onLine) worker?.postMessage({ type: "refresh" });
+  } catch {
+    status.textContent = "";
+  }
+}
+
 // ---------------------------------------------------------------- start
 
 async function start(saved) {
@@ -1978,6 +2014,7 @@ async function start(saved) {
       return { x: rect.left + chart.sx(source.axis[column]), y: rect.top + chart.sy(source[set][index * source.cols + column]) };
     },
   };
+  registerOffline();
   pw.buildId()
     .then((id) => {
       buildId = id;

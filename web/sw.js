@@ -1,0 +1,158 @@
+// Offline copy of PATworks Online. Network first: online, requests go to the
+// network as usual; when the network fails, errs or stalls, the offline copy
+// answers. A copy is one coherent build: each refresh is written to a new
+// cache, and marked complete only after every file is stored; offline, only
+// the newest complete copy is used, and a page load that started from the
+// copy takes all its files from it. Only this app's caches are touched
+// (other sites on the same origin keep theirs), and nothing but the app's
+// own files is stored: imported data and analyses never are.
+
+const PREFIX = "patworks-online:copy:";
+const COMPLETE = "__complete__";
+const STALL_MS = 4000;
+// Every file the app can load (tools/check_page.mjs checks this against web/).
+const ASSETS = [
+  "./",
+  "index.html",
+  "style.css",
+  "boot.js",
+  "app.js",
+  "analysis.js",
+  "plot.js",
+  "patworks.js",
+  "csv.js",
+  "engine-worker.js",
+  "script-cell.js",
+  "script-worker.js",
+  "pkg/patworks_wasm.js",
+  "pkg/patworks_wasm_bg.wasm",
+  "data/beer.json",
+  "manifest.webmanifest",
+  "icons/icon-180.png",
+  "icons/icon-192.png",
+  "icons/icon-512.png",
+];
+const ASSET_URLS = new Set(ASSETS.map((path) => new URL(path, self.registration.scope).href));
+
+/** The newest complete copy, or null. */
+async function currentCopy() {
+  const names = (await caches.keys()).filter((name) => name.startsWith(PREFIX)).sort().reverse();
+  for (const name of names) {
+    const cache = await caches.open(name);
+    if (await cache.match(COMPLETE)) return { name, cache };
+  }
+  return null;
+}
+
+let refreshing = null;
+
+/** Fetch every file in full, store them in a new cache, then mark it complete. */
+function refreshAll() {
+  refreshing ??= (async () => {
+    const bodies = await Promise.all(
+      ASSETS.map(async (path) => {
+        const response = await fetch(new Request(path, { cache: "no-cache" }));
+        if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+        // The whole body before anything is stored.
+        const body = await response.arrayBuffer();
+        return [path, new Response(body, { status: 200, headers: response.headers })];
+      }),
+    );
+    const name = `${PREFIX}${new Date().toISOString()}`;
+    const cache = await caches.open(name);
+    try {
+      for (const [path, response] of bodies) await cache.put(path, response);
+      await cache.put(COMPLETE, new Response(new Date().toISOString()));
+    } catch (error) {
+      await caches.delete(name);
+      throw error;
+    }
+    // Keep only this copy (and other sites' caches, which are not ours).
+    for (const other of await caches.keys()) {
+      if (other.startsWith(PREFIX) && other !== name) await caches.delete(other);
+    }
+    return { count: bodies.length, at: name.slice(PREFIX.length) };
+  })().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+self.addEventListener("install", (event) => {
+  // A failed first copy must not stop the page from working online.
+  event.waitUntil(refreshAll().catch(() => {}).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener("message", (event) => {
+  const reply = (message) => event.source?.postMessage(message);
+  if (event.data?.type === "refresh") {
+    event.waitUntil(
+      refreshAll().then(
+        (done) => reply({ type: "refreshed", ...done }),
+        (error) => reply({ type: "refresh-failed", message: error.message }),
+      ),
+    );
+  } else if (event.data?.type === "status") {
+    event.waitUntil(
+      currentCopy().then(async (copy) =>
+        reply({ type: "status", at: copy ? await (await copy.cache.match(COMPLETE)).text() : null }),
+      ),
+    );
+  }
+});
+
+// Page loads (clients) that started from the copy take every file from it, so
+// a flaky network cannot mix builds within one page.
+const fromCopy = new Set();
+
+async function fromCache(request) {
+  const copy = await currentCopy();
+  if (!copy) return null;
+  const hit = await copy.cache.match(request, { ignoreSearch: true });
+  if (hit) return hit;
+  if (request.mode === "navigate") return copy.cache.match("index.html");
+  return null;
+}
+
+async function networkFirst(event) {
+  const { request } = event;
+  const appFile = ASSET_URLS.has(request.url.split("?")[0]) || request.mode === "navigate";
+  if (fromCopy.has(event.clientId)) {
+    const cached = await fromCache(request);
+    if (cached) return cached;
+  }
+  const network = fetch(request);
+  let stalled;
+  const stall = appFile ? new Promise((resolve) => (stalled = setTimeout(resolve, STALL_MS, "stalled"))) : null;
+  try {
+    const answer = await (stall ? Promise.race([network, stall]) : network);
+    clearTimeout(stalled);
+    if (answer !== "stalled" && (answer.ok || !appFile)) return answer;
+    // An error page or a stalled request: the copy, if there is one.
+    const cached = await fromCache(request);
+    if (cached) {
+      if (request.mode === "navigate" && event.resultingClientId) fromCopy.add(event.resultingClientId);
+      return cached;
+    }
+    return answer === "stalled" ? network : answer;
+  } catch {
+    clearTimeout(stalled);
+    const cached = await fromCache(request);
+    if (cached) {
+      if (request.mode === "navigate" && event.resultingClientId) fromCopy.add(event.resultingClientId);
+      return cached;
+    }
+    return Response.error();
+  }
+}
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+  if (!request.url.startsWith(self.registration.scope)) return;
+  event.respondWith(networkFirst(event));
+});

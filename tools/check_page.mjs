@@ -19,9 +19,23 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const web = join(root, "web");
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm" };
+const types = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+  ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
+};
+// The page is served at / and, as on GitHub Pages, under /patworks-online/.
+// `serverDown` makes every request answer 503, as during an outage.
+let serverDown = false;
 const server = createServer(async (request, response) => {
-  const path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname));
+  if (serverDown) return response.writeHead(503).end("Service unavailable");
+  let path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname));
+  if (path.startsWith("/patworks-online/")) path = path.slice("/patworks-online".length);
+  else if (path === "/patworks-online") path = "/";
   try {
     const body = await readFile(join(web, path === "/" ? "index.html" : path));
     response.writeHead(200, { "content-type": types[extname(path)] ?? types[".html"] }).end(body);
@@ -492,6 +506,72 @@ check(
   [true, "0.792"],
 );
 await noWorker.close();
+
+// Offline: every file of web/ is in the service worker's list; after one
+// online visit, the page reloads, computes and runs scripts with no network.
+const { readdirSync, statSync } = await import("node:fs");
+const listFiles = (dir, prefix = "") =>
+  readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? listFiles(join(dir, name), `${prefix}${name}/`) : [`${prefix}${name}`]));
+const swSource = readFileSync(join(web, "sw.js"), "utf8");
+const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/,\s*\]/, "]"));
+const served = listFiles(web).filter((file) => file !== "sw.js").sort();
+check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
+const offlineContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const offline = await offlineContext.newPage();
+offline.on("pageerror", (error) => errors.push(`offline: ${error.message}`));
+const app = `${origin}/patworks-online/`;
+// Another site on the same origin keeps a cache of its own: it must survive.
+await offline.goto(`${origin}/other-site.html`).catch(() => {});
+await offline.evaluate(() => caches.open("other-site-v1").then((cache) => cache.put("/x", new Response("x"))));
+await offline.goto(`${app}?lv=4`);
+await offline.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+const completeCopy = () =>
+  offline.waitForFunction(
+    async () => {
+      for (const name of await caches.keys()) {
+        if (name.startsWith("patworks-online:copy:") && (await (await caches.open(name)).match("__complete__"))) return true;
+      }
+      return false;
+    },
+    null,
+    { timeout: 30000 },
+  );
+await completeCopy();
+await offline.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 30000 });
+await offline.waitForFunction(() => /Offline copy/.test(document.getElementById("offline-status").textContent), null, { timeout: 30000 });
+check(
+  "offline: a complete copy is saved under /patworks-online/, the page says so, and other sites' caches are kept",
+  [/^Offline copy (of this build saved in|in) this browser/.test(await offline.textContent("#offline-status")), await offline.evaluate(() => caches.has("other-site-v1"))],
+  [true, true],
+);
+// A newer copy that never completed (a broken app.js, no completion mark) is ignored.
+await offline.evaluate(() =>
+  caches.open("patworks-online:copy:9999-12-31T00:00:00.000Z").then((cache) => cache.put("app.js", new Response("throw new Error('half a copy')"))),
+);
+await offlineContext.setOffline(true);
+await offline.reload();
+await offline.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
+await offline.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 20000 });
+await offline.selectOption("#lv", "5");
+check(
+  "offline: the page reloads from the complete copy and fits in its worker",
+  [await offline.textContent("#tile-lv"), (await offline.evaluate(() => globalThis.patworksPage.engine())).where],
+  ["5", "worker"],
+);
+await offline.fill("#script", 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.datasets.load("beer")).rows);');
+await offline.locator("#script-run").tap();
+await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check("offline: a script runs and reads the study with no network", await offline.locator("#script-output pre").first().textContent(), "60");
+// Online, but the server answers 503 (an outage): the copy answers instead.
+await offlineContext.setOffline(false);
+serverDown = true;
+await offline.reload();
+const outage = await offline
+  .waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 })
+  .then(() => "started", () => "did not start");
+serverDown = false;
+check("offline: when the server answers 503, the page starts from the copy", outage, "started");
+await offlineContext.close();
 
 // A file that fails to load must not leave a page stuck at "Starting".
 const broken = await browser.newPage();

@@ -146,6 +146,30 @@ recomputed are dimmed. The line under the title says whether the work ran "in
 a worker" or, where a worker cannot start, "on the page", which gives the same
 numbers. Nothing leaves the device either way.
 
+## Offline and on the Home Screen
+
+After one visit online, the page also works offline: a service worker
+(`web/sw.js`) keeps a copy of the app's own files. It is network-first:
+online, every request goes to the server as usual, so a new version shows up
+on the next load. The copy answers when the network fails, when the server
+answers with an error, or when an app file stalls for more than 4 s; a page
+load that started from the copy takes all its files from it. After each
+online visit the whole copy is fetched again into a new cache and marked
+complete only when every file is stored; offline, only the newest complete
+copy is used, so it is always one build. The line under *Open analysis…*
+says whether there is a copy and when it was saved. Only this app's caches
+are touched, never those of other sites on the same origin, and attached
+files, saved analyses and anything else you open are never put in the copy.
+
+In Safari on the iPad, *Share → Add to Home Screen* installs it as an app
+with its own icon (`web/manifest.webmanifest`, icons drawn by
+`tools/make_icons.py`). iPadOS keeps a Home Screen app's storage apart from
+Safari's: the app has its own offline copy (open it once with a network),
+its own saved script, and its own blind-mode state and log. Safari tabs and
+the Home Screen app do not see each other's log; saved analysis files carry
+it between them. A Home Screen app's storage is also exempt from Safari's
+seven-day deletion.
+
 ## Script cell
 
 The *Script* card runs JavaScript on the device, so an analysis can be changed
@@ -271,7 +295,10 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
 7. Tap *Save analysis* and keep the file in Files. Reload the page, tap
    *Open analysis…* and pick the file: expect "all 60 saved predictions
    match".
-8. Tap *Example CSV* and keep `beer.csv` in Files. Tap *Attach files…*, pick
+8. Add the page to the Home Screen and open it from there. Switch on
+   airplane mode, close it and open it again: it should start, fit and run
+   the script as before.
+9. Tap *Example CSV* and keep `beer.csv` in Files. Tap *Attach files…*, pick
    it, and run
    `const pw = await import("./patworks.js"); await pw.load(); const d = pw.datasets.fromCSV(files["beer.csv"]); print(d.rows, d.cols);`
    expecting `60 926`. Then try a CSV of your own.
@@ -338,7 +365,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page: `patworks.js` (public API), `csv.js` (CSV reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |
