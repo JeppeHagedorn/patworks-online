@@ -2419,13 +2419,17 @@ const consoleErrors = (pages, label) => {
   await lock.page.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 }));
   await tab.locator("#outdated").waitFor();
   await lock.release();
-  await tab.waitForFunction(() => /C9 was not excluded/.test(document.getElementById("curation-status").textContent), null, { timeout: 30000 });
+  // (round 8) The decision under way when the page turned outdated is completed; a new one is refused.
+  await tab.waitForFunction(() => /^C9 (excluded|was not excluded)/.test(document.getElementById("curation-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  await startExclusion(tab, "C11", "decided after the update");
+  await tab.waitForFunction(() => /C11 was not excluded/.test(document.getElementById("curation-status").textContent), null, { timeout: 30000 });
   await idle(tab);
   const view = await tab.evaluate(() => ({
     rmsep: globalThis.patworksPage.numbers().rmsep,
     tile: document.getElementById("tile-rmsep").textContent,
     lock: !document.getElementById("reveal").hidden || !document.getElementById("reblind").hidden,
-    inert: ["controls", "exclude-id-button", "analysis-open", "spectra-open", "script-run", "blind"].map((id) => Boolean(document.getElementById(id)?.closest("[inert]"))),
+    inert: ["controls", "exclude-id-button", "analysis-open", "spectra-open", "script-run", "blind", "analysis-save"].map((id) => Boolean(document.getElementById(id)?.closest("[inert]"))),
     reload: !document.getElementById("outdated-reload").closest("[inert]"),
     bar: document.getElementById("outdated").textContent,
     status: document.getElementById("curation-status").textContent,
@@ -2443,7 +2447,7 @@ const consoleErrors = (pages, label) => {
   await ready(fresh, `${origin}/?lv=4`);
   const freshView = await fresh.evaluate(() => [globalThis.patworksPage.numbers().rmsep, !document.getElementById("outdated").hidden, document.getElementById("reveal").hidden]);
   check(
-    "review7 2: a page told that a newer build runs hides test results, offers no Lock, refuses a decision because it is outdated (not 'storage is full'), leaves Reload the only action, and logs nothing",
+    "review7 2, review8 1: a page told that a newer build runs hides test results, offers no Lock, completes the decision already under way but refuses a new one because it is outdated (not 'storage is full'), leaves Reload (and Save analysis) the only actions, and logs nothing new",
     [
       shownBefore,
       view.rmsep,
@@ -2452,13 +2456,13 @@ const consoleErrors = (pages, label) => {
       view.inert,
       view.reload,
       /This page was updated in another tab — reload to continue\./.test(view.bar) && !/logs are kept/.test(view.bar),
-      /^C9 was not excluded: this page was updated in another tab — reload to continue\. Nothing changed\.$/.test(view.status),
+      /^C11 was not excluded: this page was updated in another tab — reload to continue\. Nothing changed\.$/.test(view.status),
       view.warning,
-      storedAfter.exposures.length === storedBefore.exposures.length && storedAfter.curation.length === storedBefore.curation.length,
+      storedAfter.exposures.filter((e) => !/after test results were seen$/.test(e.how)).length === storedBefore.exposures.length && storedAfter.curation.filter((e) => !e.imported).map((e) => e.id).join() === [...storedBefore.curation.filter((e) => !e.imported).map((e) => e.id), "C9"].join(),
       freshView,
       errors7,
     ],
-    [true, null, "hidden", false, [true, true, true, true, true, true], true, true, true, false, true, [null, true, true], []],
+    [true, null, "hidden", false, [true, true, true, true, true, true, false], true, true, true, false, true, [null, true, true], []],
   );
   await context.close();
 }
@@ -2639,6 +2643,155 @@ const consoleErrors = (pages, label) => {
     "review7 10: a summary written by the previous build (…:logs:v3) is kept as a copied entry and never sets this browser's exclusions",
     [await excludedNow(tab), summary10?.imported],
     [["C9"], "an earlier test build of this page"],
+  );
+  await context.close();
+}
+
+// ------------------------------------------------------------------
+// Round 8 of review (each of these failed on 4d35d2d).
+const ownHows = (record) => (record?.exposures ?? []).filter((e) => !e.imported).map((e) => e.how);
+// 1: entries owed for results already shown are stored even when the page turns outdated before its write.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  // (a) Lock waits for the study's lock; a newer build announces itself meanwhile.
+  const tabA = await context.newPage();
+  const errors8 = consoleErrors([tabA], "review8 1a");
+  await ready(tabA, `${origin}/?lv=4&blind=1`);
+  const lockA = await lockHolder(context);
+  await tabA.evaluate(() => document.getElementById("reveal").click());
+  await lockA.pending(1);
+  const shownA = await tabA.evaluate(() => globalThis.patworksPage.numbers().rmsep !== null);
+  await lockA.page.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 }));
+  await tabA.locator("#outdated").waitFor();
+  await lockA.release();
+  await tabA.waitForTimeout(500);
+  await idle(tabA);
+  const storedA = ownHows(await storedOf(tabA, "exposures"));
+  await lockA.page.close();
+  // After Reload (no newer build any more), the page's blind log still has it.
+  await tabA.reload();
+  await tabA.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+  await idle(tabA);
+  const reloadedA = await tabA.evaluate(() => globalThis.patworksPage.state().exposures.filter((e) => !e.imported).map((e) => e.how));
+  await tabA.close();
+  // (b) The same in the same task as Lock, with nobody holding the lock.
+  const contextB = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabB = await contextB.newPage();
+  await ready(tabB, `${origin}/?lv=4&blind=1`);
+  await tabB.evaluate(() => {
+    document.getElementById("reveal").click();
+    new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 });
+  });
+  await tabB.waitForTimeout(500);
+  await idle(tabB);
+  const storedB = ownHows(await storedOf(tabB, "exposures"));
+  await contextB.close();
+  // (c) A file opened after Lock: its fit is shown, then the page turns outdated while its changes wait for the lock.
+  const contextC = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabC = await contextC.newPage();
+  await ready(tabC, `${origin}/?lv=4&blind=1`);
+  await tabC.locator("#reveal").click();
+  const fileC = await saveFrom(tabC);
+  fileC.settings.excluded = [{ id: "C7", reason: "from the file" }];
+  const lockC = await lockHolder(contextC);
+  await tabC.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  await startOpening(tabC, "outdated8.json", fileC);
+  await lockC.pending(1);
+  await lockC.page.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 }));
+  await tabC.locator("#outdated").waitFor();
+  await lockC.release();
+  await tabC.waitForFunction(() => /outdated8\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await tabC.waitForTimeout(300);
+  await idle(tabC);
+  const recordC = await storedOf(tabC, "exposures");
+  await contextC.close();
+  // (d) The newer build's record is stored while Lock waits: the entry is kept beside it, the newer record untouched.
+  const contextD = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabD = await contextD.newPage();
+  await ready(tabD, `${origin}/?lv=4&blind=1`);
+  await exclude2(tabD, "C3", "before the newer build");
+  const lockD = await lockHolder(contextD);
+  await tabD.evaluate(() => document.getElementById("reveal").click());
+  await lockD.pending(1);
+  const newer = await lockD.page.evaluate(() => {
+    const record = { ...JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")), schema: 5, written: "by a newer build" };
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify(record));
+    return JSON.stringify(record);
+  });
+  await tabD.locator("#outdated").waitFor();
+  await lockD.release();
+  await tabD.waitForTimeout(500);
+  await idle(tabD);
+  const asideD = await tabD.evaluate(() => [JSON.parse(localStorage.getItem("patworks-online:beer:held:v4") ?? "null"), localStorage.getItem("patworks-online:beer:logs:v4")]);
+  await contextD.close();
+  check(
+    "review8 1: entries owed for results already shown (Lock, 'shown by opening') are stored when the page turns outdated before its write (lock held, or the same task); beside a newer build's record, never over it",
+    [
+      shownA,
+      storedA.includes("locked"),
+      reloadedA.includes("locked"),
+      storedB.includes("locked"),
+      ownHows(recordC).includes("shown by opening a saved analysis"),
+      (recordC?.curation ?? []).filter((e) => !e.imported).map((e) => `${e.action} ${e.id}`),
+      ownHows(asideD[0]).includes("locked"),
+      asideD[1] === newer,
+      errors8,
+    ],
+    [true, true, true, true, true, ["excluded C7"], true, true, []],
+  );
+  await context.close();
+}
+// 2: without Web Locks, nothing that starts a new generation (summaries, removal of copied entries) is offered.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined, configurable: true }));
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  for (const lv of ["5", "6", "7", "8", "9", "3", "2", "1", "10", "8"]) await tab.selectOption("#lv", lv);
+  const own8 = await saveFrom(tab);
+  const copied8 = { ...own8, blind: { ...own8.blind, exposures: [...own8.blind.exposures, ...Array.from({ length: 50 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), how: "seen after locking", model: `copied ${i}`, key: `n${i}` }))] } };
+  await openIn(tab, "copied8.json", copied8);
+  await fillStorage(tab);
+  await exclude2(tab, "C7"); // refused: storage is full
+  const warning8 = await tab.textContent("#storage-warning");
+  const buttons8 = await tab.locator("#storage-warning button").count();
+  const removeShown = await tab.isVisible("#remove-copied");
+  await freeStorage(tab);
+  check(
+    "review8 2: without Web Locks the storage warning offers no summary or removal of copied entries, and says why",
+    [/This browser lacks Web Locks; summarising and removing copied entries are unavailable here/.test(warning8), buttons8, removeShown],
+    [true, 0, false],
+  );
+  await context.close();
+}
+// 3: an outdated page holding entries it could not store still offers Save analysis, and says to use it before reloading.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  await fillStorage(tab);
+  await tab.selectOption("#lv", "6"); // shown, but its entry cannot be stored
+  const owed = await tab.evaluate(() => globalThis.patworksPage.state().exposures.findLast((e) => !e.imported));
+  const other = await context.newPage();
+  await other.goto(`${origin}/sw.js`);
+  await other.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 }));
+  await tab.locator("#outdated").waitFor();
+  await idle(tab);
+  const usable = await tab.evaluate(() => !document.getElementById("analysis-save").closest("[inert]"));
+  const bar = await tab.textContent("#outdated");
+  const barSays = await tab.isVisible("#outdated-save");
+  let kept = false;
+  if (usable) {
+    const file8 = await saveFrom(tab);
+    kept = file8.blind.exposures.some((e) => e.key === owed?.key && e.at === owed?.at);
+  }
+  await freeStorage(tab);
+  check(
+    "review8 3: an outdated page with entries only on the page keeps Save analysis, its bar says to save them, then reload, and the saved file holds them",
+    [usable, barSays && /Save analysis to keep the entries of models shown on this page, then reload/.test(bar), kept],
+    [true, true, true],
   );
   await context.close();
 }

@@ -181,7 +181,13 @@ Safari 15.4 and later), so no other tab of the browser reads or writes the
 record meanwhile; inside it the record is read again, merged and written.
 Where Web Locks are missing, the page re-reads the record just before
 writing and builds the write again if another tab wrote meanwhile, which
-narrows but does not close the window. A page that sees another tab write a
+narrows but does not close the window: writes there are unions, so what one
+tab's write misses the next write of the other puts back. A new generation
+(a summary, *Remove copied entries*) is not a union and could lose another
+tab's entries, so without Web Locks it is not offered: the storage warning
+says "This browser lacks Web Locks; summarising and removing copied entries
+are unavailable here", and *Save analysis* and clearing the site's data
+after saving remain. A page that sees another tab write a
 record lacking entries it holds writes them back, so no entry is lost while
 any tab has it. A deliberate removal (copied entries) or summary starts a
 new generation of the record, which other tabs take instead of merging,
@@ -200,10 +206,18 @@ tabs decided meanwhile), never a list saved before.
 The record carries the format it is written in (`schema`). A page of an
 earlier build that finds a newer one, or hears from a newer build's tab
 (`BroadcastChannel`), shows "This page was updated in another tab — reload
-to continue" with a *Reload* button, the only thing that can be used: it
-writes nothing and, since it could not log them, hides test results (as
-blind mode does), offers no *Lock*, and refuses decisions (saying it is
-outdated), opening files and script runs. Earlier builds' keys
+to continue" with a *Reload* button. Nothing new can start there: it hides
+test results (as blind mode does), offers no *Lock*, and refuses new
+decisions (saying it is outdated), opening files and script runs. What it
+already owes is still stored: blind-mode entries of results it had shown, a
+decision or an opened file whose write had started. Into this build's record
+while that is still of this format; beside a newer build's record, never
+over it, in `…:held:v4` (own entries in this build's format, which this
+build, and any later one, takes in as own, once each, like `…:logs:v3`).
+*Save analysis* stays usable (it writes a file, not storage); while
+entries of models shown on the page could not be stored (storage full), the
+bar says "Save analysis to keep the entries of models shown on this page,
+then reload". Earlier builds' keys
 (`…:logs:v3`, `…:exposures`, `…:exposures:v2`, `…:curation:v2`,
 `…:curation`) are read to move their logs over and never written; entries a
 tab of an earlier build left open adds there are taken as this browser's
@@ -235,7 +249,7 @@ same address keep (other project pages of one github.io account share it);
 whether anything is only on the page (entries of models shown since: *Save
 analysis* keeps them) or nothing was lost; and offers only what frees this
 site's storage: the summaries, when they free room, and *Remove copied
-entries*. When other pages' data fills most of it, the warning says that
+entries* (only with Web Locks, see above). When other pages' data fills most of it, the warning says that
 this page cannot free it and to clear the site's data after saving. Once a
 remedy has made room (for this study or another), the page writes again
 what it could not store, of every study it holds, and the warning goes.

@@ -636,9 +636,20 @@ function markOutdated() {
   const box = $("outdated");
   if (box) box.hidden = false;
   // Every other action could need a log entry this page may not write: the
-  // Reload bar (inside #app) stays the only thing that can be used.
-  for (const element of document.querySelectorAll("#app > *, .file-actions")) if (element !== box) element.inert = true;
+  // Reload bar (inside #app) stays, and Save analysis (it writes a file, not
+  // storage, and keeps entries the page could not store).
+  for (const element of document.querySelectorAll("#app > *, .file-actions > *")) if (element !== box && element.id !== "analysis-save") element.inert = true;
   if (result) update();
+  // Entries already owed (results shown, a decision under way) are still stored.
+  if (holdingUnstored()) saveLogs();
+  updateOutdated();
+}
+/** Does this page hold own entries that are not stored? */
+const holdingUnstored = () => Boolean(study?.info) && (unstored || unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0);
+/** The outdated bar: Reload, and Save analysis first while entries of models shown here are only on this page. */
+function updateOutdated() {
+  if (!outdated || !study?.info) return;
+  $("outdated-save").hidden = !holdingUnstored();
 }
 const legacyKey = (studyKey, kind) => `patworks-online:${studyKey}:${kind}`;
 const generations = new Map(); // study key -> generation this page holds
@@ -668,7 +679,8 @@ function readRecord(studyKey = info().key, { fresh = false } = {}) {
   const raw = readRaw(recordKey(studyKey));
   const legacyRaw = readRaw(legacyKey(studyKey, "exposures"));
   const v3Raw = readRaw(legacyKey(studyKey, "logs:v3"));
-  if (cached && cached.raw === raw && cached.legacy === legacyRaw && cached.v3 === v3Raw) {
+  const asideRaw = readRaw(asideKey(studyKey));
+  if (cached && cached.raw === raw && cached.legacy === legacyRaw && cached.v3 === v3Raw && cached.aside === asideRaw) {
     cached.trusted = true;
     return cached.record;
   }
@@ -723,21 +735,29 @@ function readRecord(studyKey = info().key, { fresh = false } = {}) {
     const fromLegacy = mergeLogs(legacy.exposures.map((e) => ({ at: e?.at, how: e?.how, model: e?.model, key: e?.key }))).filter((e) => !known.has(exposureIdentity(e)) && e.at > resetAt);
     if (fromLegacy.length) record = { ...record, merged: true, exposures: mergeLogs(record.exposures, fromLegacy) };
   }
-  // Entries a tab of the previous build adds to its record: taken once each,
-  // except own entries a summary already covers.
-  if (record && v3 && v3 !== parsed && typeof v3 === "object") {
-    const extra = (log, clean, identity, held) => {
-      const known = new Set(held.map(identity));
-      const covered = coveredUpTo(held);
-      return (Array.isArray(log) ? log : []).map(clean).filter((e) => e && !known.has(identity(e)) && !(isOwn(e) && orderOf(e) <= covered) && e.at > (record.resetAt ?? ""));
-    };
-    const moreExposures = extra(v3.exposures, cleanEntry, exposureIdentity, record.exposures);
-    const moreCuration = extra(v3.curation, cleanCurationEntry, curationIdentity, record.curation);
+  // Entries a tab of the previous build adds to its record, and those an
+  // outdated tab of this build kept aside: taken once each, except own
+  // entries a summary already covers.
+  const extra = (log, clean, identity, held) => {
+    const known = new Set(held.map(identity));
+    const covered = coveredUpTo(held);
+    return (Array.isArray(log) ? log : []).map(clean).filter((e) => e && !known.has(identity(e)) && !(isOwn(e) && orderOf(e) <= covered) && e.at > (record.resetAt ?? ""));
+  };
+  let aside = null;
+  try {
+    aside = JSON.parse(asideRaw ?? "null");
+  } catch {
+    aside = null;
+  }
+  for (const more of [v3 !== parsed ? v3 : null, aside]) {
+    if (!record || !more || typeof more !== "object") continue;
+    const moreExposures = extra(more.exposures, cleanEntry, exposureIdentity, record.exposures);
+    const moreCuration = extra(more.curation, cleanCurationEntry, curationIdentity, record.curation);
     if (moreExposures.length || moreCuration.length) record = { ...record, merged: true, exposures: mergeLogs(record.exposures, moreExposures), curation: mergeCurationLogs(record.curation, moreCuration) };
   }
   // Taken from an earlier build's keys: not yet in this build's record.
   if (record && migrating) record = { ...record, merged: true };
-  recordCache.set(studyKey, { raw, legacy: legacyRaw, v3: v3Raw, record, trusted: true });
+  recordCache.set(studyKey, { raw, legacy: legacyRaw, v3: v3Raw, aside: asideRaw, record, trusted: true });
   rememberStored(studyKey, record);
   return record;
 }
@@ -819,15 +839,41 @@ function modelFollowsLog() {
 
 /** Write a study's record (one setItem: other tabs see all of it or none); what is written is what this page then reads. */
 function writeRecord(record, studyKey = info().key) {
-  if (outdated) return false;
+  // An outdated page still stores the own entries it already owes (results
+  // shown, a decision under way), but never over a newer build's record:
+  // beside it, in the list a newer build takes in (keepAside).
+  if (outdated && newerRecordStored(studyKey)) {
+    const ok = keepAside(record, studyKey);
+    if (ok) rememberStored(studyKey, record);
+    return ok;
+  }
   const name = studyKey === info().key ? info().name : record.name ?? null;
   const raw = JSON.stringify({ v: 4, schema: RECORD_SCHEMA, name, ...record, ...(name ? { name } : {}) });
   const ok = writeStore(recordKey(studyKey), raw, studyKey === info().key ? "logs" : `logs of ${studyKey}`, { raw: true });
   if (ok) {
-    recordCache.set(studyKey, { raw, legacy: readRaw(legacyKey(studyKey, "exposures")), v3: readRaw(legacyKey(studyKey, "logs:v3")), record, trusted: true });
+    recordCache.set(studyKey, { raw, legacy: readRaw(legacyKey(studyKey, "exposures")), v3: readRaw(legacyKey(studyKey, "logs:v3")), aside: readRaw(asideKey(studyKey)), record, trusted: true });
     rememberStored(studyKey, record);
   }
   return ok;
+}
+
+// Own entries an outdated page could not write into a newer build's record:
+// kept beside it, under this build's format, for a newer build (and this
+// one) to take in as own, once each, like the entries of …:logs:v3.
+const asideKey = (studyKey) => `patworks-online:${studyKey}:held:v4`;
+function newerRecordStored(studyKey) {
+  try {
+    const schema = JSON.parse(readRaw(recordKey(studyKey)) ?? "null")?.schema;
+    return Number.isSafeInteger(schema) && schema > RECORD_SCHEMA;
+  } catch {
+    return false;
+  }
+}
+function keepAside(record, studyKey) {
+  const aside = readJson(asideKey(studyKey)) ?? {};
+  const exposures = mergeLogs(aside.exposures, record.exposures.filter(isOwn));
+  const curation = mergeCurationLogs(aside.curation, record.curation.filter(isOwn));
+  return writeStore(asideKey(studyKey), JSON.stringify({ v: 4, schema: RECORD_SCHEMA, exposures, curation }), "logs", { raw: true });
 }
 
 /**
@@ -891,17 +937,27 @@ async function withStudyLock(studyKey, fn) {
   }
 }
 
+/**
+ * Without Web Locks a write can still race another tab's; a union of
+ * entries survives that (the next write of either tab puts back what the
+ * other lacks), a new generation (summary, removal of copied entries) does
+ * not, so those are not offered then.
+ */
+const hasLocks = () => Boolean(navigator.locks?.request);
+const NO_LOCKS = "This browser lacks Web Locks; summarising and removing copied entries are unavailable here (without them another tab's entries could be lost).";
+
 /** saveNow, in its turn. */
 function saveLogs() {
-  if (holdWrites || !study?.info || outdated) return Promise.resolve(false);
+  if (holdWrites || !study?.info) return Promise.resolve(false);
   const studyKey = info().key;
   return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : false));
 }
 
 function saveNow() {
-  if (holdWrites || !study?.info || outdated) return false;
+  if (holdWrites || !study?.info) return false;
   const stored = readRecord();
-  if (sameAsStored(stored, combine(stored, heldRecord()))) {
+  // (An outdated page always writes: what is stored may be a newer build's record.)
+  if (!outdated && sameAsStored(stored, combine(stored, heldRecord()))) {
     holdRecord(combine(stored, heldRecord()));
     unstored = false;
     // All this page holds is stored: an earlier failed write of it no longer matters.
@@ -923,8 +979,9 @@ const saveExposures = saveLogs;
 /** commitNow, in its turn (a promise of true or false). */
 function commitLogs(entries) {
   const studyKey = info().key;
+  // Started before the page turned outdated, it is completed: its entries are owed.
   return withStudyLock(studyKey, () => {
-    if (study?.info?.key !== studyKey || outdated) return false;
+    if (study?.info?.key !== studyKey) return false;
     const resolved = typeof entries === "function" ? entries() : entries;
     return resolved ? commitNow(resolved) : false;
   });
@@ -936,7 +993,6 @@ function commitLogs(entries) {
  * why), and nothing changed. Call with the study's lock held.
  */
 function commitNow({ curation = [], exposures = [], audit = state.audit, blind = null }) {
-  if (outdated) return false;
   const next = writeMerged((stored) => {
     const base = combine(stored, heldRecord());
     return {
@@ -1017,6 +1073,7 @@ const summaryGain = (record) => {
 };
 
 function showStorageWarning() {
+  updateOutdated();
   const box = $("storage-warning");
   if (!box) return;
   const full = failedWrites.size > 0 || refusedForSpace || unstored;
@@ -1053,14 +1110,18 @@ function showStorageWarning() {
     element.addEventListener("click", action);
     actions.append(element);
   };
-  // Only what frees this site's storage.
-  if (summaryGain(held) > 500) button(`Save analysis, then summarise this study's logs (frees about ${kB(summaryGain(held))})`, compactLogs);
-  if (copied) button(`Remove copied entries (${kB(copied)})`, removeCopiedEntries);
-  for (const other of others.slice(0, 4)) {
-    const record = readRecord(other.study);
-    if (summaryGain(record) > 500) button(`Save the history of ${studyName(other.study, other.name)}, then summarise its logs (frees about ${kB(summaryGain(record))})`, () => summariseOtherStudy(other));
+  // Only what frees this site's storage, and only with Web Locks (see hasLocks).
+  if (hasLocks()) {
+    if (summaryGain(held) > 500) button(`Save analysis, then summarise this study's logs (frees about ${kB(summaryGain(held))})`, compactLogs);
+    if (copied) button(`Remove copied entries (${kB(copied)})`, removeCopiedEntries);
+    for (const other of others.slice(0, 4)) {
+      const record = readRecord(other.study);
+      if (summaryGain(record) > 500) button(`Save the history of ${studyName(other.study, other.name)}, then summarise its logs (frees about ${kB(summaryGain(record))})`, () => summariseOtherStudy(other));
+    }
   }
-  if (site.others > site.ours) {
+  if (!hasLocks()) {
+    parts.push(` ${NO_LOCKS} Save analysis keeps the record; clearing this site's data in the browser's settings (after saving) frees room.`);
+  } else if (site.others > site.ours) {
     parts.push(
       ` Most of it is kept by other pages on this address (such as other project pages on the same github.io account), which this page cannot free: after Save analysis, clear this site's data in the browser's settings, or use this page from another address.`,
     );
@@ -1122,7 +1183,7 @@ function roomFreed(message) {
 /** Remove the copied entries of this study from storage (they stay in their files): a new generation. */
 async function removeCopiedEntries() {
   const copied = copiedSize(state.exposures, state.curationLog);
-  if (!copied) return;
+  if (!copied || !hasLocks() || outdated) return;
   if (!(await ask(`Remove the ${kB(copied)} of entries copied from saved analyses from this browser's logs for ${info().name}? They stay in the files they came from; this browser's own entries are kept.`, "Remove copied entries"))) return;
   const studyKey = info().key;
   const done = await withStudyLock(studyKey, () => {
@@ -1186,7 +1247,7 @@ function summarised(held, studyKey, fileName, keepCopied, at, { downloaded = fal
  * record is read after the answer, inside the study's lock.
  */
 async function compactLogs() {
-  if (!result) return;
+  if (!result || !hasLocks() || outdated) return;
   if (!(await ask(`Save the analysis, with both logs in full, and then replace this browser's own log entries for ${info().name} by a summary? What is excluded, the lock and the blind state stay as they are; the full history is in the saved file (keep it).`, "Save and summarise"))) return;
   const studyKey = info().key;
   let fileName = null;
@@ -1219,6 +1280,7 @@ async function compactLogs() {
 
 /** Download another study's full logs, then (once confirmed) summarise them there: its exclusions and blind state are kept. */
 async function summariseOtherStudy(other) {
+  if (!hasLocks() || outdated) return;
   const name = studyName(other.study, other.name);
   const fileName = `patworks-${slug(other.name ?? other.study)}-logs.json`;
   if (!(await ask(`Download the full logs of ${name} as ${fileName} (a record to keep; the page does not open it), and then replace that study's own log entries in this browser by a summary? Its exclusions, lock and blind state stay as they are.`, "Download and summarise"))) return;
@@ -1606,8 +1668,11 @@ function curationEntries(entry, words, { seen = testSeen(), audit = state.audit 
  */
 function logCuration(entry, words) {
   const studyKey = info().key;
+  // A new decision is refused once the page is outdated; one already under
+  // way when it turned outdated is completed (stored, see writeRecord).
+  if (outdated) return Promise.resolve(false);
   return withStudyLock(studyKey, () => {
-    if (study?.info?.key !== studyKey || outdated) return false;
+    if (study?.info?.key !== studyKey) return false;
     // Without a stored secret nothing can be signed: the decision is refused.
     if (!secret({ create: true })) {
       refusedForSpace = true;
@@ -1756,7 +1821,7 @@ function followStorage() {
   holdRecord(combine(stored, heldRecord(), { storedBlind: true }));
   const there = new Set([...stored.exposures, ...stored.curation].map(fullKeyOf));
   const lacking = stored.merged || [...state.exposures, ...state.curationLog].some((entry) => !there.has(fullKeyOf(entry)));
-  if (lacking && !outdated) {
+  if (lacking) {
     withStudyLock(studyKey, () => {
       if (study?.info?.key !== studyKey) return;
       const written = writeMerged((latest) => combine(latest, heldRecord(), { storedBlind: true }));
@@ -1882,7 +1947,7 @@ function updateCuration() {
   }
   const count = state.curationLog.length;
   const copied = copiedSize(state.exposures, state.curationLog);
-  $("remove-copied").hidden = !copied;
+  $("remove-copied").hidden = !copied || !hasLocks();
   $("remove-copied").textContent = `Remove copied entries (${kB(copied)})`;
   $("curation-log-title").textContent = `Curation log, ${count} entr${count === 1 ? "y" : "ies"}`;
   $("curation-log-panel").hidden = !count;
@@ -2606,10 +2671,12 @@ async function openAnalysis(file) {
   const site = storageSituation();
   if (site.total + addedChars > QUOTA_CHARS * 0.98) {
     // What the remedies the page offers could free: summaries of this and other studies, and copied entries.
-    const gains =
-      Math.max(0, summaryGain({ exposures: state.exposures, curation: state.curationLog })) +
-      copiedSize(state.exposures, state.curationLog) +
-      site.studies.filter((u) => u.study !== info().key).reduce((t, u) => t + Math.max(0, summaryGain(readRecord(u.study))), 0);
+    // (None without Web Locks: then the page offers no summary or removal.)
+    const gains = !hasLocks()
+      ? 0
+      : Math.max(0, summaryGain({ exposures: state.exposures, curation: state.curationLog })) +
+        copiedSize(state.exposures, state.curationLog) +
+        site.studies.filter((u) => u.study !== info().key).reduce((t, u) => t + Math.max(0, summaryGain(readRecord(u.study))), 0);
     const reachable = site.total - gains + addedChars <= QUOTA_CHARS * 0.98;
     status.textContent =
       `${file.name} (${megabytes(file.size)}) was not opened: its log entries would need ${megabytes(2 * addedChars)} more of this browser's storage for this site, ` +
@@ -2639,7 +2706,7 @@ async function openAnalysis(file) {
     if (!accepted) {
       status.textContent =
         `${file.name} was not opened: its copied log entries would take ${kB(copiedAfter)} of this browser's storage for ${info().name}, more than the ${kB(COPIED_BUDGET)} kept without asking, and that was declined. ` +
-        `${copiedNow ? "Remove copied entries (under Curation) to make room, or open it and accept. " : "Open it again and accept to keep them. "}Nothing changed.`;
+        `${copiedNow && hasLocks() ? "Remove copied entries (under Curation) to make room, or open it and accept. " : "Open it again and accept to keep them. "}Nothing changed.`;
       return;
     }
   }
@@ -2814,14 +2881,10 @@ async function openAnalysis(file) {
     throw error;
   }
   if (!committed) {
-    if (!outdated) {
-      refusedForSpace = true;
-      showStorageWarning();
-    }
+    refusedForSpace = true;
+    showStorageWarning();
     await revert();
-    status.textContent = outdated
-      ? `${file.name} was not opened: ${OUTDATED}`
-      : `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning above); nothing changed.`;
+    status.textContent = `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning above); nothing changed.`;
     return;
   }
   // The exclusions now follow the log, the model too (refitted if another
@@ -4287,9 +4350,9 @@ function bindControls() {
   window.addEventListener("storage", (event) => {
     if (!study?.info) return;
     for (const [key, cached] of recordCache) {
-      if (event.key === null || [recordKey(key), legacyKey(key, "exposures"), legacyKey(key, "logs:v3")].includes(event.key)) cached.trusted = false;
+      if (event.key === null || [recordKey(key), legacyKey(key, "exposures"), legacyKey(key, "logs:v3"), asideKey(key)].includes(event.key)) cached.trusted = false;
     }
-    if (event.key !== null && ![recordKey(info().key), legacyKey(info().key, "exposures"), legacyKey(info().key, "logs:v3")].includes(event.key)) return;
+    if (event.key !== null && ![recordKey(info().key), legacyKey(info().key, "exposures"), legacyKey(info().key, "logs:v3"), asideKey(info().key)].includes(event.key)) return;
     // While a saved analysis is being opened, another tab's change waits; it is followed once the file is stored.
     if (holdWrites) {
       storageChangedWhileOpening = true;
