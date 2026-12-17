@@ -14,3 +14,15 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The WebAssembly build (tools/build.sh): optimised for size, as the module is
+# the page's largest download and is compiled at every start. Measured on this
+# code (BENCHMARKS.md, "Module size"): 17 % smaller than opt-level 3, gzipped
+# and brotli-compressed alike; no kernel slower by a measurable factor; every
+# result bit for bit the same (WebAssembly fixes the order and rounding of
+# floating-point operations, whatever the opt-level). "z" would save a further
+# 10 % but makes PLS prediction and the outlier statistics 2-3x slower. Native
+# builds (tests, benchmarks) keep `release`.
+[profile.wasm]
+inherits = "release"
+opt-level = "s"

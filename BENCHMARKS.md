@@ -197,3 +197,59 @@ every session are stated here; the device you use is measured by `bench.html`.
 Caveats: one machine, one thread, a shared VM, medians of batched runs (the
 JSON keeps min and max per operation). The NumPy reference is a reference,
 not a ceiling.
+
+## Module size
+
+The WebAssembly module is the page's largest download and is compiled at
+every start, so `tools/build.sh` builds it with the `wasm` profile
+(`Cargo.toml`): `release` with `opt-level = "s"`. Native builds keep
+`release` (opt-level 3), so the native column above is unaffected. Measured
+on the tree of December 2026 (bytes; gzip level 6, brotli quality 11):
+
+| Build | raw | gzip | brotli |
+|---|--:|--:|--:|
+| opt-level 3 (before) | 623,370 | 233,969 | 187,244 |
+| opt-level 2 | 599,697 | 226,305 | 181,629 |
+| opt-level 3, one shared copy of each sort (`patworks_core::sort`) | 599,290 | 229,706 | 184,381 |
+| **opt-level "s", shared sorts (shipped)** | **517,783** | **193,833** | **159,839** |
+| opt-level "z", shared sorts | 457,669 | 174,023 | 145,990 |
+| core "s", bindings 3 / core 3, bindings "s" (per-package) | 552,927 / 604,848 | 201,009 / 231,759 | 164,542 / 186,656 |
+| opt-level 3 + Binaryen `wasm-opt -O3` / `-Oz` (version 133) | 587,560 / 585,541 | 233,190 / 233,033 | 188,022 / 187,941 |
+| opt-level "s" + `wasm-opt -Oz` | 498,985 | 209,973 | 171,660 |
+| opt-level "z" + `wasm-opt -Oz` | 438,435 | 187,928 | 155,417 |
+
+- **Results:** every build above gives the same numbers bit for bit (a
+  59-call battery over the whole API, and the outputs of `check_wasm`,
+  `check_glucose` and the beer example diffed). WebAssembly fixes the order
+  and rounding of floating-point operations and LLVM may not reassociate
+  them, so the optimisation level cannot change a result.
+- **Speed** (`web/bench-core.js` workloads in Node, builds interleaved, 3–5
+  rounds, medians of per-round ratios to opt-level 3): "s" is within the
+  VM's noise (0.8–1.25×) on every operation from beer to 786 × 2729. "z" makes
+  PLS prediction about 2–3× slower (600 × 1001) and the outlier statistics
+  2.6× slower on beer, so it is not used.
+- **`wasm-opt` is not used:** it removes 4–6 % of the raw bytes but nothing
+  of the gzipped size, and after "s" or "z" it makes the gzipped module
+  6–8 % *larger*. The browser downloads the compressed bytes.
+- **Startup:** V8 compiles WebAssembly lazily, so compiling the module takes
+  10–20 ms in Chromium and Node whatever its size (median over fresh
+  browsers: 13.8 ms at opt-level 3, 10.8 ms at "s"); with lazy compilation
+  off, as a stand-in for an engine that compiles everything up front, 78 ms
+  at opt-level 3 and 64 ms at "s". The first SNV + PLS result on beer takes
+  a further 10–20 ms. What size buys is download time: 40 kB less gzip is
+  about 65 ms at 5 Mbit/s, once (the offline copy serves it afterwards).
+- **Where the bytes go** (`twiggy top` on an unstripped opt-level 3 build):
+  the preprocessing steps 61 kB, JSON reading and writing 56 kB, data
+  (messages, panic locations, float tables) 50 kB, standard-library sorts
+  38 kB before `patworks_core::sort` (33 monomorphised functions; now 13 kB,
+  one copy for `f64` and one for indices; `tests/one_sort.rs` keeps it so), the allocator and `Vec`
+  growth 35 kB, `regression_statistics` 31 kB, the bindings 30 kB, sample
+  selection 26 kB, PLS2 24 kB, float formatting 20 kB, `core::fmt` 10 kB.
+  Other repeated generics (`collect` 37 copies, 16 kB; drop glue 10 kB) are
+  small one by one.
+
+To repeat: build with `cargo build -p patworks-wasm --target
+wasm32-unknown-unknown --profile wasm --config 'profile.wasm.opt-level=3'`
+(or `"z"`, or `profile.wasm.strip=false` for `twiggy`), run `wasm-bindgen` as
+`tools/build.sh` does, and time the copy in `web/pkg` with
+`tools/bench_wasm.mjs` (alternate builds and repeat: this VM is shared).

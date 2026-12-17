@@ -13,7 +13,8 @@ cd "$(dirname "$0")/.."
 # anywhere (CI compares its build with the committed web/pkg).
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 export RUSTFLAGS="--remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$PWD=/src"
-cargo build -p patworks-wasm --release --target wasm32-unknown-unknown
+# The `wasm` profile (Cargo.toml) is `release` optimised for size.
+cargo build -p patworks-wasm --profile wasm --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir web/pkg \
-    target/wasm32-unknown-unknown/release/patworks_wasm.wasm
+    target/wasm32-unknown-unknown/wasm/patworks_wasm.wasm
 ls -l web/pkg

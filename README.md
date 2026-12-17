@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 623 kB of WebAssembly (232 kB gzipped) and 116 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB; the baseline and Raman steps about 75 kB.) |
+| How big is it? | 518 kB of WebAssembly (194 kB gzipped) and 116 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. The module is built for size (opt-level "s", one shared copy of each sort): 17 % smaller than at opt-level 3, no measurable loss of speed, the same numbers bit for bit ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB; the baseline and Raman steps about 75 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -917,8 +917,12 @@ node tools/check_glucose.mjs
 ```
 
 - `cargo test` runs the unit tests and both reference suites natively.
-  Add `-- --nocapture` to print the observed differences.
-- `tools/build.sh` compiles the module and writes `web/pkg`.
+  Add `-- --nocapture` to print the observed differences. It also refuses
+  standard-library sorts outside `patworks_core::sort`: each sort call with
+  its own closure adds a 3–7 kB copy of the sort to the module, so sort
+  through `sort::sort_f64`, `sort::sort_usize` or `sort::sort_indices_by`.
+- `tools/build.sh` compiles the module with the `wasm` profile of
+  `Cargo.toml` (`release` optimised for size) and writes `web/pkg`.
 - `tools/check_wasm.mjs` runs the built module under Node, through the same
   `web/analysis.js` the page uses, against the Python reference, and prints
   timings; then the public API on the handoff's Appendix A fixtures and its
