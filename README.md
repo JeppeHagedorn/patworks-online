@@ -382,11 +382,12 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   is not a file (`NO_TEXT`).
 - Files in the script cell are read as UTF-8, as UTF-16 when they start with
   a byte-order mark (Excel's "Unicode Text"), and otherwise as Windows-1252,
-  which the cell then says. SPC files (`.spc`) and any file that is not text
-  (one holding a NUL or another control character other than tab, line
-  breaks, form feed, SUB or ESC, without a UTF-16 byte-order mark) reach a
-  script as bytes, a `Uint8Array`, and are listed with "bytes". Files may be
-  up to 32 MB, 64 MB in all.
+  which the cell then says (once, naming the files). SPC files (`.spc`)
+  reach a script as bytes, a `Uint8Array`, and so does any other file that
+  is neither valid UTF-8 nor UTF-16 with a byte-order mark and holds a NUL
+  byte; such files are listed with "bytes". Control characters alone do not
+  make a file binary: valid UTF-8 is text. Files may be up to 32 MB, 64 MB
+  in all.
 
 `pw.datasets.toCSV(dataset)` writes the same layout at full precision. In the
 script cell, *Attach files…* picks files (on an iPad, from Files); a script
@@ -470,7 +471,11 @@ files together:
 - `pw.datasets.stack([a, b, …], { name })` puts the rows of datasets on one
   axis together, e.g. JCAMP-DX and SPC spectra of one instrument:
   `AXIS_MISMATCH` unless the axes are identical in every value and in unit
-  (spectra are never resampled), `DUPLICATE_ID` if an id repeats.
+  (spectra are never resampled), `DUPLICATE_ID` if an id repeats. Groups
+  named differently (`batch` and `lot`) are `GROUP_MISMATCH` unless
+  `{ groupName }` names them; axis names that differ (one axis, one unit,
+  e.g. "Raman shift" and "Wavenumber") keep the first unless `{ axisName }`
+  is given, and every part's is in `source.axisNames`.
 
 ```js
 const spectra = pw.datasets.stack([
@@ -559,7 +564,10 @@ s04,calibration,B2,NA
 Ids are unique and every row has one. A response cell may be empty, `NA`
 or `NaN` (missing: the page refuses the set, naming the spectra); anything
 else that is not a number is an error with its line. Columns with an empty
-header are ignored.
+header are ignored. As in a spectra file, a response column that merely
+counts the rows (1, 2, 3, …) is refused as a likely sample number
+(`AMBIGUOUS_RESPONSE`), and a spectra file given as the table (columns
+headed by numbers) is `SPECTRA_NOT_TABLE`.
 
 A spectrum's id is its block title when every spectrum read together has a
 title and they all differ, otherwise its file name (`s04.jdx`), or file name
@@ -570,7 +578,15 @@ names decomposed). Failing that, a file that holds a single spectrum also
 matches the row named after the file, with or without its extension
 (`s04.jdx` or `s04`), provided that row matched no spectrum exactly, it is
 the only free row named after that file, and no other such file claims it
-(`s04.jdx` and `s04.spc` against a row `s04`: neither matches).
+(`s04.jdx` and `s04.spc` against a row `s04`: neither matches). Matching by
+file name follows each row's own record of the file it was read from
+(through `select`, `take`, `window` and `stack`), never its position; a
+dataset without such records (from `fromCSV`, or built by hand) is matched
+by id only, and `MISSING_REFERENCE` then says so. Two spectra whose ids
+differ only in how accents are encoded (NFC and NFD) are refused
+(`DUPLICATE_ID`), since no row can tell them apart. When titles are not
+unique, every id falls back to file names; `MISSING_REFERENCE` then names
+the repeated title and its files.
 
 ### In the page
 
@@ -608,9 +624,12 @@ bytes for SPC), and the page builds its dataset from exactly those values
 with the calls its generated script makes (`fromJCAMP`, `fromSPC`, `stack`
 if both, `withReferences`), so *Use the settings above* followed by *Run*
 reproduces the page's numbers. JCAMP-DX files are therefore decoded as the
-script cell decodes text (UTF-8, else Windows-1252), not by the reader's
-byte rule; the two differ only for non-ASCII characters in titles and
-headers. The study is keyed by the SHA-256 of a `sha256sum`-style listing
+script cell decodes text (UTF-8, else Windows-1252; bytes, and so the
+reader's ISO-8859-1 rule, only for a file that is not UTF-8 and holds a NUL
+byte), not by the reader's byte rule; the two differ only for non-ASCII
+characters in titles and headers. Problems with the table are worded for
+the page (keep one group column, keep one column of reference values; a
+spectra CSV picked as the table is to be opened on its own). The study is keyed by the SHA-256 of a `sha256sum`-style listing
 (`<sha256 of the file>  <name>`, one line per file, the files sorted by
 name, the table included): the same files in any order are the same study,
 a changed byte or a renamed file another. As for a CSV file, blind mode and

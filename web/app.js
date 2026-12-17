@@ -741,35 +741,39 @@ async function readText(file) {
 }
 
 /**
- * Bytes that are not text: a NUL or another C0 control character other than
- * tab, line feed, vertical tab, form feed, carriage return, SUB (an old end
- * of file mark) and ESC. Text with a UTF-16 byte-order mark is text.
- */
-function isBinary(bytes) {
-  if (utf16(bytes)) return false;
-  for (let i = 0; i < bytes.length; i++) {
-    const b = bytes[i];
-    if (b < 0x20 && (b < 0x09 || (b > 0x0d && b !== 0x1a && b !== 0x1b))) return true;
-  }
-  return false;
-}
-
-/**
- * A file as the script cell hands it to scripts: SPC files (.spc) and any
- * other file that is not text as bytes (Uint8Array), the rest as text.
- * Returns { value, bytes, note? }.
+ * A file as the script cell hands it to scripts. SPC files (.spc) are bytes
+ * (Uint8Array). Any other file is text when it starts with a UTF-16
+ * byte-order mark or is valid UTF-8 (control characters and all); a file
+ * that is neither is bytes if it holds a NUL byte, and otherwise text read
+ * as Windows-1252 (`windows1252` is then true). The page opens instrument
+ * files from exactly these values, so page and script read the same.
+ * Returns { value, bytes, windows1252 }.
  */
 async function readAttachment(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (/\.spc$/i.test(file.name) || isBinary(bytes)) return { value: bytes, bytes };
-  const { text, note } = decodeText(bytes, file.name);
-  return { value: text, bytes, note };
+  if (/\.spc$/i.test(file.name)) return { value: bytes, bytes, windows1252: false };
+  if (utf16(bytes)) return { value: new TextDecoder(utf16(bytes)).decode(bytes), bytes, windows1252: false };
+  try {
+    return { value: new TextDecoder("utf-8", { fatal: true }).decode(bytes), bytes, windows1252: false };
+  } catch {
+    if (bytes.includes(0)) return { value: bytes, bytes, windows1252: false };
+    return { value: new TextDecoder("windows-1252").decode(bytes), bytes, windows1252: true };
+  }
 }
+
+/** One note for every file read as Windows-1252. */
+const windows1252Note = (names) =>
+  !names.length
+    ? ""
+    : names.length === 1
+      ? `${names[0]} is not UTF-8; it was read as Windows-1252.`
+      : `${names.length} files are not UTF-8 (${names.slice(0, 5).join(", ")}${names.length > 5 ? ", …" : ""}); they were read as Windows-1252.`;
 
 const attachedSize = (value) => (typeof value === "string" ? value.length : value.byteLength);
 
 async function attachFiles(list) {
   attachNotes = [];
+  const windows1252 = [];
   for (const file of list) {
     const total = [...attachedFiles.values()].reduce((sum, value) => sum + attachedSize(value), 0);
     if (file.size > MAX_FILE_BYTES || total + file.size > MAX_ATTACHED_BYTES) {
@@ -777,13 +781,14 @@ async function attachFiles(list) {
       continue;
     }
     try {
-      const { value, note } = await readAttachment(file);
-      attachedFiles.set(file.name, value);
-      if (note) attachNotes.push(note);
+      const entry = await readAttachment(file);
+      attachedFiles.set(file.name, entry.value);
+      if (entry.windows1252) windows1252.push(file.name);
     } catch (error) {
       attachNotes.push(`${file.name} could not be read: ${error.message}`);
     }
   }
+  if (windows1252.length) attachNotes.push(windows1252Note(windows1252));
   showAttached();
 }
 
@@ -2554,12 +2559,12 @@ async function openSpectraSet(list) {
 
   status.textContent = `Reading ${what}…`;
   const read = new Map();
-  const notes = [];
+  const windows1252 = [];
   for (const file of [...list].sort(byName)) {
     try {
       const entry = await readAttachment(file);
       read.set(file.name, entry);
-      if (entry.note) notes.push(entry.note);
+      if (entry.windows1252) windows1252.push(file.name);
     } catch (error) {
       return refuse(`${file.name} could not be read: ${error.message}`);
     }
@@ -2571,12 +2576,24 @@ async function openSpectraSet(list) {
   try {
     dataset = spectraDataset(plan, files);
   } catch (error) {
+    const columns = (list) => `${list.slice(0, 5).map((c) => `"${c}"`).join(", ")}${list.length > 5 ? ", …" : ""}`;
     if (error.code === "MISSING_REFERENCE") {
       const ids = error.details?.ids ?? [];
       return refuse(
         `${ids.length} spectr${ids.length > 1 ? "a have" : "um has"} no row in ${plan.table} (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}). ` +
+          (error.details?.note ? `${error.details.note} ` : "") +
           "A row's id must be the spectrum's id: its title, or its file name (with #k for the k-th spectrum of a file); a file with one spectrum may also be named without its extension.",
       );
+    }
+    // Table problems in the page's words: it takes no options.
+    if (error.code === "SPECTRA_NOT_TABLE") {
+      return refuse(`${plan.table} holds spectra (${error.details?.columns ?? "many"} columns headed by numbers), not reference values. Open a spectra CSV file on its own; with JCAMP-DX or SPC files, pick a reference table: an id column and one column of reference values.`);
+    }
+    if (error.code === "AMBIGUOUS_GROUP" && error.details?.columns) {
+      return refuse(`in ${plan.table}, several columns could define the groups (${columns(error.details.columns)}); keep one of them in the table, or rename the others.`);
+    }
+    if (error.code === "AMBIGUOUS_RESPONSE" && error.details?.columns && !error.details.counter) {
+      return refuse(`in ${plan.table}, several columns could be the reference values (${columns(error.details.columns)}); keep only one besides id, role and group (a column with an empty header is ignored).`);
     }
     if (error.code === "AXIS_MISMATCH" && plan.jcamp.length && plan.spc.length && error.details?.dataset) {
       return refuse(`the JCAMP-DX and SPC spectra are not on one axis, and spectra are never resampled. ${error.message}`);
@@ -2590,6 +2607,7 @@ async function openSpectraSet(list) {
   for (const name of [...read.keys()].sort()) listing.push(`${await sha256Hex(read.get(name).bytes)}  ${name}\n`);
   const digest = await sha256Hex(new TextEncoder().encode(listing.join("")));
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
+  const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
   attachNotes = notes;
   showAttached();
   await switchStudy(studyFromDataset(dataset), dataset, {
@@ -2613,12 +2631,14 @@ async function openSpectraSet(list) {
   const tests = dataset.rows - calibration;
   const { ignored, byFileName } = dataset.source.references;
   const axis = dataset.axis;
+  const axisNames = dataset.source.axisNames ?? [];
   status.textContent =
     `Opened ${what}: ${dataset.rows} spectra of ${dataset.cols} points (${axis[0]}–${axis[axis.length - 1]}${dataset.axisUnit ? ` ${dataset.axisUnit}` : ""}), ` +
     `${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
     `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}.` +
     `${byFileName.length ? ` ${byFileName.length} matched ${byFileName.length > 1 ? "their rows" : "its row"} by file name.` : ""}` +
     `${ignored.length ? ` ${ignored.length} row${ignored.length > 1 ? "s" : ""} of ${plan.table} had no spectrum and ${ignored.length > 1 ? "were" : "was"} ignored (${ignored.slice(0, 5).join(", ")}${ignored.length > 5 ? ", …" : ""}).` : ""}` +
+    `${axisNames.length > 1 ? ` The files call the axis ${listed(axisNames.map((name) => `"${name}"`))}; it is called "${dataset.axisName}" here.` : ""}` +
     ` They stay on this device.${notes.length ? ` ${notes.join(" ")}` : ""}`;
 }
 
@@ -2785,6 +2805,7 @@ async function start(saved) {
       const lv = result.pls.numComponents;
       return {
         key: info().key,
+        ids: [...study.cal.ids, ...study.test.ids],
         lv,
         rmsecv: result.cv.rmsecv[lv - 1],
         rmsep: hasTest() && !testHidden() ? result.pls.rmsep[lv - 1] : null,

@@ -315,6 +315,90 @@ try {
     ].join() === "NO_ID_COLUMN,AMBIGUOUS_ID,NO_RESPONSE,AMBIGUOUS_RESPONSE,DUPLICATE_ID,INVALID_NUMBER,UNKNOWN_ROLE,NO_TEXT",
   );
   check("withReferences: { response } names the response among several", pw.datasets.withReferences(a, "id,y,z (mg)\nnir_float.spc,1,2\n", { response: "z" }).responseUnit === "mg");
+
+  // Review findings, each check on its own: one that throws fails alone.
+  // Provenance: the file-name fallback follows each row's own record through
+  // select, take and stack, never its position.
+  const trial = (what, run) => {
+    try {
+      const [ok, detail] = run();
+      check(what, ok, detail);
+    } catch (error) {
+      check(what, false, `${error.code ?? error.name}: ${error.message}`);
+    }
+  };
+  const caught = (run) => {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return null;
+  };
+  const { jcampFile } = await import("./page_fixtures.mjs");
+  const jdx = (name, title, values = Array.from({ length: 12 }, (_, k) => 0.1 * k + title.length)) => ({ name, text: jcampFile({ title, first: 1100, last: 1122, values }).toString("utf8") });
+  const sp = (name) => pw.datasets.fromSPC({ name, bytes: bytesOf(name) });
+  const byName = "file,y\na,1\nb,2\n";
+  trial("provenance: after select in another order, each spectrum gets its own file's row", () => {
+    const reversed = pw.datasets.fromJCAMP([jdx("a.jdx", "Ta"), jdx("b.jdx", "Tb")]).select(["Tb", "Ta"]);
+    const got = [pw.datasets.withReferences(reversed, byName).y.join(), pw.datasets.withReferences(pw.datasets.stack([reversed]), byName).y.join()].join(" ");
+    return [got === "2,1 2,1", got];
+  });
+  trial("provenance: a subset of a stack, stacked again, keeps file-name matching", () => {
+    const subset = pw.datasets.stack([pw.datasets.stack([sp("nir_float.spc"), sp("nir_float_b.spc")]).take([1]), sp("nir_float.spc")]);
+    const got = pw.datasets.withReferences(subset, "id,y\nnir_float_b,7\nnir_float,8\n").y.join();
+    return [got === "7,8", got];
+  });
+  trial("provenance: a stack taken in another order matches by file name correctly", () => {
+    const twoParts = pw.datasets.stack([sp("nir_float_b.spc"), sp("nir_float.spc")]).take([1, 0]);
+    const got = pw.datasets.withReferences(twoParts, "id,y\nnir_float,1\nnir_float_b,2\n").y.join();
+    return [got === "1,2", got];
+  });
+  trial("provenance: without it, MISSING_REFERENCE says file-name matching is unavailable", () => {
+    const error = caught(() => pw.datasets.withReferences(pw.datasets.fromCSV("id,1,2\nx,1,2\n"), "id,y\nz,1\n"));
+    return [error?.code === "MISSING_REFERENCE" && /not available/.test(error.message) && !/without its extension/.test(error.message), error?.message];
+  });
+  trial("withReferences: spectra whose ids differ only in normalisation are DUPLICATE_ID, named", () => {
+    const error = caught(() => pw.datasets.withReferences(pw.datasets.fromJCAMP([jdx("c1.jdx", "Caf\u00e9"), jdx("c2.jdx", "Cafe\u0301")]), "id,y\nCaf\u00e9,7\n"));
+    return [error?.code === "DUPLICATE_ID" && error.details.ids.length === 2, error?.message ?? "no error"];
+  });
+  trial("withReferences: a repeated title that turned ids into file names is named", () => {
+    const repeated = pw.datasets.fromJCAMP([jdx("r1.jdx", "Sample 04"), jdx("r2.jdx", "Sample 04"), jdx("r3.jdx", "Sample 05")]);
+    const error = caught(() => pw.datasets.withReferences(repeated, "id,y\nSample 04,1\nSample 05,2\n"));
+    return [error?.code === "MISSING_REFERENCE" && /"Sample 04" \(r1\.jdx, r2\.jdx\)/.test(error.details?.note ?? ""), error?.message];
+  });
+  trial("withReferences: a response that counts the rows is refused, as in fromCSV", () => {
+    const error = caught(() => pw.datasets.withReferences(a, "id,Nr\nnir_float.spc,1\nx,2\ny,3\n"));
+    return [error?.code === "AMBIGUOUS_RESPONSE", error?.message ?? "no error"];
+  });
+  trial("withReferences: a long column list is capped", () => {
+    const wide = `id,${Array.from({ length: 40 }, (_, k) => `c${k}`).join(",")}\nnir_float.spc,${Array.from({ length: 40 }, () => 1).join(",")}\n`;
+    const error = caught(() => pw.datasets.withReferences(a, wide));
+    return [error?.code === "AMBIGUOUS_RESPONSE" && /, and 35 more\)/.test(error.message) && error.message.length < 300, `${error?.message.length} characters`];
+  });
+  trial("withReferences: a spectra CSV given as the table is SPECTRA_NOT_TABLE", () => {
+    const error = caught(() => pw.datasets.withReferences(a, "id,y,400,402,404\nnir_float.spc,1,2,3,4\n"));
+    return [error?.code === "SPECTRA_NOT_TABLE", error?.code];
+  });
+  trial("withReferences: response, group or delimiter of the wrong type is INVALID_OPTION", () => {
+    const codes = [{ response: 5 }, { group: 5 }, { response: null }, { delimiter: 1 }].map((o) => caught(() => pw.datasets.withReferences(a, "id,y\nnir_float.spc,1\n", o))?.code).join();
+    return [codes === "INVALID_OPTION,INVALID_OPTION,INVALID_OPTION,INVALID_OPTION", codes];
+  });
+  trial("stack: groups named differently are GROUP_MISMATCH, unless { groupName } says", () => {
+    const g1 = pw.datasets.fromSPC({ name: "ir_multi.spc", bytes: bytesOf("ir_multi.spc") }, { groups: ["x", "x", "y", "y"], groupName: "batch" });
+    const g2 = pw.datasets.fromSPC({ name: "g.spc", bytes: bytesOf("ir_multi.spc") }, { groups: ["z", "z", "z", "z"], groupName: "lot" });
+    const code = caught(() => pw.datasets.stack([g1, g2]))?.code;
+    return [code === "GROUP_MISMATCH" && pw.datasets.stack([g1, g2], { groupName: "run" }).groupName === "run", code ?? "no error"];
+  });
+  trial("stack: axis names that differ are recorded, the first kept unless { axisName }", () => {
+    const relabelled = new pw.Dataset({ ...sp("nir_float_b.spc"), axisName: "NIR wavelength" });
+    const labels = pw.datasets.stack([sp("nir_float.spc"), relabelled]);
+    return [labels.axisName === "Wavelength" && labels.source.axisNames?.join() === "Wavelength,NIR wavelength" && pw.datasets.stack([sp("nir_float.spc"), relabelled], { axisName: "λ" }).axisName === "λ", labels.source.axisNames];
+  });
+  trial("fromCSV given bytes says so", () => {
+    const message = caught(() => pw.datasets.fromCSV(new Uint8Array(3)))?.message;
+    return [/given bytes/.test(message), message];
+  });
 } catch (error) {
   check("stack and withReferences: no unexpected exception", false, error.stack ?? String(error));
 }

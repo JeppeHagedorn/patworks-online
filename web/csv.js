@@ -406,7 +406,10 @@ export function readSpectraCsv(text, options = {}) {
 //   group     optional: group, batch, run or lot (one, or name it)
 //   response  required: the one other column with a header, "name (unit)"
 // Columns with an empty header are ignored. Response cells may be empty, NA
-// or NaN (missing, NaN); ids must be present and unique.
+// or NaN (missing, NaN); ids must be present and unique (after NFC). A
+// response that counts the rows is refused, as in readRows, and so is a
+// spectra file (columns headed by numbers). Column lists in messages are
+// capped at five.
 const REFERENCE_ID_NAMES = new Set([...ID_NAMES, "file", "filename", "file name", "file_name", "spectrum"]);
 
 /**
@@ -421,13 +424,22 @@ export function readReferenceTable(text, options = {}) {
   const header = rows[0].cells.map((h) => h.trim());
   const lower = header.map((h) => h.toLowerCase());
   const columns = header.map((_, j) => j).filter((j) => header[j] !== "");
-  const quoteList = (list) => list.map((j) => `"${header[j]}"`).join(", ");
+  const quoteList = (list) => list.slice(0, 5).map((j) => `"${header[j]}"`).join(", ") + (list.length > 5 ? `, and ${list.length - 5} more` : "");
+  // A spectra file (numbers as headers) is not a reference table.
+  const numbered = columns.filter((j) => looksNumeric(header[j]));
+  if (numbered.length >= 2) {
+    throw new CsvError(
+      "SPECTRA_NOT_TABLE",
+      `This is a spectra file, not a reference table: ${numbered.length} columns are headed by numbers (${header[numbered[0]]}, ${header[numbered[1]]}, …). A reference table has an id column and one column of reference values; spectra in a CSV file are read with fromCSV (in the page: open that file on its own).`,
+      { columns: numbered.length },
+    );
+  }
 
   const idColumns = columns.filter((j) => REFERENCE_ID_NAMES.has(lower[j]));
   if (!idColumns.length) {
     throw new CsvError("NO_ID_COLUMN", `A reference table needs an id column, headed id, sample, name, file or spectrum; the headers are ${quoteList(columns) || "empty"}.`);
   }
-  if (idColumns.length > 1) throw new CsvError("AMBIGUOUS_ID", `Several columns could hold the ids (${quoteList(idColumns)}); keep one of them, or rename the others.`);
+  if (idColumns.length > 1) throw new CsvError("AMBIGUOUS_ID", `Several columns could hold the ids (${quoteList(idColumns)}); keep one of them, or rename the others.`, { columns: idColumns.map((j) => header[j]) });
   const idColumn = idColumns[0];
   const roleColumns = columns.filter((j) => lower[j] === "role");
   if (roleColumns.length > 1) throw new CsvError("INVALID_CSV", "The table has more than one role column.");
@@ -442,13 +454,13 @@ export function readReferenceTable(text, options = {}) {
     groupColumn = free.find((j) => j !== explicitResponse && named(j, options.group));
     if (groupColumn === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.group}".`);
   } else if (groupCandidates.length > 1) {
-    throw new CsvError("AMBIGUOUS_GROUP", `Several columns could define the groups (${quoteList(groupCandidates)}); keep one, or name it with { group: "..." }.`);
+    throw new CsvError("AMBIGUOUS_GROUP", `Several columns could define the groups (${quoteList(groupCandidates)}); keep one, or name it with { group: "..." }.`, { columns: groupCandidates.map((j) => header[j]) });
   } else groupColumn = groupCandidates[0];
   const rest = free.filter((j) => j !== groupColumn && !groupCandidates.includes(j));
   let responseColumn = explicitResponse;
   if (responseColumn === undefined) {
     if (rest.length > 1) {
-      throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`);
+      throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`, { columns: rest.map((j) => header[j]) });
     }
     if (!rest.length) throw new CsvError("NO_RESPONSE", "The reference table has no response column: besides the id (and role or group) it needs one column of reference values, headed with their name, e.g. \"moisture (%)\".");
     responseColumn = rest[0];
@@ -490,6 +502,14 @@ export function readReferenceTable(text, options = {}) {
     }
     lines.push(line);
   });
+  // A response that counts the rows (1, 2, 3, ...) is a sample number, as in readRows.
+  if (explicitResponse === undefined && isCounter(Array.from(y))) {
+    throw new CsvError(
+      "AMBIGUOUS_RESPONSE",
+      `The column "${header[responseColumn]}" counts the rows (${y[0]}, ${y[1]}, ${y[2]}, ...): is it a sample number? A reference table needs one column of reference values besides id, role and group.`,
+      { columns: [header[responseColumn]], counter: true },
+    );
+  }
   const response = nameAndUnit(header[responseColumn]);
   return {
     ids,

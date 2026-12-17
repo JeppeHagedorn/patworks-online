@@ -62,7 +62,7 @@ export function synthetic({ count, axis, seed = 1 }) {
   return { y, rows };
 }
 
-/** A JCAMP-DX 4.24 file: one spectrum, even axis, AFFN, Y in millionths. */
+/** A JCAMP-DX 4.24 file: one spectrum, even axis, AFFN, Y in millionths; UTF-8 (ASCII unless the title is not). */
 export function jcampFile({ title, first, last, values, units = "NANOMETERS" }) {
   const n = values.length;
   const lines = [
@@ -83,7 +83,7 @@ export function jcampFile({ title, first, last, values, units = "NANOMETERS" }) 
     lines.push([String(axis[k]), ...values.slice(k, k + 10).map((v) => String(Math.round(v * 1e6)))].join(" "));
   }
   lines.push("##END=");
-  return Buffer.from(lines.join("\r\n") + "\r\n", "ascii");
+  return Buffer.from(lines.join("\r\n") + "\r\n", "utf8");
 }
 
 /** An SPC file (new format 0x4B), even axis in nm, float32 values; several rows make a multifile. */
