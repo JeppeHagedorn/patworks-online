@@ -3590,6 +3590,21 @@ const swSource = readFileSync(join(web, "sw.js"), "utf8");
 const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/,\s*\]/, "]"));
 const served = listFiles(web).filter((file) => file !== "sw.js").sort();
 check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
+// A page asks only a worker of its own protocol to refresh, so a change to the
+// file list needs a new protocol (an older worker, still active during the
+// upgrade, would save a copy without the new files): sw.js PROTOCOL, app.js
+// OFFLINE_PROTOCOL and tools/fixtures/sw_protocols.json move together.
+{
+  const protocols = JSON.parse(readFileSync(join(root, "tools/fixtures/sw_protocols.json"), "utf8"));
+  const protocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
+  const pageProtocol = Number(readFileSync(join(web, "app.js"), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)[1]);
+  const recorded = Object.keys(protocols).filter((k) => /^\d+$/.test(k)).map(Number);
+  check(
+    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page asks for that protocol",
+    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol],
+    [true, true, true],
+  );
+}
 // A refresh that gets the engine's two modules from different builds (a
 // deploy in progress, a cache serving files of mixed age) is refused: the
 // files must match pkg/build.json, and no copy is marked complete.
@@ -3675,14 +3690,15 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     if (attempt % 3 === 2) await page.reload();
   }
   let status = null;
-  for (let k = 0; k < 60 && !(status?.protocol >= 2); k++) {
+  const currentProtocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
+  for (let k = 0; k < 60 && !(status?.protocol >= currentProtocol); k++) {
     await page.waitForTimeout(500);
     status = await workerStatus();
   }
   check(
     "upgrade: the new worker takes over and sees that the old copy lacks the extras files",
     { protocol: status?.protocol, missing: ["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].filter((file) => !status?.missing?.includes(file)) },
-    { protocol: 2, missing: [] },
+    { protocol: currentProtocol, missing: [] },
   );
   // 3. Offline: the page and patworks.js say what is missing.
   await context.setOffline(true);

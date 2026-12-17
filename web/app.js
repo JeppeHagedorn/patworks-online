@@ -5195,6 +5195,9 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
  * Where service workers are unavailable (an embedded frame, private
  * browsing) the page simply works online only.
  */
+/** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
+const OFFLINE_PROTOCOL = 3;
+
 async function registerOffline() {
   const status = $("offline-status");
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
@@ -5206,16 +5209,22 @@ async function registerOffline() {
     if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
     else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
+      const extrasMissing = data.missing?.some((file) => file.startsWith("pkg/patworks_extra"));
       status.textContent = data.missing?.length
-        ? `The offline copy in ${where} is from an earlier version and lacks ${data.missing.length} files of this one: offline, the functions in the engine's extras module (diagnostics, workflows, PLS-DA, interval searches, transfer, monitoring models, sample selection, regression statistics) are unavailable until it is updated with a network.`
+        ? `The offline copy in ${where} is from an earlier version and lacks ${data.missing.length} files of this one: offline, ${
+            extrasMissing
+              ? "the functions in the engine's extras module (diagnostics, workflows, PLS-DA, interval searches, transfer, monitoring models, sample selection, regression statistics) are"
+              : "the parts added since then are"
+          } unavailable until it is updated with a network.`
         : data.at
           ? `Offline copy in ${where} from ${time(data.at)}.`
           : navigator.onLine
             ? "Saving an offline copy…"
             : `No offline copy in ${where} yet: open it once with a network.`;
       // Only a worker of this version refreshes: an older one, still active
-      // while this version installs, would save a copy of the wrong files.
-      if (data.protocol >= 2 && navigator.onLine && !refreshAsked) {
+      // while this version installs, would save a copy of the wrong files
+      // (the protocol is sw.js's, raised whenever its file list changes).
+      if (data.protocol >= OFFLINE_PROTOCOL && navigator.onLine && !refreshAsked) {
         refreshAsked = true;
         source?.postMessage({ type: "refresh" });
       }

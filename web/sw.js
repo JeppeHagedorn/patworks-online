@@ -8,10 +8,13 @@
 // own files is stored: imported data and analyses never are.
 
 const PREFIX = "patworks-online:copy:";
-// 2: the engine is two modules, checked against pkg/build.json; a page asks
-// only a worker of this protocol to refresh (an older worker, still active
-// during an upgrade, would save a copy without the extras module).
-const PROTOCOL = 2;
+// A page asks only a worker of its own protocol or later to refresh: an older
+// worker, still active during an upgrade, would save a copy without the files
+// added since. So PROTOCOL goes up whenever ASSETS changes, and
+// tools/fixtures/sw_protocols.json records each protocol's list
+// (tools/check_page.mjs holds the two together). 2: the engine is two
+// modules, checked against pkg/build.json. 3: the Sample diagnostics card.
+const PROTOCOL = 3;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
