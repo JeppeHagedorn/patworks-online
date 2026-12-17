@@ -1614,6 +1614,30 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     }
     check(`PCR on a 10-variable window after MSC: the curve stops at the rank (${page.pls.rankLimit}), which patworks.js refuses to exceed`, limited && refused === "COMPONENTS_UNAVAILABLE" ? 0 : 1, 0);
   }
+  // The outlier panel of a PCR (and of a scaled PLS) is fitted.diagnostics()
+  // of the same pipeline: T², Q and DModX of the calibration and test rows,
+  // and the limits.
+  for (const [token, model] of [["msc>autoscale", "pcr"], ["airpls(1e5)>snv>sg(15,2,1)", "pcr"], ["emsc(2)>pareto", "pls"]]) {
+    const page = A.analyze(wasm, study, { ...pageSettings, numComponents: 5, preprocess: token, model });
+    const fitted = await pipelineOf(token, null, model, 5).fit(cal);
+    const calDiag = await fitted.diagnostics();
+    const testDiag = await fitted.diagnostics(test);
+    const rel = (a, b) => Math.abs(a - b) / Math.max(1e-300, Math.abs(b));
+    const o = page.outliers;
+    check(
+      `${model.toUpperCase()} ${token}, 5 components: the outlier panel equals fitted.diagnostics() (relative)`,
+      Math.max(
+        ...calDiag.rows.flatMap((r, i) => [rel(o.t2[i], r.t2), rel(o.q[i], r.q), rel(o.dmodx[i], r.dmodx)]),
+        ...testDiag.rows.flatMap((r, i) => [rel(o.t2Test[i], r.t2), rel(o.qTest[i], r.q), rel(o.dmodxTest[i], r.dmodx)]),
+        rel(o.limits.t2, calDiag.limits.t2),
+        rel(o.limits.q, calDiag.limits.q),
+        rel(o.limits.dmodx, calDiag.limits.dmodx),
+        calDiag.rows.length === 40 && testDiag.rows.length === 20 ? 0 : 1,
+      ),
+      1e-9,
+    );
+    fitted.dispose();
+  }
   // The default is PLS, and unknown models are refused.
   const plain = A.analyze(wasm, study, { ...pageSettings, numComponents: 4, preprocess: "snv" });
   const named = A.analyze(wasm, study, { ...pageSettings, numComponents: 4, preprocess: "snv", model: "pls" });
