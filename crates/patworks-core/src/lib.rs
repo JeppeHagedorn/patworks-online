@@ -36,6 +36,10 @@
 //! | [`plsda`] | `+patworks/+classification/PLSDA.m`                         |
 //! | [`plsda_search`] | `+patworks/+modelSelection/plsdaPathSearch.m`        |
 //! | [`class_metrics`] | `+patworks/+metrics` classification metrics and report |
+//! | [`bias_correction`] | `+regression/{BiasCorrectedRegressor,correctBias}.m` |
+//! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
+//! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
+//! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps |
 
 pub mod banded;
 pub mod baselines;
@@ -45,6 +49,13 @@ pub mod error;
 pub mod feature_selection;
 pub mod interpolate;
 pub mod influence;
+
+pub mod bias_correction;
+pub mod cv;
+pub mod error;
+pub mod feature_selection;
+pub mod fold_pls_selector;
+pub mod interval_pls;
 pub mod json;
 pub mod latent_diagnostics;
 pub mod linear;
@@ -71,6 +82,7 @@ pub mod selection;
 pub mod snv;
 pub mod specfun;
 pub mod splits;
+pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
 pub mod transfer;

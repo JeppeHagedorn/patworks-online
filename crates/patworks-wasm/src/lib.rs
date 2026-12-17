@@ -14,6 +14,7 @@ use wasm_bindgen::prelude::*;
 mod transfer;
 mod workflows;
 mod diagnostics;
+mod plsfam;
 
 fn js_error(error: core::Error) -> JsError {
     JsError::new(&error.to_string())

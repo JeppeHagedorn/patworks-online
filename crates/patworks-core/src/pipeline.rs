@@ -286,7 +286,7 @@ pub fn cross_validate_pipeline(
                 .map_err(|e| remap_row(e, test))?;
             Ok((train_out, test_out))
         },
-        &full,
+        Some(&full),
     )
 }
 
