@@ -204,49 +204,62 @@ The WebAssembly module is the page's largest download and is compiled at
 every start, so `tools/build.sh` builds it with the `wasm` profile
 (`Cargo.toml`): `release` with `opt-level = "s"`. Native builds keep
 `release` (opt-level 3), so the native column above is unaffected. Measured
-on the tree of December 2026 (bytes; gzip level 6, brotli quality 11):
+after the merge of calibration transfer, workflows, PLS-DA, diagnostics, the
+PLS family and monitoring (bytes; gzip level 6, brotli quality 11):
 
 | Build | raw | gzip | brotli |
 |---|--:|--:|--:|
-| opt-level 3 (before) | 623,370 | 233,969 | 187,244 |
-| opt-level 2 | 599,697 | 226,305 | 181,629 |
-| opt-level 3, one shared copy of each sort (`patworks_core::sort`) | 599,290 | 229,706 | 184,381 |
-| **opt-level "s", shared sorts (shipped)** | **517,783** | **193,833** | **159,839** |
-| opt-level "z", shared sorts | 457,669 | 174,023 | 145,990 |
-| core "s", bindings 3 / core 3, bindings "s" (per-package) | 552,927 / 604,848 | 201,009 / 231,759 | 164,542 / 186,656 |
-| opt-level 3 + Binaryen `wasm-opt -O3` / `-Oz` (version 133) | 587,560 / 585,541 | 233,190 / 233,033 | 188,022 / 187,941 |
-| opt-level "s" + `wasm-opt -Oz` | 498,985 | 209,973 | 171,660 |
-| opt-level "z" + `wasm-opt -Oz` | 438,435 | 187,928 | 155,417 |
+| opt-level 3 (main before this change) | 1,245,002 | 472,148 | 362,709 |
+| opt-level 3, one shared copy of each sort (`patworks_core::sort`) | 1,216,982 | 464,563 | 357,207 |
+| **opt-level "s", shared sorts (shipped)** | **1,056,373** | **376,571** | **301,478** |
+| opt-level "z", shared sorts | 919,400 | 329,291 | 268,303 |
 
-- **Results:** every build above gives the same numbers bit for bit (a
-  59-call battery over the whole API, and the outputs of `check_wasm`,
-  `check_glucose` and the beer example diffed). WebAssembly fixes the order
-  and rounding of floating-point operations and LLVM may not reassociate
-  them, so the optimisation level cannot change a result.
+On the tree before that merge (623,370 bytes at opt-level 3) the other
+levers measured: opt-level 2 −4 %; per-package opt-levels (core "s",
+bindings 3: −11 %; core 3, bindings "s": −3 %); Binaryen `wasm-opt`
+(version 133) −4 to −6 % raw but nothing of the gzipped size, and after "s"
+or "z" a gzipped module 6–8 % *larger*, so it is not used (the browser
+downloads the compressed bytes).
+
+- **Results:** bit for bit those of the opt-level 3 module. Every value the
+  engine returned through `check_wasm`, `check_transfer`, `check_workflows`,
+  `check_plsda`, `check_diagnostics`, `check_plsfam`, `check_monitoring`,
+  `check_glucose`, `check_io` and the beer example (51,077 calls), hashed
+  through a wrapper around the bindings, is the same. WebAssembly fixes the
+  order and rounding of floating-point operations and LLVM does not
+  reassociate them; the one difference found came from the math library:
+  at opt-level 3 LLVM folded `10f64.powf(…)` for WhittakerFilter's default
+  LambdaGrid at compile time with the build machine's `pow` (correctly
+  rounded), at "s" the module's own `pow` ran and was 1 ulp off for three of
+  the 41 values. The grid is now written out as literals.
 - **Speed** (`web/bench-core.js` workloads in Node, builds interleaved, 3–5
-  rounds, medians of per-round ratios to opt-level 3): "s" is within the
-  VM's noise (0.8–1.25×) on every operation from beer to 786 × 2729. "z" makes
-  PLS prediction about 2–3× slower (600 × 1001) and the outlier statistics
-  2.6× slower on beer, so it is not used.
-- **`wasm-opt` is not used:** it removes 4–6 % of the raw bytes but nothing
-  of the gzipped size, and after "s" or "z" it makes the gzipped module
-  6–8 % *larger*. The browser downloads the compressed bytes.
+  rounds, medians of per-round ratios to opt-level 3): "s" is 0.7–1.3× on
+  every operation from beer to 786 × 2729 (the outlier statistics on beer
+  1.27×, the largest). The heavy operations of the merged features, through
+  `patworks.js` on beer and on 300 × 1001 synthetic spectra: interval PLS
+  search, multi-interval search, `gridSearch` (15 candidates),
+  `permutationTest`, `regressionInfluence` with deletion refits,
+  `sampleDiagnostics`, `batchMonitor` fit and compare, all 0.65–1.25×. No
+  factor-level change. "z" makes PLS prediction about 2–3× slower and the
+  outlier statistics 2.6× slower, so it is not used.
 - **Startup:** V8 compiles WebAssembly lazily, so compiling the module takes
-  10–20 ms in Chromium and Node whatever its size (median over fresh
-  browsers: 13.8 ms at opt-level 3, 10.8 ms at "s"); with lazy compilation
-  off, as a stand-in for an engine that compiles everything up front, 78 ms
-  at opt-level 3 and 64 ms at "s". The first SNV + PLS result on beer takes
-  a further 10–20 ms. What size buys is download time: 40 kB less gzip is
-  about 65 ms at 5 Mbit/s, once (the offline copy serves it afterwards).
-- **Where the bytes go** (`twiggy top` on an unstripped opt-level 3 build):
-  the preprocessing steps 61 kB, JSON reading and writing 56 kB, data
-  (messages, panic locations, float tables) 50 kB, standard-library sorts
-  38 kB before `patworks_core::sort` (33 monomorphised functions; now 13 kB,
-  one copy for `f64` and one for indices; `tests/one_sort.rs` keeps it so), the allocator and `Vec`
-  growth 35 kB, `regression_statistics` 31 kB, the bindings 30 kB, sample
-  selection 26 kB, PLS2 24 kB, float formatting 20 kB, `core::fmt` 10 kB.
-  Other repeated generics (`collect` 37 copies, 16 kB; drop glue 10 kB) are
-  small one by one.
+  a few milliseconds whatever its size (median over fresh Chromium
+  browsers: 4.3 ms at opt-level 3, 4.0 ms at "s"; Node with lazy compilation
+  off, as a stand-in for an engine that compiles everything up front: 26 ms
+  either way). What size buys is download time. The page's first result
+  (fresh Chromium, files gzipped, 40 ms round trip, no offline copy yet):
+  at 10 Mbit/s 1,105 ms at opt-level 3, 1,032 ms at "s"; at 3 Mbit/s
+  2,740 ms and 2,472 ms.
+- **Where the bytes go** (`twiggy top` on an unstripped build): JSON
+  reading and writing, the preprocessing steps, data (messages, panic
+  locations, float tables) and the bindings are the largest single parts,
+  then each feature's own code. Standard-library sorts were 38 kB of the
+  623 kB module (33 monomorphised functions), and the merged features had
+  brought their own; all now go through `patworks_core::sort` (one copy for
+  `f64` values, one stable merge sort by `f64` keys, one stable sort of
+  indices: 12 kB), and `tests/one_sort.rs` keeps it so. Other repeated
+  generics (`collect` 37 copies, 16 kB; drop glue 10 kB) are small one by
+  one.
 
 To repeat: build with `cargo build -p patworks-wasm --target
 wasm32-unknown-unknown --profile wasm --config 'profile.wasm.opt-level=3'`
