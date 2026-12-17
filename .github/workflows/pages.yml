@@ -67,6 +67,8 @@ jobs:
         run: node tools/check_wasm.mjs
       - name: JCAMP-DX and SPC readers against their fixtures
         run: node tools/check_io.mjs
+      - name: OPUS, MRSpectra and table readers against their fixtures
+        run: node tools/check_readers.mjs
       - name: Calibration transfer against its references
         run: node tools/check_transfer.mjs
       - name: Model-selection workflows against their references

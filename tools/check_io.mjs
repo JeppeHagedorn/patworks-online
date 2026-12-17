@@ -490,5 +490,18 @@ for (const [reader, names] of [
   }
 }
 
+// Role cells are looked up in a Map: an inherited property name is no role.
+{
+  for (const role of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+    const csv = `id,role,y,1100,1101\na,${role},1,0.1,0.2\nb,cal,2,0.3,0.1\n`;
+    const { error } = outcome(() => pw.datasets.fromCSV(csv));
+    check(`fromCSV refuses the role "${role}" (UNKNOWN_ROLE)`, error?.code === "UNKNOWN_ROLE", error?.code ?? "accepted");
+  }
+  const spectra = pw.datasets.fromCSV("id,y,1100,1101\na,1,0.1,0.2\nb,2,0.3,0.1\n");
+  const table = "id,y,role\na,1,constructor\nb,2,cal\n";
+  const { error } = outcome(() => pw.datasets.withReferences(spectra, table));
+  check('withReferences refuses the role "constructor" (UNKNOWN_ROLE)', error?.code === "UNKNOWN_ROLE", error?.code ?? "accepted");
+}
+
 console.log(failures ? `\n${failures} check(s) failed.` : "\nEvery JCAMP-DX and SPC check passed.");
 process.exit(failures ? 1 : 0);

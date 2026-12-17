@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 73 not yet scheduled, 15 planned, 48 not planned for the browser, 26 later, 63 ported, 18 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -286,9 +286,9 @@ Summary: 73 not yet scheduled, 15 planned, 48 not planned for the browser, 26 la
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
 | `FeatureSchema` | later | high | easy | checks axis, order and units and never aligns: not needed for transfer, and the API already refuses any other axis exactly |
 | `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX and SPC (`fromCSV`, `fromJCAMP`, `fromSPC`, `stack`, `withReferences` for a reference table); the page opens all three |
-| `readMRSpectra` | planned, JS track | medium | easy |  |
-| `readOPUS` | planned, JS track | high | easy |  |
-| `readTable` | planned, JS track | core | easy |  |
+| `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; from code (not yet opened by the page) |
+| `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; from code (not yet opened by the page) |
+| `readTable` | partly ported | core | easy | `pw.datasets.fromTable` (`web/table.js`): CSV/TSV/TXT text, SpectraColumns, SampleIDColumn, one response, MetadataColumns (per-row `samples`), Role and group columns; no Excel workbooks or MATLAB tables, one response per dataset |
 
 ## detection
 
