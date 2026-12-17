@@ -2427,18 +2427,19 @@ async function readText(file) {
   return decodeText(new Uint8Array(await file.arrayBuffer()), file.name);
 }
 
-// The binary formats the readers take, by name: SPC (.spc), Bruker OPUS
-// (.opus, or a number: .0, .1, ...) and MRSpectra (.mrspectra). Their files
-// reach scripts as bytes whatever their contents.
-const BINARY_NAME = /\.(spc|opus|\d+|mrspectra)$/i;
+// Binary formats known by name: SPC (.spc) and MRSpectra (.mrspectra, float32
+// values that can happen to be valid UTF-8). Their files reach scripts as
+// bytes whatever their contents. OPUS files are known by their signature
+// (never valid UTF-8), whatever their name.
+const BINARY_NAME = /\.(spc|mrspectra)$/i;
 // Every OPUS file starts with these four bytes.
 const OPUS_SIGNATURE = [0x0a, 0x0a, 0xfe, 0xfe];
 const hasOpusSignature = (bytes) => bytes.length >= 4 && OPUS_SIGNATURE.every((b, k) => bytes[k] === b);
 
 /**
- * A file as the script cell hands it to scripts. SPC, OPUS and MRSpectra
- * files (BINARY_NAME), and any file that starts with the OPUS signature,
- * are bytes (Uint8Array). Any other file is text when it starts with a
+ * A file as the script cell hands it to scripts. SPC and MRSpectra files
+ * (BINARY_NAME), and any file that starts with the OPUS signature, are
+ * bytes (Uint8Array). Any other file is text when it starts with a
  * UTF-16 byte-order mark or is valid UTF-8 (control characters and all); a
  * file that is neither is bytes if it holds a NUL byte, and otherwise text
  * read as Windows-1252 (`windows1252` is then true). The page opens
@@ -4780,6 +4781,9 @@ const KINDS_TEXT = "JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc), OPUS (.0, .1, … 
 const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const fileStemOf = (name) => name.replace(/(.)\.[^.]*$/, "$1");
+// An MRSpectra binary and its sidecar pair by stem, in any case (Files may
+// keep RUN1.JSON beside run1.mrspectra) and either Unicode normalisation.
+const pairKey = (name) => fileStemOf(name).normalize("NFC").toLowerCase();
 const TABLE_FORMAT =
   "the page needs reference values: open the spectra together with one reference table (.csv, .tsv or .txt) whose header names an id column " +
   "(id, sample, name, file or spectrum; each row's id is a spectrum's title or file name), one column of reference values headed by their name, " +
@@ -4814,9 +4818,36 @@ function notWhatItSays(name, kind, entry) {
   const looks = seen ? `; it looks like ${seen}` : "";
   if (kind === "opus" && !hasOpusSignature(bytes)) return `${name} is not an OPUS file: it does not start with the OPUS signature (0A 0A FE FE)${looks}.`;
   if (kind === "spc" && !(bytes.length > 1 && [0x4b, 0x4c, 0x4d].includes(bytes[1]))) return `${name} is not an SPC file: its second byte is not an SPC version (4B, 4C or 4D)${looks}.`;
-  if (kind === "jcamp" && (typeof value !== "string" || !value.includes("##"))) return `${name} is not a JCAMP-DX file: JCAMP-DX is text of ##-labelled lines (##TITLE=, ##XYDATA=, …), and it has none${looks}.`;
+  // JCAMP-DX with NUL characters (UTF-16 without a byte-order mark, or a
+  // binary file) is the reader's to describe (ENCODING), unless it is another format.
+  const nul = typeof value !== "string" || value.includes("\0");
+  if (kind === "jcamp" && (seen === "an OPUS file" || (!nul && !value.includes("##")))) return `${name} is not a JCAMP-DX file: JCAMP-DX is text of ##-labelled lines (##TITLE=, ##XYDATA=, …), and it has none${looks}.`;
   if (kind === "mrspectra" && seen) return `${name} is not an MRSpectra binary, which holds float32 values only: it looks like ${seen}.`;
   return "";
+}
+
+/**
+ * Why MRSpectra spectra may be off the others' axis: fromMRSpectra leaves
+ * out the points that are not finite in some MRSpectra spectrum (as
+ * PATworks does), and the other readers do not. "" when it left none out.
+ */
+function mrspectraGaps(plan, files) {
+  if (!plan.mrspectra.length) return "";
+  try {
+    const kept = pw.datasets.fromMRSpectra(plan.mrspectra.map(([name, json]) => ({ name, bytes: files[name], json: files[json] })), { missingVariables: "keep" });
+    const gaps = kept.source.excludedVariables;
+    if (!gaps.length) return "";
+    const other = SPECTRA_KINDS.find((kind) => kind !== "mrspectra" && plan[kind].length);
+    const axis = READERS[other](plan[other], files).axis;
+    const same = axis.length === kept.axis.length && axis.every((x, k) => x === kept.axis[k]);
+    const where = gaps.slice(0, 3).map((k) => kept.axis[k]).join(", ") + (gaps.length > 3 ? ", …" : "");
+    return (
+      `${gaps.length} point${gaps.length > 1 ? "s" : ""} (at ${where}${kept.axisUnit ? ` ${kept.axisUnit}` : ""}) ${gaps.length > 1 ? "are" : "is"} not finite in some MRSpectra spectrum, so the MRSpectra reader left ${gaps.length > 1 ? "them" : "it"} out of the MRSpectra spectra (as PATworks does) and not out of the ${FORMAT_NAMES[other]} ones` +
+      `${same ? "; with them, the axes would be the same" : ""}. Open the MRSpectra files on their own, or read the files in the script cell (fromMRSpectra with { missingVariables: "keep" }). `
+    );
+  } catch {
+    return "";
+  }
 }
 
 /** The reader of each kind, as spectraDataset (and its script) calls it. */
@@ -4842,8 +4873,8 @@ function describeFiles(groups) {
     if (files.length === 1) parts.push(files[0].name);
     else if (files.length > 1) parts.push(`${files.length} ${FORMAT_NAMES[kind]} files`);
   }
-  const binaries = new Set(groups.mrspectra.map((file) => fileStemOf(file.name)));
-  const loose = groups.sidecar.filter((file) => !binaries.has(fileStemOf(file.name)));
+  const binaries = new Set(groups.mrspectra.map((file) => pairKey(file.name)));
+  const loose = groups.sidecar.filter((file) => !binaries.has(pairKey(file.name)));
   for (const [files, plural] of [[loose, "JSON files"], [groups.table, "tables"], [groups.other, "other files"]]) {
     if (files.length > 0 && files.length < 3) parts.push(...files.map((file) => file.name));
     else if (files.length) parts.push(`${files.length} ${plural}`);
@@ -4852,35 +4883,47 @@ function describeFiles(groups) {
 }
 
 /**
- * The kind of each file picked: by its name, and a file of another name
- * that starts with the OPUS signature is OPUS (only its first bytes are
- * read here).
+ * The kind of each file picked, by its name, and the first bytes of each
+ * file that may be OPUS (named .opus or .0, .1, ..., or of an unknown
+ * kind): a file of another name that starts with the OPUS signature is
+ * OPUS. Returns { kinds, heads } (heads: file -> its first 4096 bytes).
  */
 async function kindsOf(list) {
   const kinds = new Map();
+  const heads = new Map();
   for (const file of list) {
     let kind = kindOf(file.name);
-    if (kind === "other") {
+    if (kind === "other" || kind === "opus") {
       try {
-        if (hasOpusSignature(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) kind = "opus";
+        heads.set(file, new Uint8Array(await file.slice(0, 4096).arrayBuffer()));
       } catch {
-        // unreadable: refused as a file of another kind
+        // unreadable here: read (and refused) with the others
       }
+      if (kind === "other" && hasOpusSignature(heads.get(file) ?? new Uint8Array())) kind = "opus";
     }
     kinds.set(file, kind);
   }
-  return kinds;
+  return { kinds, heads };
 }
 
-/** Open spectra from the files picked with Open spectra…: one CSV as always, or instrument files and a reference table. */
+/**
+ * Open spectra from the files picked with Open spectra…: one CSV as always
+ * (a numbered name such as beer.1 included, unless the file starts with the
+ * OPUS signature), or instrument files and a reference table.
+ */
 async function openSpectraFiles(list) {
   if (outdated) {
     $("file-status").textContent = `${list.map((f) => f.name).join(", ")} not opened: ${OUTDATED}`;
     return;
   }
-  const kinds = await kindsOf(list);
-  if (list.length === 1 && ["table", "other"].includes(kinds.get(list[0]))) return openSpectra(list[0]);
-  return openSpectraSet(list, kinds);
+  const { kinds, heads } = await kindsOf(list);
+  if (list.length === 1) {
+    const [file] = list;
+    const kind = kinds.get(file);
+    const unsignedNumber = kind === "opus" && /\.\d+$/.test(file.name) && heads.has(file) && !hasOpusSignature(heads.get(file));
+    if (kind === "table" || kind === "other" || unsignedNumber) return openSpectra(file);
+  }
+  return openSpectraSet(list, kinds, heads);
 }
 
 /**
@@ -4890,7 +4933,7 @@ async function openSpectraFiles(list) {
  * those values (spectraDataset), and the study is keyed by the SHA-256 of a
  * sha256sum-style listing of every file, sorted by name.
  */
-async function openSpectraSet(list, kinds) {
+async function openSpectraSet(list, kinds, heads = new Map()) {
   const status = $("file-status");
   const groups = { jcamp: [], spc: [], opus: [], mrspectra: [], sidecar: [], table: [], other: [] };
   for (const file of list) groups[kinds.get(file)].push(file);
@@ -4907,16 +4950,35 @@ async function openSpectraSet(list, kinds) {
     return `${listed(named.slice(0, 5))}${named.length > 5 ? " and others" : ""} ${named.length > 1 ? "are" : "is"}`;
   };
   if (groups.other.length) return refuse(`${some(groups.other)} not ${KINDS_TEXT}.`);
+  // A file named as OPUS that does not start with its signature, said
+  // before anything else (it is not the spectra file it seems).
+  for (const file of groups.opus) {
+    const head = heads.get(file);
+    if (head && !hasOpusSignature(head)) return refuse(notWhatItSays(file.name, "opus", { bytes: head, value: null }));
+  }
   const spectraFiles = SPECTRA_KINDS.flatMap((kind) => groups[kind]);
-  // MRSpectra: each binary with the sidecar of its name (run1.json for run1.mrspectra).
-  const sidecars = new Map(groups.sidecar.map((file) => [fileStemOf(file.name), file]));
-  const lonely = groups.mrspectra.filter((file) => !sidecars.has(fileStemOf(file.name)));
+  // MRSpectra: each binary with the sidecar of its name (run1.json for
+  // run1.mrspectra, in any case); two files of one stem are ambiguous.
+  for (const kind of ["mrspectra", "sidecar"]) {
+    const seen = new Map();
+    for (const file of groups[kind]) {
+      const other = seen.get(pairKey(file.name));
+      if (other) {
+        return refuse(
+          `${other.name} and ${file.name} are ${kind === "sidecar" ? "two sidecars" : "two MRSpectra binaries"} of one name (${kind === "sidecar" ? "the binary is" : "their sidecars are"} paired by name, whatever the case), so it is not clear which ${kind === "sidecar" ? "one to read" : "the sidecar describes"}. Pick one of them.`,
+        );
+      }
+      seen.set(pairKey(file.name), file);
+    }
+  }
+  const sidecars = new Map(groups.sidecar.map((file) => [pairKey(file.name), file]));
+  const lonely = groups.mrspectra.filter((file) => !sidecars.has(pairKey(file.name)));
   if (lonely.length) {
     const needed = lonely.map((file) => `${fileStemOf(file.name)}.json`);
     return refuse(`${some(lonely)} without ${lonely.length > 1 ? "their sidecars" : "its sidecar"} (${listed(needed.slice(0, 5))}${needed.length > 5 ? ", …" : ""}): an MRSpectra binary is read with the JSON file of its name, which gives its shape and axis. Pick both.`);
   }
-  const binaries = new Set(groups.mrspectra.map((file) => fileStemOf(file.name)));
-  const loose = groups.sidecar.filter((file) => !binaries.has(fileStemOf(file.name)));
+  const binaries = new Set(groups.mrspectra.map((file) => pairKey(file.name)));
+  const loose = groups.sidecar.filter((file) => !binaries.has(pairKey(file.name)));
   if (loose.length) {
     return refuse(`${some(loose)} not the sidecar of an MRSpectra file picked with ${loose.length > 1 ? "them" : "it"} (run1.json goes with run1.mrspectra). A saved analysis opens with Open analysis….`);
   }
@@ -4959,7 +5021,7 @@ async function openSpectraSet(list, kinds) {
     jcamp: groups.jcamp.map((file) => file.name),
     spc: groups.spc.map((file) => file.name),
     opus: groups.opus.map((file) => file.name),
-    mrspectra: groups.mrspectra.map((file) => [file.name, sidecars.get(fileStemOf(file.name)).name]),
+    mrspectra: groups.mrspectra.map((file) => [file.name, sidecars.get(pairKey(file.name)).name]),
     table: groups.table[0].name,
   };
   if (typeof read.get(plan.table).value !== "string") return refuse(`${plan.table} is not text, so it cannot be the reference table.`);
@@ -4989,7 +5051,7 @@ async function openSpectraSet(list, kinds) {
       return refuse(`in ${plan.table}, several columns could be the reference values (${columns(error.details.columns)}); keep only one besides id, role and group (a column with an empty header is ignored).`);
     }
     if (error.code === "AXIS_MISMATCH" && formats.length > 1 && error.details?.dataset) {
-      return refuse(`the ${listed(formats)} spectra are not on one axis, and spectra are never resampled. ${error.message}`);
+      return refuse(`the ${listed(formats)} spectra are not on one axis, and spectra are never resampled. ${mrspectraGaps(plan, files)}${error.message}`);
     }
     if (error.code === "DUPLICATE_ID" && formats.length > 1 && typeof error.details?.id === "string" && / of the stack\)/.test(error.message)) {
       // Which readers gave that id (each read again alone, only now).

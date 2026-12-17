@@ -3414,11 +3414,41 @@ await instrumentContext.close();
     ["OPUS files without a table: the table's format, and the script cell", opusSpectra, /^12 OPUS files were not opened: the page needs reference values: .* then pw\.datasets\.fromJCAMP, fromSPC, fromOPUS or fromMRSpectra\.$/],
     ["a damaged OPUS file: the reader's code", [{ name: "t01.0", buffer: opusSpectra[0].buffer.subarray(0, 200) }, ...opusSpectra.slice(1), opusTable], /^12 OPUS files and protein\.csv were not opened: [A-Z_]+: t01\.0: /],
   ];
+  // Review findings: MRSpectra points left out put it off the others'
+  // axis (said, with the reason); sidecars pair in any case, and two of
+  // one name are refused; JCAMP-DX with NUL characters gets the reader's
+  // ENCODING message.
+  const evenAxis = Array.from({ length: 101 }, (_, k) => 1100 + 2 * k);
+  const gapRows = synthetic({ count: 4, axis: evenAxis, seed: 7 }).rows;
+  gapRows[1][50] = NaN;
+  const gappy = mrspectraFiles({ axis: evenAxis, rows: gapRows, axisLabel: "Wavelength", axisUnit: "nm" });
+  const [mr1, mr1json, mr2, mr2json, mrTable] = readerSets.mrspectra;
+  const utf16 = readerSets.jcamp.map((f) => (f.name === "s01.jdx" ? { name: f.name, buffer: Buffer.from(f.buffer.toString("utf8"), "utf16le") } : f));
+  refusals.push(
+    [
+      "JCAMP-DX with MRSpectra whose left-out point is the only axis difference: said",
+      [...readerSets.jcamp.slice(0, 3), { name: "gap.mrspectra", buffer: gappy.binary }, { name: "gap.json", buffer: gappy.sidecar }, readerSets.jcamp[12]],
+      /^3 JCAMP-DX files, gap\.mrspectra and refs\.csv were not opened: the JCAMP-DX and MRSpectra spectra are not on one axis, and spectra are never resampled\. 1 point \(at 1200 nm\) is not finite in some MRSpectra spectrum, so the MRSpectra reader left it out of the MRSpectra spectra \(as PATworks does\) and not out of the JCAMP-DX ones; with them, the axes would be the same\. Open the MRSpectra files on their own, or read the files in the script cell \(fromMRSpectra with \{ missingVariables: "keep" \}\)\. The spectra of gap\.mrspectra have a different axis \(100 points/,
+    ],
+    [
+      "two sidecars of one name in different cases, naming both",
+      [mr1, mr1json, { name: "RUN1.JSON", buffer: mr1json.buffer }, mr2, mr2json, mrTable],
+      /^2 MRSpectra files and ethanol\.csv were not opened: RUN1\.JSON and run1\.json are two sidecars of one name \(the binary is paired by name, whatever the case\), so it is not clear which one to read\. Pick one of them\.$/,
+    ],
+    ["a JCAMP-DX file in UTF-16 without a byte-order mark: the reader's ENCODING", utf16, /^12 JCAMP-DX files and refs\.csv were not opened: ENCODING: s01\.jdx: The file contains NUL characters: it is not a JCAMP-DX text file \(or it is UTF-16; JCAMP-DX is ASCII\)\.$/],
+  );
   for (const [what, files, pattern] of refusals) {
     const message = await openReaders(files);
     check(`readers: refused, ${what}`, pattern.test(message) ? true : message, true);
   }
   check("readers: after the refusals the study on screen is unchanged", await rd.evaluate(() => globalThis.patworksPage.numbers().key), keyBefore);
+  check(
+    "readers: an MRSpectra binary pairs with its sidecar in any case (RUN1.JSON)",
+    /^Opened 2 MRSpectra files and ethanol\.csv: 9 spectra/.test(await openReaders([mr1, { name: "RUN1.JSON", buffer: mr1json.buffer }, mr2, mr2json, mrTable])),
+    true,
+  );
+  // A numbered name is not OPUS by itself: a CSV file named beer.1, picked alone, opens as a CSV file.
+  check("readers: a spectra CSV named beer.1 opens alone, as before", /^Opened beer\.1: 40 spectra/.test(await openReaders([{ name: "beer.1", buffer: Buffer.from(reversed) }])), true);
 
   // Script cell attachments: every binary format as bytes (an MRSpectra
   // binary even when its bytes are valid UTF-8, an OPUS file by its
@@ -3430,17 +3460,18 @@ await instrumentContext.close();
     { name: "zeros.mrspectra", mimeType: "application/octet-stream", buffer: zeros.binary },
     { name: "zeros.json", mimeType: "application/json", buffer: zeros.sidecar },
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text\n") },
+    { name: "notes.1", mimeType: "application/octet-stream", buffer: Buffer.from("numbered text\n") },
   ]);
-  await rd.waitForFunction(() => /notes\.txt/.test(document.getElementById("script-files").textContent));
+  await rd.waitForFunction(() => /notes\.1/.test(document.getElementById("script-files").textContent));
   check(
     "readers attach: OPUS and MRSpectra files are listed as bytes, sidecars and text as text",
-    /t01\.0 \(\d+ kB, bytes\), t10\.opus \(\d+ kB, bytes\), t11 \(\d+ kB, bytes\), zeros\.mrspectra \(1 kB, bytes\), zeros\.json \(1 kB\), notes\.txt \(1 kB\)/.test(await rd.textContent("#script-files")),
+    /t01\.0 \(\d+ kB, bytes\), t10\.opus \(\d+ kB, bytes\), t11 \(\d+ kB, bytes\), zeros\.mrspectra \(1 kB, bytes\), zeros\.json \(1 kB\), notes\.txt \(1 kB\), notes\.1 \(1 kB\)/.test(await rd.textContent("#script-files")),
     true,
   );
   await rd.fill(
     "#script",
     'const pw = await import("./patworks.js");\n' +
-      'print(["t01.0", "t10.opus", "t11", "zeros.mrspectra"].map((name) => files[name] instanceof Uint8Array).join(" "), typeof files["zeros.json"], typeof files["notes.txt"]);\n' +
+      'print(["t01.0", "t10.opus", "t11", "zeros.mrspectra"].map((name) => files[name] instanceof Uint8Array).join(" "), typeof files["zeros.json"], typeof files["notes.txt"], typeof files["notes.1"]);\n' +
       'print(pw.datasets.fromOPUS(["t01.0", "t10.opus", "t11"].map((name) => ({ name, bytes: files[name] }))).ids.join(" "));\n' +
       'print(pw.datasets.fromMRSpectra({ name: "zeros.mrspectra", bytes: files["zeros.mrspectra"], json: files["zeros.json"] }).X.join(" "));',
   );
@@ -3449,7 +3480,7 @@ await instrumentContext.close();
   check(
     "readers attach: OPUS and MRSpectra files are Uint8Array, the readers take them",
     await rd.locator("#script-output pre").allTextContents(),
-    ["true true true true string string", "t01.0 t10.opus t11", "0 0 0 0"],
+    ["true true true true string string string", "t01.0 t10.opus t11", "0 0 0 0"],
   );
   await rdContext.close();
 }
