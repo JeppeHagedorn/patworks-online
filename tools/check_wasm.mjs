@@ -1220,6 +1220,135 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
       `intercept ${beerStats.summary[0].intercept.toFixed(4)}, Syx ${plain.syx.toFixed(4)} % Plato`,
   );
 }
+// Baselines and Raman preprocessing (porting batch 5) through the module,
+// against the independent NumPy/SciPy reimplementation
+// (tools/make_baseline_reference.py), with that fixture's tolerances.
+{
+  console.log("\nbaselines and Raman preprocessing vs NumPy/SciPy (tools/make_baseline_reference.py)");
+  const ref = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/baseline_reference.json", "utf8"));
+  const rowsOf = (m) => Float64Array.from(m.flat());
+  const scaleOf = (m) => Math.max(...m.flat().map(Math.abs));
+  const picks = [
+    "asls_raman_l1e+07_p0.001",
+    "arpls_raman_l100000_r0.01",
+    "airpls_raman_l100000",
+    "whittaker_raman_gcv",
+    "whittaker_raman_gcv_calibration",
+    "emsc_raman_interferent_samples",
+    "rnv_raman_p25_e1e-10",
+    "rubberband_raman",
+    "hampel_raman_w7_t3_m0",
+    "band_raman_area_baseline",
+    "peak_raman_axis",
+  ];
+  for (const name of picks) {
+    const c = ref.cases.find((entry) => entry.name === name);
+    const d = ref.datasets[c.data];
+    const [rows, cols] = [d.Xtrain.length, d.Xtrain[0].length];
+    const axis = c.withAxis ? Float64Array.from(d.axis) : new Float64Array(0);
+    const handle = wasm.Preprocessor.fit(JSON.stringify([c.step]), rowsOf(d.Xtrain), rows, cols, axis);
+    let error = maxAbs(handle.transform(rowsOf(d.Xtest), d.Xtest.length), c.expectedTest.flat()) / scaleOf(c.expectedTest);
+    if (c.expectedTrain) error = Math.max(error, maxAbs(handle.transformed, c.expectedTrain.flat()) / scaleOf(c.expectedTrain));
+    handle.free();
+    check(`${name}, relative`, error, c.tolerance);
+  }
+  // Every named constructor reaches its PATworks class, with every option resolved.
+  const constructors = { asls: "AsLS", arpls: "ArPLS", airpls: "AirPLS", whittaker: "WhittakerFilter", emsc: "EMSC", rnv: "RNV", rubberband: "RubberbandBaseline", hampel: "HampelFilter", bandNormalize: "BandNormalizer", peakNormalize: "PeakNormalizer" };
+  const resolved = pw.resolveSteps(Object.keys(constructors).map((k) => pw[k]()));
+  check("pw.asls ... pw.peakNormalize resolve to their PATworks classes", resolved.map((r) => r.op).join() === Object.values(constructors).join() ? 0 : 1, 0);
+  check("pw.step(\"ArPLS\") and pw.arpls() are the same step", JSON.stringify(pw.resolveSteps([pw.step("ArPLS", { lambda: 1e5 })])) === JSON.stringify(pw.resolveSteps([pw.arpls({ lambda: 1e5 })])) ? 0 : 1, 0);
+  const flags = Array.from(wasm.rowwiseSteps(JSON.stringify(ref.crossValidation.steps)));
+  check("Whittaker is row-wise, EMSC is refitted in every fold", flags.join(",") === "1,0" ? 0 : 1, 0);
+
+  // Whittaker then EMSC then PLS, venetian 5-fold CV: EMSC's reference is
+  // learned from every fold's training rows (the NumPy loop does the same).
+  const cv = ref.crossValidation;
+  const template = pw.pipeline(pw.whittaker({ lambda: 10 }), pw.emsc({ order: 2 }), pw.pls({ components: 4 }));
+  const viaApi = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+  check("CV fold ids", maxAbs(viaApi.foldIds, cv.foldIds), 0);
+  check("CV out-of-fold predictions, 4 LV (% Plato)", maxAbs(viaApi.predictions.values, cv.outOfFoldPredictions[3]), 1e-9);
+  check("CV RMSECV, 4 LV", Math.abs(viaApi.rmse - cv.rmsecv[3]), 1e-10);
+  const all = wasm.crossValidatePipeline(JSON.stringify(cv.steps), cal.X, cal.y, cal.rows, cal.cols, Float64Array.from(cal.axis), Uint32Array.from(cv.foldIds), cv.maxComponents, false);
+  check("CV out-of-fold predictions, 1-6 LV (% Plato)", maxAbs(all.outOfFoldPredictions, cv.outOfFoldPredictions.flat()), 1e-9);
+  check("…and fitting EMSC on all rows first would differ", maxAbs(all.outOfFoldPredictions, cv.leakyOutOfFoldPredictions.flat()) > 1e-6 ? 0 : 1, 0);
+  all.free();
+  // A flat spectrum before EMSC is refused, naming it.
+  const flatCal = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X).fill(1, 0, cal.cols) });
+  typed("EMSC refuses a flat spectrum: FLAT_SPECTRUM", await expectError("FLAT_SPECTRUM", () => pw.pipeline(pw.emsc(), pw.pls({ components: 2 })).fit(flatCal)));
+}
+// No option value may trap the module: every numeric option of the
+// baseline and Raman steps at extreme values gives numbers or a
+// patworks:/MATLAB: error, and the module keeps working afterwards.
+{
+  console.log("\nbaseline and Raman steps: extreme option values never trap the module");
+  const d = beer.role("calibration").take([0, 1, 2]).window(1100, 1218);
+  const [rows, cols] = [d.rows, d.cols];
+  const X = Float64Array.from(d.X);
+  const axis = Float64Array.from(d.axis);
+  const extremes = [0, -1, 0.5, 3, 1e9, 1e15, 1e300, -1e300, 5e-324];
+  const numeric = {
+    AsLS: ["Lambda", "Asymmetry", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    ArPLS: ["Lambda", "Tolerance", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    AirPLS: ["Lambda", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    WhittakerFilter: ["Lambda", "LambdaGrid", "Weights", "NJobs"],
+    EMSC: ["Order", "NumInterferentComponents", "Reference", "Weights", "Interferences", "InterferentSamples"],
+    RNV: ["Percentile", "Epsilon", "NJobs"],
+    RubberbandBaseline: ["NJobs"],
+    HampelFilter: ["Window", "Threshold", "MinDeviation"],
+    BandNormalizer: ["Start", "End", "Axis"],
+    PeakNormalizer: ["Point", "Axis"],
+  };
+  const vectors = new Set(["Reference", "Weights", "Axis", "Interferences", "InterferentSamples"]);
+  let calls = 0;
+  const traps = [];
+  for (const [name, keys] of Object.entries(numeric)) {
+    for (const key of keys) {
+      for (const value of extremes) {
+        const option = key === "LambdaGrid" ? [value] : vectors.has(key) ? Array.from({ length: cols }, () => value) : value;
+        const extra = name === "WhittakerFilter" && key === "LambdaGrid" ? { Lambda: "gcv" } : {};
+        calls++;
+        try {
+          wasm.Preprocessor.fit(JSON.stringify([{ step: name, ...extra, [key]: option }]), X, rows, cols, axis).free();
+        } catch (error) {
+          if (!/(patworks|MATLAB):[A-Za-z]+:[A-Za-z]+/.test(error?.message ?? "")) traps.push(`${name} ${key}=${value}: ${error?.constructor?.name} ${error?.message}`);
+        }
+        try {
+          wasm.snv(Float64Array.from([1, 2, 4]), 1, 3);
+        } catch (error) {
+          traps.push(`module unusable after ${name} ${key}=${value}: ${error?.message}`);
+          break;
+        }
+      }
+    }
+  }
+  check(`${calls} extreme option values: every outcome numbers or a PATworks error`, traps.length, 0);
+  if (traps.length) console.log(`      ${traps.slice(0, 5).join("\n      ")}`);
+  // A huge EMSC Order (it used to exhaust the module's memory and leave it
+  // unusable) is refused at once, and the engine keeps working.
+  const start = performance.now();
+  const huge = await expectError("INVALID_STEP", () => pw.pipeline(pw.emsc({ order: 1e9 }), pw.pls({ components: 2 })).fit(cal));
+  let message = "";
+  try {
+    await pw.pipeline(pw.emsc({ order: 100000 }), pw.pls({ components: 2 })).fit(cal);
+  } catch (error) {
+    message = error.message;
+  }
+  const elapsed = performance.now() - start;
+  typed("EMSC Order 1e9: INVALID_STEP", huge);
+  check("EMSC Order 1e5 refused with patworks:preprocessing:TooManyTerms within a second", /TooManyTerms/.test(message) && elapsed < 1000 ? 0 : 1, 0);
+  // A grid of 700000 lambdas used to allocate rows x grid criteria up front.
+  let gridError = "";
+  const gridStart = performance.now();
+  try {
+    await pw.pipeline(pw.whittaker({ lambda: "gcv", lambdaGrid: Array.from({ length: 700000 }, (_, k) => 1 + k) }), pw.pls({ components: 2 })).fit(cal);
+  } catch (error) {
+    gridError = error.message;
+  }
+  check("a 700000-value LambdaGrid refused at once (LambdaGridTooLong)", /LambdaGridTooLong/.test(gridError) && performance.now() - gridStart < 2000 ? 0 : 1, 0);
+  const after = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  check("…and the module still fits SNV-PLS afterwards", after.coef.length === cal.cols ? 0 : 1, 0);
+  after.dispose();
+}
 console.log("");
 
 if (failures) {

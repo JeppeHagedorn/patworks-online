@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 later, 29 ported, 11 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 76 not yet scheduled, 44 planned, 48 not planned for the browser, 25 later, 39 ported, 11 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -15,6 +15,12 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
+| `AirPLS` | ported | medium | easy |  |
+| `ArPLS` | ported | high | easy |  |
+| `AsLS` | ported | high | easy |  |
+| `BandNormalizer` | ported | medium | easy |  |
+| `EMSC` | ported | high | easy | more design terms than variables refused (TooManyTerms) |
+| `HampelFilter` | ported | medium | easy | transform; despike details not returned |
 | `IndexSelector` | ported | core | easy |  |
 | `IntensityConverter` | ported | medium | easy |  |
 | `LinearBaseline` | ported | low | easy |  |
@@ -25,25 +31,24 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `NonNegativeClip` | ported | low | easy |  |
 | `NorrisWilliamsDerivative` | ported | high | easy |  |
 | `ParetoScaler` | ported | medium | easy |  |
+| `PeakNormalizer` | ported | medium | easy |  |
 | `PolynomialBaseline` | ported | high | easy |  |
 | `RangeNormalizer` | ported | low | easy |  |
 | `RangeSelector` | ported | core | easy |  |
+| `RNV` | ported | medium | easy |  |
+| `RubberbandBaseline` | ported | medium | easy |  |
 | `SavGol` | ported | core | easy |  |
 | `SNV` | ported | core | easy |  |
 | `StandardScaler` | ported | core | easy |  |
 | `VectorNormalizer` | ported | medium | easy |  |
-| `AirPLS` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
-| `ArPLS` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
-| `AsLS` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
+| `WhittakerFilter` | ported | medium | easy | with selectLambda |
 | `BackgroundFit` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `BandNormalizer` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `BEADS` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `BlockScaler` | not yet scheduled | medium | easy |  |
 | `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
 | `ConstantBaseline` | later | low | easy |  |
 | `DirectOrthogonalization` | later | medium | moderate |  |
 | `EISC` | not yet scheduled | low | moderate |  |
-| `EMSC` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
 | `EPO` | later | high | moderate |  |
 | `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `FeatureModeScaler` | not yet scheduled | low | easy |  |
@@ -51,7 +56,6 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `GaussianSmoother` | not yet scheduled | low | easy |  |
 | `GLSW` | later | high | moderate | external parameter orthogonalisation family, with EPO |
 | `GroupCenter` | not yet scheduled | medium | easy |  |
-| `HampelFilter` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `IModPolyBaseline` | not yet scheduled | medium | easy |  |
 | `LOWESSSmoother` | not yet scheduled | low | easy |  |
 | `MinMaxScaler` | later | low | easy |  |
@@ -60,14 +64,11 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `OPLEC` | not yet scheduled | medium | moderate |  |
 | `OPLSFilter` | later | medium | easy |  |
 | `OSC` | later | medium | moderate |  |
-| `PeakNormalizer` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `PoissonScaler` | not yet scheduled | medium | easy |  |
 | `PQN` | not yet scheduled | medium | easy |  |
 | `PSplineSmoother` | not yet scheduled | low | easy |  |
 | `ReferenceBaseline` | later | medium | easy |  |
 | `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `RNV` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
-| `RubberbandBaseline` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `SIMCADerivative` | not yet scheduled | medium | easy |  |
 | `SNIPBaseline` | not yet scheduled | medium | easy |  |
 | `SpectralBandFeatures` | not yet scheduled | medium | easy |  |
@@ -77,7 +78,6 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `VastScaler` | not yet scheduled | low | easy |  |
 | `VSN` | not planned for the browser | medium | hard | bit parity needs MATLAB mrg32k3a randi/randperm. Port the transform-from-fitted-weights only if asked. |
 | `WaveletDenoiser` | not yet scheduled | low | easy |  |
-| `WhittakerFilter` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 
 ## decomposition
 

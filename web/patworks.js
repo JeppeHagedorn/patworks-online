@@ -1042,6 +1042,26 @@ export const convertIntensity = named("IntensityConverter");
 export const selectRange = named("RangeSelector");
 /** Keep given variables: { features } (0-based indices, a mask, or axis values with { axis }). */
 export const selectFeatures = named("IndexSelector");
+/** Asymmetric least squares baseline (Eilers & Boelens 2005): { lambda = 1e4, asymmetry = 0.01, maxIterations = 100 }. Each spectrum on its own. */
+export const asls = named("AsLS");
+/** Asymmetrically reweighted penalised least squares baseline (Baek et al. 2015): { lambda = 1e4, tolerance = 0.01, maxIterations = 100 }. */
+export const arpls = named("ArPLS");
+/** Adaptive iteratively reweighted penalised least squares baseline (Zhang et al. 2010): { lambda = 1e4, maxIterations = 100 }. */
+export const airpls = named("AirPLS");
+/** Whittaker smoother (Eilers 2003): { lambda = 1e4 | "gcv" | "cv", lambdaGrid, lambdaScope: "spectrum" | "calibration", weights }. A calibration-scope lambda is learned from the training rows. */
+export const whittaker = named("WhittakerFilter");
+/** Extended multiplicative scatter correction: { order = 2, method: "mean" | "median", reference, interferences, weights, interferentSamples, numInterferentComponents }. Learns its reference from the calibration rows. */
+export const emsc = named("EMSC");
+/** Robust normal variate: { percentile = 25, epsilon = 1e-10 }. */
+export const rnv = named("RNV");
+/** Subtract each spectrum's lower convex hull (rubber band). */
+export const rubberband = named("RubberbandBaseline");
+/** Hampel spike filter: { window = 7 (odd), threshold = 3, minDeviation = 0 }. */
+export const hampel = named("HampelFilter");
+/** Divide each spectrum by its mean or area over a band: { start, end } (axis units, inclusive; or 0-based indices, end exclusive, with positionUnits: "index"), aggregation: "mean" | "area", baselineCorrection. */
+export const bandNormalize = named("BandNormalizer");
+/** Divide each spectrum by its value at one point: { point } (axis value, or 0-based index with positionUnits: "index"). */
+export const peakNormalize = named("PeakNormalizer");
 
 /** The steps (without the final model) as the engine reads them. */
 function engineSteps(steps) {
@@ -1082,12 +1102,12 @@ function checkThreshold(threshold) {
 }
 
 /**
- * SNV or MSC first: list every flat spectrum at once (the engine stops at
- * the first; it also checks before an SNV or MSC later in the chain).
+ * SNV, MSC or EMSC first: list every flat spectrum at once (the engine stops
+ * at the first; it also checks before an SNV, MSC or EMSC later in the chain).
  */
 function checkFlat(steps, dataset) {
   const first = steps[0]?.op;
-  const name = first === "snv" || /^snv$/i.test(first ?? "") ? "SNV" : /^msc$/i.test(first ?? "") ? "MSC" : null;
+  const name = first === "snv" || /^snv$/i.test(first ?? "") ? "SNV" : /^(msc|emsc)$/i.test(first ?? "") ? first.toUpperCase() : null;
   if (!name) return;
   const flat = Array.from(engine.flatRows(dataset.X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
   if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `${name} is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });

@@ -22,8 +22,8 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 550 kB of WebAssembly (208 kB gzipped) and 116 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB.) |
-| Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
+| How big is it? | 623 kB of WebAssembly (232 kB gzipped) and 116 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB; the baseline and Raman steps about 75 kB.) |
+| Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
 reference fixtures (the oracles its own test suite uses) and on reading the
@@ -129,8 +129,10 @@ const template = pw.pipeline(
 );
 // Also: pw.snv, norrisWilliams, detrend, linearBaseline, vectorNormalize,
 // rangeNormalize, standardScale, paretoScale, meanCenter, nonNegative,
-// meanFilter, medianFilter, convertIntensity, selectFeatures, and
-// pw.step("SavGol", { ... }) by PATworks class name.
+// meanFilter, medianFilter, convertIntensity, selectFeatures; the baselines
+// and Raman steps asls, arpls, airpls, whittaker, emsc, rnv, rubberband,
+// hampel, bandNormalize, peakNormalize; and pw.step("SavGol", { ... }) by
+// PATworks class name.
 ```
 
 A pipeline ends with one of three models, all fitted, predicted and
@@ -187,7 +189,8 @@ rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
 `scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
 A dataset carries one response, so `pipeline()` has no PLS2 model.
 
-`crossValidate` refits MSC and the scalers inside every training fold;
+`crossValidate` refits MSC, EMSC, the scalers and a Whittaker lambda
+chosen on the calibration rows inside every training fold;
 `fitted.predict` applies the steps fitted on the calibration rows. A
 misspelt option is an error naming the options the step takes
 (`INVALID_STEP`); `template.describe()` (and so the recipe) lists every
@@ -970,8 +973,9 @@ node tools/check_glucose.mjs
 | Rust module | PATworks source | Notes |
 | --- | --- | --- |
 | `snv` | `preprocessing.SNV` | Population standard deviation; a flat spectrum gives NaN. |
-| `preprocess` | `preprocessing.*` (17 classes) | `SNV`, `MSC`, `SavGol`, `NorrisWilliamsDerivative`, `PolynomialBaseline`, `LinearBaseline`, `VectorNormalizer`, `RangeNormalizer`, `StandardScaler`, `ParetoScaler`, `MeanCenter`, `NonNegativeClip`, `MeanFilter`, `MedianFilter`, `IntensityConverter`, `IndexSelector`, `RangeSelector`, with PATworks' options, defaults, padding modes and error identifiers. All 100 cases of these classes in PATworks' `upstream_reference.json` pass at `ReferenceTest`'s tolerances, and 75 more cases on beer spectra agree with SciPy, NumPy and scikit-learn to 4·10⁻¹⁴. |
-| `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, scaling) inside each training fold. |
+| `preprocess` | `preprocessing.*` (27 classes) | `SNV`, `MSC`, `SavGol`, `NorrisWilliamsDerivative`, `PolynomialBaseline`, `LinearBaseline`, `VectorNormalizer`, `RangeNormalizer`, `StandardScaler`, `ParetoScaler`, `MeanCenter`, `NonNegativeClip`, `MeanFilter`, `MedianFilter`, `IntensityConverter`, `IndexSelector`, `RangeSelector`, and the baseline and Raman steps `AsLS`, `ArPLS`, `AirPLS`, `WhittakerFilter` (numeric, GCV or leave-one-out CV lambda), `EMSC` (with interferents and interferent components), `RNV`, `RubberbandBaseline`, `HampelFilter`, `BandNormalizer`, `PeakNormalizer`, with PATworks' options, defaults, padding modes and error identifiers. All 137 cases of these classes in PATworks' `upstream_reference.json` pass at `ReferenceTest`'s tolerances (the AsLS, ArPLS and AirPLS cases checked as `ReferenceTest` checks them, for row independence; the largest difference, 6.9·10⁻¹², is a Whittaker case, against an AbsTol of 10⁻¹⁰), and 75 more cases on beer spectra agree with SciPy, NumPy and scikit-learn to 4·10⁻¹⁴. 45 cases of the baseline and Raman steps on beer and synthetic Raman spectra agree with a NumPy/SciPy reimplementation from the papers: to 4·10⁻¹⁵ without a linear system, 5·10⁻¹¹ for the Whittaker smoother and its GCV/CV choice, and, for the reweighted baselines, 3.4·10⁻¹⁰ (ArPLS), 2.6·10⁻⁸ (AirPLS) and 9.4·10⁻⁸ (AsLS) on the cases measured (lambda 10³ to 10⁷, asymmetry 0.001 to 0.05; tolerances and why in `tests/baseline_reference.rs`). These figures hold for those cases only: the reweighted baselines are ill-conditioned, and at large lambda (10⁸ and above, and already at 10⁷ on some random-walk spectra) or with Asymmetry 0 or 1, independent implementations, SciPy's own sparse LU and LAPACK's banded Cholesky among them, stop after different numbers of iterations and differ by 10⁻⁴ up to order one; so would PATworks' own "banded" and "sparse" solvers. PATworks' own unit tests of these steps are ported as `tests/baselines_patworks.rs`. |
+| `baselines`, `banded` | `+preprocessing/+internal` (`ReweightedWhittaker`, `solveWhittaker`, `bandedSelectedInverse`, `searchSmoothingLambda`, `lowerConvexBaseline`) | The kernels of the baseline and Raman steps, and the two factorisations of the Whittaker system `W + lambda D'D` that PATworks' `Solver` chooses: "banded", a band `L D L'` that fails with `SingularSystem` where MATLAB's `chol` does (a pivot that is not positive), and "sparse", a pivoted band LU with no check, as MATLAB's `\` (a singular or nearly singular system gives whatever numbers the elimination produces: non-finite only on an exactly zero pivot, otherwise arbitrary finite numbers that differ between LU codes); both O(p) per solve with no p × p matrix. The band of the inverse gives the hat-matrix diagonal for GCV and CV; a lambda chosen on the calibration rows is searched once per cross-validation and chosen per fold from the summed criteria. |
+| `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, EMSC, scaling, a Whittaker lambda chosen on the calibration rows) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
 | `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. Raw WebAssembly binding `Pls2Model` (no JS pipeline: datasets carry one response). |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
@@ -1011,9 +1015,33 @@ identifiers. Indices and fold numbers are 0-based.
   and the first discarded singular value) is below 10⁻⁸. On this route the
   noise variance is the summed squared residual of the kept components.
 - **Preprocessing indices are 0-based** (`Indices`, `Features`, index
-  `Start`/`End`); negative values count from the end in both. A
+  `Start`/`End`, `BandNormalizer`'s index band and `PeakNormalizer`'s
+  `Point`); negative values count from the end in both (BandNormalizer
+  takes only `End=-1`, as PATworks does). A
   `RangeSelector` with axis positions keeps the inclusive interval, as
-  PATworks does.
+  PATworks does. An index axis read from the data is `0..p-1` here where
+  PATworks' is `1:p`; on it positions keep index rules in both.
+- **`NJobs` is checked and ignored** (one thread). `MaxIterationsAfterWarmStart` is accepted and ignored, as in
+  PATworks since 1.0. The baseline and Raman steps refuse NaN and infinite
+  input (`MATLAB:validators:mustBeFinite`), as PATworks does; a pipeline
+  also refuses a flat spectrum before EMSC (`FlatSpectrum`), as before MSC.
+  Where PATworks warns (RNV's zero spread, a zero band or peak factor
+  left unscaled, a singular system with `Solver="sparse"`) the port
+  computes the same kind of numbers without a warning. Whether
+  `Solver="banded"` refuses a singular or nearly singular system
+  (`SingularSystem`) depends on rounding in its last pivot: AsLS with
+  Asymmetry 0 or 1 gives such systems (weight 0 on one side of the
+  baseline), and the port, LAPACK's `dpbtrf` and MATLAB's CHOLMOD can
+  each refuse a different subset of them. WhittakerFilter takes at most
+  10,000 grid values (`LambdaGridTooLong`; PATworks has no limit and its
+  default has 41), and refuses a rows × grid criteria matrix that does not
+  fit in memory (`CriteriaTooLarge`, only where the matrix itself is
+  needed: `select_lambda`). EMSC refuses a
+  design with more terms than variables (`TooManyTerms`) before
+  allocating it, where PATworks has no bound. Text option values of these
+  steps are case sensitive, as PATworks' `mustBeMember` (WhittakerFilter's
+  `"gcv"`/`"cv"` excepted, as there); the older steps still accept any
+  case in their values.
 - **A pipeline refuses NaN and infinite output** of any step
   (`patworks:preprocessing:NonFiniteOutput`, naming the row), and a flat
   spectrum before SNV (`FlatSpectrum`); PATworks warns and passes NaN on.
@@ -1052,9 +1080,10 @@ identifiers. Indices and fold numbers are 0-based.
   `Scale`, to avoid it.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
-  `ScoreTolerance`, the remaining preprocessing classes (baselines such as
-  AsLS/arPLS, EMSC, RNV, OSC/EPO, filters such as the modified sinc), and
-  every other PATworks method.
+  `ScoreTolerance`, the remaining preprocessing classes (OSC/EPO, the SNIP,
+  spline and constant baselines, filters such as the modified sinc), the
+  diagnostic outputs of the ported steps (`despike` details,
+  `normalizationReport`), and every other PATworks method.
 - **Labels.** Numeric labels of `regressionStatistics` are written as
   MATLAB's `string` does for a scalar double (num2str's digit count:
   integers in full, otherwise max(1, ⌊log₁₀|x|⌋ + 1) + 4 significant digits
@@ -1098,6 +1127,12 @@ identifiers. Indices and fold numbers are 0-based.
 - `crates/patworks-core/tests/fixtures/preprocessing_reference.json` is written
   by `tools/make_preprocessing_reference.py`: the same steps on beer spectra
   against SciPy, NumPy and scikit-learn called directly.
+- `crates/patworks-core/tests/fixtures/baseline_reference.json` is written
+  by `tools/make_baseline_reference.py`: the baseline and Raman steps
+  reimplemented from the papers with NumPy and SciPy (sparse LU solves,
+  dense inverses for GCV and CV, `ConvexHull` for the rubber band), on beer
+  and synthetic Raman spectra, and a Whittaker + EMSC + PLS cross-validation
+  with EMSC refitted per fold, run natively and through WebAssembly.
 - `crates/patworks-core/tests/fixtures/beer_reference.json` is written by
   `tools/make_beer_reference.py` (NumPy, SciPy, scikit-learn, `ikpls==6.1.2`),
   including MSC refitted inside every fold and Savitzky–Golay derivatives.
