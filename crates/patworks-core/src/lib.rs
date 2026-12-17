@@ -11,18 +11,26 @@
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
 //! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"`                 |
 //! | [`metrics`]| `+patworks/+metrics/{rmse,r2}.m`                           |
+//! | [`selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` (PLS1) |
+//! | [`pcr`]   | `+patworks/+regression/PCR.m` (one response)                |
+//! | [`mlr`]   | `+patworks/+regression/MLR.m`, `+internal/linearSolve.m`    |
+//! | [`linear`]| `+patworks/+regression/+internal/LinearRegressor.m`         |
 
 pub mod cv;
 pub mod error;
 pub mod json;
+pub mod linear;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
 pub mod metrics;
+pub mod mlr;
 pub mod pca;
+pub mod pcr;
 pub mod pipeline;
 pub mod pls;
 pub mod preprocess;
+pub mod selection;
 pub mod snv;
 pub mod splits;
 pub mod svd;
@@ -30,8 +38,12 @@ pub mod topsvd;
 
 pub use cv::{cross_validate_pls, CvResult};
 pub use error::{Error, Result};
+pub use linear::RegressionOptions;
 pub use matrix::Mat;
+pub use mlr::Mlr;
 pub use pca::Pca;
+pub use pcr::Pcr;
 pub use pls::Pls;
+pub use selection::{FeatureSelection, SrSelector, VipSelector};
 pub use snv::snv;
 pub use splits::{make_fold_ids, SplitMethod};
