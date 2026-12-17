@@ -400,7 +400,10 @@ conditional and deletion Cook's distances, the table, the latent paths and
 ellipses), which agrees to 7.6·10⁻¹³ of each array's largest value natively
 and 8.4·10⁻¹³ in WebAssembly (`tools/check_diagnostics.mjs`; limits 10⁻¹⁰,
 10⁻⁹ for the deletion refits in WebAssembly). On beer (40 × 926)
-every call is instantaneous except `"refit"`, which fits the model 40 times.
+every call is instantaneous except `"refit"`, which fits the preprocessing
+and the model once per calibration row (or per `refitRows` id), on the
+calling thread and without a progress report: on a glucose-sized study
+that takes minutes, so refit a few rows at a time with `refitRows`.
 
 ## Blend monitoring: moving-block SD
 
@@ -1189,7 +1192,14 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks', but may start at a different point or run the other way, as
   LAPACK's eigenvector signs decide there. As in PATworks a Q limit that
   is undefined (an exact fit) is replaced by the smallest normal double in
-  the table, so every Q above zero is over it.
+  the table, so every Q above zero is over it. `scoreEllipse` draws at most
+  100 000 vertices (PATworks sets no limit; the curve is allocated in the
+  engine). `pcr()` stores its calibration scores as the projection Z·P of the
+  centred (scaled) rows on its loadings, which is what `transform` computes;
+  PATworks stores U·s from LAPACK, equal to it to rounding. On large data
+  the port's leading-triplet SVD route gives a U·s that misses Z·P by more
+  than the 128 eps n of PATworks' calibration check, which would refuse the
+  model's own rows; predictions do not use the scores and are unchanged.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a

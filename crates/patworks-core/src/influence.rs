@@ -771,7 +771,10 @@ fn influence_refit(
             if rows.iter().any(|&r| r >= n) || seen.len() != rows.len() {
                 return Err(Error::new(
                     "patworks:diagnostics:InfluenceRows",
-                    format!("RefitRows must be distinct calibration row indices from 1 to {n}."),
+                    format!(
+                        "RefitRows must be distinct calibration row indices, 0 to {} (0-based).",
+                        n - 1
+                    ),
                 ));
             }
             rows.to_vec()

@@ -1422,8 +1422,9 @@ class Pipeline {
     let model;
     try {
       const limit = Math.min(dataset.rows, prepared.cols);
-      // PlsModel takes the count as an unsigned integer (2^32 + 2 would wrap
-      // to 2); PCR's engine refuses a count above the rank and names it.
+      // Refused here so that the message names the count asked for (the
+      // engine's PLS names only the limit); PCR's engine refuses a count
+      // above the rank and names it.
       if (last.op === "pls1" && last.components > limit) {
         throw new PatworksError(
           "COMPONENTS_UNAVAILABLE",
@@ -2419,6 +2420,7 @@ function checkConfidence(confidence) {
 // Component counts: undefined (the default), or distinct whole numbers of at least 1.
 function componentCounts(name, components) {
   if (components === undefined) return new Float64Array(0);
+  if (ArrayBuffer.isView(components)) components = Array.from(components);
   if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1) || new Set(components).size !== components.length) {
     throw new PatworksError("INVALID_OPTION", `${name} must be a list of distinct whole numbers of at least 1; got ${shown(JSON.stringify(components))}.`);
   }
@@ -2754,19 +2756,23 @@ function matrixInput(value, name) {
  * covariance (n-1) of the calibration `scores` (n x A, { X, rows, cols } or
  * an array of rows). `components`: one or two 1-based score columns (default
  * [1, 2]); `points`: rows of scores to test; `numVertices` (default 241) on
- * the curve. Returns { components, confidence, limit, center, covariance,
- * radii, curve ([x, y] points, or [low, high] for one component), outside
- * (one boolean per point) }.
+ * the curve, at most 100000 (PATworks sets no limit). Returns {
+ * components, confidence, limit, center, covariance, radii, curve ([x, y]
+ * points, or [low, high] for one component), outside (one boolean per
+ * point) }.
  */
 export async function scoreEllipse(scores, options = {}) {
   requireEngine();
   onlyOptions("scoreEllipse()", options, ["components", "confidence", "points", "numVertices"]);
-  const { components = [1, 2], confidence = 0.95, points, numVertices = 241 } = options;
+  const { confidence = 0.95, points, numVertices = 241 } = options;
+  const components = ArrayBuffer.isView(options.components) ? Array.from(options.components) : options.components ?? [1, 2];
   checkConfidence(confidence);
   if (!Array.isArray(components) || !components.every((c) => Number.isInteger(c) && c >= 1)) {
     throw new PatworksError("INVALID_OPTION", `components must be one or two whole numbers of at least 1; got ${shown(JSON.stringify(components))}.`);
   }
-  if (!Number.isInteger(numVertices) || numVertices < 3) throw new PatworksError("INVALID_OPTION", `numVertices must be a whole number of at least 3; got ${shown(numVertices)}.`);
+  if (!Number.isInteger(numVertices) || numVertices < 3 || numVertices > 100000) {
+    throw new PatworksError("INVALID_OPTION", `numVertices must be a whole number from 3 to 100000; got ${shown(numVertices)}.`);
+  }
   const s = matrixInput(scores, "scores");
   const p = points === undefined ? { X: new Float64Array(0), rows: 0, cols: 0 } : matrixInput(points, "points");
   return diagnosticsCall(

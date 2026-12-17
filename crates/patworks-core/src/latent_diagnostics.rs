@@ -419,6 +419,9 @@ fn eig2(a: f64, b: f64, c: f64) -> ([f64; 2], [[f64; 2]; 2]) {
     )
 }
 
+/// The most vertices `score_ellipse` draws (a port limit; PATworks has none).
+pub const MAX_VERTICES: usize = 100_000;
+
 /// PATworks `scoreEllipse(T, Components, Confidence, Points, NumVertices)`
 /// with 0-based `components`.
 pub fn score_ellipse(
@@ -445,6 +448,14 @@ pub fn score_ellipse(
         return Err(Error::new(
             "MATLAB:validators:mustBeGreaterThanOrEqual",
             "NumVertices must be at least 3.",
+        ));
+    }
+    // PATworks sets no upper bound; the curve is allocated here, so a count
+    // near 2^32 would exhaust memory or overflow the allocation.
+    if num_vertices > MAX_VERTICES {
+        return Err(Error::new(
+            "MATLAB:validators:mustBeLessThanOrEqual",
+            format!("NumVertices must be at most {MAX_VERTICES}."),
         ));
     }
     let (n, a) = (scores.rows, scores.cols);

@@ -263,5 +263,91 @@ console.log("\nErrors and contracts:");
   pca.free();
 }
 
+// Options at the binding boundary: typed lists, out-of-range counts and
+// sizes give typed errors, never a trap (which would kill the engine).
+console.log("\nOption bounds:");
+{
+  const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+  const attempt = async (run) => {
+    try {
+      return await run();
+    } catch (error) {
+      return { error };
+    }
+  };
+  const typed = await attempt(() => fitted.regressionInfluence(cal, { components: Float64Array.of(1, 3) }));
+  check("components as a typed array", typed.paths?.map((p) => p.components).join() === "1,3", typed.error?.message);
+  const latentTyped = await attempt(() => fitted.latentDiagnostics(undefined, { components: Int32Array.of(2) }));
+  check("latentDiagnostics components as a typed array", latentTyped.components?.join() === "2", latentTyped.error?.message);
+  const S = Array.from({ length: 10 }, (_, i) => [Math.sin(i), Math.cos(3 * i), i / 10]);
+  const ellipseTyped = await attempt(() => pw.scoreEllipse(S, { components: Int32Array.of(1, 3) }));
+  check("scoreEllipse components as a typed array", ellipseTyped.components?.join() === "1,3", ellipseTyped.error?.message);
+  for (const numVertices of [100001, 2.5, 2 ** 32 + 5]) {
+    await code(`scoreEllipse numVertices ${numVertices}`, () => pw.scoreEllipse(S, { numVertices }), "INVALID_OPTION");
+  }
+  check("scoreEllipse numVertices 100000 is drawn", (await attempt(() => pw.scoreEllipse(S, { numVertices: 100000 }))).curve?.length === 100000);
+  const X = Float64Array.from(S.flat());
+  const none = new Float64Array(0);
+  const raw = (what, run) => {
+    let ok = false;
+    try {
+      run()?.free?.();
+    } catch (error) {
+      ok = !(error instanceof WebAssembly.RuntimeError);
+    }
+    check(`raw ${what}: a typed error, not a trap`, ok);
+  };
+  raw("scoreEllipse numVertices 2^32 + 5", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, none, 0, 0, 2 ** 32 + 5));
+  raw("scoreEllipse numVertices 2^31", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, none, 0, 0, 2 ** 31));
+  raw("scoreEllipse component 2^32 + 1", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2 ** 32 + 1), 0.95, none, 0, 0, 241));
+  raw("scoreEllipse 2^32 + 3 point rows", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, X, 2 ** 32 + 3, 3, 241));
+  const Z = engine.snv(cal.X, cal.rows, cal.cols);
+  const model = engine.PlsModel.fit(Z, cal.y, cal.rows, cal.cols, 3, false);
+  raw("regressionInfluence components 2^32 + 1", () => model.regressionInfluence(Z, cal.rows, cal.y, Float64Array.of(2 ** 32 + 1), false, NaN, false, "[]", none, 0, none, none));
+  raw("regressionInfluence 1e300 rows", () => model.regressionInfluence(Z, 1e300, cal.y, none, false, NaN, false, "[]", none, 0, none, none));
+  raw("sampleDiagnostics response 2^32 + 1", () => model.sampleDiagnostics(Z, cal.rows, cal.y, none, 0, none, 0.95, 2 ** 32 + 1, false, "[]", none, 0, none));
+  raw("latentDiagnostics components 2^32 + 2", () => model.latentDiagnostics(Z, cal.rows, none, 0, none, 0, Float64Array.of(2 ** 32 + 2), 0.95));
+  let message = "";
+  try {
+    model.regressionInfluence(Z, cal.rows, cal.y, none, false, NaN, true, "[]", Z, cal.cols, none, Float64Array.of(40)).free();
+  } catch (error) {
+    message = error.message;
+  }
+  check("raw refit row 40 of 40 refused with the 0-based range", /0 to 39 \(0-based\)/.test(message), message);
+  raw("refit row 2^32 + 1", () => model.regressionInfluence(Z, cal.rows, cal.y, none, false, NaN, true, "[]", Z, cal.cols, none, Float64Array.of(2 ** 32 + 1)));
+  check("the engine still works after the refusals", (await attempt(() => model.predict(Z, cal.rows, 3))).length === cal.rows);
+  model.free();
+  fitted.dispose();
+}
+
+// Glucose (786 x 2729, when tools/convert_glucose.py has written local-data):
+// a PCR large enough for the leading-triplet SVD route passes PATworks'
+// calibration check (its scores are those of transform).
+const glucoseFile = root + "local-data/glucose.json";
+let glucoseMeta = null;
+try {
+  glucoseMeta = JSON.parse(readFileSync(glucoseFile, "utf8"));
+} catch {
+  console.log("\nGlucose: local-data/glucose.json not found, skipped (see tools/convert_glucose.py).");
+}
+if (glucoseMeta) {
+  console.log("\nGlucose, batch 5 held out:");
+  const buffer = readFileSync(root + "local-data/glucose.X.f64");
+  const X = new Float64Array(buffer.buffer, buffer.byteOffset, buffer.length / 8);
+  const data = new pw.Dataset({
+    name: "glucose", axis: Float64Array.from(glucoseMeta.axis), axisName: "nm", axisUnit: "", responseName: "g/L", responseUnit: "",
+    X: Float64Array.from(X), y: Float64Array.from(glucoseMeta.y), ids: glucoseMeta.y.map((_, i) => `G${i + 1}`),
+    roles: glucoseMeta.batch.map((b) => (b === 5 ? "test" : "calibration")), sourceRows: glucoseMeta.y.map((_, i) => i), source: {},
+  });
+  const glucoseCal = data.role("calibration");
+  for (const components of [8, 12]) {
+    const fitted = await pw.pipeline(pw.pcr({ components })).fit(glucoseCal);
+    const cook = await fitted.cooksDistance(glucoseCal);
+    const table = await fitted.sampleDiagnostics(data);
+    check(`raw pcr(${components}): cooksDistance and sampleDiagnostics accept the calibration rows`, cook.rows.every((r) => Number.isFinite(r.cooksDistance)) && table.rows.length === data.rows);
+    fitted.dispose();
+  }
+}
+
 console.log(failures ? `\n${failures} of ${checks} checks FAILED` : `\nAll ${checks} diagnostics checks passed.`);
 process.exit(failures ? 1 : 0);
