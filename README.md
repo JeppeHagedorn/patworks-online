@@ -324,6 +324,61 @@ mode and the script are kept per file (by its SHA-256), and a saved analysis
 names the file it was made from and is refused in another study. *Back to
 beer* returns to the bundled study.
 
+## Your own spectra (JCAMP-DX and SPC)
+
+Instrument exports read straight into the same `Dataset` as a CSV file, one
+row per spectrum, the axis and its unit from the file:
+
+```js
+const pw = await import("./patworks.js");
+// JCAMP-DX (.jdx, .dx, .jcamp): the text of a file, its bytes, or several files.
+const ir = pw.datasets.fromJCAMP(files["sample1.jdx"], { name: "sample1.jdx" });
+const nir = pw.datasets.fromJCAMP([
+  { name: "a.jdx", text: files["a.jdx"] },
+  { name: "b.jdx", text: files["b.jdx"] },
+], { y: [12.1, 13.4], responseName: "moisture", responseUnit: "%" });
+// Galactic/Thermo SPC (.spc): bytes (ArrayBuffer, Uint8Array) or { name, bytes }.
+const raman = pw.datasets.fromSPC({ name: "run1.spc", bytes }, { roles: "test" });
+```
+
+- JCAMP-DX 4.24 and 5.x (IR, NIR, Raman, UV-Vis): `##XYDATA=(X++(Y..Y))`
+  in AFFN or PAC numbers or the compressed ASDF forms (SQZ, DIF with its Y
+  check, DUP), and `##XYPOINTS=(XY..XY)`; `##XFACTOR=` and `##YFACTOR=`
+  are applied; `##NPOINTS=`, `##FIRSTX=`, `##LASTX=` and the X value that
+  starts every data line are checked against the decoded values
+  (`JCAMP_NPOINTS`, `JCAMP_FIRSTX`, `JCAMP_LASTX`, `JCAMP_XCHECK`; a failed Y
+  check is `JCAMP_YCHECK`). The axis name and unit come from `##XUNITS=`
+  (`1/CM` is a wavenumber in `cm^-1`, a Raman shift for Raman data; `NANOMETERS`
+  is a wavelength in `nm`). A compound (`LINK`) file gives one row per
+  spectral block. A peak table is not a spectrum: it is refused
+  (`JCAMP_PEAK_TABLE`), or skipped with `{ peakTables: "skip" }`; `NTUPLES`
+  (NMR, MS) files are refused (`JCAMP_UNSUPPORTED`).
+- SPC, the little-endian new format (version byte 0x4B): one spectrum or a
+  multifile (one row per subfile), an even axis, one explicit X array, or an
+  X array per subfile when they are all identical; float32 or exponent-scaled
+  32- and 16-bit integer values. The old (0x4D) and big-endian (0x4C)
+  formats are refused (`SPC_VERSION`); so is a file whose declared sizes do
+  not fit in it (`TRUNCATED`).
+- Ids are the block titles when every spectrum has one and they differ,
+  otherwise the file name (`run1.spc`) or, for a file with several spectra,
+  the file name and position (`run1.spc#2`); `{ ids: [...] }` sets them.
+  Spectra carry no response unless given: `{ y: [...] }` (one value per
+  row, `null` or `NaN` for missing), with `responseName` and `responseUnit`;
+  `roles` (one role for all, or one per row) and `groups` work as in a CSV
+  file. `axisName` and `axisUnit` override the file's.
+- Several files are read together only when their axes are identical, value
+  for value and in the same unit (`AXIS_MISMATCH` otherwise): spectra are
+  never resampled. The axis must run strictly up or down
+  (`AXIS_NOT_MONOTONIC`).
+- Header fields, block titles, dates and units per spectrum are kept in
+  `dataset.source` (`files`, `spectra`). Files may be up to 64 MB (JCAMP-DX:
+  64 million characters) in all, and at most 50 million values.
+
+The readers follow the PATworks MATLAB readers (`patworks.io.readJCAMP`,
+`readSPC`) in what they accept and refuse. `node tools/check_io.mjs` reads
+the fixtures `tools/make_io_fixtures.py` writes from the format
+specifications and compares every value.
+
 ## Batches: grouped validation and scoring
 
 In process data the independent unit is usually the batch or run, not the
@@ -437,6 +492,10 @@ NODE_PATH=$(npm root -g) node tools/check_page.mjs
 ```
 
 ```bash
+node tools/check_io.mjs
+```
+
+```bash
 python3 tools/convert_glucose.py /path/to/patworks
 ```
 
@@ -451,6 +510,11 @@ node tools/check_glucose.mjs
   `web/analysis.js` the page uses, against the Python reference, and prints
   timings; then the public API on the handoff's Appendix A fixtures and its
   typed errors.
+- `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
+  `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
+  the format specifications, independently of the readers) and compares
+  every value, every error code, every truncated prefix of several files and
+  hundreds of mutated copies (a dataset or a typed error, never a hang).
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
@@ -476,7 +540,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built module), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built module), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |
@@ -524,6 +588,15 @@ identifiers. Indices and fold numbers are 0-based.
 - **A pipeline refuses NaN and infinite output** of any step
   (`patworks:preprocessing:NonFiniteOutput`, naming the row), and a flat
   spectrum before SNV (`FlatSpectrum`); PATworks warns and passes NaN on.
+- **JCAMP-DX and SPC readers** (`jcamp.js`, `spc.js`) follow `readJCAMP`
+  and `readSPC`, with `patworks:io:JCAMPYCheck` as `JCAMP_YCHECK`,
+  `TruncatedFile` as `TRUNCATED` and so on. They also refuse an axis that is
+  not strictly monotonic or has one point (a dataset needs one), read header
+  numbers strictly (`##NPOINTS=1,000` is refused; MATLAB's `str2double`
+  reads 1000), stop a DUP count that would exceed `##NPOINTS=` before
+  expanding it, give no timestamp for an impossible date (MATLAB rolls
+  31 February over), have fixed size limits instead of `MaxBytes`, and no
+  `SortByTime`. Ids are titles or file names (`run1.spc#2`), not full paths.
 - **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as

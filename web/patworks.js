@@ -21,6 +21,8 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { readSpectraCsv } from "./csv.js";
+import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
+import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 
 export const API_VERSION = 1;
 
@@ -266,6 +268,31 @@ export const datasets = {
       throw new PatworksError("INVALID_CSV", error?.message ?? String(error));
     }
   },
+  /**
+   * Spectra from JCAMP-DX files (.jdx, .dx, .jcamp): IR, NIR, Raman, UV-Vis.
+   * `input` is the text of one file, its bytes, { name, text } (or
+   * { name, bytes }), or an array of these: every spectral block of every
+   * file becomes a row, in order. All must share one axis exactly (no
+   * resampling: AXIS_MISMATCH otherwise). Ids are the block titles when they
+   * are all present and different, else "<file name>" (one spectrum in the
+   * file) or "<file name>#<k>". No response unless given. See jcamp.js.
+   * options: { name, peakTables: "error" | "skip", ids, y, responseName,
+   *            responseUnit, roles, groups, groupName, axisName, axisUnit }
+   */
+  fromJCAMP(input, options = {}) {
+    return importSpectra("jcamp", input, options);
+  },
+  /**
+   * Spectra from Galactic/Thermo SPC files (new format 0x4B). `input` is the
+   * bytes of one file (ArrayBuffer, Uint8Array or DataView), { name, bytes },
+   * or an array of these: every subfile of every file becomes a row. Ids are
+   * "<file name>" or "<file name>#<k>"; otherwise as fromJCAMP. See spc.js.
+   * options: { name, ids, y, responseName, responseUnit, roles, groups,
+   *            groupName, axisName, axisUnit }
+   */
+  fromSPC(input, options = {}) {
+    return importSpectra("spc", input, options);
+  },
   /** CSV text of a dataset in the layout fromCSV reads (numbers at full precision). */
   toCSV(dataset) {
     const quote = (text) => (/[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
@@ -291,6 +318,183 @@ export const datasets = {
     return lines.join("\n") + "\n";
   },
 };
+
+// ------------------------------------------------------- instrument files
+
+const IMPORT_OPTIONS = ["name", "ids", "y", "responseName", "responseUnit", "roles", "groups", "groupName", "axisName", "axisUnit"];
+const FORMATS = {
+  jcamp: { noun: "text", options: [...IMPORT_OPTIONS, "peakTables"], limit: JCAMP_LIMITS.characters, unit: "characters" },
+  spc: { noun: "bytes", options: IMPORT_OPTIONS, limit: SPC_LIMITS.bytes, unit: "bytes" },
+};
+
+/** [{ name, data }] from what fromJCAMP / fromSPC were given. */
+function importInputs(format, input, options) {
+  const spec = FORMATS[format];
+  const method = format === "jcamp" ? "fromJCAMP" : "fromSPC";
+  const refuse = (given) => {
+    const what = given === undefined ? "undefined (is the file attached, under that exact name?)" : given === null ? "null" : Array.isArray(given) ? "an empty array" : typeof given;
+    return new PatworksError(
+      format === "jcamp" ? "NO_TEXT" : "NO_BYTES",
+      `${method} needs the ${spec.noun} of a file${format === "jcamp" ? " (or its bytes)" : " (ArrayBuffer or Uint8Array)"}, { name, ${format === "jcamp" ? "text" : "bytes"} } or an array of these; it was given ${what}.`,
+    );
+  };
+  const one = (item, single) => {
+    let name = single ? (options.name ?? null) : null;
+    let data = item;
+    if (item !== null && typeof item === "object" && !ArrayBuffer.isView(item) && !(item instanceof ArrayBuffer) && !Array.isArray(item)) {
+      if (item.name !== undefined && (typeof item.name !== "string" || item.name === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
+      name = item.name ?? name;
+      data = format === "jcamp" ? (item.text ?? item.bytes) : item.bytes;
+    }
+    if (format === "jcamp") {
+      if (typeof data === "string") return { name, data };
+      const view = data !== undefined && data !== null ? viewOf(data) : null;
+      if (!view) throw refuse(data);
+      if (view.byteLength > spec.limit) throw new PatworksError("TOO_LARGE", `The file has ${view.byteLength} bytes; the limit is ${spec.limit}.`);
+      // JCAMP-DX is ASCII; Latin-1 keeps any other byte visible as itself.
+      return { name, data: new TextDecoder("latin1").decode(new Uint8Array(view.buffer, view.byteOffset, view.byteLength)) };
+    }
+    const view = data !== undefined && data !== null ? viewOf(data) : null;
+    if (!view) throw refuse(data);
+    return { name, data: view };
+  };
+  const list = Array.isArray(input) ? input : [input];
+  if (!list.length) throw refuse(input);
+  const files = list.map((item) => one(item, !Array.isArray(input)));
+  files.forEach((file, f) => (file.label = file.name ?? `file${f + 1}`));
+  const total = files.reduce((sum, file) => sum + (format === "jcamp" ? file.data.length : file.data.byteLength), 0);
+  if (total > spec.limit) throw new PatworksError("TOO_LARGE", `The files hold ${total} ${spec.unit} in all; the limit is ${spec.limit}.`);
+  return files;
+}
+
+const describeAxis = (axis, unit) => `${axis.length} points, ${axis[0]} to ${axis[axis.length - 1]}${unit ? ` ${unit}` : ""}`;
+
+/** Read instrument files into a Dataset: rows are spectra, the axis is the files'. */
+function importSpectra(format, input, options) {
+  if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
+  for (const key of Object.keys(options)) {
+    if (!FORMATS[format].options.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${format === "jcamp" ? "fromJCAMP" : "fromSPC"}; the options are ${FORMATS[format].options.join(", ")}.`);
+  }
+  try {
+    const files = importInputs(format, input, options);
+    let cells = format === "jcamp" ? JCAMP_LIMITS.cells : SPC_LIMITS.cells;
+    let rowsLeft = format === "jcamp" ? JCAMP_LIMITS.rows : SPC_LIMITS.rows;
+    const parts = files.map((file) => {
+      const settings = { file: file.name, cells, rows: rowsLeft };
+      if (format === "jcamp") {
+        const read = readJcamp(file.data, { ...settings, peakTables: options.peakTables });
+        cells -= read.spectra.length * read.axis.length;
+        rowsLeft -= read.spectra.length;
+        return {
+          label: file.label,
+          axis: read.axis,
+          axisLabel: read.axisLabel,
+          axisUnit: read.axisUnit,
+          spectra: read.spectra.map(({ y, ...meta }) => ({ y, title: meta.title.replace(/\s+/g, " ").trim(), meta })),
+          meta: { name: file.name, characters: file.data.length, title: read.title, version: read.version, skippedPeakTables: read.skippedPeakTables },
+        };
+      }
+      const read = readSpc(file.data, settings);
+      cells -= read.rows.length * read.axis.length;
+      rowsLeft -= read.rows.length;
+      return {
+        label: file.label,
+        axis: read.axis,
+        axisLabel: read.axisLabel,
+        axisUnit: read.axisUnit,
+        spectra: read.rows.map((y, k) => ({ y, title: "", meta: read.subfiles[k] })),
+        meta: { name: file.name, bytes: file.data.byteLength, ...read.header },
+      };
+    });
+    return spectraDataset(format, parts, options);
+  } catch (error) {
+    if (error instanceof PatworksError) throw error;
+    if (error?.code) throw new PatworksError(error.code, error.message, error.details);
+    throw new PatworksError(format === "jcamp" ? "INVALID_JCAMP" : "INVALID_SPC", error?.message ?? String(error));
+  }
+}
+
+function spectraDataset(format, parts, options) {
+  const first = parts[0];
+  for (const part of parts.slice(1)) {
+    if (!sameAxis(part.axis, first.axis) || part.axisUnit !== first.axisUnit) {
+      throw new PatworksError(
+        "AXIS_MISMATCH",
+        `${part.label} has a different axis (${describeAxis(part.axis, part.axisUnit)}) from ${first.label} (${describeAxis(first.axis, first.axisUnit)}). Spectra are not resampled: open files measured on one axis together, and the others on their own.`,
+        { file: part.label },
+      );
+    }
+  }
+  const axis = first.axis;
+  if (axis.length < 2) throw new PatworksError("NO_AXIS", `${first.label}: the spectra have ${axis.length} point; at least two are needed.`);
+  const step = Math.sign(axis[1] - axis[0]);
+  for (let k = 1; k < axis.length; k++) {
+    if (step === 0 || Math.sign(axis[k] - axis[k - 1]) !== step) {
+      throw new PatworksError("AXIS_NOT_MONOTONIC", `${first.label}: the axis must be strictly increasing or decreasing; it is not at point ${k + 1} (${axis[k - 1]}, ${axis[k]}).`);
+    }
+  }
+  const spectra = parts.flatMap((part) => part.spectra.map((spectrum, k) => ({ ...spectrum, label: part.label, index: k + 1, inFile: part.spectra.length })));
+  const n = spectra.length;
+  const p = axis.length;
+  const X = new Float64Array(n * p);
+  spectra.forEach((spectrum, i) => X.set(spectrum.y, i * p));
+
+  const array = (name, value) => {
+    if (!Array.isArray(value) && !ArrayBuffer.isView(value)) throw new PatworksError("INVALID_OPTION", `${name} must be an array with one entry per spectrum (${n}).`);
+    if (value.length !== n) throw new PatworksError("SHAPE_MISMATCH", `${name} has ${value.length} entries for ${n} spectra.`);
+    return Array.from(value);
+  };
+  let ids;
+  if (options.ids !== undefined) {
+    ids = array("ids", options.ids);
+    if (!ids.every((id) => typeof id === "string" && id.trim() !== "")) throw new PatworksError("INVALID_OPTION", "ids must be non-empty strings.");
+  } else {
+    const titles = spectra.map((s) => s.title);
+    const titled = titles.every((t) => t !== "") && new Set(titles).size === n;
+    ids = titled ? titles : spectra.map((s) => (s.inFile === 1 ? s.label : `${s.label}#${s.index}`));
+  }
+  const seen = new Map();
+  ids.forEach((id, i) => {
+    if (seen.has(id)) {
+      throw new PatworksError("DUPLICATE_ID", `The id "${id}" is given to spectrum ${seen.get(id) + 1} and spectrum ${i + 1} (are two files called the same?). Pass { ids: [...] } or give the files different names.`, { id });
+    }
+    seen.set(id, i);
+  });
+  let y = new Float64Array(n).fill(NaN);
+  if (options.y !== undefined) {
+    y = Float64Array.from(array("y", options.y), (v, i) => {
+      if (v === null || v === undefined) return NaN;
+      if (typeof v !== "number") throw new PatworksError("INVALID_OPTION", `y[${i}] is ${JSON.stringify(v)}, not a number (use NaN or null for a missing value).`);
+      return v;
+    });
+  }
+  const roles = typeof options.roles === "string" || options.roles === undefined ? new Array(n).fill(options.roles ?? "calibration") : array("roles", options.roles);
+  roles.forEach((role, i) => {
+    if (role !== "calibration" && role !== "test") throw new PatworksError("UNKNOWN_ROLE", `The role of spectrum ${i + 1} ("${role}") is not calibration or test.`);
+  });
+  const groups = options.groups === undefined ? null : array("groups", options.groups);
+  return new Dataset({
+    name: options.name ?? (parts.length > 1 ? `${parts.length} ${format === "jcamp" ? "JCAMP-DX" : "SPC"} files` : (first.meta.name ?? "imported")),
+    axis,
+    axisName: options.axisName ?? first.axisLabel,
+    axisUnit: options.axisUnit ?? first.axisUnit,
+    responseName: options.responseName ?? (options.y !== undefined ? "response" : ""),
+    responseUnit: options.responseUnit ?? "",
+    X,
+    y,
+    ids,
+    roles,
+    groups,
+    groupName: groups ? (options.groupName ?? "group") : null,
+    sourceRows: spectra.map((_, i) => i),
+    source: {
+      format,
+      file: parts[0].meta.name,
+      files: parts.map((part) => part.meta),
+      spectra: spectra.map((s) => ({ file: s.label, index: s.index, ...s.meta })),
+    },
+  });
+}
 
 // ------------------------------------------------------------------ steps
 

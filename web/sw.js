@@ -21,6 +21,8 @@ const ASSETS = [
   "plot.js",
   "patworks.js",
   "csv.js",
+  "jcamp.js",
+  "spc.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",
