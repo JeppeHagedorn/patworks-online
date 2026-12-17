@@ -242,7 +242,7 @@ export class Dataset {
    */
   assignRoles(selection, { selected = "calibration", rest = "test" } = {}) {
     for (const role of [selected, rest]) {
-      if (!(role in ROLE_PREFIX)) throw new PatworksError("INVALID_OPTION", `Roles must be "calibration" or "test"; got "${role}".`);
+      if (!Object.hasOwn(ROLE_PREFIX, role)) throw new PatworksError("INVALID_OPTION", `Roles must be "calibration" or "test"; got "${role}".`);
     }
     if (!Array.isArray(selection?.ids) || !Array.isArray(selection?.testIds)) {
       throw new PatworksError("INVALID_OPTION", "assignRoles needs a selection with ids and testIds (the result of selectSamples).");
@@ -506,6 +506,78 @@ class FittedPipeline {
     // their axis values: coef has one value per kept column.
     this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
     this.outputAxis = prepared.axis;
+    // The preprocessed calibration rows: the outlier limits come from them.
+    this.calibration = { X: Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
+  }
+
+  /**
+   * Outlier statistics against this model (patworks.outliers: Hotelling T²
+   * with N-1 score variances, Q residual, DModX), with limits at
+   * `confidence` set by the calibration rows: T² for a new row (Tracy, Young &
+   * Mason) and for a calibration row, Q by Jackson-Mudholkar, Box's
+   * chi-square and the percentile, DModX by its F limit.
+   *
+   * Every row of `dataset` is scored as a new sample. Rows are never
+   * recognised as calibration rows by their ids (two files can share ids
+   * such as R1): call diagnostics() with no dataset, or pass
+   * { cohort: "calibration" } with the calibration rows themselves, to score
+   * the model's own rows (T² against the calibration-row limit, DModX with
+   * the workset correction, as PATworks' sampleDiagnostics).
+   */
+  async diagnostics(dataset, { confidence = 0.95, cohort = "new" } = {}) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${confidence}.`);
+    if (cohort !== "new" && cohort !== "calibration") throw new PatworksError("INVALID_OPTION", `cohort must be "new" or "calibration"; got "${cohort}".`);
+    const cal = this.calibration;
+    const own = dataset === undefined || dataset === null || cohort === "calibration";
+    let X = cal.X;
+    let rows = cal.rows;
+    let ids = cal.ids;
+    if (dataset !== undefined && dataset !== null) {
+      if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+      requireFinite(dataset);
+      X = dataset.X;
+      if (this.preprocessor) {
+        checkFlat(this.steps.slice(0, -1), dataset);
+        try {
+          X = this.preprocessor.transform(X, dataset.rows);
+        } catch (error) {
+          throw preprocessError(error, dataset);
+        }
+      }
+      rows = dataset.rows;
+      ids = dataset.ids;
+      if (own) {
+        // The calibration rows themselves: same ids in the same order and the same spectra.
+        const same = rows === cal.rows && ids.every((id, i) => id === cal.ids[i]) && X.every((v, i) => v === cal.X[i]);
+        if (!same) {
+          throw new PatworksError("NOT_CALIBRATION", "cohort \"calibration\" needs the exact rows the model was fitted on (same ids, order and spectra).");
+        }
+      }
+    }
+    const out = engineCall("DIAGNOSTICS_FAILED", () =>
+      this.model.outliers(cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence),
+    );
+    try {
+      const [t2, t2Calibration, q, qChiSquare, qPercentile, dmodx] = out.limits;
+      const limits = { t2, t2Calibration, q, qChiSquare, qPercentile, dmodx };
+      const T2 = own ? out.t2 : out.t2Other;
+      const Q = own ? out.q : out.qOther;
+      const D = own ? out.dmodx : out.dmodxOther;
+      const t2Limit = own ? t2Calibration : t2;
+      const result = ids.map((id, i) => {
+        const row = { id, cohort: own ? "calibration" : "new", t2: T2[i], q: Q[i], dmodx: D[i] };
+        row.t2Ratio = row.t2 / t2Limit;
+        row.qRatio = row.q / q;
+        row.dmodxRatio = row.dmodx / dmodx;
+        // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
+        row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
+        return row;
+      });
+      return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result };
+    } finally {
+      out.free();
+    }
   }
 
   /** Predict every row of `dataset`; it must be on the training axis. */
@@ -770,7 +842,9 @@ const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "scal
  *   by          "group": select whole groups (dataset.groups) by their mean
  *   included    ids of the candidate rows (default every row); a group must
  *               be included or left out whole
- * Steps and the PCA are fitted on the candidate rows.
+ * Steps, the PCA and the checks for missing values and flat spectra apply
+ * to the candidate rows only; rows outside `included` play no part (PATworks
+ * requires every row of X to be finite).
  *
  * Returns ids (selected, in dataset order), order (selected ids in the order
  * they were picked), testIds (candidates not selected: DUPLEX's test set),
@@ -820,54 +894,61 @@ export async function selectSamples(dataset, options = {}) {
   }
   const codeOf = new Map();
   const groupCodes = by === "group" ? Uint32Array.from(dataset.groups, (g) => (codeOf.has(g) ? codeOf.get(g) : (codeOf.set(g, codeOf.size), codeOf.size - 1))) : new Uint32Array(0);
-  // (With groups the engine checks the count, after refusing a group that
-  // `included` cuts, in PATworks' order.)
-  if (by !== "group" && count > candidates.length) {
+  // Count against the candidate units. With groups, a group that `included`
+  // cuts is refused first (by the engine), in PATworks' order.
+  if (by === "group") {
+    const isCandidate = new Uint8Array(dataset.rows);
+    candidates.forEach((i) => (isCandidate[i] = 1));
+    const inside = new Set(candidates.map((i) => dataset.groups[i]));
+    const cut = dataset.groups.some((g, i) => inside.has(g) && !isCandidate[i]);
+    if (!cut && count > inside.size) {
+      throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${inside.size} candidate groups.`);
+    }
+  } else if (count > candidates.length) {
     throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${candidates.length} candidate rows.`);
   }
 
-  // The coordinates the distances are measured in, for every row.
-  let X;
+  // The coordinates the distances are measured in, computed for the
+  // candidate rows only: rows outside `included` are never checked,
+  // preprocessed or projected (a flat or missing spectrum there is no error).
+  const fitRows = candidates.length === dataset.rows ? dataset : dataset.take(candidates);
+  let Xc;
   let cols;
   if (on === "y") {
-    const bad = dataset.ids.filter((_, i) => !Number.isFinite(dataset.y[i]));
+    const bad = fitRows.ids.filter((_, i) => !Number.isFinite(fitRows.y[i]));
     if (bad.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${bad.join(", ")}.`, { ids: bad });
-    X = Float64Array.from(dataset.y);
+    Xc = Float64Array.from(fitRows.y);
     cols = 1;
   } else {
-    requireFinite(dataset);
-    const fitRows = candidates.length === dataset.rows ? dataset : dataset.take(candidates);
-    X = dataset.X;
-    cols = dataset.cols;
+    requireFinite(fitRows);
+    Xc = fitRows.X;
+    cols = fitRows.cols;
     if (steps.length) {
       const prepared = fitPreprocessing(steps, fitRows);
-      try {
-        cols = prepared.cols;
-        if (fitRows === dataset) {
-          X = prepared.X;
-        } else {
-          // Fitted on the candidates, applied to every row.
-          checkFlat(steps, dataset);
-          try {
-            X = prepared.handle.transform(dataset.X, dataset.rows);
-          } catch (error) {
-            throw preprocessError(error, dataset);
-          }
-        }
-      } finally {
-        prepared.handle?.free();
-      }
+      prepared.handle?.free();
+      Xc = prepared.X;
+      cols = prepared.cols;
     }
     if (on === "scores") {
-      const fitX = fitRows === dataset ? X : Float64Array.from(candidates.flatMap((i) => Array.from(X.subarray(i * cols, (i + 1) * cols))));
-      const pca = engineCall("COMPONENTS_UNAVAILABLE", () => engine.PcaModel.fit(fitX, candidates.length, cols, components));
+      const limit = Math.min(fitRows.rows, cols);
+      if (components > limit) {
+        throw new PatworksError("COMPONENTS_UNAVAILABLE", `components (${components}) exceeds min(candidate rows, variables) = ${limit}.`);
+      }
+      const pca = engineCall("COMPONENTS_UNAVAILABLE", () => engine.PcaModel.fit(Xc, fitRows.rows, cols, components));
       try {
-        X = pca.transform(X, dataset.rows);
+        Xc = pca.scores;
         cols = components;
       } finally {
         pca.free();
       }
     }
+  }
+  // Every row for the engine; rows outside `included` are zeros, which it
+  // never uses (the centre and distances come from the candidates alone).
+  let X = Xc;
+  if (fitRows !== dataset) {
+    X = new Float64Array(dataset.rows * cols);
+    candidates.forEach((row, k) => X.set(Xc.subarray(k * cols, (k + 1) * cols), row * cols));
   }
 
   let out;

@@ -12,14 +12,11 @@ pub struct Mat {
 
 impl Mat {
     pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self> {
-        if data.len() != rows * cols {
+        // checked: rows * cols can overflow usize on wasm32 (2^31 x 2 is 0).
+        if rows.checked_mul(cols) != Some(data.len()) {
             return Err(Error::new(
                 "patworks:arguments:Size",
-                format!(
-                    "Expected {rows} x {cols} = {} values, received {}.",
-                    rows * cols,
-                    data.len()
-                ),
+                format!("Expected {rows} x {cols} values, received {}.", data.len()),
             ));
         }
         Ok(Self { rows, cols, data })

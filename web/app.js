@@ -1102,6 +1102,23 @@ function update() {
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
   $("pca-hint").textContent =
     `Coloured by ${info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${corrected} spectra.`;
+  {
+    const flags = outlierFlags();
+    const named = (set) => flags[set].flatMap((f, i) => (f ? [idOf(set, i)] : []));
+    const cal = named("cal");
+    const test = hasTest() ? named("test") : [];
+    const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
+    const undefinedLimits = [
+      ...(Number.isFinite(result.outliers.limits.t2) ? [] : ["T²"]),
+      ...(Number.isFinite(result.outliers.limits.q) ? [] : ["Q (the calibration residuals are numerically zero)"]),
+    ];
+    $("outliers-hint").textContent =
+      `The ${lv}-LV PLS model; dashed lines are 95 % limits (T² for a calibration and for a new ${info().noun}, Q by Jackson–Mudholkar). ` +
+      (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
+      (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
+      (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
+      " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
+  }
   $("coef-hint").textContent =
     `${lv} latent variable${lv > 1 ? "s" : ""}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.`;
   $("spectra-hint").textContent =
@@ -1675,6 +1692,90 @@ function hoverScores(position, chart) {
   setHover({ set: best.set, index: best.index });
 }
 
+// ---------------------------------------------------------------- outliers
+
+function outlierPoints() {
+  const o = result.outliers;
+  return { cal: { x: o.t2, y: o.q }, test: { x: o.t2Test, y: o.qTest } };
+}
+
+/** Rows beyond the T² or the Q limit, per set: calibration rows against the
+ * calibration-row T² limit, test rows against the new-row limit (PATworks
+ * sampleDiagnostics). A NaN limit flags nothing. */
+function outlierFlags() {
+  const o = result.outliers;
+  const beyond = (t2, q, t2Limit) => Array.from(t2, (v, i) => v > t2Limit || q[i] > o.limits.q);
+  return { cal: beyond(o.t2, o.q, o.limits.t2Calibration), test: beyond(o.t2Test, o.qTest, o.limits.t2) };
+}
+
+function drawOutliers(ctx, chart) {
+  const theme = chart.theme;
+  const p = chart.plot;
+  const o = result.outliers;
+  ctx.strokeStyle = theme.ink2;
+  ctx.fillStyle = theme.ink2;
+  ctx.lineWidth = 1;
+  ctx.font = `11px ${theme.font}`;
+  const vertical = (value, label, dash, offset) => {
+    if (!Number.isFinite(value)) return;
+    const x = Math.round(chart.sx(value)) + 0.5;
+    if (x < p.x || x > p.x + p.w) return;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.moveTo(x, p.y);
+    ctx.lineTo(x, p.y + p.h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.save();
+    ctx.translate(x - 4, p.y + 4 + offset);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "right";
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+  };
+  // Calibration rows are judged against the calibration-row limit, new rows against the new-row one.
+  vertical(o.limits.t2Calibration, "T² cal", [2, 3], 0);
+  vertical(o.limits.t2, "T² new", [5, 4], 0);
+  if (Number.isFinite(o.limits.q)) {
+    const y = Math.round(chart.sy(o.limits.q)) + 0.5;
+    if (y >= p.y && y <= p.y + p.h) {
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(p.x, y);
+      ctx.lineTo(p.x + p.w, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.textAlign = "right";
+      ctx.fillText("Q limit", p.x + p.w - 4, y - 4);
+    }
+  }
+  const points = outlierPoints();
+  for (const set of visibleSets()) {
+    const { x: xs, y: ys } = points[set];
+    for (let i = 0; i < xs.length; i++) {
+      marker(ctx, set === "cal" ? "circle" : "diamond", chart.sx(xs[i]), chart.sy(ys[i]), 4.5, extractColour(set, i, theme), theme.surface);
+    }
+  }
+}
+
+function hoverOutliers(position, chart) {
+  const points = outlierPoints();
+  const best = position.inside ? nearestPoint(points, visibleSets(), position, chart) : null;
+  if (!best) return clearHover();
+  const o = result.outliers;
+  const t2 = points[best.set].x[best.index];
+  const q = points[best.set].y[best.index];
+  const dmodx = (best.set === "cal" ? o.dmodx : o.dmodxTest)[best.index];
+  const share = (value, limit) => (Number.isFinite(limit) ? `${value.toPrecision(3)} (${(value / limit).toFixed(2)} × limit)` : `${value.toPrecision(3)} (limit undefined)`);
+  showTip(position, beerName(best.set, best.index), [
+    [capital(info().responseName), extractText(best.set, best.index)],
+    [`Hotelling T² (${o.components} LV)`, share(t2, best.set === "cal" ? o.limits.t2Calibration : o.limits.t2)],
+    ["Q residual", share(q, o.limits.q)],
+    ["DModX", share(dmodx, o.limits.dmodx)],
+  ]);
+  setHover({ set: best.set, index: best.index });
+}
+
 // ---------------------------------------------------------------- coefficients
 
 function drawCoef(ctx, chart) {
@@ -1764,6 +1865,13 @@ function renderAll() {
     padded(...extent(sets.map((set) => scores[set].y)), 0.08),
   );
 
+  const flagged = outlierPoints();
+  const o = result.outliers;
+  const finiteMax = (values) => Math.max(0, ...values.filter(Number.isFinite));
+  charts.outliers.setDomain(
+    [0, finiteMax([o.limits.t2, o.limits.t2Calibration, ...sets.flatMap((set) => Array.from(flagged[set].x))]) * 1.08 || 1],
+    [0, finiteMax([o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))]) * 1.08 || 1],
+  );
   charts.coef.setDomain([result.axis[0], result.axis[result.p - 1]], padded(...extent([pls.coef, [0]]), 0.06));
   for (const chart of Object.values(charts)) chart.render();
 }
@@ -1840,6 +1948,15 @@ function createCharts() {
     onMove: (position) => hoverScores(position, charts.scores),
     onLeave: clearHover,
     onClick: (position) => selectNearest(scorePoints(), visibleSets(), position, charts.scores),
+  });
+  charts.outliers = new Chart($("chart-outliers"), {
+    xLabel: () => `Hotelling T² (${result.outliers.components} LV)`,
+    yLabel: () => "Q residual",
+    draw: drawOutliers,
+    overlay: (ctx, chart) => ringMarked(ctx, chart, outlierPoints(), visibleSets()),
+    onMove: (position) => hoverOutliers(position, charts.outliers),
+    onLeave: clearHover,
+    onClick: (position) => selectNearest(outlierPoints(), visibleSets(), position, charts.outliers),
   });
   charts.coef = new Chart($("chart-coef"), {
     xLabel: axisLabel,
@@ -2419,9 +2536,10 @@ async function start(saved) {
   globalThis.patworksPage = {
     state: () => structuredClone(state),
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
+    outliers: () => result?.outliers ?? null,
     point(chartName, set, index) {
       const chart = charts[chartName];
-      const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints }[chartName]?.();
+      const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints, outliers: outlierPoints }[chartName]?.();
       const rect = chart.canvas.getBoundingClientRect();
       if (points) return { x: rect.left + chart.sx(points[set].x[index]), y: rect.top + chart.sy(points[set].y[index]) };
       const source = spectraSource();

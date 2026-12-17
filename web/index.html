@@ -188,6 +188,16 @@
 
     <section class="card">
       <div class="card-head">
+        <div><h2>Outliers: Q residual against Hotelling T²</h2><p class="hint" id="outliers-hint"></p></div>
+        <div class="card-tools">
+          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="test-only"><i class="key diamond ink"></i>Test</span><span><i class="key dash ink"></i>95 % limits</span></div>
+        </div>
+      </div>
+      <canvas id="chart-outliers" class="chart" role="img" aria-label="Q residual against Hotelling T² of the PLS model, with 95 % limits"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
         <div><h2>Regression coefficients</h2><p class="hint" id="coef-hint"></p></div>
       </div>
       <canvas id="chart-coef" class="chart" role="img" aria-label="PLS regression coefficients against wavelength"></canvas>

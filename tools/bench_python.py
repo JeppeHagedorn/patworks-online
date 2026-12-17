@@ -157,11 +157,37 @@ def cv5_msc(X, y):
     return out, full.predict(prepare(X))
 
 
+def outliers_pls8(X, y):
+    """T², Q (Jackson-Mudholkar, Box, percentile) and DModX of an 8-LV PLS1,
+    with the residual covariance eigenvalues from numpy.linalg.eigvalsh."""
+    from scipy import stats
+    model = PLS(algorithm=1, scale_X=False, scale_Y=False)
+    model.fit(X, y, 8)
+    n, k = X.shape
+    mean = X.mean(axis=0)
+    t = (X - mean) @ model.R
+    t2 = (t ** 2 / t.var(axis=0, ddof=1)).sum(axis=1)
+    residual = X - (t @ model.P.T + mean)
+    q = (residual ** 2).sum(axis=1)
+    centred = residual - residual.mean(axis=0)
+    small = centred @ centred.T if n <= k else centred.T @ centred
+    eig = np.linalg.eigvalsh(small / (n - 1))
+    t1, t2s, t3 = (np.sum(eig ** j) for j in (1, 2, 3))
+    h0 = 1 - 2 * t1 * t3 / (3 * t2s ** 2)
+    z = stats.norm.ppf(0.95)
+    jm = t1 * (1 + z * h0 * np.sqrt(2 * t2s) / t1 + t2s * h0 * (h0 - 1) / t1 ** 2) ** (1 / h0)
+    box = t2s / t1 * stats.chi2.ppf(0.95, t1 ** 2 / t2s)
+    pct = np.percentile(q, 95)
+    dmodx = np.sqrt((q / (k - 8)) / (q.sum() / ((n - 9) * (k - 8))))
+    limits = (stats.f.ppf(0.95, 8, n - 8), stats.f.ppf(0.95, k - 8, (n - 9) * (k - 8)))
+    return t2, q, dmodx, jm, box, pct, limits
+
+
 def main():
     large = "--large" in sys.argv
     out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
     results = []
-    print(f"{'workload':<12}" + "".join(f"{k:>14}" for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6", "sg15_d1", "msc", "cv5_msc_pls10")) + "   (median ms)")
+    print(f"{'workload':<12}" + "".join(f"{k:>14}" for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6", "sg15_d1", "msc", "cv5_msc_pls10", "outliers_pls8")) + "   (median ms)")
     for name, n, p, is_large in WORKLOADS:
         if is_large and not large:
             continue
@@ -178,9 +204,10 @@ def main():
             "sg15_d1": timed(lambda: savgol_filter(X, 15, 2, deriv=1, mode="nearest", axis=1)),
             "msc": timed(lambda: msc_fit(X)(X)),
             "cv5_msc_pls10": timed(lambda: cv5_msc(X, y)),
+            "outliers_pls8": timed(lambda: outliers_pls8(X, y)),
         }
         cell = lambda t: f"{'skipped':>14}" if t is None else f"{t['median']:>14.2f}" if t["median"] < 10 else f"{t['median']:>14.0f}"  # noqa: E731
-        print(f"{name:<12}" + "".join(cell(timings[k]) for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6", "sg15_d1", "msc", "cv5_msc_pls10")))
+        print(f"{name:<12}" + "".join(cell(timings[k]) for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6", "sg15_d1", "msc", "cv5_msc_pls10", "outliers_pls8")))
         results.append({"workload": name, "n": n, "p": p, "timings": timings, "checksum": checksum(X, y)})
     if out:
         cpu = next((line.split(":", 1)[1].strip() for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")), platform.processor())

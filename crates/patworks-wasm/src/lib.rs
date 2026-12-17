@@ -685,7 +685,8 @@ impl SelectionOutput {
     }
 }
 
-/// Pick `count` rows (or groups) of `x` that cover it evenly. `method` is
+/// Pick `count` rows (or groups) of `x` that cover it evenly (`count` a
+/// whole number, taken as f64 so that it cannot wrap). `method` is
 /// "kennard-stone" or "duplex"; `groups` holds one integer code per row, or
 /// is empty for none; `included` lists the candidate rows (0-based), empty
 /// for every row, as PATworks' `IncludedRows`.
@@ -695,12 +696,25 @@ pub fn select_samples(
     x: &[f64],
     rows: usize,
     cols: usize,
-    count: usize,
+    count: f64,
     method: &str,
     groups: &[u32],
     included: &[u32],
     scale: bool,
 ) -> Result<SelectionOutput, JsError> {
+    // A number, not usize: wasm-bindgen would wrap a count of 2^32 or more.
+    if !(count.is_finite() && count >= 0.0 && count.fract() == 0.0) {
+        return Err(js_error(core::Error::new(
+            "MATLAB:validators:mustBeInteger",
+            format!("count must be a whole number of at least 0; got {count}."),
+        )));
+    }
+    // Above usize::MAX it exceeds any unit count: the engine refuses it.
+    let count = if count > usize::MAX as f64 {
+        usize::MAX
+    } else {
+        count as usize
+    };
     let groups: Vec<usize> = groups.iter().map(|g| *g as usize).collect();
     let included: Vec<usize> = included.iter().map(|i| *i as usize).collect();
     let options = core::SelectionOptions {
@@ -716,4 +730,145 @@ pub fn select_samples(
     core::select_samples(&matrix(x, rows, cols)?, count, &options)
         .map(SelectionOutput)
         .map_err(js_error)
+}
+
+/// Outlier statistics of calibration and other rows against a fitted
+/// model, with their limits. Port of `patworks.outliers.HotellingT2`,
+/// `QResiduals` and `DModX` (the model is fitted on the calibration rows,
+/// which are also the detectors' calibration rows).
+#[wasm_bindgen]
+pub struct OutlierOutput {
+    t2: Vec<f64>,
+    t2_other: Vec<f64>,
+    q: Vec<f64>,
+    q_other: Vec<f64>,
+    dmodx: Vec<f64>,
+    dmodx_other: Vec<f64>,
+    limits: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl OutlierOutput {
+    /// Hotelling T² of the calibration rows.
+    #[wasm_bindgen(getter)]
+    pub fn t2(&self) -> Vec<f64> {
+        self.t2.clone()
+    }
+    #[wasm_bindgen(getter, js_name = t2Other)]
+    pub fn t2_other(&self) -> Vec<f64> {
+        self.t2_other.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn q(&self) -> Vec<f64> {
+        self.q.clone()
+    }
+    #[wasm_bindgen(getter, js_name = qOther)]
+    pub fn q_other(&self) -> Vec<f64> {
+        self.q_other.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn dmodx(&self) -> Vec<f64> {
+        self.dmodx.clone()
+    }
+    #[wasm_bindgen(getter, js_name = dmodxOther)]
+    pub fn dmodx_other(&self) -> Vec<f64> {
+        self.dmodx_other.clone()
+    }
+    /// [T² new-row limit, T² calibration-row limit, Q Jackson-Mudholkar,
+    /// Q chi-square (Box), Q percentile, DModX limit].
+    #[wasm_bindgen(getter)]
+    pub fn limits(&self) -> Vec<f64> {
+        self.limits.clone()
+    }
+}
+
+fn outliers_of(
+    model: core::outliers::Latent,
+    x: &Mat,
+    other: &Mat,
+    confidence: f64,
+) -> Result<OutlierOutput, JsError> {
+    use core::outliers::{DModX, HotellingT2, QLimit, QResiduals};
+    let e = js_error;
+    let t2 = HotellingT2::fit(model, confidence).map_err(e)?;
+    let [q_jm, q_chi, q_pct] = QResiduals::limits(model, x, confidence).map_err(e)?;
+    let q = QResiduals {
+        method: QLimit::JacksonMudholkar,
+        confidence,
+        critical_value: q_jm,
+    };
+    let dmodx = DModX::fit(model, x, true, confidence).map_err(e)?;
+    let none = other.rows == 0;
+    Ok(OutlierOutput {
+        t2: t2.statistics(model, x).map_err(e)?,
+        t2_other: if none {
+            Vec::new()
+        } else {
+            t2.statistics(model, other).map_err(e)?
+        },
+        q: q.statistics(model, x).map_err(e)?,
+        q_other: if none {
+            Vec::new()
+        } else {
+            q.statistics(model, other).map_err(e)?
+        },
+        // Calibration rows as the workset (SIMCA correction), others as new rows.
+        dmodx: dmodx.statistics(model, x, true).map_err(e)?,
+        dmodx_other: if none {
+            Vec::new()
+        } else {
+            dmodx.statistics(model, other, false).map_err(e)?
+        },
+        limits: vec![
+            t2.prediction_limit,
+            t2.calibration_limit,
+            q_jm,
+            q_chi,
+            q_pct,
+            dmodx.critical_value,
+        ],
+    })
+}
+
+#[wasm_bindgen]
+impl PlsModel {
+    /// Outlier statistics of the calibration rows `x` (those the model was
+    /// fitted on) and of `other` rows, with limits at `confidence`.
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: usize,
+        other: &[f64],
+        other_rows: usize,
+        confidence: f64,
+    ) -> Result<OutlierOutput, JsError> {
+        let cols = self.0.x_mean.len();
+        outliers_of(
+            core::outliers::Latent::Pls(&self.0),
+            &matrix(x, rows, cols)?,
+            &matrix(other, other_rows, cols)?,
+            confidence,
+        )
+    }
+}
+
+#[wasm_bindgen]
+impl PcaModel {
+    /// As `PlsModel.outliers`, for the PCA model.
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: usize,
+        other: &[f64],
+        other_rows: usize,
+        confidence: f64,
+    ) -> Result<OutlierOutput, JsError> {
+        let cols = self.0.mean.len();
+        outliers_of(
+            core::outliers::Latent::Pca(&self.0),
+            &matrix(x, rows, cols)?,
+            &matrix(other, other_rows, cols)?,
+            confidence,
+        )
+    }
 }
