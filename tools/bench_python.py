@@ -32,6 +32,7 @@ import numpy as np  # noqa: E402
 import sklearn  # noqa: E402
 import threadpoolctl  # noqa: E402
 from ikpls.numpy import PLS  # noqa: E402
+from scipy.signal import savgol_filter  # noqa: E402
 from sklearn.decomposition import PCA  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -131,11 +132,36 @@ def cv5(X, y):
     return out, full.predict(X)
 
 
+def msc_fit(X):
+    """MSC fitted on X (mean reference), as a function of new rows."""
+    design = np.column_stack([X.mean(axis=0), np.ones(X.shape[1])])
+
+    def apply(A):
+        coef = np.linalg.lstsq(design, A.T, rcond=None)[0]
+        return (A - coef[1][:, None]) / coef[0][:, None]
+    return apply
+
+
+def cv5_msc(X, y):
+    folds = np.arange(len(y)) % 5
+    out = np.empty((10, len(y)))
+    for f in range(5):
+        hold = folds == f
+        prepare = msc_fit(X[~hold])
+        model = PLS(algorithm=1, scale_X=False, scale_Y=False)
+        model.fit(prepare(X[~hold]), y[~hold], 10)
+        out[:, hold] = model.predict(prepare(X[hold])).reshape(10, -1)
+    prepare = msc_fit(X)
+    full = PLS(algorithm=1, scale_X=False, scale_Y=False)
+    full.fit(prepare(X), y, 10)
+    return out, full.predict(prepare(X))
+
+
 def main():
     large = "--large" in sys.argv
     out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
     results = []
-    print(f"{'workload':<12}{'snv':>14}{'pls10_fit':>14}{'pls10_predict':>14}{'cv5_pls10':>14}{'pca6':>14}   (median ms)")
+    print(f"{'workload':<12}" + "".join(f"{k:>14}" for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6", "sg15_d1", "msc", "cv5_msc_pls10")) + "   (median ms)")
     for name, n, p, is_large in WORKLOADS:
         if is_large and not large:
             continue
@@ -149,9 +175,12 @@ def main():
             "cv5_pls10": timed(lambda: cv5(X, y)),
             "pca6": None if n * n * p > 3e9 else timed(lambda: PCA(n_components=6, svd_solver="full").fit(X)),
             "pca6_sklearn_default": None if n * n * p > 3e9 else timed(lambda: PCA(n_components=6).fit(X)),
+            "sg15_d1": timed(lambda: savgol_filter(X, 15, 2, deriv=1, mode="nearest", axis=1)),
+            "msc": timed(lambda: msc_fit(X)(X)),
+            "cv5_msc_pls10": timed(lambda: cv5_msc(X, y)),
         }
         cell = lambda t: f"{'skipped':>14}" if t is None else f"{t['median']:>14.2f}" if t["median"] < 10 else f"{t['median']:>14.0f}"  # noqa: E731
-        print(f"{name:<12}" + "".join(cell(timings[k]) for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6")))
+        print(f"{name:<12}" + "".join(cell(timings[k]) for k in ("snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6", "sg15_d1", "msc", "cv5_msc_pls10")))
         results.append({"workload": name, "n": n, "p": p, "timings": timings, "checksum": checksum(X, y)})
     if out:
         cpu = next((line.split(":", 1)[1].strip() for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")), platform.processor())

@@ -125,6 +125,11 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .segmented input:checked + label { background: var(--wash); color: var(--accent); font-weight: 600; }
 .segmented input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
 .segmented.small { height: 28px; font-size: 13px; }
+.control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.control-row .segmented { flex: none; }
+.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.inline-field input { width: 56px; }
+.inline-field input:disabled { opacity: 0.5; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }

@@ -4,6 +4,8 @@
 //!
 //!     cargo run --release -p patworks-core --example bench -- [--large] [--out bench/results/native.json]
 
+use patworks_core::json::Value;
+use patworks_core::pipeline::{cross_validate_pipeline_pls, Preprocessing};
 use patworks_core::splits::SplitMethod;
 use patworks_core::{cross_validate_pls, make_fold_ids, snv, Mat, Pca, Pls};
 use std::time::Instant;
@@ -139,8 +141,16 @@ fn main() {
     ];
     let mut json = Vec::new();
     println!(
-        "{:<12}{:>14}{:>14}{:>14}{:>14}{:>14}   (median ms)",
-        "workload", "snv", "pls10_fit", "pls10_predict", "cv5_pls10", "pca6"
+        "{:<12}{:>14}{:>14}{:>14}{:>14}{:>14}{:>14}{:>14}{:>14}   (median ms)",
+        "workload",
+        "snv",
+        "pls10_fit",
+        "pls10_predict",
+        "cv5_pls10",
+        "pca6",
+        "sg15_d1",
+        "msc",
+        "cv5_msc_pls10"
     );
     for (name, n, p, is_large) in workloads {
         if is_large && !large {
@@ -179,6 +189,26 @@ fn main() {
                 Some(time(|| drop(Pca::fit(&x, Some(6)).unwrap())))
             },
         ));
+        // Preprocessing, as web/bench-core.js specifies it.
+        let chain = |json: &str| Preprocessing::from_json(&Value::parse(json).unwrap()).unwrap();
+        let sg = chain(
+            r#"[{"step":"SavGol","Window":15,"PolyOrder":2,"Derivative":1,"PaddingMode":"nearest"}]"#,
+        );
+        let msc = chain(r#"[{"step":"MSC"}]"#);
+        timings.push((
+            "sg15_d1",
+            Some(time(|| drop(sg.fit_transform(&x, None).unwrap()))),
+        ));
+        timings.push((
+            "msc",
+            Some(time(|| drop(msc.fit_transform(&x, None).unwrap()))),
+        ));
+        timings.push((
+            "cv5_msc_pls10",
+            Some(time(|| {
+                drop(cross_validate_pipeline_pls(&x, &y, None, &msc, &folds, 10, false).unwrap())
+            })),
+        ));
         let cell = |t: &Option<Timing>| match t {
             Some(t) if t.median < 10.0 => format!("{:>14.2}", t.median),
             Some(t) => format!("{:>14.0}", t.median),
@@ -202,8 +232,18 @@ fn main() {
         // As web/bench-core.js: n, p, sums, and row- and column-weighted sums.
         let sum_x: f64 = x.data.iter().sum();
         let sum_y: f64 = y.iter().sum();
-        let by_row: f64 = (0..n).map(|i| (i + 1) as f64 * x.row(i).iter().sum::<f64>()).sum();
-        let by_column: f64 = (0..n).map(|i| x.row(i).iter().enumerate().map(|(j, v)| (j + 1) as f64 * v).sum::<f64>()).sum();
+        let by_row: f64 = (0..n)
+            .map(|i| (i + 1) as f64 * x.row(i).iter().sum::<f64>())
+            .sum();
+        let by_column: f64 = (0..n)
+            .map(|i| {
+                x.row(i)
+                    .iter()
+                    .enumerate()
+                    .map(|(j, v)| (j + 1) as f64 * v)
+                    .sum::<f64>()
+            })
+            .sum();
         json.push(format!(
             "{{\"workload\":\"{name}\",\"n\":{n},\"p\":{p},\"timings\":{{{}}},\"checksum\":[{n},{p},{sum_x},{sum_y},{by_row},{by_column}]}}",
             entries.join(",")

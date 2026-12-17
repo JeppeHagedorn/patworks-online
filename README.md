@@ -23,7 +23,7 @@ interactive plots.
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
 | How big is it? | 88 kB of WebAssembly (34 kB gzipped) and 37 kB of generated bindings. No runtime dependencies. |
-| Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a 2.1 GHz cloud VM: SNV 20 ms, PLS fit 49 ms, 5-fold CV of 10 LV 0.29 s, PCA of 6 components 1.0 s (8.9 s before its leading-triplet route). WebAssembly runs 1.5–3.6× slower than native Rust; native PLS takes 0.9–1.5× the time of ikpls on NumPy, and native PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method and all workloads. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
+| Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs 1.5–4× slower than native Rust; native PLS is 1–2.5× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
 reference fixtures (the oracles its own test suite uses) and on reading the
@@ -53,10 +53,13 @@ out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
 warns when it does not. A link can set the analysis:
 https://jeppehagedorn.github.io/patworks-online/?lv=4 opens the 4-LV
-calculation of the handoff (`lv`, `from`, `to`, `pre=snv|none`,
-`cv=venetian|contiguous|kfold|loo`, `folds`).
+calculation of the handoff (`lv`, `from`, `to`, `pre`,
+`cv=venetian|contiguous|kfold|loo`, `folds`). `pre` is `none`, `snv`, `msc`,
+a Savitzky–Golay derivative `sg(window,order,derivative)` or a scatter
+correction followed by one, joined by `>`: `?pre=msc>sg(21,2,2)&from=1100&to=1600`.
 
-In the page: choose the preprocessing, drag across the spectra to select a
+In the page: choose the preprocessing (none, SNV or MSC, then optionally a
+1st or 2nd Savitzky–Golay derivative with its window), drag across the spectra to select a
 wavelength window, pick a cross-validation design, and click a point on the
 RMSECV curve to set the number of latent variables. Tap or click any beer (a
 point, a spectrum, a row of the error ranking) to select it: it stays marked
@@ -114,6 +117,30 @@ const evaluation = await pw.evaluate(test, await fitted.predict(test));
 node examples/beer_snv_pls4.mjs
 ```
 
+Any ported preprocessing step can go before `pls()`, with PATworks' option
+names in camelCase (MATLAB's capitalisation works too):
+
+```js
+const template = pw.pipeline(
+  pw.selectRange({ start: 1100, end: 1600 }),   // nm, inclusive
+  pw.msc(),                                     // reference from the training rows
+  pw.savgol({ window: 21, polyOrder: 2, derivative: 2 }),
+  pw.pls({ components: 3 }),
+);
+// Also: pw.snv, norrisWilliams, detrend, linearBaseline, vectorNormalize,
+// rangeNormalize, standardScale, paretoScale, meanCenter, nonNegative,
+// meanFilter, medianFilter, convertIntensity, selectFeatures, and
+// pw.step("SavGol", { ... }) by PATworks class name.
+```
+
+`crossValidate` refits MSC and the scalers inside every training fold;
+`fitted.predict` applies the steps fitted on the calibration rows. A
+misspelt option is an error naming the options the step takes
+(`INVALID_STEP`); `template.describe()` (and so the recipe) lists every
+option with its default filled in. `fitted.outputAxis` and
+`fitted.keptColumns` say which variables reach the model, since
+`fitted.coef` has one value per kept variable.
+
 Rows carry stable ids (`C1`–`C40`, `T1`–`T20`: role and one-based source
 row; the source file has no sample names). A fitted pipeline keeps the exact
 wavelength axis it was trained on and refuses any other (`AXIS_MISMATCH`,
@@ -136,6 +163,29 @@ of latent variables at once for the plots; `patworks.js` fits one model at a
 time. Both are thin layers over the same WebAssembly engine, and the checks
 hold them to the same numbers (*Run it here*, `check_wasm`, `check_page`), but
 they are two layers, not one.
+
+## Blend monitoring: moving-block SD
+
+`pw.movingBlockSD(scans, options)` ports
+`patworks.monitoring.movingBlockSD` (Sekulic et al. 1996): for every block of
+`blockSize` scans in time order, each variable's sample SD, one value per
+block (`statistic`: `"mean"`, `"pooled"` or `"max"`; `relative` gives % RSD),
+and with a `threshold` the end point: the last scan of the first run of
+`consecutive` blocks strictly below it. `pw.movingBlockStream(options)` takes
+scans one at a time and gives the same blocks and end point.
+
+```js
+const run = await pw.movingBlockSD({ X, rows, cols }, { blockSize: 10, threshold: 0.002, consecutive: 3, time, maxGap: 30 });
+run.endPoint; // { scan, id, block, time } or null
+```
+
+Beyond PATworks, as the handoff's M5 asks: with `time` (one number per
+scan) and `maxGap`, a block whose scans are further apart than `maxGap`
+somewhere is invalid (value NaN, never below the threshold), so a run of
+quiet blocks restarts after an acquisition gap. The hand cases of
+PATworks' `MovingBlockSDTest` and the handoff's A1.4 (end point at the fifth
+scan; no end point across a 18 s gap with `maxGap: 5`; a threshold equal to a
+block's SD does not qualify) are checked in Rust and through the API.
 
 ## Where the work happens
 
@@ -436,13 +486,17 @@ node tools/check_glucose.mjs
 | Rust module | PATworks source | Notes |
 | --- | --- | --- |
 | `snv` | `preprocessing.SNV` | Population standard deviation; a flat spectrum gives NaN. |
+| `preprocess` | `preprocessing.*` (17 classes) | `SNV`, `MSC`, `SavGol`, `NorrisWilliamsDerivative`, `PolynomialBaseline`, `LinearBaseline`, `VectorNormalizer`, `RangeNormalizer`, `StandardScaler`, `ParetoScaler`, `MeanCenter`, `NonNegativeClip`, `MeanFilter`, `MedianFilter`, `IntensityConverter`, `IndexSelector`, `RangeSelector`, with PATworks' options, defaults, padding modes and error identifiers. All 100 cases of these classes in PATworks' `upstream_reference.json` pass at `ReferenceTest`'s tolerances, and 75 more cases on beer spectra agree with SciPy, NumPy and scikit-learn to 4·10⁻¹⁴. |
+| `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, scaling) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
 | `topsvd` | (none: a faster route to the same PCA) | Leading singular triplets: cross-product, tridiagonalisation, bisection, inverse iteration, Rayleigh–Ritz on the data. |
 | `splits` | `modelSelection.makeSplits` | Venetian blinds, contiguous blocks, leave-one-out and shuffled k-fold, row-wise. |
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
+| `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
 | `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
+| `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -463,9 +517,18 @@ identifiers. Indices and fold numbers are 0-based.
   and is used only when its error bound (set by the gap between the last kept
   and the first discarded singular value) is below 10⁻⁸. On this route the
   noise variance is the summed squared residual of the kept components.
+- **Preprocessing indices are 0-based** (`Indices`, `Features`, index
+  `Start`/`End`); negative values count from the end in both. A
+  `RangeSelector` with axis positions keeps the inclusive interval, as
+  PATworks does.
+- **A pipeline refuses NaN and infinite output** of any step
+  (`patworks:preprocessing:NonFiniteOutput`, naming the row), and a flat
+  spectrum before SNV (`FlatSpectrum`); PATworks warns and passes NaN on.
 - **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
-  precision, missing-value handling, groups and stratification in the splits,
-  `ScoreTolerance`, the `Pipeline` class, and every other PATworks method.
+  precision, missing-value handling, stratification in the splits,
+  `ScoreTolerance`, the remaining preprocessing classes (baselines such as
+  AsLS/arPLS, EMSC, RNV, OSC/EPO, filters such as the modified sinc), and
+  every other PATworks method.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -479,8 +542,15 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks' `tests/fixtures` by `tools/extract_patworks_fixtures.py`: the SNV
   case of `ReferenceTest`, seven one-response cases of `ModelsReferenceTest`,
   and the full-solver PCA case of `EcosystemCompanionTest`.
+- `crates/patworks-core/tests/fixtures/upstream_preprocessing.json` is copied
+  by the same script: every case of the ported preprocessing classes from
+  PATworks' `upstream_reference.json` (chemotools and scikit-learn oracles).
+- `crates/patworks-core/tests/fixtures/preprocessing_reference.json` is written
+  by `tools/make_preprocessing_reference.py`: the same steps on beer spectra
+  against SciPy, NumPy and scikit-learn called directly.
 - `crates/patworks-core/tests/fixtures/beer_reference.json` is written by
-  `tools/make_beer_reference.py` (NumPy, scikit-learn, `ikpls==6.1.2`).
+  `tools/make_beer_reference.py` (NumPy, SciPy, scikit-learn, `ikpls==6.1.2`),
+  including MSC refitted inside every fold and Savitzky–Golay derivatives.
 - `crates/patworks-core/tests/fixtures/handoff_reference.json` is written by
   `tools/make_handoff_reference.py`: the handoff's own NumPy oracle (PLS1 by
   successive deflation, a different algorithm from the port's IKPLS), with

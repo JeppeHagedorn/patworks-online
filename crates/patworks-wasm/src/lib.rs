@@ -343,3 +343,284 @@ pub fn cross_validate_pls(
         .map(CvOutput)
         .map_err(js_error)
 }
+
+fn parse_steps(steps_json: &str) -> Result<core::pipeline::Preprocessing, JsError> {
+    let value = core::json::Value::parse(steps_json).map_err(js_error)?;
+    core::pipeline::Preprocessing::from_json(&value).map_err(js_error)
+}
+
+/// The steps of `steps_json` (a JSON list of step objects) with every option
+/// resolved, as JSON: what a recipe records. Errors name the step and option.
+#[wasm_bindgen(js_name = resolveSteps)]
+pub fn resolve_steps(steps_json: &str) -> Result<String, JsError> {
+    let steps = parse_steps(steps_json)?;
+    Ok(core::json::Value::Array(steps.steps.iter().map(|s| s.to_json()).collect()).to_json())
+}
+
+/// Whether each step of `steps_json` is row-wise (each output row depends
+/// on its own input row alone).
+#[wasm_bindgen(js_name = rowwiseSteps)]
+pub fn rowwise_steps(steps_json: &str) -> Result<Vec<u8>, JsError> {
+    Ok(parse_steps(steps_json)?
+        .steps
+        .iter()
+        .map(|s| u8::from(s.is_rowwise()))
+        .collect())
+}
+
+/// A preprocessing chain fitted on calibration rows. Port of the transformer
+/// steps of `patworks.Pipeline`.
+#[wasm_bindgen]
+pub struct Preprocessor {
+    fitted: core::pipeline::FittedPreprocessing,
+    transformed: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl Preprocessor {
+    /// Fit the steps of `steps_json` on the rows of `x` (axis: one value per
+    /// column, or empty for none).
+    pub fn fit(
+        steps_json: &str,
+        x: &[f64],
+        rows: usize,
+        cols: usize,
+        axis: &[f64],
+    ) -> Result<Preprocessor, JsError> {
+        let steps = parse_steps(steps_json)?;
+        let axis = if axis.is_empty() { None } else { Some(axis) };
+        let (fitted, out) = steps
+            .fit_transform(&matrix(x, rows, cols)?, axis)
+            .map_err(js_error)?;
+        Ok(Preprocessor {
+            fitted,
+            transformed: out.data,
+        })
+    }
+
+    /// The calibration rows after the chain (rows x outputColumns).
+    #[wasm_bindgen(getter)]
+    pub fn transformed(&self) -> Vec<f64> {
+        self.transformed.clone()
+    }
+
+    /// Apply the fitted chain to new rows of the calibration width.
+    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        let x = matrix(x, rows, self.fitted.columns_in)?;
+        Ok(self.fitted.transform(&x).map_err(js_error)?.data)
+    }
+
+    #[wasm_bindgen(getter, js_name = outputColumns)]
+    pub fn output_columns(&self) -> usize {
+        self.fitted.output_columns()
+    }
+
+    /// Input columns (0-based) that reach the output, in order.
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> Vec<u32> {
+        self.fitted.kept.iter().map(|c| *c as u32).collect()
+    }
+
+    /// The output's axis (empty when no axis was given).
+    #[wasm_bindgen(getter)]
+    pub fn axis(&self) -> Vec<f64> {
+        self.fitted.axis.clone().unwrap_or_default()
+    }
+}
+
+/// Cross-validate the preprocessing chain `steps_json` followed by PLS with
+/// 1..`max_components` latent variables. Leading row-wise steps are applied
+/// to all rows once; later steps are fitted inside every training fold.
+#[wasm_bindgen(js_name = crossValidatePipeline)]
+#[allow(clippy::too_many_arguments)]
+pub fn cross_validate_pipeline(
+    steps_json: &str,
+    x: &[f64],
+    y: &[f64],
+    rows: usize,
+    cols: usize,
+    axis: &[f64],
+    fold_ids: &[u32],
+    max_components: usize,
+    scale: bool,
+) -> Result<CvOutput, JsError> {
+    let steps = parse_steps(steps_json)?;
+    let ids: Vec<usize> = fold_ids.iter().map(|id| *id as usize).collect();
+    let axis = if axis.is_empty() { None } else { Some(axis) };
+    core::pipeline::cross_validate_pipeline_pls(
+        &matrix(x, rows, cols)?,
+        y,
+        axis,
+        &steps,
+        &ids,
+        max_components,
+        scale,
+    )
+    .map(CvOutput)
+    .map_err(js_error)
+}
+
+fn mbsd_options(
+    block_size: usize,
+    statistic: &str,
+    relative: bool,
+    threshold: f64,
+    consecutive: usize,
+    max_gap: f64,
+) -> Result<core::mbsd::MbsdOptions, JsError> {
+    let statistic = match statistic {
+        "mean" => core::mbsd::BlockStatistic::Mean,
+        "pooled" => core::mbsd::BlockStatistic::Pooled,
+        "max" => core::mbsd::BlockStatistic::Max,
+        other => {
+            return Err(JsError::new(&format!(
+                "Unknown statistic \"{other}\" (mean, pooled or max)."
+            )))
+        }
+    };
+    Ok(core::mbsd::MbsdOptions {
+        block_size,
+        statistic,
+        relative,
+        threshold: if threshold.is_nan() {
+            None
+        } else {
+            Some(threshold)
+        },
+        consecutive,
+        max_gap: if max_gap.is_nan() {
+            None
+        } else {
+            Some(max_gap)
+        },
+    })
+}
+
+/// Moving-block SD of a run of scans. Port of
+/// `patworks.monitoring.movingBlockSD`; NaN `threshold` or `maxGap` means
+/// none, an empty `time` means scan indices.
+#[wasm_bindgen]
+pub struct MbsdOutput(core::mbsd::MbsdResult);
+
+#[wasm_bindgen]
+impl MbsdOutput {
+    #[wasm_bindgen(getter)]
+    pub fn value(&self) -> Vec<f64> {
+        self.0.value.clone()
+    }
+    #[wasm_bindgen(getter, js_name = variableSd)]
+    pub fn variable_sd(&self) -> Vec<f64> {
+        self.0.variable_sd.data.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn last(&self) -> Vec<u32> {
+        self.0.last.iter().map(|v| *v as u32).collect()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn time(&self) -> Vec<f64> {
+        self.0.time.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn below(&self) -> Vec<u8> {
+        self.0.below.iter().map(|b| u8::from(*b)).collect()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn gap(&self) -> Vec<u8> {
+        self.0.gap.iter().map(|b| u8::from(*b)).collect()
+    }
+    /// End-point scan (0-based), or -1.
+    #[wasm_bindgen(getter, js_name = endPoint)]
+    pub fn end_point(&self) -> i32 {
+        self.0.end_point.map_or(-1, |v| v as i32)
+    }
+    #[wasm_bindgen(getter, js_name = endPointBlock)]
+    pub fn end_point_block(&self) -> i32 {
+        self.0.end_point_block.map_or(-1, |v| v as i32)
+    }
+    #[wasm_bindgen(getter, js_name = endPointTime)]
+    pub fn end_point_time(&self) -> f64 {
+        self.0.end_point_time.unwrap_or(f64::NAN)
+    }
+}
+
+#[wasm_bindgen(js_name = movingBlockSD)]
+#[allow(clippy::too_many_arguments)]
+pub fn moving_block_sd(
+    x: &[f64],
+    rows: usize,
+    cols: usize,
+    time: &[f64],
+    block_size: usize,
+    statistic: &str,
+    relative: bool,
+    threshold: f64,
+    consecutive: usize,
+    max_gap: f64,
+) -> Result<MbsdOutput, JsError> {
+    let options = mbsd_options(
+        block_size,
+        statistic,
+        relative,
+        threshold,
+        consecutive,
+        max_gap,
+    )?;
+    let time = if time.is_empty() { None } else { Some(time) };
+    core::mbsd::moving_block_sd(&matrix(x, rows, cols)?, time, &options)
+        .map(MbsdOutput)
+        .map_err(js_error)
+}
+
+/// Incremental moving-block SD: push scans as they arrive.
+#[wasm_bindgen]
+pub struct MbsdStream(core::mbsd::MbsdStream);
+
+#[wasm_bindgen]
+impl MbsdStream {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        block_size: usize,
+        statistic: &str,
+        relative: bool,
+        threshold: f64,
+        consecutive: usize,
+        max_gap: f64,
+    ) -> Result<MbsdStream, JsError> {
+        let options = mbsd_options(
+            block_size,
+            statistic,
+            relative,
+            threshold,
+            consecutive,
+            max_gap,
+        )?;
+        core::mbsd::MbsdStream::new(options)
+            .map(MbsdStream)
+            .map_err(js_error)
+    }
+
+    /// Add one scan (`time` NaN for none). Returns [block, lastScan, time,
+    /// value, below, gap, endPointReached] for a completed block, or an empty
+    /// array while the first block fills.
+    pub fn push(&mut self, scan: &[f64], time: f64) -> Result<Vec<f64>, JsError> {
+        let time = if time.is_nan() { None } else { Some(time) };
+        Ok(match self.0.push(scan, time).map_err(js_error)? {
+            None => Vec::new(),
+            Some(b) => vec![
+                b.block as f64,
+                b.last as f64,
+                b.time,
+                b.value,
+                f64::from(u8::from(b.below)),
+                f64::from(u8::from(b.gap)),
+                f64::from(u8::from(b.end_point)),
+            ],
+        })
+    }
+
+    /// End-point scan (0-based), or -1.
+    #[wasm_bindgen(getter, js_name = endPoint)]
+    pub fn end_point(&self) -> i32 {
+        self.0.end_point.map_or(-1, |v| v as i32)
+    }
+}

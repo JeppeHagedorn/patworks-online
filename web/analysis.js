@@ -76,12 +76,74 @@ export function componentLimit(foldIds, cols) {
 const rows = (flat, count, width) =>
   Array.from({ length: count }, (_, a) => flat.subarray(a * width, (a + 1) * width));
 
+// ------------------------------------------------------------ preprocessing
+//
+// The page's preprocessing is one string, kept in the address, saved
+// analyses and blind records: "none", or up to one scatter correction and one
+// Savitzky-Golay derivative joined by ">", applied in that order:
+//   "snv", "msc", "sg(15,2,1)", "snv>sg(15,2,1)", "msc>sg(21,2,2)"
+// sg(window, polynomial order, derivative): odd window 5-51, order 1-4 below
+// the window, derivative 1-2 not above the order.
+
+const SCATTER = { snv: { step: "SNV" }, msc: { step: "MSC" } };
+const SG = /^sg\((\d+),(\d+),(\d+)\)$/;
+
+/** The token's parts: { scatter: "snv" | "msc" | null, sg: { window, order, derivative } | null }, or null if invalid. */
+export function parsePreprocess(token) {
+  if (typeof token !== "string") return null;
+  if (token === "none") return { scatter: null, sg: null };
+  const parts = token.split(">");
+  if (parts.length > 2) return null;
+  let scatter = null;
+  let sg = null;
+  for (const [k, part] of parts.entries()) {
+    if (part in SCATTER && k === 0 && !scatter) scatter = part;
+    else {
+      const m = SG.exec(part);
+      if (!m || sg || k !== parts.length - 1) return null;
+      const [window, order, derivative] = m.slice(1).map(Number);
+      const valid = window % 2 === 1 && window >= 5 && window <= 51 && order >= 1 && order <= 4 && order < window && derivative >= 1 && derivative <= 2 && derivative <= order;
+      if (!valid) return null;
+      sg = { window, order, derivative };
+    }
+  }
+  return { scatter, sg };
+}
+
+export const isPreprocessToken = (token) => parsePreprocess(token) !== null;
+
+/** The token built from its parts (the inverse of parsePreprocess). */
+export function preprocessToken({ scatter = null, sg = null }) {
+  const parts = [...(scatter ? [scatter] : []), ...(sg ? [`sg(${sg.window},${sg.order},${sg.derivative})`] : [])];
+  return parts.length ? parts.join(">") : "none";
+}
+
+/** Engine step specifications (see crates/patworks-core/src/preprocess.rs). */
+export function preprocessSteps(token) {
+  const parsed = parsePreprocess(token);
+  if (!parsed) throw new Error(`Unknown preprocessing "${token}".`);
+  return [
+    ...(parsed.scatter ? [SCATTER[parsed.scatter]] : []),
+    ...(parsed.sg ? [{ step: "SavGol", Window: parsed.sg.window, PolyOrder: parsed.sg.order, Derivative: parsed.sg.derivative, PaddingMode: "nearest" }] : []),
+  ];
+}
+
+/** Words for the token, e.g. "SNV, 1st derivative (SG 15, order 2)". */
+export function describePreprocess(token) {
+  const parsed = parsePreprocess(token);
+  if (!parsed || (!parsed.scatter && !parsed.sg)) return "no preprocessing";
+  return [
+    ...(parsed.scatter ? [parsed.scatter.toUpperCase()] : []),
+    ...(parsed.sg ? [`${parsed.sg.derivative === 1 ? "1st" : "2nd"} derivative (SG ${parsed.sg.window}, order ${parsed.sg.order})`] : []),
+  ].join(", ");
+}
+
 /**
  * Run the whole analysis.
  *
  * settings: {
  *   first, last        column window, half-open, 0-based
- *   preprocess         "none" | "snv"
+ *   preprocess         a preprocessing token (see parsePreprocess)
  *   cv                 { method: "venetian"|"contiguous"|"kfold"|"loo", folds, blockSize, seed }
  *   maxComponents      largest PLS model tried
  *   numComponents      "auto" (lowest RMSECV) or a number
@@ -104,22 +166,32 @@ export function analyze(wasm, study, settings) {
   const p = last - first;
   const y = study.cal.y;
   const yTest = study.test.y;
-  let X = selectColumns(study.cal.X, first, last).data;
+  const raw = selectColumns(study.cal.X, first, last).data;
+  let X = raw;
   let XTest = selectColumns(study.test.X, first, last).data;
+  const axis = study.axis.subarray(first, last);
   lap("window");
 
-  if (settings.preprocess === "snv") {
-    X = wasm.snv(X, n, p);
-    if (nTest) XTest = wasm.snv(XTest, nTest, p);
+  // Preprocessing fitted on the calibration rows (MSC learns its reference
+  // there) and applied to the test rows. Cross-validation refits it per fold.
+  const stepsJson = JSON.stringify(preprocessSteps(settings.preprocess));
+  if (stepsJson !== "[]") {
+    const pre = wasm.Preprocessor.fit(stepsJson, raw, n, p, Float64Array.from(axis));
+    try {
+      X = pre.transformed;
+      if (nTest) XTest = pre.transform(XTest, nTest);
+    } finally {
+      pre.free();
+    }
   }
-  lap("snv");
+  lap("preprocess");
 
   const { method, folds, blockSize, seed } = settings.cv;
   const foldIds = wasm.makeFoldIds(n, method, folds, blockSize, seed);
   const limit = componentLimit(foldIds, p);
   const maxComponents = Math.min(settings.maxComponents, limit);
 
-  const cvOut = wasm.crossValidatePls(X, y, n, p, foldIds, maxComponents, false);
+  const cvOut = wasm.crossValidatePipeline(stepsJson, raw, y, n, p, Float64Array.from(axis), foldIds, maxComponents, false);
   const cv = {
     foldIds,
     numFolds: cvOut.numFolds,
@@ -178,7 +250,7 @@ export function analyze(wasm, study, settings) {
 
   return {
     settings,
-    axis: study.axis.subarray(first, last),
+    axis,
     n,
     nTest,
     p,

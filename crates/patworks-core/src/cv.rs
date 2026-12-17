@@ -47,8 +47,28 @@ pub fn cross_validate_pls(
     max_components: usize,
     scale: bool,
 ) -> Result<CvResult> {
-    let n = x.rows;
-    if fold_ids.len() != n || y.len() != n {
+    let num_folds = check_folds(x.rows, x.cols, y.len(), fold_ids, max_components)?;
+    let full = x.clone();
+    run_folds(
+        y,
+        fold_ids,
+        num_folds,
+        max_components,
+        scale,
+        &mut |train, test| Ok((x.select_rows(train), x.select_rows(test))),
+        &full,
+    )
+}
+
+/// Check fold ids and the component count against the training sizes.
+pub(crate) fn check_folds(
+    n: usize,
+    cols: usize,
+    y_len: usize,
+    fold_ids: &[usize],
+    max_components: usize,
+) -> Result<usize> {
+    if fold_ids.len() != n || y_len != n {
         return Err(Error::new(
             "patworks:modelSelection:InvalidSplits",
             "Fold ids and responses must have one value per sample.",
@@ -59,24 +79,40 @@ pub fn cross_validate_pls(
     for id in fold_ids {
         sizes[*id] += 1;
     }
-    if num_folds < 2 || sizes.iter().any(|s| *s == 0) {
+    if num_folds < 2 || sizes.contains(&0) {
         return Err(Error::new(
             "patworks:modelSelection:InvalidSplits",
             "At least two folds are required and every fold must hold out a sample.",
         ));
     }
     let smallest_training = n - sizes.iter().max().unwrap();
-    if max_components < 1 || max_components > smallest_training.min(x.cols) {
+    if max_components < 1 || max_components > smallest_training.min(cols) {
         return Err(Error::new(
             "patworks:regression:TooManyComponents",
             format!(
                 "With these folds the smallest training set has {smallest_training} samples; \
                  choose at most {} components.",
-                smallest_training.min(x.cols)
+                smallest_training.min(cols)
             ),
         ));
     }
+    Ok(num_folds)
+}
 
+/// The fold loop shared by every cross-validation: `prepare(train, test)`
+/// returns the training and held-out rows as the model sees them (for a
+/// pipeline: preprocessing fitted on the training rows alone); `full` is all
+/// rows prepared the same way, for RMSEC.
+pub(crate) fn run_folds(
+    y: &[f64],
+    fold_ids: &[usize],
+    num_folds: usize,
+    max_components: usize,
+    scale: bool,
+    prepare: &mut dyn FnMut(&[usize], &[usize]) -> Result<(Mat, Mat)>,
+    full: &Mat,
+) -> Result<CvResult> {
+    let n = y.len();
     let mut oof = Mat::zeros(max_components, n);
     let mut fold_rmse = Mat::zeros(num_folds, max_components);
     for fold in 0..num_folds {
@@ -84,8 +120,9 @@ pub fn cross_validate_pls(
         let test: Vec<usize> = (0..n).filter(|i| fold_ids[*i] == fold).collect();
         let y_train: Vec<f64> = train.iter().map(|i| y[*i]).collect();
         let y_test: Vec<f64> = test.iter().map(|i| y[*i]).collect();
-        let model = Pls::fit(&x.select_rows(&train), &y_train, max_components, scale)?;
-        let predictions = model.predict_all_components(&x.select_rows(&test))?;
+        let (x_train, x_test) = prepare(&train, &test)?;
+        let model = Pls::fit(&x_train, &y_train, max_components, scale)?;
+        let predictions = model.predict_all_components(&x_test)?;
         for a in 0..max_components {
             let row = predictions.row(a);
             for (k, i) in test.iter().enumerate() {
@@ -95,8 +132,8 @@ pub fn cross_validate_pls(
         }
     }
 
-    let full = Pls::fit(x, y, max_components, scale)?;
-    let fitted = full.predict_all_components(x)?;
+    let model = Pls::fit(full, y, max_components, scale)?;
+    let fitted = model.predict_all_components(full)?;
     let rmsecv: Vec<f64> = (0..max_components).map(|a| rmse(y, oof.row(a))).collect();
     let rmsec = (0..max_components)
         .map(|a| rmse(y, fitted.row(a)))

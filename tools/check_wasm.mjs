@@ -73,7 +73,7 @@ for (const entry of reference.cases) {
     const best = result.cv.best;
     console.log(
       `    ${best} LV: RMSECV ${result.cv.rmsecv[best - 1].toFixed(4)}, RMSEP ${result.pls.rmsep[best - 1].toFixed(4)} % Plato` +
-        ` | median ms: SNV ${t("snv")}, CV ${t("crossValidation")}, PLS ${t("pls")}, PCA ${t("pca")}, total ${t("total")}\n`,
+        ` | median ms: preprocessing ${t("preprocess")}, CV ${t("crossValidation")}, PLS ${t("pls")}, PCA ${t("pca")}, total ${t("total")}\n`,
     );
   }
 }
@@ -275,6 +275,22 @@ check(
   maxAbs([a15twice.equalGroup, a15twice.meanGroup], [a15.equalGroup, a15.meanGroup]) === 0 && a15twice.pooled > a15.pooled ? 0 : 1,
   0,
 );
+// A1.4 moving-block SD: one channel [0 2 2 2 2], block 2, threshold 0.1, three
+// blocks: SDs [sqrt 2, 0, 0, 0], end point at the fifth scan (index 4). With
+// times [0 1 2 20 21] s and a reset for gaps over 5 s, no end point.
+const a14scans = { X: Float64Array.from([0, 2, 2, 2, 2]), rows: 5, cols: 1 };
+const a14 = await pw.movingBlockSD(a14scans, { blockSize: 2, threshold: 0.1, consecutive: 3 });
+check("A1.4 block SDs [sqrt 2, 0, 0, 0]", maxAbs(a14.value, [Math.SQRT2, 0, 0, 0]), 1e-15);
+check("A1.4 end point at the fifth scan", a14.endPoint?.scan === 4 ? 0 : 1, 0);
+const a14gap = await pw.movingBlockSD(a14scans, { blockSize: 2, threshold: 0.1, consecutive: 3, time: [0, 1, 2, 20, 21], maxGap: 5 });
+check("A1.4 a gap over 5 s resets the run: no end point", a14gap.endPoint === null && a14gap.blocks[2].gap ? 0 : 1, 0);
+const a14equal = await pw.movingBlockSD(a14scans, { blockSize: 2, threshold: Math.SQRT2 });
+check("A1.4 strictly below: a threshold equal to a block SD does not qualify", a14equal.blocks[0].below === false && a14equal.endPoint.scan === 2 ? 0 : 1, 0);
+const a14stream = pw.movingBlockStream({ blockSize: 2, threshold: 0.1, consecutive: 3 });
+const streamed = [0, 2, 2, 2, 2].map((v) => a14stream.push([v]));
+check("A1.4 the stream gives the same blocks and end point", maxAbs(streamed.slice(1).map((b) => b.value), a14.value) === 0 && a14stream.endPoint === 4 && streamed[0] === null ? 0 : 1, 0);
+a14stream.dispose();
+
 const grouped = pw.datasets.fromCSV("id,batch,y,1,2,3\na,B2,1.5,1,2,3\nb,B10,2.5,2,1,1\nc,B2,3.1,3,1,2\nd,B1,2.2,1,1,2\n");
 check("CSV batch column: groups read and sorted naturally", JSON.stringify(grouped.groupNames()) === JSON.stringify(["B1", "B2", "B10"]) ? 0 : 1, 0);
 const runAsResponse = new pw.Dataset({ ...units([["A", 0], ["B", 0]]), groups: undefined, responseName: "run", y: Float64Array.from([3.2, 4.1]) });

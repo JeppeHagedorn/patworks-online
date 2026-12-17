@@ -25,6 +25,9 @@ export const OPERATIONS = [
   { name: "pls10_predict", label: "PLS1 predict n rows, 10 LV" },
   { name: "cv5_pls10", label: "5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows" },
   { name: "pca6", label: "PCA, 6 components", skip: (w) => w.n * w.n * w.p > 3e9 },
+  { name: "sg15_d1", label: "Savitzky-Golay 1st derivative, window 15, order 2" },
+  { name: "msc", label: "MSC, fit and transform" },
+  { name: "cv5_msc_pls10", label: "5-fold CV with MSC refitted per fold, PLS1 1-10 LV, and the refit" },
   // Reference only: scikit-learn's default solver for few components.
   { name: "pca6_sklearn_default", label: "PCA, 6 components, scikit-learn default solver", referenceOnly: true, skip: (w) => w.n * w.n * w.p > 3e9 },
 ];
@@ -125,6 +128,9 @@ export function checksum({ X, y }, n = y.length) {
   return [n, p, sx, sy, byRow, byColumn];
 }
 
+export const SG_STEPS = JSON.stringify([{ step: "SavGol", Window: 15, PolyOrder: 2, Derivative: 1, PaddingMode: "nearest" }]);
+export const MSC_STEPS = JSON.stringify([{ step: "MSC" }]);
+
 /** Run every operation on one workload with the WebAssembly module `wasm`. */
 export function runWorkload(wasm, workload, data, options = {}) {
   const { n, p } = workload;
@@ -137,6 +143,9 @@ export function runWorkload(wasm, workload, data, options = {}) {
     pls10_predict: () => model.predict(X, n, 10),
     cv5_pls10: () => wasm.crossValidatePls(X, y, n, p, folds, 10, false).free(),
     pca6: () => wasm.PcaModel.fit(X, n, p, 6).free(),
+    sg15_d1: () => wasm.Preprocessor.fit(SG_STEPS, X, n, p, new Float64Array(0)).free(),
+    msc: () => wasm.Preprocessor.fit(MSC_STEPS, X, n, p, new Float64Array(0)).free(),
+    cv5_msc_pls10: () => wasm.crossValidatePipeline(MSC_STEPS, X, y, n, p, new Float64Array(0), folds, 10, false).free(),
   };
   const results = {};
   for (const op of OPERATIONS) {

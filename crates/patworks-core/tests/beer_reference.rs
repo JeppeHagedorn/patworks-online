@@ -10,8 +10,10 @@
 mod common;
 
 use common::{flat, load, load_beer, matrix, max_abs_diff, number};
+use patworks_core::pipeline::{cross_validate_pipeline_pls, Preprocessing};
+use patworks_core::preprocess::{Padding, Step};
 use patworks_core::splits::SplitMethod;
-use patworks_core::{cross_validate_pls, make_fold_ids, metrics, snv, Mat, Pca, Pls};
+use patworks_core::{make_fold_ids, metrics, Mat, Pca, Pls};
 use serde_json::Value;
 
 struct Beer {
@@ -31,16 +33,53 @@ fn beer() -> Beer {
     }
 }
 
-fn prepare(beer: &Beer, case: &Value) -> (Mat, Mat) {
+/// The page's preprocessing token ("none", "snv", "msc", "sg(w,p,d)",
+/// joined by ">") as steps.
+fn steps(token: &str) -> Preprocessing {
+    let parts: Vec<&str> = if token == "none" {
+        vec![]
+    } else {
+        token.split('>').collect()
+    };
+    Preprocessing::new(
+        parts
+            .iter()
+            .map(|part| match *part {
+                "snv" => Step::Snv,
+                "msc" => Step::Msc {
+                    median: false,
+                    reference: None,
+                    weights: None,
+                },
+                sg => {
+                    let v: Vec<usize> = sg[3..sg.len() - 1]
+                        .split(',')
+                        .map(|t| t.parse().unwrap())
+                        .collect();
+                    Step::SavGol {
+                        window: v[0],
+                        poly_order: v[1],
+                        derivative: v[2],
+                        padding: Padding::Nearest,
+                        across_samples: false,
+                    }
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The case's window, preprocessed as the reference does: fitted on the
+/// calibration rows, applied to both; and the raw window for CV.
+fn prepare(beer: &Beer, case: &Value) -> (Mat, Mat, Mat, Preprocessing) {
     let first = case["columns"][0].as_u64().unwrap() as usize;
     let last = case["columns"][1].as_u64().unwrap() as usize;
-    let mut x = beer.x.select_columns(first, last);
-    let mut x_test = beer.x_test.select_columns(first, last);
-    if case["preprocess"] == "snv" {
-        x = snv(&x).unwrap();
-        x_test = snv(&x_test).unwrap();
-    }
-    (x, x_test)
+    let raw = beer.x.select_columns(first, last);
+    let raw_test = beer.x_test.select_columns(first, last);
+    let chain = steps(case["preprocess"].as_str().unwrap());
+    let (fitted, x) = chain.fit_transform(&raw, None).unwrap();
+    let x_test = fitted.transform(&raw_test).unwrap();
+    (x, x_test, raw, chain)
 }
 
 fn limit(what: &str, observed: f64, tolerance: f64) {
@@ -69,7 +108,7 @@ fn pls_matches_ikpls_on_beer() {
     for case in reference["cases"].as_array().unwrap() {
         println!("PLS, {}", case["name"].as_str().unwrap());
         let count = case["maxComponents"].as_u64().unwrap() as usize;
-        let (x, x_test) = prepare(&beer, case);
+        let (x, x_test, _, _) = prepare(&beer, case);
         let model = Pls::fit(&x, &beer.y, count, false).unwrap();
         assert_eq!(model.max_stable_components, count);
         let expected = &case["pls"];
@@ -146,7 +185,7 @@ fn cross_validation_matches_reference_on_beer() {
     let reference = load("beer_reference.json");
     for case in reference["cases"].as_array().unwrap() {
         let count = case["maxComponents"].as_u64().unwrap() as usize;
-        let (x, _) = prepare(&beer, case);
+        let (x, _, raw, chain) = prepare(&beer, case);
         for design in case["cv"].as_array().unwrap() {
             let name = design["method"].as_str().unwrap();
             println!("CV, {}, {name}", case["name"].as_str().unwrap());
@@ -164,7 +203,9 @@ fn cross_validation_matches_reference_on_beer() {
                 .collect();
             assert_eq!(ids, expected_ids, "fold ids");
 
-            let cv = cross_validate_pls(&x, &beer.y, &ids, count, false).unwrap();
+            // Steps that learn (MSC) are refitted inside each fold.
+            let cv = cross_validate_pipeline_pls(&raw, &beer.y, None, &chain, &ids, count, false)
+                .unwrap();
             limit(
                 "out-of-fold predictions (% Plato)",
                 max_abs_diff(
@@ -195,7 +236,7 @@ fn pca_matches_scikit_learn_on_beer() {
         println!("PCA, {}", case["name"].as_str().unwrap());
         let expected = &case["pca"];
         let count = expected["numComponents"].as_u64().unwrap() as usize;
-        let (x, x_test) = prepare(&beer, case);
+        let (x, x_test, _, _) = prepare(&beer, case);
         let model = Pca::fit(&x, Some(count)).unwrap();
         let scores = flat(&expected["scores"]);
         let scale = scores.iter().fold(0.0f64, |m, v| m.max(v.abs()));

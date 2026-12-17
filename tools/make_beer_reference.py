@@ -21,6 +21,7 @@ import pathlib
 
 import ikpls
 import numpy as np
+from scipy.signal import savgol_filter
 import sklearn
 from ikpls.numpy import PLS
 from sklearn.cross_decomposition import PLSRegression
@@ -33,6 +34,31 @@ PCA_COMPONENTS = 6
 
 def snv(X):
     return (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
+
+
+def fit_preprocess(token, X):
+    """The page's preprocessing token, fitted on X: a function of new rows.
+    MSC learns its reference (the mean spectrum) from X alone; SNV and the
+    Savitzky-Golay derivative are row-wise (scipy.signal.savgol_filter)."""
+    steps = [] if token == "none" else token.split(">")
+    reference = None
+    for part in steps:
+        if part == "msc":
+            reference = X.mean(axis=0)
+
+    def apply(A):
+        for part in steps:
+            if part == "snv":
+                A = snv(A)
+            elif part == "msc":
+                design = np.column_stack([reference, np.ones_like(reference)])
+                coef = np.linalg.lstsq(design, A.T, rcond=None)[0]
+                A = (A - coef[1][:, None]) / coef[0][:, None]
+            else:
+                window, order, deriv = map(int, part[3:-1].split(","))
+                A = savgol_filter(A, window, order, deriv=deriv, mode="nearest", axis=1)
+        return A
+    return apply
 
 
 def fit_pls(X, y, count):
@@ -56,11 +82,13 @@ def fold_ids(n, method, k):
     raise ValueError(method)
 
 
-def cross_validate(X, y, folds, count):
+def cross_validate(X, y, folds, count, preprocess="none"):
+    """Out-of-fold predictions; the preprocessing is fitted on each training fold."""
     oof = np.zeros((count, len(y)))
     for fold in np.unique(folds):
         held = folds == fold
-        oof[:, held] = fit_pls(X[~held], y[~held], count).predict(X[held])[:, :, 0]
+        prepare = fit_preprocess(preprocess, X[~held])
+        oof[:, held] = fit_pls(prepare(X[~held]), y[~held], count).predict(prepare(X[held]))[:, :, 0]
     return oof
 
 
@@ -68,8 +96,9 @@ def case(name, X, y, Xt, yt, preprocess, window, axis, cv_designs):
     keep = (axis >= window[0]) & (axis <= window[1])
     first, last = int(np.flatnonzero(keep)[0]), int(np.flatnonzero(keep)[-1]) + 1
     X, Xt = X[:, first:last], Xt[:, first:last]
-    if preprocess == "snv":
-        X, Xt = snv(X), snv(Xt)
+    raw = X
+    prepare = fit_preprocess(preprocess, X)
+    X, Xt = prepare(X), prepare(Xt)
 
     model = fit_pls(X, y, MAX_COMPONENTS)
     fitted = model.predict(X)[:, :, 0]
@@ -101,7 +130,7 @@ def case(name, X, y, Xt, yt, preprocess, window, axis, cv_designs):
 
     for method, k in cv_designs:
         folds = fold_ids(len(y), method, k)
-        oof = cross_validate(X, y, folds, MAX_COMPONENTS)
+        oof = cross_validate(raw, y, folds, MAX_COMPONENTS, preprocess)
         rmsecv = rmse(y, oof)
         out["cv"].append({
             "method": method,
@@ -138,6 +167,10 @@ def main() -> None:
         case("raw, 400-2250 nm", X, y, Xt, yt, "none", (400, 2250), axis, [venetian]),
         case("SNV, 400-2250 nm", X, y, Xt, yt, "snv", (400, 2250), axis, [venetian]),
         case("SNV, 1100-1328 nm", X, y, Xt, yt, "snv", (1100, 1328), axis, [venetian, contiguous, loo]),
+        # MSC learns from the calibration rows: refitted inside every fold.
+        case("MSC, 400-2250 nm", X, y, Xt, yt, "msc", (400, 2250), axis, [venetian, contiguous]),
+        case("SNV, 1st derivative (SG 15, order 2), 400-2250 nm", X, y, Xt, yt, "snv>sg(15,2,1)", (400, 2250), axis, [venetian]),
+        case("MSC, 2nd derivative (SG 21, order 2), 1100-1600 nm", X, y, Xt, yt, "msc>sg(21,2,2)", (1100, 1600), axis, [venetian]),
     ]
     out = {
         "generator": "tools/make_beer_reference.py",

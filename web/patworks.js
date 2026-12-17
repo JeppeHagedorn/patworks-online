@@ -307,7 +307,103 @@ export function pls({ components, scale = false } = {}) {
   return Object.freeze({ op: "pls1", version: 1, components, center: true, scale: Boolean(scale) });
 }
 
-const ROW_LOCAL = new Set(["snv"]);
+/**
+ * Any ported PATworks preprocessing step by its class name, with PATworks'
+ * option names (camelCase or as in MATLAB: `polyOrder` or `PolyOrder`).
+ * Options are checked when the pipeline is fitted; see resolveSteps().
+ */
+export function step(name, options = {}) {
+  if (typeof name !== "string" || !name) throw new PatworksError("INVALID_OPTION", "step() needs a step name such as \"SavGol\".");
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `Options of ${name} must be an object.`);
+  }
+  for (const key of ["op", "version", "step", "kind"]) {
+    if (key in options) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${name}.`);
+  }
+  return Object.freeze({ op: name, version: 1, ...options });
+}
+
+const named = (name) => (options) => step(name, options);
+/** Multiplicative scatter correction: { method: "mean" | "median", reference, weights }. Learns its reference from the calibration rows. */
+export const msc = named("MSC");
+/** Savitzky-Golay filter: { window, polyOrder, derivative, paddingMode: "nearest" | "mirror" | "constant" | "wrap" | "interp" }. */
+export const savgol = named("SavGol");
+/** Norris-Williams gap derivative: { window, gapSize, derivative: 1 | 2, paddingMode }. */
+export const norrisWilliams = named("NorrisWilliamsDerivative");
+/** Polynomial baseline (detrend) over linspace(-1, 1, p): { order, indices } (indices 0-based anchor points). */
+export const detrend = named("PolynomialBaseline");
+/** Subtract the straight line through the first and last points. */
+export const linearBaseline = named("LinearBaseline");
+/** Divide each spectrum by its L-norm: { lNorm }. */
+export const vectorNormalize = named("VectorNormalizer");
+/** Scale each spectrum to [0, 1] (or by its maximum with { useMin: false }). */
+export const rangeNormalize = named("RangeNormalizer");
+/** Column standardisation: { withMean, withStd }. Learns from the calibration rows. */
+export const standardScale = named("StandardScaler");
+/** Pareto scaling: { p, withMean }. Learns from the calibration rows. */
+export const paretoScale = named("ParetoScaler");
+/** Subtract the calibration column means. */
+export const meanCenter = named("MeanCenter");
+/** Clip negative values: { mode: "zero" | "abs" }. */
+export const nonNegative = named("NonNegativeClip");
+/** Moving-average smoothing: { window, paddingMode }. */
+export const meanFilter = named("MeanFilter");
+/** Moving-median smoothing: { window (odd), paddingMode }. */
+export const medianFilter = named("MedianFilter");
+/** Unit conversion: { inputUnit, outputUnit } (absorbance, transmittance, reflectance, kubelka_munk, pseudoabsorbance). */
+export const convertIntensity = named("IntensityConverter");
+/** Keep a wavelength window: { start, end } in axis units, or { ranges: [[lo, hi], ...] }. */
+export const selectRange = named("RangeSelector");
+/** Keep given variables: { features } (0-based indices, a mask, or axis values with { axis }). */
+export const selectFeatures = named("IndexSelector");
+
+/** The steps (without the final pls) as the engine reads them. */
+function engineSteps(steps) {
+  return JSON.stringify(steps.map(({ op, version, ddof, ...options }) => ({ step: op, ...options })));
+}
+
+/** Every option of `steps` resolved (defaults filled in), as a recipe records them. */
+export function resolveSteps(steps) {
+  const resolved = JSON.parse(engineCall("INVALID_STEP", () => engine.resolveSteps(engineSteps(steps))));
+  return resolved.map(({ step: op, ...options }, k) =>
+    steps[k].op === "snv" ? { ...steps[k] } : Object.freeze({ op, version: 1, ...options }),
+  );
+}
+
+/** A preprocessing error from the engine, with the offending rows' ids. */
+function preprocessError(error, dataset) {
+  const message = error?.message ?? String(error);
+  const row = /row (\d+) \(0-based\)/.exec(message);
+  const ids = row ? [dataset.ids[Number(row[1])]] : undefined;
+  const text = row ? message.replace(/row \d+ \(0-based\)/, `row ${ids[0]}`) : message;
+  if (/patworks:preprocessing:FlatSpectrum/.test(message)) {
+    return new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${ids?.join(", ")}.`, { ids });
+  }
+  if (/patworks:preprocessing:NonFiniteOutput/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
+  return new PatworksError("INVALID_STEP", text);
+}
+
+/**
+ * Fit the preprocessing `steps` on `dataset` and return its transformed
+ * spectra; with no steps, the spectra themselves. SNV first keeps its
+ * check that lists every flat spectrum at once.
+ */
+function fitPreprocessing(steps, dataset) {
+  if (!steps.length) return { X: dataset.X, cols: dataset.cols, handle: null, kept: null, axis: dataset.axis.slice() };
+  if (steps[0].op === "snv") {
+    const flat = Array.from(engine.flatRows(dataset.X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
+    if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
+  }
+  let handle;
+  try {
+    handle = engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
+  } catch (error) {
+    throw preprocessError(error, dataset);
+  }
+  const kept = Array.from(handle.kept);
+  return { X: handle.transformed, cols: handle.outputColumns, handle, kept, axis: kept.map((j) => dataset.axis[j]) };
+}
+
 
 /** Refuse rows with NaN or infinite values, naming them. */
 function requireFinite(dataset, { response = false } = {}) {
@@ -321,22 +417,6 @@ function requireFinite(dataset, { response = false } = {}) {
     const what = response ? "spectra or reference values" : "spectra";
     throw new PatworksError("NON_FINITE", `These rows have missing or infinite ${what}: ${bad.join(", ")}.`, { ids: bad });
   }
-}
-
-function applyRowLocal(steps, dataset) {
-  let X = dataset.X;
-  for (const step of steps) {
-    if (step.op === "snv") {
-      // Checked on the input: a constant row such as 0.1 does not always come
-      // out of SNV as NaN (its computed mean can be an ulp off), see snv::flat_rows.
-      const flat = Array.from(engine.flatRows(X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
-      if (flat.length) {
-        throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
-      }
-      X = engineCall("SNV_FAILED", () => engine.snv(X, dataset.rows, dataset.cols));
-    }
-  }
-  return X;
 }
 
 function sameAxis(a, b) {
@@ -356,7 +436,7 @@ class Predictions {
 }
 
 class FittedPipeline {
-  constructor(steps, model, dataset) {
+  constructor(steps, model, dataset, prepared) {
     const components = steps[steps.length - 1].components;
     this.steps = steps;
     this.components = components;
@@ -381,6 +461,11 @@ class FittedPipeline {
           ? [`Only ${this.maxStableComponents} of ${components} components are numerically stable; later ones repeat the coefficients.`]
           : [];
     this.model = model;
+    this.preprocessor = prepared.handle;
+    // Columns of the training spectra that reach the model (0-based) and
+    // their axis values: coef has one value per kept column.
+    this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
+    this.outputAxis = prepared.axis;
   }
 
   /** Predict every row of `dataset`; it must be on the training axis. */
@@ -394,7 +479,19 @@ class FittedPipeline {
       );
     }
     requireFinite(dataset);
-    const X = applyRowLocal(this.steps.slice(0, -1), dataset);
+    let X = dataset.X;
+    if (this.preprocessor) {
+      const steps = this.steps.slice(0, -1);
+      if (steps[0].op === "snv") {
+        const flat = Array.from(engine.flatRows(X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
+        if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
+      }
+      try {
+        X = this.preprocessor.transform(X, dataset.rows);
+      } catch (error) {
+        throw preprocessError(error, dataset);
+      }
+    }
     const values = engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows, this.components));
     return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
   }
@@ -402,7 +499,9 @@ class FittedPipeline {
   /** Release the engine's copy of the model. */
   dispose() {
     this.model?.free();
+    this.preprocessor?.free();
     this.model = null;
+    this.preprocessor = null;
   }
 }
 
@@ -412,7 +511,9 @@ class Pipeline {
       throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with pls().");
     }
     for (const step of steps.slice(0, -1)) {
-      if (!ROW_LOCAL.has(step.op)) throw new PatworksError("UNSUPPORTED_METHOD", `Unsupported step "${step.op}".`);
+      if (!step || typeof step.op !== "string" || step.op === "pls1") {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be pls(); the others must be preprocessing steps.");
+      }
     }
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
@@ -422,18 +523,25 @@ class Pipeline {
   async fit(dataset) {
     const last = this.steps[this.steps.length - 1];
     requireFinite(dataset, { response: true });
-    const X = applyRowLocal(this.steps.slice(0, -1), dataset);
-    const model = engineCall("FIT_FAILED", () => engine.PlsModel.fit(X, dataset.y, dataset.rows, dataset.cols, last.components, last.scale));
-    return new FittedPipeline(this.steps, model, dataset);
+    const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+    let model;
+    try {
+      model = engineCall("FIT_FAILED", () => engine.PlsModel.fit(prepared.X, dataset.y, dataset.rows, prepared.cols, last.components, last.scale));
+    } catch (error) {
+      prepared.handle?.free();
+      throw error;
+    }
+    return new FittedPipeline(this.steps, model, dataset, prepared);
   }
 
   /** The steps with every parameter resolved, for a recipe. */
   describe() {
-    return this.steps.map((step) => ({ ...step }));
+    const pre = this.steps.slice(0, -1);
+    return [...(pre.length ? resolveSteps(pre) : []), { ...this.steps[this.steps.length - 1] }];
   }
 }
 
-/** A pipeline template: row-local preprocessing steps, then pls(). */
+/** A pipeline template: preprocessing steps, then pls(). */
 export function pipeline(...steps) {
   return new Pipeline(steps);
 }
@@ -471,24 +579,35 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
 
 /**
  * Out-of-fold predictions for every row of `dataset` (see resolveSplit for
- * the options). Centring and the model are fitted inside every training
- * fold; SNV is row-local, so applying it once first is identical. Returns the
- * resolved options with the predictions.
+ * the options). Centring, the model and every preprocessing step that learns
+ * from the data are fitted inside every training fold; row-wise steps (SNV,
+ * derivatives, selection) learn nothing from other rows, so applying them
+ * once first is identical. Returns the resolved options with the predictions.
  */
 export async function crossValidate(template, dataset, options = {}) {
   const last = template.steps[template.steps.length - 1];
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
   requireFinite(dataset, { response: true });
-  const X = applyRowLocal(template.steps.slice(0, -1), dataset);
+  const steps = template.steps.slice(0, -1);
+  if (steps[0]?.op === "snv") {
+    const flat = Array.from(engine.flatRows(dataset.X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
+    if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
+  }
   // Leave one group out: the fold of a row is its group's place in groupNames().
   const foldIds =
     split.method === "groups"
       ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
       : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
-  const out = engineCall("CV_FAILED", () =>
-    engine.crossValidatePls(X, dataset.y, dataset.rows, dataset.cols, foldIds, last.components, last.scale),
-  );
+  // Leading row-wise steps run once on all rows; steps that learn from the
+  // data (MSC, scaling) are fitted inside every training fold.
+  let out;
+  try {
+    out = engine.crossValidatePipeline(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), foldIds, last.components, last.scale);
+  } catch (error) {
+    const message = error?.message ?? String(error);
+    throw /patworks:preprocessing:/.test(message) ? preprocessError(error, dataset) : new PatworksError("CV_FAILED", message);
+  }
   try {
     if (out.maxComponents < last.components) {
       throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
@@ -589,6 +708,83 @@ export async function evaluate(dataset, predictions, { by } = {}) {
     groups: groups.length,
   };
   return scored;
+}
+
+// ------------------------------------------------------------------ monitoring
+
+const MBSD_STATISTICS = ["mean", "pooled", "max"];
+
+function mbsdArguments({ blockSize = 10, statistic = "mean", relative = false, threshold, consecutive = 1, maxGap } = {}) {
+  if (!Number.isInteger(blockSize) || blockSize < 2) throw new PatworksError("INVALID_OPTION", `blockSize must be a whole number of at least 2; got ${blockSize}.`);
+  if (!MBSD_STATISTICS.includes(statistic)) throw new PatworksError("INVALID_OPTION", `statistic must be "mean", "pooled" or "max"; got "${statistic}".`);
+  if (!Number.isInteger(consecutive) || consecutive < 1) throw new PatworksError("INVALID_OPTION", `consecutive must be a whole number of at least 1; got ${consecutive}.`);
+  for (const [name, value] of [["threshold", threshold], ["maxGap", maxGap]]) {
+    if (value !== undefined && !(Number.isFinite(value) && value > 0)) throw new PatworksError("INVALID_OPTION", `${name} must be a positive number; got ${value}.`);
+  }
+  return { blockSize, statistic, relative: Boolean(relative), threshold: threshold ?? NaN, consecutive, maxGap: maxGap ?? NaN };
+}
+
+/**
+ * Moving-block standard deviation of scans in time order, for blend
+ * uniformity (patworks.monitoring.movingBlockSD, Sekulic et al. 1996): per
+ * block of `blockSize` scans, each variable's sample SD; one value per block
+ * (statistic "mean", "pooled" or "max"; `relative` gives % RSD). With a
+ * `threshold`, the end point is the last scan of the first run of
+ * `consecutive` blocks strictly below it. `time` (one number per scan, e.g.
+ * seconds) with `maxGap` makes a block spanning a longer step invalid (NaN,
+ * never below) so a run restarts after a gap: this goes beyond PATworks.
+ *
+ * `scans` is a dataset (its rows in time order) or { X, rows, cols }.
+ */
+export async function movingBlockSD(scans, { time, ...options } = {}) {
+  const args = mbsdArguments(options);
+  const X = scans.X;
+  const rows = scans.rows;
+  const cols = scans.cols ?? X.length / rows;
+  const stamps = time === undefined ? new Float64Array(0) : Float64Array.from(time);
+  if (time !== undefined && stamps.length !== rows) throw new PatworksError("INVALID_OPTION", `time needs one value per scan (${rows}); got ${stamps.length}.`);
+  const out = engineCall("MONITORING_FAILED", () =>
+    engine.movingBlockSD(X, rows, cols, stamps, args.blockSize, args.statistic, args.relative, args.threshold, args.consecutive, args.maxGap),
+  );
+  try {
+    const value = Float64Array.from(out.value);
+    const last = Array.from(out.last);
+    const times = Array.from(out.time);
+    const below = Array.from(out.below, Boolean);
+    const gap = Array.from(out.gap, Boolean);
+    const ids = scans.ids;
+    const endScan = out.endPoint;
+    return {
+      options: { ...options, blockSize: args.blockSize, statistic: args.statistic, relative: args.relative, consecutive: args.consecutive },
+      value,
+      variableSd: Float64Array.from(out.variableSd),
+      blocks: last.map((scan, k) => ({ first: scan - args.blockSize + 1, last: scan, time: times[k], value: value[k], below: args.threshold === args.threshold ? below[k] : null, gap: gap[k] })),
+      endPoint: endScan < 0 ? null : { scan: endScan, id: ids?.[endScan], block: out.endPointBlock, time: out.endPointTime },
+    };
+  } finally {
+    out.free();
+  }
+}
+
+/** The same rule for scans as they arrive: `push(scan, time)` returns the block it completes, or null. */
+export function movingBlockStream({ ...options } = {}) {
+  const args = mbsdArguments(options);
+  const stream = engineCall("MONITORING_FAILED", () => new engine.MbsdStream(args.blockSize, args.statistic, args.relative, args.threshold, args.consecutive, args.maxGap));
+  return {
+    push(scan, time) {
+      const out = engineCall("MONITORING_FAILED", () => stream.push(Float64Array.from(scan), time ?? NaN));
+      if (!out.length) return null;
+      const [block, last, stamp, value, below, gap, reached] = out;
+      return { block, last, time: stamp, value, below: Boolean(below), gap: Boolean(gap), endPoint: Boolean(reached) };
+    },
+    get endPoint() {
+      const scan = stream.endPoint;
+      return scan < 0 ? null : scan;
+    },
+    dispose() {
+      stream.free();
+    },
+  };
 }
 
 /**

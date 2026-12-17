@@ -113,6 +113,38 @@ await page.click('label[for="preprocess-none"]');
 await page.click('button.preset[data-from="400"][data-to="2250"]');
 check("raw, 400-2250 nm, venetian blinds", await tiles(), expected("raw, 400-2250 nm"));
 
+// Scatter correction and derivatives, each against the independent
+// reference (tools/make_beer_reference.py fits MSC inside every fold).
+await page.click('label[for="preprocess-msc"]');
+check("MSC, 400-2250 nm, venetian blinds (MSC refitted per fold)", await tiles(), expected("MSC, 400-2250 nm"));
+await page.click('label[for="preprocess-snv"]');
+await page.click('label[for="derivative-1"]');
+check("SNV + 1st derivative (SG 15, order 2), 400-2250 nm", await tiles(), expected("SNV, 1st derivative (SG 15, order 2), 400-2250 nm"));
+check("the window field is enabled with a derivative", await page.isEnabled("#sg-window"), true);
+await page.click('label[for="preprocess-none"]');
+await page.click('label[for="derivative-0"]');
+check("no derivative: the window field is disabled", await page.isEnabled("#sg-window"), false);
+// A link names the chain; the generated code reproduces it.
+await page.goto(`${origin}/?pre=${encodeURIComponent("msc>sg(21,2,2)")}&from=1100&to=1600`);
+await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+check("a link opens MSC + 2nd derivative (SG 21), 1100-1600 nm", await tiles(), expected("MSC, 2nd derivative (SG 21, order 2), 1100-1600 nm"));
+check(
+  "its controls show MSC, 2nd derivative, window 21",
+  await page.evaluate(() => [document.getElementById("preprocess-msc").checked, document.getElementById("derivative-2").checked, document.getElementById("sg-window").value]),
+  [true, true, "21"],
+);
+await page.locator("#code-panel summary").click();
+check("the code names the steps", /pw\.msc\(\), pw\.savgol\(\{ window: 21, polyOrder: 2, derivative: 2 \}\)/.test(await page.textContent("#code")), true);
+await page.click("#code-run");
+await page.waitForFunction(() => /results/.test(document.getElementById("code-status").textContent));
+check("Run it here reproduces MSC + derivative through patworks.js", /^Same results/.test(await page.textContent("#code-status")), true);
+await page.locator("#code-panel summary").click();
+await page.goto(`${origin}/?pre=${encodeURIComponent("msc>sg(14,2,1)")}`);
+await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+check("an invalid chain in a link (even SG window) is ignored", await page.evaluate(() => globalThis.patworksPage.state().preprocess) !== "msc>sg(14,2,1)", true);
+await page.goto(`${origin}/?pre=none`);
+await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+
 // Drag across the spectra: the window inputs follow and the model is refitted.
 const spectra = await page.locator("#chart-spectra").boundingBox();
 await page.mouse.move(spectra.x + spectra.width * 0.3, spectra.y + 100);
@@ -646,9 +678,9 @@ await bench.goto(`${origin}/bench.html`);
 await bench.waitForFunction(() => document.getElementById("reference-note").textContent !== "");
 const benchRows = await bench.$$eval("#table tbody tr", (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent)));
 check(
-  "bench: 4 workloads x 5 operations, each with native, Node and NumPy reference times",
+  "bench: 4 workloads x 8 operations, each with native, Node and NumPy reference times",
   [benchRows.length, benchRows.every((cells) => cells.slice(3, 6).every((text) => text !== "–" && text !== ""))],
-  [20, true],
+  [32, true],
 );
 check("bench: the reference note names the machine", /one thread/.test(await bench.textContent("#reference-note")), true);
 // A worker that cannot load reports it instead of hanging with Run disabled.

@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex } from "./analysis.js";
+import { analyze, prepareStudy, studyFromDataset, nearestIndex, parsePreprocess, preprocessToken, isPreprocessToken, describePreprocess } from "./analysis.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
 
@@ -66,6 +66,33 @@ const axisValue = (value) => (study.info.axisUnit ? `${value} ${study.info.axisU
 const axisRange = (from, to) => `${from}–${to}${study.info.axisUnit ? ` ${study.info.axisUnit}` : ""}`;
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const hasTest = () => study.test.y.length > 0;
+/** The intensity plotted in the model view for a preprocessing token. */
+function processedSignal(token) {
+  const parsed = parsePreprocess(token);
+  if (parsed?.sg) return `${parsed.sg.derivative === 1 ? "1st" : "2nd"} derivative`;
+  if (parsed?.scatter === "snv") return "SNV intensity";
+  if (parsed?.scatter === "msc") return "MSC-corrected intensity";
+  return null;
+}
+/** Steps of the public API for a preprocessing token (code, recipe, Run it here). */
+function apiSteps(token) {
+  const parsed = parsePreprocess(token) ?? { scatter: null, sg: null };
+  return [
+    ...(parsed.scatter === "snv" ? [{ code: "pw.snv()", step: () => pw.snv() }] : []),
+    ...(parsed.scatter === "msc" ? [{ code: "pw.msc()", step: () => pw.msc() }] : []),
+    ...(parsed.sg
+      ? [
+          {
+            code: `pw.savgol({ window: ${parsed.sg.window}, polyOrder: ${parsed.sg.order}, derivative: ${parsed.sg.derivative} })`,
+            step: () => pw.savgol({ window: parsed.sg.window, polyOrder: parsed.sg.order, derivative: parsed.sg.derivative }),
+          },
+        ]
+      : []),
+  ];
+}
+// The SG window offered while no derivative is chosen.
+let sgWindowChoice = 15;
+
 const slug = (text) => String(text ?? "").replace(/\.[a-z]+$/i, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "study";
 const csvCell = (text) => (/[",\r\n]/.test(text) ? `"${String(text).replace(/"/g, '""')}"` : text);
 const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
@@ -186,7 +213,7 @@ function modelText() {
   const shown = displayed();
   const lv = result.pls.numComponents;
   const design = shown.cvMethod === "loo" ? "leave-one-out" : `${CV_LABELS[shown.cvMethod]} (${result.cv.numFolds} folds)`;
-  return `${shown.preprocess === "snv" ? "SNV" : "no preprocessing"}, ${axisRange(shown.from, shown.to)}, ${lv} LV, ${design}`;
+  return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}, ${lv} LV, ${design}`;
 }
 
 /** Range of the extract colour scale: calibration only while the test set is blind. */
@@ -569,7 +596,7 @@ function analysisCode({ relative = false } = {}) {
   const shown = displayed();
   const lv = result.pls.numComponents;
   const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
-  const steps = [...(shown.preprocess === "snv" ? ["pw.snv()"] : []), `pw.pls({ components: ${lv}, scale: false })`];
+  const steps = [...apiSteps(shown.preprocess).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`];
   const cv =
     shown.cvMethod === "loo"
       ? `{ method: "loo" }`
@@ -585,7 +612,7 @@ function analysisCode({ relative = false } = {}) {
     : `pw.datasets.fromCSV(files[${JSON.stringify(info().fileName)}]).window(${shown.from}, ${shown.to})`;
   const test = hasTest();
   return [
-    `// PATworks: ${shown.preprocess === "snv" ? "SNV, " : ""}PLS1, ${axisRange(shown.from, shown.to)}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
+    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}PLS1, ${axisRange(shown.from, shown.to)}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
     ...(info().bundled ? [] : [`// Needs ${info().fileName} attached (Attach files…; Open spectra… attaches it).`]),
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
@@ -612,7 +639,7 @@ function analysisCode({ relative = false } = {}) {
 
 function templateFor(lv) {
   const shown = displayed();
-  const steps = [...(shown.preprocess === "snv" ? [pw.snv()] : []), pw.pls({ components: lv, scale: false })];
+  const steps = [...apiSteps(shown.preprocess).map((s) => s.step()), pw.pls({ components: lv, scale: false })];
   return pw.pipeline(...steps);
 }
 
@@ -824,7 +851,7 @@ async function openAnalysis(file) {
   const s = saved.settings && typeof saved.settings === "object" ? saved.settings : {};
   const isInteger = (low, high) => (v) => Number.isInteger(v) && v >= low && v <= high;
   const rules = {
-    preprocess: (v) => v === "snv" || v === "none",
+    preprocess: isPreprocessToken,
     from: Number.isFinite,
     to: Number.isFinite,
     cvMethod: (v) => typeof v === "string" && Object.hasOwn(CV_LABELS, v),
@@ -944,7 +971,7 @@ function downloadCsv() {
   const shown = displayed();
   const design = shown.cvMethod === "loo" ? "loo" : `${shown.cvMethod}${result.cv.numFolds}${shown.cvMethod === "kfold" ? `-seed${shown.seed}` : ""}`;
   download(
-    `patworks-${slug(info().name)}-${shown.preprocess}-${result.pls.numComponents}lv-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
+    `patworks-${slug(info().name)}-${slug(shown.preprocess)}-${result.pls.numComponents}lv-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
       `${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}.csv`,
     predictionsCsv(),
     "text/csv",
@@ -963,7 +990,7 @@ function settingsFromAddress() {
   else if (Number.isInteger(number("lv")) && number("lv") >= 1 && number("lv") <= MAX_COMPONENTS) out.lv = number("lv");
   if (number("from") !== undefined) out.from = number("from");
   if (number("to") !== undefined) out.to = number("to");
-  if (["snv", "none"].includes(query.get("pre"))) out.preprocess = query.get("pre");
+  if (isPreprocessToken(query.get("pre"))) out.preprocess = query.get("pre");
   if (Object.hasOwn(CV_LABELS, query.get("cv") ?? "")) out.cvMethod = query.get("cv");
   if (Number.isInteger(number("folds")) && number("folds") >= 2 && number("folds") <= 20) out.folds = number("folds");
   if (query.get("blind") === "1") {
@@ -1069,7 +1096,7 @@ function update() {
   $("tile-bias").textContent = !test ? "no test set" : hidden ? "blind: lock the model to see" : `bias ${withUnit(signed(pls.biasTest[lv - 1]))}`;
   updateBlind();
 
-  const corrected = shown.preprocess === "snv" ? "SNV-corrected" : "raw";
+  const corrected = shown.preprocess === "none" ? "raw" : "preprocessed";
   $("predicted-hint").textContent =
     `${lv} latent variable${lv > 1 ? "s" : ""}. Each calibration ${info().noun} is predicted by a model that did not see it.`;
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
@@ -1138,7 +1165,12 @@ function update() {
 
 function syncControls() {
   const { cv, pls } = result;
-  $(`preprocess-${state.preprocess}`).checked = true;
+  const parsed = parsePreprocess(state.preprocess) ?? { scatter: null, sg: null };
+  $(`preprocess-${parsed.scatter ?? "none"}`).checked = true;
+  $(`derivative-${parsed.sg?.derivative ?? 0}`).checked = true;
+  if (parsed.sg) sgWindowChoice = parsed.sg.window;
+  if (document.activeElement !== $("sg-window")) $("sg-window").value = sgWindowChoice;
+  $("sg-window").disabled = !parsed.sg;
   $(`view-${state.view}`).checked = true;
   $("show-test").checked = state.showTest;
   // Never overwrite a field being typed in (a refit can finish meanwhile).
@@ -1364,11 +1396,11 @@ function hoverSpectra(position, chart) {
   const source = spectraSource();
   const column = best.column;
   const value = source[best.set][best.index * source.cols + column];
-  const modelled = state.view === "model" && state.preprocess === "snv";
+  const modelled = state.view === "model" && state.preprocess !== "none";
   showTip(position, beerName(best.set, best.index), [
     [capital(info().responseName), extractText(best.set, best.index)],
     [capital(info().axisName), axisValue(source.axis[column])],
-    [modelled ? "SNV intensity" : info().signal, value.toFixed(4)],
+    [modelled ? processedSignal(state.preprocess) : info().signal, value.toFixed(4)],
   ]);
   setHover({ set: best.set, index: best.index, column });
 }
@@ -1754,7 +1786,7 @@ function createCharts() {
   };
   charts.spectra = new Chart($("chart-spectra"), {
     xLabel: axisLabel,
-    yLabel: () => (state.view === "model" && state.preprocess === "snv" ? "SNV intensity" : info().signal),
+    yLabel: () => (state.view === "model" && state.preprocess !== "none" ? processedSignal(state.preprocess) : info().signal),
     brush: true,
     draw: drawSpectra,
     overlay: overlaySpectra,
@@ -1823,12 +1855,23 @@ function createCharts() {
 
 function bindControls() {
   $("controls").addEventListener("submit", (event) => event.preventDefault());
-  for (const radio of document.querySelectorAll('input[name="preprocess"]')) {
-    radio.addEventListener("change", () => {
-      state.preprocess = radio.value;
-      compute();
-    });
+  // Scatter correction, derivative and SG window compose one token.
+  const preprocessChanged = () => {
+    const scatter = document.querySelector('input[name="preprocess"]:checked')?.value ?? "none";
+    const derivative = Number(document.querySelector('input[name="derivative"]:checked')?.value ?? 0);
+    let window = Math.round(Number($("sg-window").value));
+    if (!Number.isFinite(window)) window = sgWindowChoice;
+    window = Math.min(51, Math.max(5, window % 2 ? window : window + 1));
+    sgWindowChoice = window;
+    const token = preprocessToken({ scatter: scatter === "none" ? null : scatter, sg: derivative ? { window, order: 2, derivative } : null });
+    if (token === state.preprocess) return syncControls();
+    state.preprocess = token;
+    compute();
+  };
+  for (const radio of document.querySelectorAll('input[name="preprocess"], input[name="derivative"]')) {
+    radio.addEventListener("change", preprocessChanged);
   }
+  $("sg-window").addEventListener("change", preprocessChanged);
   const windowChanged = () => {
     const from = Number($("window-from").value);
     const to = Number($("window-to").value);

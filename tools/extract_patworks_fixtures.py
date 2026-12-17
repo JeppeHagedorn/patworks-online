@@ -10,6 +10,9 @@ PATworks' own conformance suite without needing MATLAB.
 
 Sources in the PATworks repository:
   tests/fixtures/upstream_reference.json   case "snv"        (ReferenceTest.m)
+                                           and every case of a ported
+                                           preprocessing class, written to
+                                           upstream_preprocessing.json
   tests/fixtures/models_reference.json     PLS1 cases        (ModelsReferenceTest.m)
   tests/fixtures/ecosystem_reference.json  PCA, Solver=full  (EcosystemCompanionTest.m)
 """
@@ -29,6 +32,18 @@ PLS_CASES = [
     "constant_response",
     "constant_predictors",
 ]
+# Preprocessing classes ported to crates/patworks-core/src/preprocess.rs.
+# Every upstream_reference.json case of these classes goes into
+# tests/fixtures/upstream_preprocessing.json (tests/upstream_reference.rs).
+PREPROCESSING_CLASSES = [
+    "SNV", "MSC", "SavGol", "NorrisWilliamsDerivative", "PolynomialBaseline", "LinearBaseline",
+    "VectorNormalizer", "RangeNormalizer", "StandardScaler", "ParetoScaler", "MeanCenter",
+    "NonNegativeClip", "MeanFilter", "MedianFilter", "IntensityConverter", "IndexSelector",
+    "RangeSelector",
+]
+CASE_FIELDS = ["name", "matlabClass", "options", "Xtrain", "Xtest", "absoluteTolerance",
+               "expectedTrain", "expectedTest"]
+
 PLS_FIELDS = [
     "Xtrain", "Ytrain", "Xtest", "prediction", "allPredictions", "trainXScores", "testXScores",
     "xWeights", "xLoadings", "xRotations", "yLoadings", "coef", "xMean", "yMean", "xStd", "yStd",
@@ -104,7 +119,28 @@ def main() -> None:
             "noise": pca["noise"], "transformed": pca["transformed"], "reconstructed": pca["reconstructed"],
         },
     }
-    target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/patworks_reference.json"
+    ported = {"patworks.preprocessing." + name for name in PREPROCESSING_CLASSES}
+    cases = []
+    for case in upstream["cases"]:
+        if case["matlabClass"] in ported:
+            entry = {field: case.get(field, upstream.get(field)) for field in CASE_FIELDS}
+            entry["absoluteTolerance"] = case.get("absoluteTolerance", 1e-10)
+            cases.append(entry)
+    preprocessing = {
+        "source": "https://github.com/JeppeHagedorn/patworks",
+        "patworksCommit": commit,
+        "file": "tests/fixtures/upstream_reference.json",
+        "test": "tests/ReferenceTest.m (AbsTol per case, RelTol 1e-8)",
+        "generator": {k: v for k, v in upstream["metadata"].items() if k != "caseCount"},
+        "totalCases": len(upstream["cases"]),
+        "portedClasses": PREPROCESSING_CLASSES,
+        "cases": cases,
+    }
+    fixture_dir = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures"
+    (fixture_dir / "upstream_preprocessing.json").write_text(json.dumps(preprocessing, separators=(",", ":")))
+    print(f"wrote upstream_preprocessing.json: {len(cases)} of {len(upstream['cases'])} cases")
+
+    target = fixture_dir / "patworks_reference.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(out, separators=(",", ":")))
     print(f"wrote {target} ({target.stat().st_size} bytes): {len(pls)} PLS cases, PATworks {commit[:7]}")

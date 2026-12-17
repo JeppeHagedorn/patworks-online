@@ -37,6 +37,12 @@ Operations:
   extra row times scikit-learn's default solver for few components
   (ARPACK), which does less work.
 
+- **Savitzky–Golay 1st derivative** (window 15, order 2, nearest padding),
+  **MSC** (fit on all rows and transform them) and **5-fold CV with MSC
+  refitted inside every fold**, PLS1 1–10 LV and the refit: the
+  preprocessing of the pipeline. References: `scipy.signal.savgol_filter`,
+  MSC by `numpy.linalg.lstsq`, the same fold loop around ikpls.
+
 Workloads: the real beer calibration spectra (40 × 926), and synthetic
 spectra of 600 × 251, 600 × 1001, 786 × 2729 (the shape of the glucose
 study) and, with `--large`, 2000 × 2000. Synthetic spectra are eight
@@ -71,45 +77,57 @@ problems.
 
 | Operation | Native Rust | WASM, Node | WASM, Chromium | NumPy / sklearn | WASM (Chromium) ÷ native | native ÷ NumPy |
 |---|--:|--:|--:|--:|--:|--:|
-| SNV | 0.086 | 0.187 | 0.291 | 0.155 | 3.4× | 0.6× |
-| PLS1 fit, 10 LV | 0.568 | 1.10 | 1.01 | 0.608 | 1.8× | 0.9× |
-| PLS1 predict n rows, 10 LV | 0.046 | 0.108 | 0.098 | 0.036 | 2.1× | 1.3× |
-| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 3.42 | 7.54 | 5.65 | 4.11 | 1.7× | 0.8× |
-| PCA, 6 components | 1.42 | 3.02 | 2.36 | 2.24 | 1.7× | 0.6× |
+| SNV | 0.098 | 0.206 | 0.341 | 0.213 | 3.5× | 0.5× |
+| PLS1 fit, 10 LV | 0.892 | 1.84 | 0.962 | 0.626 | 1.1× | 1.4× |
+| PLS1 predict n rows, 10 LV | 0.062 | 0.170 | 0.142 | 0.034 | 2.3× | 1.8× |
+| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 5.64 | 12 | 9.40 | 3.86 | 1.7× | 1.5× |
+| PCA, 6 components | 2.32 | 4.82 | 3.90 | 2.17 | 1.7× | 1.1× |
+| Savitzky-Golay 1st derivative, window 15, order 2 | 0.364 | 0.451 | 0.781 | 0.436 | 2.1× | 0.8× |
+| MSC, fit and transform | 0.215 | 0.265 | 0.400 | 0.331 | 1.9× | 0.7× |
+| 5-fold CV with MSC refitted per fold, PLS1 1-10 LV, and the refit | 6.92 | 7.51 | 12 | 6.88 | 1.7× | 1.0× |
 | PCA, 6 components, scikit-learn default solver | – | – | – | 1.29 | – | – |
 
 #### 600x251: 600 × 251, synthetic
 
 | Operation | Native Rust | WASM, Node | WASM, Chromium | NumPy / sklearn | WASM (Chromium) ÷ native | native ÷ NumPy |
 |---|--:|--:|--:|--:|--:|--:|
-| SNV | 0.337 | 0.883 | 1.22 | 1.18 | 3.6× | 0.3× |
-| PLS1 fit, 10 LV | 1.73 | 3.42 | 3.32 | 1.20 | 1.9× | 1.4× |
-| PLS1 predict n rows, 10 LV | 0.174 | 0.536 | 0.509 | 0.170 | 2.9× | 1.0× |
-| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 11 | 21 | 19 | 8.23 | 1.8× | 1.3× |
-| PCA, 6 components | 12 | 24 | 41 | 19 | 3.4× | 0.6× |
-| PCA, 6 components, scikit-learn default solver | – | – | – | 4.17 | – | – |
+| SNV | 0.413 | 1.03 | 1.44 | 1.29 | 3.5× | 0.3× |
+| PLS1 fit, 10 LV | 2.95 | 4.14 | 5.60 | 1.48 | 1.9× | 2.0× |
+| PLS1 predict n rows, 10 LV | 0.249 | 0.607 | 0.719 | 0.203 | 2.9× | 1.2× |
+| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 20 | 33 | 19 | 7.65 | 1.0× | 2.6× |
+| PCA, 6 components | 21 | 44 | 24 | 19 | 1.2× | 1.1× |
+| Savitzky-Golay 1st derivative, window 15, order 2 | 2.00 | 3.64 | 1.99 | 1.56 | 1.0× | 1.3× |
+| MSC, fit and transform | 0.980 | 2.03 | 1.18 | 1.52 | 1.2× | 0.6× |
+| 5-fold CV with MSC refitted per fold, PLS1 1-10 LV, and the refit | 26 | 50 | 26 | 19 | 1.0× | 1.4× |
+| PCA, 6 components, scikit-learn default solver | – | – | – | 4.11 | – | – |
 
 #### 600x1001: 600 × 1001, synthetic
 
 | Operation | Native Rust | WASM, Node | WASM, Chromium | NumPy / sklearn | WASM (Chromium) ÷ native | native ÷ NumPy |
 |---|--:|--:|--:|--:|--:|--:|
-| SNV | 1.47 | 3.50 | 5.25 | 2.94 | 3.6× | 0.5× |
-| PLS1 fit, 10 LV | 7.69 | 14 | 13 | 6.31 | 1.7× | 1.2× |
-| PLS1 predict n rows, 10 LV | 0.740 | 2.14 | 2.09 | 1.000 | 2.8× | 0.7× |
-| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 49 | 87 | 79 | 36 | 1.6× | 1.4× |
-| PCA, 6 components | 172 | 358 | 280 | 187 | 1.6× | 0.9× |
-| PCA, 6 components, scikit-learn default solver | – | – | – | 15 | – | – |
+| SNV | 1.76 | 5.30 | 4.95 | 2.74 | 2.8× | 0.6× |
+| PLS1 fit, 10 LV | 12 | 25 | 13 | 5.60 | 1.1× | 2.1× |
+| PLS1 predict n rows, 10 LV | 1.02 | 2.25 | 2.10 | 0.910 | 2.1× | 1.1× |
+| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 86 | 117 | 78 | 35 | 0.9× | 2.5× |
+| PCA, 6 components | 300 | 445 | 428 | 188 | 1.4× | 1.6× |
+| Savitzky-Golay 1st derivative, window 15, order 2 | 4.39 | 8.01 | 7.90 | 5.89 | 1.8× | 0.7× |
+| MSC, fit and transform | 2.51 | 6.90 | 5.80 | 5.67 | 2.3× | 0.4× |
+| 5-fold CV with MSC refitted per fold, PLS1 1-10 LV, and the refit | 89 | 205 | 174 | 120 | 2.0× | 0.7× |
+| PCA, 6 components, scikit-learn default solver | – | – | – | 16 | – | – |
 
 #### 786x2729: 786 × 2729, synthetic, the glucose study's shape
 
 | Operation | Native Rust | WASM, Node | WASM, Chromium | NumPy / sklearn | WASM (Chromium) ÷ native | native ÷ NumPy |
 |---|--:|--:|--:|--:|--:|--:|
-| SNV | 5.45 | 20 | 20 | 12 | 3.6× | 0.4× |
-| PLS1 fit, 10 LV | 30 | 57 | 49 | 20 | 1.6× | 1.5× |
-| PLS1 predict n rows, 10 LV | 2.64 | 8.49 | 7.50 | 3.24 | 2.8× | 0.8× |
-| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 197 | 335 | 292 | 134 | 1.5× | 1.5× |
-| PCA, 6 components | 647 | 1.25 s | 1.05 s | 596 | 1.6× | 1.1× |
-| PCA, 6 components, scikit-learn default solver | – | – | – | 49 | – | – |
+| SNV | 6.32 | 18 | 29 | 13 | 4.5× | 0.5× |
+| PLS1 fit, 10 LV | 44 | 85 | 75 | 22 | 1.7× | 2.0× |
+| PLS1 predict n rows, 10 LV | 2.66 | 8.30 | 11 | 3.84 | 4.0× | 0.7× |
+| 5-fold venetian CV, PLS1 1-10 LV, and the refit on all rows | 258 | 360 | 454 | 156 | 1.8× | 1.7× |
+| PCA, 6 components | 721 | 1.68 s | 1.35 s | 724 | 1.9× | 1.0× |
+| Savitzky-Golay 1st derivative, window 15, order 2 | 34 | 37 | 38 | 27 | 1.1× | 1.3× |
+| MSC, fit and transform | 14 | 30 | 21 | 27 | 1.5× | 0.5× |
+| 5-fold CV with MSC refitted per fold, PLS1 1-10 LV, and the refit | 531 | 677 | 406 | 363 | 0.8× | 1.5× |
+| PCA, 6 components, scikit-learn default solver | – | – | – | 53 | – | – |
 
 Machine and versions:
 
@@ -122,34 +140,41 @@ Machine and versions:
 
 ## Reading the numbers
 
-On one core of the build machine (a 2.1 GHz Xeon cloud VM). The VM is
-shared: two native runs an hour apart differed by up to 30 % on CV and PCA,
-so treat differences below that as noise.
+On one core of the build machine, a 2.1 GHz Xeon cloud VM. **The VM is
+shared, and its speed drifts:** the same code measured 10–50 % slower in one
+session than in another, and the four runners, run one after another over
+about eight minutes, do not see quite the same machine. Ratios between runners
+are therefore good to about a factor of 1.5. Only conclusions that held in
+every session are stated here; the device you use is measured by `bench.html`.
 
-- **WebAssembly runs 1.5–3.6× slower than native Rust.** That is the usual
-  range for scalar f64 code without SIMD. The largest ratios are for SNV
-  and predict, where copying the matrix into and out of WebAssembly memory
-  costs about as much as the arithmetic. Chromium and Node use the same
-  engine (V8) and agree within about 25 % on fits and CV; the small, fast
-  operations vary more.
-- **PLS is close to the reference, but not ahead of it.** Native IKPLS takes
-  0.9–1.5× the time of ikpls on NumPy (both centred, not scaled; ikpls gets
-  BLAS matrix products, the port loops). A 5-fold, 10-LV RMSECV curve of a
-  786 × 2729 set takes about 0.3 s in the browser.
-- **PCA got 9× faster, and is still the slowest kernel.** Before the change
-  below, 6 components of 786 × 2729 took 5.1 s native and 8.9 s in
-  Chromium. PCA now takes a leading-triplet route for few components of a
-  large matrix (`crates/patworks-core/src/topsvd.rs`):
+- **WebAssembly runs about 1.5–4× slower than native Rust.** That is the
+  usual range for scalar f64 code without SIMD. The largest ratios are for
+  SNV and predict, where copying the matrix into and out of WebAssembly
+  memory costs about as much as the arithmetic.
+- **PLS and cross-validation are 1–2.5× slower than ikpls on NumPy** (both
+  centred, not scaled). ikpls does its matrix products in BLAS; the port
+  loops. A 5-fold, 10-LV RMSECV curve of a 786 × 2729 set takes 0.3–0.5 s in
+  the browser on this VM.
+- **The preprocessing is on par with SciPy and NumPy.** The Savitzky–Golay
+  derivative takes 0.7–1.4× the time of `scipy.signal.savgol_filter`; MSC
+  takes about half the time of the `numpy.linalg.lstsq` version; a 5-fold CV
+  with MSC refitted in every fold takes 0.7–1.5× the same loop around
+  ikpls. (The first version copied every matrix two or three times on its
+  way through the pipeline; removing the copies halved SG and MSC.)
+- **PCA got 9× faster, and is still the slowest kernel.** Before its
+  leading-triplet route, 6 components of 786 × 2729 took 5.1 s native and
+  8.9 s in Chromium. PCA now takes that route for few components of a large
+  matrix (`crates/patworks-core/src/topsvd.rs`):
   1. the cross-product on the smaller side, Householder tridiagonalisation,
      bisection and inverse iteration;
   2. a Rayleigh–Ritz step: a Jacobi SVD of the thin `Xᶜ'U`, so the singular
      values come from the data, not the squared spectrum.
 
-  The same problem now takes 0.65 s native and 1.0 s in Chromium. That
-  matches LAPACK's full SVD (0.60 s), but **scikit-learn's default solver
-  for 6 components (ARPACK) takes 0.05 s, 13× less**: it needs only
-  matrix-vector products, which BLAS does fast, and never forms the 786 ×
-  786 cross-product. A Lanczos route like it is the next step for PCA here.
+  Native PCA now matches LAPACK's full SVD (0.95–1.6× its time), but
+  **scikit-learn's default solver for 6 components (ARPACK) is 13× faster
+  still**: it needs only matrix-vector products, which BLAS does fast, and
+  never forms the 786 × 786 cross-product. A Lanczos route like it is the
+  next step for PCA here.
 
   Accuracy: `cargo run --release -p patworks-core --example pca_routes`
   measures both routes on beer, the glucose study and synthetic spectra, raw
@@ -160,11 +185,12 @@ so treat differences below that as noise.
   route when it exceeds 10⁻⁸ (measured errors sit about 1000 times below the
   bound). The PATworks parity fixtures stay on the exact route (their
   matrices are small) and pass at PATworks' tolerances.
-- **What it means in the page:** for a study of the glucose study's shape,
-  SNV and the cross-validation curve take about 0.3 s per refit in Chromium
-  on this machine; PCA scores, computed alongside, add about 1 s. Recent
-  iPads have faster single cores than this VM, but that has not been
-  measured: `bench.html` on the device answers it.
+- **What it means in the page:** at the glucose study's shape, preprocessing
+  and the cross-validation curve take a few tenths of a second per refit in
+  Chromium on this VM, and PCA scores, computed alongside, about 1 s. On
+  beer (40 × 926) the whole refit takes 30–50 ms. Recent iPads have faster
+  single cores than this VM, but that has not been measured: `bench.html` on
+  the device answers it.
 
 Caveats: one machine, one thread, a shared VM, medians of batched runs (the
 JSON keeps min and max per operation). The NumPy reference is a reference,

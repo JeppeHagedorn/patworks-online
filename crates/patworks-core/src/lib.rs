@@ -14,10 +14,15 @@
 
 pub mod cv;
 pub mod error;
+pub mod json;
+pub mod lstsq;
 pub mod matrix;
+pub mod mbsd;
 pub mod metrics;
 pub mod pca;
+pub mod pipeline;
 pub mod pls;
+pub mod preprocess;
 pub mod snv;
 pub mod splits;
 pub mod svd;

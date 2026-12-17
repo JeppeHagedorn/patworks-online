@@ -1,0 +1,359 @@
+//! Preprocessing chains (the transformer part of `patworks.Pipeline`) and
+//! cross-validation of a chain followed by PLS.
+//!
+//! In a cross-validation, the leading row-wise steps (see
+//! `Step::is_rowwise`) are fitted once on all rows: they learn nothing from
+//! other samples, so this gives the same numbers as refitting them per fold
+//! and saves the work. Everything from the first step that learns from the
+//! data (MSC, column scaling) onwards is fitted on each fold's training rows
+//! alone and only applied to its held-out rows.
+
+use crate::cv::{check_folds, run_folds, CvResult};
+use crate::error::{Error, Result};
+use crate::json::Value;
+use crate::matrix::Mat;
+use crate::preprocess::{Fitted, Step};
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Preprocessing {
+    pub steps: Vec<Step>,
+}
+
+/// A fitted chain.
+#[derive(Clone, Debug)]
+pub struct FittedPreprocessing {
+    pub fitted: Vec<Fitted>,
+    /// Width of the data the chain was fitted on.
+    pub columns_in: usize,
+    /// Input columns that reach the output, in order (all of them unless a
+    /// selector drops some).
+    pub kept: Vec<usize>,
+    /// The axis of the output, when an axis was given.
+    pub axis: Option<Vec<f64>>,
+}
+
+/// SNV of a flat spectrum is undefined; rounding can hide that (a constant
+/// row of 0.1 need not give NaN), so the input is checked first.
+fn check_input(x: &Mat, step: &Step) -> Result<()> {
+    if *step == Step::Snv {
+        if let Some(i) = crate::snv::flat_rows(x).first() {
+            return Err(Error::new(
+                "patworks:preprocessing:FlatSpectrum",
+                format!("SNV is undefined for a flat spectrum: row {i} (0-based)."),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Error naming the first row with a NaN or infinite value after `step`.
+fn check_finite(x: &Mat, step: &Step) -> Result<()> {
+    if let Some(i) = (0..x.rows).find(|&i| x.row(i).iter().any(|v| !v.is_finite())) {
+        return Err(Error::new(
+            "patworks:preprocessing:NonFiniteOutput",
+            format!(
+                "{} gave NaN or infinite values in row {i} (0-based), for example from a flat spectrum or a zero norm.",
+                step.name()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+impl Preprocessing {
+    pub fn new(steps: Vec<Step>) -> Self {
+        Preprocessing { steps }
+    }
+
+    /// A JSON array of step objects (see `Step::from_json`).
+    pub fn from_json(value: &Value) -> Result<Self> {
+        let items = value.as_array().ok_or_else(|| {
+            Error::new(
+                "patworks:preprocessing:InvalidOption",
+                "Preprocessing must be a list of steps.",
+            )
+        })?;
+        Ok(Preprocessing {
+            steps: items.iter().map(Step::from_json).collect::<Result<_>>()?,
+        })
+    }
+
+    /// Number of leading row-wise steps.
+    pub fn rowwise_prefix(&self) -> usize {
+        self.steps.iter().take_while(|s| s.is_rowwise()).count()
+    }
+
+    /// Fit every step on `x` in turn (each on the previous step's output)
+    /// and return the fitted chain with the transformed `x`.
+    pub fn fit_transform(
+        &self,
+        x: &Mat,
+        axis: Option<&[f64]>,
+    ) -> Result<(FittedPreprocessing, Mat)> {
+        if let Some(a) = axis {
+            if a.len() != x.cols {
+                return Err(Error::new(
+                    "patworks:preprocessing:InvalidAxis",
+                    "The axis must have one value per variable.",
+                ));
+            }
+        }
+        // The input is borrowed until the first step makes a new matrix.
+        let mut owned: Option<Mat> = None;
+        let mut kept: Vec<usize> = (0..x.cols).collect();
+        let mut current_axis = axis.map(<[f64]>::to_vec);
+        let mut fitted = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            let input = owned.as_ref().unwrap_or(x);
+            check_input(input, step)?;
+            let f = step.fit(input, current_axis.as_deref())?;
+            let output = f.transform(input)?;
+            check_finite(&output, step)?;
+            owned = Some(output);
+            if let Some(columns) = f.kept_columns() {
+                kept = columns.iter().map(|c| kept[*c]).collect();
+                current_axis = current_axis.map(|a| columns.iter().map(|c| a[*c]).collect());
+            }
+            fitted.push(f);
+        }
+        let current = owned.unwrap_or_else(|| x.clone());
+        Ok((
+            FittedPreprocessing {
+                fitted,
+                columns_in: x.cols,
+                kept,
+                axis: current_axis,
+            },
+            current,
+        ))
+    }
+}
+
+impl FittedPreprocessing {
+    pub fn transform(&self, x: &Mat) -> Result<Mat> {
+        if x.cols != self.columns_in {
+            return Err(Error::new(
+                "patworks:estimator:FeatureMismatch",
+                format!(
+                    "Expected {} variables, received {}.",
+                    self.columns_in, x.cols
+                ),
+            ));
+        }
+        let mut owned: Option<Mat> = None;
+        for f in &self.fitted {
+            let input = owned.as_ref().unwrap_or(x);
+            check_input(input, &f.step)?;
+            let output = f.transform(input)?;
+            check_finite(&output, &f.step)?;
+            owned = Some(output);
+        }
+        Ok(owned.unwrap_or_else(|| x.clone()))
+    }
+
+    pub fn output_columns(&self) -> usize {
+        self.kept.len()
+    }
+}
+
+/// An error from rows `rows` of the data, naming the row of the whole data.
+fn remap_row(mut error: Error, rows: &[usize]) -> Error {
+    const MARK: &str = " (0-based)";
+    if let Some(end) = error.message.find(MARK) {
+        let start = error.message[..end].rfind("row ").map(|k| k + 4);
+        if let Some(start) = start {
+            if let Ok(local) = error.message[start..end].parse::<usize>() {
+                if let Some(global) = rows.get(local) {
+                    error.message = format!(
+                        "{}{global}{}",
+                        &error.message[..start],
+                        &error.message[end..]
+                    );
+                }
+            }
+        }
+    }
+    error
+}
+
+/// Cross-validate `preprocessing` followed by PLS with 1..`max_components`
+/// latent variables (see `cross_validate_pls`). Steps that learn from the
+/// data are fitted inside each fold.
+pub fn cross_validate_pipeline_pls(
+    x: &Mat,
+    y: &[f64],
+    axis: Option<&[f64]>,
+    preprocessing: &Preprocessing,
+    fold_ids: &[usize],
+    max_components: usize,
+    scale: bool,
+) -> Result<CvResult> {
+    let split = preprocessing.rowwise_prefix();
+    let prefix = Preprocessing::new(preprocessing.steps[..split].to_vec());
+    let rest = Preprocessing::new(preprocessing.steps[split..].to_vec());
+    let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
+    // The full model: the rest fitted on all rows.
+    let (_, full) = rest.fit_transform(&x_prefixed, prefix_fit.axis.as_deref())?;
+    let num_folds = check_folds(x.rows, full.cols, y.len(), fold_ids, max_components)?;
+    let prefix_axis = prefix_fit.axis.clone();
+    run_folds(
+        y,
+        fold_ids,
+        num_folds,
+        max_components,
+        scale,
+        &mut |train, test| {
+            let train_rows = x_prefixed.select_rows(train);
+            let test_rows = x_prefixed.select_rows(test);
+            if rest.steps.is_empty() {
+                return Ok((train_rows, test_rows));
+            }
+            let (fold_fit, train_out) = rest
+                .fit_transform(&train_rows, prefix_axis.as_deref())
+                .map_err(|e| remap_row(e, train))?;
+            let test_out = fold_fit
+                .transform(&test_rows)
+                .map_err(|e| remap_row(e, test))?;
+            Ok((train_out, test_out))
+        },
+        &full,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cv::cross_validate_pls;
+    use crate::pls::Pls;
+    use crate::snv::snv;
+    use crate::splits::{make_fold_ids, SplitMethod};
+
+    fn spectra(n: usize, p: usize) -> (Mat, Vec<f64>) {
+        let mut state = 5u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5
+        };
+        let mut data = Vec::with_capacity(n * p);
+        let mut y = Vec::with_capacity(n);
+        for _ in 0..n {
+            let (a, b, scatter, offset) = (next(), next(), 1.0 + 0.3 * next(), 0.2 * next());
+            for j in 0..p {
+                let t = j as f64 / p as f64;
+                let band = a * (-((t - 0.3) / 0.05).powi(2)).exp()
+                    + b * (-((t - 0.7) / 0.08).powi(2)).exp();
+                data.push(scatter * (1.0 + band) + offset + 0.001 * next());
+            }
+            y.push(2.0 * a - b);
+        }
+        (Mat::new(n, p, data).unwrap(), y)
+    }
+
+    fn steps(json: &str) -> Preprocessing {
+        Preprocessing::from_json(&Value::parse(json).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn snv_chain_cv_equals_the_existing_snv_path() {
+        let (x, y) = spectra(30, 50);
+        let folds = make_fold_ids(30, SplitMethod::Venetian { block_size: 1 }, 5).unwrap();
+        let via_pipeline = cross_validate_pipeline_pls(
+            &x,
+            &y,
+            None,
+            &steps(r#"[{"step":"SNV"}]"#),
+            &folds,
+            4,
+            false,
+        )
+        .unwrap();
+        let direct = cross_validate_pls(&snv(&x).unwrap(), &y, &folds, 4, false).unwrap();
+        assert_eq!(
+            via_pipeline.out_of_fold_predictions.data,
+            direct.out_of_fold_predictions.data
+        );
+        assert_eq!(via_pipeline.rmsec, direct.rmsec);
+    }
+
+    #[test]
+    fn stateful_steps_are_fitted_inside_each_fold() {
+        let (x, y) = spectra(30, 50);
+        let folds = make_fold_ids(30, SplitMethod::Contiguous, 3).unwrap();
+        let chain = steps(
+            r#"[{"step":"SavGol","Window":7,"PolyOrder":2,"Derivative":1},{"step":"MSC"},{"step":"MeanCenter"}]"#,
+        );
+        assert_eq!(chain.rowwise_prefix(), 1);
+        let cv = cross_validate_pipeline_pls(&x, &y, None, &chain, &folds, 3, false).unwrap();
+        // Fold 1 by hand: MSC's reference from the training rows only.
+        let train: Vec<usize> = (0..30).filter(|i| folds[*i] != 1).collect();
+        let test: Vec<usize> = (0..30).filter(|i| folds[*i] == 1).collect();
+        let (fitted, x_train) = chain.fit_transform(&x.select_rows(&train), None).unwrap();
+        let x_test = fitted.transform(&x.select_rows(&test)).unwrap();
+        let y_train: Vec<f64> = train.iter().map(|i| y[*i]).collect();
+        let model = Pls::fit(&x_train, &y_train, 3, false).unwrap();
+        let expected = model.predict_all_components(&x_test).unwrap();
+        for a in 0..3 {
+            for (k, i) in test.iter().enumerate() {
+                let got = cv.out_of_fold_predictions.get(a, *i);
+                assert!(
+                    (got - expected.get(a, k)).abs() < 1e-12 * (1.0 + got.abs()),
+                    "lv {a} row {i}"
+                );
+            }
+        }
+        // And it differs from fitting MSC on all rows first (the leak).
+        let (_, leaked) = chain.fit_transform(&x, None).unwrap();
+        let leaky = cross_validate_pls(&leaked, &y, &folds, 3, false).unwrap();
+        assert_ne!(
+            leaky.out_of_fold_predictions.data,
+            cv.out_of_fold_predictions.data
+        );
+    }
+
+    #[test]
+    fn selectors_carry_the_axis_and_the_kept_columns() {
+        let (x, _) = spectra(4, 20);
+        let axis: Vec<f64> = (0..20).map(|j| 1000.0 + 10.0 * j as f64).collect();
+        let chain = steps(
+            r#"[{"step":"RangeSelector","Start":1050,"End":1100},{"step":"IndexSelector","Features":[0,-1]}]"#,
+        );
+        let (fitted, out) = chain.fit_transform(&x, Some(&axis)).unwrap();
+        assert_eq!(fitted.kept, vec![5, 10]);
+        assert_eq!(fitted.axis.as_deref(), Some(&[1050.0, 1100.0][..]));
+        assert_eq!(out.cols, 2);
+        assert_eq!(out.get(2, 1), x.get(2, 10));
+    }
+
+    #[test]
+    fn fold_errors_name_the_row_of_the_whole_data() {
+        let error = remap_row(
+            Error::new(
+                "patworks:preprocessing:NonFiniteOutput",
+                "X gave NaN in row 2 (0-based), e.g.",
+            ),
+            &[4, 9, 13],
+        );
+        assert_eq!(error.message, "X gave NaN in row 13 (0-based), e.g.");
+    }
+
+    #[test]
+    fn a_flat_spectrum_names_its_row() {
+        let mut x = spectra(5, 10).0;
+        x.row_mut(3).fill(1.0);
+        let error = steps(r#"[{"step":"SNV"}]"#)
+            .fit_transform(&x, None)
+            .unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:FlatSpectrum");
+        assert!(error.message.contains("row 3"), "{}", error.message);
+        // A zero-norm row after a selector: generic non-finite output.
+        let mut y = spectra(5, 10).0;
+        y.row_mut(2).fill(0.0);
+        let error = steps(r#"[{"step":"VectorNormalizer"}]"#)
+            .fit_transform(&y, None)
+            .unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:NonFiniteOutput");
+        assert!(error.message.contains("row 2"), "{}", error.message);
+    }
+}
