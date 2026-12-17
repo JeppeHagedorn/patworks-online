@@ -104,11 +104,11 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `MLR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `mlr()` in pipelines and crossValidate; no diagnostics (refused), NJobs, score |
 | `PCR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `pcr()` in pipelines, crossValidate with the RMSECV per component, diagnostics as the PCA of X |
 | `bayesianCLS` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
-| `BiasCorrectedRegressor` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `BiasCorrectedRegressor` | ported | high | easy | one response in JS (`pw.biasCorrected`, wrapping any fitted pipeline or correction), q responses in Rust; least-squares and robust, `Input="predictions"`; statistics; `score` (R²); no `diagnostics()` (use `pw.evaluate`) |
 | `CLS` | planned, batch 7 | high | moderate | Identification and mixture analysis |
 | `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `ConsistencyRegressor` | not planned for the browser | low | moderate | optimiser- or MCMC-heavy research methods with no parity. |
-| `correctBias` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `correctBias` | ported | high | easy | `pw.correctBias(model, dataset, options)` |
 | `DomainInvariantPLS` | not yet scheduled | medium | moderate |  |
 | `GaussianProcess` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
@@ -156,9 +156,9 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
 | `gridSearch` | planned, batch 4 | high | easy | model-selection workflows |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
-| `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
-| `intervalSteps` | not yet scheduled | medium | easy |  |
-| `multiIntervalPLSSearch` | planned, batch 4 | high | moderate | Model-selection workflows |
+| `intervalPLSSearch` | partly ported | high | easy | `pw.intervalPLSSearch`: windows or physical ranges, mandatory/excluded variables, preprocessing candidates fitted per fold, metric scoring, pooled or mean-fold, record/error, refit; no SampleWeights, Groups check, callbacks, Seed, PLS options beyond Scale |
+| `intervalSteps` | ported | medium | easy | `pw.intervalSteps` returns `selectFeatures` steps (no screenPLS yet) |
+| `multiIntervalPLSSearch` | partly ported | high | moderate | `pw.multiIntervalPLSSearch`: forward, backward, exhaustive, budget, tolerance; not `genetic` (MATLAB `randperm` stream); as intervalPLSSearch otherwise |
 | `nestedValidate` | planned, batch 4 | high | easy | Model-selection workflows |
 | `nextReferenceSample` | not yet scheduled | medium | easy |  |
 | `parameterGrid` | planned, JS track | medium | easy |  |
@@ -213,8 +213,8 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `VIPSelector` | partly ported | high | easy | PLS1; JS `fitted.vip()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
 | `CARSSelector` | later | high | moderate |  |
 | `CovSelSelector` | not yet scheduled | medium | easy |  |
-| `FoldPLSSelector` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
-| `IntervalPLSSelector` | planned, batch 4 | high | easy | with intervalPLSSearch |
+| `FoldPLSSelector` | partly ported | high | easy | pipeline step `pw.foldPLSSelector`, refitted in every fold; vip, sr, coefficient, Threshold/TopK; PLS1 supporting model given as `supportModel: pls()`; no PLS-DA, RobustPLS/HuberPLS, `ModelFactory` |
+| `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold; `ModelOptions` takes `Scale` only |
 | `MCUVESelector` | later | medium | moderate |  |
 | `RecursivePLSSelector` | not yet scheduled | medium | easy |  |
 | `SPASelector` | not yet scheduled | medium | easy |  |

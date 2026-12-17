@@ -1054,7 +1054,9 @@ function engineSteps(steps) {
 
 /** Every option of `steps` resolved (defaults filled in), as a recipe records them. */
 export function resolveSteps(steps) {
-  const resolved = JSON.parse(engineCall("INVALID_STEP", () => engine.resolveSteps(engineSteps(steps))));
+  // Chains with FoldPLSSelector or IntervalPLSSelector steps: see the PLS family section.
+  const resolve = hasSelectorSteps(steps) ? engine.resolveChainSteps : engine.resolveSteps;
+  const resolved = JSON.parse(engineCall("INVALID_STEP", () => resolve(engineSteps(steps))));
   return resolved.map(({ step: op, ...options }, k) =>
     steps[k].op === "snv" ? { ...steps[k] } : Object.freeze({ op, version: 1, ...options }),
   );
@@ -1103,7 +1105,9 @@ function fitPreprocessing(steps, dataset) {
   checkFlat(steps, dataset);
   let handle;
   try {
-    handle = engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
+    handle = hasSelectorSteps(steps)
+      ? engine.SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis))
+      : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
     throw preprocessError(error, dataset);
   }
@@ -1510,7 +1514,7 @@ export async function crossValidate(template, dataset, options = {}) {
   const components = last.components ?? 1;
   let out;
   try {
-    out = engine.crossValidateModel(
+    out = (hasSelectorSteps(steps) ? engine.crossValidateChain : engine.crossValidateModel)(
       engineSteps(steps),
       MODELS[last.op].engine,
       dataset.X,
@@ -2358,4 +2362,563 @@ export function recipe({ study, window, template, validation = {}, evaluation = 
     },
     evaluation,
   };
+}
+
+// ------------------------------------------------------------------ PLS family: bias correction, fold-local selectors, interval PLS
+//
+// Ports of patworks.regression.BiasCorrectedRegressor and correctBias,
+// patworks.featureSelection.FoldPLSSelector and IntervalPLSSelector (as
+// pipeline steps, refitted inside every training fold), and
+// patworks.modelSelection.intervalPLSSearch, multiIntervalPLSSearch and
+// intervalSteps. Window and variable indices are 0-based.
+
+const SELECTOR_OPS = ["FoldPLSSelector", "IntervalPLSSelector"];
+
+/** Whether a list of steps holds a selector that learns from the responses. */
+function hasSelectorSteps(steps) {
+  return steps.some((s) => SELECTOR_OPS.some((name) => name.toLowerCase() === String(s?.op ?? "").replace(/^patworks\.featureSelection\./, "").toLowerCase()));
+}
+
+/**
+ * Numbers of these options must be finite: JSON (how options reach the
+ * engine) writes Infinity and NaN as null, which reads as "not given".
+ */
+function requireFiniteNumbers(name, value, path = name) {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new PatworksError("INVALID_OPTION", `${path} must be a finite number; got ${value}.`);
+  }
+  if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) requireFiniteNumbers(name, item, `${path}.${key}`);
+  }
+}
+
+/** JSON of an engine request, refusing non-finite numbers (see requireFiniteNumbers). */
+function strictJSON(name, value) {
+  requireFiniteNumbers(name, value);
+  return JSON.stringify(value);
+}
+
+/** LV counts: a count n for 1..n, or a list. */
+const countList = (components) =>
+  typeof components === "number" && Number.isInteger(components) && components > 0
+    ? Array.from({ length: components }, (_, k) => k + 1)
+    : typeof components === "number"
+      ? []
+      : Array.from(components ?? []);
+
+/** An engine error of this section as a PatworksError (the PATworks id kept in details.id). */
+function plsFamilyError(error, fallback, dataset) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  if (dataset && /patworks:preprocessing:/.test(message)) return preprocessError(error, dataset);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) return metricsError(error, fallback);
+  const code =
+    {
+      "patworks:regression:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+      "patworks:modelSelection:NoSuccessfulCandidates": "SEARCH_FAILED",
+      "patworks:modelSelection:IntervalBudget": "BUDGET_EXCEEDED",
+      "patworks:modelSelection:NotPorted": "NOT_PORTED",
+      "patworks:regression:BiasDegenerateSlope": "DEGENERATE_SLOPE",
+      "patworks:regression:BiasOverflow": "NON_FINITE_OUTPUT",
+      "patworks:regression:BiasResponses": "SHAPE_MISMATCH",
+      "MATLAB:validators:mustBeFinite": "NON_FINITE",
+    }[id] ?? (/:(Invalid\w*|Interval\w*|PhysicalIntervals|MissingDirection|DuplicateComponents|PathScoring|ThresholdRequired|UnknownMetric|IntervalPreprocessingWidth)$/.test(id) || id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback);
+  return new PatworksError(code, message, { id });
+}
+
+/**
+ * FoldPLSSelector as a pipeline step (patworks.featureSelection.FoldPLSSelector,
+ * one response): fits a fresh supporting PLS model on the rows it is fitted on
+ * (default pls({ components: 2 }), unscaled) and keeps the variables whose
+ * score is strictly above `threshold`, or the `topK` best. `method`: "vip"
+ * (default, threshold 1), "sr" (selectivity ratio, after centring) or
+ * "coefficient" (|b_j| sd(x_j) / sd(y)); "sr" and "coefficient" need a
+ * threshold or topK. In crossValidate it is refitted on every training fold.
+ * A fitted pipeline lists what it kept in `fitted.selectors`. A selection that
+ * keeps nothing is an error naming patworks:featureSelection:NoFeaturesSelected
+ * (INVALID_STEP from fit, CV_FAILED from crossValidate).
+ */
+export function foldPLSSelector(options = {}) {
+  onlyOptions("foldPLSSelector()", options, ["method", "threshold", "topK", "supportModel"]);
+  requireFiniteNumbers("foldPLSSelector()", options);
+  const { method = "vip", threshold, topK, supportModel } = options;
+  if (supportModel !== undefined && supportModel?.op !== "pls1") {
+    throw new PatworksError("INVALID_OPTION", "supportModel of foldPLSSelector() must be a pls() step, e.g. pls({ components: 3 }).");
+  }
+  const step = { op: "FoldPLSSelector", version: 1, method };
+  if (threshold !== undefined) step.threshold = threshold;
+  if (topK !== undefined) step.topK = topK;
+  if (supportModel !== undefined) step.supportModel = { ...supportModel };
+  return Object.freeze(step);
+}
+
+/**
+ * IntervalPLSSelector as a pipeline step (patworks.featureSelection.IntervalPLSSelector,
+ * one response): runs interval PLS with its own venetian inner folds on the
+ * rows it is fitted on and keeps the chosen windows. `strategy`: "forward"
+ * (default), "backward" or "single"; `width` (50), `step` (default width),
+ * `minIntervals` (1), `maxIntervals` (default min(3, windows)), `components`
+ * (LV counts tried: a count n for 1..n or a list, default 5), `numFolds` (5), `modelOptions`
+ * ({ scale }). In crossValidate the windows are chosen on every training fold.
+ * (The option `step` is stored under PATworks' name `Step`, since "step"
+ * names the step itself in the engine's JSON.)
+ */
+export function intervalPLSSelector(options = {}) {
+  onlyOptions("intervalPLSSelector()", options, ["strategy", "width", "step", "minIntervals", "maxIntervals", "components", "numFolds", "modelOptions"]);
+  requireFiniteNumbers("intervalPLSSelector()", options);
+  const { step, components, modelOptions, ...rest } = options;
+  const out = { op: "IntervalPLSSelector", version: 1, ...rest };
+  if (step !== undefined) out.Step = step;
+  if (components !== undefined) {
+    out.components = countList(components);
+    if (!out.components.length) throw new PatworksError("INVALID_OPTION", `components of intervalPLSSelector() must be a count (1..n) or a nonempty list of counts; got ${shown(components)}.`);
+  }
+  if (modelOptions !== undefined) {
+    onlyOptions("modelOptions of intervalPLSSelector()", modelOptions ?? {}, ["scale"], ["scale"]);
+    out.modelOptions = { ...modelOptions };
+  }
+  return Object.freeze(out);
+}
+
+// What the selectors of a fitted pipeline chose: kind, the variables kept
+// (`columns`, 0-based in the training spectra, and their `axis` values),
+// FoldPLSSelector's `scores` (one per variable the selector saw, with their
+// `inputColumns`), IntervalPLSSelector's `selectedIntervals` and
+// `bestComponents`. Empty for pipelines without selectors.
+Object.defineProperty(FittedPipeline.prototype, "selectors", {
+  configurable: true,
+  get() {
+    if (!this.preprocessor || typeof this.preprocessor.selectors !== "string") return [];
+    return JSON.parse(this.preprocessor.selectors).map((s) => {
+      const columns = s.inputColumns.filter((_, j) => s.support[j]);
+      return {
+        kind: s.kind,
+        columns,
+        axis: Float64Array.from(columns, (j) => this.axis[j]),
+        inputColumns: s.inputColumns,
+        ...(s.kind === "FoldPLSSelector" ? { scores: Float64Array.from(s.scores, (v) => v ?? NaN) } : { selectedIntervals: s.selectedIntervals, bestComponents: s.bestComponents }),
+      };
+    });
+  },
+});
+
+// ---- slope and bias correction
+
+const BIAS_OPTIONS = ["useSlope", "method", "minSamples", "maxIterations", "tolerance"];
+
+function biasOptions(options) {
+  onlyOptions("biasCorrected()", options, BIAS_OPTIONS, ["useSlope"]);
+  const { useSlope = true, method = "least-squares", minSamples = 3, maxIterations = 100, tolerance = 1e-10 } = options;
+  if (method !== "least-squares" && method !== "robust") {
+    throw new PatworksError("INVALID_OPTION", `method must be "least-squares" or "robust"; got ${shown(method)}.`);
+  }
+  for (const [name, value] of [["minSamples", minSamples], ["maxIterations", maxIterations]]) {
+    if (!Number.isInteger(value) || value < 1) throw new PatworksError("INVALID_OPTION", `${name} must be a whole number of at least 1; got ${shown(value)}.`);
+  }
+  if (typeof tolerance !== "number" || !(tolerance > 0) || !Number.isFinite(tolerance)) {
+    throw new PatworksError("INVALID_OPTION", `tolerance must be a positive finite number; got ${shown(tolerance)}.`);
+  }
+  return Object.freeze({ useSlope, method, minSamples, maxIterations, tolerance });
+}
+
+/** A fitted model whose predictions a correction can wrap. */
+function requireFittedModel(model) {
+  const fitted = model instanceof FittedPipeline || model instanceof FittedBiasCorrected;
+  if (!fitted || (model instanceof FittedPipeline && !model.model) || (model instanceof FittedBiasCorrected && !model.handle)) {
+    throw new PatworksError("BIAS_MODEL", "Supply a fitted model: a pipeline after fit(), or a fitted bias correction (not a template, not disposed).");
+  }
+}
+
+/** Predictions of the reference rows: the model's, or given (input: "predictions"). */
+async function referencePredictions(model, dataset, input, predictions) {
+  if (input === "predictors") {
+    if (predictions !== undefined) throw new PatworksError("INVALID_OPTION", 'predictions are given only with input: "predictions".');
+    return (await model.predict(dataset)).values;
+  }
+  if (input !== "predictions") throw new PatworksError("INVALID_OPTION", `input must be "predictors" or "predictions"; got ${shown(input)}.`);
+  if (predictions instanceof Predictions) {
+    if (predictions.ids.length !== dataset.rows || predictions.ids.some((id, i) => id !== dataset.ids[i])) {
+      throw new PatworksError("SHAPE_MISMATCH", "The predictions must be of the dataset's rows, in its order (same ids).");
+    }
+    return Float64Array.from(predictions.values);
+  }
+  if (!(Array.isArray(predictions) || ArrayBuffer.isView(predictions)) || predictions.length !== dataset.rows) {
+    throw new PatworksError("SHAPE_MISMATCH", `input: "predictions" needs predictions: one value per row of the dataset (${dataset.rows}).`);
+  }
+  return Float64Array.from(predictions);
+}
+
+/**
+ * A slope and bias correction of a fitted model (patworks.regression.
+ * BiasCorrectedRegressor): fit(dataset) predicts the reference rows with the
+ * model (never refitted), fits prediction = intercept + slope * reference,
+ * and predict() returns (model prediction - intercept) / slope. Use it when a
+ * few new reference samples (another instrument, lot or season) show a
+ * constant or proportional offset. Options: useSlope (true; false fits the
+ * bias only), method ("least-squares" or "robust": Tukey bisquare
+ * reweighting, resists a wrong reference value), minSamples (3: a slope on
+ * fewer rows gives a warning), maxIterations (100), tolerance (1e-10).
+ * fit(dataset, { input: "predictions", predictions }) takes the model's
+ * predictions of the dataset's rows instead of predicting them.
+ */
+export function biasCorrected(model, options = {}) {
+  requireFittedModel(model);
+  const resolved = biasOptions(options);
+  return Object.freeze({
+    model,
+    options: resolved,
+    async fit(dataset, { input = "predictors", predictions } = {}) {
+      requireEngine();
+      requireFittedModel(model);
+      requireFinite(dataset, { response: true });
+      const predicted = await referencePredictions(model, dataset, input, predictions);
+      let handle;
+      try {
+        handle = engine.BiasCorrectionModel.fit(predicted, dataset.y, dataset.rows, 1, resolved.useSlope, resolved.method, resolved.minSamples, resolved.maxIterations, resolved.tolerance);
+      } catch (error) {
+        throw plsFamilyError(error, "FIT_FAILED");
+      }
+      return new FittedBiasCorrected(model, resolved, handle, dataset, input);
+    },
+  });
+}
+
+/**
+ * Fit a slope and bias correction of `model` on the reference rows of
+ * `dataset` in one call (patworks.regression.correctBias). Returns
+ * { model, statistics }: the fitted correction and its statistics.
+ */
+export async function correctBias(model, dataset, options = {}) {
+  const { input, predictions, ...rest } = options;
+  const corrected = await biasCorrected(model, rest).fit(dataset, { input, predictions });
+  return { model: corrected, statistics: corrected.statistics };
+}
+
+class FittedBiasCorrected {
+  constructor(model, options, handle, dataset, input) {
+    this.model = model;
+    this.options = options;
+    this.handle = handle;
+    this.axis = model.axis;
+    this.responseName = model.responseName ?? dataset.responseName;
+    this.responseUnit = model.responseUnit ?? dataset.responseUnit;
+    const fit = JSON.parse(handle.statistics);
+    this.intercept = fit.intercept[0];
+    this.slope = fit.slope[0];
+    // Statistics of the correction on its own reference rows: the RMSE after
+    // correction is optimistic; validate on other rows.
+    this.statistics = Object.freeze({
+      intercept: this.intercept,
+      slope: this.slope,
+      weights: Float64Array.from(fit.weights),
+      residuals: Float64Array.from(fit.residuals),
+      calibrationRMSEBefore: fit.rmseBefore[0],
+      calibrationRMSEAfter: fit.rmseAfter[0],
+      numSamples: dataset.rows,
+      ids: dataset.ids.slice(),
+      usedSlope: fit.usedSlope[0],
+      method: options.method,
+      input,
+      iterations: fit.iterations[0],
+      converged: fit.converged[0],
+    });
+    this.warnings = fit.fewSamples ? [`The slope rests on ${dataset.rows} samples (fewer than minSamples = ${options.minSamples}).`] : [];
+  }
+
+  /** Corrected predictions of every row of `dataset`: (model prediction - intercept) / slope. */
+  async predict(dataset) {
+    if (!this.handle) throw new PatworksError("STALE_HANDLE", "This bias correction was disposed.");
+    const raw = await this.model.predict(dataset);
+    let values;
+    try {
+      values = this.handle.apply(raw.values, dataset.rows);
+    } catch (error) {
+      throw plsFamilyError(error, "PREDICT_FAILED");
+    }
+    return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
+  }
+
+  /** R² of the corrected predictions of `dataset` (patworks.metrics.r2). */
+  async score(dataset) {
+    requireFinite(dataset, { response: true });
+    return scoreResponse(dataset.y, (await this.predict(dataset)).values).r2;
+  }
+
+  /** Release the engine's copy of the correction (not of the wrapped model). */
+  dispose() {
+    this.handle?.free();
+    this.handle = null;
+  }
+}
+
+// ---- interval PLS
+
+const SEARCH_OPTIONS = [
+  "width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures", "components", "scale",
+  "scoring", "direction", "aggregation", "errorAction", "refit", "steps", "preprocessingCandidates",
+  "method", "folds", "blockSize", "seed", "foldIds",
+];
+const MULTI_OPTIONS = ["strategy", "minIntervals", "maxIntervals", "maxCandidates", "stopOnNoImprovement", "improvementTolerance"];
+
+/** Fold ids of a search: `foldIds` as given, or the split options of crossValidate. */
+function searchFolds(dataset, options) {
+  const names = dataset.groupNames();
+  if (options.foldIds !== undefined) {
+    for (const key of ["method", "folds", "blockSize", "seed"]) {
+      if (options[key] !== undefined) throw new PatworksError("INVALID_SPLIT", `Give foldIds or the split options (${key}), not both.`);
+    }
+    const ids = options.foldIds;
+    if (!(Array.isArray(ids) || ArrayBuffer.isView(ids)) || ids.length !== dataset.rows || !Array.from(ids).every((v) => Number.isInteger(v) && v >= 0 && v < 2 ** 32)) {
+      throw new PatworksError("INVALID_SPLIT", `foldIds must hold one whole number of at least 0 per row (${dataset.rows}).`);
+    }
+    return { split: { method: "foldIds" }, foldIds: Uint32Array.from(ids), names };
+  }
+  const { method, folds, blockSize, seed } = options;
+  const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed }, names.length);
+  const foldIds =
+    split.method === "groups"
+      ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
+      : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+  return { split, foldIds, names };
+}
+
+/** The engine's options JSON of a search, and the recipes as step lists. */
+function searchRequest(kind, options, extra) {
+  const { steps, preprocessingCandidates, components = 5, physicalIntervals, ...rest } = options;
+  if (steps !== undefined && preprocessingCandidates !== undefined) {
+    throw new PatworksError("INVALID_OPTION", "Give steps (one preprocessing recipe) or preprocessingCandidates (several), not both.");
+  }
+  const recipes = preprocessingCandidates ?? (steps === undefined ? [[]] : [steps]);
+  if (!Array.isArray(recipes) || !recipes.length || !recipes.every(Array.isArray)) {
+    throw new PatworksError("INVALID_OPTION", "preprocessingCandidates must be a nonempty list of step lists.");
+  }
+  for (const recipe of recipes) {
+    if (recipe.some((s) => isModel(s) || hasSelectorSteps([s]))) {
+      throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
+    }
+  }
+  const counts = countList(components);
+  if (!counts.length) throw new PatworksError("INVALID_OPTION", `components must be a count (1..n) or a nonempty list of counts; got ${shown(components)}.`);
+  const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
+  const request = {
+    width: rest.width,
+    step: rest.step,
+    ranges: physicalIntervals?.map((r) => Array.from(r)),
+    mandatoryFeatures: plain(rest.mandatoryFeatures),
+    excludedFeatures: plain(rest.excludedFeatures),
+    components: counts,
+    scale: rest.scale,
+    scoring: rest.scoring,
+    direction: rest.direction,
+    aggregation: rest.aggregation,
+    errorAction: rest.errorAction,
+    recipes: recipes.map((r) => JSON.parse(engineSteps(r))),
+    ...extra,
+  };
+  return { request: strictJSON(kind, request), recipes, counts };
+}
+
+/** Rows of a group in several folds: the estimate is optimistic for new groups. */
+function groupWarnings(dataset, split, foldIds, names) {
+  if (!names.length || split.method === "groups") return [];
+  const foldsOf = new Map();
+  dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
+  const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
+  return spread
+    ? [`${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so the search is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`]
+    : [];
+}
+
+/** Run one engine search and the parts of the result both searches share. */
+async function runIntervalSearch(kind, dataset, options, allowed, extra) {
+  requireEngine();
+  onlyOptions(`${kind}()`, options, allowed, ["scale", "refit", "stopOnNoImprovement"]);
+  requireFinite(dataset, { response: true });
+  const { refit = true } = options;
+  const { split, foldIds, names } = searchFolds(dataset, options);
+  const { request, recipes, counts } = searchRequest(kind, options, extra);
+  for (const recipe of recipes) checkFlat(recipe, dataset);
+  const run = kind === "intervalPLSSearch" ? engine.intervalPlsSearch : engine.multiIntervalPlsSearch;
+  let out;
+  try {
+    out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds));
+  } catch (error) {
+    throw plsFamilyError(error, "SEARCH_FAILED", dataset);
+  }
+  const num = (v) => v ?? NaN;
+  const intervals = out.intervals.map((columns, index) => ({
+    index,
+    start: out.starts[index],
+    columns,
+    axis: columns.length ? [dataset.axis[columns[0]], dataset.axis[columns[columns.length - 1]]] : null,
+  }));
+  const selected = { columns: out.selected, axis: Float64Array.from(out.selected, (j) => dataset.axis[j]) };
+  const supportMask = Array.from({ length: dataset.cols }, () => false);
+  for (const j of out.selected) supportMask[j] = true;
+  const pipelineOf = (recipe, columns, components) =>
+    pipeline(...recipes[recipe], selectFeatures({ features: columns }), pls({ components, scale: options.scale ?? false }));
+  const common = {
+    ...split,
+    foldIds: Array.from(foldIds),
+    numFolds: new Set(foldIds).size,
+    warnings: groupWarnings(dataset, split, foldIds, names),
+    width: out.width,
+    step: out.step,
+    physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
+    components: counts,
+    scoring: out.scoring,
+    direction: out.direction,
+    aggregation: options.aggregation === "mean-fold" ? "mean-fold" : "pooled",
+    intervals,
+    selected,
+    supportMask,
+    bestScore: num(out.bestScore),
+    bestComponents: out.bestComponents,
+    bestRecipe: out.bestRecipe,
+  };
+  const bestCV = {
+    predictions: new Predictions(dataset.ids.slice(), Float64Array.from(out.bestPredictions, num), dataset.responseName, dataset.responseUnit),
+    foldScores: Float64Array.from(out.bestFoldScores, num),
+  };
+  const row = (r) => ({
+    components: r.components,
+    score: num(r.selectionScore),
+    meanScore: num(r.meanScore),
+    pooledScore: num(r.pooledScore),
+    rank: r.rank,
+    status: r.status,
+    ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
+  });
+  return { out, common, bestCV, row, num, refit, pipelineOf };
+}
+
+/**
+ * Interval PLS (patworks.modelSelection.intervalPLSSearch; Nørgaard et al.
+ * 2000): cut the spectrum into windows of `width` variables (or the axis
+ * ranges `physicalIntervals: [[low, high], ...]`, inclusive), cross-validate
+ * PLS on each window with every count in `components` (a count n for 1..n,
+ * or a list; default 5), and return the best window and count, refitted on
+ * all rows (`refit`, default true).
+ *
+ * Options: width (50), step (default width: windows do not overlap; the last
+ * can be shorter), mandatoryFeatures / excludedFeatures (0-based columns or a
+ * mask, added to / removed from every window), steps (preprocessing fitted on
+ * the FULL spectrum inside every training fold before the window is cut) or
+ * preprocessingCandidates (several such recipes, searched too), scale (PLS
+ * autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
+ * aggregation ("pooled": one score of all held-out rows; or "mean-fold"),
+ * errorAction ("record": a failing window or count is recorded and skipped;
+ * "error"), and the split options of crossValidate (method, folds,
+ * blockSize, seed) or foldIds.
+ *
+ * Returns { intervals: [{ index, start, columns, axis: [first, last] }],
+ * scores: per window the score of every count with the chosen recipe (NaN
+ * where it failed or the window is empty; the RMSECV curves with the default
+ * scoring, also as `rmsecv`), results (one
+ * row per window, recipe and count), bestInterval, bestComponents,
+ * bestScore, bestRecipe, selected: { columns, axis }, supportMask, bestCV:
+ * { predictions, foldScores } (out-of-fold), bestEstimator (a fitted
+ * pipeline: the recipe, selectFeatures, pls) or null, and the resolved
+ * split, foldIds, warnings }. bestScore is optimistic after choosing among
+ * many windows: validate on other rows.
+ */
+export async function intervalPLSSearch(dataset, options = {}) {
+  const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
+  const counts = common.components;
+  const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
+  for (const r of out.rows) if (r.recipe === out.bestRecipe) scores[r.interval][counts.indexOf(r.components)] = num(r.selectionScore);
+  const results = out.rows.map((r) => ({ interval: r.interval, recipe: r.recipe, ...row(r) }));
+  const bestEstimator = refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null;
+  return {
+    ...common,
+    scores,
+    ...(out.scoring === "rmse" ? { rmsecv: scores } : {}),
+    results,
+    bestInterval: out.bestInterval,
+    bestCV,
+    bestEstimator,
+  };
+}
+
+/**
+ * Combinations of windows (patworks.modelSelection.multiIntervalPLSSearch):
+ * as intervalPLSSearch, but searching combinations of minIntervals (1) to
+ * maxIntervals (default min(3, windows)) windows. strategy "forward"
+ * (default: the best window, then add one at a time while the score improves
+ * by more than improvementTolerance, 1e-12; stopOnNoImprovement: false goes
+ * on to maxIntervals), "backward" (all windows, removing one at a time) or
+ * "exhaustive" (every combination). maxCandidates (200) bounds the
+ * combinations evaluated; a first stage over it is BUDGET_EXCEEDED. Within
+ * the tolerance the combination with fewer windows wins. "genetic" is not
+ * ported (NOT_PORTED).
+ *
+ * Returns { selectedIntervals, selected: { columns, axis }, supportMask,
+ * bestScore, bestComponents, bestRecipe, subsets: one per evaluated
+ * combination ({ intervals, score, components, recipe, stage, status }),
+ * results (every row of every stage), evaluatedCandidates, searchTruncated,
+ * intervals, bestCV and bestEstimator (with refit, as PATworks; else null),
+ * and the resolved split }.
+ */
+export async function multiIntervalPLSSearch(dataset, options = {}) {
+  const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
+  const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
+  const subsets = out.records.map((r) => ({
+    intervals: r.intervals,
+    score: num(r.bestScore),
+    components: r.bestComponents,
+    recipe: r.bestRecipe,
+    stage: r.stage,
+    status: r.status,
+    ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
+  }));
+  const results = out.rows.map((r) => ({ subset: r.subset, intervals: out.records[r.subset].intervals, recipe: r.recipe, stage: r.stage, ...row(r) }));
+  return {
+    ...common,
+    strategy: out.strategy,
+    minIntervals: out.minIntervals,
+    maxIntervals: out.maxIntervals,
+    maxCandidates: out.maxCandidates,
+    selectedIntervals: out.selectedIntervals,
+    subsets,
+    results,
+    evaluatedCandidates: subsets.length,
+    searchTruncated: out.truncated,
+    bestCV: refit ? bestCV : null,
+    bestEstimator: refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null,
+  };
+}
+
+/**
+ * Window steps (patworks.modelSelection.intervalSteps): one
+ * selectFeatures({ features }) step per window of `width` variables (a list
+ * of widths gives windows of each), `step` (one per width, or one for all;
+ * default the width), or of the axis ranges `physicalIntervals` (needs a
+ * dataset); mandatoryFeatures / excludedFeatures as in intervalPLSSearch.
+ * Within one width, empty and repeated windows are dropped. `data`: a dataset
+ * or the number of variables.
+ */
+export function intervalSteps(data, options = {}) {
+  requireEngine();
+  onlyOptions("intervalSteps()", options, ["width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures"]);
+  const isData = data instanceof Dataset;
+  const p = isData ? data.cols : data;
+  if (!Number.isInteger(p) || p < 1) throw new PatworksError("INVALID_OPTION", "intervalSteps() needs a dataset or a number of variables.");
+  const list = (v) => (v === undefined ? undefined : typeof v === "number" ? [v] : Array.from(v));
+  if (options.physicalIntervals && !isData) throw new PatworksError("INVALID_OPTION", "physicalIntervals need a dataset (its axis and unit).");
+  const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
+  const request = strictJSON("intervalSteps()", {
+    widths: list(options.width),
+    steps: list(options.step),
+    ranges: options.physicalIntervals?.map((r) => Array.from(r)),
+    mandatoryFeatures: plain(options.mandatoryFeatures),
+    excludedFeatures: plain(options.excludedFeatures),
+  });
+  let windows;
+  try {
+    windows = JSON.parse(engine.intervalSteps(request, p, isData ? Float64Array.from(data.axis) : new Float64Array(0), isData ? (data.axisUnit ?? "") : ""));
+  } catch (error) {
+    throw plsFamilyError(error, "INVALID_OPTION");
+  }
+  return windows.map((features) => selectFeatures({ features }));
 }

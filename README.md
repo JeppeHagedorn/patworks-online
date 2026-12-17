@@ -342,6 +342,111 @@ PATworks' `MovingBlockSDTest` and the handoff's A1.4 (end point at the fifth
 scan; no end point across a 18 s gap with `maxGap: 5`; a threshold equal to a
 block's SD does not qualify) are checked in Rust and through the API.
 
+## PLS family: bias correction, selection inside the folds, interval PLS
+
+```js
+// Slope and bias correction from a few reference samples (another
+// instrument, a new raw-material lot): the model is never refitted.
+const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+const { model, statistics } = await pw.correctBias(fitted, transfer);  // or pw.biasCorrected(fitted, { method: "robust" }).fit(transfer)
+statistics.intercept; statistics.slope;  // prediction = intercept + slope * reference
+await model.predict(newSpectra);         // (model prediction - intercept) / slope
+
+// Variable selection refitted on every training fold:
+const template = pw.pipeline(
+  pw.snv(),
+  pw.foldPLSSelector({ method: "vip", supportModel: pw.pls({ components: 3 }) }),  // or "sr", "coefficient"; threshold or topK
+  pw.pls({ components: 3 }),
+);
+const cv = await pw.crossValidate(template, cal, { folds: 5 });  // the selection never sees the held-out rows
+(await template.fit(cal)).selectors;  // [{ kind, columns, axis, scores }]
+
+// Interval PLS (Nørgaard et al. 2000) and combinations of windows:
+const ipls = await pw.intervalPLSSearch(cal, { width: 100, components: 8, steps: [pw.snv()], folds: 5 });
+ipls.rmsecv;  // per window, RMSECV with 1..8 LV
+ipls.bestInterval; ipls.bestComponents; ipls.selected.axis; ipls.bestEstimator;  // a fitted pipeline
+const multi = await pw.multiIntervalPLSSearch(cal, { width: 100, components: 6, steps: [pw.snv()], maxIntervals: 3 });
+multi.selectedIntervals; multi.subsets;  // strategy "forward" (default), "backward", "exhaustive"
+pw.intervalPLSSelector({ width: 100, strategy: "forward" });  // the same search as a pipeline step
+pw.intervalSteps(cal, { width: [100, 300] });  // one selectFeatures step per window
+```
+
+These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
+`patworks.featureSelection.FoldPLSSelector` and `IntervalPLSSelector`, and
+`patworks.modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch` and
+`intervalSteps`, with PATworks' options (camelCase), defaults and rules:
+
+- **Bias correction** fits, per response, the line `prediction = intercept +
+  slope * reference` on the reference rows (least squares on the centred
+  reference, or Tukey's bisquare reweighting with `method: "robust"`, which
+  resists a wrong reference value), a bias only with `useSlope: false` or
+  when the references are all equal, and refuses a zero slope
+  (`DEGENERATE_SLOPE`). `fit(dataset, { input: "predictions", predictions })`
+  takes the model's predictions instead of predicting the spectra. The
+  statistics' `calibrationRMSEAfter` is optimistic: the correction saw those
+  rows. It wraps any fitted pipeline (PLS, PCR, MLR, selectors) or another
+  correction.
+- **FoldPLSSelector** fits a fresh supporting PLS model (default two latent
+  variables, unscaled, as `patworks.regression.PLS()`) on the rows it is
+  fitted on, scores every variable (VIP; selectivity ratio after centring;
+  or `|b_j| sd(x_j) / sd(y)`) and keeps those strictly above `threshold`
+  (default 1 for VIP; `"sr"` and `"coefficient"` need a threshold or
+  `topK`) or the `topK` best (scores within 10⁻¹⁰ of the largest are ties and
+  keep column order). **IntervalPLSSelector** runs the interval search
+  below with venetian inner folds on its own rows. As pipeline steps both are
+  refitted on every training fold of `crossValidate`, after the steps before
+  them; `fitted.selectors` says what they kept.
+- **intervalPLSSearch** cuts the spectrum into windows of `width` variables
+  every `step` (the last can be shorter) or the inclusive axis ranges
+  `physicalIntervals: [[low, high], ...]` (the dataset's axis needs a unit),
+  adds `mandatoryFeatures` to and removes `excludedFeatures` from every
+  window (0-based columns or a mask), fits the preprocessing (`steps`, or
+  several recipes in `preprocessingCandidates`) on the full spectrum inside
+  every training fold before cutting the window (so a derivative sees the
+  neighbouring variables), and per fold fits one PLS model with the largest
+  feasible count, reading the smaller ones from its coefficient path. A count
+  above min(training rows, window width) fails for that window only (the
+  results say why; `errorAction: "error"` raises instead). The score is the
+  pooled RMSECV (`scoring`: any regression metric, `aggregation:
+  "mean-fold"`); the first window, recipe and count in that order with a
+  strictly better score wins, and the winner is refitted on all rows as a
+  pipeline (`recipe > selectFeatures > pls`). **multiIntervalPLSSearch**
+  combines windows: forward (the best `minIntervals` windows, then one more at
+  a time while the score improves by more than `improvementTolerance`,
+  10⁻¹²), backward (all windows, one fewer at a time down to `minIntervals`)
+  or exhaustive, within `maxCandidates` (200) combinations; within the
+  tolerance fewer windows win. The best score of a search is optimistic after
+  choosing among many windows.
+
+On beer (40 calibration rows, five venetian folds, SNV, windows of 100
+variables, 1–8 LV) the best single window is 800–998 nm with 8 LV, RMSECV
+0.194 % Plato; forward combination picks windows 2–4 (800–1398 nm, 5 LV,
+0.185). Among the ranges 1100–1328, 1330–1600, 1600–2250 and 400–1098 nm,
+1100–1328 wins (6 LV, 0.155), the iPLS paper's interval.
+
+Checked: the cases of PATworks' MATLAB tests (`CalibrationTransferDiagnosticsTest`,
+`FoldPLSSelectorTest`, `IntervalSelectionExpansionTest`,
+`MultiIntervalSearchTest` and others: selections, scores within their
+tolerances, error identifiers), and an independent NumPy implementation
+written from the papers and the `.m` semantics (NIPALS PLS, the searches,
+the bisquare fit) on beer: raw, SNV, MSC refitted per fold, autoscaled, R²
+and mean-fold scoring, overlapping windows, axis ranges, every strategy, and
+both selectors inside cross-validated pipelines. Every window, count and
+combination agrees to 2.7·10⁻¹² (limit 10⁻¹⁰), the bias fits to 3·10⁻¹⁵, and
+every selection is identical, natively (`tests/plsfam_reference.rs`) and
+through the module and the API (`tools/check_plsfam.mjs`).
+
+Cost: a search costs one PLS fit per window (or combination), recipe and
+fold, on training rows × window width; row-wise preprocessing (SNV,
+derivatives) is applied once to all rows, which gives the same numbers as
+PATworks' per-fold fit, and a recipe that learns from the data (MSC,
+scaling) is fitted once per training fold and its rows reused by every
+window. At the glucose study's shape (786 × 2729, five folds, 1–10 LV, 39
+windows of 70) a single-window search takes about 0.4–1 s in WebAssembly
+under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
+combination up to three windows 1.4–5 s; a backward search over 20 windows
+fits about a thousand near-full-spectrum models and takes about 40 s.
+
 ## Where the work happens
 
 The page's analysis runs in a dedicated Web Worker (`web/engine-worker.js`),
@@ -906,6 +1011,10 @@ node tools/check_io.mjs
 ```
 
 ```bash
+node tools/check_plsfam.mjs
+```
+
+```bash
 python3 tools/convert_glucose.py /path/to/patworks
 ```
 
@@ -944,6 +1053,11 @@ node tools/check_glucose.mjs
   the study key across a reload and a different file order, every refusal,
   and binary attachments reaching scripts as `Uint8Array`. This is
   Chromium emulating an iPad, not Safari on one.
+- `tools/check_plsfam.mjs` runs the bias correction, both selectors in
+  cross-validated pipelines, the interval searches and intervalSteps through
+  the module and the public API against `plsfam_reference.json` and the
+  cases of `plsfam_patworks.json`, with their typed errors; with
+  `local-data/` it also times searches at the glucose study's shape.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -990,6 +1104,10 @@ node tools/check_glucose.mjs
 | `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA, PLS (one or more responses) and PCR models (PCR read as the PCA of its X); limits as above. |
 | `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
+| `bias_correction` | `regression.BiasCorrectedRegressor`, `regression.correctBias` | Least-squares and bisquare slope/bias per response, bias only, statistics; on the wrapped model's predictions. JS: `pw.biasCorrected`, `pw.correctBias`. |
+| `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
+| `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
+| `supervised_pipeline` | `Pipeline` with selector steps | Chains whose selectors learn from the responses, refitted in every training fold. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -1070,6 +1188,30 @@ identifiers. Indices and fold numbers are 0-based.
   than PATworks' `InvalidResponses` error (the page and scripts relied on
   this before the metrics were ported); the Rust `metrics::evaluate` refuses
   them as PATworks does.
+- **Interval PLS searches** fit every fold with the exact IKPLS fit;
+  PATworks' batched PLS1 engines (fold Gram matrices, which agree with the
+  exact fits to about 10⁻¹² and which PATworks uses only where its cost model
+  predicts a gain) are not ported. Fold ids only (no partial `Splits`); no
+  `Strategy="genetic"` (it draws from MATLAB's `randperm` stream:
+  `NOT_PORTED`), `SampleWeights`, callback scoring, `Seed` (no step here draws
+  random numbers), `NJobs`, PLS options other than `Scale`, `Work` and
+  `Execution` reports. `Groups` is not checked for leakage: with a dataset's
+  groups and a row-wise split the result warns, as `crossValidate` does.
+  Results are JavaScript objects (`results`, `subsets`) rather than tables.
+  A preprocessing recipe may not change the width (`IntervalPreprocessingWidth`).
+- **Selectors** (`FoldPLSSelector`, `IntervalPLSSelector`) take one response.
+  FoldPLSSelector's supporting model is a `pls()` step (`supportModel`;
+  PATworks' `ModelFactory` is a function handle), not PLS-DA, RobustPLS or
+  HuberPLS. A selector that keeps no variable is an error when it is fitted
+  (`patworks:featureSelection:NoFeaturesSelected`: `INVALID_STEP` from `fit`,
+  `CV_FAILED` from `crossValidate`); PATworks warns with that identifier and
+  the next step fails. `intervalSteps` returns `selectFeatures` steps with
+  0-based variables.
+- **Bias correction** in JavaScript has one response (the Rust
+  `BiasCorrection` takes any number); a slope on fewer than `minSamples`
+  rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
+  `diagnostics()` is not ported (`pw.evaluate` on the corrected predictions
+  gives the metrics).
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -1120,6 +1262,16 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_metrics_reference.py` (scikit-learn, SciPy, NumPy, pandas):
   the metrics with and without weights, by group, and `regressionStatistics`
   with cohorts, batches, NaN pairs, specimens and bootstrap intervals.
+- `crates/patworks-core/tests/fixtures/plsfam_patworks.json` is transcribed
+  by `tools/extract_plsfam_fixtures.py` from PATworks' MATLAB tests of the
+  bias correction, FoldPLSSelector, the interval searches and intervalSteps
+  (their data are formulas such as `cos(pi*(t-.5)*(1:12)/36)`, evaluated
+  with NumPy): each case quotes its MATLAB lines, and the script stops if one
+  is no longer in the test file.
+- `crates/patworks-core/tests/fixtures/plsfam_reference.json` is written by
+  `tools/make_plsfam_reference.py` (NumPy only, from the definitions):
+  bias fits, FoldPLSSelector scores and pipelines, single-window and
+  combination searches, and IntervalPLSSelector pipelines on beer.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

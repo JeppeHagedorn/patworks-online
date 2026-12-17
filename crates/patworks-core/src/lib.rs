@@ -24,10 +24,17 @@
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
+//! | [`bias_correction`] | `+regression/{BiasCorrectedRegressor,correctBias}.m` |
+//! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
+//! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
+//! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps |
 
+pub mod bias_correction;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
+pub mod fold_pls_selector;
+pub mod interval_pls;
 pub mod json;
 pub mod linear;
 pub mod lstsq;
@@ -48,6 +55,7 @@ pub mod selection;
 pub mod snv;
 pub mod specfun;
 pub mod splits;
+pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
 

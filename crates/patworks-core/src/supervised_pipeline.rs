@@ -1,0 +1,669 @@
+//! Preprocessing chains whose steps may learn from the responses:
+//! `FoldPLSSelector` and `IntervalPLSSelector` as pipeline steps, as in
+//! `patworks.Pipeline`. The other steps are [`crate::preprocess`] steps.
+//!
+//! A chain is fitted step by step; a selector is fitted on the rows it
+//! receives (after the steps before it) together with their responses, and
+//! keeps the variables it selects. In a cross-validation
+//! ([`cross_validate_chain`]) the leading row-wise steps are applied once to
+//! all rows, as in [`crate::pipeline`], and everything from the first step
+//! that learns from the data onwards (so every selector) is refitted on each
+//! training fold and only applied to its held-out rows: a selection never
+//! sees the rows it is scored on.
+//!
+//! Departure: a selector that keeps no variable is an error
+//! (`patworks:featureSelection:NoFeaturesSelected`) when it is fitted;
+//! PATworks warns with that identifier and the next step then fails.
+
+use crate::cv::{check_folds, run_folds, CvModel, CvResult};
+use crate::error::{Error, Result};
+use crate::fold_pls_selector::{FoldPlsMethod, FoldPlsSelector};
+use crate::interval_pls::{FeatureSpec, IntervalPlsSelector, SelectorStrategy};
+use crate::json::Value;
+use crate::matrix::Mat;
+use crate::pipeline::{FittedPreprocessing, Preprocessing};
+use crate::preprocess::Step;
+
+/// A step that learns from the responses.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Selector {
+    FoldPls(FoldPlsSelector),
+    IntervalPls(IntervalPlsSelector),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChainItem {
+    Steps(Preprocessing),
+    Selector(Selector),
+}
+
+/// A chain of preprocessing steps and selectors.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Chain {
+    pub items: Vec<ChainItem>,
+}
+
+fn option_error(message: impl Into<String>) -> Error {
+    Error::new("patworks:featureSelection:InvalidOption", message)
+}
+
+/// Option reader for one JSON object of options (keys in any case; null is
+/// "not given"); also used by the WebAssembly bindings of the searches.
+pub struct Opts<'a> {
+    pub value: &'a Value,
+    pub what: &'a str,
+}
+
+impl Opts<'_> {
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.value.get_ci(key).filter(|v| !matches!(v, Value::Null))
+    }
+
+    pub fn only(&self, keys: &[&str]) -> Result<()> {
+        for (key, _) in self.value.members() {
+            let known = ["step", "op", "kind", "version"]
+                .iter()
+                .chain(keys)
+                .any(|k| k.eq_ignore_ascii_case(key));
+            if !known {
+                return Err(option_error(format!(
+                    "{} takes no option \"{key}\" (it takes {}).",
+                    self.what,
+                    keys.join(", ")
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn number(&self, key: &str) -> Result<Option<f64>> {
+        match self.get(key) {
+            None => Ok(None),
+            Some(v) => v
+                .as_f64()
+                .filter(|x| !x.is_nan())
+                .map(Some)
+                .ok_or_else(|| option_error(format!("{}: {key} must be a number.", self.what))),
+        }
+    }
+
+    pub fn whole(&self, key: &str, minimum: usize) -> Result<Option<usize>> {
+        match self.number(key)? {
+            None => Ok(None),
+            Some(v) if v.is_finite() && v.fract() == 0.0 && v >= minimum as f64 && v <= 1e9 => {
+                Ok(Some(v as usize))
+            }
+            Some(v) => Err(option_error(format!(
+                "{}: {key} must be a whole number of at least {minimum}; got {v}.",
+                self.what
+            ))),
+        }
+    }
+
+    pub fn flag(&self, key: &str, default: bool) -> Result<bool> {
+        match self.get(key) {
+            None => Ok(default),
+            Some(v) => v.as_bool().ok_or_else(|| {
+                option_error(format!("{}: {key} must be true or false.", self.what))
+            }),
+        }
+    }
+
+    pub fn text(&self, key: &str, default: &str) -> Result<String> {
+        match self.get(key) {
+            None => Ok(default.to_string()),
+            Some(v) => v
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| option_error(format!("{}: {key} must be text.", self.what))),
+        }
+    }
+
+    /// 0-based indices, or a mask of booleans.
+    pub fn features(&self, key: &str) -> Result<FeatureSpec> {
+        let Some(v) = self.get(key) else {
+            return Ok(FeatureSpec::None);
+        };
+        let bad = || {
+            option_error(format!(
+                "{}: {key} must be a list of indices or a mask.",
+                self.what
+            ))
+        };
+        let items = v.as_array().ok_or_else(bad)?;
+        if !items.is_empty() && items.iter().all(|i| matches!(i, Value::Bool(_))) {
+            return Ok(FeatureSpec::Mask(
+                items.iter().map(|i| i.as_bool() == Some(true)).collect(),
+            ));
+        }
+        Ok(FeatureSpec::Indices(v.as_f64_vec().ok_or_else(bad)?))
+    }
+
+    /// A list of whole numbers of at least `minimum` (a single number too).
+    pub fn wholes(&self, key: &str, minimum: usize) -> Result<Option<Vec<usize>>> {
+        let Some(v) = self.get(key) else {
+            return Ok(None);
+        };
+        let values = match v {
+            Value::Number(x) => vec![*x],
+            other => other.as_f64_vec().ok_or_else(|| {
+                option_error(format!(
+                    "{}: {key} must be a list of whole numbers.",
+                    self.what
+                ))
+            })?,
+        };
+        values
+            .iter()
+            .map(|x| {
+                if x.is_finite() && x.fract() == 0.0 && *x >= minimum as f64 && *x <= 1e9 {
+                    Ok(*x as usize)
+                } else {
+                    Err(option_error(format!(
+                        "{}: {key} must hold whole numbers of at least {minimum}; got {x}.",
+                        self.what
+                    )))
+                }
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some)
+    }
+}
+
+/// IntervalPLSSelector's `Step` option. The step's name is also under a
+/// key "step" (any case), so the option is the member of that name whose
+/// value is not text.
+fn interval_step(value: &Value) -> Result<Option<usize>> {
+    let found = value.members().iter().find(|(k, v)| {
+        k.eq_ignore_ascii_case("step") && !matches!(v, Value::String(_) | Value::Null)
+    });
+    match found.and_then(|(_, v)| v.as_f64()) {
+        None if found.is_some() => Err(option_error("IntervalPLSSelector: Step must be a number.")),
+        None => Ok(None),
+        Some(x) if x.is_finite() && x.fract() == 0.0 && (1.0..=1e9).contains(&x) => {
+            Ok(Some(x as usize))
+        }
+        Some(x) => Err(option_error(format!(
+            "IntervalPLSSelector: Step must be a whole number of at least 1; got {x}."
+        ))),
+    }
+}
+
+/// The selector named by a step object, if it is one.
+fn selector_name(value: &Value) -> Option<&'static str> {
+    let raw = ["step", "op", "kind"]
+        .iter()
+        .find_map(|k| value.get_ci(k).and_then(Value::as_str))?;
+    let name = raw
+        .strip_prefix("patworks.featureSelection.")
+        .unwrap_or(raw);
+    ["FoldPLSSelector", "IntervalPLSSelector"]
+        .into_iter()
+        .find(|n| n.eq_ignore_ascii_case(name))
+}
+
+/// The supporting PLS of a FoldPLSSelector: `{ components | NumComponents,
+/// scale | Scale }` (a `pls()` step or PATworks' option names).
+fn support_model(value: Option<&Value>) -> Result<(usize, bool)> {
+    let Some(v) = value else {
+        return Ok((2, false));
+    };
+    if v.members().is_empty() && !matches!(v, Value::Object(_)) {
+        return Err(Error::new(
+            "patworks:featureSelection:InvalidSupportingModel",
+            "SupportModel must be an unfitted PLS model (for example patworks.regression.PLS(NumComponents=3)).",
+        ));
+    }
+    let o = Opts {
+        value: v,
+        what: "SupportModel",
+    };
+    if let Some(op) = o.get("op").and_then(Value::as_str) {
+        if op != "pls1" {
+            return Err(Error::new(
+                "patworks:featureSelection:InvalidSupportingModel",
+                "The supporting model (SupportModel) must be a PLS model, pls().",
+            ));
+        }
+    }
+    o.only(&["components", "NumComponents", "scale", "center"])?;
+    if o.get("center").is_some_and(|c| c.as_bool() != Some(true)) {
+        return Err(option_error("SupportModel: PLS is always mean-centred."));
+    }
+    let components = match (o.whole("components", 1)?, o.whole("NumComponents", 1)?) {
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => 2,
+        (Some(_), Some(_)) => {
+            return Err(option_error(
+                "SupportModel: give components or NumComponents, not both.",
+            ))
+        }
+    };
+    Ok((components, o.flag("scale", false)?))
+}
+
+impl Selector {
+    /// Parse a `FoldPLSSelector` or `IntervalPLSSelector` step object.
+    pub fn from_json(value: &Value) -> Result<Selector> {
+        match selector_name(value) {
+            Some("FoldPLSSelector") => {
+                let o = Opts {
+                    value,
+                    what: "FoldPLSSelector",
+                };
+                o.only(&["Method", "Threshold", "TopK", "SupportModel"])?;
+                let method = FoldPlsMethod::parse(&o.text("Method", "vip")?)?;
+                let threshold = o.number("Threshold")?;
+                let top_k = o.whole("TopK", 0)?;
+                let (components, scale) = support_model(o.get("SupportModel"))?;
+                Ok(Selector::FoldPls(FoldPlsSelector::new(
+                    method, threshold, top_k, components, scale,
+                )?))
+            }
+            Some(_) => {
+                let o = Opts {
+                    value,
+                    what: "IntervalPLSSelector",
+                };
+                o.only(&[
+                    "Strategy",
+                    "Width",
+                    "Step",
+                    "MinIntervals",
+                    "MaxIntervals",
+                    "Components",
+                    "NumFolds",
+                    "ModelOptions",
+                ])?;
+                let mut scale = false;
+                if let Some(m) = o.get("ModelOptions") {
+                    let mo = Opts {
+                        value: m,
+                        what: "IntervalPLSSelector ModelOptions",
+                    };
+                    if mo.get("NumComponents").is_some() || mo.get("components").is_some() {
+                        return Err(Error::new(
+                            "patworks:featureSelection:InvalidModelOptions",
+                            "Give the LV counts in Components, not ModelOptions.",
+                        ));
+                    }
+                    mo.only(&["Scale"])?;
+                    scale = mo.flag("Scale", false)?;
+                }
+                let d = IntervalPlsSelector::default();
+                IntervalPlsSelector {
+                    strategy: SelectorStrategy::parse(&o.text("Strategy", "forward")?)?,
+                    width: o.whole("Width", 1)?.unwrap_or(d.width),
+                    step: interval_step(value)?,
+                    min_intervals: o.whole("MinIntervals", 1)?.unwrap_or(d.min_intervals),
+                    max_intervals: o.whole("MaxIntervals", 1)?,
+                    components: o.wholes("Components", 1)?.unwrap_or(d.components),
+                    num_folds: o.whole("NumFolds", 2)?.unwrap_or(d.num_folds),
+                    scale,
+                }
+                .new()
+                .map(Selector::IntervalPls)
+            }
+            None => Err(option_error("Not a selector step.")),
+        }
+    }
+
+    /// Every option resolved, as a recipe records it.
+    pub fn to_json(&self) -> Value {
+        let s = |t: &str| Value::String(t.to_string());
+        let num = |v: usize| Value::Number(v as f64);
+        let opt = |v: Option<usize>| v.map_or(Value::Null, num);
+        match self {
+            Selector::FoldPls(f) => {
+                let mut members = vec![
+                    ("step".to_string(), s("FoldPLSSelector")),
+                    ("Method".to_string(), s(f.method.name())),
+                ];
+                match f.top_k {
+                    Some(k) => members.push(("TopK".to_string(), num(k))),
+                    None => members.push(("Threshold".to_string(), Value::Number(f.threshold))),
+                }
+                members.push((
+                    "SupportModel".to_string(),
+                    Value::Object(vec![
+                        ("NumComponents".to_string(), num(f.components)),
+                        ("Scale".to_string(), Value::Bool(f.scale)),
+                    ]),
+                ));
+                Value::Object(members)
+            }
+            Selector::IntervalPls(i) => Value::Object(vec![
+                ("step".to_string(), s("IntervalPLSSelector")),
+                ("Strategy".to_string(), s(i.strategy.name())),
+                ("Width".to_string(), num(i.width)),
+                ("Step".to_string(), opt(i.step)),
+                ("MinIntervals".to_string(), num(i.min_intervals)),
+                ("MaxIntervals".to_string(), opt(i.max_intervals)),
+                (
+                    "Components".to_string(),
+                    Value::Array(i.components.iter().map(|c| num(*c)).collect()),
+                ),
+                ("NumFolds".to_string(), num(i.num_folds)),
+                (
+                    "ModelOptions".to_string(),
+                    Value::Object(vec![("Scale".to_string(), Value::Bool(i.scale))]),
+                ),
+            ]),
+        }
+    }
+}
+
+/// Whether a JSON list of steps holds a selector.
+pub fn has_selector(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().any(|v| selector_name(v).is_some()))
+}
+
+/// What a fitted selector chose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectorFit {
+    /// "FoldPLSSelector" or "IntervalPLSSelector".
+    pub kind: &'static str,
+    /// The selector's input variables as columns of the chain's input.
+    pub input_columns: Vec<usize>,
+    /// Kept positions among its input variables (`getSupport`).
+    pub mask: Vec<bool>,
+    /// FoldPLSSelector: `FeatureScores`.
+    pub scores: Vec<f64>,
+    /// IntervalPLSSelector: `SelectedIntervals` (0-based windows of its input).
+    pub selected_intervals: Vec<usize>,
+    /// IntervalPLSSelector: `BestNumComponents`.
+    pub best_components: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+enum FittedItem {
+    Steps(FittedPreprocessing),
+    Mask(Vec<usize>),
+}
+
+/// A fitted chain.
+#[derive(Clone, Debug)]
+pub struct FittedChain {
+    items: Vec<FittedItem>,
+    pub columns_in: usize,
+    /// Input columns that reach the output, in order.
+    pub kept: Vec<usize>,
+    pub axis: Option<Vec<f64>>,
+    pub selectors: Vec<SelectorFit>,
+}
+
+impl Chain {
+    /// A JSON array of step objects: preprocessing steps and selectors.
+    pub fn from_json(value: &Value) -> Result<Chain> {
+        let items = value.as_array().ok_or_else(|| {
+            Error::new(
+                "patworks:preprocessing:InvalidOption",
+                "Preprocessing must be a list of steps.",
+            )
+        })?;
+        let mut chain = Chain::default();
+        let mut pending: Vec<Step> = Vec::new();
+        for item in items {
+            if selector_name(item).is_some() {
+                if !pending.is_empty() {
+                    chain
+                        .items
+                        .push(ChainItem::Steps(Preprocessing::new(std::mem::take(
+                            &mut pending,
+                        ))));
+                }
+                chain
+                    .items
+                    .push(ChainItem::Selector(Selector::from_json(item)?));
+            } else {
+                pending.push(Step::from_json(item)?);
+            }
+        }
+        if !pending.is_empty() {
+            chain
+                .items
+                .push(ChainItem::Steps(Preprocessing::new(pending)));
+        }
+        Ok(chain)
+    }
+
+    /// The steps with every option resolved, as JSON.
+    pub fn to_json(&self) -> Value {
+        let mut out = Vec::new();
+        for item in &self.items {
+            match item {
+                ChainItem::Steps(p) => out.extend(p.steps.iter().map(Step::to_json)),
+                ChainItem::Selector(s) => out.push(s.to_json()),
+            }
+        }
+        Value::Array(out)
+    }
+
+    /// Fit every step on `x` (and selectors with `y`) and return the fitted
+    /// chain with the transformed `x`.
+    pub fn fit_transform(
+        &self,
+        x: &Mat,
+        y: &[f64],
+        axis: Option<&[f64]>,
+    ) -> Result<(FittedChain, Mat)> {
+        if y.len() != x.rows {
+            return Err(Error::new(
+                "patworks:regression:ResponseSize",
+                format!(
+                    "Responses must have one value per sample: {} rows, {} responses.",
+                    x.rows,
+                    y.len()
+                ),
+            ));
+        }
+        let mut current: Option<Mat> = None;
+        let mut kept: Vec<usize> = (0..x.cols).collect();
+        let mut current_axis = axis.map(<[f64]>::to_vec);
+        let mut items = Vec::with_capacity(self.items.len());
+        let mut selectors = Vec::new();
+        for item in &self.items {
+            let input = current.as_ref().unwrap_or(x);
+            match item {
+                ChainItem::Steps(p) => {
+                    let (fitted, out) = p.fit_transform(input, current_axis.as_deref())?;
+                    kept = fitted.kept.iter().map(|c| kept[*c]).collect();
+                    current_axis = fitted.axis.clone();
+                    items.push(FittedItem::Steps(fitted));
+                    current = Some(out);
+                }
+                ChainItem::Selector(s) => {
+                    let fit = match s {
+                        Selector::FoldPls(f) => {
+                            let fitted = f.fit(input, y)?;
+                            SelectorFit {
+                                kind: "FoldPLSSelector",
+                                input_columns: kept.clone(),
+                                mask: fitted.mask,
+                                scores: fitted.scores,
+                                selected_intervals: Vec::new(),
+                                best_components: None,
+                            }
+                        }
+                        Selector::IntervalPls(i) => {
+                            let fitted = i.fit(input, y)?;
+                            SelectorFit {
+                                kind: "IntervalPLSSelector",
+                                input_columns: kept.clone(),
+                                mask: fitted.mask,
+                                scores: Vec::new(),
+                                selected_intervals: fitted.selected_intervals,
+                                best_components: Some(fitted.best_components),
+                            }
+                        }
+                    };
+                    let positions: Vec<usize> =
+                        (0..fit.mask.len()).filter(|&j| fit.mask[j]).collect();
+                    if positions.is_empty() {
+                        return Err(Error::new(
+                            "patworks:featureSelection:NoFeaturesSelected",
+                            format!("{}: no variables meet the selection criteria.", fit.kind),
+                        ));
+                    }
+                    let all: Vec<usize> = (0..input.rows).collect();
+                    let out = select(input, &all, &positions);
+                    kept = positions.iter().map(|&j| kept[j]).collect();
+                    current_axis = current_axis.map(|a| positions.iter().map(|&j| a[j]).collect());
+                    items.push(FittedItem::Mask(positions));
+                    selectors.push(fit);
+                    current = Some(out);
+                }
+            }
+        }
+        let out = current.unwrap_or_else(|| x.clone());
+        Ok((
+            FittedChain {
+                items,
+                columns_in: x.cols,
+                kept,
+                axis: current_axis,
+                selectors,
+            },
+            out,
+        ))
+    }
+}
+
+fn select(m: &Mat, rows: &[usize], cols: &[usize]) -> Mat {
+    let mut data = Vec::with_capacity(rows.len() * cols.len());
+    for &i in rows {
+        let row = m.row(i);
+        data.extend(cols.iter().map(|&j| row[j]));
+    }
+    Mat {
+        rows: rows.len(),
+        cols: cols.len(),
+        data,
+    }
+}
+
+impl FittedChain {
+    /// Apply the fitted chain to new rows of the calibration width.
+    pub fn transform(&self, x: &Mat) -> Result<Mat> {
+        if x.cols != self.columns_in {
+            return Err(Error::new(
+                "patworks:estimator:FeatureMismatch",
+                format!(
+                    "Expected {} variables, received {}.",
+                    self.columns_in, x.cols
+                ),
+            ));
+        }
+        let mut current: Option<Mat> = None;
+        for item in &self.items {
+            let input = current.as_ref().unwrap_or(x);
+            current = Some(match item {
+                FittedItem::Steps(f) => f.transform(input)?,
+                FittedItem::Mask(positions) => {
+                    let all: Vec<usize> = (0..input.rows).collect();
+                    select(input, &all, positions)
+                }
+            });
+        }
+        Ok(current.unwrap_or_else(|| x.clone()))
+    }
+
+    pub fn output_columns(&self) -> usize {
+        self.kept.len()
+    }
+}
+
+/// Cross-validate `chain` followed by `model` with 1..`max_components`
+/// components. Leading row-wise steps run once on all rows; everything from
+/// the first step that learns from the data (every selector included) is
+/// refitted on each training fold.
+pub fn cross_validate_chain(
+    x: &Mat,
+    y: &[f64],
+    axis: Option<&[f64]>,
+    chain: &Chain,
+    fold_ids: &[usize],
+    model: &CvModel,
+    max_components: usize,
+) -> Result<CvResult> {
+    if y.len() != x.rows {
+        return Err(Error::new(
+            "patworks:modelSelection:InvalidSplits",
+            "Fold ids and responses must have one value per sample.",
+        ));
+    }
+    let mut rest = chain.clone();
+    let mut prefix = Preprocessing::default();
+    if let Some(ChainItem::Steps(first)) = rest.items.first_mut() {
+        let split = first.rowwise_prefix();
+        prefix = Preprocessing::new(first.steps[..split].to_vec());
+        first.steps.drain(..split);
+        if first.steps.is_empty() {
+            rest.items.remove(0);
+        }
+    }
+    let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
+    let prefix_axis = prefix_fit.axis.clone();
+    let (_, full) = rest.fit_transform(&x_prefixed, y, prefix_axis.as_deref())?;
+    let num_folds = check_folds(x.rows, full.cols, y.len(), fold_ids, max_components)?;
+    run_folds(
+        y,
+        fold_ids,
+        num_folds,
+        max_components,
+        model,
+        &mut |train, test| {
+            let train_rows = x_prefixed.select_rows(train);
+            let y_train: Vec<f64> = train.iter().map(|&i| y[i]).collect();
+            let (fitted, train_out) =
+                rest.fit_transform(&train_rows, &y_train, prefix_axis.as_deref())?;
+            let test_out = fitted.transform(&x_prefixed.select_rows(test))?;
+            Ok((train_out, test_out))
+        },
+        &full,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chain(json: &str) -> Chain {
+        Chain::from_json(&Value::parse(json).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn json_round_trip_and_errors() {
+        let c = chain(
+            r#"[{"step":"SNV"},{"step":"FoldPLSSelector","method":"sr","topK":3,"supportModel":{"op":"pls1","components":3,"scale":false,"center":true}},{"step":"IntervalPLSSelector","width":4,"components":[3,1,1]}]"#,
+        );
+        assert_eq!(c.items.len(), 3);
+        let again = Chain::from_json(&c.to_json()).unwrap();
+        assert_eq!(again, c);
+        let bad = Value::parse(r#"[{"step":"FoldPLSSelector","Method":"sr"}]"#).unwrap();
+        assert_eq!(
+            Chain::from_json(&bad).unwrap_err().id,
+            "patworks:featureSelection:ThresholdRequired"
+        );
+        let bad =
+            Value::parse(r#"[{"step":"IntervalPLSSelector","MinIntervals":3,"MaxIntervals":2}]"#)
+                .unwrap();
+        assert_eq!(
+            Chain::from_json(&bad).unwrap_err().id,
+            "patworks:featureSelection:IntervalCount"
+        );
+        let bad =
+            Value::parse(r#"[{"step":"IntervalPLSSelector","ModelOptions":{"NumComponents":2}}]"#)
+                .unwrap();
+        assert_eq!(
+            Chain::from_json(&bad).unwrap_err().id,
+            "patworks:featureSelection:InvalidModelOptions"
+        );
+        assert!(has_selector(
+            &Value::parse(r#"[{"op":"FoldPLSSelector"}]"#).unwrap()
+        ));
+        assert!(!has_selector(&Value::parse(r#"[{"step":"SNV"}]"#).unwrap()));
+    }
+}
