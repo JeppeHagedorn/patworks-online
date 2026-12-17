@@ -250,13 +250,13 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `movingBlockSD` | ported | high | easy |  |
-| `alignMeasurements` | planned, batch 6 | high | easy | process data alignment, with the monitoring batch |
-| `BatchMonitor` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
-| `kalmanFilter` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
-| `kalmanModel` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
+| `alignMeasurements` | ported | high | easy | JS `pw.alignMeasurements`; numbers or Dates as times, no durations |
+| `BatchMonitor` | ported | high | easy | JS `pw.batchMonitor`, with a spectrum-by-spectrum stream; axis checked by equality (no FeatureSchema units) |
+| `kalmanFilter` | ported | medium | easy | JS `pw.kalmanFilter`, `pw.kalmanStream`; F(dt), Q(dt) as JavaScript functions |
+| `kalmanModel` | ported | medium | easy | JS `pw.kalmanModel` |
 | `kernelTwoSampleTest` | not yet scheduled | medium | easy |  |
 | `replayReferenceRun` | not yet scheduled | medium | easy |  |
-| `ResidualControlChart` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `ResidualControlChart` | ported | high | easy | JS `pw.residualControlChart`, with a check-by-check stream |
 | `traceRunPrediction` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `variogram` | not yet scheduled | medium | easy |  |
 

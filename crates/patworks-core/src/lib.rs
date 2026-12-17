@@ -24,11 +24,19 @@
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
+//! | [`batch_monitor`] | `patworks.monitoring.BatchMonitor`                  |
+//! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
+//! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
+//! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
 
+pub mod align;
+pub mod batch_monitor;
+pub mod control_chart;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
 pub mod json;
+pub mod kalman;
 pub mod linear;
 pub mod lstsq;
 pub mod matrix;

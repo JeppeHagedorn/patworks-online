@@ -342,6 +342,102 @@ PATworks' `MovingBlockSDTest` and the handoff's A1.4 (end point at the fifth
 scan; no end point across a 18 s gap with `maxGap: 5`; a threshold equal to a
 block's SD does not qualify) are checked in Rust and through the API.
 
+## Process monitoring: batch monitor, control charts, Kalman filter, alignment
+
+Ports of `patworks.monitoring.BatchMonitor`, `ResidualControlChart`,
+`kalmanFilter`, `kalmanModel` and `alignMeasurements`. Each has a form for
+data that arrive one at a time, which gives the same numbers as the batch
+form, bit for bit (`tools/check_monitoring.mjs` checks every one).
+
+```js
+// Is a new batch still like the calibration? (spectra, or batch trajectories
+// unfolded one batch per row, as in Nomikos & MacGregor's batch MSPC)
+const monitor = await pw.batchMonitor({ numComponents: 3, confidence: 0.99, preprocessing: [pw.msc()] }).fit(cal);
+const report = await monitor.compare(batch);  // q, t2, qExceeded, t2Exceeded, psi, standardizedMeanShift, flags
+const live = monitor.stream();
+live.push(spectrum);                           // { index, q, t2, qExceeded, t2Exceeded, alarm }
+live.report();                                 // compare() of the spectra so far
+
+// EWMA and CUSUM of prediction residuals (one column per response, null = missing)
+const chart = pw.residualControlChart({ lambda: 0.2 }).fit(referenceResiduals, { target: 0 });
+const out = chart.update(newResiduals);        // ewma, limits, cusumPositive/Negative, alarms; out.chart continues
+const checks = chart.stream();
+checks.push(0.12);                              // one check: { row, ewma, …, alarm }
+
+// Kalman filter, fixed steps or irregular times (seconds or Dates)
+const r = await pw.kalmanFilter(z, { model: pw.kalmanModel("randomWalk", 0.01), H: 1, R: 0.04, x0: 2, P0: 1, times, initialTime: 0 });
+const k = pw.kalmanStream({ model: pw.kalmanModel("constantVelocity", 0.01), H: [1, 0], R: 0.04, x0: [1, 0.5], P0: [[1, 0], [0, 1]], initialTime: 0 });
+k.push(1.1, 0.5);                               // { priorState, state, covariance, innovation, gain, updated, … }
+
+// Which scans represent each offline sample (transport lag, window, causality)
+const a = await pw.alignMeasurements(scans, samples, 10, { lag: 35, causal: true, values: predictions });
+a.matched;       // per sample: correctedTime, windowStart/End, numScans, coverage, status, reason, usableFrom
+a.availability;  // per prediction time: the reference values already usable, and those pending
+```
+
+- **`batchMonitor`** learns from the calibration rows only: the optional
+  preprocessing chain (any of the ported steps), each variable's mean and
+  sample SD (an SD of 0 becomes 1), a PCA of the standardised rows with
+  `min(numComponents, n − 1, p)` components, histogram bins at the
+  calibration quantiles, and empirical limits. With `limitMethod:
+  "crossvalidated"` (default) the Q and T² limits are the
+  ⌈c(n + 1)⌉-th smallest of the held-out distances, each row scored by a
+  preprocessing, standardisation and PCA fitted without it (leave-one-out
+  up to 200 rows, else 20 interleaved folds); `"resubstitution"` takes the
+  ⌈cn⌉-th in-sample distance. PATworks' fallbacks (too few rows for a
+  held-out residual; a held-out fit with a degenerate component) are kept,
+  with its warning text in `monitor.warnings`. `compare` gives per spectrum
+  Q, T² and flags, and per variable the population stability index (PSI,
+  smoothed by `pseudoCount`) and the mean shift in calibration SDs, with
+  batch flags (`psiThreshold`, `meanShiftThreshold`). The flags are
+  descriptive: no p-values, and PSI depends on the batch size.
+- **`residualControlChart`** standardises each response by its reference SD
+  around its target (the reference mean, or `target`), and charts the EWMA
+  with its exact start-up variance (limit `limitMultiplier` SDs of the EWMA)
+  and a two-sided tabular CUSUM (`allowance` k, `decisionInterval` h). A
+  missing residual pauses its response; an alarm does not reset the chart.
+  `update` leaves the chart as it was and returns the next one in `chart`,
+  as PATworks' value semantics do.
+- **`kalmanFilter`** predicts, then corrects with the observed channels of
+  each row (a row with none only predicts), with the Joseph-form covariance
+  update and a Cholesky solve, every covariance symmetrised; PATworks'
+  checks (sizes, symmetric positive semidefinite `Q`, `R`, `P0` within
+  `tolerance`, non-singular innovation covariance, strictly increasing
+  times) with its identifiers. With `times`, `F` and `Q` are functions of
+  the interval in seconds, or `model: pw.kalmanModel("randomWalk" |
+  "constantVelocity", q)`, the exact discretisation of white noise of
+  density q. `finalState` continues a run: the continued run equals one run.
+- **`alignMeasurements`** takes scans and samples as lists of rows or
+  objects of columns with PATworks' column names (any case: `runId` or
+  `RunID`); times are numbers in `timeUnit` or Dates throughout. A sample
+  at time t matches the scans of its own run in [t − lag − w/2, t − lag +
+  w/2) (with exposures, those overlapping it), with equal or overlap
+  weights, `minScans` and `minCoverage` for adequate support, and reasons
+  for every unmatched sample. With `causal: true`, a calibration result is
+  usable by a prediction at time t only when it was available and its last
+  scan ended strictly before t.
+
+Checked against PATworks' own tests (`BatchMonitorTest`,
+`ResidualControlChartTest`, `KalmanFilterTest` with its two NumPy fixtures,
+`MeasurementAlignmentTest`; transcribed by
+`tools/extract_monitoring_fixtures.py`, which quotes the MATLAB lines it
+takes each case from) at their tolerances, and against an independent
+NumPy/SciPy implementation (`tools/make_monitoring_reference.py`) on
+synthetic process data: 30 normal batch trajectories (3 variables × 40
+times, unfolded) and batches with a drift, a step and a noise increase; a
+spectral run with MSC, monitored spectrum by spectrum; residual series with
+a drift, a step and more noise, with gaps; Kalman filters on fixed and
+irregular steps whose `F(dt)` and `Q(dt)` come from Van Loan's matrix
+exponential rather than the closed forms; and two alignments with gaps,
+exclusions, exposures and causal availability. The worst differences are
+1·10⁻¹³ relative (Q, T², PSI; two different SVDs), 4·10⁻¹⁵ (charts),
+3·10⁻¹⁴ relative (Kalman covariances against PATworks' fixture) and
+1·10⁻¹⁵ (alignment weights), and every flag, bin count, status and
+identifier agrees. The false-alarm design of `BatchMonitorTest` (3 factors,
+60 variables, 40 rows, 95 %) on the port's own random stream gives about
+3–5 % for cross-validated limits and 28 % (Q) and 12 % (T²) for
+resubstitution, inside the test's bands.
+
 ## Where the work happens
 
 The page's analysis runs in a dedicated Web Worker (`web/engine-worker.js`),
@@ -906,6 +1002,10 @@ node tools/check_io.mjs
 ```
 
 ```bash
+node tools/check_monitoring.mjs
+```
+
+```bash
 python3 tools/convert_glucose.py /path/to/patworks
 ```
 
@@ -944,6 +1044,10 @@ node tools/check_glucose.mjs
   the study key across a reload and a different file order, every refusal,
   and binary attachments reaching scripts as `Uint8Array`. This is
   Chromium emulating an iPad, not Safari on one.
+- `tools/check_monitoring.mjs` runs `batchMonitor`, `residualControlChart`,
+  `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
+  against both monitoring fixtures, each streaming form against its batch
+  form, Dates and minutes against numeric seconds, and every error.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -990,6 +1094,10 @@ node tools/check_glucose.mjs
 | `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA, PLS (one or more responses) and PCR models (PCR read as the PCA of its X); limits as above. |
 | `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
+| `batch_monitor` | `monitoring.BatchMonitor` | Every option; cross-validated and resubstitution limits with PATworks' fallbacks, PSI, mean shift; a stream of spectra equal to `compare`. JS: `pw.batchMonitor()`. |
+| `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
+| `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
+| `align` | `monitoring.alignMeasurements` | Lag, window, exposures, exclusions, sequence checks, mean and overlap weights, coverage, causal availability, averaged values. JS: `pw.alignMeasurements()`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -1050,6 +1158,34 @@ identifiers. Indices and fold numbers are 0-based.
   pins both. Constants such
   as 3.0 or 1.5 are unaffected; remove constant columns, or fit without
   `Scale`, to avoid it.
+- **Process monitoring** (`batchMonitor`, `residualControlChart`,
+  `kalmanFilter`, `alignMeasurements`):
+  - MATLAB's warnings (`patworks:monitoring:LimitFallback`) are returned in
+    `monitor.warnings`; row numbers (a chart's `row`, the audit's `scanRow`,
+    sparse weights) are 0-based; outputs use camelCase names.
+  - A principal axis beyond the numerical rank of the calibration (constant
+    or collinear variables) is completed deterministically (unit vectors
+    orthogonalised against the other axes), where LAPACK returns some
+    orthonormal completion. T² is undefined there in both; Q is the same
+    when the components span all variables, and can differ otherwise.
+  - The monitor checks the axis by equality (`AXIS_MISMATCH`) where
+    PATworks' `FeatureSchema` raises `patworks:io:FeatureAxis` and also
+    checks units; there is no `Metadata` option. Preprocessing is the
+    port's steps (no GLSW; no stochastic steps, so no `StochasticPrefix`).
+  - The Kalman filter's singularity test uses the exact 1-norm reciprocal
+    condition number of the innovation covariance (from its inverse), where
+    MATLAB's `rcond` estimates it; they can differ only for a covariance
+    within a small factor of the `eps` threshold. The positive
+    semidefinite check uses Jacobi eigenvalues.
+  - Times are numbers (seconds for the Kalman filter, `timeUnit` for the
+    alignment) or JavaScript Dates (millisecond resolution); there are no
+    durations, and `lag` and the window are numbers. `F(dt)` and `Q(dt)`
+    are JavaScript functions returning a number or rows of numbers.
+  - `alignMeasurements` checks the JavaScript side of its inputs (columns,
+    clock types, identifiers) before the engine checks the rest, so when an
+    input has several errors the first one named can differ from
+    PATworks'.
+  - An empty stream's report has NaN PSI and mean shift.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as
@@ -1120,6 +1256,18 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_metrics_reference.py` (scikit-learn, SciPy, NumPy, pandas):
   the metrics with and without weights, by group, and `regressionStatistics`
   with cohorts, batches, NaN pairs, specimens and bootstrap intervals.
+- `crates/patworks-core/tests/fixtures/monitoring_patworks.json` is transcribed
+  by `tools/extract_monitoring_fixtures.py` from PATworks' monitoring tests
+  (each case quotes the MATLAB lines it comes from; the script stops if one
+  is gone), with PATworks' `kalman_reference.json` and
+  `kalman_irregular_reference.json` copied unchanged; read by
+  `tests/monitoring_patworks.rs` and `tools/check_monitoring.mjs`.
+- `crates/patworks-core/tests/fixtures/monitoring_reference.json` is written
+  by `tools/make_monitoring_reference.py` (NumPy, SciPy): batch MSPC on
+  synthetic trajectories, a spectral run with MSC, EWMA/CUSUM, Kalman
+  filters with Van Loan discretisations and measurement alignment, from the
+  help text's rules and the literature; read by
+  `tests/monitoring_reference.rs` and `tools/check_monitoring.mjs`.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 
