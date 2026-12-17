@@ -614,6 +614,70 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
   const flatCal = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X).fill(1, 0, cal.cols) });
   typed("EMSC refuses a flat spectrum: FLAT_SPECTRUM", await expectError("FLAT_SPECTRUM", () => pw.pipeline(pw.emsc(), pw.pls({ components: 2 })).fit(flatCal)));
 }
+// No option value may trap the module: every numeric option of the
+// baseline and Raman steps at extreme values gives numbers or a
+// patworks:/MATLAB: error, and the module keeps working afterwards.
+{
+  console.log("\nbaseline and Raman steps: extreme option values never trap the module");
+  const d = beer.role("calibration").take([0, 1, 2]).window(1100, 1218);
+  const [rows, cols] = [d.rows, d.cols];
+  const X = Float64Array.from(d.X);
+  const axis = Float64Array.from(d.axis);
+  const extremes = [0, -1, 0.5, 3, 1e9, 1e15, 1e300, -1e300, 5e-324];
+  const numeric = {
+    AsLS: ["Lambda", "Asymmetry", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    ArPLS: ["Lambda", "Tolerance", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    AirPLS: ["Lambda", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    WhittakerFilter: ["Lambda", "LambdaGrid", "Weights", "NJobs"],
+    EMSC: ["Order", "NumInterferentComponents", "Reference", "Weights", "Interferences", "InterferentSamples"],
+    RNV: ["Percentile", "Epsilon", "NJobs"],
+    RubberbandBaseline: ["NJobs"],
+    HampelFilter: ["Window", "Threshold", "MinDeviation"],
+    BandNormalizer: ["Start", "End", "Axis"],
+    PeakNormalizer: ["Point", "Axis"],
+  };
+  const vectors = new Set(["Reference", "Weights", "Axis", "Interferences", "InterferentSamples"]);
+  let calls = 0;
+  const traps = [];
+  for (const [name, keys] of Object.entries(numeric)) {
+    for (const key of keys) {
+      for (const value of extremes) {
+        const option = key === "LambdaGrid" ? [value] : vectors.has(key) ? Array.from({ length: cols }, () => value) : value;
+        const extra = name === "WhittakerFilter" && key === "LambdaGrid" ? { Lambda: "gcv" } : {};
+        calls++;
+        try {
+          wasm.Preprocessor.fit(JSON.stringify([{ step: name, ...extra, [key]: option }]), X, rows, cols, axis).free();
+        } catch (error) {
+          if (!/(patworks|MATLAB):[A-Za-z]+:[A-Za-z]+/.test(error?.message ?? "")) traps.push(`${name} ${key}=${value}: ${error?.constructor?.name} ${error?.message}`);
+        }
+        try {
+          wasm.snv(Float64Array.from([1, 2, 4]), 1, 3);
+        } catch (error) {
+          traps.push(`module unusable after ${name} ${key}=${value}: ${error?.message}`);
+          break;
+        }
+      }
+    }
+  }
+  check(`${calls} extreme option values: every outcome numbers or a PATworks error`, traps.length, 0);
+  if (traps.length) console.log(`      ${traps.slice(0, 5).join("\n      ")}`);
+  // A huge EMSC Order (it used to exhaust the module's memory and leave it
+  // unusable) is refused at once, and the engine keeps working.
+  const start = performance.now();
+  const huge = await expectError("INVALID_STEP", () => pw.pipeline(pw.emsc({ order: 1e9 }), pw.pls({ components: 2 })).fit(cal));
+  let message = "";
+  try {
+    await pw.pipeline(pw.emsc({ order: 100000 }), pw.pls({ components: 2 })).fit(cal);
+  } catch (error) {
+    message = error.message;
+  }
+  const elapsed = performance.now() - start;
+  typed("EMSC Order 1e9: INVALID_STEP", huge);
+  check("EMSC Order 1e5 refused with patworks:preprocessing:TooManyTerms within a second", /TooManyTerms/.test(message) && elapsed < 1000 ? 0 : 1, 0);
+  const after = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  check("…and the module still fits SNV-PLS afterwards", after.coef.length === cal.cols ? 0 : 1, 0);
+  after.dispose();
+}
 console.log("");
 
 if (failures) {

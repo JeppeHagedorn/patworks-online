@@ -19,7 +19,7 @@
 //! | [`linear`]| `+patworks/+regression/+internal/LinearRegressor.m`         |
 //! | [`preprocess`]| `+patworks/+preprocessing` (27 steps)                   |
 //! | [`baselines`]| AsLS, ArPLS, AirPLS, Whittaker, EMSC, RNV, rubber band, Hampel kernels |
-//! | [`banded`]| banded Cholesky (`solveWhittaker`, `bandedSelectedInverse`) |
+//! | [`banded`]| Whittaker system: banded `L D L'` and pivoted LU (`solveWhittaker`, `bandedSelectedInverse`) |
 //! | [`pipeline`]| the transformer part of `patworks.Pipeline`               |
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |

@@ -19,7 +19,7 @@ Summary: 76 not yet scheduled, 45 planned, 48 not planned for the browser, 25 la
 | `ArPLS` | ported | high | easy |  |
 | `AsLS` | ported | high | easy |  |
 | `BandNormalizer` | ported | medium | easy |  |
-| `EMSC` | ported | high | easy |  |
+| `EMSC` | ported | high | easy | more design terms than variables refused (TooManyTerms) |
 | `HampelFilter` | ported | medium | easy | transform; despike details not returned |
 | `IndexSelector` | ported | core | easy |  |
 | `IntensityConverter` | ported | medium | easy |  |
@@ -41,7 +41,7 @@ Summary: 76 not yet scheduled, 45 planned, 48 not planned for the browser, 25 la
 | `SNV` | ported | core | easy |  |
 | `StandardScaler` | ported | core | easy |  |
 | `VectorNormalizer` | ported | medium | easy |  |
-| `WhittakerFilter` | ported | medium | easy | with selectLambda; Solver="sparse" solved by the banded Cholesky |
+| `WhittakerFilter` | ported | medium | easy | with selectLambda |
 | `BackgroundFit` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `BEADS` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `BlockScaler` | not yet scheduled | medium | easy |  |

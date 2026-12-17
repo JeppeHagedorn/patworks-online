@@ -13,20 +13,24 @@
 //! The baseline and Raman steps (AsLS, ArPLS, AirPLS, WhittakerFilter, EMSC,
 //! RNV, RubberbandBaseline, HampelFilter, BandNormalizer, PeakNormalizer)
 //! refuse NaN and infinite input (`MATLAB:validators:mustBeFinite`), as
-//! PATworks does; their kernels are in [`crate::baselines`] and the banded
-//! Cholesky of the Whittaker system in [`crate::banded`]. `NJobs` is
-//! checked as PATworks checks it and ignored (one thread), and `Solver`
-//! "sparse" is recorded but solved with the same banded Cholesky.
+//! PATworks does; their kernels are in [`crate::baselines`] and the
+//! factorisations of the Whittaker system in [`crate::banded`]. `NJobs` is
+//! checked as PATworks checks it and ignored (one thread). Their text
+//! option values follow PATworks' `mustBeMember`, which is case sensitive
+//! (`Solver`, `LambdaScope`, `Method`, `Aggregation`, `PositionUnits`);
+//! only WhittakerFilter's Lambda "gcv"/"cv" ignores case, as there. (Option
+//! *keys* ignore case throughout, and the older steps' values keep their
+//! lenient reading.)
 //!
 //! Indices are 0-based. A step is specified in JSON as
 //! `{"step": "SavGol", "Window": 15, "PolyOrder": 2, "Derivative": 1}`, with
 //! PATworks' class and option names (case is ignored, so `polyOrder` works
 //! too).
 
-use crate::banded::SymBand;
+use crate::banded::{Method, Penalty, WhittakerFactor};
 use crate::baselines::{
-    hampel, interferent_loadings, reweighted_baseline, rnv, rubberband, search_lambda, EmscModel,
-    Reweighting, WhittakerSmoother,
+    hampel, interferent_loadings, lambda_criteria, pooled_choice, reweighted_baseline, rnv,
+    rubberband, EmscModel, Reweighting, WhittakerSmoother,
 };
 use crate::error::{Error, Result};
 use crate::json::Value;
@@ -93,9 +97,11 @@ pub enum PositionUnits {
     Axis,
 }
 
-/// PATworks' `Solver` option of the Whittaker steps. Both solve the same
-/// system; the port factors it with the banded Cholesky either way
-/// (PATworks' "sparse" is an LU of the same matrix, equal up to rounding).
+/// PATworks' `Solver` option of the Whittaker steps: "banded" factors the
+/// system as `chol` does and refuses one that is not positive definite
+/// (`SingularSystem`); "sparse" uses a pivoted LU with no such check, so a
+/// singular system gives non-finite numbers and a nearly singular one
+/// numbers, as PATworks' `A \ b` and `lu` do (see [`crate::banded`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Solver {
     Banded,
@@ -249,7 +255,14 @@ pub enum Step {
         weights: Option<Vec<f64>>,
         solver: Solver,
     },
-    /// Extended multiplicative scatter correction (Martens and Stark 1991):
+    /// Extended multiplicative scatter correction (Martens and Stark 1991).
+    /// Departure: a design with more terms (Order + 2, interferents and
+    /// interferent components) than variables is refused at fit with
+    /// `patworks:preprocessing:TooManyTerms`, before anything is allocated;
+    /// PATworks has no bound and fits such a design by minimum norm (with an
+    /// arbitrary reference coefficient), or runs out of memory for a huge
+    /// Order.
+    ///
     /// each spectrum regressed on `[1, t, ..., t^Order, reference,
     /// interferents]` over `t = linspace(-1, 1, p)` by the pseudo-inverse of
     /// the weighted design (NumPy lstsq's rank cutoff, so a rank-deficient
@@ -313,6 +326,8 @@ pub enum Step {
         axis: Option<Vec<f64>>,
     },
 }
+
+const INTERFERENCE_SIZE: &str = "patworks:preprocessing:InterferenceSize";
 
 fn option_error(message: impl Into<String>) -> Error {
     Error::new("patworks:preprocessing:InvalidOption", message)
@@ -414,13 +429,9 @@ impl Options<'_> {
         Ok(value)
     }
 
-    /// An optional scalar number.
-    fn optional(&self, key: &str) -> Result<Option<f64>> {
-        self.get(key).map(|_| self.number(key, 0.0)).transpose()
-    }
-
-    /// A list of rows (a flat list is one row); empty means none.
-    fn rows(&self, key: &str) -> Result<Vec<Vec<f64>>> {
+    /// A list of rows (a flat list is one row); empty means none. Anything
+    /// that is not a two-dimensional matrix of numbers raises `shape_id`.
+    fn rows(&self, key: &str, shape_id: &'static str) -> Result<Vec<Vec<f64>>> {
         let Some(v) = self.get(key) else {
             return Ok(Vec::new());
         };
@@ -437,10 +448,13 @@ impl Options<'_> {
                 .map(|(r, c, data)| (0..r).map(|i| data[i * c..(i + 1) * c].to_vec()).collect()),
         };
         let rows: Vec<Vec<f64>> = parsed.ok_or_else(|| {
-            option_error(format!(
-                "{}: {key} must be a list of spectra (rows of equal length).",
-                self.step
-            ))
+            Error::new(
+                shape_id,
+                format!(
+                    "{}: {key} must be a two-dimensional matrix (rows of equal length).",
+                    self.step
+                ),
+            )
         })?;
         if rows.iter().flatten().any(|x| !x.is_finite()) {
             return Err(option_error(format!(
@@ -451,9 +465,78 @@ impl Options<'_> {
         Ok(rows)
     }
 
-    /// PATworks' `Solver`: "banded" or "sparse".
+    /// A numeric vector option: a number, a flat list, or a list of rows
+    /// that is one row or one column (MATLAB's `isvector`). Another shape
+    /// raises `shape_id` with `message` (the step's own check); non-numbers
+    /// or non-finite values are validator errors (InvalidOption). Empty means
+    /// none.
+    fn shaped(&self, key: &str, shape_id: &'static str, message: &str) -> Result<Option<Vec<f64>>> {
+        let numbers = || option_error(format!("{}: {key} must be finite numbers.", self.step));
+        let values = match self.get(key) {
+            None => return Ok(None),
+            Some(Value::Number(v)) => vec![*v],
+            Some(Value::Array(items)) if items.iter().all(|x| matches!(x, Value::Number(_))) => {
+                items.iter().filter_map(Value::as_f64).collect()
+            }
+            Some(Value::Array(items)) if items.iter().all(|x| matches!(x, Value::Array(_))) => {
+                let nested_numbers = items.iter().all(|row| {
+                    row.as_array()
+                        .is_some_and(|r| r.iter().all(|x| matches!(x, Value::Number(_))))
+                });
+                if !nested_numbers {
+                    return Err(Error::new(shape_id, message.to_string()));
+                }
+                match items
+                    .iter()
+                    .map(Value::as_f64_vec)
+                    .collect::<Option<Vec<_>>>()
+                {
+                    Some(rows) if rows.len() == 1 || rows.iter().all(|r| r.len() == 1) => {
+                        rows.concat()
+                    }
+                    Some(rows) if rows.iter().all(|r| r.is_empty()) => Vec::new(),
+                    _ => return Err(Error::new(shape_id, message.to_string())),
+                }
+            }
+            Some(_) => return Err(numbers()),
+        };
+        if values.iter().any(|v| !v.is_finite()) {
+            return Err(numbers());
+        }
+        Ok((!values.is_empty()).then_some(values))
+    }
+
+    /// A scalar option given as a number, a one-element list or nothing;
+    /// a longer list raises `shape_id` with `message`.
+    fn scalar(&self, key: &str, shape_id: &'static str, message: &str) -> Result<Option<f64>> {
+        match self.shaped(key, shape_id, message)? {
+            None => Ok(None),
+            Some(v) if v.len() == 1 => Ok(Some(v[0])),
+            Some(_) => Err(Error::new(shape_id, message.to_string())),
+        }
+    }
+
+    /// One of `allowed`, matched exactly: PATworks' `mustBeMember` is case
+    /// sensitive.
+    fn member(&self, key: &str, default: &str, allowed: &[&str]) -> Result<String> {
+        let value = self.text(key, default)?;
+        if allowed.contains(&value.as_str()) {
+            Ok(value)
+        } else {
+            Err(option_error(format!(
+                "{}: {key} must be one of \"{}\"; got \"{value}\".",
+                self.step,
+                allowed.join("\", \"")
+            )))
+        }
+    }
+
+    /// PATworks' `Solver`: "banded" or "sparse" (case sensitive).
     fn solver(&self) -> Result<Solver> {
-        match self.text("Solver", "banded")?.to_ascii_lowercase().as_str() {
+        match self
+            .member("Solver", "banded", &["banded", "sparse"])?
+            .as_str()
+        {
             "banded" => Ok(Solver::Banded),
             "sparse" => Ok(Solver::Sparse),
             other => Err(option_error(format!(
@@ -511,11 +594,29 @@ impl Options<'_> {
         }
     }
 
+    /// PositionUnits of BandNormalizer and PeakNormalizer, case sensitive
+    /// as PATworks' `mustBeMember` (RangeSelector keeps its older, lenient
+    /// reading).
+    fn strict_position_units(&self) -> Result<PositionUnits> {
+        Ok(
+            match self
+                .member("PositionUnits", "auto", &["auto", "index", "axis"])?
+                .as_str()
+            {
+                "auto" => PositionUnits::Auto,
+                "index" => PositionUnits::Index,
+                _ => PositionUnits::Axis,
+            },
+        )
+    }
+
     /// `Axis`, or its deprecated alias `XAxis` (PATworks
-    /// `deprecatedOption`: both given and different is an error).
+    /// `deprecatedOption`: both given and different is an error); a
+    /// non-vector raises `AxisSize`.
     fn axis_option(&self) -> Result<Option<Vec<f64>>> {
-        let axis = self.vector("Axis")?;
-        match (self.vector("XAxis")?, &axis) {
+        let id = "patworks:preprocessing:AxisSize";
+        let axis = self.shaped("Axis", id, "Axis must be a vector.")?;
+        match (self.shaped("XAxis", id, "XAxis must be a vector.")?, &axis) {
             (Some(old), Some(new)) if &old != new => Err(Error::new(
                 "patworks:arguments:AliasConflict",
                 format!("{}: give Axis or its old name XAxis, not both.", self.step),
@@ -995,6 +1096,14 @@ impl Step {
                     Some(Value::String(s)) if s.eq_ignore_ascii_case("cv") => SmoothingLambda::Cv,
                     Some(_) => return Err(invalid(general)),
                 };
+                if o.get("LambdaGrid")
+                    .is_some_and(|g| g.as_array().is_some_and(<[Value]>::is_empty))
+                {
+                    // mustBeVector refuses [].
+                    return Err(option_error(
+                        "WhittakerFilter: LambdaGrid must be a non-empty vector.",
+                    ));
+                }
                 let mut grid = o.vector("LambdaGrid")?.unwrap_or_else(|| {
                     (0..=40)
                         .map(|k| 10f64.powf(-2.0 + 0.25 * k as f64))
@@ -1006,13 +1115,12 @@ impl Step {
                     ));
                 }
                 grid.sort_by(|a, b| a.total_cmp(b));
-                let scope = o.text("LambdaScope", "spectrum")?.to_ascii_lowercase();
-                if scope != "spectrum" && scope != "calibration" {
-                    return Err(option_error(
-                        "WhittakerFilter: LambdaScope must be \"spectrum\" or \"calibration\".",
-                    ));
-                }
-                let weights = o.vector("Weights")?;
+                let scope = o.member("LambdaScope", "spectrum", &["spectrum", "calibration"])?;
+                let weights = o.shaped(
+                    "Weights",
+                    "patworks:preprocessing:InvalidWeights",
+                    "Weights must be a vector.",
+                )?;
                 if weights.iter().flatten().any(|w| *w < 0.0) {
                     return Err(option_error(
                         "WhittakerFilter: Weights must be non-negative.",
@@ -1036,17 +1144,21 @@ impl Step {
                     "InterferentSamples",
                     "NumInterferentComponents",
                 ])?;
-                let method = o.text("Method", "mean")?.to_ascii_lowercase();
-                if method != "mean" && method != "median" {
-                    return Err(option_error("EMSC: Method must be \"mean\" or \"median\"."));
-                }
+                let method = o.member("Method", "mean", &["mean", "median"])?;
+                let vector = |key: &str| {
+                    o.shaped(
+                        key,
+                        "patworks:preprocessing:ExpectedVector",
+                        &format!("{key} must be a vector or empty."),
+                    )
+                };
                 Step::Emsc {
                     median: method == "median",
                     order: o.whole("Order", 2, 0)?,
-                    reference: o.vector("Reference")?,
-                    interferences: o.rows("Interferences")?,
-                    weights: o.vector("Weights")?,
-                    interferent_samples: o.rows("InterferentSamples")?,
+                    reference: vector("Reference")?,
+                    interferences: o.rows("Interferences", INTERFERENCE_SIZE)?,
+                    weights: vector("Weights")?,
+                    interferent_samples: o.rows("InterferentSamples", INTERFERENCE_SIZE)?,
                     num_interferent_components: o.whole("NumInterferentComponents", 1, 1)?,
                 }
             }
@@ -1088,16 +1200,12 @@ impl Step {
                     "Aggregation",
                     "BaselineCorrection",
                 ])?;
-                let aggregation = o.text("Aggregation", "mean")?.to_ascii_lowercase();
-                if aggregation != "mean" && aggregation != "area" {
-                    return Err(option_error(
-                        "BandNormalizer: Aggregation must be \"mean\" or \"area\".",
-                    ));
-                }
+                let aggregation = o.member("Aggregation", "mean", &["mean", "area"])?;
+                let band = "patworks:preprocessing:InvalidBand";
                 Step::BandNormalizer {
-                    start: o.optional("Start")?,
-                    end: o.optional("End")?,
-                    units: o.position_units()?,
+                    start: o.scalar("Start", band, "Start must be scalar.")?,
+                    end: o.scalar("End", band, "End must be scalar.")?,
+                    units: o.strict_position_units()?,
                     axis: o.axis_option()?,
                     area: aggregation == "area",
                     baseline_correction: o.flag("BaselineCorrection", false)?,
@@ -1106,8 +1214,12 @@ impl Step {
             "PeakNormalizer" => {
                 o.only(&["Point", "PositionUnits", "Axis", "XAxis"])?;
                 Step::PeakNormalizer {
-                    point: o.optional("Point")?,
-                    units: o.position_units()?,
+                    point: o.scalar(
+                        "Point",
+                        "patworks:preprocessing:PointOutOfRange",
+                        "Point must be scalar.",
+                    )?,
+                    units: o.strict_position_units()?,
                     axis: o.axis_option()?,
                 }
             }
@@ -1460,6 +1572,52 @@ impl Step {
     /// Learn from the calibration rows `x`; `axis` is the spectral axis of
     /// `x` when known (one value per column).
     pub fn fit(&self, x: &Mat, axis: Option<&[f64]>) -> Result<Fitted> {
+        self.fit_with(x, axis, None)
+    }
+
+    /// For a WhittakerFilter whose lambda is chosen on the calibration rows
+    /// ("gcv"/"cv", LambdaScope "calibration"): the criterion of every row
+    /// of `x` at every grid value. A row's criterion depends on that row
+    /// alone, so a cross-validation computes them once and sums each fold's
+    /// training rows ([`Step::fit_with_criteria`]) instead of searching
+    /// again in every fold. `None` for other steps.
+    pub fn calibration_criteria(&self, x: &Mat) -> Result<Option<Mat>> {
+        match self {
+            Step::WhittakerFilter {
+                lambda: lambda @ (SmoothingLambda::Gcv | SmoothingLambda::Cv),
+                grid,
+                calibration_scope: true,
+                weights,
+                ..
+            } => {
+                require_finite(x)?;
+                let weights = whittaker_weights(weights, x.cols)?;
+                let gcv = *lambda == SmoothingLambda::Gcv;
+                Ok(Some(lambda_criteria(x, grid, gcv, &weights, false)?.0))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// [`Step::fit`] with the criteria of [`Step::calibration_criteria`]
+    /// computed on a larger matrix, of which `x` holds rows `rows` (in that
+    /// order): the same lambda as fitting on `x`, without the search.
+    pub fn fit_with_criteria(
+        &self,
+        x: &Mat,
+        axis: Option<&[f64]>,
+        criteria: &Mat,
+        rows: &[usize],
+    ) -> Result<Fitted> {
+        self.fit_with(x, axis, Some((criteria, rows)))
+    }
+
+    fn fit_with(
+        &self,
+        x: &Mat,
+        axis: Option<&[f64]>,
+        criteria: Option<(&Mat, &[usize])>,
+    ) -> Result<Fitted> {
         let (n, p) = (x.rows, x.cols);
         if n == 0 || p == 0 {
             return Err(Error::new(
@@ -1842,29 +2000,27 @@ impl Step {
                 grid,
                 calibration_scope,
                 weights,
-                ..
+                solver,
             } => {
-                let weights = match weights {
-                    None => vec![1.0; p],
-                    Some(w) if w.len() != p => {
-                        return Err(Error::new(
-                            "patworks:preprocessing:InvalidWeights",
-                            "Weights must contain one value per feature.",
-                        ))
-                    }
-                    Some(w) => w.clone(),
-                };
+                let weights = whittaker_weights(weights, p)?;
                 let fitted = match lambda {
                     SmoothingLambda::Fixed(v) => Some(*v),
-                    _ if *calibration_scope => {
-                        let gcv = *lambda == SmoothingLambda::Gcv;
-                        let (_, chosen, _) = search_lambda(x, grid, gcv, true, &weights)?;
-                        Some(grid[chosen[0]])
-                    }
+                    _ if *calibration_scope => Some(
+                        grid[match criteria {
+                            Some((criteria, rows)) => pooled_choice(criteria, rows),
+                            None => {
+                                let gcv = *lambda == SmoothingLambda::Gcv;
+                                let criteria = lambda_criteria(x, grid, gcv, &weights, false)?.0;
+                                pooled_choice(&criteria, &(0..n).collect::<Vec<_>>())
+                            }
+                        }],
+                    ),
                     _ => None,
                 };
+                // The search is always by Cholesky (PATworks `smootherAt`);
+                // the smoother itself follows Solver.
                 let smoother = fitted
-                    .map(|l| WhittakerSmoother::new(l, &weights))
+                    .map(|l| WhittakerSmoother::new(l, &weights, method(*solver)))
                     .transpose()?;
                 State::Whittaker {
                     lambda: fitted,
@@ -1906,6 +2062,24 @@ impl Step {
                     return Err(Error::new(
                         "patworks:preprocessing:InterferenceSize",
                         "Interference spectra must match the spectral width.",
+                    ));
+                }
+                // Refused before anything is allocated: the design has a
+                // column per term, and more terms than variables cannot be
+                // fitted (PATworks would return a minimum-norm fit, in which
+                // the reference coefficient is arbitrary, or run out of
+                // memory for a huge Order).
+                let terms = order
+                    .saturating_add(2)
+                    .saturating_add(interferences.len())
+                    .saturating_add((*num_interferent_components).min(interferent_samples.len()));
+                if terms > p {
+                    return Err(Error::new(
+                        "patworks:preprocessing:TooManyTerms",
+                        format!(
+                            "EMSC with Order {order} fits {terms} terms (the polynomial, the reference and the interferents), \
+                             more than the {p} variables of the spectra. Lower Order."
+                        ),
                     ));
                 }
                 let mut extra = interferences.clone();
@@ -2114,7 +2288,8 @@ impl Fitted {
             SmoothingLambda::Fixed(v) => (vec![*v; x.rows], Mat::zeros(x.rows, 0)),
             _ => {
                 let gcv = *lambda == SmoothingLambda::Gcv;
-                let (_, chosen, criteria) = search_lambda(x, grid, gcv, false, weights)?;
+                let (criteria, best) = lambda_criteria(x, grid, gcv, weights, true)?;
+                let chosen = best.map(|(_, chosen)| chosen).unwrap_or_default();
                 (chosen.iter().map(|k| grid[*k]).collect(), criteria)
             }
         }))
@@ -2135,16 +2310,18 @@ impl Fitted {
         let (n, p) = (x.rows, x.cols);
         let mut out = Mat::zeros(n, p);
         let reweighted = |reweight: &Reweight, rule: Reweighting, out: &mut Mat| -> Result<()> {
-            let penalty = SymBand::second_difference_penalty(p);
+            // lambda * D'D and the factor's storage, once for all rows.
+            let penalty = Penalty::second_difference(p, reweight.lambda);
+            let mut factor = WhittakerFactor::new(method(reweight.solver), p);
             for i in 0..n {
-                let corrected = reweighted_baseline(
+                reweighted_baseline(
                     x.row(i),
                     &penalty,
-                    reweight.lambda,
+                    &mut factor,
                     reweight.max_iterations,
                     rule,
+                    out.row_mut(i),
                 )?;
-                out.row_mut(i).copy_from_slice(&corrected);
             }
             Ok(())
         };
@@ -2189,7 +2366,9 @@ impl Fitted {
                 }
                 None => {
                     let gcv = *lambda == SmoothingLambda::Gcv;
-                    out = search_lambda(x, grid, gcv, false, weights)?.0;
+                    if let Some((smoothed, _)) = lambda_criteria(x, grid, gcv, weights, true)?.1 {
+                        out = smoothed;
+                    }
                 }
             },
             (Step::Emsc { .. }, State::Emsc(model)) => {
@@ -2533,6 +2712,27 @@ fn affine(center: Vec<f64>, scale: Vec<f64>) -> Result<State> {
         ));
     }
     Ok(State::Affine { center, scale })
+}
+
+/// The factorisation of PATworks' `Solver`: "banded" is `chol`, "sparse"
+/// an LU without a definiteness check (see [`crate::banded`]).
+fn method(solver: Solver) -> Method {
+    match solver {
+        Solver::Banded => Method::Cholesky,
+        Solver::Sparse => Method::Lu,
+    }
+}
+
+/// WhittakerFilter's per-variable weights at fit (all 1 by default).
+fn whittaker_weights(weights: &Option<Vec<f64>>, p: usize) -> Result<Vec<f64>> {
+    match weights {
+        None => Ok(vec![1.0; p]),
+        Some(w) if w.len() != p => Err(Error::new(
+            "patworks:preprocessing:InvalidWeights",
+            "Weights must contain one value per feature.",
+        )),
+        Some(w) => Ok(w.clone()),
+    }
 }
 
 /// The steps of porting batch 5 refuse NaN and infinite input, as every

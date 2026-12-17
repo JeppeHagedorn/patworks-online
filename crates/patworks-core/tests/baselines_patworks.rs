@@ -1052,12 +1052,15 @@ fn short_and_constant_rows() {
             r#"{"step":"WhittakerFilter"}"#,
             r#"{"step":"WhittakerFilter","Lambda":"gcv"}"#,
             r#"{"step":"WhittakerFilter","Lambda":"cv","LambdaScope":"calibration"}"#,
-            r#"{"step":"EMSC"}"#,
+            r#"{"step":"EMSC","Order":0}"#,
             r#"{"step":"RNV"}"#,
             r#"{"step":"RubberbandBaseline"}"#,
             r#"{"step":"BandNormalizer"}"#,
             r#"{"step":"PeakNormalizer"}"#,
         ] {
+            if json.contains("EMSC") && p < 2 {
+                continue; // Order 0 has two terms
+            }
             let out = step(json).fit(&x, None).and_then(|f| f.transform(&x));
             match out {
                 Ok(y) => assert_eq!((y.rows, y.cols), (2, p), "{json} p {p}"),
@@ -1082,6 +1085,11 @@ fn short_and_constant_rows() {
             fit_error(r#"{"step":"HampelFilter","Window":5}"#, &x, None),
             "patworks:preprocessing:HampelWindow"
         );
+        // EMSC's default Order 2 has four terms: more than p variables.
+        assert_eq!(
+            fit_error(r#"{"step":"EMSC"}"#, &x, None),
+            "patworks:preprocessing:TooManyTerms"
+        );
     }
     // A constant spectrum: baselines and the smoother keep it (a line is in
     // the penalty's null space), RNV gives 0 (zero spread plus Epsilon).
@@ -1099,4 +1107,163 @@ fn short_and_constant_rows() {
         1e-9,
     );
     assert_close(&fit_transform(r#"{"step":"RNV"}"#, &flat), &[0.0; 30], 0.0);
+}
+
+#[test]
+fn option_values_follow_patworks_validation() {
+    // mustBeMember is case sensitive (Lambda "gcv"/"cv" is not: strcmpi).
+    for json in [
+        r#"{"step":"WhittakerFilter","Lambda":"gcv","LambdaScope":"Calibration"}"#,
+        r#"{"step":"WhittakerFilter","Solver":"Sparse"}"#,
+        r#"{"step":"AsLS","Solver":"BANDED"}"#,
+        r#"{"step":"EMSC","Method":"Mean"}"#,
+        r#"{"step":"BandNormalizer","Aggregation":"Area"}"#,
+        r#"{"step":"PeakNormalizer","PositionUnits":"Index"}"#,
+        // mustBeVector refuses an empty grid.
+        r#"{"step":"WhittakerFilter","Lambda":"gcv","LambdaGrid":[]}"#,
+    ] {
+        assert_eq!(
+            step_error(json),
+            "patworks:preprocessing:InvalidOption",
+            "{json}"
+        );
+    }
+    assert!(Step::from_json(
+        &Value::parse(r#"{"step":"WhittakerFilter","Lambda":"GCV"}"#).unwrap()
+    )
+    .is_ok());
+    // The constructors' own shape checks and their identifiers.
+    for (json, id) in [
+        (
+            r#"{"step":"PeakNormalizer","Point":[1,2]}"#,
+            "PointOutOfRange",
+        ),
+        (r#"{"step":"BandNormalizer","Start":[1,2]}"#, "InvalidBand"),
+        (r#"{"step":"BandNormalizer","End":[3,4]}"#, "InvalidBand"),
+        (
+            r#"{"step":"BandNormalizer","Axis":[[1,2,3],[4,5,6]]}"#,
+            "AxisSize",
+        ),
+        (
+            r#"{"step":"PeakNormalizer","Axis":[[1,2,3],[4,5,6]]}"#,
+            "AxisSize",
+        ),
+        (
+            r#"{"step":"PeakNormalizer","XAxis":[[1,2],[4,5]]}"#,
+            "AxisSize",
+        ),
+        (
+            r#"{"step":"EMSC","Reference":[[1,2,3],[4,5,6]]}"#,
+            "ExpectedVector",
+        ),
+        (
+            r#"{"step":"EMSC","Weights":[[1,2,3],[4,5,6]]}"#,
+            "ExpectedVector",
+        ),
+        (
+            r#"{"step":"EMSC","Interferences":[[1,2,3],[4,5]]}"#,
+            "InterferenceSize",
+        ),
+        (
+            r#"{"step":"EMSC","InterferentSamples":[[[1]]]}"#,
+            "InterferenceSize",
+        ),
+        (
+            r#"{"step":"WhittakerFilter","Weights":[[1,2],[3,4]]}"#,
+            "InvalidWeights",
+        ),
+    ] {
+        assert_eq!(
+            step_error(json),
+            format!("patworks:preprocessing:{id}"),
+            "{json}"
+        );
+    }
+    // One-element lists are scalars and one-row or one-column lists vectors,
+    // as in MATLAB.
+    for json in [
+        r#"{"step":"PeakNormalizer","Point":[2]}"#,
+        r#"{"step":"BandNormalizer","Start":[[1]],"End":[]}"#,
+        r#"{"step":"EMSC","Reference":[[1],[2],[3]]}"#,
+        r#"{"step":"BandNormalizer","Axis":[[1,2,3]]}"#,
+    ] {
+        assert!(
+            Step::from_json(&Value::parse(json).unwrap()).is_ok(),
+            "{json}"
+        );
+    }
+    // An EMSC Order that cannot be fitted is refused before anything is
+    // allocated (a huge Order used to exhaust the WebAssembly memory).
+    let x = noisy_signals(0.01, 3, 50, 9);
+    for order in ["48", "49", "100000", "1000000000"] {
+        let json = format!(r#"{{"step":"EMSC","Order":{order}}}"#);
+        if order == "48" {
+            assert!(step(&json).fit(&x, None).is_ok());
+        } else {
+            assert_eq!(
+                fit_error(&json, &x, None),
+                "patworks:preprocessing:TooManyTerms"
+            );
+        }
+    }
+    assert_eq!(
+        fit_error(
+            r#"{"step":"EMSC","Order":46,"Interferences":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1]],"InterferentSamples":[[2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1]]}"#,
+            &x,
+            None
+        ),
+        "patworks:preprocessing:TooManyTerms"
+    );
+}
+
+#[test]
+fn solver_sparse_has_no_definiteness_check() {
+    // PATworks' "sparse" path is `A \ b` / `lu(A)` with no check: numbers
+    // (non-finite for a singular system) where "banded" (chol) refuses.
+    let x = mat(&[&[1.0, 2.0, 3.0, 4.0, 5.0], &[0.0, 1.0, 0.0, 1.0, 0.0]]);
+    let banded = r#"{"step":"WhittakerFilter","Lambda":10,"Weights":[0,0,0,0,0]}"#;
+    assert_eq!(
+        fit_error(banded, &x, None),
+        "patworks:preprocessing:SingularSystem"
+    );
+    let sparse =
+        r#"{"step":"WhittakerFilter","Lambda":10,"Weights":[0,0,0,0,0],"Solver":"sparse"}"#;
+    let y = fit_transform(sparse, &x);
+    assert!(y.data.iter().any(|v| !v.is_finite()));
+    let short = mat(&[&[1.0, 2.0]]);
+    let y = fit_transform(
+        r#"{"step":"AsLS","Lambda":10,"Asymmetry":0,"Solver":"sparse"}"#,
+        &short,
+    );
+    assert_eq!((y.rows, y.cols), (1, 2));
+    // AsLS with Asymmetry 1 on random walks: weight 0 below the baseline
+    // leaves a nearly singular system that chol can refuse; the pivoted LU
+    // returns finite numbers (as SciPy's splu does).
+    let mut state = 0u64;
+    let mut walk = Vec::new();
+    for _ in 0..3 {
+        let mut level = 0.0;
+        for _ in 0..200 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            level += ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5;
+            walk.push(level);
+        }
+    }
+    let walks = Mat::new(3, 200, walk).unwrap();
+    let y = fit_transform(
+        r#"{"step":"AsLS","Lambda":100,"Asymmetry":1,"Solver":"sparse"}"#,
+        &walks,
+    );
+    assert!(y.data.iter().all(|v| v.is_finite()));
+    let banded = step(r#"{"step":"AsLS","Lambda":100,"Asymmetry":1}"#)
+        .fit(&walks, None)
+        .unwrap()
+        .transform(&walks);
+    // Here chol fails (LAPACK's dpbtrf too), as PATworks' "banded" would.
+    assert_eq!(
+        banded.unwrap_err().id,
+        "patworks:preprocessing:SingularSystem"
+    );
 }

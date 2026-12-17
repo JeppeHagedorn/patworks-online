@@ -5,7 +5,7 @@
 //! handling, fitting and dispatch live in [`crate::preprocess`]; each
 //! function here names the PATworks source it follows.
 
-use crate::banded::{BandedCholesky, SymBand};
+use crate::banded::{Method, Penalty, WhittakerFactor};
 use crate::error::Result;
 use crate::matrix::Mat;
 use crate::svd::svd_econ;
@@ -23,45 +23,44 @@ pub enum Reweighting {
     AirPLS,
 }
 
-/// Whittaker fit `(W + lambda D'D) z = W x` of one spectrum.
-fn whittaker_fit(
-    spectrum: &[f64],
-    weights: &[f64],
-    lambda: f64,
-    penalty: &SymBand,
-) -> Result<Vec<f64>> {
-    let chol = BandedCholesky::new(&penalty.scaled_plus_diagonal(lambda, weights))?;
-    let mut z: Vec<f64> = spectrum.iter().zip(weights).map(|(x, w)| x * w).collect();
-    chol.solve_in_place(&mut z);
-    Ok(z)
-}
-
 /// One spectrum minus its reweighted Whittaker baseline (PATworks
 /// `ReweightedWhittaker.runReweightedWhittaker` with the `updateAsLS`,
 /// `updateArPLS` or `updateAirPLS` rule). Every spectrum starts from unit
 /// weights; the baseline returned is the one solved last, with the weights
-/// in force before the update that converged.
+/// in force before the update that converged. `penalty` is `lambda * D'D`
+/// and `factor` a workspace of the spectrum's width (its method is the
+/// step's `Solver`); `out` receives the corrected spectrum.
 pub fn reweighted_baseline(
     spectrum: &[f64],
-    penalty: &SymBand,
-    lambda: f64,
+    penalty: &Penalty,
+    factor: &mut WhittakerFactor,
     max_iterations: usize,
     rule: Reweighting,
-) -> Result<Vec<f64>> {
+    out: &mut [f64],
+) -> Result<()> {
     let p = spectrum.len();
     let mut weights = vec![1.0; p];
-    let mut baseline = spectrum.to_vec();
+    let mut residual = vec![0.0; p];
+    out.copy_from_slice(spectrum);
     for iteration in 0..max_iterations {
-        baseline = whittaker_fit(spectrum, &weights, lambda, penalty)?;
-        let residual: Vec<f64> = spectrum.iter().zip(&baseline).map(|(x, z)| x - z).collect();
+        // Baseline z = (W + lambda D'D) \ (W x); out = x - z.
+        factor.factor(penalty, &weights)?;
+        for ((r, x), w) in residual.iter_mut().zip(spectrum).zip(&weights) {
+            *r = x * w;
+        }
+        factor.solve_in_place(&mut residual);
+        for ((r, o), x) in residual.iter_mut().zip(out.iter_mut()).zip(spectrum) {
+            *r = x - *r;
+            *o = *r;
+        }
         let converged = match rule {
             Reweighting::AsLS { asymmetry } => {
-                let next: Vec<f64> = residual
-                    .iter()
-                    .map(|r| if *r < 0.0 { 1.0 - asymmetry } else { asymmetry })
-                    .collect();
-                let same = next == weights;
-                weights = next;
+                let mut same = true;
+                for (w, r) in weights.iter_mut().zip(&residual) {
+                    let next = if *r < 0.0 { 1.0 - asymmetry } else { asymmetry };
+                    same &= next == *w;
+                    *w = next;
+                }
                 same
             }
             Reweighting::ArPLS { tolerance } => update_arpls(&residual, &mut weights, tolerance),
@@ -71,7 +70,7 @@ pub fn reweighted_baseline(
             break;
         }
     }
-    Ok(spectrum.iter().zip(&baseline).map(|(x, z)| x - z).collect())
+    Ok(())
 }
 
 /// `updateArPLS`: logistic weights `1 / (1 + exp(2 (d - (2 s - m)) / s))`
@@ -79,24 +78,28 @@ pub fn reweighted_baseline(
 /// negative residuals. Converged, weights unchanged, when no residual is
 /// negative or their spread is zero.
 fn update_arpls(residual: &[f64], weights: &mut [f64], tolerance: f64) -> bool {
-    let negative: Vec<f64> = residual.iter().copied().filter(|r| *r < 0.0).collect();
-    if negative.is_empty() {
+    let (mut count, mut sum) = (0usize, 0.0);
+    for r in residual.iter().filter(|r| **r < 0.0) {
+        count += 1;
+        sum += r;
+    }
+    if count == 0 {
         return true;
     }
-    let count = negative.len() as f64;
-    let mean = negative.iter().sum::<f64>() / count;
-    let spread = (negative
+    let mean = sum / count as f64;
+    let squares: f64 = residual
         .iter()
+        .filter(|r| **r < 0.0)
         .map(|r| (r - mean) * (r - mean))
-        .sum::<f64>()
-        / count)
-        .sqrt();
+        .sum();
+    let spread = (squares / count as f64).sqrt();
     if spread == 0.0 {
         return true;
     }
+    let shift = 2.0 * spread - mean;
     let (mut change, mut size) = (0.0, 0.0);
     for (w, r) in weights.iter_mut().zip(residual) {
-        let exponent = (2.0 * (r - (2.0 * spread - mean)) / spread).clamp(-709.0, 709.0);
+        let exponent = (2.0 * (r - shift) / spread).clamp(-709.0, 709.0);
         let next = 1.0 / (1.0 + exponent.exp());
         change += (*w - next) * (*w - next);
         size += *w * *w;
@@ -139,16 +142,18 @@ fn update_airpls(spectrum: &[f64], residual: &[f64], weights: &mut [f64], t: usi
 /// Fitted Whittaker smoother at one lambda: its factor and weights.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WhittakerSmoother {
-    chol: BandedCholesky,
+    factor: WhittakerFactor,
     weights: Vec<f64>,
 }
 
 impl WhittakerSmoother {
-    /// Factor `diag(w) + lambda D'D` (PATworks `factorWhittaker`).
-    pub fn new(lambda: f64, weights: &[f64]) -> Result<WhittakerSmoother> {
-        let penalty = SymBand::second_difference_penalty(weights.len());
+    /// Factor `diag(w) + lambda D'D` (PATworks `factorWhittaker`), by
+    /// Cholesky ("banded") or pivoted LU ("sparse").
+    pub fn new(lambda: f64, weights: &[f64], method: Method) -> Result<WhittakerSmoother> {
+        let mut factor = WhittakerFactor::new(method, weights.len());
+        factor.factor(&Penalty::second_difference(weights.len(), lambda), weights)?;
         Ok(WhittakerSmoother {
-            chol: BandedCholesky::new(&penalty.scaled_plus_diagonal(lambda, weights))?,
+            factor,
             weights: weights.to_vec(),
         })
     }
@@ -158,50 +163,53 @@ impl WhittakerSmoother {
         for ((o, x), w) in out.iter_mut().zip(row).zip(&self.weights) {
             *o = x * w;
         }
-        self.chol.solve_in_place(out);
-    }
-
-    /// Diagonal of the hat matrix `inv(A) W` (`whittakerAt`).
-    pub fn leverage(&self) -> Vec<f64> {
-        let band = self.chol.selected_inverse();
-        let w = band.len() / self.chol.n().max(1);
-        self.weights
-            .iter()
-            .enumerate()
-            .map(|(i, weight)| band[i * w] * weight)
-            .collect()
+        self.factor.solve_in_place(out);
     }
 }
 
-/// PATworks `searchSmoothingLambda` for the Whittaker smoother: the
-/// criterion of every row at every grid value. With `pooled` false, each
-/// row's smoothed values at its own best lambda (the row itself when every
-/// value of the criterion is infinite) and the chosen grid indices; with
-/// `pooled` true, the single index minimising the summed criterion.
-pub fn search_lambda(
+/// Each row smoothed at its best lambda, and that lambda's grid index.
+pub type BestSmoothing = (Mat, Vec<usize>);
+
+/// The criterion of every row of `x` at every grid value (rows x grid),
+/// PATworks `searchSmoothingLambda`: "gcv" `mean(W R^2) / (1 - tr(H)/m)^2`
+/// or "cv" `sqrt(mean(W (R / (1 - h))^2))` over the `m` variables with a
+/// nonzero weight, Inf where undefined. Always by Cholesky, as PATworks'
+/// `smootherAt`. With `keep_best`, also each row smoothed at its own best
+/// lambda (the row itself when every value is infinite) and that lambda's
+/// grid index; ties go to the smaller lambda.
+pub fn lambda_criteria(
     x: &Mat,
     grid: &[f64],
     gcv: bool,
-    pooled: bool,
     weights: &[f64],
-) -> Result<(Mat, Vec<usize>, Mat)> {
+    keep_best: bool,
+) -> Result<(Mat, Option<BestSmoothing>)> {
     let (n, p) = (x.rows, x.cols);
     let used: Vec<usize> = (0..p).filter(|j| weights[*j] != 0.0).collect();
     let m = used.len() as f64;
     let mut criteria = Mat::zeros(n, grid.len());
     let mut best = vec![f64::INFINITY; n];
     let mut chosen = vec![0usize; n];
-    let mut out = x.clone();
+    let mut out = if keep_best {
+        x.clone()
+    } else {
+        Mat::zeros(0, p)
+    };
     let mut z = vec![0.0; p];
+    let mut factor = WhittakerFactor::new(Method::Cholesky, p);
     for (k, lambda) in grid.iter().enumerate() {
-        let smoother = WhittakerSmoother::new(*lambda, weights)?;
-        let h = smoother.leverage();
+        factor.factor(&Penalty::second_difference(p, *lambda), weights)?;
+        let inverse = factor.inverse_diagonal().unwrap_or_default();
+        let h: Vec<f64> = inverse.iter().zip(weights).map(|(v, w)| v * w).collect();
         let trace: f64 = used.iter().map(|j| h[*j]).sum();
         let denominator = (1.0 - trace / m) * (1.0 - trace / m);
         let unstable = used.iter().any(|j| h[*j] >= 1.0 - f64::EPSILON);
         for i in 0..n {
             let row = x.row(i);
-            smoother.smooth(row, &mut z);
+            for ((o, v), w) in z.iter_mut().zip(row).zip(weights) {
+                *o = v * w;
+            }
+            factor.solve_in_place(&mut z);
             let mut value = if gcv {
                 let sse: f64 = used
                     .iter()
@@ -230,26 +238,30 @@ pub fn search_lambda(
                 value = f64::INFINITY;
             }
             criteria.row_mut(i)[k] = value;
-            if !pooled && value < best[i] {
+            if keep_best && value < best[i] {
                 best[i] = value;
                 chosen[i] = k;
                 out.row_mut(i).copy_from_slice(&z);
             }
         }
     }
-    if pooled {
-        let mut index = 0;
-        let mut lowest = f64::NAN;
-        for k in 0..grid.len() {
-            let total: f64 = (0..n).map(|i| criteria.get(i, k)).sum();
-            if k == 0 || total < lowest {
-                lowest = total;
-                index = k;
-            }
+    Ok((criteria, keep_best.then_some((out, chosen))))
+}
+
+/// The pooled choice (`searchSmoothingLambda` with POOLED true): the grid
+/// index minimising the criteria summed over `rows`, in that order (the
+/// first on ties, as MATLAB's `min`).
+pub fn pooled_choice(criteria: &Mat, rows: &[usize]) -> usize {
+    let mut index = 0;
+    let mut lowest = f64::NAN;
+    for k in 0..criteria.cols {
+        let total: f64 = rows.iter().map(|i| criteria.get(*i, k)).sum();
+        if k == 0 || total < lowest {
+            lowest = total;
+            index = k;
         }
-        chosen = vec![index];
     }
-    Ok((out, chosen, criteria))
+    index
 }
 
 /// PATworks `lowerConvexBaseline`: the lower convex hull of one spectrum

@@ -8,7 +8,8 @@
 //! - 1e-15 to 1e-12: no linear system (Hampel, peak and band normalisers,
 //!   RNV, rubber band): only summation order differs.
 //! - 1e-10: one Whittaker solve. The reference factors the same system
-//!   with SciPy's sparse LU, the port with a banded Cholesky; both are
+//!   with SciPy's sparse LU, the port with a banded L D L' (Cholesky
+//!   without square roots); both are
 //!   backward stable, and the solutions differ by up to cond(A) * eps,
 //!   with cond(A) about 16 lambda for unit weights (1.6e7 at lambda 1e6).
 //!   Smooth right-hand sides do much better than that bound.
