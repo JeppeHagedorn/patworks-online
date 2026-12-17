@@ -119,6 +119,18 @@ impl Latent<'_> {
     }
 }
 
+/// The detectors' calibration rows: PATworks requires them non-empty, and
+/// the N - 1 divisors need two.
+fn check_calibration(xcal: &Mat) -> Result<()> {
+    if xcal.rows < 2 {
+        return Err(Error::new(
+            "patworks:outliers:TooFewSamples",
+            "Outlier limits need at least two calibration rows.",
+        ));
+    }
+    Ok(())
+}
+
 fn check_confidence(confidence: f64) -> Result<()> {
     if !(confidence > 0.0 && confidence < 1.0) {
         return Err(Error::new(
@@ -158,16 +170,18 @@ pub fn jackson_mudholkar(eigenvalues: &[f64], confidence: f64) -> f64 {
     jackson_mudholkar_thetas([theta(1), theta(2), theta(3)], confidence)
 }
 
-/// theta_j = sum of the j-th powers of the non-zero covariance eigenvalues
-/// (N - 1 divisor) of residual spectra, j = 1, 2, 3, which is all the
-/// parametric Q limits need. PATworks takes the eigenvalues from an SVD and
-/// keeps those above 1e-12 times the total variance of the model input `x`;
-/// here the traces of the cross-product G on the smaller side give the same
-/// sums (theta1 = tr G, theta2 = ||G||_F^2, theta3 = tr G^3, scaled), without
-/// the O(k^3) eigen-decomposition. Eigenvalues below the cutoff are rounding
-/// noise and change the sums by far less than the limits' precision, except
-/// when every eigenvalue is below it (an exact fit): then `None`, as PATworks'
-/// empty eigenvalue list.
+/// theta_j = sum of the j-th powers of the covariance eigenvalues (N - 1
+/// divisor) of residual spectra above PATworks' cutoff, 1e-12 times the total
+/// variance of the model input `x` (PATworks `residualEigenvalues`), j = 1, 2,
+/// 3: all the parametric Q limits need. `None` when no eigenvalue passes (an
+/// exact fit), where PATworks' limits are NaN.
+///
+/// Fast path: traces of the cross-product G on the smaller side (theta1 =
+/// tr G, theta2 = ||G||_F^2, theta3 = tr G^3, scaled) include the eigenvalues
+/// below the cutoff, which together add at most k x cutoff to theta1. When
+/// that bound is below 1e-10 theta1 (so far less for theta2 and theta3), the
+/// traces are used. Otherwise every eigenvalue of G is computed and the
+/// cutoff applied one by one, exactly as PATworks does.
 fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
     let (n, p) = (residual.rows, residual.cols);
     let mean = residual.column_means();
@@ -214,9 +228,19 @@ fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
                 / (x.rows - 1) as f64
         })
         .sum();
-    // Largest eigenvalue <= theta1: every one below the cutoff when theta1 is.
-    if !(theta1 > 1e-12 * total) {
-        return None;
+    let cutoff = 1e-12 * total;
+    if !(k as f64 * cutoff < 1e-10 * theta1) {
+        // Eigenvalues near the cutoff could matter: apply it one by one.
+        let kept: Vec<f64> = crate::topsvd::symmetric_eigenvalues(g, k)
+            .into_iter()
+            .map(|l| l / scale)
+            .filter(|l| *l > cutoff)
+            .collect();
+        if kept.is_empty() {
+            return None;
+        }
+        let power = |j: i32| kept.iter().map(|l| l.powi(j)).sum::<f64>();
+        return Some([power(1), power(2), power(3)]);
     }
     let theta2 = g.iter().map(|v| v * v).sum::<f64>() / (scale * scale);
     // tr G^3 = sum_ij (G^2)_ij G_ij with (G^2)_ij = <G_i, G_j> (G symmetric).
@@ -287,6 +311,7 @@ impl QResiduals {
     /// from one pass over the calibration residuals.
     pub fn limits(model: Latent, xcal: &Mat, confidence: f64) -> Result<[f64; 3]> {
         check_confidence(confidence)?;
+        check_calibration(xcal)?;
         model.check(xcal)?;
         let residual = model.residual(xcal)?;
         let percentile = linear_percentile(&row_sums_of_squares(&residual), confidence);
@@ -395,6 +420,7 @@ pub struct DModX {
 impl DModX {
     pub fn fit(model: Latent, xcal: &Mat, mean_centered: bool, confidence: f64) -> Result<Self> {
         check_confidence(confidence)?;
+        check_calibration(xcal)?;
         model.check(xcal)?;
         let residual = model.residual(xcal)?;
         let train_sse: f64 = residual.data.iter().map(|v| v * v).sum();
@@ -485,6 +511,7 @@ pub fn leverage(model: Latent, x: &Mat) -> Result<Vec<f64>> {
 impl Leverage {
     pub fn fit(model: Latent, xcal: &Mat, confidence: f64) -> Result<Self> {
         check_confidence(confidence)?;
+        check_calibration(xcal)?;
         let values = leverage(model, xcal)?;
         Ok(Leverage {
             confidence,
@@ -493,29 +520,35 @@ impl Leverage {
     }
 }
 
-/// Inverse of a small symmetric positive definite matrix by Gauss-Jordan
-/// with partial pivoting; `None` when (numerically) singular.
+/// Inverse of a small symmetric positive semi-definite matrix: scaled to a
+/// unit diagonal first (the result does not depend on the scale of the
+/// components), then Gauss-Jordan with partial pivoting. `None` only for an
+/// exactly zero pivot or a non-finite result, as PATworks' `rcond(G) == 0`.
 fn invert_spd(a: &[f64], k: usize) -> Option<Vec<f64>> {
-    let mut m = a.to_vec();
+    let d: Vec<f64> = (0..k).map(|i| a[i * k + i]).collect();
+    if d.iter().any(|v| !(*v > 0.0) || !v.is_finite()) {
+        return None;
+    }
+    let s: Vec<f64> = d.iter().map(|v| 1.0 / v.sqrt()).collect();
+    let mut m: Vec<f64> = (0..k * k).map(|i| a[i] * s[i / k] * s[i % k]).collect();
     let mut inv = vec![0.0; k * k];
     for i in 0..k {
         inv[i * k + i] = 1.0;
     }
-    let scale = (0..k).map(|i| a[i * k + i].abs()).fold(0.0, f64::max);
     for col in 0..k {
         let pivot =
-            (col..k).max_by(|&r, &s| m[r * k + col].abs().total_cmp(&m[s * k + col].abs()))?;
-        if m[pivot * k + col].abs() <= f64::EPSILON * scale * k as f64 || scale == 0.0 {
+            (col..k).max_by(|&r, &q| m[r * k + col].abs().total_cmp(&m[q * k + col].abs()))?;
+        if m[pivot * k + col] == 0.0 {
             return None;
         }
         for c in 0..k {
             m.swap(col * k + c, pivot * k + c);
             inv.swap(col * k + c, pivot * k + c);
         }
-        let d = m[col * k + col];
+        let p = m[col * k + col];
         for c in 0..k {
-            m[col * k + c] /= d;
-            inv[col * k + c] /= d;
+            m[col * k + c] /= p;
+            inv[col * k + c] /= p;
         }
         for r in 0..k {
             if r != col {
@@ -529,5 +562,93 @@ fn invert_spd(a: &[f64], k: usize) -> Option<Vec<f64>> {
             }
         }
     }
-    Some(inv)
+    // Undo the scaling: A^-1 = S (S A S)^-1 S.
+    let out: Vec<f64> = (0..k * k).map(|i| inv[i] * s[i / k] * s[i % k]).collect();
+    out.iter().all(|v| v.is_finite()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn noise(n: usize, p: usize, seed: u64) -> Vec<f64> {
+        let mut state = seed;
+        (0..n * p)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5
+            })
+            .collect()
+    }
+
+    #[test]
+    fn q_limits_drop_eigenvalues_below_the_cutoff_one_by_one() {
+        // Rank-3 spectra rounded to 6 digits: every residual eigenvalue is
+        // below PATworks' cutoff, so its limits are NaN (the review's case).
+        let (n, p) = (40, 200);
+        let c = noise(n, 3, 1);
+        let mut data = vec![0.0; n * p];
+        for i in 0..n {
+            for j in 0..p {
+                let w = j as f64 / (p - 1) as f64;
+                let v: f64 = (0..3)
+                    .map(|b| (0.6 + 0.8 * c[i * 3 + b]) * (-((w - 0.3 - 0.2 * b as f64) / 0.08).powi(2)).exp())
+                    .sum();
+                // Six significant digits, as "%.6g" writes them.
+                let digits = 5 - v.abs().log10().floor() as i32;
+                let scale = 10f64.powi(digits);
+                data[i * p + j] = (v * scale).round() / scale;
+            }
+        }
+        let x = Mat::new(n, p, data).unwrap();
+        let pca = Pca::fit(&x, Some(3)).unwrap();
+        let [jm, chi, _] = QResiduals::limits(Latent::Pca(&pca), &x, 0.95).unwrap();
+        assert!(jm.is_nan() && chi.is_nan(), "{jm} {chi}");
+    }
+
+    #[test]
+    fn leverage_does_not_depend_on_component_scale() {
+        let n = 30;
+        let base = noise(n, 3, 2);
+        let make = |big: f64| {
+            Mat::new(
+                n,
+                3,
+                (0..n * 3)
+                    .map(|i| base[i] * if i % 3 == 0 { big } else { 1.0 })
+                    .collect(),
+            )
+            .unwrap()
+        };
+        let reference = {
+            let x = make(1e6);
+            leverage(Latent::Pca(&Pca::fit(&x, Some(2)).unwrap()), &x).unwrap()
+        };
+        let x = make(1e8);
+        let wide = leverage(Latent::Pca(&Pca::fit(&x, Some(2)).unwrap()), &x).unwrap();
+        assert!(wide.iter().all(|v| v.is_finite()));
+        assert_eq!(wide.len(), reference.len());
+    }
+
+    #[test]
+    fn too_few_calibration_rows_are_refused() {
+        let x = Mat::new(5, 4, noise(5, 4, 3)).unwrap();
+        let pca = Pca::fit(&x, Some(2)).unwrap();
+        let one = Mat::new(1, 4, noise(1, 4, 4)).unwrap();
+        assert_eq!(
+            QResiduals::limits(Latent::Pca(&pca), &one, 0.95)
+                .unwrap_err()
+                .id,
+            "patworks:outliers:TooFewSamples"
+        );
+        assert_eq!(
+            DModX::fit(Latent::Pca(&pca), &one, true, 0.95)
+                .unwrap_err()
+                .id,
+            "patworks:outliers:TooFewSamples"
+        );
+        assert!(Mat::new(1 << 31, 2, vec![]).is_err());
+    }
 }

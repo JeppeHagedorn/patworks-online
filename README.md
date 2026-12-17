@@ -164,6 +164,54 @@ time. Both are thin layers over the same WebAssembly engine, and the checks
 hold them to the same numbers (*Run it here*, `check_wasm`, `check_page`), but
 they are two layers, not one.
 
+## Outliers: Hotelling T², Q residuals, DModX
+
+The page's *Outliers* panel plots each beer's Q residual (its distance from
+the model plane) against its Hotelling T² (its distance inside the plane)
+for the chosen PLS model, with 95 % limits, and names the samples beyond a
+limit. Tap a point to follow that beer through the other plots. The hint
+recalls that at 95 % about one in twenty is expected beyond each limit by
+chance.
+
+From code, `fitted.diagnostics(dataset, { confidence })` scores every row of
+`dataset` as a new sample; `fitted.diagnostics()` (or `{ cohort:
+"calibration" }` with the exact calibration rows) scores the model's own rows,
+with the calibration-row T² limit and DModX's workset correction, as
+PATworks' `sampleDiagnostics`. Rows are never recognised by their ids (two
+files can both have rows R1, R2, …). Each row gets T², Q and DModX, each also
+as a ratio to its limit; the limits are:
+
+- **T²** over the informative components with N − 1 score variances (also for
+  PLS), limit for a new row A(N² − 1)/(N(N − A)) F⁻¹(c; A, N − A) and for a
+  calibration row (N − 1)²/N Beta⁻¹(c; A/2, (N − A − 1)/2) (Tracy, Young &
+  Mason 1992);
+- **Q**, limits by Jackson & Mudholkar (1979), Box's scaled χ², and the
+  linear percentile of the calibration rows;
+- **DModX** (SIMCA) with its F limit, calibration rows with the workset
+  correction √(N/(N − A − 1)).
+
+These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and
+`Leverage`, with PATworks' departures from the chemotools originals. All
+16 PCA and single-response PLS cases of PATworks' `OutliersReferenceTest`
+pass at 1.5·10⁻⁶ of its tolerance (8 two-response PLS cases wait for PLS2),
+and an independent recomputation with `scipy.stats` and NumPy on beer
+(PCA and PLS, 4 and 8 components, raw and SNV, 95 and 99 %) agrees to
+4·10⁻¹⁴. The quantiles come from `specfun.rs` (regularised incomplete beta
+and gamma and their inverses, the normal quantile), checked against 6371
+SciPy and 40-digit reference values.
+
+The Q limits need θ₁, θ₂, θ₃, the sums of powers of the residual covariance's
+eigenvalues above PATworks' cutoff (10⁻¹² of the total variance). The port
+takes them as traces of the residual's cross-product on the smaller side when
+the eigenvalues that could sit below the cutoff are provably negligible
+(together under 10⁻¹⁰ of θ₁), and otherwise computes every eigenvalue and
+applies the cutoff one by one, as PATworks does; an exact fit gives NaN
+limits, as in PATworks. At the glucose study's shape (786 × 2729, 8 LV) the
+whole set of statistics takes about 1.6 s in WebAssembly on the build VM,
+most of it that cross-product; on beer it is instantaneous. The page draws
+both T² limits (calibration and new rows) and says so when a limit is
+undefined.
+
 ## Blend monitoring: moving-block SD
 
 `pw.movingBlockSD(scans, options)` ports
@@ -496,6 +544,8 @@ node tools/check_glucose.mjs
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
 | `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
 | `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
+| `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA and PLS1 models; limits as above. |
+| `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and

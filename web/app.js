@@ -1108,8 +1108,13 @@ function update() {
     const cal = named("cal");
     const test = hasTest() ? named("test") : [];
     const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
+    const undefinedLimits = [
+      ...(Number.isFinite(result.outliers.limits.t2) ? [] : ["T²"]),
+      ...(Number.isFinite(result.outliers.limits.q) ? [] : ["Q (the calibration residuals are numerically zero)"]),
+    ];
     $("outliers-hint").textContent =
-      `The ${lv}-LV PLS model; dashed lines are 95 % limits (T² for a new ${info().noun}, Q by Jackson–Mudholkar). ` +
+      `The ${lv}-LV PLS model; dashed lines are 95 % limits (T² for a calibration and for a new ${info().noun}, Q by Jackson–Mudholkar). ` +
+      (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
       (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
       (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
       " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
@@ -1694,11 +1699,13 @@ function outlierPoints() {
   return { cal: { x: o.t2, y: o.q }, test: { x: o.t2Test, y: o.qTest } };
 }
 
-/** Rows beyond the T² or the Q limit, per set. */
+/** Rows beyond the T² or the Q limit, per set: calibration rows against the
+ * calibration-row T² limit, test rows against the new-row limit (PATworks
+ * sampleDiagnostics). A NaN limit flags nothing. */
 function outlierFlags() {
   const o = result.outliers;
-  const beyond = (t2, q) => Array.from(t2, (v, i) => v > o.limits.t2 || q[i] > o.limits.q);
-  return { cal: beyond(o.t2, o.q), test: beyond(o.t2Test, o.qTest) };
+  const beyond = (t2, q, t2Limit) => Array.from(t2, (v, i) => v > t2Limit || q[i] > o.limits.q);
+  return { cal: beyond(o.t2, o.q, o.limits.t2Calibration), test: beyond(o.t2Test, o.qTest, o.limits.t2) };
 }
 
 function drawOutliers(ctx, chart) {
@@ -1706,30 +1713,42 @@ function drawOutliers(ctx, chart) {
   const p = chart.plot;
   const o = result.outliers;
   ctx.strokeStyle = theme.ink2;
+  ctx.fillStyle = theme.ink2;
   ctx.lineWidth = 1;
-  ctx.setLineDash([5, 4]);
-  ctx.beginPath();
-  const x = Math.round(chart.sx(o.limits.t2)) + 0.5;
-  const y = Math.round(chart.sy(o.limits.q)) + 0.5;
-  if (x >= p.x && x <= p.x + p.w) {
+  ctx.font = `11px ${theme.font}`;
+  const vertical = (value, label, dash, offset) => {
+    if (!Number.isFinite(value)) return;
+    const x = Math.round(chart.sx(value)) + 0.5;
+    if (x < p.x || x > p.x + p.w) return;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
     ctx.moveTo(x, p.y);
     ctx.lineTo(x, p.y + p.h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.save();
+    ctx.translate(x - 4, p.y + 4 + offset);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "right";
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+  };
+  // Calibration rows are judged against the calibration-row limit, new rows against the new-row one.
+  vertical(o.limits.t2Calibration, "T² cal", [2, 3], 0);
+  vertical(o.limits.t2, "T² new", [5, 4], 0);
+  if (Number.isFinite(o.limits.q)) {
+    const y = Math.round(chart.sy(o.limits.q)) + 0.5;
+    if (y >= p.y && y <= p.y + p.h) {
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(p.x, y);
+      ctx.lineTo(p.x + p.w, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.textAlign = "right";
+      ctx.fillText("Q limit", p.x + p.w - 4, y - 4);
+    }
   }
-  if (y >= p.y && y <= p.y + p.h) {
-    ctx.moveTo(p.x, y);
-    ctx.lineTo(p.x + p.w, y);
-  }
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = theme.ink2;
-  ctx.font = `11px ${theme.font}`;
-  ctx.textAlign = "right";
-  if (y >= p.y && y <= p.y + p.h) ctx.fillText("Q limit", p.x + p.w - 4, y - 4);
-  ctx.save();
-  ctx.translate(x - 4, p.y + 4);
-  ctx.rotate(-Math.PI / 2);
-  if (x >= p.x && x <= p.x + p.w) ctx.fillText("T² limit", 0, 0);
-  ctx.restore();
   const points = outlierPoints();
   for (const set of visibleSets()) {
     const { x: xs, y: ys } = points[set];
@@ -1747,10 +1766,10 @@ function hoverOutliers(position, chart) {
   const t2 = points[best.set].x[best.index];
   const q = points[best.set].y[best.index];
   const dmodx = (best.set === "cal" ? o.dmodx : o.dmodxTest)[best.index];
-  const share = (value, limit) => `${value.toPrecision(3)} (${(value / limit).toFixed(2)} × limit)`;
+  const share = (value, limit) => (Number.isFinite(limit) ? `${value.toPrecision(3)} (${(value / limit).toFixed(2)} × limit)` : `${value.toPrecision(3)} (limit undefined)`);
   showTip(position, beerName(best.set, best.index), [
     [capital(info().responseName), extractText(best.set, best.index)],
-    [`Hotelling T² (${o.components} LV)`, share(t2, o.limits.t2)],
+    [`Hotelling T² (${o.components} LV)`, share(t2, best.set === "cal" ? o.limits.t2Calibration : o.limits.t2)],
     ["Q residual", share(q, o.limits.q)],
     ["DModX", share(dmodx, o.limits.dmodx)],
   ]);
@@ -1848,9 +1867,10 @@ function renderAll() {
 
   const flagged = outlierPoints();
   const o = result.outliers;
+  const finiteMax = (values) => Math.max(0, ...values.filter(Number.isFinite));
   charts.outliers.setDomain(
-    [0, Math.max(o.limits.t2, ...sets.flatMap((set) => Array.from(flagged[set].x))) * 1.08 || 1],
-    [0, Math.max(o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))) * 1.08 || 1],
+    [0, finiteMax([o.limits.t2, o.limits.t2Calibration, ...sets.flatMap((set) => Array.from(flagged[set].x))]) * 1.08 || 1],
+    [0, finiteMax([o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))]) * 1.08 || 1],
   );
   charts.coef.setDomain([result.axis[0], result.axis[result.p - 1]], padded(...extent([pls.coef, [0]]), 0.06));
   for (const chart of Object.values(charts)) chart.render();

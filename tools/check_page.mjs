@@ -702,9 +702,17 @@ bench.on("pageerror", (error) => errors.push(`bench: ${error.message}`));
 await bench.goto(`${origin}/bench.html`);
 await bench.waitForFunction(() => document.getElementById("reference-note").textContent !== "");
 const benchRows = await bench.$$eval("#table tbody tr", (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent)));
+// Reference times for every operation the reference file has (a newly added
+// operation shows "–" until the runners are run again).
+const referenced = new Set(
+  Object.values(JSON.parse(readFileSync(join(web, "data/bench-reference.json"), "utf8")))
+    .filter((run) => run?.results)
+    .flatMap((run) => run.results.flatMap((r) => Object.keys(r.timings))),
+);
+const opLabels = Object.fromEntries((await import(join(web, "bench-core.js"))).OPERATIONS.map((op) => [op.label, op.name]));
 check(
-  "bench: 4 workloads x 9 operations, each with native, Node and NumPy reference times",
-  [benchRows.length, benchRows.every((cells) => cells.slice(3, 6).every((text) => text !== "–" && text !== ""))],
+  "bench: 4 workloads x 9 operations, with native, Node and NumPy reference times wherever the reference file has the operation",
+  [benchRows.length, benchRows.every((cells) => !referenced.has(opLabels[cells[1]]) || cells.slice(3, 6).every((text) => text !== "–" && text !== ""))],
   [36, true],
 );
 check("bench: the reference note names the machine", /one thread/.test(await bench.textContent("#reference-note")), true);
