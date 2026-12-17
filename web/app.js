@@ -57,6 +57,7 @@ let extractRange = [0, 1];
 let buildId = "";
 let studyDataset = null; // the same study as a patworks.js Dataset, for the recipe
 const charts = {};
+let diagnosticsCard = null; // the Sample diagnostics card (diagnostics-card.js)
 
 // ---------------------------------------------------------------- helpers
 
@@ -1976,6 +1977,7 @@ function testShares() {
 function updateSelection() {
   if (state.selected && !(state.selected.index < study[state.selected.set].y.length)) state.selected = null;
   const item = state.selected;
+  diagnosticsCard?.selectionChanged();
   const bar = $("selection-text").parentElement;
   bar.classList.toggle("active", Boolean(item));
   $("selection-clear").hidden = !item;
@@ -3351,6 +3353,7 @@ function update() {
   updateCuration();
   updateCode();
   renderAll();
+  diagnosticsCard?.update();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -4964,6 +4967,68 @@ async function registerOffline() {
   }
 }
 
+// ---------------------------------------------------------------- sample diagnostics card
+
+/** What the Sample diagnostics card (diagnostics-card.js) reads from and does through the page. */
+function diagnosticsHost() {
+  return {
+    result: () => result,
+    hidden: () => testHidden(),
+    studyKey: () => info().key,
+    dataset: () => studyDataset,
+    ids: () => ({ cal: study.cal.ids, test: study.test.ids }),
+    // The model on screen, as the recipe and "Run it here" describe it.
+    request: () => {
+      const shown = displayed();
+      const { ids } = shownCuration();
+      const out = new Set(ids);
+      return {
+        from: shown.from,
+        to: shown.to,
+        steps: templateFor(result.pls.numComponents).steps.map((step) => ({ ...step })),
+        modelIds: study.cal.ids.filter((id) => !out.has(id)),
+        excludedIds: study.cal.ids.filter((id) => out.has(id)),
+        testIds: study.test.ids.slice(),
+      };
+    },
+    modelText: () => modelText(),
+    noun: (plural = false) => (plural ? info().nouns : info().noun),
+    isExcluded,
+    selected: () => state.selected,
+    select,
+    hover: () => hover,
+    setHover,
+    showTip,
+    clearHover,
+    // The page's own exclusion and restore (checks, reason, curation log, blind-mode log).
+    excludeSample: (index, reason) => excludeSample(index, reason, { focus: null }),
+    restoreSample: (id) => restoreSample(id),
+    curationStatus: () => $("curation-status").textContent,
+    csv: { cell: csvCell, num, flag, beyondFlag, text: csvText },
+    exportName,
+    download,
+    register: (chart) => (charts.diagnostics = chart),
+  };
+}
+
+/**
+ * Load the card's module (on its own, so that a page whose offline copy
+ * predates the card still starts; the card then says it is unavailable).
+ */
+function attachDiagnostics() {
+  import("./diagnostics-card.js").then(
+    ({ attachDiagnosticsCard }) => {
+      diagnosticsCard = attachDiagnosticsCard(diagnosticsHost());
+      if (result) diagnosticsCard.update();
+    },
+    (error) => {
+      const why = `Sample diagnostics are not available in this copy of the page (${error?.message ?? error}); open the page once with a network to update it.`;
+      $("diagnostics-status").textContent = why;
+      $("export-sample-diagnostics").addEventListener("click", () => ($("export-status").textContent = why));
+    },
+  );
+}
+
 // ---------------------------------------------------------------- start
 
 async function start(saved) {
@@ -5034,6 +5099,7 @@ async function start(saved) {
   }
   try {
     createCharts();
+    attachDiagnostics();
     bindControls();
     // The worker starts in the background; the first fit runs here, so the
     // page shows results without waiting for it.
@@ -5103,6 +5169,8 @@ async function start(saved) {
     state: () => structuredClone(state),
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
     outliers: () => result?.outliers ?? null,
+    // The Sample diagnostics card: what it shows, at full precision.
+    diagnostics: () => diagnosticsCard?.inspect() ?? null,
     // The numbers on screen at full precision, and the study they belong to.
     numbers: () => {
       if (!result) return null;

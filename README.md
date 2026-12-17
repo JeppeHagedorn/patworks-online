@@ -314,6 +314,8 @@ hides them again and clears earlier script output, but the log stays. Blind mode
 merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
+The *Sample diagnostics* card withholds the test references from its
+computation while they are hidden (see *Outliers*).
 
 This is a record, not a lock: the data, the script cell and the browser
 console can still be used to compute test results. The log lives in the
@@ -649,6 +651,51 @@ every call is instantaneous except `"refit"`, which fits the preprocessing
 and the model once per calibration row (or per `refitRows` id), on the
 calling thread and without a progress report: on a glucose-sized study
 that takes minutes, so refit a few rows at a time with `refitRows`.
+
+### In the page: the Sample diagnostics card
+
+*Sample diagnostics* (under the plots; closed until you open it) shows
+these statistics for the model on screen: the same preprocessing, window,
+excluded samples and variables, and number of latent variables. It fits
+`pw.pipeline(<the page's steps>, pw.pls({ components, scale: false }))` on
+the calibration rows of the model and calls `fitted.sampleDiagnostics()`
+(the calibration rows as `trainingRows`, every other row as a new sample)
+and `fitted.diagnostics()` (DModX), at 95 % (`web/sample-diagnostics.js`).
+It computes only while it is open, again when the model or blind mode
+changes, in a worker of its own (`web/diagnostics-worker.js`; on the page
+where a worker cannot start); an answer overtaken by newer settings is
+dropped, and a request overtaken while still running after 1.5 s is stopped
+by restarting the worker. The page check compares every number with the
+same calls made from the API (identical) and T², Q and DModX with the
+*Outliers* panel.
+
+- The **influence plot** draws the studentized residual (measured − fitted,
+  over its expected spread) against the leverage of each calibration sample
+  of the model; excluded samples are hollow (scored as new samples). The
+  horizontal lines are sampleDiagnostics' |studentized| = 2; samples whose
+  Cook's distance is above 4/N are red, larger and named (both screening
+  lines, not confidence limits). The vertical dashed line is the
+  calibration-row T² limit (and, with exclusions, the new-row one)
+  expressed as leverage: for these models h = 1/N + T²/(N − 1) exactly, and
+  the line is drawn only when every point satisfies that to rounding.
+  Tap a point to select the sample in every plot.
+- The **table** has one row per sample: the model's calibration rows, then
+  excluded and test rows as new samples, with leverage, studentized residual,
+  Cook's distance (calibration rows only), T², Q, DModX, the limits each
+  exceeds (T² against the calibration-row or the new-row limit) and
+  PATworks' triage archetype. Tap a column header (or press Enter on it) to
+  sort, again to reverse; values that do not exist sort last. Tap a row to
+  select the sample.
+- With a calibration sample selected, *Exclude from calibration* (with an
+  optional reason) and *Restore* in the card are the page's own exclusion
+  and restore: the same checks, curation log and blind-mode entry as under
+  *Selected beer*.
+- **Blind mode**: while the test set is hidden, the test references are not
+  even sent to the computation (they are NaN, a missing reference), so the
+  test rows' studentized residuals and triage are absent and the card shows
+  "hidden"; their leverage, T², Q and DModX need no reference and stay.
+  Opening the card logs nothing; after *Lock and show test results* it is
+  recomputed with the references, for the model the page has logged.
 
 ## Blend monitoring: moving-block SD
 
@@ -1021,7 +1068,9 @@ one is computing, newer requests wait and only the latest is computed next,
 and an answer overtaken by newer settings is dropped. Results that are being
 recomputed are dimmed. The line under the title says whether the work ran "in
 a worker" or, where a worker cannot start, "on the page", which gives the same
-numbers. Nothing leaves the device either way.
+numbers. Nothing leaves the device either way. The *Sample diagnostics*
+card has a worker of its own (`web/diagnostics-worker.js`) and works the
+same way.
 
 ## Offline and on the Home Screen
 
@@ -1842,8 +1891,8 @@ cut to one line of at most 200 characters.
 
 ## Export
 
-*Export: predictions, outliers, coefficients, PCA (CSV)* (under the plots)
-makes each file on the device and offers it as a download through a Blob URL
+*Export: predictions, outliers, coefficients, PCA (CSV)* (under the plots;
+*Sample diagnostics* also from its card) makes each file on the device and offers it as a download through a Blob URL
 (`<a download>`, which Safari on iPadOS 13 and later saves to Files after
 asking); nothing is uploaded. Every CSV file has one header line, then one
 row per sample (calibration in study order, then test) or per variable;
@@ -1877,6 +1926,7 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 | --- | --- |
 | Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. |
 | Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
+| Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
 | Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. |
 | PCA scores | `id`, `role`, `excluded`, `cohort`, `pc1` … `pc6` (fewer when the calibration set is small), `t2`, `q` (of the PCA, with its components). The PCA is fitted on the preprocessed calibration rows of the model; test and excluded rows are projected. |
 | PCA loadings | `<axis>`, `source_column`, `mean` (the preprocessed calibration mean the scores are centred on), `pc1` … `pc6`. |
@@ -1922,6 +1972,10 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
 10. Tap *Open spectra…* and pick `beer.csv` (or a CSV of your own): the page
     now shows that file. With `beer.csv` and 4 latent variables, expect
     RMSEP 0.792 again. *Back to beer* returns.
+11. Open *Sample diagnostics* (4 latent variables): C7, C21, C1, C40, C29
+    and C31 are red (Cook's distance above 4/N); tap C7, then sort the table
+    by tapping *Cook's distance*: C7 comes first and is highlighted. T6's
+    studentized residual is +5.43.
 
 Record the device, iPadOS version, Safari or home-screen mode, the build id
 and anything that differs.
@@ -2026,8 +2080,14 @@ node tools/check_glucose.mjs
   (`tools/page_fixtures.mjs` writes them, deterministically): the page's
   numbers against its generated script run in the script cell, Save/Open,
   the study key across a reload and a different file order, every refusal,
-  and binary attachments reaching scripts as `Uint8Array`. This is
-  Chromium emulating an iPad, not Safari on one.
+  and binary attachments reaching scripts as `Uint8Array`; the Sample
+  diagnostics card (nothing computed while closed; every number equal to the
+  API's at default settings, with an exclusion and blind; T², Q, DModX equal
+  to the Outliers panel's; sorting by tap and keyboard; selecting by tapping a
+  point or a row; Exclude and Restore through the page's curation and its
+  log; blind mode withholding the test references and logging nothing;
+  quick LV changes; the CSV, its escaping and the page fallback without a
+  worker). This is Chromium emulating an iPad, not Safari on one.
 - `tools/check_transfer.mjs` runs calibration transfer, axis resampling and
   the reference helpers through the public API against both transfer
   fixtures (below), beer with a simulated second instrument, and the API's
@@ -2070,7 +2130,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

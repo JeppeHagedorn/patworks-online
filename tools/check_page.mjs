@@ -3442,6 +3442,280 @@ serverDown = false;
 check("offline: when the server answers 503, the page starts from the copy", outage, "started");
 await offlineContext.close();
 
+// ------------------------------------------------------------------
+// Sample diagnostics card (diagnostics-card.js): the influence plot and the
+// per-sample table of the model on screen, computed through patworks.js in
+// a worker only while the card is open; every number equals the public
+// API's for the same pipeline (and T², Q, DModX the outlier panel's); taps
+// select through select(); Exclude goes through the page's own exclusion
+// (curation log); blind mode withholds the test references from the
+// computation itself; the CSV export; stale requests are dropped.
+{
+  const dgContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const dg = await dgContext.newPage();
+  dg.on("console", (message) => message.type() === "error" && errors.push(`diagnostics: ${message.text()}`));
+  dg.on("pageerror", (error) => errors.push(`diagnostics: ${error.message}`));
+  dg.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  await dg.goto(`${origin}/?lv=4`);
+  await dg.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+  const card = () => dg.evaluate(() => globalThis.patworksPage.diagnostics?.() ?? null);
+  // The card's module loads on its own after the page starts.
+  await dg.waitForFunction(() => globalThis.patworksPage.diagnostics?.(), null, { timeout: 15000 }).catch(() => {});
+  const ready = () =>
+    dg.waitForFunction(() => {
+      const d = globalThis.patworksPage.diagnostics?.();
+      return Boolean(d && (d.fresh || d.failure) && !document.body.dataset.busy && !document.body.dataset.diagnosticsBusy);
+    }, null, { timeout: 30000 }).catch(() => {});
+  check("diagnostics: the page has a Sample diagnostics card, closed, that computed nothing yet", [await dg.locator("#diagnostics-panel").count(), (await card())?.open, (await card())?.requests], [1, false, 0]);
+  // A page without the card fails the check above; the rest needs the card.
+  if (await card()) {
+  await dg.selectOption("#lv", "5");
+  await dg.selectOption("#lv", "4");
+  check("diagnostics: …and computes nothing while closed, whatever the model does", (await card()).requests, 0);
+  await dg.locator("#diagnostics-panel summary").tap();
+  await ready();
+  let d = await card();
+  check(
+    "diagnostics: opened, it shows the 4-LV model of the 40 calibration beers (computed in its worker), 40 points, 60 table rows",
+    [d.fresh, d.where, d.limits.components, d.limits.numTraining, d.plotted.length, await dg.locator("#table-diagnostics tbody tr[data-id]").count(), d.blanked],
+    [true, "worker", 4, 40, 40, 60, 0],
+  );
+  // The same pipeline through the public API, on the page (the card's numbers come from its worker).
+  const api = (excluded, blind = false) =>
+    dg.evaluate(
+      async ({ excluded, blind }) => {
+        const pw = await import(new URL("patworks.js", location.href).href);
+        await pw.load();
+        const data = (await pw.datasets.load("beer")).window(400, 2250);
+        const role = (name) => data.ids.filter((_, i) => data.roles[i] === name);
+        const modelIds = role("calibration").filter((id) => !excluded.includes(id));
+        const others = [...excluded, ...role("test")];
+        const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(data.select(modelIds));
+        const table = await fitted.sampleDiagnostics(data.select([...modelIds, ...others]), { trainingRows: modelIds });
+        const own = await fitted.diagnostics();
+        const fresh = await fitted.diagnostics(data.select(others));
+        fitted.dispose();
+        const dmodx = new Map([...own.rows, ...fresh.rows].map((r) => [r.id, r.dmodx]));
+        return {
+          limits: { ...table.limits, dmodx: own.limits.dmodx },
+          rows: table.rows.map((r) => ({ id: r.id, leverage: r.leverage, studentizedResidual: blind && r.cohort === "test" ? null : r.studentizedResidual, cooksDistance: r.cooksDistance, t2: r.t2, q: r.q, dmodx: dmodx.get(r.id), archetype: blind && r.cohort === "test" ? null : r.archetype })),
+        };
+      },
+      { excluded, blind },
+    );
+  const KEYS = ["leverage", "studentizedResidual", "cooksDistance", "t2", "q", "dmodx"];
+  const versusApi = (shown, reference) => {
+    const byId = new Map(reference.rows.map((r) => [r.id, r]));
+    let worst = 0;
+    let same = shown.rows.length === reference.rows.length;
+    for (const row of shown.rows) {
+      const r = byId.get(row.id);
+      if (!r || row.archetype !== r.archetype) same = false;
+      for (const key of KEYS) {
+        const [a, b] = [row[key], r?.[key]];
+        if (a === null || b === null || Number.isNaN(a) || Number.isNaN(b)) {
+          if (!(a === b || (Number.isNaN(a) && Number.isNaN(b)))) same = false;
+        } else worst = Math.max(worst, Math.abs(a - b) / Math.max(1e-300, Math.abs(b)));
+      }
+    }
+    for (const key of ["t2Calibration", "t2Prediction", "q", "dmodx", "cooksDistance", "studentized", "numTraining"]) {
+      worst = Math.max(worst, Math.abs(shown.limits[key] - reference.limits[key]) / Math.abs(reference.limits[key]));
+    }
+    return { same, worst };
+  };
+  let cmp = versusApi(d, await api([]));
+  check(`diagnostics: every number and limit equals pw.pipeline(snv, pls 4).fit(cal) + sampleDiagnostics() + diagnostics() (largest relative difference ${cmp.worst.toExponential(1)})`, [cmp.same, cmp.worst <= 1e-12], [true, true]);
+  check("diagnostics: T6, the test beer the README names, has studentized residual 5.43 and is an influential assay suspect", [d.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2), d.rows.find((r) => r.id === "T6").archetype], ["5.43", "influential-assay-suspect"]);
+  // T², Q and DModX are the outlier panel's (analysis.js, another code path to the same engine).
+  const panelVersus = async (shown) => {
+    const o = (await dg.evaluate(() => globalThis.patworksPage.details())).outliers;
+    const ids = await dg.evaluate(() => globalThis.patworksPage.numbers().ids);
+    const nCal = o.t2.length;
+    const pick = (key, i) => (i < nCal ? o[key][i] : o[`${key}Test`][i - nCal]);
+    let worst = 0;
+    for (const row of shown.rows) {
+      const i = ids.indexOf(row.id);
+      for (const key of ["t2", "q", "dmodx"]) worst = Math.max(worst, Math.abs(row[key] - pick(key, i)) / Math.abs(pick(key, i)));
+    }
+    for (const [mine, theirs] of [["t2Calibration", "t2Calibration"], ["t2Prediction", "t2"], ["q", "q"], ["dmodx", "dmodx"]]) {
+      worst = Math.max(worst, Math.abs(shown.limits[mine] - o.limits[theirs]) / Math.abs(o.limits[theirs]));
+    }
+    return worst;
+  };
+  const panelWorst = await panelVersus(d);
+  check(`diagnostics: T², Q, DModX and their limits equal the Outliers panel's (largest relative difference ${panelWorst.toExponential(1)})`, panelWorst <= 1e-9, true);
+  check(
+    "diagnostics: the vertical line is the calibration-row T² limit as leverage (1/N + T²/(N − 1)), labelled",
+    [d.lines.length, d.lines[0]?.label, Math.abs(d.lines[0]?.value - (1 / 40 + d.limits.t2Calibration / 39)) < 1e-15],
+    [1, "T² limit, calibration", true],
+  );
+  // Sorting: by Cook's distance, largest first, then smallest first; also from the keyboard.
+  const cookOrder = async () => {
+    const shown = await card();
+    const byId = new Map(shown.rows.map((r) => [r.id, r.cooksDistance]));
+    const values = shown.tableOrder.map((id) => byId.get(id));
+    const finite = values.filter(Number.isFinite);
+    return { sort: shown.sort, sortedDown: finite.every((v, i) => i === 0 || finite[i - 1] >= v), sortedUp: finite.every((v, i) => i === 0 || finite[i - 1] <= v), nanLast: values.slice(finite.length).every(Number.isNaN), first: shown.tableOrder[0] };
+  };
+  await dg.locator('#table-diagnostics th[data-key="cooksDistance"] button').tap();
+  let order = await cookOrder();
+  check(
+    "diagnostics: tapping the Cook's distance header sorts largest first (test rows, which have none, last) and says so (aria-sort)",
+    [order.sort, order.sortedDown, order.nanLast, order.first, await dg.getAttribute('#table-diagnostics th[data-key="cooksDistance"]', "aria-sort")],
+    [{ key: "cooksDistance", direction: "descending" }, true, true, "C7", "descending"],
+  );
+  await dg.locator('#table-diagnostics th[data-key="cooksDistance"] button').focus();
+  await dg.keyboard.press("Enter");
+  order = await cookOrder();
+  check("diagnostics: Enter on the focused header sorts smallest first", [order.sort.direction, order.sortedUp, order.nanLast], ["ascending", true, true]);
+  // Taps select the sample everywhere.
+  await dg.locator("#chart-diagnostics").scrollIntoViewIfNeeded();
+  const c7 = await dg.evaluate(() => globalThis.patworksPage.diagnostics().point("C7"));
+  await dg.touchscreen.tap(c7.x, c7.y);
+  check(
+    "diagnostics: tapping C7 in the influence plot selects it in every plot and the table, and offers Exclude",
+    [await dg.evaluate(() => globalThis.patworksPage.state().selected), await dg.locator('#table-diagnostics tr.selected').getAttribute("data-id"), /C7/.test(await dg.textContent("#selection-text")), await dg.isVisible("#diagnostics-exclude")],
+    [{ set: "cal", index: 6 }, "C7", true, true],
+  );
+  await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(3).tap();
+  check("diagnostics: tapping the row of T6 selects that test beer (no Exclude for a test beer)", [await dg.evaluate(() => globalThis.patworksPage.state().selected), await dg.isVisible("#diagnostics-exclude")], [{ set: "test", index: 5 }, false]);
+  await dg.locator('#table-diagnostics tr[data-id="C7"] button.row-id').focus();
+  await dg.keyboard.press("Enter");
+  check("diagnostics: the id button of a row selects it from the keyboard", await dg.evaluate(() => globalThis.patworksPage.state().selected), { set: "cal", index: 6 });
+  const small = await dg.evaluate(() =>
+    [...document.querySelectorAll("#diagnostics-panel summary, #diagnostics-panel button, #diagnostics-panel input")]
+      .filter((el) => el.offsetParent)
+      .map((el) => [el.id || el.textContent.trim().slice(0, 20), Math.round(el.getBoundingClientRect().height)])
+      .filter(([, h]) => h < 44),
+  );
+  check("diagnostics: every control of the card is at least 44 px tall on an iPad", small, []);
+  // Exclude C7 from the card: the page's exclusion, with its reason in the curation log.
+  await dg.locator("#diagnostics-reason").fill("high leverage, Cook above 4/N");
+  await dg.locator("#diagnostics-exclude").tap();
+  await ready();
+  d = await card();
+  const curationLines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: Exclude in the card excludes C7 through the page's curation (model, curation list, log with the reason)",
+    [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, curationLines.length, /^C7 excluded \(“high leverage, Cook above 4\/N”\)/.test(curationLines[0] ?? ""), /C7.*high leverage/.test(await dg.textContent("#curation-list")), await dg.isVisible("#diagnostics-restore"), await dg.textContent("#diagnostics-action-status")],
+    [["C7"], 1, true, true, true, "C7 excluded from calibration; it is now predicted as a new sample."],
+  );
+  check(
+    "diagnostics: …and the card follows: 39 in the model, C7 drawn hollow as a new sample, two T² lines",
+    [d.fresh, d.limits.numTraining, d.plotted.length, d.rows.find((r) => r.id === "C7").role, Number.isNaN(d.rows.find((r) => r.id === "C7").cooksDistance), d.lines.map((l) => l.label)],
+    [true, 39, 40, "excluded", true, ["T² limit, calibration", "T² limit, new"]],
+  );
+  cmp = versusApi(d, await api(["C7"]));
+  check(`diagnostics: with C7 excluded every number equals the API's for the pipeline fitted without it (largest relative difference ${cmp.worst.toExponential(1)})`, [cmp.same, cmp.worst <= 1e-12], [true, true]);
+  check("diagnostics: …and T², Q, DModX the Outliers panel's", (await panelVersus(d)) <= 1e-9, true);
+  // The export: one row per beer, as the other exports.
+  const [file] = await Promise.all([dg.waitForEvent("download"), dg.locator("#diagnostics-download").tap()]);
+  const sheet = parseCsv(await readFile(await file.path(), "utf8"));
+  const c7row = sheet.records.find((r) => r.id === "C7");
+  const c1row = sheet.records.find((r) => r.id === "C1");
+  const t6row = sheet.records.find((r) => r.id === "T6");
+  check(
+    "diagnostics: the CSV export has its columns, 60 rows, the cohort of the Outlier statistics export and the card's numbers at full precision",
+    [
+      /^patworks-beer-snv-4lv-400-2250nm-venetian5-excluded1(-build\w+)?-sample-diagnostics\.csv$/.test(file.suggestedFilename()),
+      sheet.header.join(","),
+      sheet.rows.length,
+      [c7row.role, c7row.excluded, c7row.cohort, c7row.cooks_distance, c1row.cohort, t6row.cohort],
+      Number(c1row.leverage) === d.rows.find((r) => r.id === "C1").leverage && Number(t6row.studentized_residual) === d.rows.find((r) => r.id === "T6").studentizedResidual,
+      shortest(sheet, ["leverage", "studentized_residual", "cooks_distance", "t2", "q", "dmodx", "t2_limit", "q_limit", "dmodx_limit"]),
+    ],
+    [
+      true,
+      "id,role,excluded,cohort,components,leverage,studentized_residual,studentized_limit,studentized_beyond,cooks_distance,cooks_limit,cooks_beyond,t2,t2_limit,t2_beyond,q,q_limit,q_beyond,dmodx,dmodx_limit,dmodx_beyond,triage",
+      60,
+      ["calibration", "1", "new", "", "calibration", "new"],
+      true,
+      true,
+    ],
+  );
+  await dg.locator("#diagnostics-restore").tap();
+  await ready();
+  check("diagnostics: Restore in the card restores C7 through the page (two log entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length, (await card()).limits.numTraining], [[], 2, 40]);
+  // Quick changes: only the last model's diagnostics are drawn.
+  await dg.evaluate(() => {
+    const lv = document.getElementById("lv");
+    for (const value of ["2", "6", "3", "5"]) {
+      lv.value = value;
+      lv.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await idle(dg);
+  await ready();
+  d = await card();
+  check("diagnostics: after four quick LV changes the card shows the last one (5 LV), fresh", [d.fresh, d.limits.components, await dg.textContent("#tile-lv")], [true, 5, "5"]);
+  await dg.selectOption("#lv", "4");
+  await ready();
+  // Blind mode: the test references never reach the computation, and nothing is shown or exported.
+  const blindBefore = (await dg.evaluate(() => globalThis.patworksPage.logLines("blind"))).length;
+  await dg.locator("#blind").check();
+  await ready();
+  d = await card();
+  const testRows = d.rows.filter((r) => r.role === "test");
+  check(
+    "diagnostics: blind, the test references are withheld from the computation (20 blanked) and the test residuals and triage hidden in the card",
+    [d.fresh, d.blanked, testRows.length, testRows.every((r) => r.studentizedResidual === null && r.archetype === null && !r.flags.includes("|r| > 2"))],
+    [true, 20, 20, true],
+  );
+  check(
+    "diagnostics: …the table says hidden, and leverage, T², Q, DModX of the test beers (no reference needed) stay",
+    [await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(3).textContent(), await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(9).textContent(), Number.isFinite(testRows[5].leverage) && Number.isFinite(testRows[5].t2)],
+    ["hidden", "hidden", true],
+  );
+  cmp = versusApi(d, await api([], true));
+  check(`diagnostics: blind, the calibration numbers still equal the API's (largest relative difference ${cmp.worst.toExponential(1)})`, [cmp.same, cmp.worst <= 1e-12], [true, true]);
+  const [blindFile] = await Promise.all([dg.waitForEvent("download"), dg.locator("#diagnostics-download").tap()]);
+  const blindSheet = parseCsv(await readFile(await blindFile.path(), "utf8"));
+  check(
+    "diagnostics: the blind export leaves the test studentized residuals, flags and triage empty and is named -blind",
+    [/-blind-/.test(blindFile.suggestedFilename()), blindSheet.records.filter((r) => r.role === "test").every((r) => r.studentized_residual === "" && r.studentized_beyond === "" && r.triage === "" && r.leverage !== ""), blindSheet.records.filter((r) => r.role === "calibration").every((r) => r.studentized_residual !== "")],
+    [true, true, true],
+  );
+  check("diagnostics: opening the card and exporting while blind logs nothing", (await dg.evaluate(() => globalThis.patworksPage.logLines("blind"))).length, blindBefore);
+  await dg.locator("#reveal").tap();
+  await ready();
+  d = await card();
+  check("diagnostics: Lock and show test results brings the test residuals back, computed with the references", [d.blanked, d.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2)], [0, "5.43"]);
+  check("diagnostics: the blind-mode log has the lock entry only (the card adds none)", (await dg.evaluate(() => globalThis.patworksPage.logLines("blind"))).length, blindBefore + 1);
+  // From the export list too.
+  await dg.locator("#export-panel summary").tap();
+  const [listed] = await Promise.all([dg.waitForEvent("download"), dg.locator("#export-sample-diagnostics").tap()]);
+  check("diagnostics: Export lists Sample diagnostics", /-sample-diagnostics\.csv$/.test(listed.suggestedFilename()), true);
+  // Another study: ids that look like formulas are escaped as in every export, and the card follows the study.
+  const [example] = await Promise.all([dg.waitForEvent("download"), dg.locator("#script-example").tap()]);
+  const odd = (await readFile(await example.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+  odd[1][0] = "=cmd";
+  odd[2][0] = "-1+2";
+  odd[3][0] = "-3";
+  await dg.setInputFiles("#spectra-open", { name: "odd-ids.csv", mimeType: "text/csv", buffer: Buffer.from(odd.map((cells) => cells.join(",")).join("\n")) });
+  await dg.waitForFunction(() => /^Opened odd-ids\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(dg);
+  await ready();
+  d = await card();
+  check("diagnostics: opening another study, the card shows its samples", [d.fresh, d.rows.slice(0, 3).map((r) => r.id)], [true, ["=cmd", "-1+2", "-3"]]);
+  const [oddFile] = await Promise.all([dg.waitForEvent("download"), dg.locator("#diagnostics-download").tap()]);
+  check("diagnostics: its export escapes formula-like ids (=cmd, -1+2) and keeps signed numbers (-3)", parseCsv(await readFile(await oddFile.path(), "utf8")).records.slice(0, 3).map((r) => r.id), ["'=cmd", "'-1+2", "-3"]);
+  // Without a worker (it cannot start), the same numbers are computed on the page.
+  // (A context of its own without the offline copy, which would answer for the worker's file.)
+  const noWorkerContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const noWorker = await noWorkerContext.newPage();
+  noWorker.on("pageerror", (error) => errors.push(`diagnostics, no worker: ${error.message}`));
+  await noWorker.route("**/diagnostics-worker.js", (route) => route.fulfill({ status: 404, body: "" }));
+  await noWorker.goto(`${origin}/?lv=4`);
+  await noWorker.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–" && globalThis.patworksPage.diagnostics());
+  await noWorker.locator("#diagnostics-panel summary").tap();
+  await noWorker.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh, null, { timeout: 30000 });
+  const onPage = await noWorker.evaluate(() => globalThis.patworksPage.diagnostics());
+  check("diagnostics: when its worker cannot start, the card computes on the page", [onPage.where, onPage.plotted.length, onPage.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2)], ["page", 40, "5.43"]);
+  await noWorkerContext.close();
+  }
+  await dgContext.close();
+}
+
 // A file that fails to load must not leave a page stuck at "Starting".
 const broken = await browser.newPage();
 await broken.route("**/pkg/patworks_wasm.js", (route) => route.fulfill({ status: 404, body: "" }));

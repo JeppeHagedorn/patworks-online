@@ -302,3 +302,27 @@ footer strong { color: var(--ink); font-weight: 600; }
 .ask-actions button, #outdated-reload { height: 44px; }
 .log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .log-pages button { height: 44px; }
+
+/* Sample diagnostics card (diagnostics-card.js): a closed details panel until opened. */
+.diagnostics-card > details { border: 0; padding: 0; background: none; }
+.diagnostics-card summary { display: flex; align-items: center; gap: 8px; min-height: 44px; list-style: none; }
+.diagnostics-card summary::-webkit-details-marker { display: none; }
+.diagnostics-card summary::before { content: "▸"; color: var(--ink-2); font-size: 13px; }
+.diagnostics-card details[open] > summary::before { content: "▾"; }
+.diagnostics-card summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.diagnostics-body { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.diagnostics-card details.stale canvas, .diagnostics-card details.stale table { opacity: 0.45; transition: opacity 0.15s; }
+.key.critical { background: var(--critical); }
+.key.dash.vertical { width: 0; height: 12px; border-top: 0; border-left: 2px dashed var(--ink-2); }
+.diagnostics-actions { margin: 0; }
+.diagnostics-table { max-height: 440px; overflow: auto; overscroll-behavior: contain; margin-top: 0; }
+.diagnostics-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; padding: 0 6px 0 0; }
+.diagnostics-table th button.sort { height: 44px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-weight: 500; white-space: nowrap; }
+.diagnostics-table th[aria-sort="ascending"] button.sort, .diagnostics-table th[aria-sort="descending"] button.sort { color: var(--accent); font-weight: 600; }
+.diagnostics-table td { padding-top: 0; padding-bottom: 0; cursor: pointer; }
+.diagnostics-table td button.row-id { height: 44px; min-width: 44px; }
+.diagnostics-table tr.new-row td:not(:first-child) { color: var(--ink-2); }
+.diagnostics-table tr.selected td { color: var(--accent); font-weight: 600; }
+.diagnostics-table td.note { white-space: normal; text-align: left; color: var(--ink-2); padding: 6px 0; }
+.diagnostics-table th.text, .diagnostics-table td.text { text-align: left; }
+.diagnostics-body .export button { height: 44px; }
