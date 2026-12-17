@@ -310,14 +310,16 @@ footer strong { color: var(--ink); font-weight: 600; }
    landscape widths up, two per row below. */
 .prep-card { flex: 1 1 100%; }
 .prep-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; align-items: start; }
-@media (min-width: 1000px) { .prep-slots { grid-template-columns: minmax(0, 28fr) minmax(0, 20fr) minmax(0, 34fr) minmax(0, 15fr); } }
+@media (min-width: 1000px) { .prep-slots { grid-template-columns: minmax(0, 30fr) minmax(0, 18fr) minmax(0, 34fr) minmax(0, 14fr); } }
 @media (max-width: 560px) { .prep-slots { grid-template-columns: minmax(0, 1fr); } }
 .prep-slot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .prep-name { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prep-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .prep-card select, .prep-card input[type="number"], #model, #lv { height: 44px; }
-.prep-card select, .prep-card input[type="number"] { padding: 0 6px; }
+.prep-card select, .prep-card input[type="number"] { padding: 0 6px; min-width: 44px; }
 .prep-card .inline-field { gap: 3px; font-size: 12px; }
-.prep-card .inline-field input { width: 52px; }
+/* Option fields: a smaller font, so that a slot and its options keep one line. */
+.prep-card .inline-field select, .prep-card .inline-field input { font-size: 13px; padding: 0 4px; min-width: 48px; }
+.prep-card .inline-field input { width: 48px; }
 .prep-card .inline-field[hidden] { display: none; }
 .prep-summary { margin: 0; max-width: none; }

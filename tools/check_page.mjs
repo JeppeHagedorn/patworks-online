@@ -3777,6 +3777,35 @@ await broken.close();
     [await slow.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.engine().where, globalThis.patworksPage.engine().timeouts]), await slow.isHidden("#error")],
     [["pcr", "worker", 1], true],
   );
+  // A curation decision whose fit is too slow: logged, but the model on
+  // screen is the previous one; the page says so, the invariant hook reports
+  // it, and Fit again brings the model in step with the log.
+  await slow.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 4000, watchdog: 500 }));
+  await slow.locator("#curation-form-panel summary").tap();
+  await slow.selectOption("#exclude-id", "C3");
+  await slow.locator("#exclude-id-button").tap();
+  await slow.waitForFunction(() => /curation change is logged/.test(document.getElementById("error").textContent), null, { timeout: 10000 });
+  await idle(slow);
+  check(
+    "slow worker: an exclusion whose fit times out stays logged; the page says the model does not include it yet, and the invariant hook reports it",
+    await slow.evaluate(() => [
+      globalThis.patworksPage.state().excluded.map((e) => e.id),
+      globalThis.patworksPage.numbers().excludedIds,
+      globalThis.patworksPage.invariant().modelBehindLog,
+      globalThis.patworksPage.invariant().ok,
+      /^Too slow for this device\. The curation change is logged, but the model on screen does not include it yet/.test(document.getElementById("error").textContent),
+      Boolean(document.getElementById("refit")),
+    ]),
+    [["C3"], [], true, true, true, true],
+  );
+  await slow.evaluate(() => globalThis.patworksPage.slowWorker({}));
+  await slow.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 20000 });
+  await slow.locator("#refit").tap();
+  check(
+    "slow worker: Fit again fits the logged exclusion; the model follows the log",
+    await slow.evaluate(() => [globalThis.patworksPage.numbers().excludedIds, globalThis.patworksPage.invariant().modelBehindLog, globalThis.patworksPage.invariant().ok, document.getElementById("error").hidden]),
+    [["C3"], false, true, true],
+  );
   await slowContext.close();
 }
 

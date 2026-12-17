@@ -154,7 +154,7 @@ const extractColour = (set, index, theme) => {
 const storeKey = (kind) => `patworks-online:${study.info.key}:${kind}`;
 const visibleSets = () => (state.showTest ? ["cal", "test"] : ["cal"]);
 
-function showError(title, detail) {
+function showError(title, detail, action = null) {
   const box = $("error");
   if (!title) {
     box.hidden = true;
@@ -166,6 +166,15 @@ function showError(title, detail) {
   const text = document.createElement("span");
   text.textContent = detail;
   box.append(strong, text);
+  // An action the message offers (a button), such as fitting again.
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = action.id;
+    button.textContent = action.label;
+    button.addEventListener("click", action.run);
+    box.append(" ", button);
+  }
   box.hidden = false;
 }
 
@@ -2271,10 +2280,19 @@ async function compute() {
         for (const key of ["preprocess", "model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
         syncControls();
       }
+      // A curation decision stays logged (the log only grows), so the model on
+      // screen may no longer be the one the log describes: the page says so,
+      // offers to fit it again, and the next fit of any change includes it.
+      const fittedCuration = result?.request ? curationKey(result.request.excluded, result.request.excludedRanges) : null;
+      requestedCuration = fittedCuration;
+      const behind = fittedCuration !== null && fittedCuration !== curationKey(state.excluded, state.excludedRanges);
       showError(
         "Too slow for this device.",
-        ` The last change was not fitted: ${error.message} The ${result ? "previous result stays on screen" : "page shows no result yet"}. ` +
+        (behind
+          ? ` The curation change is logged, but the model on screen does not include it yet: fitting it was too slow (${error.message}). `
+          : ` The last change was not fitted: ${error.message} The ${result ? "previous result stays on screen" : "page shows no result yet"}. `) +
           "Try fewer folds (not leave-one-out), PLS instead of PCR, a narrower window or a lighter preprocessing.",
+        behind ? { id: "refit", label: "Fit again with the curation", run: () => compute() } : null,
       );
       return false;
     }
@@ -5193,7 +5211,13 @@ async function start(saved) {
   // beer is drawn in a chart, and what is on screen.
   globalThis.patworksPage = {
     // The curation invariant (the exclusions in use are the replay of the log), checked now; and how often it was checked.
-    invariant: () => ({ ok: checkInvariant("a check from outside") && (result?.request?.revision !== revision || checkShownModel("a check from outside")), checks: invariantChecks }),
+    // modelBehindLog: no fit is under way and the model on screen was fitted
+    // with other exclusions than the log's (a curation fit that was too slow).
+    invariant: () => ({
+      ok: checkInvariant("a check from outside") && (result?.request?.revision !== revision || checkShownModel("a check from outside")),
+      checks: invariantChecks,
+      modelBehindLog: Boolean(result?.request) && !computing && curationKey(result.request.excluded, result.request.excludedRanges) !== curationKey(state.excluded, state.excludedRanges),
+    }),
     // Every line of a log, as the page writes it (a long log draws only what is in view).
     // A log as the CSV file Download the log (CSV) gives.
     logCsv: (which) => logCsv(which),

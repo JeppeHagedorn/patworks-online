@@ -87,8 +87,8 @@ polynomial order 2–4 and derivative 0 (smoothing), 1 or 2, `PaddingMode`
 derivative 1 or 2), and the **scaling** of the variables that reach the
 model (*Mean-centre*, which is what PLS and PCR do anyway; *Autoscale*,
 `StandardScaler`; *Pareto*, `ParetoScaler`). The smoothing select names the
-method and the derivative together (*SG smoothing*, *SG 1st derivative*, …,
-*NW 2nd derivative*). Each slot shows a select with only the options of its
+method and the derivative together (*SG smoothing*, *SG 1st deriv.*, …,
+*NW 2nd deriv.*). Each slot shows a select with only the options of its
 choice next to it, the four slots in one row from iPad landscape widths up
 (two per row below); every control is 44 px tall. The line under the card
 names the steps in order and the model, which steps are refitted in every
@@ -195,7 +195,10 @@ for large studies. A request that takes the worker more than two minutes
 is stopped and refused with a message ("Too slow for this device"); the
 previous result stays on screen, and the request is never run again on the
 page's own thread, where it would freeze the tab. Only a worker that
-crashes or cannot start hands its work to the page.
+crashes or cannot start hands its work to the page. A curation decision
+whose fit is stopped this way stays in the log (the log only grows): the
+page then says that the model on screen does not include it yet and offers
+*Fit again with the curation*; the next fit of any change includes it.
 
 ## Curation
 
