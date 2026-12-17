@@ -128,47 +128,59 @@ Opening a saved analysis takes its exclusions, and every change it makes
 (each sample or range excluded or restored, also when a version 1 file
 restores everything) is logged as a decision of this browser "by opening"
 that file, with testSeen and, once test results have been seen, in the
-blind-mode log. The file's own logs are history from elsewhere: their
-entries are added marked with the file's name and never change or displace
-an entry this browser holds. A file entry with the time and subject of a
-held entry but another content (a changed reason, testSeen cleared, another
-model text) is added beside it and marked as differing; an entry dated more
-than a day ahead of this device's clock (a colleague's clock may run fast)
-is added and marked "dated ahead of this device's clock". There is no count
-limit: this browser's own entries are never dropped, so none can be pushed
-out. A file with an entry the page cannot read is refused whole (nothing
-changes), so whatever is copied can be saved again in full. Copied entries
-never change what is excluded, also from a file without a name.
+blind-mode log. Nothing of the file (its blind state, its log entries, its
+changes, the models it shows) is stored until it has been fitted, and then
+all of it in one write; a file refused on the way changes nothing in
+storage.
 
-Every entry this browser records carries its id, a random token kept in
-storage (`patworks-online:device`). Entries that a file brings back from
-this same browser, for example after storage was full or cleared, return as
-its own; after storage was cleared the token is new, and such entries show
-"(from <file>; recorded by another browser, or by this one before its
-storage was cleared)".
+Every entry this browser records is signed: an HMAC-SHA256 of its content
+(time, sequence number, kind, sample or range, reason, testSeen, model)
+under a secret of 32 random bytes kept in this browser's storage
+(`patworks-online:secret`) and never written into any file. An entry that a
+file brings back counts as this browser's own only if its signature
+verifies (Save analysis, then open the file after storage was full or
+cleared: the entries return as they were). Every other entry of a file is a
+copied entry: marked with the file's name, "recorded by another browser, or
+by this one before its storage was cleared, or changed since" when it
+carries a signature that does not verify, "dated ahead of this device's
+clock" when it is more than a day ahead, and "differs from this browser's
+entry of the same time" when it has the time and subject of an entry held
+here but another content (a changed reason, testSeen cleared). Copied
+entries never change or displace an entry held here, and never decide what
+is excluded, the order of entries, whether test results were seen, whether
+this browser locked, or what it logs. A file with an entry the page cannot
+read is refused whole. Copied entries kept per study have a budget (500,000
+characters of storage, about 1 MB); a file that would go beyond it is
+refused whole, and *Remove copied entries* (under *Curation*) takes them
+out of this browser's storage (they stay in the files they came from).
+This browser's own entries have no limit.
 
-Each entry this browser records carries a sequence number after every entry
-it already holds, so the exclusions replay in the order the decisions were
-made even if the clock goes back, and two decisions in one millisecond stay
-two. Every write to storage is the union of what is stored and what the page
-holds, and a page that sees another tab write a record lacking entries it
-holds writes them back, so no entry is lost while any tab has it. The logs
-are stored under keys of their own (`…:exposures:v2`, `…:curation:v2`): a
-tab of an earlier version of the page left open rewrites `…:exposures` in
-its own format, which drops entry kinds it does not know and where entries
-came from, so the page only reads that key, taking entries such a tab adds
-as this browser's own (once each, by time, model and kind), and moves an
-earlier version's log over on its first start.
+Each own entry carries a sequence number after every own entry already
+held, so the exclusions replay in the order the decisions were made even if
+the clock goes back. Both logs and the blind state of a study are one stored
+record (`patworks-online:<study>:logs:v3`), so a decision, with its curation
+entry and its blind-mode entry, is one write: stored whole or not at all,
+and no other tab can see half of it; a decision that cannot be stored is not
+made, and the page says so. Every write is the union of what is stored and
+what the page holds, and a page that sees another tab write a record
+lacking entries it holds writes them back, so no entry is lost while any tab
+has it. A deliberate removal (copied entries, or the whole record after
+saving) starts a new generation of the record, which other tabs take instead
+of merging. Earlier builds' keys are read once to move their logs over; a
+tab of an earlier version of the page left open still writes the old
+`…:exposures`, and entries it adds there are taken as this browser's own,
+once each (by time, model and kind).
 
-A curation decision is stored whole or not at all: its curation entry and,
-when it goes there, its blind-mode entry, in one step; if either cannot be
-stored, the decision is not made and the page says so. When a write fails
-(storage full or unavailable), a warning under the tiles says which log was
-not stored, that a reload would lose the latest entries and to use *Save
-analysis*; until a write succeeds, exclusions and restores, and opening a
-saved analysis that would change the curation or add to the logs, are
-refused; entries of models shown stay on the page and go into saved
-analyses. The page tries the write again when it is hidden or closed.
+When a write fails (storage full or unavailable), a warning under the tiles
+says so, how much each study's logs take, whether anything is only on the
+page (entries of models shown since: *Save analysis* keeps them) or
+nothing was lost (what could not be stored was refused), and offers *Remove
+copied entries* and *Save analysis, then delete this study's stored logs*
+(opening the saved file again brings them back as this browser's own).
+Until a write succeeds, exclusions and restores, and opening a saved
+analysis that would change the curation or add to the logs, are refused.
+The page tries the write again when it is hidden or closed. Long logs show
+their latest 200 entries, and the rest on demand (*Show all*).
 
 ## Blind mode
 
@@ -951,9 +963,9 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the model is curated (samples or variables excluded): a page that does not know curation refuses a version 2 file instead of fitting another model. This page reads both. |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation. A page that does not know curation refuses a version 2 file instead of fitting another model or dropping the log. This page reads both. |
 | `settings` | `preprocess`, `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
-| `curation.log` | `[{ at, action, id or range, reason, testSeen }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored`. |
+| `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored`; `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. |
 
 A file without `excluded` (every file of version 1, such as those saved

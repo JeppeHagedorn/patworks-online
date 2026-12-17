@@ -220,7 +220,7 @@ main.stale .tiles, main.stale canvas, main.stale .share-list { opacity: 0.55; tr
 #exclude-id { max-width: 14em; text-overflow: ellipsis; }
 /* 16 px: Safari on iPad zooms into any text field set smaller. */
 #exclude-id-reason { font: 16px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 10px; width: 13em; max-width: 100%; }
-.curation-log { margin: 6px 0 2px; padding-left: 2.6em; font-variant-numeric: tabular-nums; max-height: 200px; overflow-y: auto; overflow-wrap: anywhere; }
+.curation-log ol, .blind-status ol { margin: 6px 0 2px; padding-left: 3.2em; font-variant-numeric: tabular-nums; max-height: 200px; overflow-y: auto; overflow-wrap: anywhere; }
 .curation .code-status:empty { display: none; }
 .selection p { overflow-wrap: anywhere; }
 
@@ -290,3 +290,7 @@ footer strong { color: var(--ink); font-weight: 600; }
 /* Long ids from files (in hints, the selection, the curation panel) wrap instead of widening the page. */
 .hint, .card-head > div, .selection p { min-width: 0; overflow-wrap: anywhere; }
 .curation .code-status, #file-status, #storage-warning { overflow-wrap: anywhere; }
+.show-all { height: 44px; margin-top: 6px; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.storage-actions button, #remove-copied { height: 44px; }
+.blind-status ol { max-height: 320px; overflow-y: auto; }

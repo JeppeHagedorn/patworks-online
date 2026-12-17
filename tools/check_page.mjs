@@ -914,8 +914,15 @@ const tapIn = async (target, chart, set, index) => {
   const point = await target.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
   await target.touchscreen.tap(point.x, point.y);
 };
-const curationLines = (target) => target.$$eval("#curation-log li", (items) => items.map((item) => item.textContent));
-const blindLines = (target) => target.$$eval("#blind-status li", (items) => items.map((item) => item.textContent));
+// Every entry of a log: long logs show their latest entries until "Show all" is pressed.
+const curationLines = async (target) => {
+  await target.evaluate(() => document.getElementById("curation-show-all")?.click());
+  return target.$$eval("#curation-log li", (items) => items.map((item) => item.textContent));
+};
+const blindLines = async (target) => {
+  await target.evaluate(() => document.getElementById("blind-show-all")?.click());
+  return target.$$eval("#blind-status li", (items) => items.map((item) => item.textContent));
+};
 const openIn = async (target, name, json) => {
   await target.evaluate(() => (document.getElementById("file-status").textContent = ""));
   await target.setInputFiles("#analysis-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)) });
@@ -955,11 +962,11 @@ check(
   "review 1: a file cannot rewrite a held entry: this browser's C7 entry and blind entry stay; the file's versions are added beside them, marked",
   [
     afterForge.includes(genuineCuration),
-    afterForge.some((t) => /decided before unblinding.*from forged\.json; differs from this browser's entry/.test(t)),
+    afterForge.some((t) => /decided before unblinding.*from forged\.json;.* differs from this browser's entry/.test(t)),
     blindAfterForge.includes(genuineBlind),
-    blindAfterForge.some((t) => /nothing excluded: sample excluded after test results were seen.*from forged\.json; differs/.test(t)),
+    blindAfterForge.some((t) => /nothing excluded: sample excluded after test results were seen.*from forged\.json;.* differs/.test(t)),
     /2 entries of its logs differ from this browser's entries of the same time/.test(forgedStatus),
-    JSON.parse(await rv.evaluate(() => localStorage.getItem("patworks-online:beer:curation:v2"))).log.some((e) => e.id === "C7" && e.testSeen === true && e.reason === "after the test set" && !e.imported),
+    JSON.parse(await rv.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v3"))).curation.some((e) => e.id === "C7" && e.testSeen === true && e.reason === "after the test set" && !e.imported),
   ],
   [true, true, true, true, true, true],
 );
@@ -1036,7 +1043,10 @@ check("review 4: tab B starts blind from storage", await tabB.textContent("#tile
 await tabA.locator("#reveal").tap();
 await tapIn(tabB, "predicted", "cal", 6);
 await tabB.locator("#exclude-sample").tap();
-const storedTabs = await tabB.evaluate(() => ({ curation: JSON.parse(localStorage.getItem("patworks-online:beer:curation:v2")), exposures: JSON.parse(localStorage.getItem("patworks-online:beer:exposures:v2")) }));
+const storedTabs = await tabB.evaluate(() => {
+  const record = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v3"));
+  return { curation: { log: record.curation }, exposures: record };
+});
 check(
   "review 4: an exclusion in tab B after tab A unblinded counts as after seeing the test set, in both logs",
   [storedTabs.curation.log.find((e) => e.id === "C7")?.testSeen, storedTabs.exposures.exposures.map((e) => e.how).filter((how) => how !== "seen after locking")],
@@ -1136,7 +1146,7 @@ for (const [label, options] of [["iPad portrait", { viewport: { width: 1024, hei
     const at = (k) => new Date(Date.UTC(2026, 0, 1, 0, 0, k)).toISOString();
     const log = Array.from({ length: 30 }, (_, k) => ({ at: at(k), action: "excluded", id: `C${k + 1}`, reason: k === 3 ? "x".repeat(200) : `reason ${k}`, testSeen: false }));
     log.push({ at: at(40), action: "variables excluded", range: [1380, 1520], reason: "", testSeen: false }, { at: at(41), action: "variables excluded", range: [1900, 1950], reason: "", testSeen: false });
-    localStorage.setItem("patworks-online:beer:curation:v2", JSON.stringify({ log }));
+    localStorage.setItem("patworks-online:beer:logs:v3", JSON.stringify({ v: 3, generation: 0, exposures: [], curation: log }));
   });
   await sz.reload();
   await sz.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
@@ -1218,7 +1228,12 @@ const exclude2 = async (target, id, reason = "") => {
   await target.locator("#exclude-id-button").click();
   await idle(target);
 };
-const storedOf = (target, kind) => target.evaluate((k) => JSON.parse(localStorage.getItem(`patworks-online:beer:${k}:v2`) ?? "null"), kind);
+// The stored record of a study (both logs and the blind state), with `log` for its curation log.
+const storedOf = (target, kind, studyKey = "beer") =>
+  target.evaluate((s) => {
+    const record = JSON.parse(localStorage.getItem(`patworks-online:${s}:logs:v3`) ?? "null");
+    return record && { ...record, log: record.curation };
+  }, studyKey);
 // 1: a colleague's file for the same model does not stand in for this browser's own record.
 const user = await r2Context.newPage();
 user.on("pageerror", (error) => errors.push(`review2: ${error.message}`));
@@ -1288,8 +1303,7 @@ const curationBefore = (await storedOf(user, "curation")).log;
 const exposuresBefore = await storedOf(user, "exposures");
 await user.evaluate(([c, x]) => {
   // A stale write from another tab: the newest entry of each log missing.
-  localStorage.setItem("patworks-online:beer:curation:v2", JSON.stringify({ log: c.slice(0, -1) }));
-  localStorage.setItem("patworks-online:beer:exposures:v2", JSON.stringify({ ...x, exposures: x.exposures.slice(0, -1) }));
+  localStorage.setItem("patworks-online:beer:logs:v3", JSON.stringify({ ...x, curation: c.slice(0, -1), exposures: x.exposures.slice(0, -1) }));
 }, [curationBefore, exposuresBefore]);
 await holder.waitForTimeout(800);
 await user.waitForTimeout(400);
@@ -1345,12 +1359,12 @@ check(
     (await fu.evaluate(() => globalThis.patworksPage.numbers())).excludedIds,
     /C7 was not excluded: this browser's storage is full or unavailable/.test(await fu.textContent("#curation-status")),
     await fu.isVisible("#storage-warning"),
-    /did not store the (curation|blind-mode) log.*Save analysis now/.test(await fu.textContent("#storage-warning")),
+    /could not store the blind-mode and curation logs.*Nothing was lost: what could not be stored was refused/.test(await fu.textContent("#storage-warning")),
   ],
   [[], true, true, true],
 );
 await fu.selectOption("#lv", "6");
-check("review2 3: a blind-mode entry that cannot be stored is kept on the page and named in the warning", [/6 LV.*seen after locking/.test((await blindLines(fu)).join("\n")), /blind-mode log/.test(await fu.textContent("#storage-warning"))], [true, true]);
+check("review2 3: a blind-mode entry that cannot be stored is kept on the page and named in the warning", [/6 LV.*seen after locking/.test((await blindLines(fu)).join("\n")), /only on this page and a reload would lose them; Save analysis keeps them/.test(await fu.textContent("#storage-warning"))], [true, true]);
 const fullSave = await saveFrom(fu);
 check("review2 3: Save analysis still keeps that entry", fullSave.blind.exposures.some((e) => /6 LV/.test(e.model)), true);
 await fu.evaluate(() => {
@@ -1432,7 +1446,7 @@ const fillStorage = (target, room = 0) =>
     }
   }, room);
 const freeStorage = (target) => target.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("junk")).forEach((k) => localStorage.removeItem(k)));
-const storedV2 = (target, kind, studyKey = "beer") => target.evaluate(([k, s]) => JSON.parse(localStorage.getItem(`patworks-online:${s}:${k}:v2`) ?? "null"), [kind, studyKey]);
+const storedV2 = storedOf;
 const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.numbers().excludedIds);
 
 // A: a refused decision is kept nowhere: it does not come back when another tab writes.
@@ -1589,7 +1603,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await tab.locator("#reveal").click();
   await tab.selectOption("#lv", "6");
   const kept = await saveFrom(tab);
-  await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:exposures:v2"));
+  await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v3"));
   await tab.reload();
   await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(tab);
@@ -1646,6 +1660,220 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     [/strip a leading apostrophe/.test(readme), /remove\nthe first character of a text cell only where it is an apostrophe followed by\n`=`, `\+`, `-`, `@`, a tab, a carriage return or another apostrophe/.test(readme), /`pw\.datasets\.fromCSV`\nreads spectra and cannot read them/.test(readme)],
     [false, true, true],
   );
+}
+
+// ------------------------------------------------------------------
+// Fourth review of curation (each of these failed on 6fd4c0b).
+// 1, 2: own entries are signed; an edited or forged entry is a copied one and steers nothing.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`review4 1: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  await exclude2(tab, "C7", "after the lock");
+  const own = await saveFrom(tab);
+  const sample = own.curation.log[0];
+  const macOk = await tab.evaluate(async (entry) => {
+    const hex = localStorage.getItem("patworks-online:secret");
+    const key = await crypto.subtle.importKey("raw", Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const text = JSON.stringify(["curation", entry.at, entry.seq ?? null, entry.action, entry.id ?? null, entry.range ?? null, entry.reason, entry.testSeen, entry.file ?? null]);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
+    return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("") === entry.mac;
+  }, sample);
+  check("review4 1: an own entry carries an HMAC-SHA256 under this browser's secret (as WebCrypto computes it), and the secret is in no file", [macOk, JSON.stringify(own).includes(await tab.evaluate(() => localStorage.getItem("patworks-online:secret")))], [true, false]);
+  const forged = structuredClone(own);
+  const early = new Date(Date.parse(sample.at) - 3600e3).toISOString();
+  // An exclusion of C9 dressed as this browser's own, backdated, before the reveal; and an own-looking blind entry with an absurd sequence number.
+  forged.curation.log.push({ ...sample, id: "C9", reason: "decided before unblinding", testSeen: false, at: early, seq: Number.MAX_SAFE_INTEGER });
+  forged.blind.exposures.push({ ...forged.blind.exposures[0], how: "seen after locking", model: "SNV, 400–2250 nm, 5 LV, venetian blinds (5 folds), without C7", key: "snv|400|2250|venetian|5||5|forged", seq: Number.MAX_SAFE_INTEGER });
+  await openIn(tab, "forged-own.json", forged);
+  const afterForged = await storedOf(tab, "curation");
+  const freshTab = await context.newPage();
+  await ready(freshTab, `${origin}/?lv=4`);
+  check(
+    "review4 1: an edited copy of this browser's own file cannot add an exclusion: the forged entry is copied (marked) and drives nothing",
+    [
+      afterForged.log.filter((e) => e.id === "C9").map((e) => [e.imported, e.testSeen]),
+      await excludedNow(freshTab),
+      (await curationLines(tab)).some((t) => /^C9 excluded \(“decided before unblinding”\).*from forged-own\.json; recorded by another browser/.test(t)),
+    ],
+    [[["forged-own.json", false]], ["C7"], true],
+  );
+  await freshTab.close();
+  for (const lv of ["5", "6", "5"]) await tab.selectOption("#lv", lv);
+  const ownViews = (await storedOf(tab, "exposures")).exposures.filter((e) => !e.imported && /seen after locking/.test(e.how)).map((e) => /(\d+) LV/.exec(e.model)[1]);
+  check(
+    "review4 2: a forged sequence number orders nothing: every later view is logged as this browser's own, in order",
+    [ownViews.slice(-3), (await storedOf(tab, "exposures")).exposures.filter((e) => !e.imported).every((e) => Number.isSafeInteger(e.seq ?? 0) && (e.seq ?? 0) < Number.MAX_SAFE_INTEGER)],
+    [["5", "6", "5"], true],
+  );
+  await context.close();
+}
+// Copied entries never make this browser's views "after locking" (it never locked).
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const colleagueContext2 = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const colleague2 = await colleagueContext2.newPage();
+  await ready(colleague2, `${origin}/?lv=4&blind=1`);
+  await colleague2.locator("#reveal").click();
+  const theirs = await saveFrom(colleague2);
+  await colleagueContext2.close();
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4`);
+  await openIn(tab, "colleagues-lock.json", { ...theirs, blind: { ...theirs.blind, blind: false, revealed: false } });
+  await tab.selectOption("#lv", "6");
+  check(
+    "review4: a colleague's copied 'locked' does not make this browser's own views 'seen after locking'",
+    (await storedOf(tab, "exposures")).exposures.filter((e) => !e.imported).map((e) => e.how),
+    ["shown by opening a saved analysis", "seen without locking"],
+  );
+  await context.close();
+}
+// 3: one write per decision: a refused decision leaves nothing for another tab to copy.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabOne = await context.newPage();
+  const tabTwo = await context.newPage();
+  await ready(tabOne, `${origin}/?lv=4&blind=1`);
+  await tabOne.locator("#reveal").click();
+  await ready(tabTwo, `${origin}/?lv=4`);
+  await fillStorage(tabOne, 200);
+  await exclude2(tabOne, "C7");
+  await tabTwo.waitForTimeout(1000);
+  await freeStorage(tabOne);
+  await tabTwo.selectOption("#lv", "5");
+  await tabOne.waitForTimeout(500);
+  const stored3 = await storedOf(tabOne, "exposures");
+  check(
+    "review4 3: an exclusion refused in one tab leaves no blind-mode entry behind, also with another tab open",
+    [/C7 was not excluded/.test(await tabOne.textContent("#curation-status")), stored3.exposures.some((e) => /sample excluded/.test(e.how)), stored3.curation.length],
+    [true, false, 0],
+  );
+  await context.close();
+}
+// 4: a file refused for want of storage changes nothing in storage (not blind mode either).
+{
+  const blindFileContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const maker = await blindFileContext.newPage();
+  await ready(maker, `${origin}/?lv=4&blind=1`);
+  const blindFile = await saveFrom(maker);
+  await blindFileContext.close();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4`);
+  await tab.selectOption("#lv", "5");
+  const before4 = await tab.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v3"));
+  await fillStorage(tab);
+  const status4 = await openIn(tab, "blind-file.json", { ...blindFile, blind: { ...blindFile.blind, exposures: [...blindFile.blind.exposures, { at: new Date().toISOString(), how: "locked", model: "a colleague's lock", key: "c|1" }] } });
+  const after4 = await tab.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v3"));
+  await freeStorage(tab);
+  await tab.reload();
+  await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+  await idle(tab);
+  check(
+    "review4 4: a saved analysis refused because storage is full leaves storage as it was: blind mode stays off",
+    [/^blind-file\.json was not opened: this browser's storage is full/.test(status4), after4 === before4, await tab.isChecked("#blind"), await tab.textContent("#tile-rmsep")],
+    [true, true, false, "0.792"],
+  );
+  await context.close();
+}
+// 5: copied entries have a budget; they can be removed; the stored logs can be deleted after saving.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.accept());
+  tab.on("pageerror", (error) => errors.push(`review4 5: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  await exclude2(tab, "C7", "own");
+  const base = await saveFrom(tab);
+  const copiedEntries = (count, tag) =>
+    Array.from({ length: count }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), how: "seen after locking", model: `${tag} ${i} ${"m".repeat(180)}`, key: `${tag}${i}` }));
+  const tooMuch = { ...base, blind: { ...base.blind, exposures: [...base.blind.exposures, ...copiedEntries(2500, "big")] } };
+  const tooMuchStatus = await openIn(tab, "too-much.json", tooMuch);
+  check(
+    "review4 5: a file whose copied entries would pass this study's budget is refused whole, saying how to make room",
+    [/^too-much\.json was not opened: it would bring the entries copied from saved analyses that this browser keeps for beer to \d+ kB, more than the 1000 kB allowed\. Remove copied entries/.test(tooMuchStatus), (await storedOf(tab, "exposures")).exposures.filter((e) => e.imported).length],
+    [true, 0],
+  );
+  const some = { ...base, blind: { ...base.blind, exposures: [...base.blind.exposures, ...copiedEntries(1003, "some")] } };
+  await openIn(tab, "some.json", some);
+  const otherTab = await context.newPage();
+  await ready(otherTab, `${origin}/?lv=4`);
+  check("review4 5: within the budget the file's 1003 entries are taken", (await storedOf(tab, "exposures")).exposures.filter((e) => e.imported === "some.json").length, 1003);
+  await tab.locator("#remove-copied").click();
+  await idle(tab);
+  await otherTab.selectOption("#lv", "6"); // the other tab, which held the copied entries, writes
+  await tab.waitForTimeout(500);
+  const afterRemove = await storedOf(tab, "exposures");
+  check(
+    "review4 5: Remove copied entries takes them out of storage for good (another tab does not write them back); own entries stay",
+    [afterRemove.exposures.filter((e) => e.imported).length, afterRemove.exposures.some((e) => e.how === "locked"), afterRemove.curation.some((e) => e.id === "C7"), afterRemove.generation >= 1],
+    [0, true, true, true],
+  );
+  await otherTab.close();
+  // The storage warning: how much each study uses, and the two actions.
+  await fillStorage(tab);
+  await exclude2(tab, "C9");
+  const warning5 = await tab.textContent("#storage-warning");
+  check(
+    "review4 5: the storage warning says what each study's logs take and offers to save and delete them",
+    [/Stored logs: beer \d+ kB/.test(warning5), /Nothing was lost: what could not be stored was refused/.test(warning5), await tab.locator("#storage-warning button", { hasText: "Save analysis, then delete this study's stored logs" }).count()],
+    [true, true, 1],
+  );
+  const [kept5] = await Promise.all([tab.waitForEvent("download"), tab.locator("#storage-warning button", { hasText: "Save analysis, then delete" }).click()]);
+  await idle(tab);
+  const keptJson = JSON.parse(await readFile(await kept5.path(), "utf8"));
+  await freeStorage(tab);
+  const deleted = await storedOf(tab, "exposures");
+  await openIn(tab, "kept-before-delete.json", keptJson);
+  const restored5 = await storedOf(tab, "exposures");
+  check(
+    "review4 5: after saving, the stored logs are deleted; opening the saved file brings them back as this browser's own",
+    [
+      // Deleted: no curation entry and no entry of before (the model shown since may be logged anew).
+      [deleted.curation.length, deleted.exposures.filter((e) => e.how === "locked" || /sample excluded/.test(e.how)).length],
+      restored5.curation.filter((e) => e.id === "C7" && e.action === "excluded" && !e.file).map((e) => e.imported ?? "own"),
+      restored5.exposures.filter((e) => e.how === "locked").map((e) => e.imported ?? "own"),
+      await excludedNow(tab),
+    ],
+    [[0, 0], ["own"], ["own"], ["C7"]],
+  );
+  await context.close();
+}
+// 6: long logs: the latest entries are drawn, the rest on demand; an interaction stays quick.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}/sw.js`);
+  await tab.evaluate(() => {
+    const exposures = Array.from({ length: 5000 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), seq: Date.UTC(2026, 0, 1) + i * 1000, how: "seen after locking", model: `model ${i}`, key: `k${i}` }));
+    const curation = Array.from({ length: 5000 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), seq: Date.UTC(2026, 0, 1) + i * 1000, action: i % 2 ? "restored" : "excluded", id: "C3", reason: "", testSeen: true }));
+    localStorage.setItem("patworks-online:beer:logs:v3", JSON.stringify({ v: 3, generation: 0, audit: true, blind: false, revealed: false, exposures, curation }));
+  });
+  await ready(tab, `${origin}/?lv=4`);
+  const start6 = Date.now();
+  for (const lv of ["5", "6", "7", "8", "9"]) await tab.selectOption("#lv", lv);
+  const elapsed6 = Date.now() - start6;
+  check(
+    `review4 6: with 5000 entries in each log, only the latest 200 are drawn until Show all, and five changes of LV take ${elapsed6} ms (under 6 s)`,
+    [await tab.locator("#blind-status li").count(), await tab.locator("#curation-log li").count(), await tab.locator("#blind-show-all").count(), elapsed6 < 6000],
+    [200, 200, 1, true],
+  );
+  await context.close();
+}
+// 7: any curation record makes the file version 2, so the live page refuses it instead of dropping the log.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4`);
+  await exclude2(tab, "C7");
+  await tab.locator('#curation-list button[data-key="restore:C7"]').click();
+  await idle(tab);
+  const undone = await saveFrom(tab);
+  check("review4 7: a file with a curation log but nothing excluded now is version 2", [undone.version, undone.curation.log.length, undone.settings.excluded.length], [2, 2, 0]);
+  await context.close();
 }
 
 // Locking while a newer fit is pending logs the model whose results were on
