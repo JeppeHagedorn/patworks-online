@@ -401,6 +401,163 @@ check(
 );
 const gappy = pw.datasets.fromCSV("id,y,1,2,3\na,1.5,1,2,3\nb,2.5,2,NA,1\nc,3.1,3,1,2\n");
 typed("a missing value read from CSV is refused at fit, naming the row: NON_FINITE", await expectError("NON_FINITE", () => pw.pipeline(pw.pls({ components: 1 })).fit(gappy)));
+// Sample selection (patworks.modelSelection.selectSamples) through the API:
+// PATworks' hand cases, typed errors, and every case of the independent
+// NumPy reference (tools/make_sample_selection_reference.py), indices exact.
+console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
+{
+  const tiny = (values, extra = {}) =>
+    new pw.Dataset({
+      name: "tiny",
+      axis: Float64Array.from([1]),
+      axisName: "x",
+      axisUnit: "",
+      responseName: "y",
+      responseUnit: "",
+      X: Float64Array.from(values),
+      y: new Float64Array(values.length),
+      ids: values.map((_, i) => "abcdefghij"[i]),
+      roles: values.map(() => "calibration"),
+      sourceRows: values.map((_, i) => i),
+      ...extra,
+    });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const line = tiny([0, 1, 4, 8, 13, 20]);
+  const ks3 = await pw.selectSamples(line, { count: 3 });
+  const dx3 = await pw.selectSamples(line, { count: 3, method: "duplex" });
+  check(
+    "hand case [0 1 4 8 13 20], 3: rows 1 4 6, picked 1 6 4; DUPLEX the same rows",
+    same([ks3.ids, ks3.order, ks3.testIds, ks3.positions, dx3.ids, dx3.testIds], [["a", "d", "f"], ["a", "f", "d"], ["b", "c", "e"], [0, 3, 5], ["a", "d", "f"], ["b", "c", "e"]]) ? 0 : 1,
+    0,
+  );
+  const one = await pw.selectSamples(line, { count: 1 });
+  const ties = await pw.selectSamples(new pw.Dataset({ ...tiny([1, 1, 1, 1, 1]), axis: Float64Array.from([1, 2, 3]), X: new Float64Array(15).fill(1) }), { count: 3 });
+  const subset = await pw.selectSamples(line, { count: 2, included: ["f", "b", "d"] });
+  const grouped = await pw.selectSamples(tiny([0, 0.2, 4, 4.2, 10, 10.2], { groups: ["1", "1", "2", "2", "3", "3"] }), { count: 2, by: "group" });
+  check(
+    "one row: farthest from the centroid; duplicates: earlier rows; included rows; whole groups",
+    same([one.ids, ties.order, subset.ids, subset.testIds, subset.excludedIds, grouped.ids, grouped.groups, grouped.testIds], [["f"], ["a", "b", "c"], ["b", "f"], ["d"], ["a", "c", "e"], ["a", "b", "e", "f"], ["1", "3"], ["c", "d"]]) ? 0 : 1,
+    0,
+  );
+  const none = await pw.selectSamples(line, { count: 0 });
+  const all = await pw.selectSamples(line, { count: 6, method: "duplex" });
+  check("count 0 and count = every row", none.ids.length === 0 && none.testIds.length === 6 && all.ids.length === 6 && all.testIds.length === 0 ? 0 : 1, 0);
+  check("Kennard-Stone warns that its leftover test rows are interior", /optimistic/.test(ks3.warnings[0] ?? "") && dx3.warnings.length === 0 ? 0 : 1, 0);
+  typed("count above the candidates: SELECTION_COUNT", await expectError("SELECTION_COUNT", () => pw.selectSamples(line, { count: 7 })));
+  typed("a group cut by included: PARTIAL_GROUP", await expectError("PARTIAL_GROUP", () => pw.selectSamples(tiny([1, 2, 3, 4, 5, 6], { groups: ["1", "1", "2", "2", "3", "3"] }), { count: 1, by: "group", included: ["a", "c", "d", "e", "f"] })));
+  typed("a misspelt option: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(line, { count: 2, metod: "duplex" })));
+  typed("an unknown method: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(line, { count: 2, method: "random" })));
+  typed("scores without components: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(line, { count: 2, on: "scores" })));
+  typed("an unknown included id: UNKNOWN_ID", await expectError("UNKNOWN_ID", () => pw.selectSamples(line, { count: 1, included: ["z"] })));
+  typed("by group without groups: NO_GROUPS", await expectError("NO_GROUPS", () => pw.selectSamples(line, { count: 1, by: "group" })));
+  typed("a missing value: NON_FINITE", await expectError("NON_FINITE", () => pw.selectSamples(tiny([0, NaN, 2]), { count: 1 })));
+  typed("a flat spectrum before SNV: FLAT_SPECTRUM", await expectError("FLAT_SPECTRUM", () => pw.selectSamples(new pw.Dataset({ ...beer, X: beer.X.map((v, k) => (k < beer.cols ? 1 : v)) }), { count: 3, steps: [pw.snv()] })));
+
+  // Review findings: no silent wrap-around of count or components at the
+  // wasm boundary, role names checked as own keys, no trap on rows*cols
+  // overflow, and rows outside `included` never checked or transformed.
+  const groupedLine = tiny([0, 0.2, 4, 4.2, 10, 10.2], { groups: ["1", "1", "2", "2", "3", "3"] });
+  typed("by group, count 2^32 + 1: SELECTION_COUNT (no wrap to 1)", await expectError("SELECTION_COUNT", () => pw.selectSamples(groupedLine, { count: 2 ** 32 + 1, by: "group" })));
+  typed("by group, count 2^32: SELECTION_COUNT (no wrap to 0)", await expectError("SELECTION_COUNT", () => pw.selectSamples(groupedLine, { count: 2 ** 32, by: "group" })));
+  typed("a cut group before a huge count: PARTIAL_GROUP, as PATworks", await expectError("PARTIAL_GROUP", () => pw.selectSamples(groupedLine, { count: 2 ** 32, by: "group", included: ["a", "c", "d"] })));
+  typed("components 2^32 + 2: COMPONENTS_UNAVAILABLE (no wrap to 2)", await expectError("COMPONENTS_UNAVAILABLE", () => pw.selectSamples(beer, { count: 3, on: "scores", components: 2 ** 32 + 2 })));
+  const rawError = (run) => {
+    try {
+      run();
+      return "no error";
+    } catch (error) {
+      return error instanceof WebAssembly.RuntimeError ? `trap: ${error.message}` : error.message;
+    }
+  };
+  const none32 = new Uint32Array(0);
+  const rawCount = rawError(() => wasm.selectSamples(Float64Array.from([0, 1, 4, 8, 13, 20]), 6, 1, 2 ** 32 + 1, "kennard-stone", Uint32Array.from([0, 0, 1, 1, 2, 2]), none32, false));
+  const rawFraction = rawError(() => wasm.selectSamples(Float64Array.from([0, 1, 4]), 3, 1, 1.5, "kennard-stone", none32, none32, false));
+  const rawHuge = rawError(() => wasm.selectSamples(new Float64Array(0), 65536, 65536, 1, "kennard-stone", none32, none32, false));
+  check(
+    "raw binding: count 2^32 + 1 and 1.5 refused, 65536 x 65536 with an empty buffer a JsError (not a trap)",
+    /SelectionCount/.test(rawCount) && /mustBeInteger/.test(rawFraction) && /patworks:arguments:Size/.test(rawHuge) ? 0 : 1,
+    0,
+  );
+  if (!/patworks:arguments:Size/.test(rawHuge)) console.log(`      ${rawCount} | ${rawFraction} | ${rawHuge}`);
+  const fourRows = tiny([0, 1, 5, 9]);
+  const fourSel = await pw.selectSamples(fourRows, { count: 2 });
+  const roleCodes = [];
+  for (const role of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+    for (const key of ["selected", "rest"]) {
+      try {
+        fourRows.assignRoles(fourSel, { [key]: role });
+        roleCodes.push("accepted");
+      } catch (error) {
+        roleCodes.push(error.code);
+      }
+    }
+  }
+  check("assignRoles refuses inherited names (constructor, toString, __proto__, ...): INVALID_OPTION", roleCodes.every((c) => c === "INVALID_OPTION") ? 0 : 1, 0);
+  const calIds = beer.ids.filter((id) => id.startsWith("C"));
+  const flatT20 = new pw.Dataset({ ...beer, X: beer.X.map((v, k) => (k >= (beer.rows - 1) * beer.cols ? 1 : v)) });
+  const nanT20 = new pw.Dataset({ ...beer, X: beer.X.map((v, k) => (k === (beer.rows - 1) * beer.cols + 3 ? NaN : v)), y: beer.y.map((v, i) => (i === beer.rows - 1 ? NaN : v)) });
+  const withFlat = await pw.selectSamples(flatT20, { count: 5, steps: [pw.snv()], included: calIds });
+  const onCal = await pw.selectSamples(flatT20.select(calIds), { count: 5, steps: [pw.snv()] });
+  const scoresFlat = await pw.selectSamples(flatT20, { count: 5, steps: [pw.snv()], on: "scores", components: 4, included: calIds });
+  const scoresCal = await pw.selectSamples(flatT20.select(calIds), { count: 5, steps: [pw.snv()], on: "scores", components: 4 });
+  const yNan = await pw.selectSamples(nanT20, { count: 5, on: "y", included: calIds });
+  const xNan = await pw.selectSamples(nanT20, { count: 5, included: calIds });
+  const yCal = await pw.selectSamples(beer.select(calIds), { count: 5, on: "y" });
+  const xCal = await pw.selectSamples(beer.select(calIds), { count: 5 });
+  check(
+    "rows outside included (flat T20, NaN in T20) are not checked: same picks as on the candidates alone",
+    same([withFlat.order, scoresFlat.order, yNan.order, xNan.order, withFlat.excludedIds.length], [onCal.order, scoresCal.order, yCal.order, xCal.order, 20]) ? 0 : 1,
+    0,
+  );
+  typed("…while a flat candidate is still refused: FLAT_SPECTRUM", await expectError("FLAT_SPECTRUM", () => pw.selectSamples(flatT20, { count: 2, steps: [pw.snv()], included: ["T20", "C1", "C2"] })));
+
+  const reference = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/sample_selection_reference.json", "utf8"));
+  let beerCases = 0;
+  let mismatches = [];
+  for (const c of reference.cases) {
+    const ids = (positions) => positions.map((i) => beer.ids[i]);
+    let got;
+    if (c.data.startsWith("beer")) {
+      beerCases++;
+      const data = c.groups ? new pw.Dataset({ ...beer, groups: c.groups }) : beer;
+      const options = {
+        count: c.count,
+        method: c.method,
+        scale: c.scale,
+        ...(c.data === "beer-snv" ? { steps: [pw.snv()] } : {}),
+        ...(c.data === "beer-snv-scores5" ? { steps: [pw.snv()], on: "scores", components: 5 } : {}),
+        ...(c.data === "beer-y" ? { on: "y" } : {}),
+        ...(c.groups ? { by: "group" } : {}),
+        ...(c.included ? { included: ids(c.included) } : {}),
+      };
+      const s = await pw.selectSamples(data, options);
+      got = [s.order, s.ids, s.testIds];
+      if (!same(got, [ids(c.order), ids(c.indices), ids(c.test)])) mismatches.push(`${c.data} ${c.method} ${c.count}`);
+    } else {
+      const rows = reference.datasets[c.data];
+      const out = wasm.selectSamples(Float64Array.from(rows.flat()), rows.length, rows[0].length, c.count, c.method, new Uint32Array(0), new Uint32Array(0), c.scale);
+      got = [Array.from(out.selectionOrder), Array.from(out.indices), Array.from(out.testIndices)];
+      out.free();
+      if (!same(got, [c.order, c.indices, c.test])) mismatches.push(`${c.data} ${c.method} ${c.count}`);
+    }
+  }
+  check(`NumPy reference: ${reference.cases.length} selections (${beerCases} on beer via the API), indices exact`, mismatches.length, 0);
+  if (mismatches.length) console.log(`      differ: ${mismatches.join("; ")}`);
+
+  // A DUPLEX split of all 60 beers into 40 calibration and 20 test rows.
+  const split = await pw.selectSamples(beer, { count: 40, method: "duplex", steps: [pw.snv()] });
+  const assigned = beer.assignRoles(split);
+  check(
+    "assignRoles: DUPLEX picks become calibration, the rest test; ids kept",
+    assigned.role("calibration").rows === 40 && assigned.role("test").rows === 20 && same(assigned.role("test").ids, split.testIds) && same(assigned.ids, beer.ids) ? 0 : 1,
+    0,
+  );
+  const fitSplit = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(assigned.role("calibration"));
+  const scoredSplit = await pw.evaluate(assigned.role("test"), await fitSplit.predict(assigned.role("test")));
+  fitSplit.dispose();
+  console.log(`      SNV-PLS4 on the DUPLEX split: RMSEP ${scoredSplit.rmse.toFixed(4)} % Plato over ${scoredSplit.n} test beers`);
+  typed("assignRoles to an unknown role: INVALID_OPTION", await expectError("INVALID_OPTION", () => beer.assignRoles(split, { rest: "validation" })));
+}
 console.log("");
 
 if (failures) {

@@ -10,6 +10,7 @@
 //! | [`pls2`]  | `PLS.m` for q >= 1 responses, IKPLS algorithms 1 and 2      |
 //! | [`pca`]   | `+patworks/+decomposition/PCA.m` (Solver="full")            |
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
+//! | [`selection`]| `+patworks/+modelSelection/selectSamples.m`              |
 //! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"`                 |
 //! | [`metrics`]| `+patworks/+metrics/{rmse,r2}.m`                           |
 //! | [`feature_selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` (PLS1) |
@@ -34,6 +35,7 @@ pub mod pipeline;
 pub mod pls;
 pub mod pls2;
 pub mod preprocess;
+pub mod selection;
 pub mod snv;
 pub mod specfun;
 pub mod splits;
@@ -50,5 +52,6 @@ pub use pca::Pca;
 pub use pcr::Pcr;
 pub use pls::Pls;
 pub use pls2::{Pls2, Pls2Options};
+pub use selection::{select_samples, Selection, SelectionMethod, SelectionOptions};
 pub use snv::snv;
 pub use splits::{make_fold_ids, SplitMethod};

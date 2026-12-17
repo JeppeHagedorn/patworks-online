@@ -233,6 +233,30 @@ export class Dataset {
       spectrum: this.X.slice(i * this.cols, (i + 1) * this.cols),
     };
   }
+
+  /**
+   * A copy with roles set from a selection (the result of selectSamples, or
+   * { ids, testIds }): its selected rows get the role `selected`
+   * ("calibration" by default), its test rows `rest` ("test"); other rows
+   * keep theirs. Ids do not change, so a beer "T3" may become calibration.
+   */
+  assignRoles(selection, { selected = "calibration", rest = "test" } = {}) {
+    for (const role of [selected, rest]) {
+      if (!Object.hasOwn(ROLE_PREFIX, role)) throw new PatworksError("INVALID_OPTION", `Roles must be "calibration" or "test"; got "${role}".`);
+    }
+    if (!Array.isArray(selection?.ids) || !Array.isArray(selection?.testIds)) {
+      throw new PatworksError("INVALID_OPTION", "assignRoles needs a selection with ids and testIds (the result of selectSamples).");
+    }
+    const position = new Map(this.ids.map((id, i) => [id, i]));
+    const roles = this.roles.slice();
+    for (const [ids, role] of [[selection.ids, selected], [selection.testIds, rest]]) {
+      for (const id of ids) {
+        if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `No row has the id "${id}".`);
+        roles[position.get(id)] = role;
+      }
+    }
+    return new Dataset({ ...this, roles });
+  }
 }
 
 export const datasets = {
@@ -789,6 +813,186 @@ export async function evaluate(dataset, predictions, { by } = {}) {
     groups: groups.length,
   };
   return scored;
+}
+
+// ------------------------------------------------------------------ sample selection
+
+const SELECTION_METHODS = ["kennard-stone", "duplex"];
+const SELECTION_SPACES = ["x", "scores", "y"];
+const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "scale", "by", "included"];
+
+/**
+ * Pick `count` rows of `dataset` that cover it evenly. Port of
+ * patworks.modelSelection.selectSamples. Kennard-Stone (Kennard and Stone
+ * 1969) starts with the two most distant rows and repeatedly adds the row
+ * farthest from those already chosen; DUPLEX (Snee 1977) picks calibration
+ * and test rows in turn, so that both sets span the data. Distances are
+ * Euclidean after centring (and, with `scale`, dividing each variable by its
+ * standard deviation); ties go to the earlier row.
+ *
+ * options:
+ *   count       rows to select (groups, with by: "group"); required
+ *   method      "kennard-stone" (default) or "duplex"
+ *   on          "x" (default): the spectra, after `steps`;
+ *               "scores": PCA scores of `components` components;
+ *               "y": the reference values
+ *   steps       preprocessing before the distances, e.g. [pw.snv()]
+ *   components  PCA components for on: "scores"
+ *   scale       divide each variable by its standard deviation (default false)
+ *   by          "group": select whole groups (dataset.groups) by their mean
+ *   included    ids of the candidate rows (default every row); a group must
+ *               be included or left out whole
+ * Steps, the PCA and the checks for missing values and flat spectra apply
+ * to the candidate rows only; rows outside `included` play no part (PATworks
+ * requires every row of X to be finite).
+ *
+ * Returns ids (selected, in dataset order), order (selected ids in the order
+ * they were picked), testIds (candidates not selected: DUPLEX's test set),
+ * excludedIds, positions (0-based rows, ascending), groups (selected groups
+ * in pick order, with by: "group") and warnings. Kennard-Stone selects the
+ * extreme rows, so the rows left over are interior and a test error on them
+ * is optimistic (a warning says so). dataset.assignRoles(selection) makes
+ * the selected rows calibration and the rest test.
+ */
+export async function selectSamples(dataset, options = {}) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", "selectSamples options must be an object, e.g. { count: 20 }.");
+  }
+  for (const key of Object.keys(options)) {
+    if (!SELECTION_OPTIONS.includes(key)) {
+      throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of selectSamples (${SELECTION_OPTIONS.join(", ")}).`);
+    }
+  }
+  const { count, method = "kennard-stone", on = "x", steps = [], components, scale = false, by, included } = options;
+  if (!SELECTION_METHODS.includes(method)) throw new PatworksError("INVALID_OPTION", `method must be "kennard-stone" or "duplex"; got "${method}".`);
+  if (!SELECTION_SPACES.includes(on)) throw new PatworksError("INVALID_OPTION", `on must be "x", "scores" or "y"; got "${on}".`);
+  if (!Number.isInteger(count) || count < 0) throw new PatworksError("INVALID_OPTION", `count must be a whole number of at least 0; got ${count}.`);
+  if (typeof scale !== "boolean") throw new PatworksError("INVALID_OPTION", `scale must be true or false; got ${scale}.`);
+  if (on === "scores" ? !Number.isInteger(components) || components < 1 : components !== undefined) {
+    throw new PatworksError("INVALID_OPTION", on === "scores" ? `on: "scores" needs a whole number of components, at least 1; got ${components}.` : `components applies to on: "scores" only.`);
+  }
+  if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || s.op === "pls1")) {
+    throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
+  }
+  if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
+  if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `selectSamples can select by "group" only, not "${by}".`);
+  if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Selecting by group needs a dataset with groups.");
+
+  // Candidate rows (positions, ascending).
+  let candidates = dataset.ids.map((_, i) => i);
+  if (included !== undefined) {
+    if (!Array.isArray(included) || !included.length) {
+      throw new PatworksError("INVALID_OPTION", "included must list the ids of at least one row; leave it out for every row.");
+    }
+    const position = new Map(dataset.ids.map((id, i) => [id, i]));
+    candidates = included.map((id) => {
+      if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `No row has the id "${id}".`);
+      return position.get(id);
+    });
+    if (new Set(candidates).size !== candidates.length) throw new PatworksError("INVALID_OPTION", "included lists a row more than once.");
+    candidates.sort((a, b) => a - b);
+  }
+  const codeOf = new Map();
+  const groupCodes = by === "group" ? Uint32Array.from(dataset.groups, (g) => (codeOf.has(g) ? codeOf.get(g) : (codeOf.set(g, codeOf.size), codeOf.size - 1))) : new Uint32Array(0);
+  // Count against the candidate units. With groups, a group that `included`
+  // cuts is refused first (by the engine), in PATworks' order.
+  if (by === "group") {
+    const isCandidate = new Uint8Array(dataset.rows);
+    candidates.forEach((i) => (isCandidate[i] = 1));
+    const inside = new Set(candidates.map((i) => dataset.groups[i]));
+    const cut = dataset.groups.some((g, i) => inside.has(g) && !isCandidate[i]);
+    if (!cut && count > inside.size) {
+      throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${inside.size} candidate groups.`);
+    }
+  } else if (count > candidates.length) {
+    throw new PatworksError("SELECTION_COUNT", `count (${count}) exceeds the ${candidates.length} candidate rows.`);
+  }
+
+  // The coordinates the distances are measured in, computed for the
+  // candidate rows only: rows outside `included` are never checked,
+  // preprocessed or projected (a flat or missing spectrum there is no error).
+  const fitRows = candidates.length === dataset.rows ? dataset : dataset.take(candidates);
+  let Xc;
+  let cols;
+  if (on === "y") {
+    const bad = fitRows.ids.filter((_, i) => !Number.isFinite(fitRows.y[i]));
+    if (bad.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${bad.join(", ")}.`, { ids: bad });
+    Xc = Float64Array.from(fitRows.y);
+    cols = 1;
+  } else {
+    requireFinite(fitRows);
+    Xc = fitRows.X;
+    cols = fitRows.cols;
+    if (steps.length) {
+      const prepared = fitPreprocessing(steps, fitRows);
+      prepared.handle?.free();
+      Xc = prepared.X;
+      cols = prepared.cols;
+    }
+    if (on === "scores") {
+      const limit = Math.min(fitRows.rows, cols);
+      if (components > limit) {
+        throw new PatworksError("COMPONENTS_UNAVAILABLE", `components (${components}) exceeds min(candidate rows, variables) = ${limit}.`);
+      }
+      const pca = engineCall("COMPONENTS_UNAVAILABLE", () => engine.PcaModel.fit(Xc, fitRows.rows, cols, components));
+      try {
+        Xc = pca.scores;
+        cols = components;
+      } finally {
+        pca.free();
+      }
+    }
+  }
+  // Every row for the engine; rows outside `included` are zeros, which it
+  // never uses (the centre and distances come from the candidates alone).
+  let X = Xc;
+  if (fitRows !== dataset) {
+    X = new Float64Array(dataset.rows * cols);
+    candidates.forEach((row, k) => X.set(Xc.subarray(k * cols, (k + 1) * cols), row * cols));
+  }
+
+  let out;
+  try {
+    out = engine.selectSamples(X, dataset.rows, cols, count, method, groupCodes, Uint32Array.from(candidates), scale);
+  } catch (error) {
+    const message = error?.message ?? String(error);
+    const code = /SelectionCount/.test(message)
+      ? "SELECTION_COUNT"
+      : /PartialSelectionGroup/.test(message)
+        ? "PARTIAL_GROUP"
+        : /SelectionNumerics/.test(message)
+          ? "SELECTION_NUMERICS"
+          : "SELECTION_FAILED";
+    throw new PatworksError(code, message);
+  }
+  try {
+    const positions = Array.from(out.indices);
+    const order = Array.from(out.selectionOrder, (i) => dataset.ids[i]);
+    const testIds = Array.from(out.testIndices, (i) => dataset.ids[i]);
+    const names = [...codeOf.keys()];
+    const labels = out.unitLabels;
+    const warnings =
+      method === "kennard-stone" && count > 0 && testIds.length
+        ? ["Kennard-Stone selects the most extreme rows, so the rows left over are interior: a test error on them is optimistic."]
+        : [];
+    return {
+      method,
+      on,
+      count,
+      scale,
+      ...(on === "scores" ? { components } : {}),
+      ...(steps.length ? { steps: steps.slice() } : {}),
+      ...(by === "group" ? { by, groups: Array.from(out.unitSelectionOrder, (u) => names[labels[u]]) } : {}),
+      ids: positions.map((i) => dataset.ids[i]),
+      order,
+      testIds,
+      excludedIds: Array.from(out.excludedIndices, (i) => dataset.ids[i]),
+      positions,
+      warnings,
+    };
+  } finally {
+    out.free();
+  }
 }
 
 // ------------------------------------------------------------------ monitoring

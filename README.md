@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 317 kB of WebAssembly (127 kB gzipped) and 57 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need.) |
+| How big is it? | 396 kB of WebAssembly (155 kB gzipped) and 73 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -163,6 +163,49 @@ of latent variables at once for the plots; `patworks.js` fits one model at a
 time. Both are thin layers over the same WebAssembly engine, and the checks
 hold them to the same numbers (*Run it here*, `check_wasm`, `check_page`), but
 they are two layers, not one.
+
+## Sample selection: Kennard-Stone and DUPLEX
+
+`pw.selectSamples(dataset, options)` ports
+`patworks.modelSelection.selectSamples`: it picks `count` rows that cover
+the data evenly, to choose which samples to send for reference analysis or
+to split a study into calibration and test sets that span the same range.
+Kennard-Stone (Kennard and Stone 1969) starts with the two most distant rows
+and repeatedly adds the row farthest from those already chosen; DUPLEX (Snee
+1977) does the same for a calibration and a test set in turn.
+
+```js
+const split = await pw.selectSamples(beer, { count: 40, method: "duplex", steps: [pw.snv()] });
+split.ids;        // the 40 selected, in dataset order; split.order: in pick order
+split.testIds;    // the other 20 (DUPLEX's test set)
+const designed = beer.assignRoles(split);   // selected -> calibration, rest -> test
+const cal = designed.role("calibration");
+// Also: { on: "scores", components: 5 } (PCA scores), { on: "y" } (the
+// reference values), { scale: true }, { by: "group" } (whole batches, by
+// their mean spectra), { included: ids } (the candidate rows).
+```
+
+As in PATworks: Euclidean distances after centring on the candidates' mean
+(with `scale`, each variable divided by its standard deviation); one row is
+the row farthest from the centroid; ties go to the earlier row (the first
+pair in row order, then the first of the farthest), so the result never
+depends on chance. `assignRoles` keeps every id, so a beer `T3` can become
+calibration. With `included`, only the candidate rows are checked,
+preprocessed and projected: a flat or missing spectrum (or reference value)
+outside them is no error, unlike PATworks, which requires every row of X to
+be finite. Kennard-Stone puts the extreme rows in the selection, so the
+rows left over are interior and a test error on them is optimistic; the
+result's `warnings` say so, as PATworks' help does.
+
+Checked: every hand case of PATworks' `SampleSelectionExpansionTest`, in
+Rust and through the API, and 68 selections from an independent NumPy
+implementation of the two papers (`tools/make_sample_selection_reference.py`:
+beer raw, after SNV, as PCA scores and as extract values; groups, included
+rows, scaling; synthetic data full of exact ties and duplicated rows), every
+index equal, natively and in WebAssembly. At the glucose study's shape (786
+× 2729) either method takes about 0.3 s natively and 0.35–0.4 s in
+WebAssembly under Node, whatever the count: nearly all of it is the 786 ×
+786 distance matrix.
 
 ## Outliers: Hotelling T², Q residuals, DModX
 
