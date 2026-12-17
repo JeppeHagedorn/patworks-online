@@ -467,8 +467,8 @@ node tools/check_glucose.mjs
   (native), `tools/bench_wasm.mjs` (Node), `tools/bench_browser.mjs`
   (Chromium, through `web/bench.html`), `tools/bench_python.py` (NumPy,
   ikpls, scikit-learn) on the same data, and `tools/bench_report.mjs`, which
-  writes the tables. `examples/pca_routes.rs` measures PCA's two routes
-  against each other.
+  writes the tables. `examples/pca_routes.rs` measures PCA's routes
+  against the exact SVD, on spectra and on adversarial spectra.
 
 ## Layout
 
@@ -491,6 +491,7 @@ node tools/check_glucose.mjs
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
+| `krylov` | (none: a faster route to the same PCA) | Leading singular triplets: block Golub–Kahan–Lanczos with full reorthogonalisation from a fixed-seed start, Rayleigh–Ritz on the data, residual-based stopping rule. |
 | `topsvd` | (none: a faster route to the same PCA) | Leading singular triplets: cross-product, tridiagonalisation, bisection, inverse iteration, Rayleigh–Ritz on the data. |
 | `splits` | `modelSelection.makeSplits` | Venetian blinds, contiguous blocks, leave-one-out and shuffled k-fold, row-wise. |
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
@@ -512,11 +513,16 @@ identifiers. Indices and fold numbers are 0-based.
   components from T².
 - **PCA of few components on large data takes a different route** from
   LAPACK's full SVD: the leading triplets only, with a Rayleigh–Ritz step on
-  the data (`topsvd.rs`). It agrees with the exact SVD to about 10⁻¹³ on
-  singular values and scores and 2·10⁻¹¹ on loadings in the measured cases,
-  and is used only when its error bound (set by the gap between the last kept
-  and the first discarded singular value) is below 10⁻⁸. On this route the
-  noise variance is the summed squared residual of the kept components.
+  the data. First a block Lanczos route (`krylov.rs`, products with the data
+  only), used when it converges within a budget of the work below and its
+  error bound (the residuals of the kept triplets over the gap between the
+  last kept and the first discarded singular value, Wedin's theorem) is below
+  10⁻¹⁰; then the cross-product route (`topsvd.rs`), used when its bound,
+  ε·s₁²/(s_k² − s_{k+1}²), is below 10⁻⁸; else the exact SVD. Both agree
+  with the exact SVD to about 10⁻¹³ on singular values; on loadings, in the
+  measured cases, the Lanczos route to 10⁻¹³ and the cross-product route to
+  2·10⁻¹¹ (`examples/pca_routes.rs`). On these routes the noise variance is
+  the summed squared residual of the kept components.
 - **Preprocessing indices are 0-based** (`Indices`, `Features`, index
   `Start`/`End`); negative values count from the end in both. A
   `RangeSelector` with axis positions keeps the inclusive interval, as

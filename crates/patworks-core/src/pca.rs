@@ -14,6 +14,7 @@
 //! variance-fraction component count and missing-value handling.
 
 use crate::error::{Error, Result};
+use crate::krylov::{self, block_size, svd_krylov};
 use crate::matrix::{dot, Mat};
 use crate::svd::svd_partial;
 use crate::topsvd::svd_top;
@@ -22,13 +23,18 @@ use crate::topsvd::svd_top;
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[doc(hidden)]
 pub enum Route {
-    /// Leading triplets (`topsvd`) for few components of a large matrix,
-    /// unless the kept spectrum is too ill-conditioned for it; else exact.
+    /// For few components of a large matrix: the Krylov route when it
+    /// converges within its budget and meets its error bound, else the
+    /// cross-product route (`topsvd`) when the gap at the cut allows it, else
+    /// exact. Exact for everything else.
     Auto,
     /// The full Jacobi SVD (`svd::svd_partial`).
     Exact,
-    /// Always the leading-triplet route (tests and measurements).
+    /// Always the cross-product route (tests and measurements).
     Top,
+    /// The Krylov route (`krylov`) with Auto's budget, falling back to exact
+    /// only when it does not converge (tests and measurements).
+    Krylov,
 }
 
 /// Leading `count` singular triplets and the total sum of squares.
@@ -39,19 +45,40 @@ pub struct Decomposition {
     pub v: Mat,
     pub total_square: f64,
     /// Sum of the discarded squared singular values (exact route), or the
-    /// squared residual of the kept components (leading-triplet route).
+    /// squared residual of the kept components (leading-triplet routes).
     pub discarded_square: f64,
+    /// The route taken (`Exact`, `Top` or `Krylov`).
+    pub route: Route,
+    /// The Krylov route's bound on the error of the kept subspace (NaN when
+    /// it was not run or did not converge).
+    pub krylov_bound: f64,
 }
 
-/// Smallest `min(n, p)` for the leading-triplet route, and the largest share
+/// Smallest `min(n, p)` for the leading-triplet routes, and the largest share
 /// of it the kept components may be.
 const TOP_MIN_RANK: usize = 64;
 const TOP_MAX_SHARE: usize = 4;
-/// The route's subspace error is bounded by about
+/// The cross-product route's subspace error is bounded by about
 /// `eps * s_1^2 / (s_count^2 - s_{count+1}^2)`; above this bound the exact
 /// route is used instead. Measured errors sit about 1000 times below the
 /// bound (examples/pca_routes.rs), so loadings stay near 1e-11 or better.
 const TOP_MAX_BOUND: f64 = 1e-8;
+/// The Krylov route's budget is the largest dimension whose estimated cost
+/// (`krylov::cost`) stays within this share of the cross-product route's; it
+/// is tried when that allows this many blocks, and it gives up beyond it (or
+/// early, when its residuals fall too slowly), leaving the cross-product
+/// route to follow at no more than about twice its own cost.
+const KRYLOV_SHARE: f64 = 1.0;
+const KRYLOV_MIN_BLOCKS: usize = 3;
+/// The Krylov route's kept subspace has an error of at most
+/// `||R|| / (s_count - s_{count+1} - ||R'||)` (Wedin's theorem; R the
+/// residuals of the kept triplets, R' with the next one, s_{count+1} the next
+/// Ritz value). Above this bound the next route is used. Measured errors sit
+/// 100 times or more below it (examples/pca_routes.rs). The residuals must be
+/// at rounding level (at most `KRYLOV_MAX_RESIDUAL * s_1`), so that within
+/// the subspace each vector is as well determined as by the exact route.
+const KRYLOV_MAX_BOUND: f64 = 1e-10;
+const KRYLOV_MAX_RESIDUAL: f64 = 1e-14;
 
 #[doc(hidden)]
 pub fn decompose(centered: &Mat, count: usize, route: Route) -> Decomposition {
@@ -83,11 +110,48 @@ pub fn decompose(centered: &Mat, count: usize, route: Route) -> Decomposition {
 }
 
 fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition {
-    let max_rank = centered.rows.min(centered.cols);
+    let (m, n) = (centered.rows, centered.cols);
+    let max_rank = m.min(n);
+    let few = max_rank >= TOP_MIN_RANK && count * TOP_MAX_SHARE <= max_rank;
+    if route == Route::Krylov || route == Route::Auto && few {
+        // The cross-product route costs about k^2 l / 2 + 4 k^3 / 3 (k, l the
+        // smaller and larger dimension).
+        let (k, l) = (max_rank as f64, m.max(n) as f64);
+        let allowed = KRYLOV_SHARE * (k * k * l / 2.0 + 4.0 * k * k * k / 3.0);
+        let block = block_size(count);
+        let budget = (block..=max_rank)
+            .take_while(|&d| krylov::cost(m, n, block, d) <= allowed)
+            .last()
+            .unwrap_or(0);
+        if route == Route::Krylov || budget >= KRYLOV_MIN_BLOCKS * block {
+            if let Some(found) = svd_krylov(centered, count, budget) {
+                let all: f64 = found.residuals.iter().map(|r| r * r).sum::<f64>().sqrt();
+                let kept: f64 = found.residuals[..count]
+                    .iter()
+                    .map(|r| r * r)
+                    .sum::<f64>()
+                    .sqrt();
+                let largest = found.residuals[..count].iter().cloned().fold(0.0, f64::max);
+                let gap = found.s[count - 1] - found.next - all;
+                let bound = kept / gap;
+                let accurate = found.s.iter().all(|s| s.is_finite())
+                    && found.s[count - 1] > 0.0
+                    && gap > 0.0
+                    && bound.is_finite()
+                    && bound <= KRYLOV_MAX_BOUND
+                    && largest <= KRYLOV_MAX_RESIDUAL * found.s[0];
+                if route == Route::Krylov || accurate {
+                    let mut out = from_triplets(centered, found.u, found.s, found.v, Route::Krylov);
+                    out.krylov_bound = bound;
+                    return out;
+                }
+            }
+        }
+    }
     let wants_top = match route {
-        Route::Exact => false,
+        Route::Exact | Route::Krylov => false,
         Route::Top => true,
-        Route::Auto => max_rank >= TOP_MIN_RANK && count * TOP_MAX_SHARE <= max_rank,
+        Route::Auto => few,
     };
     if wants_top {
         let top = svd_top(centered, count);
@@ -100,36 +164,7 @@ fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition
             && bound > 0.0
             && bound <= TOP_MAX_BOUND;
         if route == Route::Top || accurate {
-            // The discarded share as the residual of the kept components,
-            // summed directly: total minus kept would cancel when the noise is
-            // small next to the signal.
-            let mut discarded_square = 0.0;
-            let mut total_square = 0.0;
-            let us: Vec<Vec<f64>> = (0..count)
-                .map(|a| top.u.column(a).iter().map(|u| u * top.s[a]).collect())
-                .collect();
-            let vt: Vec<Vec<f64>> = (0..count).map(|a| top.v.column(a)).collect();
-            let mut fitted = vec![0.0; centered.cols];
-            for i in 0..centered.rows {
-                fitted.fill(0.0);
-                for a in 0..count {
-                    let weight = us[a][i];
-                    for (f, v) in fitted.iter_mut().zip(&vt[a]) {
-                        *f += weight * v;
-                    }
-                }
-                for (x, f) in centered.row(i).iter().zip(&fitted) {
-                    discarded_square += (x - f) * (x - f);
-                    total_square += x * x;
-                }
-            }
-            return Decomposition {
-                u: top.u,
-                s: top.s,
-                v: top.v,
-                total_square,
-                discarded_square,
-            };
+            return from_triplets(centered, top.u, top.s, top.v, Route::Top);
         }
     }
     let svd = svd_partial(centered, count);
@@ -140,6 +175,47 @@ fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition
         // As PATworks: the total and the discarded share from the singular values.
         total_square: svd.s.iter().map(|s| s * s).sum(),
         discarded_square: svd.s[count..].iter().map(|s| s * s).sum(),
+        route: Route::Exact,
+        krylov_bound: f64::NAN,
+    }
+}
+
+/// A decomposition from leading triplets, with the discarded share as the
+/// residual of the kept components, summed directly: total minus kept would
+/// cancel when the noise is small next to the signal.
+fn from_triplets(centered: &Mat, u: Mat, s: Vec<f64>, v: Mat, route: Route) -> Decomposition {
+    let count = s.len();
+    let mut discarded_square = 0.0;
+    let mut total_square = 0.0;
+    // Row i of `scores`: u_ia s_a.
+    let scores: Vec<f64> = u
+        .data
+        .chunks_exact(count)
+        .flat_map(|row| row.iter().zip(&s).map(|(x, s)| x * s))
+        .collect();
+    let vt: Vec<Vec<f64>> = (0..count).map(|a| v.column(a)).collect();
+    let mut fitted = vec![0.0; centered.cols];
+    let rows = centered.data.chunks_exact(centered.cols);
+    for (row, weights) in rows.zip(scores.chunks_exact(count)) {
+        fitted.fill(0.0);
+        for (weight, column) in weights.iter().zip(&vt) {
+            for (f, x) in fitted.iter_mut().zip(column) {
+                *f += weight * x;
+            }
+        }
+        for (x, f) in row.iter().zip(&fitted) {
+            discarded_square += (x - f) * (x - f);
+            total_square += x * x;
+        }
+    }
+    Decomposition {
+        u,
+        s,
+        v,
+        total_square,
+        discarded_square,
+        route,
+        krylov_bound: f64::NAN,
     }
 }
 
@@ -562,6 +638,80 @@ mod tests {
                 .map(|(p, q)| (p - sign * q).abs())
                 .fold(0.0, f64::max);
             assert!(error < 1e-11, "component {c}: {error:.1e}");
+        }
+    }
+
+    /// An n x p matrix with singular values `values` and random vectors.
+    fn with_spectrum(n: usize, p: usize, values: &[f64], seed: u64) -> Mat {
+        let r = values.len();
+        let u = crate::svd::svd_econ(&low_rank_plus_noise(n, r, 1.0, seed)).u;
+        let v = crate::svd::svd_econ(&low_rank_plus_noise(p, r, 1.0, seed + 1)).u;
+        let mut data = vec![0.0; n * p];
+        for (c, value) in values.iter().enumerate() {
+            for i in 0..n {
+                let w = u.get(i, c) * value;
+                for j in 0..p {
+                    data[i * p + j] += w * v.get(j, c);
+                }
+            }
+        }
+        Mat::new(n, p, data).unwrap()
+    }
+
+    fn centred(x: &Mat) -> Mat {
+        let mean = x.column_means();
+        let mut c = x.clone();
+        for i in 0..x.rows {
+            for (v, m) in c.row_mut(i).iter_mut().zip(&mean) {
+                *v -= m;
+            }
+        }
+        c
+    }
+
+    #[test]
+    fn the_krylov_route_gives_the_exact_model() {
+        // 200 x 500, a decaying spectrum: Auto takes the Krylov route.
+        let mut values: Vec<f64> = (0..8).map(|i| 0.5f64.powi(i)).collect();
+        values.extend((0..60).map(|i| 1e-3 * 0.98f64.powi(i)));
+        let x = with_spectrum(200, 500, &values, 11);
+        let c = centred(&x);
+        let auto = decompose(&c, 6, Route::Auto);
+        assert_eq!(auto.route, Route::Krylov);
+        assert!(auto.krylov_bound < 1e-12);
+        let exact = decompose(&c, 6, Route::Exact);
+        assert!(
+            (auto.discarded_square - exact.discarded_square).abs() < 1e-10 * exact.discarded_square
+        );
+        for a in 0..6 {
+            assert!((auto.s[a] - exact.s[a]).abs() < 1e-13 * exact.s[0]);
+            let (x, y) = (auto.v.column(a), exact.v.column(a));
+            let sign = dot(&x, &y).signum();
+            for (p, q) in x.iter().zip(&y) {
+                assert!((p - sign * q).abs() < 1e-12);
+            }
+        }
+        // And through Pca::fit, the same model as the exact route's.
+        let model = Pca::fit(&x, Some(6)).unwrap();
+        for a in 0..6 {
+            assert!((model.singular_values[a] - exact.s[a]).abs() < 1e-13 * exact.s[0]);
+        }
+    }
+
+    #[test]
+    fn repeated_values_beyond_the_block_or_at_the_cut_leave_the_krylov_route() {
+        // s_1 repeated 12 times: the block of 7 holds only 7 copies, so the
+        // Ritz values show no gap at the cut.
+        let mut twelve = vec![1.0; 12];
+        twelve.extend((0..40).map(|i| 1e-2 * 0.97f64.powi(i)));
+        // s_6 = s_7 exactly.
+        let mut at_cut = vec![1.0, 0.8, 0.6, 0.4, 0.3, 0.2, 0.2, 0.2];
+        at_cut.extend((0..40).map(|i| 1e-3 * 0.97f64.powi(i)));
+        for values in [twelve, at_cut] {
+            // Not centred, so that the spectrum is exactly this one.
+            let a = with_spectrum(200, 500, &values, 13);
+            let auto = decompose(&a, 6, Route::Auto);
+            assert_eq!(auto.route, Route::Exact);
         }
     }
 }

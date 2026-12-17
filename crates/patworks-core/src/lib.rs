@@ -15,6 +15,7 @@
 pub mod cv;
 pub mod error;
 pub mod json;
+pub mod krylov;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
