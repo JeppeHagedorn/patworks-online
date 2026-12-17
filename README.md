@@ -67,7 +67,46 @@ in every plot, and the bar under the tiles gives its id, source row,
 prediction, residual and share of the squared test error. *Which test beers
 drive the error* ranks the 20 test beers by that share. Try the 1100–1328 nm
 preset: RMSECV falls from 1.09 to 0.16 % Plato, the interval result of the
-iPLS paper.
+iPLS paper. A selected calibration beer can be excluded from the calibration,
+and ranges of wavelengths from the model (see *Curation*); every table and
+plot can be exported as CSV (see *Export*).
+
+## Curation
+
+Select a calibration beer (in any plot, a spectrum, or by `select("C12")`
+from a script) and the bar under the tiles offers *Exclude from calibration*,
+with an optional reason. An excluded beer is not deleted: it stays in every
+plot, hollow and grey (its spectrum grey), and is left out of everything the
+model learns from (the preprocessing that learns, such as MSC's reference,
+the cross-validation folds, the PLS fit, its outlier limits and the PCA).
+It is then predicted, scored (T², Q, DModX against the limits for a new
+sample) and projected as a new sample by the model of the others, so its
+residual is still shown. *Restore to calibration* (or *Restore* under
+*Curation*) puts it back. Test beers cannot be excluded: they never enter the
+model, and dropping one from the test set would change the RMSEP, not the
+model. The page refuses an exclusion that would leave fewer than 6
+calibration rows, or fewer rows than folds.
+
+*Drag: Exclude* in *Spectra* turns a drag across the spectra into an
+excluded range of variables (snapped to the axis, inclusive), drawn hatched.
+Excluded variables are taken out after the preprocessing, by a PATworks
+`RangeSelector` with the ranges that are kept (`pw.selectRange({ ranges })`),
+so a derivative or SNV is still computed on the whole window and only the
+regression, its diagnostics and the PCA lose those variables. The window
+(*Drag: Window*, the fields and presets) is applied first, as before; ranges
+outside the window are kept but have no effect. At least 10 variables must
+remain.
+
+The *Curation* panel lists what is excluded, with the reasons, and a log of
+every decision (excluded, restored; samples and variable ranges) with its
+time and whether test results had been seen by then (shown on screen, or
+any entry in the blind-mode log). Both are kept per study in the browser
+(they survive a reload, like blind mode), are written into saved analyses
+and the recipe, and the log only grows: it is merged across tabs and with the
+log of any saved analysis that is opened. The generated code, *Run it here*
+and the script cell reproduce the curated model exactly: the code lists the
+excluded ids with their reasons, fits on `calibration.select(...)` without
+them, and predicts them as new samples (`excludedPredictions`).
 
 ## Blind mode
 
@@ -84,8 +123,12 @@ the test results. From then on every further model whose test results are
 shown is logged as "seen after locking" (or "seen without locking" if nothing
 was ever locked); switching blind mode off while the results are hidden,
 running a script while blind and opening a saved analysis that shows results
-are logged too. *Blind again* hides them again and clears earlier script
-output, but the log stays. Blind mode and the log survive a reload; the log is
+are logged too, and so is every curation decision (a sample or variable range
+excluded or restored) taken once test results had been seen, as "sample
+excluded after test results were seen" with the model and the reason; the
+model that follows is then logged as seen after locking. Exclusions decided
+while the test set has never been shown are not exposures. *Blind again*
+hides them again and clears earlier script output, but the log stays. Blind mode and the log survive a reload; the log is
 merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
@@ -828,7 +871,8 @@ intervals included, to 1.5·10⁻¹⁴ relative, natively and in WebAssembly.
 
 *Save analysis* offers a JSON file for download (on an iPad, Safari asks
 first and saves to Downloads in Files by default):
-the settings, the script, the selected beer, the blind-mode log, the study's
+the settings, the script, the selected beer, the blind-mode log, the
+curation and its log, the study's
 SHA-256 (and, for JCAMP-DX or SPC files with a table, their names), the app
 and build ids, and every cross-validation and test
 prediction at full precision (while blind, without the test RMSEP, bias and
@@ -836,8 +880,49 @@ R²). *Open analysis…* restores it, refits, and reports whether every saved
 prediction still matches, naming both builds if they differ, and lists any
 setting it ignored as invalid. A file made from another revision of the data
 is refused, and so is one whose settings cannot be fitted (nothing changes).
-An opened script is not run until you press *Run*. The blind-mode log of a
-file is merged with the browser's; it only grows.
+An opened script is not run until you press *Run*. The blind-mode log and the
+curation log of a file are merged with the browser's; they only grow.
+
+The file (`"schema": "patworks.analysis"`):
+
+| Field | |
+| --- | --- |
+| `version` | 1, or 2 when the model is curated (samples or variables excluded): a page that does not know curation refuses a version 2 file instead of fitting another model. This page reads both. |
+| `settings` | `preprocess`, `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
+| `curation.log` | `[{ at, action, id or range, reason, testSeen }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored`. |
+| `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. |
+
+A file without `excluded` (every file of version 1, such as those saved
+before curation existed) describes a model without exclusions: opening it
+replaces the exclusions on screen (the status line says so; the curation log
+keeps them). Unknown ids among `excluded` are ignored and named; reasons are
+cut to one line of at most 200 characters.
+
+## Export
+
+*Export: predictions, outliers, coefficients, PCA (CSV)* (under the plots)
+makes each file on the device and offers it as a download through a Blob URL
+(`<a download>`, which Safari on iPadOS 13 and later saves to Files after
+asking); nothing is uploaded. Every CSV file has one header line, then one
+row per sample (calibration in study order, then test) or per variable;
+numbers are written at full precision as the shortest text that reads back
+as the same double (JavaScript's `String(number)`), a value that does not
+exist is an empty cell, flags are `1` or `0`, and text cells are quoted as RFC
+4180 says. The file name carries the study, the preprocessing, the number of
+latent variables, the window, the validation, `-excluded<n>` and
+`-variables` when curated, `-blind` and the build. The model is the one on
+screen (*Latent variables*); T² and Q are the outlier panel's (95 %).
+`<unit>` is the response unit as a suffix (`_pct_plato` for beer, nothing
+without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
+
+| File | Columns |
+| --- | --- |
+| Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. |
+| Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
+| Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. |
+| PCA scores | `id`, `role`, `excluded`, `cohort`, `pc1` … `pc6` (fewer when the calibration set is small), `t2`, `q` (of the PCA, with its components). The PCA is fitted on the preprocessed calibration rows of the model; test and excluded rows are projected. |
+| PCA loadings | `<axis>`, `source_column`, `mean` (the preprocessed calibration mean the scores are centred on), `pc1` … `pc6`. |
+| Recipe (JSON) | The recipe under *Reproduce this analysis from code*: every step resolved (with the `RangeSelector` of excluded variables), the split, `selection.excluded` (ids and reasons) and `input.excludedRanges`, and while the blind-mode log runs, its entries. |
 
 ## Checking on an iPad
 
@@ -856,7 +941,8 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
 5. Turn the iPad between portrait and landscape; drag horizontally across the
    spectra to choose a window, and use *Full* to reset it. Under *Table: test
    set predictions*, *Download every prediction (CSV)* should save a file
-   with 60 beers to Files.
+   with 60 beers to Files. Under *Export*, *Coefficients and VIP* should save a
+   file of 926 rows.
 6. In *Script*, tap *Run*: the RMSECV and RMSEP of step 2 are printed, with
    a table of the 20 test beers. Change `components: 4` to `components: 6`
    and run again. Then type `while (true) {}`, run it, scroll the page, and
@@ -864,6 +950,10 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
 7. Tap *Save analysis* and keep the file in Files. Reload the page, tap
    *Open analysis…* and pick the file: expect "all 60 saved predictions
    match".
+   Then tap C12 in *Predicted against measured*, type a reason and tap
+   *Exclude from calibration*: RMSECV falls to about 0.75, C12 turns hollow
+   and grey, and *Curation* lists it. Save, reload, open the file again:
+   "Excluded from calibration, as saved: C12". *Restore* brings back 1.186.
 8. Add the page to the Home Screen and open it from there. Switch on
    airplane mode, close it and open it again: it should start, fit and run
    the script as before.
@@ -938,6 +1028,16 @@ node tools/check_glucose.mjs
   (nothing of the test outcome in the page text, lock, log, reload, CSV), the
   script cell (results, tables, plots, `select`, error lines, Stop on an
   endless loop while the page keeps working) and Save/Open in a fresh browser;
+  curation (excluding a beer by tapping it, excluding wavelengths by a drag,
+  restoring both; the generated script, *Run it here* and the script cell
+  reproduce every number with the exclusions; the exclusions survive a reload
+  and a Save/Open; a version-1 file saved by the page before curation,
+  `tools/fixtures/page/beer-analysis-v1.json`, still opens and matches; blind
+  mode logs an exclusion decided after the lock, and a restore after *Blind
+  again*); every export parsed and compared with the page and, for the
+  outlier table, the coefficients and VIP, with the public API
+  (`fitted.diagnostics`, `fitted.coef`, `fitted.vip()`), and the PCA scores
+  with SNV spectra centred and multiplied by the exported mean and loadings;
   then JCAMP-DX, SPC and mixed sets with reference tables
   (`tools/page_fixtures.mjs` writes them, deterministically): the page's
   numbers against its generated script run in the script cell, Save/Open,

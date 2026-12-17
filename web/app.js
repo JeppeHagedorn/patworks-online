@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, parsePreprocess, preprocessToken, isPreprocessToken, describePreprocess } from "./analysis.js";
+import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, describePreprocess } from "./analysis.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
@@ -39,6 +39,13 @@ const state = {
   exposures: [], // { at, how: "locked" | "seen after locking" | "blind mode switched off", model, key }
   audit: false, // true from the first time blind mode is switched on: from then on every exposure is logged
   script: "", // the script cell's text
+  // Curation, kept per study: calibration samples left out of the model
+  // (predicted as new samples) and variable ranges left out after the
+  // preprocessing, with a log of every decision that only grows.
+  excluded: [], // { id, reason, at }
+  excludedRanges: [], // [low, high] in axis units, inclusive
+  curationLog: [], // { at, action, id | range, reason, testSeen }
+  dragMode: "window", // what a drag across the spectra does: "window" | "exclude"
 };
 
 let study = null;
@@ -77,8 +84,9 @@ function processedSignal(token) {
   return null;
 }
 /** Steps of the public API for a preprocessing token (code, recipe, Run it here). */
-function apiSteps(token) {
+function apiSteps(token, ranges = null) {
   const parsed = parsePreprocess(token) ?? { scatter: null, sg: null };
+  const rangeList = ranges ? `[${ranges.map(([a, b]) => `[${a}, ${b}]`).join(", ")}]` : "";
   return [
     ...(parsed.scatter === "snv" ? [{ code: "pw.snv()", step: () => pw.snv() }] : []),
     ...(parsed.scatter === "msc" ? [{ code: "pw.msc()", step: () => pw.msc() }] : []),
@@ -90,6 +98,8 @@ function apiSteps(token) {
           },
         ]
       : []),
+    // Excluded variables: the ranges kept, selected after the preprocessing.
+    ...(ranges ? [{ code: `pw.selectRange({ ranges: ${rangeList} })`, step: () => pw.selectRange({ ranges: ranges.map((r) => r.slice()) }) }] : []),
   ];
 }
 // The SG window offered while no derivative is chosen.
@@ -206,16 +216,53 @@ function select(item) {
 
 // ---------------------------------------------------------------- blind mode
 
+/** A short digest of a text (FNV-1a, 32 bits), to keep log keys short. */
+function digest32(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** The curation of the model on screen: excluded ids in study order, and the kept ranges (null: the whole window). */
+function shownCuration() {
+  const shown = displayed();
+  return { ids: excludedIdsOf(shown.excluded ?? []), ranges: shown.ranges ?? null, excludedRanges: shown.excludedRanges ?? [] };
+}
+
 function modelKey() {
   const shown = displayed();
-  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents].join("|");
+  const { ids, ranges } = shownCuration();
+  // Uncurated models keep the key they always had.
+  const curation = [...(ids.length ? [`x${ids.length}:${digest32(ids.join("\n"))}`] : []), ...(ranges ? [`r:${digest32(JSON.stringify(ranges))}`] : [])];
+  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents, ...curation].join("|");
+}
+
+/** "C12, C30", or "14 calibration beers (C1, C2, C3, …)" when long. */
+function idList(ids, noun = `calibration ${ids.length > 1 ? info().nouns : info().noun}`) {
+  const text = ids.join(", ");
+  return text.length <= 60 ? text : `${ids.length} ${noun} (${ids.slice(0, 3).join(", ")}, …)`;
+}
+
+/** The excluded variable ranges inside the window, in words: "1330–1400 nm and 1900–1950 nm". */
+function rangesText(excludedRanges, from, to) {
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  const inside = excludedRanges.filter(([a, b]) => Math.max(a, b) >= lo && Math.min(a, b) <= hi);
+  return listed(inside.map(([a, b]) => axisRange(Math.max(Math.min(a, b), lo), Math.min(Math.max(a, b), hi))));
 }
 
 function modelText() {
   const shown = displayed();
   const lv = result.pls.numComponents;
   const design = shown.cvMethod === "loo" ? "leave-one-out" : `${CV_LABELS[shown.cvMethod]} (${result.cv.numFolds} folds)`;
-  return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}, ${lv} LV, ${design}`;
+  const { ids, ranges, excludedRanges } = shownCuration();
+  const variables = ranges ? ` without ${rangesText(excludedRanges, shown.from, shown.to)}` : "";
+  const samples = ids.length ? `, without ${idList(ids)}` : "";
+  // Log entries hold at most 300 characters.
+  return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${variables}, ${lv} LV, ${design}${samples}`.slice(0, 300);
 }
 
 /** Range of the extract colour scale: calibration only while the test set is blind. */
@@ -231,6 +278,11 @@ const EXPOSURE_KINDS = new Set([
   "blind mode switched off",
   "script run while blind (a script can read test results)",
   "shown by opening a saved analysis",
+  // Curation decided once test results had been seen (shown now, or earlier).
+  "sample excluded after test results were seen",
+  "sample restored after test results were seen",
+  "variables excluded after test results were seen",
+  "variables restored after test results were seen",
 ]);
 const MAX_EXPOSURES = 1000;
 
@@ -367,6 +419,272 @@ function updateBlind() {
   status.replaceChildren(...parts);
 }
 
+// ---------------------------------------------------------------- curation
+
+const CURATION_ACTIONS = new Set(["excluded", "restored", "variables excluded", "variables restored"]);
+const MAX_CURATION = 1000;
+const MAX_REASON = 200;
+/** Free text from a person or a file: one line, no control characters, at most 200 characters. */
+const cleanReason = (text) =>
+  typeof text === "string" ? text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, MAX_REASON) : "";
+const isRange = (r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite);
+const sameRange = (a, b) => Math.min(...a) === Math.min(...b) && Math.max(...a) === Math.max(...b);
+
+/** A curation log entry as stored, or null when it is malformed. */
+function cleanCurationEntry(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const at = typeof entry.at === "string" && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null;
+  const action = typeof entry.action === "string" && CURATION_ACTIONS.has(entry.action) ? entry.action : null;
+  if (!at || !action) return null;
+  const clean = { at, action, reason: cleanReason(entry.reason), testSeen: entry.testSeen === true };
+  if (action.startsWith("variables")) {
+    if (!isRange(entry.range)) return null;
+    clean.range = [Math.min(...entry.range), Math.max(...entry.range)];
+  } else {
+    if (typeof entry.id !== "string" || !entry.id || entry.id.length > 300) return null;
+    clean.id = entry.id;
+  }
+  return clean;
+}
+
+/** The union of curation logs, one entry per (time, action, sample or range), oldest first. */
+function mergeCurationLogs(...logs) {
+  const byIdentity = new Map();
+  for (const log of logs) {
+    for (const raw of Array.isArray(log) ? log : []) {
+      const entry = cleanCurationEntry(raw);
+      if (entry) byIdentity.set(`${entry.at}|${entry.action}|${entry.id ?? entry.range.join("-")}`, entry);
+    }
+  }
+  return [...byIdentity.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_CURATION);
+}
+
+/** Current exclusions from a file or storage: known calibration ids, once each; and ranges. */
+function cleanExcluded(list, ignored = []) {
+  const out = [];
+  for (const entry of Array.isArray(list) ? list : []) {
+    const id = typeof entry?.id === "string" ? entry.id : null;
+    if (id === null || !study.cal.ids.includes(id) || out.some((e) => e.id === id)) {
+      ignored.push(id ?? "?");
+      continue;
+    }
+    const at = typeof entry.at === "string" && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null;
+    out.push({ id, reason: cleanReason(entry.reason), at });
+  }
+  return out;
+}
+const cleanRanges = (list) => (Array.isArray(list) ? list.filter(isRange).map((r) => [Math.min(...r), Math.max(...r)]).slice(0, 100) : []);
+
+/** Excluded ids in study (calibration) order. */
+function excludedIdsOf(list) {
+  const set = new Set(list.map((entry) => entry.id));
+  return study.cal.ids.filter((id) => set.has(id));
+}
+/** The values of the calibration rows in (or left out of) the model `of` (a result): arrays over every calibration row. */
+const includedValues = (values, of = result) => Array.from(values).filter((_, i) => !of.excluded[i]);
+const excludedValues = (values, of = result) => Array.from(values).filter((_, i) => of.excluded[i]);
+const exclusionOf = (id, list = state.excluded) => list.find((entry) => entry.id === id) ?? null;
+/** Is this calibration row excluded in the model on screen? */
+const isExcluded = (set, index) => set === "cal" && Boolean(result?.excluded?.[index]);
+const anyExcluded = () => Boolean(result?.excluded?.some((v) => v));
+
+function readCuration(key = study.info.key) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`patworks-online:${key}:curation`) ?? "null");
+    return stored && typeof stored === "object" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write the curation of the study on screen. The stored log is merged in
+ * first, so another tab can add to it but never shorten it.
+ */
+function saveCuration() {
+  const stored = readCuration();
+  state.curationLog = mergeCurationLogs(stored?.log, state.curationLog);
+  curationRecords.set(info().key, { excluded: state.excluded.slice(), excludedRanges: state.excludedRanges.slice(), log: state.curationLog.slice() });
+  try {
+    localStorage.setItem(storeKey("curation"), JSON.stringify({ excluded: state.excluded, excludedRanges: state.excludedRanges, log: state.curationLog }));
+  } catch {
+    // no storage: the session snapshot and saved analyses still carry it
+  }
+  snapshot();
+}
+
+/** Restore the stored curation of the study on screen (on start and when switching studies). */
+function loadCuration() {
+  const stored = readCuration();
+  const record = curationRecords.get(info().key);
+  const source = record ?? stored;
+  state.excluded = cleanExcluded(source?.excluded);
+  state.excludedRanges = cleanRanges(source?.excludedRanges);
+  state.curationLog = mergeCurationLogs(record?.log, stored?.log);
+}
+
+/** Have test results of this study been shown (now, or ever while the log ran)? */
+const testSeen = () => hasTest() && (!testHidden() || state.exposures.length > 0);
+
+/**
+ * Log a curation decision. Once test results have been seen it also goes
+ * into the blind-mode log (when that runs), so that a calibration changed
+ * after looking at the test set is on record.
+ */
+function logCuration(entry, words) {
+  const seen = testSeen();
+  const at = new Date().toISOString();
+  state.curationLog = mergeCurationLogs(state.curationLog, [{ ...entry, at, testSeen: seen }]);
+  if (seen && state.audit && result) {
+    const how = { excluded: "sample excluded", restored: "sample restored", "variables excluded": "variables excluded", "variables restored": "variables restored" }[entry.action];
+    state.exposures.push({ at, how: `${how} after test results were seen`, model: `${modelText()}; ${words}`.slice(0, 300), key: `${modelKey()}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) });
+    saveExposures();
+  }
+  saveCuration();
+}
+
+const quoted = (reason) => (reason ? ` (“${reason.length > 60 ? `${reason.slice(0, 59)}…` : reason}”)` : "");
+
+/** Calibration rows left for the model if `ids` were excluded, and the least the design needs. */
+function remainingRows(ids) {
+  const remaining = study.cal.ids.length - new Set(ids).size;
+  const needed = Math.max(6, state.cvMethod === "loo" ? 0 : state.folds);
+  return { remaining, needed };
+}
+
+function curationStatus(text) {
+  $("curation-status").textContent = text;
+  updateCuration();
+}
+
+function excludeSample(index, reasonText) {
+  const id = study.cal.ids[index];
+  if (exclusionOf(id)) return;
+  const { remaining, needed } = remainingRows([...state.excluded.map((e) => e.id), id]);
+  if (remaining < needed) {
+    curationStatus(`${id} was not excluded: ${remaining} calibration ${remaining === 1 ? info().noun : info().nouns} would be left, and this cross-validation needs at least ${needed}.`);
+    return;
+  }
+  const reason = cleanReason(reasonText);
+  state.excluded = [...state.excluded, { id, reason, at: new Date().toISOString() }];
+  logCuration({ action: "excluded", id, reason }, `excluded ${id}${quoted(reason)}`);
+  $("exclude-reason").value = "";
+  curationStatus(`${id} excluded from calibration; it is now predicted as a new sample.`);
+  compute();
+}
+
+function restoreSample(id) {
+  if (!exclusionOf(id)) return;
+  state.excluded = state.excluded.filter((entry) => entry.id !== id);
+  logCuration({ action: "restored", id, reason: "" }, `restored ${id}`);
+  curationStatus(`${id} is back in the calibration.`);
+  compute();
+}
+
+/** Exclude the variables from `a` to `b` (axis units, snapped to the axis) inside the window. */
+function excludeRange(a, b) {
+  const i = nearestIndex(study.axis, a);
+  const j = nearestIndex(study.axis, b);
+  const range = [Math.min(study.axis[i], study.axis[j]), Math.max(study.axis[i], study.axis[j])];
+  const windowAxis = study.axis.slice(nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to) + 1);
+  const next = [...state.excludedRanges, range];
+  const kept = keptRanges(windowAxis, next);
+  const keptCount = kept ? windowAxis.filter((v) => kept.some(([lo, hi]) => v >= lo && v <= hi)).length : windowAxis.length;
+  const text = axisRange(range[0], range[1]);
+  if (state.excludedRanges.some((r) => sameRange(r, range))) return;
+  if (!kept) {
+    curationStatus(`${text} lies outside the window; nothing was excluded.`);
+    return;
+  }
+  if (keptCount < MIN_WINDOW_COLUMNS) {
+    curationStatus(`${text} was not excluded: ${keptCount} variable${keptCount === 1 ? "" : "s"} of the window would be left, and the model needs at least ${MIN_WINDOW_COLUMNS}.`);
+    return;
+  }
+  state.excludedRanges = next;
+  logCuration({ action: "variables excluded", range, reason: "" }, `excluded ${text}`);
+  curationStatus(`${text} excluded from the model (after the preprocessing).`);
+  compute();
+}
+
+function restoreRange(range) {
+  const before = state.excludedRanges.length;
+  state.excludedRanges = state.excludedRanges.filter((r) => !sameRange(r, range));
+  if (state.excludedRanges.length === before) return;
+  const text = axisRange(range[0], range[1]);
+  logCuration({ action: "variables restored", range, reason: "" }, `restored ${text}`);
+  curationStatus(`${text} is back in the model.`);
+  compute();
+}
+
+/** The curation panel: what is excluded now, with Restore, and the log. */
+function updateCuration() {
+  const panel = $("curation");
+  const list = $("curation-list");
+  const shown = displayed();
+  const status = $("curation-status").textContent;
+  panel.hidden = !state.excluded.length && !state.excludedRanges.length && !state.curationLog.length && !status;
+  list.replaceChildren();
+  const time = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "");
+  const n = state.excluded.length;
+  const lead = document.createElement("strong");
+  lead.textContent = n
+    ? `${n} calibration ${n > 1 ? info().nouns : info().noun} excluded.`
+    : state.excludedRanges.length
+      ? "Variables excluded."
+      : "Nothing excluded.";
+  const summary = [lead];
+  if (n) summary.push(` Left out of the fit and the cross-validation, predicted as new samples by the model of the others, drawn hollow and grey.`);
+  if (state.excludedRanges.length) summary.push(` Excluded variables are taken out after the preprocessing (the hatched bands in Spectra).`);
+  if (!n && !state.excludedRanges.length) summary.push(` Select a calibration ${info().noun} to exclude it, or choose Drag: Exclude in Spectra to exclude variables.`);
+  $("curation-summary").replaceChildren(...summary);
+  const ordered = [...state.excluded].sort((a, b) => study.cal.ids.indexOf(a.id) - study.cal.ids.indexOf(b.id));
+  const restoreButton = (label, aria, action) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("aria-label", aria);
+    button.addEventListener("click", action);
+    return button;
+  };
+  for (const entry of ordered) {
+    const item = document.createElement("li");
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "row-id";
+    name.textContent = entry.id;
+    name.setAttribute("aria-label", `Select ${entry.id}`);
+    name.addEventListener("click", () => selectById(entry.id));
+    const text = document.createElement("span");
+    text.textContent = `${entry.reason ? `“${entry.reason}”` : "no reason given"}${entry.at ? `, ${time(entry.at)}` : ""}`;
+    item.append(name, text, restoreButton("Restore", `Restore ${entry.id} to the calibration`, () => restoreSample(entry.id)));
+    list.append(item);
+  }
+  const lo = Math.min(shown.from, shown.to);
+  const hi = Math.max(shown.from, shown.to);
+  for (const range of state.excludedRanges) {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "range-name";
+    name.textContent = axisRange(range[0], range[1]);
+    const text = document.createElement("span");
+    text.textContent = range[1] < lo || range[0] > hi ? "variables, outside the window (no effect now)" : "variables";
+    item.append(name, text, restoreButton("Restore", `Restore ${axisRange(range[0], range[1])} to the model`, () => restoreRange(range)));
+    list.append(item);
+  }
+  const log = $("curation-log");
+  log.replaceChildren();
+  for (const entry of state.curationLog) {
+    const item = document.createElement("li");
+    const what = entry.id ?? axisRange(entry.range[0], entry.range[1]);
+    const action = entry.action.startsWith("variables") ? entry.action.replace("variables ", "") : entry.action;
+    item.textContent = `${what} ${action}${quoted(entry.reason)}, ${time(entry.at)}${entry.testSeen ? "; test results had been seen" : ""}`;
+    log.append(item);
+  }
+  const count = state.curationLog.length;
+  $("curation-log-title").textContent = `Curation log, ${count} entr${count === 1 ? "y" : "ies"}`;
+  $("curation-log-panel").hidden = !count;
+}
+
 function testShares() {
   const lv = result.pls.numComponents;
   const predicted = result.pls.predicted[lv - 1];
@@ -387,8 +705,13 @@ function updateSelection() {
   for (const row of document.querySelectorAll("#table-test tbody tr")) {
     row.classList.toggle("selected", item?.set === "test" && Number(row.dataset.index) === item.index);
   }
+  // Exclude or restore the selected calibration sample (test samples never enter the model).
+  const calItem = item?.set === "cal" && result ? item : null;
+  const excludedNow = calItem ? exclusionOf(study.cal.ids[calItem.index]) : null;
+  $("curation-actions").hidden = !calItem || Boolean(excludedNow);
+  $("restore-sample").hidden = !excludedNow;
   if (!item) {
-    $("selection-text").textContent = `Tap a point, a spectrum or a ${info().noun} in the list to follow it through every plot.`;
+    $("selection-text").textContent = `Tap a point, a spectrum or a ${info().noun} in the list to follow it through every plot, or to exclude it from the calibration.`;
     return;
   }
   const lv = result.pls.numComponents;
@@ -404,6 +727,15 @@ function updateSelection() {
       ` (test source row ${item.index + 1}): measured ${withUnit(result.yTest[item.index].toFixed(2))}, ` +
       `predicted ${predicted[item.index].toFixed(3)} with ${lv} LV, residual ${signed(residual[item.index])}, ` +
       `${(100 * share[item.index]).toFixed(1)} % of the squared test error.`;
+  } else if (isExcluded("cal", item.index)) {
+    const predicted = result.pls.excludedPredicted[lv - 1][item.index];
+    const entry = exclusionOf(idOf("cal", item.index), displayed().excluded ?? []);
+    detail =
+      ` (calibration source row ${item.index + 1}, excluded from calibration${entry?.reason ? `: “${entry.reason}”` : ""}): ` +
+      `measured ${withUnit(result.y[item.index].toFixed(2))}, ` +
+      (Number.isFinite(predicted)
+        ? `predicted ${predicted.toFixed(3)} as a new sample by the ${lv}-LV model of the other ${result.nIncluded}, residual ${signed(predicted - result.y[item.index])}.`
+        : `no prediction: ${result.excludedNotes.find((note) => note.id === idOf("cal", item.index))?.message ?? "its spectrum cannot be preprocessed"}.`);
   } else {
     const predicted = result.cv.outOfFold[lv - 1][item.index];
     detail =
@@ -545,10 +877,15 @@ function setBusy(on) {
 async function compute() {
   const first = nearestIndex(study.axis, state.from);
   const last = nearestIndex(study.axis, state.to) + 1;
+  // Curation: excluded calibration rows, and the variables kept inside the window.
+  const excludedIds = excludedIdsOf(state.excluded);
+  const ranges = keptRanges(study.axis.slice(first, last), state.excludedRanges);
   const settings = {
     first,
     last,
     preprocess: state.preprocess,
+    ranges,
+    excluded: excludedIds.map((id) => study.cal.ids.indexOf(id)),
     cv: { method: state.cvMethod, folds: state.folds, blockSize: 1, seed: state.seed },
     maxComponents: MAX_COMPONENTS,
     numComponents: state.lv,
@@ -563,8 +900,19 @@ async function compute() {
     folds: state.folds,
     seed: state.seed,
     lv: state.lv,
+    excluded: state.excluded.map((entry) => ({ ...entry })),
+    excludedRanges: state.excludedRanges.map((range) => range.slice()),
+    ranges,
     revision: mine,
   };
+  if (ranges) {
+    const left = study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length;
+    if (left < MIN_WINDOW_COLUMNS) {
+      setBusy(false);
+      showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
+      return false;
+    }
+  }
   setBusy(true);
   let next;
   try {
@@ -598,7 +946,9 @@ function analysisCode({ relative = false } = {}) {
   const shown = displayed();
   const lv = result.pls.numComponents;
   const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
-  const steps = [...apiSteps(shown.preprocess).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`];
+  const { ids: excludedIds, ranges } = shownCuration();
+  const steps = [...apiSteps(shown.preprocess, ranges).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`];
+  const curated = excludedIds.length > 0;
   const cv =
     shown.cvMethod === "loo"
       ? `{ method: "loo" }`
@@ -621,29 +971,44 @@ function analysisCode({ relative = false } = {}) {
     : plan
       ? [`// Needs the ${info().files.length} files named below attached (Attach files…; Open spectra… attaches them).`]
       : [`// Needs ${info().fileName} attached (Attach files…; Open spectra… attaches it).`];
+  const calibration = curated
+    ? [
+        `// Excluded from calibration: left out of the fit and the cross-validation, and predicted below as new samples.`,
+        `const excluded = [`,
+        ...excludedIds.map((id) => `  { id: ${JSON.stringify(id)}, reason: ${JSON.stringify(exclusionOf(id, shown.excluded ?? [])?.reason ?? "")} },`),
+        `];`,
+        `const calibration = data.role("calibration");`,
+        `const cal = calibration.select(calibration.ids.filter((id) => !excluded.some((entry) => entry.id === id)));`,
+      ]
+    : [`const cal = data.role("calibration");`];
+  const results = [...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
   return [
-    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}PLS1, ${axisRange(shown.from, shown.to)}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
+    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}PLS1, ${axisRange(shown.from, shown.to)}${ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
     ...needs,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
     ...source,
-    `const cal = data.role("calibration");`,
+    ...calibration,
     ...(test ? [`const test = data.role("test");`] : []),
     ``,
     chosen,
     `const template = pw.pipeline(${steps.join(", ")});`,
     `const cv = await pw.crossValidate(template, cal, ${cv});`,
-    ...(test
+    ...(results.length
       ? [
           `const fitted = await template.fit(cal);`,
-          `const evaluation = await pw.evaluate(test, await fitted.predict(test));`,
+          ...(test ? [`const evaluation = await pw.evaluate(test, await fitted.predict(test));`] : []),
+          ...(curated ? [`const excludedPredictions = await fitted.predict(calibration.select(excluded.map((entry) => entry.id)));`] : []),
           `fitted.dispose();`,
-          ``,
-          `console.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });`,
-          `console.table(evaluation.rows);`,
-          `({ cv, evaluation });`,
         ]
-      : [``, `console.log({ rmsecv: cv.rmse });`, `({ cv });`]),
+      : []),
+    ``,
+    test ? `console.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });` : `console.log({ rmsecv: cv.rmse });`,
+    ...(test ? [`console.table(evaluation.rows);`] : []),
+    ...(curated
+      ? [`console.table(Array.from(excludedPredictions.ids, (id, i) => ({ id, measured: calibration.row(id).reference, predicted: excludedPredictions.values[i] })));`]
+      : []),
+    `({ ${["cv", ...results].join(", ")} });`,
   ].join("\n");
 }
 
@@ -676,7 +1041,7 @@ function spectraCode(plan, shown) {
 
 function templateFor(lv) {
   const shown = displayed();
-  const steps = [...apiSteps(shown.preprocess).map((s) => s.step()), pw.pls({ components: lv, scale: false })];
+  const steps = [...apiSteps(shown.preprocess, shownCuration().ranges).map((s) => s.step()), pw.pls({ components: lv, scale: false })];
   return pw.pipeline(...steps);
 }
 
@@ -687,11 +1052,20 @@ function cvOptions() {
   return { method: shown.cvMethod, folds: result.cv.numFolds, blockSize: 1 };
 }
 
-function updateCode() {
+/** The calibration rows of the dataset that the model on screen was fitted on: without the excluded ones. */
+function curatedDataset(dataset) {
+  const { ids } = shownCuration();
+  if (!ids.length) return dataset;
+  const out = new Set(ids);
+  return dataset.select(dataset.ids.filter((id) => !out.has(id)));
+}
+
+/** The recipe of the model on screen: every parameter resolved, with its curation. */
+function currentRecipe() {
   const shown = displayed();
-  $("code").textContent = analysisCode();
-  const windowed = studyDataset.window(shown.from, shown.to);
+  const windowed = curatedDataset(studyDataset.window(shown.from, shown.to));
   const lv = result.pls.numComponents;
+  const { ids, ranges } = shownCuration();
   const recipe = pw.recipe({
     study: windowed,
     window: [shown.from, shown.to],
@@ -699,6 +1073,13 @@ function updateCode() {
     validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
   });
   recipe.study = studyRecord();
+  if (ids.length || ranges) {
+    // Calibration rows left out (predicted as new samples) and the variables
+    // excluded inside the window (the RangeSelector step keeps the rest).
+    recipe.selection.excluded = ids.map((id) => ({ id, reason: exclusionOf(id, shown.excluded ?? [])?.reason ?? "" }));
+    recipe.selection.excludedPrediction = "new samples, by the model fitted on the other calibration rows";
+    recipe.input.excludedRanges = (shown.excludedRanges ?? []).map((r) => r.slice());
+  }
   if (state.audit) {
     recipe.confirmation = {
       blind: state.blind,
@@ -706,7 +1087,12 @@ function updateCode() {
       exposures: state.exposures.map(({ at, how, model }) => ({ at, how, model })),
     };
   }
-  $("recipe").textContent = JSON.stringify(recipe, null, 2);
+  return recipe;
+}
+
+function updateCode() {
+  $("code").textContent = analysisCode();
+  $("recipe").textContent = JSON.stringify(currentRecipe(), null, 2);
   $("code-status").textContent = "";
   $("code-status").className = "code-status";
 }
@@ -846,9 +1232,13 @@ function analysisFile() {
   const shown = displayed();
   const lv = result.pls.numComponents;
   const hidden = testHidden();
+  const { ids, ranges } = shownCuration();
+  // Version 2 only when the model is curated: a reader of version 1 would
+  // drop the exclusions and fit another model, so it must refuse the file.
+  const curated = ids.length > 0 || ranges !== null;
   return {
     schema: ANALYSIS_SCHEMA,
-    version: 1,
+    version: curated ? 2 : 1,
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
@@ -865,16 +1255,24 @@ function analysisFile() {
       pcY: state.pcY,
       view: state.view,
       showTest: state.showTest,
+      // Curation: calibration rows left out (in calibration order) and the
+      // variable ranges left out, in axis units, inclusive.
+      excluded: ids.map((id) => ({ ...exclusionOf(id, shown.excluded ?? []) })),
+      excludedRanges: (shown.excludedRanges ?? []).map((r) => r.slice()),
     },
     selected: state.selected ? idOf(state.selected.set, state.selected.index) : null,
     script: state.script,
     blind: { blind: state.blind, revealed: state.revealed, audit: state.audit, exposures: state.exposures },
+    curation: { log: state.curationLog },
     // Predictions are not outcomes; the test RMSEP, bias and R² are left out
     // while the test set is blind.
+    // Cross-validation results are of the calibration rows in the model;
+    // the excluded rows, predicted as new samples, follow in excludedIds order.
     results: {
       rmsecv: result.cv.rmsecv[lv - 1],
-      foldIds: Array.from(result.cv.foldIds),
-      outOfFoldPredictions: Array.from(result.cv.outOfFold[lv - 1]),
+      foldIds: includedValues(result.cv.foldIds),
+      outOfFoldPredictions: includedValues(result.cv.outOfFold[lv - 1]),
+      ...(ids.length ? { excludedIds: ids, excludedPredictions: excludedValues(result.pls.excludedPredicted[lv - 1]) } : {}),
       testPredictions: Array.from(result.pls.predicted[lv - 1]),
       ...(hidden ? {} : { rmsep: result.pls.rmsep[lv - 1], biasTest: result.pls.biasTest[lv - 1], r2Test: result.pls.r2Test[lv - 1] }),
     },
@@ -919,7 +1317,8 @@ async function openAnalysis(file) {
     status.textContent = `${file.name} is not a saved analysis (not JSON).`;
     return;
   }
-  if (saved?.schema !== ANALYSIS_SCHEMA || saved.version !== 1) {
+  // Version 2 adds curation (exclusions); version 1 files open as always.
+  if (saved?.schema !== ANALYSIS_SCHEMA || (saved.version !== 1 && saved.version !== 2)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
   }
@@ -952,6 +1351,17 @@ async function openAnalysis(file) {
     if (ok(s[key])) state[key] = s[key];
     else ignored.push(key);
   }
+  // Curation: the file's exclusions replace those on screen (a file without
+  // any, such as one of version 1, had none); its log is merged with ours.
+  const excludedBefore = excludedIdsOf(state.excluded);
+  const unknown = [];
+  if (Object.hasOwn(s, "excluded") && !Array.isArray(s.excluded)) ignored.push("excluded");
+  state.excluded = cleanExcluded(s.excluded, unknown);
+  if (unknown.length) ignored.push(`excluded (${unknown.slice(0, 5).join(", ")}${unknown.length > 5 ? ", …" : ""})`);
+  if (Object.hasOwn(s, "excludedRanges") && !Array.isArray(s.excludedRanges)) ignored.push("excludedRanges");
+  state.excludedRanges = cleanRanges(s.excludedRanges);
+  state.curationLog = mergeCurationLogs(state.curationLog, saved.curation?.log);
+  const excludedAfter = excludedIdsOf(state.excluded);
 
   // Blind state. While the test set is hidden here, opening a file keeps it
   // hidden: only Lock shows results. Otherwise a file can switch blind mode on
@@ -977,6 +1387,7 @@ async function openAnalysis(file) {
   // Blind bookkeeping first: it must hold even if the fit is overtaken.
   if (testHidden()) concealOutputs();
   saveExposures();
+  saveCuration();
   updateBlind();
   const fitting = setWindow(state.from, state.to);
   exposureReasons.set(revision, "shown by opening a saved analysis");
@@ -988,6 +1399,7 @@ async function openAnalysis(file) {
   if (!fitted) {
     // The saved settings could not be fitted: go back to what was on screen.
     Object.assign(state, previous);
+    saveCuration();
     await setWindow(state.from, state.to);
     status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
     return;
@@ -1011,7 +1423,8 @@ async function openAnalysis(file) {
     for (let i = 0; i < now.length; i++) worst = Math.max(worst, Math.abs(savedValues[i] - now[i]));
     compared += now.length;
   };
-  compare(r.outOfFoldPredictions, result.cv.outOfFold[lv - 1]);
+  compare(r.outOfFoldPredictions, includedValues(result.cv.outOfFold[lv - 1]));
+  compare(r.excludedPredictions, excludedValues(result.pls.excludedPredicted[lv - 1]));
   compare(r.testPredictions, result.pls.predicted[lv - 1]);
   const savedLv = Number.isInteger(s.numComponents) ? s.numComponents : null;
   const notes = [];
@@ -1019,46 +1432,172 @@ async function openAnalysis(file) {
   if (wasHidden && (b.blind === false || b.revealed === true)) notes.push("The test set stays blind here; use Lock to see test results.");
   const builds = typeof saved.app?.build === "string" && buildId && saved.app.build !== buildId ? `Saved with build ${saved.app.build}; this is ${buildId}.` : "";
   if (builds) notes.push(builds);
+  if (excludedAfter.length) notes.push(`Excluded from calibration, as saved: ${idList(excludedAfter)}.`);
+  if (excludedBefore.length && excludedBefore.join("\n") !== excludedAfter.join("\n")) {
+    notes.push(`The exclusions on screen before (${idList(excludedBefore)}) were replaced by the file's; the curation log keeps them.`);
+  }
+  if (state.excludedRanges.length) notes.push(`Variables excluded: ${rangesText(state.excludedRanges, Math.min(...study.axis), Math.max(...study.axis))}.`);
   let verdict;
   if (savedLv !== null && savedLv !== lv) verdict = `the saved model had ${savedLv} LV, this one has ${lv}`;
   else if (mismatchedShape) verdict = "the saved predictions do not fit this model";
+  else if (Array.isArray(r.excludedIds) && r.excludedIds.join("\n") !== excludedAfter.join("\n")) verdict = "its results were saved with other exclusions";
   else if (!compared) verdict = "it holds no predictions to compare";
   else if (worst <= 1e-9) verdict = `all ${compared} saved predictions match, largest difference ${withUnit(worst.toExponential(1))}`;
   else verdict = `the predictions differ from the saved ones by up to ${withUnit(worst.toExponential(1))}`;
   status.textContent = [`Opened ${file.name}: ${verdict}.`, ...notes].join(" ");
 }
 
-/** Every prediction on screen, one row per beer, at full precision. */
+// ---------------------------------------------------------------- exports
+//
+// Every export is made on this device and offered as a download through a
+// Blob URL: nothing is uploaded. The first line is the header (stable column
+// names, listed in the README), numbers are written at full precision (the
+// shortest text that reads back as the same double), a value that does not
+// exist is an empty cell, and flags are 1 or 0. The settings are in the file
+// name.
+
+/** A number for a CSV cell: shortest round-trip text, empty when not finite. */
+const num = (value) => (Number.isFinite(value) ? String(value) : "");
+const flag = (on) => (on ? "1" : "0");
+/** "_pct_plato" for % Plato: the unit as a header suffix (beer's headers as they always were). */
+const unitTag = () => (U() ? `_${slug(U().replace(/%/g, "pct ")).replace(/-/g, "_")}` : "");
+/** The axis column's header: "wavelength_nm" for beer, the axis name and unit otherwise. */
+const axisHeader = () => [info().axisName, info().axisUnit].filter(Boolean).map((part) => slug(part.replace(/\^/g, "")).replace(/-/g, "_")).join("_") || "axis";
+const csvText = (header, rows) => [header.join(","), ...rows.map((cells) => cells.join(","))].join("\n") + "\n";
+
+/** Every calibration and test row: [set, index], calibration first, in study order. */
+const allRows = () => [...Array.from({ length: result.n }, (_, i) => ["cal", i]), ...Array.from({ length: result.nTest }, (_, i) => ["test", i])];
+
+/** The outlier statistics of one row against the limit that applies to it (as the panel draws them). */
+function outlierRow(set, index) {
+  const o = result.outliers;
+  const own = set === "cal" && !isExcluded(set, index); // a row of the model
+  const t2 = set === "cal" ? o.t2[index] : o.t2Test[index];
+  const q = set === "cal" ? o.q[index] : o.qTest[index];
+  const dmodx = set === "cal" ? o.dmodx[index] : o.dmodxTest[index];
+  const t2Limit = own ? o.limits.t2Calibration : o.limits.t2;
+  return { cohort: own ? "calibration" : "new", t2, t2Limit, q, qLimit: o.limits.q, dmodx, dmodxLimit: o.limits.dmodx, t2Beyond: t2 > t2Limit, qBeyond: q > o.limits.q };
+}
+
+/** Every prediction on screen, one row per sample, at full precision. */
 function predictionsCsv() {
   const lv = result.pls.numComponents;
   const { predicted, residual, share } = testShares();
   const oof = result.cv.outOfFold[lv - 1];
-  // First line is the header, so any CSV reader parses it; the settings are
-  // in the file name.
-  // Beer keeps the header it always had (measured_pct_plato, ...).
-  const unitTag = U() ? `_${slug(U().replace(/%/g, "pct ")).replace(/-/g, "_")}` : "";
-  const lines = [`id,role,source_row,fold,measured${unitTag},predicted${unitTag},prediction,residual${unitTag},share_of_test_sse`];
-  for (let i = 0; i < result.n; i++) {
-    lines.push([csvCell(idOf("cal", i)), "calibration", i + 1, result.cv.foldIds[i] + 1, result.y[i], oof[i], "cross-validation", oof[i] - result.y[i], ""].join(","));
-  }
-  for (let i = 0; i < result.nTest; i++) {
-    const hidden = testHidden();
-    lines.push([csvCell(idOf("test", i)), "test", i + 1, "", hidden ? "" : result.yTest[i], predicted[i], "external", hidden ? "" : residual[i], hidden ? "" : share[i]].join(","));
-  }
-  return lines.join("\n") + "\n";
+  const out = result.pls.excludedPredicted[lv - 1];
+  const hidden = testHidden();
+  const tag = unitTag();
+  // Beer keeps the first nine columns it always had (measured_pct_plato, ...).
+  const header = [
+    "id", "role", "source_row", "fold", `measured${tag}`, `predicted${tag}`, "prediction", `residual${tag}`, "share_of_test_sse",
+    "excluded", "exclusion_reason", "t2", "t2_limit", "t2_beyond", "q", "q_limit", "q_beyond",
+  ];
+  const rows = allRows().map(([set, i]) => {
+    const o = outlierRow(set, i);
+    const stats = [num(o.t2), num(o.t2Limit), flag(o.t2Beyond), num(o.q), num(o.qLimit), flag(o.qBeyond)];
+    if (set === "test") {
+      return [csvCell(idOf("test", i)), "test", i + 1, "", hidden ? "" : num(result.yTest[i]), num(predicted[i]), "external", hidden ? "" : num(residual[i]), hidden ? "" : num(share[i]), "0", "", ...stats];
+    }
+    if (isExcluded("cal", i)) {
+      const reason = exclusionOf(idOf("cal", i), displayed().excluded ?? [])?.reason ?? "";
+      return [csvCell(idOf("cal", i)), "calibration", i + 1, "", num(result.y[i]), num(out[i]), "new sample", num(out[i] - result.y[i]), "", "1", csvCell(reason), ...stats];
+    }
+    return [csvCell(idOf("cal", i)), "calibration", i + 1, result.cv.foldIds[i] + 1, num(result.y[i]), num(oof[i]), "cross-validation", num(oof[i] - result.y[i]), "", "0", "", ...stats];
+  });
+  return csvText(header, rows);
 }
 
-function downloadCsv() {
-  if (!result) return;
+/** The outlier panel as a table: T², Q and DModX of every row, with its limits and ratios. */
+function outliersCsv() {
+  const header = ["id", "role", "excluded", "cohort", "t2", "t2_limit", "t2_ratio", "q", "q_limit", "q_ratio", "dmodx", "dmodx_limit", "dmodx_ratio", "beyond_limit"];
+  const rows = allRows().map(([set, i]) => {
+    const o = outlierRow(set, i);
+    return [
+      csvCell(idOf(set, i)), set === "cal" ? "calibration" : "test", flag(isExcluded(set, i)), o.cohort,
+      num(o.t2), num(o.t2Limit), num(o.t2 / o.t2Limit), num(o.q), num(o.qLimit), num(o.q / o.qLimit), num(o.dmodx), num(o.dmodxLimit), num(o.dmodx / o.dmodxLimit),
+      flag(o.t2Beyond || o.qBeyond),
+    ];
+  });
+  return csvText(header, rows);
+}
+
+/** Column of the study's spectra (1-based) of each model variable. */
+const sourceColumns = () => {
+  const first = nearestIndex(study.axis, displayed().from);
+  return Array.from({ length: result.p }, (_, j) => first + (result.kept ? result.kept[j] : j) + 1);
+};
+
+/** Regression coefficients (on the preprocessed spectra) and VIP of the model on screen, one row per variable. */
+function coefficientsCsv() {
+  const columns = sourceColumns();
+  const header = [axisHeader(), "source_column", "coefficient", "vip", "vip_above_1", "intercept"];
+  const rows = Array.from({ length: result.p }, (_, j) => [
+    num(result.axis[j]), columns[j], num(result.pls.coef[j]), num(result.pls.vip[j]), flag(result.pls.vip[j] > 1), num(result.pls.intercept),
+  ]);
+  return csvText(header, rows);
+}
+
+/** PCA scores of every row (calibration rows in the model fit the PCA; the others are projected), with T² and Q. */
+function pcaScoresCsv() {
+  const k = result.pca.numComponents;
+  const pcs = Array.from({ length: k }, (_, a) => `pc${a + 1}`);
+  const header = ["id", "role", "excluded", "cohort", ...pcs, "t2", "q"];
+  const rows = allRows().map(([set, i]) => {
+    const scores = set === "cal" ? result.pca.scores : result.pca.testScores;
+    const own = set === "cal" && !isExcluded(set, i);
+    return [
+      csvCell(idOf(set, i)), set === "cal" ? "calibration" : "test", flag(isExcluded(set, i)), own ? "calibration" : "new",
+      ...pcs.map((_, a) => num(scores[i * k + a])),
+      num((set === "cal" ? result.pca.calT2 : result.pca.testT2)[i]), num((set === "cal" ? result.pca.calQ : result.pca.testQ)[i]),
+    ];
+  });
+  return csvText(header, rows);
+}
+
+/** PCA loadings, one row per variable, with the mean the scores are centred on. */
+function pcaLoadingsCsv() {
+  const k = result.pca.numComponents;
+  const columns = sourceColumns();
+  const header = [axisHeader(), "source_column", "mean", ...Array.from({ length: k }, (_, a) => `pc${a + 1}`)];
+  const rows = Array.from({ length: result.p }, (_, j) => [
+    num(result.axis[j]), columns[j], num(result.pca.mean[j]), ...Array.from({ length: k }, (_, a) => num(result.pca.components[a * result.p + j])),
+  ]);
+  return csvText(header, rows);
+}
+
+/** The settings in a file name: "beer-snv-4lv-400-2250nm-venetian5", then curation, blind mode and build. */
+function exportName(kind, extension = "csv") {
   const shown = displayed();
   const design = shown.cvMethod === "loo" ? "loo" : `${shown.cvMethod}${result.cv.numFolds}${shown.cvMethod === "kfold" ? `-seed${shown.seed}` : ""}`;
-  download(
+  const { ids, ranges } = shownCuration();
+  return (
     `patworks-${slug(info().name)}-${slug(shown.preprocess)}-${result.pls.numComponents}lv-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
-      `${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}.csv`,
-    predictionsCsv(),
-    "text/csv",
+    `${ids.length ? `-excluded${ids.length}` : ""}${ranges ? "-variables" : ""}${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}${kind ? `-${kind}` : ""}.${extension}`
   );
 }
+
+const EXPORTS = {
+  predictions: { name: "", make: () => predictionsCsv(), type: "text/csv" },
+  outliers: { name: "outliers", make: () => outliersCsv(), type: "text/csv" },
+  coefficients: { name: "coefficients-vip", make: () => coefficientsCsv(), type: "text/csv" },
+  "pca-scores": { name: "pca-scores", make: () => pcaScoresCsv(), type: "text/csv" },
+  "pca-loadings": { name: "pca-loadings", make: () => pcaLoadingsCsv(), type: "text/csv" },
+  recipe: { name: "recipe", make: () => JSON.stringify(currentRecipe(), null, 2) + "\n", type: "application/json", extension: "json" },
+};
+
+function exportFile(kind) {
+  const status = $("export-status");
+  if (!result) {
+    status.textContent = "Still computing; try again in a moment.";
+    return;
+  }
+  const what = EXPORTS[kind];
+  const name = exportName(what.name, what.extension);
+  download(name, what.make(), what.type);
+  status.textContent = `${name} offered for download, made on this device. On an iPad, Safari asks before saving it (by default to Downloads in Files).`;
+}
+
+const downloadCsv = () => exportFile("predictions");
 
 /** Settings from the address, e.g. ?lv=4&from=400&to=2250&pre=snv&cv=venetian&folds=5 */
 function settingsFromAddress() {
@@ -1098,14 +1637,18 @@ async function runCode() {
   try {
     const start = performance.now();
     const data = studyDataset.window(model.from, model.to);
-    const cal = data.role("calibration");
+    const calibration = data.role("calibration");
+    const cal = curatedDataset(calibration);
+    const excludedIds = shownCuration().ids;
     const test = hasTest() ? data.role("test") : null;
     const template = templateFor(lv);
     const cv = await pw.crossValidate(template, cal, cvOptions());
     let evaluation = null;
-    if (test) {
+    let excludedPredictions = null;
+    if (test || excludedIds.length) {
       const fitted = await template.fit(cal);
-      evaluation = await pw.evaluate(test, await fitted.predict(test));
+      if (test) evaluation = await pw.evaluate(test, await fitted.predict(test));
+      if (excludedIds.length) excludedPredictions = await fitted.predict(calibration.select(excludedIds));
       fitted.dispose();
     }
     const elapsed = performance.now() - start;
@@ -1114,8 +1657,9 @@ async function runCode() {
     const compare = (a, b) => {
       for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
     };
-    compare(cv.predictions.values, shown.cv.outOfFold[lv - 1]);
+    compare(cv.predictions.values, includedValues(shown.cv.outOfFold[lv - 1], shown));
     compare([cv.rmse], [shown.cv.rmsecv[lv - 1]]);
+    if (excludedPredictions) compare(excludedPredictions.values, excludedValues(shown.pls.excludedPredicted[lv - 1], shown));
     if (evaluation) {
       compare(Float64Array.from(evaluation.rows, (row) => row.predicted), shown.pls.predicted[lv - 1]);
       compare([evaluation.rmse], [shown.pls.rmsep[lv - 1]]);
@@ -1124,6 +1668,7 @@ async function runCode() {
     status.className = `code-status ${ok ? "ok" : "fail"}`;
     status.textContent =
       `${ok ? "Same results" : "Different results"}: ${cv.predictions.values.length} cross-validation` +
+      `${excludedPredictions ? `, ${excludedPredictions.values.length} excluded` : ""}` +
       `${evaluation ? ` and ${evaluation.n} test` : ""} predictions, ` +
       `largest difference from the plots ${withUnit(worst.toExponential(1))}. RMSECV ${cv.rmse.toFixed(4)}` +
       `${!evaluation ? "" : testHidden() ? " (RMSEP hidden: blind)" : `, RMSEP ${evaluation.rmse.toFixed(4)}`}. ` +
@@ -1167,8 +1712,10 @@ function update() {
     shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : `set by you; lowest RMSECV at ${cv.best}`;
   $("tile-rmsec").textContent = fixed(cv.rmsec[lv - 1]);
   $("tile-rmsecv").textContent = fixed(cv.rmsecv[lv - 1]);
+  const excludedCount = result.n - result.nIncluded;
   $("tile-rmsecv-note").textContent =
-    shown.cvMethod === "loo" ? withUnit("").trim() + (U() ? ", " : "") + "leave-one-out" : `${U() ? `${U()}, ` : ""}${cv.numFolds} ${CV_LABELS[shown.cvMethod]}`;
+    (shown.cvMethod === "loo" ? withUnit("").trim() + (U() ? ", " : "") + "leave-one-out" : `${U() ? `${U()}, ` : ""}${cv.numFolds} ${CV_LABELS[shown.cvMethod]}`) +
+    (excludedCount ? `, ${excludedCount} excluded` : "");
   recordExposure();
   extractRange = outcomeRange();
   const hidden = testHidden();
@@ -1180,14 +1727,16 @@ function update() {
 
   const corrected = shown.preprocess === "none" ? "raw" : "preprocessed";
   $("predicted-hint").textContent =
-    `${lv} latent variable${lv > 1 ? "s" : ""}. Each calibration ${info().noun} is predicted by a model that did not see it.`;
+    `${lv} latent variable${lv > 1 ? "s" : ""}. Each calibration ${info().noun} is predicted by a model that did not see it.` +
+    (excludedCount ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : "");
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
   $("pca-hint").textContent =
     `Coloured by ${info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${corrected} spectra.`;
   {
     const flags = outlierFlags();
-    const named = (set) => flags[set].flatMap((f, i) => (f ? [idOf(set, i)] : []));
-    const cal = named("cal");
+    const named = (set, keep = () => true) => flags[set].flatMap((f, i) => (f && keep(i) ? [idOf(set, i)] : []));
+    const cal = named("cal", (i) => !isExcluded("cal", i));
+    const out = named("cal", (i) => isExcluded("cal", i));
     const test = hasTest() ? named("test") : [];
     const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
     const finite = (key) => Number.isFinite(result.outliers.limits[key]);
@@ -1202,15 +1751,18 @@ function update() {
       `The ${lv}-LV PLS model; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
       (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
       (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
+      (excludedCount ? (out.length ? `Excluded, as new samples: ${list(out)}. ` : `No excluded ${info().noun} beyond a limit. `) : "") +
       (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
       " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
   }
   $("coef-hint").textContent =
     `${lv} latent variable${lv > 1 ? "s" : ""}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.`;
   $("spectra-hint").textContent =
-    state.view === "raw"
-      ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}`
-      : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
+    state.dragMode === "exclude"
+      ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under Curation.`
+      : state.view === "raw"
+        ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}`
+        : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
 
   $("share-card").hidden = !test;
   if (!test) {
@@ -1259,9 +1811,12 @@ function update() {
     `Predicted minus measured, ${lv} latent variable${lv > 1 ? "s" : ""}; calibration ${info().nouns} from the models that did not see them.` +
     (hidden && test ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`);
 
+  for (const item of document.querySelectorAll(".excluded-key")) item.hidden = !excludedCount;
+
   syncControls();
   updateTables();
   updateSelection();
+  updateCuration();
   updateCode();
   renderAll();
 }
@@ -1275,6 +1830,7 @@ function syncControls() {
   if (document.activeElement !== $("sg-window")) $("sg-window").value = sgWindowChoice;
   $("sg-window").disabled = !parsed.sg;
   $(`view-${state.view}`).checked = true;
+  $(`drag-${state.dragMode}`).checked = true;
   $("show-test").checked = state.showTest;
   // Never overwrite a field being typed in (a refit can finish meanwhile).
   for (const [id, value] of [["window-from", state.from], ["window-to", state.to], ["cv-folds", state.folds], ["cv-seed", state.seed]]) {
@@ -1378,22 +1934,62 @@ function updateTables() {
 
 function spectraSource() {
   if (state.view === "raw") {
-    return { axis: study.axis, cols: study.axis.length, cal: study.cal.X.data, test: study.test.X.data };
+    return { axis: study.axis, cols: study.axis.length, cal: study.cal.X.data, test: study.test.X.data, kept: null };
   }
-  return { axis: result.axis, cols: result.p, cal: result.X, test: result.XTest };
+  return { axis: result.axis, cols: result.p, cal: result.X, test: result.XTest, kept: result.kept };
 }
 
-function strokeSpectrum(ctx, chart, source, set, index) {
-  const data = source[set];
-  const offset = index * source.cols;
+/** A line through `values` against `axis`, broken where excluded variables leave a gap (`kept` columns not adjacent). */
+function strokeLine(ctx, chart, axis, values, count, kept, offset = 0) {
   ctx.beginPath();
-  for (let j = 0; j < source.cols; j++) {
-    const x = chart.sx(source.axis[j]);
-    const y = chart.sy(data[offset + j]);
-    if (j === 0) ctx.moveTo(x, y);
+  for (let j = 0; j < count; j++) {
+    const x = chart.sx(axis[j]);
+    const y = chart.sy(values[offset + j]);
+    if (j === 0 || (kept && kept[j] !== kept[j - 1] + 1)) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
+}
+
+function strokeSpectrum(ctx, chart, source, set, index) {
+  strokeLine(ctx, chart, source.axis, source[set], source.cols, source.kept, index * source.cols);
+}
+
+/** Excluded variable ranges inside the plot: dimmed and hatched, labelled. */
+function drawExcludedRanges(ctx, chart) {
+  const p = chart.plot;
+  const theme = chart.theme;
+  const ranges = displayed().excludedRanges ?? [];
+  for (const [a, b] of ranges) {
+    const left = Math.max(p.x, Math.min(chart.sx(a), chart.sx(b)));
+    const right = Math.min(p.x + p.w, Math.max(chart.sx(a), chart.sx(b)));
+    if (right < left) continue;
+    const width = Math.max(2, right - left);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, p.y, width, p.h);
+    ctx.clip();
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = theme.surface;
+    ctx.fillRect(left, p.y, width, p.h);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = theme.axis;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = left - p.h; x < right; x += 8) {
+      ctx.moveTo(x, p.y + p.h);
+      ctx.lineTo(x + p.h, p.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    if (width > 30) {
+      ctx.font = `11px ${theme.font}`;
+      ctx.fillStyle = theme.ink2;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText("excluded", left + width / 2, p.y + 4);
+    }
+  }
 }
 
 function drawSpectra(ctx, chart) {
@@ -1402,15 +1998,20 @@ function drawSpectra(ctx, chart) {
   ctx.lineWidth = 1;
   ctx.lineJoin = "round";
   ctx.globalAlpha = 0.9;
+  // Excluded calibration spectra first, in grey, under the others.
+  ctx.strokeStyle = theme.axis;
+  for (let i = 0; i < result.n; i++) if (isExcluded("cal", i)) strokeSpectrum(ctx, chart, source, "cal", i);
   for (const set of visibleSets()) {
     const count = set === "cal" ? result.n : result.nTest;
     ctx.setLineDash(set === "test" ? [5, 3] : []);
     for (let i = 0; i < count; i++) {
+      if (isExcluded(set, i)) continue;
       ctx.strokeStyle = extractColour(set, i, theme);
       strokeSpectrum(ctx, chart, source, set, i);
     }
   }
   ctx.setLineDash([]);
+  drawExcludedRanges(ctx, chart);
   if (state.view === "raw") {
     // Dim what the model does not use and mark the window edges.
     const p = chart.plot;
@@ -1504,6 +2105,7 @@ function hoverSpectra(position, chart) {
     [capital(info().responseName), extractText(best.set, best.index)],
     [capital(info().axisName), axisValue(source.axis[column])],
     [modelled ? processedSignal(state.preprocess) : info().signal, value.toFixed(4)],
+    ...excludedRows(best),
   ]);
   setHover({ set: best.set, index: best.index, column });
 }
@@ -1598,10 +2200,17 @@ function hoverRmse(position, chart) {
 
 // ---------------------------------------------------------------- scatter plots
 
+/** Calibration predictions on screen: out of fold for the rows in the model, as new samples for the excluded ones. */
+function calPredictions(lv = result.pls.numComponents) {
+  const oof = result.cv.outOfFold[lv - 1];
+  const out = result.pls.excludedPredicted[lv - 1];
+  return anyExcluded() ? Float64Array.from(oof, (v, i) => (result.excluded[i] ? out[i] : v)) : oof;
+}
+
 function predictedPoints() {
   const lv = result.pls.numComponents;
   return {
-    cal: { x: result.y, y: result.cv.outOfFold[lv - 1] },
+    cal: { x: result.y, y: calPredictions(lv) },
     test: { x: result.yTest, y: result.pls.predicted[lv - 1] },
   };
 }
@@ -1658,10 +2267,29 @@ function ringMarked(ctx, chart, points, sets) {
   ring(state.selected, 9, 2.5, true);
 }
 
+/** Tooltip rows for an excluded calibration sample. */
+function excludedRows(item) {
+  if (!isExcluded(item.set, item.index)) return [];
+  const reason = exclusionOf(idOf(item.set, item.index), displayed().excluded ?? [])?.reason;
+  return [["Excluded from calibration", reason ? (reason.length > 40 ? `${reason.slice(0, 39)}…` : reason) : "yes"]];
+}
+
 /** Select the point nearest to a click or tap, if any is within reach. */
 function selectNearest(points, sets, position, chart) {
   const best = nearestPoint(points, sets, position, chart);
   if (best) select(best);
+}
+
+/** Calibration points: excluded ones hollow and grey, under the others. */
+function drawCalibrationPoints(ctx, chart, points, radius, colour) {
+  const theme = chart.theme;
+  const { x, y } = points.cal;
+  for (let i = 0; i < x.length; i++) {
+    if (isExcluded("cal", i)) marker(ctx, "circle", chart.sx(x[i]), chart.sy(y[i]), radius, theme.surface, theme.ink2);
+  }
+  for (let i = 0; i < x.length; i++) {
+    if (!isExcluded("cal", i)) marker(ctx, "circle", chart.sx(x[i]), chart.sy(y[i]), radius, colour(i), theme.surface);
+  }
 }
 
 function drawPredicted(ctx, chart) {
@@ -1673,9 +2301,7 @@ function drawPredicted(ctx, chart) {
   ctx.lineTo(chart.sx(chart.x[1]), chart.sy(chart.x[1]));
   ctx.stroke();
   const points = predictedPoints();
-  for (let i = 0; i < result.n; i++) {
-    marker(ctx, "circle", chart.sx(points.cal.x[i]), chart.sy(points.cal.y[i]), 4, theme.series2, theme.surface);
-  }
+  drawCalibrationPoints(ctx, chart, points, 4, () => theme.series2);
   if (testHidden()) return;
   for (let i = 0; i < result.nTest; i++) {
     marker(ctx, "diamond", chart.sx(points.test.x[i]), chart.sy(points.test.y[i]), 4, theme.series3, theme.surface);
@@ -1690,15 +2316,16 @@ function hoverPredicted(position, chart) {
   const predicted = points[best.set].y[best.index];
   showTip(position, beerName(best.set, best.index), [
     ["Measured", withUnit(measured.toFixed(2))],
-    [best.set === "cal" ? "Predicted in CV" : "Predicted", withUnit(predicted.toFixed(3))],
+    [best.set === "test" ? "Predicted" : isExcluded(best.set, best.index) ? "Predicted as a new sample" : "Predicted in CV", withUnit(predicted.toFixed(3))],
     ["Residual", signed(predicted - measured)],
+    ...excludedRows(best),
   ]);
   setHover({ set: best.set, index: best.index });
 }
 
 function residualPoints() {
   const lv = result.pls.numComponents;
-  const oof = result.cv.outOfFold[lv - 1];
+  const oof = calPredictions(lv);
   const predicted = result.pls.predicted[lv - 1];
   return {
     cal: { x: result.y, y: Float64Array.from(result.y, (y, i) => oof[i] - y) },
@@ -1717,9 +2344,7 @@ function drawResiduals(ctx, chart) {
   ctx.lineTo(p.x + p.w, zero);
   ctx.stroke();
   const points = residualPoints();
-  for (let i = 0; i < result.n; i++) {
-    marker(ctx, "circle", chart.sx(points.cal.x[i]), chart.sy(points.cal.y[i]), 4, theme.series2, theme.surface);
-  }
+  drawCalibrationPoints(ctx, chart, points, 4, () => theme.series2);
   if (testHidden()) return;
   for (let i = 0; i < result.nTest; i++) {
     marker(ctx, "diamond", chart.sx(points.test.x[i]), chart.sy(points.test.y[i]), 4, theme.series3, theme.surface);
@@ -1732,7 +2357,8 @@ function hoverResiduals(position, chart) {
   if (!best) return clearHover();
   const rows = [
     ["Measured", withUnit(points[best.set].x[best.index].toFixed(2))],
-    [best.set === "cal" ? "Residual in CV" : "Residual", signed(points[best.set].y[best.index])],
+    [best.set === "test" ? "Residual" : isExcluded(best.set, best.index) ? "Residual as a new sample" : "Residual in CV", signed(points[best.set].y[best.index])],
+    ...excludedRows(best),
   ];
   if (best.set === "test") rows.push(["Share of squared test error", `${(100 * testShares().share[best.index]).toFixed(1)} %`]);
   showTip(position, beerName(best.set, best.index), rows);
@@ -1753,12 +2379,10 @@ function drawScores(ctx, chart) {
   ctx.lineTo(p.x + p.w, y0);
   ctx.stroke();
   const points = scorePoints();
-  for (const set of visibleSets()) {
-    const { x, y } = points[set];
-    for (let i = 0; i < x.length; i++) {
-      const colour = extractColour(set, i, theme);
-      marker(ctx, set === "cal" ? "circle" : "diamond", chart.sx(x[i]), chart.sy(y[i]), 4.5, colour, theme.surface);
-    }
+  drawCalibrationPoints(ctx, chart, points, 4.5, (i) => extractColour("cal", i, theme));
+  if (state.showTest) {
+    const { x, y } = points.test;
+    for (let i = 0; i < x.length; i++) marker(ctx, "diamond", chart.sx(x[i]), chart.sy(y[i]), 4.5, extractColour("test", i, theme), theme.surface);
   }
 }
 
@@ -1774,6 +2398,7 @@ function hoverScores(position, chart) {
     [`PC${state.pcY}`, points[best.set].y[best.index].toPrecision(4)],
     [`Hotelling T² (${result.pca.numComponents} PCs)`, t2[best.index].toFixed(2)],
     ["Q residual", q[best.index].toPrecision(3)],
+    ...excludedRows(best),
   ]);
   setHover({ set: best.set, index: best.index });
 }
@@ -1790,8 +2415,12 @@ function outlierPoints() {
  * sampleDiagnostics). A NaN limit flags nothing. */
 function outlierFlags() {
   const o = result.outliers;
-  const beyond = (t2, q, t2Limit) => Array.from(t2, (v, i) => v > t2Limit || q[i] > o.limits.q);
-  return { cal: beyond(o.t2, o.q, o.limits.t2Calibration), test: beyond(o.t2Test, o.qTest, o.limits.t2) };
+  // Excluded calibration rows are new samples to the model: the new-row limit.
+  const beyond = (t2, q, t2Limit) => Array.from(t2, (v, i) => v > t2Limit(i) || q[i] > o.limits.q);
+  return {
+    cal: beyond(o.t2, o.q, (i) => (isExcluded("cal", i) ? o.limits.t2 : o.limits.t2Calibration)),
+    test: beyond(o.t2Test, o.qTest, () => o.limits.t2),
+  };
 }
 
 function drawOutliers(ctx, chart) {
@@ -1836,11 +2465,10 @@ function drawOutliers(ctx, chart) {
     }
   }
   const points = outlierPoints();
-  for (const set of visibleSets()) {
-    const { x: xs, y: ys } = points[set];
-    for (let i = 0; i < xs.length; i++) {
-      marker(ctx, set === "cal" ? "circle" : "diamond", chart.sx(xs[i]), chart.sy(ys[i]), 4.5, extractColour(set, i, theme), theme.surface);
-    }
+  drawCalibrationPoints(ctx, chart, points, 4.5, (i) => extractColour("cal", i, theme));
+  if (state.showTest) {
+    const { x: xs, y: ys } = points.test;
+    for (let i = 0; i < xs.length; i++) marker(ctx, "diamond", chart.sx(xs[i]), chart.sy(ys[i]), 4.5, extractColour("test", i, theme), theme.surface);
   }
 }
 
@@ -1855,9 +2483,10 @@ function hoverOutliers(position, chart) {
   const share = (value, limit) => (Number.isFinite(limit) ? `${value.toPrecision(3)} (${(value / limit).toFixed(2)} × limit)` : `${value.toPrecision(3)} (limit undefined)`);
   showTip(position, beerName(best.set, best.index), [
     [capital(info().responseName), extractText(best.set, best.index)],
-    [`Hotelling T² (${o.components} LV)`, share(t2, best.set === "cal" ? o.limits.t2Calibration : o.limits.t2)],
+    [`Hotelling T² (${o.components} LV)`, share(t2, best.set === "cal" && !isExcluded(best.set, best.index) ? o.limits.t2Calibration : o.limits.t2)],
     ["Q residual", share(q, o.limits.q)],
     ["DModX", share(dmodx, o.limits.dmodx)],
+    ...excludedRows(best),
   ]);
   setHover({ set: best.set, index: best.index });
 }
@@ -1877,14 +2506,7 @@ function drawCoef(ctx, chart) {
   ctx.strokeStyle = theme.series1;
   ctx.lineWidth = result.p > 400 ? 1.25 : 2;
   ctx.lineJoin = "round";
-  ctx.beginPath();
-  for (let j = 0; j < result.p; j++) {
-    const x = chart.sx(result.axis[j]);
-    const y = chart.sy(result.pls.coef[j]);
-    if (j === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
+  strokeLine(ctx, chart, result.axis, result.pls.coef, result.p, result.kept);
 }
 
 function overlayCoef(ctx, chart) {
@@ -1906,6 +2528,7 @@ function hoverCoefficients(position, chart) {
   hoverCoef = nearestIndex(result.axis, position.x);
   showTip(position, axisValue(result.axis[hoverCoef]), [
     ["Coefficient", result.pls.coef[hoverCoef].toPrecision(4), chart.theme.series1],
+    ["VIP", result.pls.vip[hoverCoef].toFixed(2)],
   ]);
   chart.paint();
 }
@@ -1986,7 +2609,7 @@ function createCharts() {
     overlay: overlaySpectra,
     onMove: (position) => hoverSpectra(position, charts.spectra),
     onLeave: clearHover,
-    onBrush: (from, to) => setWindow(from, to),
+    onBrush: (from, to) => (state.dragMode === "exclude" ? excludeRange(from, to) : setWindow(from, to)),
     onClick: (position) => {
       const best = nearestSpectrum(position, charts.spectra);
       if (best) select(best);
@@ -2124,6 +2747,30 @@ function bindControls() {
     update();
   });
   $("selection-clear").addEventListener("click", () => select(null));
+  // Curation: exclude or restore the selected calibration sample; a drag
+  // across the spectra chooses the window or excludes variables.
+  $("exclude-sample").addEventListener("click", () => {
+    if (state.selected?.set === "cal") excludeSample(state.selected.index, $("exclude-reason").value);
+  });
+  $("exclude-reason").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      $("exclude-sample").click();
+    }
+  });
+  $("restore-sample").addEventListener("click", () => {
+    if (state.selected?.set === "cal") restoreSample(study.cal.ids[state.selected.index]);
+  });
+  for (const radio of document.querySelectorAll('input[name="drag"]')) {
+    radio.addEventListener("change", () => {
+      state.dragMode = radio.value;
+      snapshot();
+      update();
+    });
+  }
+  for (const button of document.querySelectorAll("button[data-export]")) {
+    button.addEventListener("click", () => exportFile(button.dataset.export));
+  }
   $("blind").addEventListener("change", (event) => setBlind(event.target.checked));
   $("reveal").addEventListener("click", lockAndReveal);
   $("reblind").addEventListener("click", () => {
@@ -2238,6 +2885,8 @@ let beer = null; // the bundled study, to go back to: { study, dataset }
 // Each study's blind state and log, also in memory: a round trip through
 // another file must not lose it where storage is missing or not yet written.
 const studyRecords = new Map();
+// Each study's curation, also in memory, for the same reason.
+const curationRecords = new Map();
 
 function readStoreFor(key) {
   try {
@@ -2252,6 +2901,7 @@ function rememberStudy() {
   if (!study?.info) return;
   studyRecords.set(info().key, { blind: state.blind, revealed: state.revealed, audit: state.audit, exposures: state.exposures.slice() });
   saveExposures();
+  saveCuration();
 }
 
 /** Is beer's test set hidden, whichever study is on screen? */
@@ -2384,6 +3034,8 @@ async function switchStudy(next, dataset, nextInfo) {
   state.revealed = state.blind && (record ? record.revealed : stored?.revealed === true);
   // Settings carried over must fit the new study: no more folds than rows.
   if (state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, study.cal.y.length));
+  loadCuration();
+  $("curation-status").textContent = "";
   scriptCell?.clear("");
   clearDisplay();
   engine.worker?.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
@@ -2714,7 +3366,8 @@ async function start(saved) {
   // The address wins over a saved session: a link opens what it names.
   saved = { ...saved, ...settingsFromAddress() };
   for (const key of Object.keys(state)) {
-    if (key === "selected" || key === "exposures" || key === "script") continue;
+    if (["selected", "exposures", "script", "excluded", "excludedRanges", "curationLog"].includes(key)) continue;
+    if (key === "dragMode" && saved?.dragMode !== "window" && saved?.dragMode !== "exclude") continue;
     if (key === "preprocess" && saved && !isPreprocessToken(saved.preprocess)) continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
@@ -2731,6 +3384,13 @@ async function start(saved) {
   }
   if (state.blind) state.audit = true;
   if (new URLSearchParams(location.search).get("blind") === "1") saveExposures();
+  // Curation: what is stored for beer, and the session's own if it has one.
+  loadCuration();
+  if (saved?.studyKey === "beer" && Array.isArray(saved.excluded)) {
+    state.excluded = cleanExcluded(saved.excluded);
+    state.excludedRanges = cleanRanges(saved.excludedRanges);
+    state.curationLog = mergeCurationLogs(state.curationLog, saved.curationLog);
+  }
   const pick = saved?.selected;
   const size = { cal: study.cal.y.length, test: study.test.y.length };
   if (pick && size[pick.set] && Number.isInteger(pick.index) && pick.index >= 0 && pick.index < size[pick.set]) {
@@ -2809,9 +3469,46 @@ async function start(saved) {
         lv,
         rmsecv: result.cv.rmsecv[lv - 1],
         rmsep: hasTest() && !testHidden() ? result.pls.rmsep[lv - 1] : null,
-        outOfFold: Array.from(result.cv.outOfFold[lv - 1]),
+        // Out-of-fold predictions of the calibration rows in the model;
+        // the excluded rows' predictions as new samples, in study order.
+        outOfFold: includedValues(result.cv.outOfFold[lv - 1]),
+        excludedIds: excludedIdsOf(displayed().excluded ?? []),
+        excludedPredictions: excludedValues(result.pls.excludedPredicted[lv - 1]),
         testPredictions: Array.from(result.pls.predicted[lv - 1]),
       };
+    },
+    // What the exports are made from, at full precision.
+    details: () =>
+      result && {
+        axis: Array.from(result.axis),
+        sourceColumns: sourceColumns(),
+        coef: Array.from(result.pls.coef),
+        intercept: result.pls.intercept,
+        vip: Array.from(result.pls.vip),
+        y: Array.from(result.y),
+        yTest: Array.from(result.yTest),
+        excluded: Array.from(result.excluded),
+        foldIds: Array.from(result.cv.foldIds),
+        calPredictions: Array.from(calPredictions()),
+        testPredictions: Array.from(result.pls.predicted[result.pls.numComponents - 1]),
+        outliers: {
+          t2: Array.from(result.outliers.t2), q: Array.from(result.outliers.q), dmodx: Array.from(result.outliers.dmodx),
+          t2Test: Array.from(result.outliers.t2Test), qTest: Array.from(result.outliers.qTest), dmodxTest: Array.from(result.outliers.dmodxTest),
+          limits: { ...result.outliers.limits },
+        },
+        pca: {
+          numComponents: result.pca.numComponents,
+          scores: Array.from(result.pca.scores), testScores: Array.from(result.pca.testScores),
+          components: Array.from(result.pca.components), mean: Array.from(result.pca.mean),
+          calT2: Array.from(result.pca.calT2), calQ: Array.from(result.pca.calQ), testT2: Array.from(result.pca.testT2), testQ: Array.from(result.pca.testQ),
+        },
+      },
+    // Where an x value is drawn in a chart, in page coordinates (to drag across a range).
+    at(chartName, x, yFraction = 0.5) {
+      const chart = charts[chartName];
+      const rect = chart.canvas.getBoundingClientRect();
+      const p = chart.plot;
+      return { x: rect.left + chart.sx(x), y: rect.top + p.y + p.h * yFraction };
     },
     point(chartName, set, index) {
       const chart = charts[chartName];

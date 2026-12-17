@@ -295,10 +295,10 @@ await ipad.locator("summary", { hasText: "test set predictions" }).tap();
 const [download] = await Promise.all([ipad.waitForEvent("download"), ipad.locator("#download-csv").tap()]);
 const csv = (await readFile(await download.path(), "utf8")).trim().split("\n");
 const t2 = csv.find((line) => line.startsWith("T2,")).split(",");
-check("iPad: the CSV starts with its header, then 40 + 20 beers; T2's share", [csv.length, csv[0].split(",").length, csv[0].split(",")[0], Number(t2[8]).toFixed(4)], [61, 9, "id", "0.3604"]);
+check("iPad: the CSV starts with its header, then 40 + 20 beers; T2's share", [csv.length, csv[0].split(",").length, csv[0].split(",")[0], Number(t2[8]).toFixed(4)], [61, 17, "id", "0.3604"]);
 check(
-  "iPad: the CSV header is beer's as always",
-  csv[0],
+  "iPad: the CSV header starts with beer's nine columns as always",
+  csv[0].split(",").slice(0, 9).join(","),
   "id,role,source_row,fold,measured_pct_plato,predicted_pct_plato,prediction,residual_pct_plato,share_of_test_sse",
 );
 check("iPad: the CSV file name carries the settings", download.suggestedFilename().startsWith("patworks-beer-snv-4lv-400-2250nm-venetian5"), true);
@@ -534,6 +534,368 @@ check(
 );
 await guardContext.close();
 await scriptContext.close();
+
+// ------------------------------------------------------------------
+// Curation: exclude a calibration beer (with a reason) and a range of
+// wavelengths, restore them; the generated script reproduces the page with
+// the exclusions; every export is parsed and checked against the page and,
+// where the public API computes the same thing, against the API; the
+// exclusions round-trip through Save/Open and a reload; a file saved by the
+// live version before curation (tools/fixtures/page) still opens.
+/** RFC 4180 rows of a CSV text (quoted cells, doubled quotes). */
+const parseCsv = (text) => {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') (cell += '"'), i++;
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") row.push(cell), (cell = "");
+    else if (c === "\n") row.push(cell), rows.push(row), (row = []), (cell = "");
+    else cell += c;
+  }
+  if (cell !== "" || row.length) row.push(cell), rows.push(row);
+  const [header, ...body] = rows;
+  return { header, rows: body, records: body.map((cells) => Object.fromEntries(header.map((h, k) => [h, cells[k]]))) };
+};
+/** Every numeric cell is written as the shortest text that reads back as the same number. */
+const shortest = (table, columns) => table.records.every((r) => columns.every((c) => r[c] === "" || String(Number(r[c])) === r[c]));
+const worstOf = (pairs) => pairs.reduce((m, [a, b]) => Math.max(m, Math.abs(a - b)), 0);
+const relWorst = (pairs) => pairs.reduce((m, [a, b]) => Math.max(m, Math.abs(a - b) / Math.max(1e-300, Math.abs(b))), 0);
+
+const curContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const cur = await curContext.newPage();
+cur.on("console", (message) => message.type() === "error" && errors.push(`curation: ${message.text()}`));
+cur.on("pageerror", (error) => errors.push(`curation: ${error.message}`));
+cur.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+await cur.goto(`${origin}/?lv=4`);
+await cur.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+const curTap = async (chart, set, index) => {
+  await cur.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
+  const point = await cur.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
+  await cur.touchscreen.tap(point.x, point.y);
+  return cur.evaluate(() => globalThis.patworksPage.state().selected);
+};
+check("curation: a test beer offers no Exclude", [await curTap("residuals", "test", 0).then((s) => s?.set), await cur.isVisible("#exclude-sample")], ["test", false]);
+check("curation: tapping C12 in predicted vs measured offers Exclude", [await curTap("predicted", "cal", 11), await cur.isVisible("#exclude-sample")], [{ set: "cal", index: 11 }, true]);
+const reason = 'odd spectrum, "drift"';
+await cur.locator("#exclude-reason").fill(reason);
+await cur.locator("#exclude-sample").tap();
+const curNumbers = () => cur.evaluate(() => globalThis.patworksPage.numbers());
+let n12 = await curNumbers();
+check(
+  "curation: C12 excluded: 39 rows cross-validated, C12 predicted as a new sample, the tile and the bar say so",
+  [n12.outOfFold.length, n12.excludedIds, n12.excludedPredictions.length, Number.isFinite(n12.excludedPredictions[0]), await cur.textContent("#tile-rmsecv-note"),
+    /C12 \(calibration source row 12, excluded from calibration: “odd spectrum, "drift"”\): measured 10\.59 % Plato, predicted [\d.]+ as a new sample by the 4-LV model of the other 39, residual/.test(await cur.textContent("#selection-text"))],
+  [39, ["C12"], 1, true, "% Plato, 5 venetian blinds, 1 excluded", true],
+);
+check("curation: the RMSECV changes (C12 no longer cross-validated)", (await cur.textContent("#tile-rmsecv")) !== "1.186", true);
+check("curation: Restore is offered for the excluded beer", [await cur.isVisible("#restore-sample"), await cur.isVisible("#exclude-sample")], [true, false]);
+check(
+  "curation: the panel lists C12 with its reason, and the log has one entry",
+  [await cur.locator("#curation-list li").count(), /C12.*odd spectrum, "drift"/.test(await cur.textContent("#curation-list")), await cur.locator("#curation-log li").count()],
+  [1, true, 1],
+);
+// Exclude 1380-1520 nm by dragging across the spectra in Exclude mode.
+await cur.locator('label[for="drag-exclude"]').tap();
+await cur.locator("#chart-spectra").scrollIntoViewIfNeeded();
+const fromPx = await cur.evaluate(() => globalThis.patworksPage.at("spectra", 1380, 0.3));
+const toPx = await cur.evaluate(() => globalThis.patworksPage.at("spectra", 1520, 0.3));
+await cur.mouse.move(fromPx.x, fromPx.y);
+await cur.mouse.down();
+await cur.mouse.move(toPx.x, toPx.y, { steps: 6 });
+await cur.mouse.up();
+const ranges = (await cur.evaluate(() => globalThis.patworksPage.state())).excludedRanges;
+check(
+  "curation: a drag in Exclude mode excludes those wavelengths, not the window",
+  [ranges.length, Math.abs(ranges[0][0] - 1380) <= 2 && Math.abs(ranges[0][1] - 1520) <= 2, await cur.inputValue("#window-from"), await cur.inputValue("#window-to")],
+  [1, true, "400", "2250"],
+);
+const curCode = await cur.textContent("#code");
+check(
+  "curation: the code lists the excluded beer and selects the kept ranges after SNV",
+  [/const excluded = \[\n  \{ id: "C12", reason: "odd spectrum, \\"drift\\"" \},\n\];/.test(curCode), /pw\.snv\(\), pw\.selectRange\(\{ ranges: \[\[400, \d+\], \[\d+, 2250\]\] \}\), pw\.pls/.test(curCode)],
+  [true, true],
+);
+await cur.locator("#code-panel summary").tap();
+await cur.locator("#code-run").tap();
+await cur.waitForFunction(() => /results/.test(document.getElementById("code-status").textContent));
+check("curation: Run it here reproduces the curated model", /^Same results: 39 cross-validation, 1 excluded and 20 test predictions/.test(await cur.textContent("#code-status")), true);
+// The generated script, executed as text, against every number on the page.
+n12 = await curNumbers();
+const curRun = await cur.evaluate(async (text) => {
+  const AsyncFunction = (async () => {}).constructor;
+  const { cv, evaluation, excludedPredictions } = await new AsyncFunction(text.replace(/\n\(\{ cv, evaluation, excludedPredictions \}\);$/, "\nreturn { cv, evaluation, excludedPredictions };"))();
+  return { rmsecv: cv.rmse, rmsep: evaluation.rmse, oof: Array.from(cv.predictions.values), test: evaluation.rows.map((r) => r.predicted), out: Array.from(excludedPredictions.values), outIds: excludedPredictions.ids };
+}, curCode);
+const curWorst = worstOf([[curRun.rmsecv, n12.rmsecv], [curRun.rmsep, n12.rmsep], ...curRun.oof.map((v, i) => [v, n12.outOfFold[i]]), ...curRun.test.map((v, i) => [v, n12.testPredictions[i]]), ...curRun.out.map((v, i) => [v, n12.excludedPredictions[i]])]);
+check(
+  `curation: the generated script reproduces every page number with the exclusions (largest difference ${curWorst.toExponential(1)})`,
+  [curRun.oof.length, curRun.test.length, curRun.outIds, curWorst <= 1e-12],
+  [39, 20, ["C12"], true],
+);
+// The same script in the script cell (a worker).
+await cur.locator("#script-insert").tap();
+await cur.fill("#script", (await cur.inputValue("#script")) + "\nprint(JSON.stringify({ oof: Array.from(cv.predictions.values), out: Array.from(excludedPredictions.values) }));");
+await cur.locator("#script-run").tap();
+await cur.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 30000 });
+const cellOut = JSON.parse((await cur.locator("#script-output pre").allTextContents()).slice(-1)[0]);
+check(
+  "curation: …and in the script cell",
+  worstOf([...cellOut.oof.map((v, i) => [v, n12.outOfFold[i]]), ...cellOut.out.map((v, i) => [v, n12.excludedPredictions[i]])]) <= 1e-12 && cellOut.oof.length === 39,
+  true,
+);
+
+// Exports: each file parsed and checked against the page's numbers.
+await cur.locator("#export-panel summary").tap();
+const exported = async (kind) => {
+  const [file] = await Promise.all([cur.waitForEvent("download"), cur.locator(`button[data-export="${kind}"]`).tap()]);
+  return { name: file.suggestedFilename(), text: await readFile(await file.path(), "utf8") };
+};
+const details = await cur.evaluate(() => globalThis.patworksPage.details());
+const ids60 = n12.ids;
+// The same model through the public API: diagnostics, coefficients and VIP.
+const api = await cur.evaluate(async ([from, to, kept]) => {
+  const pw = await import("./patworks.js");
+  const beer = (await pw.datasets.load("beer")).window(from, to);
+  const calibration = beer.role("calibration");
+  const cal = calibration.select(calibration.ids.filter((id) => id !== "C12"));
+  const fitted = await pw.pipeline(pw.snv(), pw.selectRange({ ranges: kept }), pw.pls({ components: 4, scale: false })).fit(cal);
+  const own = await fitted.diagnostics();
+  const others = await fitted.diagnostics(beer.select([...beer.role("test").ids, "C12"]));
+  const vip = await fitted.vip();
+  const out = { own: own.rows, others: others.rows, limits: own.limits, coef: Array.from(fitted.coef), intercept: fitted.intercept, vip: Array.from(vip.scores), axis: Array.from(fitted.outputAxis), columns: fitted.keptColumns.slice() };
+  fitted.dispose();
+  return out;
+}, [400, 2250, JSON.parse(/selectRange\(\{ ranges: (\[\[.*?\]\]) \}\)/.exec(curCode)[1])]);
+const apiRow = (id) => api.own.find((r) => r.id === id) ?? api.others.find((r) => r.id === id);
+
+const predictions = parseCsv((await exported("predictions")).text);
+const recordOf = (table, id) => table.records.find((r) => r.id === id);
+const c12 = recordOf(predictions, "C12");
+const c1 = recordOf(predictions, "C1");
+const t2row = recordOf(predictions, "T2");
+check(
+  "export predictions: 60 rows, 17 columns, beer's nine first, then exclusion and T²/Q columns",
+  [predictions.rows.length, predictions.header.join(",")],
+  [60, "id,role,source_row,fold,measured_pct_plato,predicted_pct_plato,prediction,residual_pct_plato,share_of_test_sse,excluded,exclusion_reason,t2,t2_limit,t2_beyond,q,q_limit,q_beyond"],
+);
+check(
+  "export predictions: C12 is excluded, with its reason (quoted), predicted as a new sample",
+  [c12.excluded, c12.exclusion_reason, c12.prediction, c12.fold, Number(c12.predicted_pct_plato) === n12.excludedPredictions[0], Number(c12.residual_pct_plato) === n12.excludedPredictions[0] - details.y[11]],
+  ["1", reason, "new sample", "", true, true],
+);
+const calRecords = predictions.records.filter((r) => r.role === "calibration" && r.excluded === "0");
+check(
+  "export predictions: every number equals the page's, at full precision (shortest round-trip)",
+  [
+    worstOf(calRecords.map((r, k) => [Number(r.predicted_pct_plato), n12.outOfFold[k]])),
+    worstOf(predictions.records.filter((r) => r.role === "test").map((r, k) => [Number(r.predicted_pct_plato), n12.testPredictions[k]])),
+    worstOf(predictions.records.map((r, k) => [Number(r.t2), k < 40 ? details.outliers.t2[k] : details.outliers.t2Test[k - 40]])),
+    worstOf(predictions.records.map((r, k) => [Number(r.q), k < 40 ? details.outliers.q[k] : details.outliers.qTest[k - 40]])),
+    shortest(predictions, ["measured_pct_plato", "predicted_pct_plato", "residual_pct_plato", "share_of_test_sse", "t2", "t2_limit", "q", "q_limit"]),
+    c1.fold, c1.prediction, t2row.prediction,
+    Math.abs(predictions.records.filter((r) => r.role === "test").reduce((t, r) => t + Number(r.share_of_test_sse), 0) - 1) < 1e-12,
+  ],
+  [0, 0, 0, 0, true, "1", "cross-validation", "external", true],
+);
+check(
+  "export predictions: T² limits per cohort (calibration rows, new rows) and the flags agree with them",
+  [
+    Number(c1.t2_limit) === details.outliers.limits.t2Calibration,
+    Number(c12.t2_limit) === details.outliers.limits.t2 && Number(t2row.t2_limit) === details.outliers.limits.t2,
+    predictions.records.every((r) => r.t2_beyond === (Number(r.t2) > Number(r.t2_limit) ? "1" : "0") && r.q_beyond === (Number(r.q) > Number(r.q_limit) ? "1" : "0")),
+  ],
+  [true, true, true],
+);
+const outlierTable = parseCsv((await exported("outliers")).text);
+const outlierApiWorst = relWorst(outlierTable.records.flatMap((r) => {
+  const a = apiRow(r.id);
+  return [[Number(r.t2), a.t2], [Number(r.q), a.q], [Number(r.dmodx), a.dmodx], [Number(r.t2_ratio), a.t2Ratio], [Number(r.q_ratio), a.qRatio]];
+}));
+check(
+  `export outliers: 60 rows; T², Q, DModX and ratios equal the API's diagnostics (calibration rows as the model's own, C12 and the test set as new samples; largest relative difference ${outlierApiWorst.toExponential(1)})`,
+  [outlierTable.rows.length, outlierTable.header.join(","), recordOf(outlierTable, "C12").cohort, recordOf(outlierTable, "C1").cohort, recordOf(outlierTable, "T1").cohort, outlierApiWorst <= 1e-9, shortest(outlierTable, ["t2", "t2_limit", "t2_ratio", "q", "q_limit", "q_ratio", "dmodx", "dmodx_limit", "dmodx_ratio"])],
+  [60, "id,role,excluded,cohort,t2,t2_limit,t2_ratio,q,q_limit,q_ratio,dmodx,dmodx_limit,dmodx_ratio,beyond_limit", "new", "calibration", "new", true, true],
+);
+check(
+  "export outliers: the limits are the API's",
+  relWorst([[Number(recordOf(outlierTable, "C1").t2_limit), api.limits.t2Calibration], [Number(recordOf(outlierTable, "T1").t2_limit), api.limits.t2], [Number(recordOf(outlierTable, "C1").q_limit), api.limits.q], [Number(recordOf(outlierTable, "C1").dmodx_limit), api.limits.dmodx]]) <= 1e-12,
+  true,
+);
+const coefficients = parseCsv((await exported("coefficients")).text);
+const coefWorst = worstOf(coefficients.records.map((r, j) => [Number(r.coefficient), api.coef[j]]));
+const vipWorst = worstOf(coefficients.records.map((r, j) => [Number(r.vip), api.vip[j]]));
+check(
+  `export coefficients and VIP: one row per wavelength the model uses, equal to fitted.coef, fitted.intercept and fitted.vip() (largest differences ${coefWorst.toExponential(1)}, ${vipWorst.toExponential(1)})`,
+  [
+    coefficients.header.join(","), coefficients.rows.length === api.coef.length,
+    coefficients.records.every((r, j) => Number(r.wavelength_nm) === api.axis[j] && Number(r.source_column) === api.columns[j] + 1),
+    coefWorst <= 1e-9, vipWorst <= 1e-9, Math.abs(Number(coefficients.records[0].intercept) - api.intercept) <= 1e-9,
+    coefficients.records.every((r) => Number(r.coefficient) === details.coef[coefficients.records.indexOf(r)]),
+    coefficients.records.every((r) => r.vip_above_1 === (Number(r.vip) > 1 ? "1" : "0")),
+    coefficients.records.some((r) => Number(r.wavelength_nm) > 1380 && Number(r.wavelength_nm) < 1520),
+    shortest(coefficients, ["wavelength_nm", "coefficient", "vip", "intercept"]),
+  ],
+  ["wavelength_nm,source_column,coefficient,vip,vip_above_1,intercept", true, true, true, true, true, true, true, false, true],
+);
+const scoresTable = parseCsv((await exported("pca-scores")).text);
+const loadingsTable = parseCsv((await exported("pca-loadings")).text);
+const k = details.pca.numComponents;
+const pcs = Array.from({ length: k }, (_, a) => `pc${a + 1}`);
+// Independently: SNV of the 400-2250 nm beer spectra, the excluded wavelengths
+// removed, centred on the exported mean, times the exported loadings.
+const beerJson = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
+const keptColumns = coefficients.records.map((r) => Number(r.source_column) - 1);
+const snvRow = (x) => {
+  const m = x.reduce((t, v) => t + v, 0) / x.length;
+  const sd = Math.sqrt(x.reduce((t, v) => t + (v - m) ** 2, 0) / x.length);
+  return x.map((v) => (v - m) / sd);
+};
+const projected = (x) => {
+  const z = snvRow(x);
+  return pcs.map((pc) => loadingsTable.records.reduce((t, r, j) => t + (z[keptColumns[j]] - Number(r.mean)) * Number(r[pc]), 0));
+};
+const scoreScale = Math.max(...scoresTable.records.flatMap((r) => pcs.map((pc) => Math.abs(Number(r[pc])))));
+const projectedWorst = scoresTable.records.reduce((m, r, i) => {
+  const x = i < 40 ? beerJson.calibration.X[i] : beerJson.test.X[i - 40];
+  return Math.max(m, ...projected(x).map((v, a) => Math.abs(v - Number(r[pcs[a]])) / scoreScale));
+}, 0);
+check(
+  `export PCA: scores of all 60 rows (C12 projected) equal SNV spectra centred on the exported mean times the exported loadings (largest relative difference ${projectedWorst.toExponential(1)})`,
+  [
+    scoresTable.header.join(","), loadingsTable.header.join(","), scoresTable.rows.length, loadingsTable.rows.length === coefficients.rows.length,
+    recordOf(scoresTable, "C12").cohort, projectedWorst <= 1e-10,
+    worstOf(scoresTable.records.flatMap((r, i) => pcs.map((pc, a) => [Number(r[pc]), i < 40 ? details.pca.scores[i * k + a] : details.pca.testScores[(i - 40) * k + a]]))),
+    shortest(scoresTable, [...pcs, "t2", "q"]) && shortest(loadingsTable, ["mean", ...pcs]),
+  ],
+  [`id,role,excluded,cohort,${pcs.join(",")},t2,q`, `wavelength_nm,source_column,mean,${pcs.join(",")}`, 60, true, "new", true, 0, true],
+);
+const recipeFile = await exported("recipe");
+const recipeJson = JSON.parse(recipeFile.text);
+check(
+  "export recipe: JSON with the excluded beer, the kept ranges as a RangeSelector step and 39 cross-validated rows",
+  [recipeFile.name.endsWith("-recipe.json"), recipeJson.selection.excluded, recipeJson.steps.map((s) => s.op), recipeJson.validation.rows, recipeJson.input.excludedRanges.length],
+  [true, [{ id: "C12", reason }], ["snv", "RangeSelector", "pls1"], 39, 1],
+);
+check(
+  "export: file names carry the settings and the curation",
+  (await exported("outliers")).name.startsWith("patworks-beer-snv-4lv-400-2250nm-venetian5-excluded1-variables"),
+  true,
+);
+
+// Save, reload (the curation is kept per study), restore, open the file again.
+const [curSaved] = await Promise.all([cur.waitForEvent("download"), cur.locator("#analysis-save").tap()]);
+const curJson = JSON.parse(await readFile(await curSaved.path(), "utf8"));
+check(
+  "save: a curated analysis is version 2, with the exclusions, the log and the excluded predictions",
+  [curJson.version, curJson.settings.excluded.map((e) => [e.id, e.reason]), curJson.settings.excludedRanges.length, curJson.curation.log.length, curJson.results.outOfFoldPredictions.length, curJson.results.excludedIds, curJson.results.excludedPredictions.length],
+  [2, [["C12", reason]], 1, 2, 39, ["C12"], 1],
+);
+await cur.reload();
+await cur.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+await idle(cur);
+check(
+  "curation: the exclusions and the log survive a reload",
+  [(await curNumbers()).excludedIds, (await cur.evaluate(() => globalThis.patworksPage.state())).excludedRanges.length, await cur.locator("#curation-log li").count()],
+  [["C12"], 1, 2],
+);
+await cur.locator("#curation-list button.row-id").first().tap();
+await cur.locator("#restore-sample").tap();
+await cur.locator('#curation-list button[aria-label^="Restore 1"]').tap();
+await cur.selectOption("#lv", "4");
+check(
+  "curation: restoring both gives Appendix A2 again; the log keeps all four decisions",
+  [await cur.textContent("#tile-rmsecv"), await cur.textContent("#tile-rmsep"), (await curNumbers()).excludedIds, await cur.locator("#curation-log li").count(), /Nothing excluded/.test(await cur.textContent("#curation"))],
+  ["1.186", "0.792", [], 4, true],
+);
+await cur.setInputFiles("#analysis-open", await curSaved.path());
+await cur.waitForFunction(() => /^Opened/.test(document.getElementById("file-status").textContent));
+check(
+  "open: the curated analysis comes back, every saved prediction matching",
+  [/all 60 saved predictions match.*Excluded from calibration, as saved: C12\./.test(await cur.textContent("#file-status")), (await curNumbers()).excludedIds, (await cur.evaluate(() => globalThis.patworksPage.state())).excludedRanges.length],
+  [true, ["C12"], 1],
+);
+// A file saved by the live version before curation existed (version 1).
+await cur.setInputFiles("#analysis-open", join(root, "tools/fixtures/page/beer-analysis-v1.json"));
+await cur.waitForFunction(() => /^Opened beer-analysis-v1/.test(document.getElementById("file-status").textContent));
+check(
+  "open: a version-1 file of the live version opens, all 60 predictions match, and it replaces the exclusions on screen",
+  [
+    /^Opened beer-analysis-v1\.json: all 60 saved predictions match, largest difference .*The exclusions on screen before \(C12\) were replaced by the file's/.test(await cur.textContent("#file-status")),
+    (await curNumbers()).excludedIds,
+    await cur.evaluate(() => { const s = globalThis.patworksPage.state(); return [s.preprocess, s.from, s.to, s.lv, s.excludedRanges.length]; }),
+    await cur.inputValue("#script"),
+  ],
+  [true, [], ["msc", 1100, 1600, 5, 0], 'print("saved by the live version")'],
+);
+const hostileCuration = { ...curJson, settings: { ...curJson.settings, excluded: [{ id: "C999" }, { id: "C3", reason: "a\u2028b\u0000c" }] } };
+await cur.setInputFiles("#analysis-open", { name: "hostile-curation.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(hostileCuration)) });
+await cur.waitForFunction(() => /hostile-curation/.test(document.getElementById("file-status").textContent));
+check(
+  "open: an unknown excluded id is ignored and named; a reason loses its line and control characters",
+  [/Ignored as invalid: excluded \(C999\)/.test(await cur.textContent("#file-status")), (await cur.evaluate(() => globalThis.patworksPage.state())).excluded.map((e) => e.reason)],
+  [true, ["a b c"]],
+);
+await curContext.close();
+
+// Blind mode and curation: an exclusion decided while blind is not an
+// exposure; one decided after the test results were seen is logged in the
+// blind-mode log (and kept across a reload), and so is a restore after
+// "Blind again", since the results had been seen.
+const blindCurContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const bc = await blindCurContext.newPage();
+bc.on("pageerror", (error) => errors.push(`blind curation: ${error.message}`));
+await bc.goto(`${origin}/?blind=1&lv=4`);
+await bc.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+const bcSelect = async (index) => {
+  await bc.locator("#chart-predicted").scrollIntoViewIfNeeded();
+  const point = await bc.evaluate((i) => globalThis.patworksPage.point("predicted", "cal", i), index);
+  await bc.touchscreen.tap(point.x, point.y);
+};
+await bcSelect(4);
+await bc.locator("#exclude-sample").tap();
+const blindLog = () => bc.$$eval("#blind-status li", (items) => items.map((item) => item.textContent));
+check(
+  "blind: excluding C5 while blind is not an exposure, and the curation log says the test results were unseen",
+  [(await blindLog()).length, /C5 excluded, [^;]*$/.test(await bc.textContent("#curation-log li")), await bc.textContent("#tile-rmsep")],
+  [0, true, "hidden"],
+);
+await bc.locator("#reveal").tap();
+await bcSelect(6);
+await bc.locator("#exclude-reason").fill("after the test set");
+await bc.locator("#exclude-sample").tap();
+let bcLog = await blindLog();
+check(
+  "blind: excluding C7 after the lock is in the blind-mode log, then the new model as seen after locking",
+  [
+    bcLog.length,
+    /^SNV, 400–2250 nm, 4 LV, venetian blinds \(5 folds\), without C5: locked/.test(bcLog[0]),
+    /without C5; excluded C7 \(“after the test set”\): sample excluded after test results were seen/.test(bcLog[1]),
+    /without C5, C7: seen after locking/.test(bcLog[2]),
+    /C7 excluded \(“after the test set”\).*; test results had been seen/.test((await bc.$$eval("#curation-log li", (items) => items.map((i) => i.textContent)))[1]),
+  ],
+  [3, true, true, true, true],
+);
+await bc.locator("#reblind").tap();
+await bc.locator('#curation-list button[aria-label="Restore C7 to the calibration"]').tap();
+bcLog = await blindLog();
+check("blind: restoring C7 while blind again is logged too (the results had been seen)", /restored C7: sample restored after test results were seen/.test(bcLog[bcLog.length - 1]), true);
+await bc.locator("#code-panel summary").tap();
+check(
+  "blind: the recipe's confirmation carries the curation entries",
+  JSON.parse(await bc.textContent("#recipe")).confirmation.exposures.filter((e) => /after test results were seen/.test(e.how)).length,
+  2,
+);
+await bc.reload();
+await bc.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+check("blind: after a reload the log still holds both curation entries", (await blindLog()).filter((t) => /after test results were seen/.test(t)).length, 2);
+await blindCurContext.close();
 
 // Locking while a newer fit is pending logs the model whose results were on
 // screen at the lock, then the new one when it arrives.

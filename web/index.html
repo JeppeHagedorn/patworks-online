@@ -119,8 +119,20 @@
   <section class="blind-status" id="blind-status" aria-live="polite" hidden></section>
 
   <section class="selection" aria-label="Selected beer">
-    <p id="selection-text" aria-live="polite">Tap a point, a spectrum or a beer in the list to follow it through every plot.</p>
+    <p id="selection-text" aria-live="polite">Tap a point, a spectrum or a beer in the list to follow it through every plot, or to exclude it from the calibration.</p>
+    <div class="selection-actions" id="curation-actions" hidden>
+      <input type="text" id="exclude-reason" maxlength="200" placeholder="Reason (optional)" aria-label="Reason for excluding it (optional)" autocomplete="off">
+      <button type="button" id="exclude-sample">Exclude from calibration</button>
+    </div>
+    <button type="button" id="restore-sample" hidden>Restore to calibration</button>
     <button type="button" id="selection-clear" hidden>Clear selection</button>
+  </section>
+
+  <section class="curation" id="curation" aria-label="Curation" hidden>
+    <p id="curation-summary"></p>
+    <ul class="curation-list" id="curation-list"></ul>
+    <p class="code-status" id="curation-status" aria-live="polite"></p>
+    <details id="curation-log-panel" hidden><summary id="curation-log-title">Curation log</summary><ol class="curation-log" id="curation-log"></ol></details>
   </section>
 
   <section class="card wide">
@@ -130,6 +142,14 @@
         <p class="hint" id="spectra-hint">Drag across the plot to choose the wavelength window. Double-click for the full range.</p>
       </div>
       <div class="card-tools">
+        <div class="inline" id="drag-mode">Drag
+          <div class="segmented small" role="radiogroup" aria-label="What a drag across the spectra does">
+            <input type="radio" name="drag" id="drag-window" value="window" checked>
+            <label for="drag-window">Window</label>
+            <input type="radio" name="drag" id="drag-exclude" value="exclude">
+            <label for="drag-exclude" title="Drag across the spectra to exclude those variables from the model">Exclude</label>
+          </div>
+        </div>
         <div class="segmented small">
           <input type="radio" name="view" id="view-raw" value="raw" checked>
           <label for="view-raw">Raw</label>
@@ -155,7 +175,7 @@
     <section class="card">
       <div class="card-head">
         <div><h2>Predicted against measured</h2><p class="hint" id="predicted-hint"></p></div>
-        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
+        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-predicted" class="chart" role="img" aria-label="Predicted against measured original extract for cross-validation and test samples"></canvas>
     </section>
@@ -163,7 +183,7 @@
     <section class="card">
       <div class="card-head">
         <div><h2>Residuals</h2><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div>
-        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
+        <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-residuals" class="chart" role="img" aria-label="Residuals, predicted minus measured original extract, against measured original extract"></canvas>
     </section>
@@ -181,7 +201,7 @@
         <div class="card-tools">
           <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
           <label class="inline" for="pc-y">y <select id="pc-y"></select></label>
-          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="test-only"><i class="key diamond ink"></i>Test</span></div>
+          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span></div>
         </div>
       </div>
       <canvas id="chart-scores" class="chart" role="img" aria-label="PCA score plot of calibration and test spectra, coloured by original extract"></canvas>
@@ -191,7 +211,7 @@
       <div class="card-head">
         <div><h2>Outliers: Q residual against Hotelling T²</h2><p class="hint" id="outliers-hint"></p></div>
         <div class="card-tools">
-          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="test-only"><i class="key diamond ink"></i>Test</span><span><i class="key dash ink"></i>95 % limits</span></div>
+          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span><span><i class="key dash ink"></i>95 % limits</span></div>
         </div>
       </div>
       <canvas id="chart-outliers" class="chart" role="img" aria-label="Q residual against Hotelling T² of the PLS model, with 95 % limits"></canvas>
@@ -235,6 +255,19 @@
       <summary>Table: test set predictions</summary>
       <div class="table-scroll"><table id="table-test"></table></div>
       <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint" id="csv-hint">All 60 beers: id, role, source row, measured, predicted, residual and share of the squared test error, at full precision.</span></p>
+    </details>
+    <details id="export-panel">
+      <summary>Export: predictions, outliers, coefficients, PCA (CSV)</summary>
+      <p class="hint export-intro">Each file is made on this device and offered as a download; nothing is uploaded. One row per sample or per variable, a header line with fixed column names (listed in the README), numbers at full precision, the settings in the file name. On an iPad, Safari asks before saving (by default to Downloads in Files).</p>
+      <ul class="export-list">
+        <li><button type="button" data-export="predictions">Predictions</button><span class="hint">Every sample: measured, predicted (in cross-validation, as a new sample when excluded, or as a test sample), residual, share of the squared test error, T² and Q with their limits.</span></li>
+        <li><button type="button" data-export="outliers">Outlier statistics</button><span class="hint">The outlier panel as a table: T², Q and DModX of every sample, each with its 95 % limit and ratio to it.</span></li>
+        <li><button type="button" data-export="coefficients">Coefficients and VIP</button><span class="hint">Per variable of the model: the regression coefficient (on the preprocessed spectra), the intercept, and VIP.</span></li>
+        <li><button type="button" data-export="pca-scores">PCA scores</button><span class="hint">Every sample's scores, with its Hotelling T² and Q residual.</span></li>
+        <li><button type="button" data-export="pca-loadings">PCA loadings</button><span class="hint">Per variable: the loadings and the mean the scores are centred on.</span></li>
+        <li><button type="button" data-export="recipe">Recipe (JSON)</button><span class="hint">Every parameter resolved, with the exclusions; the recipe under Reproduce this analysis from code. Save analysis also keeps the script and every prediction.</span></li>
+      </ul>
+      <p class="code-status" id="export-status" aria-live="polite"></p>
     </details>
     <details id="code-panel">
       <summary>Reproduce this analysis from code</summary>
