@@ -122,7 +122,7 @@ pub fn linear_solve(a: &Mat, rhs: &[f64]) -> (Vec<f64>, usize) {
 
 /// `value * 2^k` in two steps, so that neither factor overflows for
 /// `|k|` up to about 2100 (the range of exponents of finite doubles).
-fn times_power_of_two(value: f64, k: i32) -> f64 {
+pub(crate) fn times_power_of_two(value: f64, k: i32) -> f64 {
     let half = k / 2;
     value * 2f64.powi(half) * 2f64.powi(k - half)
 }

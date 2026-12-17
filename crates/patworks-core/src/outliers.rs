@@ -1,4 +1,4 @@
-//! Outlier statistics and their limits for PCA and PLS models: Hotelling T²,
+//! Outlier statistics and their limits for PCA, PLS and PCR models: Hotelling T²,
 //! Q residuals, DModX and leverage. Port of `patworks.outliers.HotellingT2`,
 //! `QResiduals`, `DModX` and `Leverage` (with PATworks' departures from the
 //! chemotools originals: N - 1 score variances for every model, the exact
@@ -7,10 +7,23 @@
 //! A detector is fitted on calibration rows `xcal` already in the model's
 //! input space (after any preprocessing) and then scores any rows. Each
 //! statistic is compared with its `critical_value`; larger is worse.
+//!
+//! A PCR model ([`Latent::Pcr`]) is read as the PCA of X it regresses on:
+//! its scores, unit loadings and score variances `s^2 / (N - 1)` (PCA's
+//! `ExplainedVariance`), with the residual in original units,
+//! `X - ((T V') .* XScale + XMean)`. Centred and unscaled, this is exactly
+//! PCA of the same rows. PATworks ports no PCR diagnostics; this follows
+//! its PCA and PLS detectors. A PCR without intercept
+//! (`fit_intercept = false`) is refused (`patworks:outliers:UncenteredModel`):
+//! its scores are not centred, so `s^2 / (N - 1)` is a mean square rather
+//! than a variance, the F and Beta limits of T² (which assume zero-mean
+//! scores) do not hold, and a row far out along the mean spectrum is not
+//! flagged; DModX's degrees of freedom assume centring too.
 
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
 use crate::pca::Pca;
+use crate::pcr::Pcr;
 use crate::pls::Pls;
 use crate::pls2::Pls2;
 use crate::specfun::{beta_inc_inv, chi2_quantile, f_quantile, norm_ppf};
@@ -22,14 +35,17 @@ pub enum Latent<'a> {
     Pls(&'a Pls),
     /// PLS with one or more responses (`pls2::Pls2`).
     Pls2(&'a Pls2),
+    /// Principal component regression: the PCA of X it regresses on.
+    Pcr(&'a Pcr),
 }
 
 impl Latent<'_> {
-    fn input_width(&self) -> usize {
+    pub(crate) fn input_width(&self) -> usize {
         match self {
             Latent::Pca(m) => m.mean.len(),
             Latent::Pls(m) => m.x_mean.len(),
             Latent::Pls2(m) => m.x_mean.len(),
+            Latent::Pcr(m) => m.x_mean.len(),
         }
     }
 
@@ -38,6 +54,7 @@ impl Latent<'_> {
             Latent::Pca(m) => m.num_components,
             Latent::Pls(m) => m.num_components,
             Latent::Pls2(m) => m.num_components,
+            Latent::Pcr(m) => m.num_components,
         }
     }
 
@@ -47,19 +64,21 @@ impl Latent<'_> {
             Latent::Pca(m) => m.num_samples,
             Latent::Pls(m) => m.x_scores.rows,
             Latent::Pls2(m) => m.x_scores.rows,
+            Latent::Pcr(m) => m.num_samples,
         }
     }
 
-    fn scores(&self, x: &Mat) -> Result<Mat> {
+    pub(crate) fn scores(&self, x: &Mat) -> Result<Mat> {
         match self {
             Latent::Pca(m) => m.transform(x),
             Latent::Pls(m) => m.transform(x),
             Latent::Pls2(m) => m.transform(x),
+            Latent::Pcr(m) => m.transform(x),
         }
     }
 
     /// X minus its reconstruction from the model's scores.
-    fn residual(&self, x: &Mat) -> Result<Mat> {
+    pub(crate) fn residual(&self, x: &Mat) -> Result<Mat> {
         let scores = self.scores(x)?;
         let rebuilt = match self {
             Latent::Pca(m) => m.inverse_transform(&scores)?,
@@ -80,6 +99,20 @@ impl Latent<'_> {
                 out
             }
             Latent::Pls2(m) => m.inverse_transform(&scores)?,
+            Latent::Pcr(m) => {
+                // (T V') .* XScale + XMean, V the unit loadings.
+                let a = m.num_components;
+                let p = m.x_mean.len();
+                let mut out = Mat::zeros(x.rows, p);
+                for i in 0..x.rows {
+                    let t = &scores.data[i * a..(i + 1) * a];
+                    for (j, o) in out.row_mut(i).iter_mut().enumerate() {
+                        let value: f64 = (0..a).map(|c| t[c] * m.x_loadings.data[j * a + c]).sum();
+                        *o = value * m.x_scale[j] + m.x_mean[j];
+                    }
+                }
+                out
+            }
         };
         let mut residual = x.clone();
         for (r, b) in residual.data.iter_mut().zip(&rebuilt.data) {
@@ -89,15 +122,31 @@ impl Latent<'_> {
     }
 
     /// Score variances (N - 1 divisor) of the calibration rows.
-    fn score_variances(&self) -> Vec<f64> {
+    pub(crate) fn score_variances(&self) -> Vec<f64> {
         match self {
             Latent::Pca(m) => m.explained_variance.clone(),
             Latent::Pls(m) => column_variances(&m.x_scores),
             Latent::Pls2(m) => column_variances(&m.x_scores),
+            Latent::Pcr(m) => m.explained_variance.clone(),
         }
     }
 
+    /// Refuse a model whose scores are not centred (see the module notes).
+    fn check_model(&self) -> Result<()> {
+        if let Latent::Pcr(m) = self {
+            if !m.options.fit_intercept {
+                return Err(Error::new(
+                    "patworks:outliers:UncenteredModel",
+                    "Outlier statistics need a centred model: a PCR without intercept has \
+                     uncentred scores, for which the T² and DModX limits do not hold.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check(&self, x: &Mat) -> Result<()> {
+        self.check_model()?;
         if x.cols != self.input_width() {
             return Err(Error::new(
                 "patworks:estimator:FeatureMismatch",
@@ -119,7 +168,7 @@ impl Latent<'_> {
 }
 
 /// Column variances with an N - 1 divisor (PLS score variances, as PCA's).
-fn column_variances(t: &Mat) -> Vec<f64> {
+pub(crate) fn column_variances(t: &Mat) -> Vec<f64> {
     (0..t.cols)
         .map(|c| {
             let column = t.column(c);
@@ -141,7 +190,7 @@ fn check_calibration(xcal: &Mat) -> Result<()> {
     Ok(())
 }
 
-fn check_confidence(confidence: f64) -> Result<()> {
+pub(crate) fn check_confidence(confidence: f64) -> Result<()> {
     if !(confidence > 0.0 && confidence < 1.0) {
         return Err(Error::new(
             "patworks:outliers:InvalidConfidence",
@@ -151,7 +200,7 @@ fn check_confidence(confidence: f64) -> Result<()> {
     Ok(())
 }
 
-fn row_sums_of_squares(x: &Mat) -> Vec<f64> {
+pub(crate) fn row_sums_of_squares(x: &Mat) -> Vec<f64> {
     (0..x.rows).map(|i| dot(x.row(i), x.row(i))).collect()
 }
 
@@ -161,7 +210,7 @@ pub fn linear_percentile(values: &[f64], probability: f64) -> f64 {
         return f64::NAN;
     }
     let mut sorted = values.to_vec();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    sorted.sort_by(f64::total_cmp);
     let position = (sorted.len() - 1) as f64 * probability;
     let (left, right) = (position.floor() as usize, position.ceil() as usize);
     let fraction = position - left as f64;
@@ -351,6 +400,7 @@ pub fn hotelling_limits(n: usize, a: usize, confidence: f64) -> (f64, f64) {
 
 impl HotellingT2 {
     pub fn fit(model: Latent, confidence: f64) -> Result<Self> {
+        model.check_model()?;
         check_confidence(confidence)?;
         let variances = model.score_variances();
         let largest = variances.iter().map(|v| v.sqrt()).fold(0.0, f64::max);
@@ -513,7 +563,7 @@ impl Leverage {
 /// unit diagonal first (the result does not depend on the scale of the
 /// components), then Gauss-Jordan with partial pivoting. `None` only for an
 /// exactly zero pivot or a non-finite result, as PATworks' `rcond(G) == 0`.
-fn invert_spd(a: &[f64], k: usize) -> Option<Vec<f64>> {
+pub(crate) fn invert_spd(a: &[f64], k: usize) -> Option<Vec<f64>> {
     let d: Vec<f64> = (0..k).map(|i| a[i * k + i]).collect();
     if d.iter().any(|v| !(*v > 0.0) || !v.is_finite()) {
         return None;
@@ -642,5 +692,72 @@ mod tests {
             "patworks:outliers:TooFewSamples"
         );
         assert!(Mat::new(1 << 31, 2, vec![]).is_err());
+    }
+
+    #[test]
+    fn centred_unscaled_pcr_reads_as_the_pca_of_x() {
+        use crate::linear::RegressionOptions;
+        let (n, p) = (25, 12);
+        let x = Mat::new(n, p, noise(n, p, 7)).unwrap();
+        let y: Vec<f64> = (0..n).map(|i| x.get(i, 0) - 2.0 * x.get(i, 3)).collect();
+        let other = Mat::new(6, p, noise(6, p, 8)).unwrap();
+        let pca = Pca::fit(&x, Some(3)).unwrap();
+        let pcr = Pcr::fit(&x, &y, 3, RegressionOptions::default()).unwrap();
+        let close = |a: &[f64], b: &[f64]| {
+            assert_eq!(a.len(), b.len());
+            for (u, v) in a.iter().zip(b) {
+                assert!((u - v).abs() <= 1e-10 * (1.0 + v.abs()), "{u} vs {v}");
+            }
+        };
+        let (a, b) = (Latent::Pca(&pca), Latent::Pcr(&pcr));
+        let t2 = |m| HotellingT2::fit(m, 0.95).unwrap();
+        close(
+            &t2(a).statistics(a, &other).unwrap(),
+            &t2(b).statistics(b, &other).unwrap(),
+        );
+        assert_eq!(t2(a).prediction_limit, t2(b).prediction_limit);
+        close(
+            &QResiduals::limits(a, &x, 0.95).unwrap(),
+            &QResiduals::limits(b, &x, 0.95).unwrap(),
+        );
+        let q = |m| QResiduals::fit(m, &x, QLimit::JacksonMudholkar, 0.95).unwrap();
+        close(
+            &q(a).statistics(a, &other).unwrap(),
+            &q(b).statistics(b, &other).unwrap(),
+        );
+        let d = |m| DModX::fit(m, &x, true, 0.95).unwrap();
+        close(
+            &d(a).statistics(a, &x, true).unwrap(),
+            &d(b).statistics(b, &x, true).unwrap(),
+        );
+        // Scaled PCR: the residual is in original units, zero with every component.
+        let scaled = RegressionOptions {
+            fit_intercept: true,
+            scale: true,
+        };
+        let full = Pcr::fit(&x, &y, p, scaled).unwrap();
+        let q_full = QResiduals::fit(Latent::Pcr(&full), &x, QLimit::Percentile, 0.95)
+            .unwrap()
+            .statistics(Latent::Pcr(&full), &other)
+            .unwrap();
+        assert!(q_full.iter().all(|v| *v < 1e-25), "{q_full:?}");
+    }
+
+    #[test]
+    fn a_pcr_without_intercept_is_refused() {
+        use crate::linear::RegressionOptions;
+        let x = Mat::new(12, 5, noise(12, 5, 9)).unwrap();
+        let y: Vec<f64> = (0..12).map(|i| x.get(i, 1)).collect();
+        let options = RegressionOptions {
+            fit_intercept: false,
+            scale: false,
+        };
+        let pcr = Pcr::fit(&x, &y, 2, options).unwrap();
+        let model = Latent::Pcr(&pcr);
+        let id = "patworks:outliers:UncenteredModel";
+        assert_eq!(HotellingT2::fit(model, 0.95).unwrap_err().id, id);
+        assert_eq!(QResiduals::limits(model, &x, 0.95).unwrap_err().id, id);
+        assert_eq!(DModX::fit(model, &x, true, 0.95).unwrap_err().id, id);
+        assert_eq!(leverage(model, &x).unwrap_err().id, id);
     }
 }

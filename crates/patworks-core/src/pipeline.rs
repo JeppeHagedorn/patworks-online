@@ -1,5 +1,6 @@
 //! Preprocessing chains (the transformer part of `patworks.Pipeline`) and
-//! cross-validation of a chain followed by PLS.
+//! cross-validation of a chain followed by a regression model (PLS, PCR or
+//! MLR, see [`CvModel`]).
 //!
 //! In a cross-validation, the leading row-wise steps (see
 //! `Step::is_rowwise`) are fitted once on all rows: they learn nothing from
@@ -8,7 +9,7 @@
 //! data (MSC, column scaling) onwards is fitted on each fold's training rows
 //! alone and only applied to its held-out rows.
 
-use crate::cv::{check_folds, run_folds, CvResult};
+use crate::cv::{check_folds, run_folds, CvModel, CvResult};
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
@@ -32,13 +33,14 @@ pub struct FittedPreprocessing {
     pub axis: Option<Vec<f64>>,
 }
 
-/// SNV and MSC of a flat spectrum are undefined; rounding can hide that (a
-/// constant row of 0.1 need not give NaN), so the input is checked first.
+/// SNV, MSC and EMSC of a flat spectrum are undefined; rounding can hide
+/// that (a constant row of 0.1 need not give NaN), so the input is checked
+/// first.
 fn check_input(x: &Mat, step: &Step) -> Result<()> {
     // MSC of a flat spectrum divides by a slope that rounding leaves at
     // 1e-17 or so: NaN for some constants, a silent arbitrary number for
     // others. Refused like SNV.
-    if matches!(step, Step::Snv | Step::Msc { .. }) {
+    if matches!(step, Step::Snv | Step::Msc { .. } | Step::Emsc { .. }) {
         if let Some(i) = crate::snv::flat_rows(x).first() {
             return Err(Error::new(
                 "patworks:preprocessing:FlatSpectrum",
@@ -96,6 +98,18 @@ impl Preprocessing {
         x: &Mat,
         axis: Option<&[f64]>,
     ) -> Result<(FittedPreprocessing, Mat)> {
+        self.fit_transform_with(x, axis, None)
+    }
+
+    /// `fit_transform`, the first step fitted from precomputed criteria
+    /// (`Step::fit_with_criteria`: the rows `x` holds of the matrix they
+    /// were computed on).
+    fn fit_transform_with(
+        &self,
+        x: &Mat,
+        axis: Option<&[f64]>,
+        first_criteria: Option<(&Mat, &[usize])>,
+    ) -> Result<(FittedPreprocessing, Mat)> {
         if let Some(a) = axis {
             if a.len() != x.cols {
                 return Err(Error::new(
@@ -109,10 +123,15 @@ impl Preprocessing {
         let mut kept: Vec<usize> = (0..x.cols).collect();
         let mut current_axis = axis.map(<[f64]>::to_vec);
         let mut fitted = Vec::with_capacity(self.steps.len());
-        for step in &self.steps {
+        for (k, step) in self.steps.iter().enumerate() {
             let input = owned.as_ref().unwrap_or(x);
             check_input(input, step)?;
-            let f = step.fit(input, current_axis.as_deref())?;
+            let f = match first_criteria {
+                Some((criteria, rows)) if k == 0 => {
+                    step.fit_with_criteria(input, current_axis.as_deref(), criteria, rows)?
+                }
+                _ => step.fit(input, current_axis.as_deref())?,
+            };
             let output = f.transform(input)?;
             check_finite(&output, step)?;
             owned = Some(output);
@@ -168,7 +187,7 @@ impl FittedPreprocessing {
 }
 
 /// An error from rows `rows` of the data, naming the row of the whole data.
-fn remap_row(mut error: Error, rows: &[usize]) -> Error {
+pub(crate) fn remap_row(mut error: Error, rows: &[usize]) -> Error {
     const MARK: &str = " (0-based)";
     if let Some(end) = error.message.find(MARK) {
         let start = error.message[..end].rfind("row ").map(|k| k + 4);
@@ -199,12 +218,48 @@ pub fn cross_validate_pipeline_pls(
     max_components: usize,
     scale: bool,
 ) -> Result<CvResult> {
+    cross_validate_pipeline(
+        x,
+        y,
+        axis,
+        preprocessing,
+        fold_ids,
+        &CvModel::Pls { scale },
+        max_components,
+    )
+}
+
+/// Cross-validate `preprocessing` followed by `model` with
+/// 1..`max_components` components (1 for MLR). Steps that learn from the
+/// data are fitted inside each fold.
+pub fn cross_validate_pipeline(
+    x: &Mat,
+    y: &[f64],
+    axis: Option<&[f64]>,
+    preprocessing: &Preprocessing,
+    fold_ids: &[usize],
+    model: &CvModel,
+    max_components: usize,
+) -> Result<CvResult> {
+    model.check_components(max_components)?;
     let split = preprocessing.rowwise_prefix();
     let prefix = Preprocessing::new(preprocessing.steps[..split].to_vec());
     let rest = Preprocessing::new(preprocessing.steps[split..].to_vec());
     let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
+    // A Whittaker lambda chosen on the calibration rows, first after the
+    // row-wise prefix: every row's criteria once, summed over each fold's
+    // training rows (the same choice as searching each fold again).
+    let criteria = match rest.steps.first() {
+        Some(step) => step.calibration_criteria(&x_prefixed)?,
+        None => None,
+    };
+    let all: Vec<usize> = (0..x.rows).collect();
     // The full model: the rest fitted on all rows.
-    let (_, full) = rest.fit_transform(&x_prefixed, prefix_fit.axis.as_deref())?;
+    let (_, full) = rest.fit_transform_with(
+        &x_prefixed,
+        prefix_fit.axis.as_deref(),
+        criteria.as_ref().map(|c| (c, all.as_slice())),
+    )?;
     let num_folds = check_folds(x.rows, full.cols, y.len(), fold_ids, max_components)?;
     let prefix_axis = prefix_fit.axis.clone();
     run_folds(
@@ -212,7 +267,7 @@ pub fn cross_validate_pipeline_pls(
         fold_ids,
         num_folds,
         max_components,
-        scale,
+        model,
         &mut |train, test| {
             let train_rows = x_prefixed.select_rows(train);
             let test_rows = x_prefixed.select_rows(test);
@@ -220,14 +275,18 @@ pub fn cross_validate_pipeline_pls(
                 return Ok((train_rows, test_rows));
             }
             let (fold_fit, train_out) = rest
-                .fit_transform(&train_rows, prefix_axis.as_deref())
+                .fit_transform_with(
+                    &train_rows,
+                    prefix_axis.as_deref(),
+                    criteria.as_ref().map(|c| (c, train)),
+                )
                 .map_err(|e| remap_row(e, train))?;
             let test_out = fold_fit
                 .transform(&test_rows)
                 .map_err(|e| remap_row(e, test))?;
             Ok((train_out, test_out))
         },
-        &full,
+        Some(&full),
     )
 }
 
@@ -321,6 +380,60 @@ mod tests {
             leaky.out_of_fold_predictions.data,
             cv.out_of_fold_predictions.data
         );
+    }
+
+    #[test]
+    fn pcr_after_msc_is_refitted_inside_each_fold() {
+        use crate::linear::RegressionOptions;
+        use crate::pcr::Pcr;
+        let (x, y) = spectra(30, 50);
+        let folds = make_fold_ids(30, SplitMethod::Venetian { block_size: 1 }, 5).unwrap();
+        let chain = steps(r#"[{"step":"MSC"}]"#);
+        let model = CvModel::Pcr(RegressionOptions::default());
+        let cv = cross_validate_pipeline(&x, &y, None, &chain, &folds, &model, 4).unwrap();
+        let train: Vec<usize> = (0..30).filter(|i| folds[*i] != 3).collect();
+        let test: Vec<usize> = (0..30).filter(|i| folds[*i] == 3).collect();
+        let (fitted, x_train) = chain.fit_transform(&x.select_rows(&train), None).unwrap();
+        let x_test = fitted.transform(&x.select_rows(&test)).unwrap();
+        let y_train: Vec<f64> = train.iter().map(|i| y[*i]).collect();
+        let pcr = Pcr::fit(&x_train, &y_train, 4, RegressionOptions::default()).unwrap();
+        let expected = pcr.predict_all_components(&x_test).unwrap();
+        for a in 0..4 {
+            for (k, i) in test.iter().enumerate() {
+                assert_eq!(cv.out_of_fold_predictions.get(a, *i), expected.get(a, k));
+            }
+        }
+    }
+
+    #[test]
+    fn a_calibration_lambda_is_searched_once_and_chosen_per_fold() {
+        // The criteria computed once on all rows give each fold the lambda
+        // that searching the fold's own rows gives: same predictions as
+        // refitting the chain by hand in every fold.
+        let (x, y) = spectra(24, 40);
+        let folds = make_fold_ids(24, SplitMethod::Venetian { block_size: 1 }, 4).unwrap();
+        let chain = steps(
+            r#"[{"step":"WhittakerFilter","Lambda":"gcv","LambdaScope":"calibration","LambdaGrid":[0.01,0.1,1,10,100,1000]},{"step":"MeanCenter"}]"#,
+        );
+        assert_eq!(chain.rowwise_prefix(), 0);
+        let cv = cross_validate_pipeline_pls(&x, &y, None, &chain, &folds, 3, false).unwrap();
+        let mut lambdas = Vec::new();
+        for fold in 0..4 {
+            let train: Vec<usize> = (0..24).filter(|i| folds[*i] != fold).collect();
+            let test: Vec<usize> = (0..24).filter(|i| folds[*i] == fold).collect();
+            let (fitted, x_train) = chain.fit_transform(&x.select_rows(&train), None).unwrap();
+            lambdas.push(fitted.fitted[0].fitted_lambda().unwrap());
+            let x_test = fitted.transform(&x.select_rows(&test)).unwrap();
+            let y_train: Vec<f64> = train.iter().map(|i| y[*i]).collect();
+            let model = Pls::fit(&x_train, &y_train, 3, false).unwrap();
+            let expected = model.predict_all_components(&x_test).unwrap();
+            for a in 0..3 {
+                for (k, i) in test.iter().enumerate() {
+                    assert_eq!(cv.out_of_fold_predictions.get(a, *i), expected.get(a, k));
+                }
+            }
+        }
+        assert!(lambdas.iter().all(|l| *l > 0.0), "{lambdas:?}");
     }
 
     #[test]

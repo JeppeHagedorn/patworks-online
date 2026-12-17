@@ -1,0 +1,388 @@
+//! Regression metrics and `regressionStatistics` against two references:
+//!
+//! - `metrics_patworks.json` (tools/extract_metrics_fixtures.py): the cases
+//!   of PATworks' MATLAB tests RegressionStatisticsTest,
+//!   SpecimenRegressionTest, SepSyxSlopeReportingTest and MetricsTest, with
+//!   their tolerances and error identifiers;
+//! - `metrics_reference.json` (tools/make_metrics_reference.py): an
+//!   independent recomputation with scikit-learn, scipy.stats, NumPy and
+//!   pandas, with weights, groups, NaN pairs, n = 1 and 2, constant
+//!   references, specimens and the batch bootstrap.
+
+use patworks_core::json::Value;
+use patworks_core::metrics::{definition, evaluate, regression_scores};
+use patworks_core::{regression_statistics, Mat, RegressionStatisticsOptions};
+
+fn load(name: &str) -> Value {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    Value::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn get<'a>(v: &'a Value, key: &str) -> &'a Value {
+    v.get_ci(key).unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn mat(v: &Value) -> Mat {
+    let (r, c, d) = v.as_rows().unwrap();
+    Mat::new(r, c, d).unwrap()
+}
+
+fn weights(case: &Value) -> Option<Vec<f64>> {
+    match get(case, "weights") {
+        Value::Null => None,
+        w => Some(w.as_f64_vec().unwrap()),
+    }
+}
+
+fn name(case: &Value) -> &str {
+    get(case, "name").as_str().unwrap()
+}
+
+/// Worst difference relative to max(1, |expected|).
+#[derive(Default)]
+struct Worst(f64, String);
+
+impl Worst {
+    fn number(&mut self, what: &str, actual: f64, expected: f64, tol: f64) {
+        if expected.is_nan() {
+            assert!(actual.is_nan(), "{what}: expected NaN, got {actual}");
+            return;
+        }
+        let diff = (actual - expected).abs() / expected.abs().max(1.0);
+        assert!(diff <= tol, "{what}: {actual} vs {expected} ({diff:e})");
+        if diff > self.0 {
+            *self = Worst(diff, what.to_string());
+        }
+    }
+
+    /// Two JSON trees: same keys and strings, numbers within `tol`.
+    fn tree(&mut self, what: &str, actual: &Value, expected: &Value, tol: f64) {
+        match (actual, expected) {
+            (Value::Object(a), Value::Object(e)) => {
+                let keys =
+                    |m: &[(String, Value)]| m.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+                assert_eq!(keys(a), keys(e), "{what}: keys");
+                for ((k, av), (_, ev)) in a.iter().zip(e) {
+                    self.tree(&format!("{what}.{k}"), av, ev, tol);
+                }
+            }
+            (Value::Array(a), Value::Array(e)) => {
+                assert_eq!(a.len(), e.len(), "{what}: length");
+                for (k, (av, ev)) in a.iter().zip(e).enumerate() {
+                    self.tree(&format!("{what}[{k}]"), av, ev, tol);
+                }
+            }
+            (Value::String(a), Value::String(e)) => assert_eq!(a, e, "{what}"),
+            (a, e) => self.number(what, a.as_f64().unwrap(), e.as_f64().unwrap(), tol),
+        }
+    }
+}
+
+fn run_statistics(case: &Value) -> patworks_core::Result<patworks_core::RegressionStatistics> {
+    let options = RegressionStatisticsOptions::from_json(get(case, "options")).unwrap();
+    regression_statistics(
+        &mat(get(case, "observed")),
+        &mat(get(case, "predicted")),
+        &options,
+    )
+}
+
+#[test]
+fn regression_statistics_matches_patworks_tests() {
+    let fixture = load("metrics_patworks.json");
+    for case in get(&fixture, "regressionStatistics").as_array().unwrap() {
+        let label = name(case);
+        let result = run_statistics(case);
+        if let Some(id) = case.get_ci("error") {
+            assert_eq!(result.unwrap_err().id, id.as_str().unwrap(), "{label}");
+            continue;
+        }
+        let result = result.unwrap_or_else(|e| panic!("{label}: {e}"));
+        let json = result.to_json();
+        for check in case
+            .get_ci("checks")
+            .and_then(Value::as_array)
+            .unwrap_or(&[])
+        {
+            let table = get(check, "table").as_str().unwrap();
+            let column = get(check, "column").as_str().unwrap();
+            let rows: Vec<&Value> = get(&json, table)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| {
+                    check
+                        .get_ci("where")
+                        .is_none_or(|w| w.members().iter().all(|(k, v)| get(row, k) == v))
+                })
+                .collect();
+            let expected = get(check, "expected").as_array().unwrap();
+            assert_eq!(rows.len(), expected.len(), "{label}: {table}.{column} rows");
+            let abs = get(check, "absTol").as_f64().unwrap();
+            let rel = check
+                .get_ci("relTol")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            for (row, e) in rows.iter().zip(expected) {
+                let a = get(row, column);
+                match e {
+                    Value::String(s) => {
+                        assert_eq!(a.as_str(), Some(s.as_str()), "{label}: {column}")
+                    }
+                    _ => {
+                        let (a, e) = (a.as_f64().unwrap(), e.as_f64().unwrap());
+                        if e.is_nan() {
+                            assert!(a.is_nan(), "{label}: {table}.{column} {a} should be NaN");
+                        } else {
+                            let diff = (a - e).abs();
+                            assert!(
+                                diff <= abs || diff <= rel * e.abs(),
+                                "{label}: {table}.{column} {a} vs {e}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(counts) = case.get_ci("rows") {
+            for (table, count) in counts.members() {
+                let n = get(&json, table).as_array().unwrap().len();
+                assert_eq!(
+                    n as f64,
+                    count.as_f64().unwrap(),
+                    "{label}: rows of {table}"
+                );
+            }
+        }
+        if let Some(tol) = case.get_ci("rmseIdentity").and_then(Value::as_f64) {
+            // RMSE² = Bias² + (N-1)/N SEP²
+            for row in &result.summary {
+                let [rmse, _, bias, sep, ..] = row.values;
+                let n = row.n as f64;
+                assert!((rmse * rmse - (bias * bias + (n - 1.0) / n * sep * sep)).abs() <= tol);
+            }
+        }
+        if let Some(residuals) = case.get_ci("residuals") {
+            let expected = residuals.as_f64_vec().unwrap();
+            for (a, e) in result.residuals.data.iter().zip(&expected) {
+                assert!(a == e || (a.is_nan() && e.is_nan()), "{label}: residuals");
+            }
+        }
+    }
+}
+
+#[test]
+fn evaluate_matches_patworks_tests() {
+    let fixture = load("metrics_patworks.json");
+    for case in get(&fixture, "evaluate").as_array().unwrap() {
+        let label = name(case);
+        let w = weights(case);
+        let result = evaluate(
+            &mat(get(case, "truth")),
+            &mat(get(case, "prediction")),
+            get(case, "metric").as_str().unwrap(),
+            w.as_deref(),
+        );
+        if let Some(id) = case.get_ci("error") {
+            assert_eq!(result.unwrap_err().id, id.as_str().unwrap(), "{label}");
+            continue;
+        }
+        let result = result.unwrap_or_else(|e| panic!("{label}: {e}"));
+        let abs = get(case, "absTol").as_f64().unwrap();
+        let rel = get(case, "relTol").as_f64().unwrap();
+        let close = |a: f64, e: f64| {
+            if e.is_nan() {
+                a.is_nan()
+            } else {
+                let d = (a - e).abs();
+                d <= abs || d <= rel * e.abs()
+            }
+        };
+        let expected = get(case, "expected").as_f64().unwrap();
+        assert!(
+            close(result.value, expected),
+            "{label}: {} vs {expected}",
+            result.value
+        );
+        if let Some(per) = case.get_ci("perOutput") {
+            for (a, e) in result.per_output.iter().zip(per.as_f64_vec().unwrap()) {
+                assert!(close(*a, e), "{label}: per output {a} vs {e}");
+            }
+        }
+        if let Some(count) = case.get_ci("sampleCount") {
+            assert_eq!(
+                result.sample_count as f64,
+                count.as_f64().unwrap(),
+                "{label}"
+            );
+        }
+        if let Some(total) = case.get_ci("totalWeight") {
+            assert!(
+                (result.total_weight - total.as_f64().unwrap()).abs() < 1e-14,
+                "{label}"
+            );
+        }
+    }
+    for case in get(&fixture, "definition").as_array().unwrap() {
+        let result = definition(name(case));
+        if let Some(id) = case.get_ci("error") {
+            assert_eq!(result.unwrap_err().id, id.as_str().unwrap());
+            continue;
+        }
+        let d = result.unwrap();
+        for (key, value) in get(case, "expected").members() {
+            let actual = match key.as_str() {
+                "name" => d.name,
+                "task" => d.task,
+                "direction" => d.direction,
+                other => panic!("{other}"),
+            };
+            assert_eq!(Some(actual), value.as_str(), "{}: {key}", name(case));
+        }
+    }
+}
+
+#[test]
+fn sep_syx_slope_agree_with_regression_statistics() {
+    // SepSyxSlopeReportingTest.randomScatterMultiResponseAndEdgeCasesMatchDefinitions,
+    // on the independent fixture's two-response data (the test's own data
+    // come from MATLAB's randn): per-output SEP, Syx and slope equal the
+    // regressionStatistics columns, and uniform weights equal no weights.
+    let fixture = load("metrics_reference.json");
+    let case = get(&fixture, "evaluate")
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| name(c) == "two_responses")
+        .unwrap();
+    let (t, p) = (mat(get(case, "truth")), mat(get(case, "prediction")));
+    let stats = regression_statistics(&t, &p, &Default::default()).unwrap();
+    for (metric, column) in [("sep", 3), ("syx", 4), ("slope", 6)] {
+        let e = evaluate(&t, &p, metric, None).unwrap();
+        for (j, row) in stats.summary.iter().enumerate() {
+            assert!(
+                (e.per_output[j] - row.values[column]).abs() <= 1e-15,
+                "{metric}"
+            );
+        }
+        let uniform = evaluate(&t, &p, metric, Some(&vec![3.0; t.rows])).unwrap();
+        assert!(
+            (uniform.value - e.value).abs() <= 1e-14,
+            "{metric} with uniform weights"
+        );
+    }
+}
+
+#[test]
+fn evaluate_matches_independent_reference() {
+    let fixture = load("metrics_reference.json");
+    let mut worst = Worst::default();
+    for case in get(&fixture, "evaluate").as_array().unwrap() {
+        let label = name(case);
+        let (t, p) = (mat(get(case, "truth")), mat(get(case, "prediction")));
+        let w = weights(case);
+        let expected = get(case, "expected");
+        for metric in ["mse", "rmse", "mae", "r2", "sep", "slope", "syx"] {
+            let e = evaluate(&t, &p, metric, w.as_deref()).unwrap();
+            let reference = get(expected, metric);
+            let per = get(reference, "perOutput").as_f64_vec().unwrap();
+            for (j, (a, x)) in e.per_output.iter().zip(&per).enumerate() {
+                worst.number(&format!("{label} {metric}[{j}]"), *a, *x, 1e-12);
+            }
+            let value = get(reference, "value").as_f64().unwrap();
+            worst.number(&format!("{label} {metric}"), e.value, value, 1e-12);
+            assert_eq!(
+                e.sample_count as f64,
+                get(case, "sampleCount").as_f64().unwrap()
+            );
+            assert_eq!(
+                e.positive_weight_count as f64,
+                get(case, "positiveWeightCount").as_f64().unwrap()
+            );
+            worst.number(
+                &format!("{label} total weight"),
+                e.total_weight,
+                get(case, "totalWeight").as_f64().unwrap(),
+                1e-15,
+            );
+        }
+        let bias = get(get(expected, "bias"), "perOutput")
+            .as_f64_vec()
+            .unwrap();
+        for (j, b) in bias.iter().enumerate() {
+            let s = regression_scores(&t.column(j), &p.column(j), w.as_deref()).unwrap();
+            worst.number(&format!("{label} bias[{j}]"), s.bias, *b, 1e-12);
+        }
+    }
+    for case in get(&fixture, "grouped").as_array().unwrap() {
+        let label = name(case);
+        let t = get(case, "truth").as_f64_vec().unwrap();
+        let p = get(case, "prediction").as_f64_vec().unwrap();
+        let groups: Vec<&str> = get(case, "groups")
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g.as_str().unwrap())
+            .collect();
+        let w = weights(case);
+        let compare = |worst: &mut Worst,
+                       what: &str,
+                       s: &patworks_core::metrics::RegressionScores,
+                       e: &Value| {
+            let got = [s.mse, s.rmse, s.mae, s.r2, s.sep, s.slope, s.syx, s.bias];
+            for (key, a) in ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias"]
+                .iter()
+                .zip(got)
+            {
+                worst.number(
+                    &format!("{what} {key}"),
+                    a,
+                    get(e, key).as_f64().unwrap(),
+                    1e-12,
+                );
+            }
+        };
+        let pooled = regression_scores(&t, &p, w.as_deref()).unwrap();
+        compare(&mut worst, label, &pooled, get(case, "pooled"));
+        for (group, expected) in get(case, "byGroup").members() {
+            let rows: Vec<usize> = (0..t.len()).filter(|&i| groups[i] == group).collect();
+            let pick = |v: &[f64]| rows.iter().map(|&i| v[i]).collect::<Vec<f64>>();
+            let gw = w.as_ref().map(|w| pick(w));
+            let result = regression_scores(&pick(&t), &pick(&p), gw.as_deref());
+            match expected {
+                // Every weight of the group is zero: no scores.
+                Value::Null => {
+                    assert_eq!(result.unwrap_err().id, "patworks:metrics:InvalidWeights")
+                }
+                e => compare(&mut worst, &format!("{label} {group}"), &result.unwrap(), e),
+            }
+        }
+    }
+    eprintln!(
+        "evaluate: worst relative difference {:e} ({})",
+        worst.0, worst.1
+    );
+}
+
+#[test]
+fn regression_statistics_matches_independent_reference() {
+    let fixture = load("metrics_reference.json");
+    let mut worst = Worst::default();
+    for case in get(&fixture, "regressionStatistics").as_array().unwrap() {
+        let label = name(case);
+        let result = run_statistics(case).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let json = result.to_json();
+        for (table, expected) in get(case, "expected").members() {
+            worst.tree(
+                &format!("{label} {table}"),
+                get(&json, table),
+                expected,
+                1e-12,
+            );
+        }
+    }
+    eprintln!(
+        "regressionStatistics: worst relative difference {:e} ({})",
+        worst.0, worst.1
+    );
+}

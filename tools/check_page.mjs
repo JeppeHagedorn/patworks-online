@@ -655,6 +655,276 @@ check(
 );
 await ownContext.close();
 
+// Instrument files in the page: JCAMP-DX and SPC spectra opened with a
+// reference table (synthetic sets from tools/page_fixtures.mjs). The page's
+// numbers must equal those of its generated script run in the script cell;
+// saved analyses round-trip; the study is keyed by its files, whatever order
+// they are picked in; each refusal says why.
+const { pageFixtures } = await import(join(root, "tools/page_fixtures.mjs"));
+const fixtures = pageFixtures();
+const instrumentContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+const inst = await instrumentContext.newPage();
+inst.on("console", (message) => message.type() === "error" && errors.push(`instrument: ${message.text()}`));
+inst.on("pageerror", (error) => errors.push(`instrument: ${error.message}`));
+inst.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+await inst.goto(origin);
+await inst.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+const asInputs = (files) => files.map(({ name, buffer }) => ({ name, mimeType: "application/octet-stream", buffer }));
+const openAnalysisIn = async (path) => {
+  await inst.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  await inst.setInputFiles("#analysis-open", path);
+  await inst.waitForFunction(() => document.getElementById("file-status").textContent !== "", null, { timeout: 30000 });
+  await idle(inst);
+  return inst.textContent("#file-status");
+};
+const openSet = async (files) => {
+  await inst.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  await inst.setInputFiles("#spectra-open", asInputs(files));
+  await inst.waitForFunction(() => /^(Opened|.* not opened)/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(inst);
+  return inst.textContent("#file-status");
+};
+/** Run the script cell's generated code, plus a line that prints every prediction; compare with the page. */
+const scriptAgrees = async (what) => {
+  const page = await inst.evaluate(() => globalThis.patworksPage.numbers());
+  await inst.locator("#script-insert").tap();
+  const generated = await inst.inputValue("#script");
+  const test = page.testPredictions.length > 0;
+  await inst.fill(
+    "#script",
+    generated + `\nprint(JSON.stringify({ oof: Array.from(cv.predictions.values), test: ${test ? "evaluation.rows.map((row) => row.predicted)" : "[]"} }));`,
+  );
+  await inst.locator("#script-run").tap();
+  await inst.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 30000 });
+  const status = await inst.textContent("#script-status");
+  const outputs = await inst.locator("#script-output pre").allTextContents();
+  if (!/^Done/.test(status)) return check(`${what}: the generated script runs`, [status, outputs.slice(-1)], ["Done", []]);
+  const summary = JSON.parse(outputs[0]);
+  const predictions = JSON.parse(outputs[outputs.length - 1]);
+  let worst = Math.abs(summary.rmsecv - page.rmsecv);
+  if (test) worst = Math.max(worst, Math.abs(summary.rmsep - page.rmsep));
+  predictions.oof.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.outOfFold[i]))));
+  predictions.test.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.testPredictions[i]))));
+  const shapes = [predictions.oof.length, predictions.test.length];
+  check(
+    `${what}: the generated script reproduces the page (RMSECV ${page.rmsecv.toFixed(10)}${test ? `, RMSEP ${page.rmsep.toFixed(10)}` : ""}, largest difference ${worst.toExponential(1)})`,
+    [shapes, worst <= 1e-12, generated.includes("pw.datasets.withReferences(spectra, files[")],
+    [[page.outOfFold.length, page.testPredictions.length], true, true],
+  );
+  return page;
+};
+
+const jcampStatus = await openSet(fixtures.jcamp);
+check(
+  "instrument: a JCAMP-DX set with its table opens, saying what was matched and ignored",
+  jcampStatus,
+  "Opened 12 JCAMP-DX files and refs.csv: 12 spectra of 101 points (1100–1300 nm), 9 calibration, 3 test. 2 matched their rows by file name. " +
+    "1 row of refs.csv had no spectrum and was ignored (Sample 99). They stay on this device.",
+);
+check(
+  "instrument: …the page takes the axis, the response and its unit from the files",
+  [await inst.textContent("#lede"), await inst.textContent("#window-legend"), await inst.textContent("#tile-rmsep-note")],
+  ["12 JCAMP-DX files and refs.csv: 12 spectra of 101 points, 9 calibration and 3 test; Moisture in %. Computed in your browser; nothing is uploaded.", "Window (nm)", "%, 3 test samples"],
+);
+const jcampKey = (await inst.evaluate(() => globalThis.patworksPage.numbers())).key;
+check("instrument: the study is keyed by a digest of its files", /^spectra-[0-9a-f]{16}$/.test(jcampKey), true);
+check(
+  "instrument: every file is attached to the script cell (13 files)",
+  (await inst.textContent("#script-files")).match(/\.(jdx|csv) \(/g)?.length,
+  13,
+);
+await scriptAgrees("instrument: JCAMP-DX");
+await inst.locator("#code-panel summary").tap();
+await inst.locator("#code-run").tap();
+await inst.waitForFunction(() => /results/.test(document.getElementById("code-status").textContent));
+check("instrument: Run it here agrees with the plots", /^Same results/.test(await inst.textContent("#code-status")), true);
+// Save, then open the analysis again: every prediction matches.
+await inst.selectOption("#lv", "3");
+await inst.fill("#script", 'print("kept for these files")');
+const [instSaved] = await Promise.all([inst.waitForEvent("download"), inst.locator("#analysis-save").tap()]);
+const instSavedJson = JSON.parse(await readFile(await instSaved.path(), "utf8"));
+check(
+  "instrument: a saved analysis names the files and their digest",
+  [instSavedJson.study.name, instSavedJson.study.files.length, instSavedJson.study.files[0], /^[0-9a-f]{64}$/.test(instSavedJson.study.sha256), instSavedJson.settings.numComponents],
+  ["12 JCAMP-DX files and refs.csv", 13, "refs.csv", true, 3],
+);
+await openAnalysisIn(await instSaved.path());
+check("instrument: …and opens again with every prediction matching", /: all 12 saved predictions match/.test(await inst.textContent("#file-status")), true);
+// After a reload the page shows beer (as for a CSV file); the same files,
+// picked in another order, are the same study: same key, its script kept,
+// and the saved analysis opens.
+await inst.reload();
+await inst.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+check("instrument: after a reload the page shows beer again", await inst.textContent("#tile-rmsep-note"), "% Plato, 20 test beers");
+await openSet([...fixtures.jcamp].reverse());
+check(
+  "instrument: the same files in another order are the same study, with its script",
+  [(await inst.evaluate(() => globalThis.patworksPage.numbers())).key, await inst.inputValue("#script")],
+  [jcampKey, 'print("kept for these files")'],
+);
+await openAnalysisIn(await instSaved.path());
+check("instrument: …and the saved analysis opens there, every prediction matching", /: all 12 saved predictions match/.test(await inst.textContent("#file-status")), true);
+const changed = fixtures.jcamp.map((f) => (f.name === "refs.csv" ? { name: f.name, buffer: Buffer.from(f.buffer.toString().replace("Sample 99", "Sample 98")) } : f));
+await openSet(changed);
+check("instrument: a changed reference table is another study", (await inst.evaluate(() => globalThis.patworksPage.numbers())).key !== jcampKey, true);
+await openAnalysisIn(await instSaved.path());
+check(
+  "instrument: …where the saved analysis is refused",
+  / was made from a different revision of the 12 JCAMP-DX files and refs\.csv data; not opened\.$/.test(await inst.textContent("#file-status")),
+  true,
+);
+
+// SPC multifiles with a semicolon table (decimal commas, a batch column).
+check(
+  "instrument: two SPC multifiles with a table open, with their batches",
+  await openSet(fixtures.spc),
+  "Opened 2 SPC files and fat.csv: 13 spectra of 101 points (1100–1300 nm), 11 calibration, 2 test, 2 groups (batch). They stay on this device.",
+);
+await scriptAgrees("instrument: SPC");
+const [spcSaved] = await Promise.all([inst.waitForEvent("download"), inst.locator("#analysis-save").tap()]);
+await openAnalysisIn(await spcSaved.path());
+check("instrument: an SPC analysis round-trips", /: all 13 saved predictions match/.test(await inst.textContent("#file-status")), true);
+
+// JCAMP-DX and SPC together, on one axis; a tab-delimited .txt table.
+check(
+  "instrument: JCAMP-DX and SPC files on one axis open together",
+  await openSet(fixtures.mixed),
+  "Opened 6 JCAMP-DX files, 2 SPC files and protein.txt: 11 spectra of 101 points (1100–1300 nm), 9 calibration, 2 test. 3 matched their rows by file name. They stay on this device.",
+);
+await scriptAgrees("instrument: mixed");
+check("instrument: the mixed script stacks both readers", /pw\.datasets\.stack\(\[\n  pw\.datasets\.fromJCAMP\([\s\S]*\n  pw\.datasets\.fromSPC\(/.test(await inst.inputValue("#script")), true);
+const [mixedSaved] = await Promise.all([inst.waitForEvent("download"), inst.locator("#analysis-save").tap()]);
+await openAnalysisIn(await mixedSaved.path());
+check("instrument: a mixed analysis round-trips", /: all 11 saved predictions match/.test(await inst.textContent("#file-status")), true);
+
+// Refusals: the study on screen stays.
+const keyBefore = await inst.evaluate(() => globalThis.patworksPage.numbers().key);
+const jcampOnly = fixtures.jcamp.filter((f) => f.name.endsWith(".jdx"));
+const refusals = [
+  [
+    "no reference table: the table's format, and the script cell",
+    jcampOnly,
+    /^12 JCAMP-DX files were not opened: the page needs reference values: open the spectra together with one reference table \(\.csv, \.tsv or \.txt\) whose header names an id column \(id, sample, name, file or spectrum; each row's id is a spectrum's title or file name\), one column of reference values headed by their name, such as "moisture \(%\)", and optionally role \(calibration or test\) and group \(group, batch, run or lot\) columns\. Spectra alone can be explored in the script cell: Attach files…, then pw\.datasets\.fromJCAMP or fromSPC\.$/,
+  ],
+  [
+    "spectra without a row: up to five named",
+    [...jcampOnly, { name: "few.csv", buffer: Buffer.from("id,y\nSample 01,1.5\nSample 02,2.5\nSample 03,3.5\nSample 04,4.5\nSample 05,5.5\n") }],
+    /^12 JCAMP-DX files and few\.csv were not opened: 7 spectra have no row in few\.csv \(Sample 06, Sample 07, Sample 08, Sample 09, Sample 10, …\)\. A row's id must be the spectrum's id: its title, or its file name \(with #k for the k-th spectrum of a file\); a file with one spectrum may also be named without its extension\.$/,
+  ],
+  ["two tables", [...jcampOnly, ...fixtures.spc.filter((f) => f.name.endsWith(".csv")), fixtures.jcamp.find((f) => f.name === "refs.csv")], /^12 JCAMP-DX files, fat\.csv and refs\.csv were not opened: there are 2 tables; open the spectra with exactly one reference table\.$/],
+  ["a file of another kind", [...fixtures.jcamp, { name: "notes.pdf", buffer: Buffer.from("%PDF-1.4") }], /^12 JCAMP-DX files, refs\.csv and notes\.pdf were not opened: notes\.pdf is not JCAMP-DX \(\.jdx, \.dx, \.jcamp\), SPC \(\.spc\) or a reference table \(\.csv, \.tsv, \.txt\)\.$/],
+  [
+    "JCAMP-DX and SPC on two axes: the reader's message",
+    fixtures.mixedAxes,
+    /^6 JCAMP-DX files, d\.spc and protein\.txt were not opened: the JCAMP-DX and SPC spectra are not on one axis, and spectra are never resampled\. The spectra of d\.spc have a different axis \(102 points, 1100 to 1302 nm\) from those of 6 JCAMP-DX files \(101 points, 1100 to 1300 nm\)\. Spectra are not resampled: open files measured on one axis together, and the others on their own\.$/,
+  ],
+  [
+    "two JCAMP-DX files on two axes",
+    [fixtures.jcamp[0], { name: "x.jdx", buffer: Buffer.from(fixtures.shortSpectra[0].buffer) }, { name: "t.csv", buffer: Buffer.from("id,y\nSample 01,1\nP1,2\n") }],
+    /^2 JCAMP-DX files and t\.csv were not opened: AXIS_MISMATCH: x\.jdx has a different axis \(8 points, 1100 to 1114 nm\) from s01\.jdx \(101 points, 1100 to 1300 nm\)\. Spectra are not resampled/,
+  ],
+  ["too few calibration rows", [...jcampOnly, { name: "roles.csv", buffer: Buffer.from(["id,role,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i < 5 ? "calibration" : "test"},${i + 0.5}`)].join("\n")) }], /were not opened: there are 5 calibration rows; cross-validation needs at least 6\.$/],
+  ["too few points", fixtures.shortSpectra, /^8 JCAMP-DX files and short\.csv were not opened: the spectra have 8 points; the page needs at least 10\.$/],
+  ["a missing reference value", [...jcampOnly, { name: "gap.csv", buffer: Buffer.from(["id,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i === 2 ? "NA" : i}`)].join("\n")) }], /were not opened: 1 row has missing or infinite values \(Sample 03\)\.$/],
+  ["a file over 32 MB, before it is read", [{ name: "big.spc", buffer: Buffer.alloc(33e6) }, fixtures.spc[2]], /^big\.spc and fat\.csv were not opened: big\.spc is 33\.0 MB; files may be up to 32 MB\.$/],
+  ["two files of one name", [fixtures.jcamp[0], fixtures.jcamp[0], fixtures.jcamp[12]], /were not opened: two of the files are called s01\.jdx\.$/],
+  ["only tables", [fixtures.jcamp[12], fixtures.spc[2]], /^fat\.csv and refs\.csv were not opened: open one CSV file of spectra at a time, or JCAMP-DX or SPC files together with one reference table\.$/],
+];
+for (const [what, files, pattern] of refusals) {
+  const message = await openSet(files);
+  check(`instrument: refused, ${what}`, pattern.test(message) ? true : message, true);
+}
+// Review findings: page wording for table problems, a repeated title, a
+// spectra CSV picked as the table, a counting column.
+const retitled = (titles) =>
+  fixtures.jcamp.map((f) => (titles[f.name] ? { name: f.name, buffer: Buffer.from(f.buffer.toString("utf8").replace(/^##TITLE=.*$/m, `##TITLE=${titles[f.name]}`)) } : f));
+const refusals2 = [
+  [
+    "a repeated title: the ids fell back to file names, and the message says why",
+    retitled({ "s05.jdx": "Sample 04" }),
+    /were not opened: 10 spectra have no row in refs\.csv \(s01\.jdx, s02\.jdx, s03\.jdx, s04\.jdx, s05\.jdx, …\)\. The ids are file names, not titles, because a title repeats: "Sample 04" \(s04\.jdx, s05\.jdx\); titles become ids only when every spectrum read together has a different one\./,
+  ],
+  ["a reference column that counts the rows", [...jcampOnly, { name: "count.csv", buffer: Buffer.from(["Sample,Nr", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i + 1}`)].join("\n")) }], /were not opened: AMBIGUOUS_RESPONSE: count\.csv: The column "Nr" counts the rows \(1, 2, 3, \.\.\.\): is it a sample number\?/],
+  ["two group columns, in the page's words", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: in grp\.csv, several columns could define the groups \("Batch", "Run"\); keep one of them in the table, or rename the others\.$/],
+  ["two response columns, in the page's words", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: in wide\.csv, several columns could be the reference values \("a", "b"\); keep only one besides id, role and group \(a column with an empty header is ignored\)\.$/],
+  ["a spectra CSV picked as the table, briefly", [fixtures.jcamp[0], { name: "beer.csv", buffer: Buffer.from(beerText) }], /^s01\.jdx and beer\.csv were not opened: beer\.csv holds spectra \(926 columns headed by numbers\), not reference values\. Open a spectra CSV file on its own; with JCAMP-DX or SPC files, pick a reference table: an id column and one column of reference values\.$/],
+];
+for (const [what, files, pattern] of refusals2) {
+  const message = await openSet(files);
+  check(`instrument: refused, ${what}`, pattern.test(message) ? true : message, true);
+}
+check("instrument: after the refusals the study on screen is unchanged", await inst.evaluate(() => globalThis.patworksPage.numbers().key), keyBefore);
+// NFC and NFD spellings of one title, the table keyed by file name: opens.
+const nfcSet = retitled({ "s01.jdx": "Caf\u00e9", "s02.jdx": "Cafe\u0301" }).map((f) =>
+  f.name === "refs.csv" ? { name: f.name, buffer: Buffer.from(f.buffer.toString().replace("Sample 01,", "s01,").replace("Sample 02,", "s02,")) } : f,
+);
+check("instrument: ids equal after NFC open when the table keys them by file name", /^Opened 12 JCAMP-DX files and refs\.csv: 12 spectra .* 4 matched their rows by file name\./.test(await openSet(nfcSet)) ? true : await inst.textContent("#file-status"), true);
+// Forty files with one title: the note names a few files, not all.
+const { jcampFile, synthetic } = await import(join(root, "tools/page_fixtures.mjs"));
+const oneTitle = synthetic({ count: 40, axis: Array.from({ length: 101 }, (_, k) => 1100 + 2 * k), seed: 61 });
+const oneTitleSet = [
+  ...oneTitle.rows.map((values, i) => ({ name: `n${String(i).padStart(2, "0")}.jdx`, buffer: jcampFile({ title: "NIR spectrum", first: 1100, last: 1300, values }) })),
+  { name: "titles.csv", buffer: Buffer.from(["id,y", ...oneTitle.y.map((v, i) => `NIR spectrum ${i},${v}`)].join("\n")) },
+];
+const oneTitleStatus = await openSet(oneTitleSet);
+check(
+  "instrument: the repeated-title note is short with many files",
+  [/The ids are file names, not titles, because a title repeats: "NIR spectrum" \(n00\.jdx, n01\.jdx, n02\.jdx and 37 more\);/.test(oneTitleStatus), oneTitleStatus.length < 700],
+  [true, true],
+);
+// A UTF-8 title survives a stray control byte in its file (decoded as the
+// script cell decodes it, by UTF-8 validity, not by control bytes).
+const stray = retitled({ "s01.jdx": "Probe Müller" }).map((f) =>
+  f.name === "s01.jdx" ? { name: f.name, buffer: Buffer.concat([Buffer.from("$$ \x1f\r\n"), f.buffer]) } : f.name === "refs.csv" ? { name: f.name, buffer: Buffer.from(f.buffer.toString().replace("Sample 01,", "Probe Müller,")) } : f,
+);
+check("instrument: a UTF-8 title with a stray control byte in its file still matches", /^Opened 12 JCAMP-DX files and refs\.csv: 12 spectra/.test(await openSet(stray)), true);
+check("instrument: …and its id is the title as written", (await inst.evaluate(() => globalThis.patworksPage.numbers().ids ?? []))[0] ?? null, "Probe Müller");
+// Files that are not UTF-8: one note for all of them.
+const latin = retitled(Object.fromEntries(jcampOnly.map((f, i) => [f.name, `Café ${String(i + 1).padStart(2, "0")}`]))).map((f) =>
+  f.name.endsWith(".jdx") ? { name: f.name, buffer: Buffer.from(f.buffer.toString("utf8"), "latin1") } : { name: f.name, buffer: Buffer.from(f.buffer.toString().replace(/^Sample (\d\d),/gm, "Café $1,").replace(/^s(\d\d),/gm, "Café $1,")) },
+);
+const latinStatus = await openSet(latin);
+check(
+  "instrument: files read as Windows-1252 get one note",
+  [/^Opened 12 JCAMP-DX files and refs\.csv/.test(latinStatus), latinStatus.match(/not UTF-8/g)?.length, / 12 files are not UTF-8 \(s01\.jdx, s02\.jdx, s03\.jdx, s04\.jdx, s05\.jdx, …\); they were read as Windows-1252\.$/.test(latinStatus)],
+  [true, 1, true],
+);
+// One CSV alone is still read as spectra, as always.
+check("instrument: one CSV alone opens as a spectra file", /^Opened calibration-reversed\.csv: 40 spectra/.test(await openSet([{ name: "calibration-reversed.csv", buffer: Buffer.from(reversed) }])), true);
+
+// Attachments: SPC and other binary files reach scripts as bytes, text as text.
+await inst.locator("#script-files").locator("button").tap();
+await inst.setInputFiles("#script-files-input", [
+  ...asInputs([fixtures.spc[0], fixtures.jcamp[0]]),
+  { name: "blob.dat", mimeType: "application/octet-stream", buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]) },
+  // UTF-16 without a byte-order mark and a stray control byte: still text (valid UTF-8).
+  { name: "a16.csv", mimeType: "text/csv", buffer: Buffer.from("id,y\n1,2\n", "utf16le") },
+  { name: "ctl.csv", mimeType: "text/csv", buffer: Buffer.from("id,y\x1f\n1,2\n") },
+  { name: "latin.txt", mimeType: "text/plain", buffer: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]) },
+]);
+await inst.waitForFunction(() => /latin\.txt/.test(document.getElementById("script-files").textContent));
+check(
+  "attach: binary files are listed as bytes",
+  /run1\.spc \(\d+ kB, bytes\), s01\.jdx \(\d+ kB\), blob\.dat \(1 kB, bytes\), a16\.csv \(1 kB\), ctl\.csv \(1 kB\), latin\.txt \(1 kB\)/.test(await inst.textContent("#script-files")),
+  true,
+);
+await inst.fill(
+  "#script",
+  'const pw = await import("./patworks.js");\n' +
+    'print([files["run1.spc"] instanceof Uint8Array, files["blob.dat"] instanceof Uint8Array, typeof files["s01.jdx"], files["latin.txt"].trim()].join(" "));\n' +
+    'print(pw.datasets.fromSPC({ name: "run1.spc", bytes: files["run1.spc"] }).ids.join(" "));\n' +
+    'print(pw.datasets.fromJCAMP(files["s01.jdx"], { name: "s01.jdx" }).ids.join(" "));\n' +
+    'for (const name of ["a16.csv", "ctl.csv"]) { try { pw.datasets.fromCSV(files[name]); } catch (error) { print(`${name} ${typeof files[name]} ${error.code}`); } }',
+);
+await inst.locator("#script-run").tap();
+await inst.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 30000 });
+check(
+  "attach: SPC and binary files are Uint8Array, text is text, and the readers take them",
+  await inst.locator("#script-output pre").allTextContents(),
+  ["true true string café", "run1.spc#1 run1.spc#2 run1.spc#3 run1.spc#4 run1.spc#5 run1.spc#6 run1.spc#7 run1.spc#8", "Sample 01", "a16.csv string ENCODING", "ctl.csv string NO_AXIS"],
+);
+await instrumentContext.close();
+
 // Blind beer (from the address, never written to storage) survives a round
 // trip through another file, and the beer example stays blind meanwhile.
 const tripContext = await browser.newContext();
