@@ -1717,6 +1717,67 @@ rank, choice and p-value equal, predictions to 5·10⁻¹⁴ % Plato and scores 
 `tests/workflows_reference.rs`). The best candidate of a grid gives exactly
 `pw.crossValidate`'s predictions of its pipeline.
 
+### In the page: Model checks
+
+The *Model checks* card (below the plots, closed until tapped) runs three of
+these tools on the model on screen, without writing code:
+
+- **Permutation test** (99, 199 or 999 shuffles, seed 2300 fixed):
+  `pw.permutationTest` of the page's pipeline template (preprocessing,
+  excluded variables, the latent variables on screen) with the page's folds.
+  It shows the RMSECV of every shuffle as a histogram with the real one
+  marked, p = (1 + shuffles at least as good) / (1 + shuffles), and one
+  sentence reading it. The count of latent variables is the same in every
+  shuffle; when it was chosen as the lowest RMSECV, that choice is not made
+  again per shuffle, which the page says makes p slightly optimistic.
+- **Interval PLS** (5, 10 or 20 intervals of the window; best single interval,
+  or forward combination of up to 3): `pw.intervalPLSSearch` /
+  `pw.multiIntervalPLSSearch` with the page's preprocessing (applied to the
+  whole window inside every training fold, before an interval is cut), the
+  excluded variables as `excludedFeatures`, 1 to the page's largest count
+  of latent variables, and the page's folds. Bars over the axis show each
+  interval's lowest RMSECV (its count above the bar), the chosen intervals
+  highlighted, the whole window's RMSECV dashed, with a table of every
+  interval. *Use this window* sets the window as typing it would (the model,
+  tiles, recipe, code and logs follow); the refitted model preprocesses that
+  window alone, so its RMSECV differs from the bar's. When forward
+  combination chooses intervals that are not adjacent, the page's window
+  (one range) is offered as the hull (every variable between them too) or as
+  the best single interval, each labelled.
+- **Compare preprocessing**: `pw.gridSearch` over none, SNV, MSC, and SNV with
+  a 1st or 2nd Savitzky–Golay derivative (window 15), each with 1 to the
+  largest count of latent variables, on the same folds. Each chain shows its
+  lowest RMSECV and that count (as *Lowest RMSECV* would choose); *Apply*
+  sets the preprocessing controls. The chains are one list in `app.js`
+  (`CHECK_CANDIDATES`, preprocessing tokens of the page).
+
+Every number is a cross-validation statistic of the **calibration rows
+only** (without the excluded ones) and says so: the page posts those rows,
+and no other, to the card's worker (`model-checks-worker.js`), so the checks
+read no test reference and run in blind mode without logging anything.
+They run one at a time in that worker, which keeps the page usable; progress
+and the time left are shown, and *Stop* ends a run (the worker is
+terminated). A result stays tied to the model it was run on: when any
+setting changes it is kept but marked stale, and what it offers to apply is
+disabled until it is run again. Under each check, *Code* shows the
+`pw.*` calls that reproduce the result shown (with *Copy code*); they read
+the study and the calibration rows as the code panel's script does.
+
+On beer (40 calibration rows, SNV, 400–2250 nm, 4 LV, five venetian folds)
+the permutation test gives RMSECV 1.1864142820 against shuffled RMSECVs of
+2.27–4.70 % Plato, p = 1/200 = 0.005; 199 shuffles take about 0.5 s in
+the worker in headless Chromium (999 about 2.5 s). Ten intervals put the
+best at 1144–1328 nm (6 LV, RMSECV 0.157 % Plato); the comparison puts SNV
+with a 1st derivative lowest (4 LV, 0.882). A shuffle costs one
+cross-validation: at the glucose study's shape (786 × 2729) about 0.25 s
+under Node, so 199 shuffles take close to a minute there.
+
+`tools/check_page.mjs` checks the card against the same API calls made in
+the page (p-values, every shuffled RMSECV, every interval's scores, the
+forward choice, every grid score), with exclusions, in blind mode, Stop, the
+stale marking, and that *Use this window* and *Apply* change the model and
+its tiles as the controls do.
+
 ## Classification: PLS-DA
 
 `pw.plsda({ components, scale, algorithm })` ports
@@ -2070,7 +2131,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

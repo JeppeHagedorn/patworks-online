@@ -302,3 +302,23 @@ footer strong { color: var(--ink); font-weight: 600; }
 .ask-actions button, #outdated-reload { height: 44px; }
 .log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .log-pages button { height: 44px; }
+
+/* Model checks (model-checks.js): a collapsible card; controls at least 44 px tall for touch. */
+.checks-card { padding: 0; }
+.checks-card > details { border: 0; padding: 0; background: none; }
+.checks-card > details > summary { padding: 0 14px; line-height: 44px; min-height: 44px; }
+.checks-title { font-size: 15px; font-weight: 600; }
+.checks-sub { font-weight: 400; font-size: 12px; color: var(--ink-2); }
+.checks-body { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 12px; }
+.checks-model { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.mcheck { border-top: 1px solid var(--grid); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mcheck h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.mcheck .hint, .check-text { margin: 0; }
+.check-text { font-size: 13px; overflow-wrap: anywhere; }
+.check-controls button, .check-controls select, .check-actions button, #grid-table button, .check-code button { height: 44px; }
+.check-code { border: 0; padding: 0; }
+.check-code > summary, .mcheck details > summary { line-height: 44px; font-weight: 500; color: var(--ink-2); }
+.mcheck details { border: 0; padding: 0; background: none; }
+.chart.short { height: 220px; cursor: default; }
+.check-stale { margin: 0; padding: 6px 10px; border-left: 3px solid var(--series-2); font-size: 13px; color: var(--ink); background: var(--wash); }
+.mcheck.stale canvas, .mcheck.stale .table-scroll, .mcheck.stale .check-text { opacity: 0.5; }

@@ -1,0 +1,138 @@
+// The Model checks card's worker: runs patworks.js's model-selection calls
+// (permutationTest, intervalPLSSearch, multiIntervalPLSSearch, gridSearch)
+// away from the page, so the page stays usable and Stop can always end a run
+// (the page terminates this worker).
+//
+// The page sends the CALIBRATION rows of the model on screen only (its
+// window, without the excluded rows): the test rows are never posted here,
+// so nothing computed in this worker can depend on a test reference value.
+// Each job checks that again before it runs.
+
+import * as pw from "./patworks.js";
+
+const ready = pw.load();
+
+/** The dataset the page posted (a Dataset's own fields), rebuilt here. */
+function datasetOf(fields) {
+  const data = new pw.Dataset(fields);
+  const other = data.roles.filter((role) => role !== "calibration");
+  if (other.length) throw new Error(`Model checks use calibration rows only; ${other.length} other rows were sent.`);
+  return data;
+}
+
+const pipelineOf = (steps) => pw.pipeline(...steps);
+
+/** Plain numbers for postMessage (typed arrays to arrays). */
+const list = (values) => Array.from(values ?? []);
+
+async function permutation(job, progress) {
+  const data = datasetOf(job.data);
+  const template = pipelineOf(job.steps);
+  const out = await pw.permutationTest(template, data, {
+    cv: job.cv,
+    numPermutations: job.numPermutations,
+    seed: job.seed,
+    onProgress: progress,
+  });
+  return {
+    pValue: out.pValue,
+    observedStatistic: out.observedStatistic,
+    nullStatistics: list(out.nullStatistics),
+    extremeCount: out.extremeCount,
+    numPermutations: out.numPermutations,
+    seed: out.seed,
+    direction: out.direction,
+    scoring: out.scoring,
+    warnings: out.warnings ?? [],
+    rows: data.rows,
+  };
+}
+
+async function intervals(job) {
+  const data = datasetOf(job.data);
+  const options = {
+    width: job.width,
+    components: job.components,
+    steps: job.pre,
+    ...job.cv,
+    ...(job.excludedFeatures?.length ? { excludedFeatures: job.excludedFeatures } : {}),
+    refit: false,
+  };
+  // One interval at a time: the score of every window, and the best one.
+  const single = await pw.intervalPLSSearch(data, options);
+  // `span`: the interval as cut (its first and last variable), whatever excluded variables it holds;
+  // `axis`: its first and last variable used (null when all are excluded).
+  const windows = single.intervals.map((interval, k) => ({
+    index: interval.index,
+    span: [data.axis[interval.start], data.axis[Math.min(interval.start + single.width, data.cols) - 1]],
+    axis: interval.axis,
+    columns: interval.columns.length,
+    rmsecv: list(single.scores[k]),
+  }));
+  const result = {
+    scoring: single.scoring,
+    width: single.width,
+    cols: data.cols,
+    components: list(single.components),
+    windows,
+    bestInterval: single.bestInterval,
+    bestComponents: single.bestComponents,
+    bestScore: single.bestScore,
+    selectedIntervals: [single.bestInterval],
+    warnings: single.warnings ?? [],
+    rows: data.rows,
+  };
+  if (job.mode === "forward") {
+    const multi = await pw.multiIntervalPLSSearch(data, { ...options, strategy: "forward", maxIntervals: Math.min(job.maxIntervals, windows.length) });
+    result.multi = {
+      selectedIntervals: list(multi.selectedIntervals),
+      bestComponents: multi.bestComponents,
+      bestScore: multi.bestScore,
+      evaluatedCandidates: multi.evaluatedCandidates,
+      searchTruncated: multi.searchTruncated,
+    };
+    result.selectedIntervals = result.multi.selectedIntervals;
+  }
+  return result;
+}
+
+async function grid(job, progress) {
+  const data = datasetOf(job.data);
+  const candidates = pw.parameterGrid({ components: job.components, recipe: job.recipes.map((_, k) => k) });
+  const factory = ({ recipe, components }) => pw.pipeline(...job.recipes[recipe], { ...job.model, components });
+  const search = await pw.gridSearch(factory, candidates, data, { ...job.cv, refit: false, onProgress: progress });
+  return {
+    results: search.results.map((row) => ({
+      recipe: row.parameters.recipe,
+      components: row.parameters.components,
+      score: row.score,
+      status: row.status,
+      errorMessage: row.errorMessage ?? null,
+    })),
+    scoring: search.scoring ?? "rmse",
+    rows: data.rows,
+  };
+}
+
+const JOBS = { permutation, intervals, grid };
+
+self.onmessage = async ({ data: job }) => {
+  const started = performance.now();
+  let last = 0;
+  // At most about 20 progress messages a second.
+  const progress = ({ done, total }) => {
+    const now = performance.now();
+    if (done === total || now - last > 50) {
+      last = now;
+      self.postMessage({ type: "progress", id: job.id, done, total });
+    }
+  };
+  try {
+    await ready;
+    if (!Object.hasOwn(JOBS, job.kind)) throw new Error(`Unknown check "${job.kind}".`);
+    const result = await JOBS[job.kind](job, progress);
+    self.postMessage({ type: "done", id: job.id, result, ms: performance.now() - started });
+  } catch (error) {
+    self.postMessage({ type: "failed", id: job.id, message: error?.code ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) });
+  }
+};

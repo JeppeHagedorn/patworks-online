@@ -33,6 +33,8 @@ const ASSETS = [
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",
+  "model-checks.js",
+  "model-checks-worker.js",
   "pkg/patworks_wasm.js",
   "pkg/patworks_wasm_bg.wasm",
   "pkg/patworks_extra.js",

@@ -3450,6 +3450,264 @@ await broken.waitForSelector("#error:not([hidden])", { timeout: 25000 });
 check("a missing module shows a diagnostic", /could not start/.test(await broken.textContent("#error")), true);
 await broken.close();
 
+// ------------------------------------------------------------------
+// Model checks card (web/model-checks.js): permutation test, interval PLS
+// and the preprocessing comparison of the model on screen, run in a worker
+// on its calibration rows only; each number against the same patworks.js
+// call made here, in the page's own module. (Each of these failed before
+// the card existed.)
+{
+  const mcContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const mc = await mcContext.newPage();
+  mc.on("console", (message) => message.type() === "error" && errors.push(`checks: ${message.text()}`));
+  mc.on("pageerror", (error) => errors.push(`checks: ${error.message}`));
+  mc.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  const checksDone = (target) => target.waitForFunction(() => !document.body.dataset.checks && !globalThis.patworksModelChecks.running(), null, { timeout: 120000 });
+  const runCheck = async (target, button) => {
+    await target.locator(button).tap();
+    await checksDone(target);
+  };
+  const checks = (target) => target.evaluate(() => globalThis.patworksModelChecks.results());
+  // Long lists compared exactly, reported in one word.
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // The same call in the page's patworks.js: `fn` gets pw and the calibration rows (window, exclusions).
+  const api = (target, body, arg) =>
+    target.evaluate(
+      async ([code, a]) => {
+        const pw = await import(new URL("patworks.js", location.href).href);
+        await pw.load();
+        const s = globalThis.patworksPage.state();
+        const data = (await pw.datasets.load("beer")).window(s.from, s.to);
+        const calibration = data.role("calibration");
+        const out = new Set(s.excluded.map((e) => e.id));
+        const cal = calibration.select(calibration.ids.filter((id) => !out.has(id)));
+        return new Function("pw", "cal", "data", "arg", `return (async () => { ${code} })();`)(pw, cal, data, a);
+      },
+      [body, arg],
+    );
+  await ready(mc, `${origin}/?lv=4`);
+  check("checks: the card's module loads only when the card is first opened", await mc.evaluate(() => Boolean(globalThis.patworksModelChecks)), false);
+  await mc.locator("#checks-panel > summary").tap();
+  await mc.waitForFunction(() => globalThis.patworksModelChecks);
+  check("checks: the card names the model it checks", await mc.textContent("#checks-model"), "Checks the model on screen: SNV, 400–2250 nm, 4 LV, venetian blinds (5 folds); 40 calibration beers.");
+  const small = await mc.evaluate(() =>
+    [...document.querySelectorAll("#checks-card button, #checks-card select, #checks-card summary")]
+      .filter((e) => e.offsetParent)
+      .map((e) => [e.id || e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)])
+      .filter(([, h]) => h < 44),
+  );
+  check("checks: every control of the card is at least 44 px tall on an iPad", small, []);
+
+  // 1. Permutation test: the library's numbers, the observed RMSECV is the page's.
+  const t0 = Date.now();
+  await runCheck(mc, "#perm-run");
+  const permMs = Date.now() - t0;
+  const perm = (await checks(mc)).permutation;
+  const permApi = await api(
+    mc,
+    `const r = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), cal, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 199, seed: 2300 });
+     return { pValue: r.pValue, observedStatistic: r.observedStatistic, nullStatistics: Array.from(r.nullStatistics), extremeCount: r.extremeCount };`,
+  );
+  const shown = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "checks: permutation test = pw.permutationTest (199 shuffles, seed 2300): p-value, RMSECV, every shuffled RMSECV",
+    [perm.data.pValue, perm.data.observedStatistic, same(perm.data.nullStatistics, permApi.nullStatistics), perm.data.nullStatistics.length, perm.data.extremeCount],
+    [permApi.pValue, permApi.observedStatistic, true, 199, permApi.extremeCount],
+  );
+  check("checks: the permutation test's real RMSECV is the page's (A2: 1.1864142820)", [Math.abs(perm.data.observedStatistic - shown.rmsecv) < 1e-9, perm.data.observedStatistic.toFixed(10)], [true, "1.1864142820"]);
+  check(
+    "checks: the permutation result is labelled calibration-only and gives p",
+    [/^Calibration cross-validation only\./.test(await mc.textContent("#perm-text")), /p = \(1 \+ 0\) \/ \(1 \+ 199\) = 0\.00500/.test(await mc.textContent("#perm-text"))],
+    [true, true],
+  );
+  check("checks: the permutation code makes the same call", /pw\.permutationTest\(template, cal, \{ cv: \{ method: "venetian", folds: 5, blockSize: 1 \}, numPermutations: 199, seed: 2300 \}\)/.test(await mc.textContent("#perm-code")), true);
+  console.log(`     (checks: 199 shuffles on beer took ${perm.ms.toFixed(0)} ms in the worker, ${permMs} ms from tap to result)`);
+
+  // Stop: a long run ends at once, the page stays usable, and the next run works.
+  await mc.selectOption("#perm-count", "999");
+  await mc.locator("#perm-run").tap();
+  await mc.waitForFunction(() => globalThis.patworksModelChecks.running() === "permutation");
+  await mc.waitForFunction(() => /Running… \d+ of 999 shuffles/.test(document.getElementById("perm-status").textContent), null, { timeout: 20000 });
+  await mc.selectOption("#lv", "5"); // the page keeps fitting while a check runs
+  const tileWhileRunning = await mc.textContent("#tile-lv");
+  await mc.locator("#perm-stop").tap();
+  await checksDone(mc);
+  check(
+    "checks: Stop ends a 999-shuffle run; the page refits meanwhile; the earlier result is kept, now stale",
+    [tileWhileRunning, /^Stopped after/.test(await mc.textContent("#perm-status")), (await checks(mc)).permutation.data.numPermutations, (await checks(mc)).permutation.stale, await mc.isVisible("#check-perm-stale")],
+    ["5", true, 199, true, true],
+  );
+  await mc.selectOption("#lv", "4");
+  check("checks: back to the model it was run on, the result is current again", (await checks(mc)).permutation.stale, false);
+  await mc.selectOption("#perm-count", "99");
+  await runCheck(mc, "#perm-run");
+  check("checks: after Stop, a new run works (99 shuffles)", [(await checks(mc)).permutation.data.numPermutations, (await checks(mc)).permutation.data.pValue], [99, 0.01]);
+
+  // 2. Interval PLS: the library's intervals and scores; Use this window sets the window.
+  await runCheck(mc, "#ipls-run");
+  const ipls = (await checks(mc)).intervals.data;
+  const iplsApi = await api(
+    mc,
+    `const r = await pw.intervalPLSSearch(cal, { width: Math.ceil(cal.cols / 10), components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], steps: [pw.snv()], method: "venetian", folds: 5, blockSize: 1, refit: false });
+     return { axes: r.intervals.map((w) => w.axis), rmsecv: r.rmsecv.map((s) => Array.from(s)), bestInterval: r.bestInterval, bestComponents: r.bestComponents, bestScore: r.bestScore };`,
+  );
+  check(
+    "checks: interval PLS = pw.intervalPLSSearch (10 intervals, 1-10 LV): every interval's RMSECV, the best interval",
+    [same(ipls.windows.map((w) => w.axis), iplsApi.axes), same(ipls.windows.map((w) => w.rmsecv), iplsApi.rmsecv), ipls.windows.length, ipls.bestInterval, ipls.bestComponents, ipls.bestScore],
+    [true, true, 10, iplsApi.bestInterval, iplsApi.bestComponents, iplsApi.bestScore],
+  );
+  check("checks: beer's best interval is 1144-1328 nm (the iPLS paper's region), 6 LV", [ipls.windows[ipls.bestInterval].axis, ipls.bestComponents], [[1144, 1328], 6]);
+  check("checks: the interval table lists every interval, the chosen one marked", [await mc.locator("#ipls-table tbody tr").count(), await mc.locator("#ipls-table tbody tr.selected td").first().textContent()], [10, "5"]);
+  await mc.locator("#ipls-use").tap();
+  const after = await mc.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to, globalThis.patworksPage.numbers().rmsecv]);
+  const cvApi = await api(mc, `return (await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), cal, { method: "venetian", folds: 5 })).rmse;`);
+  check(
+    "checks: Use this window sets the page's window; the tiles show the refitted model (= pw.crossValidate on 1144-1328 nm)",
+    [after[0], after[1], await mc.inputValue("#window-from"), await mc.inputValue("#window-to"), await mc.textContent("#tile-rmsecv"), Math.abs(after[2] - cvApi) < 1e-9],
+    [1144, 1328, "1144", "1328", cvApi.toFixed(3), true],
+  );
+  check(
+    "checks: the window change made every result stale, and Use this window is disabled",
+    [(await checks(mc)).intervals.stale, (await checks(mc)).permutation.stale, await mc.isDisabled("#ipls-use"), /^Stale: computed for SNV, 400–2250 nm, 4 LV/.test(await mc.textContent("#check-ipls-stale"))],
+    [true, true, true, true],
+  );
+  check("checks: the recipe follows the new window", JSON.parse(await mc.textContent("#recipe")).input.window, { from: 1144, to: 1328 });
+
+  // Disjoint intervals: SNV + 1st derivative, 20 intervals, forward: the hull or the best single interval.
+  await mc.locator("#preset-full").tap();
+  await mc.locator('label[for="derivative-1"]').tap();
+  await mc.selectOption("#ipls-count", "20");
+  await mc.selectOption("#ipls-mode", "forward");
+  await runCheck(mc, "#ipls-run");
+  const forward = (await checks(mc)).intervals.data;
+  const forwardApi = await api(
+    mc,
+    `const r = await pw.multiIntervalPLSSearch(cal, { width: Math.ceil(cal.cols / 20), components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], steps: [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], method: "venetian", folds: 5, blockSize: 1, strategy: "forward", maxIntervals: 3, refit: false });
+     return { selectedIntervals: r.selectedIntervals, bestScore: r.bestScore, bestComponents: r.bestComponents };`,
+  );
+  check(
+    "checks: forward combination = pw.multiIntervalPLSSearch (disjoint intervals 7, 9, 10)",
+    [forward.multi.selectedIntervals, forward.multi.bestScore, forward.multi.bestComponents],
+    [forwardApi.selectedIntervals, forwardApi.bestScore, forwardApi.bestComponents],
+  );
+  const w = forward.windows;
+  const best = w[forward.bestInterval].axis;
+  check(
+    "checks: disjoint intervals offer the hull and the best single interval, labelled, with the reason",
+    [await mc.locator("#ipls-actions button").allTextContents(), /the page's window is one range/.test(await mc.textContent("#ipls-note"))],
+    [[`Use the hull (${w[6].axis[0]}–${w[9].axis[1]} nm)`, `Use the best single interval (${best[0]}–${best[1]} nm)`], true],
+  );
+  await mc.locator("#ipls-use-best").tap();
+  check("checks: Use the best single interval sets that window", await mc.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to]), best);
+
+  // 3. Preprocessing compared: pw.gridSearch's scores; Apply sets the preprocessing.
+  await mc.locator("#preset-full").tap();
+  await mc.locator('label[for="derivative-0"]').tap();
+  await mc.selectOption("#lv", "auto");
+  await runCheck(mc, "#grid-run");
+  const grid = (await checks(mc)).grid.data;
+  const gridApi = await api(
+    mc,
+    `const recipes = [[], [pw.snv()], [pw.msc()], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })]];
+     const s = await pw.gridSearch(({ recipe, components }) => pw.pipeline(...recipes[recipe], pw.pls({ components, scale: false })), pw.parameterGrid({ components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], recipe: [0, 1, 2, 3, 4] }), cal, { method: "venetian", folds: 5, blockSize: 1, refit: false });
+     return s.results.map((r) => [r.parameters.recipe, r.parameters.components, r.score]);`,
+  );
+  check("checks: the preprocessing comparison = pw.gridSearch (5 chains x 1-10 LV)", [same(grid.results.map((r) => [r.recipe, r.components, r.score]), gridApi), grid.results.length], [true, 50]);
+  const lowestOf = (recipe) => gridApi.filter((r) => r[0] === recipe).reduce((a, b) => (b[2] < a[2] ? b : a));
+  const d1 = lowestOf(3);
+  const row = mc.locator('#grid-table tr[data-token="snv>sg(15,2,1)"]');
+  check("checks: each chain shows its lowest RMSECV and that count", [await row.locator("td").nth(1).textContent(), await row.locator("td").nth(2).textContent()], [String(d1[1]), d1[2].toFixed(4)]);
+  await row.locator("button").tap();
+  check(
+    "checks: Apply sets the preprocessing; the page then picks the same count and RMSECV",
+    [(await mc.evaluate(() => globalThis.patworksPage.state())).preprocess, await mc.isChecked("#derivative-1"), await mc.textContent("#tile-lv"), await mc.textContent("#tile-rmsecv")],
+    ["snv>sg(15,2,1)", true, String(d1[1]), d1[2].toFixed(3)],
+  );
+  check("checks: Apply made the comparison stale", (await checks(mc)).grid.stale, true);
+
+  // Exclusions: the checks use the curated calibration rows and keep excluded variables out.
+  await mc.locator('label[for="derivative-0"]').tap();
+  await mc.selectOption("#lv", "4");
+  if (!(await mc.evaluate(() => document.getElementById("curation-form-panel").open))) await mc.locator("#curation-form-panel summary").tap();
+  await mc.selectOption("#exclude-id", "C3");
+  await mc.locator("#exclude-id-button").tap();
+  await mc.fill("#range-from", "1400");
+  await mc.fill("#range-to", "1600");
+  await mc.locator("#exclude-range-button").tap();
+  await mc.selectOption("#perm-count", "99");
+  await runCheck(mc, "#perm-run");
+  await runCheck(mc, "#ipls-run");
+  const curated = await checks(mc);
+  const curatedApi = await api(
+    mc,
+    `const ranges = globalThis.patworksPage.state().excludedRanges;
+     const kept = []; let start = -1;
+     for (let j = 0; j <= cal.cols; j++) { const keep = j < cal.cols && !ranges.some(([a, b]) => cal.axis[j] >= a && cal.axis[j] <= b); if (keep && start < 0) start = j; if (!keep && start >= 0) { kept.push([cal.axis[start], cal.axis[j - 1]]); start = -1; } }
+     const perm = await pw.permutationTest(pw.pipeline(pw.snv(), pw.selectRange({ ranges: kept }), pw.pls({ components: 4, scale: false })), cal, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 99, seed: 2300 });
+     const excludedFeatures = [...cal.axis.keys()].filter((j) => !kept.some(([lo, hi]) => cal.axis[j] >= lo && cal.axis[j] <= hi));
+     const multi = await pw.multiIntervalPLSSearch(cal, { width: Math.ceil(cal.cols / 20), components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], steps: [pw.snv()], method: "venetian", folds: 5, blockSize: 1, excludedFeatures, strategy: "forward", maxIntervals: 3, refit: false });
+     return { rows: cal.rows, pValue: perm.pValue, observed: perm.observedStatistic, nulls: Array.from(perm.nullStatistics), selected: multi.selectedIntervals, score: multi.bestScore, excluded: excludedFeatures.length };`,
+  );
+  const curatedShown = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "checks: with C3 and 1400-1600 nm excluded, the permutation test = the API on the curated rows, its RMSECV the page's",
+    [curated.permutation.data.rows, curated.permutation.data.pValue, same(curated.permutation.data.nullStatistics, curatedApi.nulls), Math.abs(curated.permutation.data.observedStatistic - curatedShown.rmsecv) < 1e-9],
+    [39, curatedApi.pValue, true, true],
+  );
+  check("checks: with excluded variables, interval PLS = the API with excludedFeatures", [curated.intervals.data.multi.selectedIntervals, curated.intervals.data.multi.bestScore, curatedApi.excluded > 0], [curatedApi.selected, curatedApi.score, true]);
+  // 1434-1526 nm lies inside the excluded range: that interval has no variable left, and says so.
+  check(
+    "checks: an interval whose variables are all excluded is listed with no score",
+    [...(await mc.locator("#ipls-table tbody tr").nth(11).locator("td").allTextContents())].slice(1),
+    ["1434–1526 nm", "0", "–", "–", ""],
+  );
+  check("checks: the code reproduces the exclusions", [/const excluded = \[/.test(await mc.textContent("#perm-code")), /pw\.selectRange/.test(await mc.textContent("#perm-code")), /excludedFeatures/.test(await mc.textContent("#ipls-code"))], [true, true, true]);
+  // The code of a check, run in the page's own module, gives its numbers.
+  const codeRun = await mc.evaluate(async (code) => {
+    const lines = [];
+    const log = console.log;
+    console.log = (value) => lines.push(value);
+    try {
+      await new Function(`return (async () => { ${code} })();`)();
+    } finally {
+      console.log = log;
+    }
+    return lines[0];
+  }, await mc.textContent("#perm-code"));
+  check("checks: the permutation code, run, gives the card's numbers", [codeRun.pValue, codeRun.rmsecv], [curated.permutation.data.pValue, curated.permutation.data.observedStatistic]);
+  await mcContext.close();
+
+  // Blind mode: the checks run, receive calibration rows only, log nothing and show no test number.
+  const blindContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const bl = await blindContext.newPage();
+  bl.on("pageerror", (error) => errors.push(`checks blind: ${error.message}`));
+  await ready(bl, `${origin}/?blind=1&lv=4`);
+  await bl.locator("#checks-panel > summary").tap();
+  await bl.waitForFunction(() => globalThis.patworksModelChecks);
+  const exposuresBefore = (await bl.evaluate(() => globalThis.patworksPage.state())).exposures.length;
+  await runCheck(bl, "#perm-run");
+  await runCheck(bl, "#ipls-run");
+  await runCheck(bl, "#grid-run");
+  const sent = await bl.evaluate(() => globalThis.patworksModelChecks.lastSent());
+  const blindResults = await checks(bl);
+  const cardText = await bl.textContent("#checks-card");
+  check(
+    "checks blind: all three run; the worker gets the 40 calibration rows only; no exposure is logged; RMSEP stays hidden",
+    [
+      Boolean(blindResults.permutation && blindResults.intervals && blindResults.grid),
+      sent.ids.length,
+      sent.roles.every((role) => role === "calibration"),
+      sent.ids.every((id) => id.startsWith("C")),
+      (await bl.evaluate(() => globalThis.patworksPage.state())).exposures.length - exposuresBefore,
+      await bl.textContent("#tile-rmsep"),
+    ],
+    [true, 40, true, true, 0, "hidden"],
+  );
+  check("checks blind: the card shows no test number (A2's RMSEP 0.792 appears nowhere; no RMSEP or test beer)", [/0\.792|RMSEP|T\d+\b/.test(cardText)], [false]);
+  check("checks blind: the permutation result is the same as when not blind", blindResults.permutation.data.pValue, 0.005);
+  await blindContext.close();
+}
+
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);
