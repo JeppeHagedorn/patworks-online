@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 464 kB of WebAssembly (179 kB gzipped) and 77 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB, the regression metrics and `regressionStatistics` 70 kB.) |
+| How big is it? | 466 kB of WebAssembly (180 kB gzipped) and 77 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB, the regression metrics and `regressionStatistics` 71 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -461,9 +461,14 @@ metric of PATworks' `metrics.evaluate`, by the same formulas: `rmse`, `mse`,
 nonnegative weight per prediction, in `predictions.ids` order: PATworks'
 `SampleWeights`) weights every metric, the bias and each row's share of the
 squared error, and adds `totalWeight` and `positiveWeightCount`; rows of
-weight 0 take no part. `pw.metricDefinition(name)` gives a metric's
-canonical name, task and direction (`"none"` for the slope, whose target
-is 1).
+weight 0 take no part (`sampleWeights` is accepted too; other option keys
+are ignored, as before). A missing or infinite reference or prediction is
+not refused, as before these metrics: the metrics come out NaN (or
+infinite), every row is listed, and a group without such values keeps its
+own metrics. PATworks' `evaluate` refuses them, and so does `evaluate` with
+weights (`NON_FINITE`, naming the rows). `pw.metricDefinition(name)` gives
+a metric's canonical name, task and direction (`"none"` for the slope,
+whose target is 1).
 
 `pw.regressionStatistics(reference, predicted, options)` ports
 `metrics.regressionStatistics`, the full validation table: per response and
@@ -472,10 +477,17 @@ bias, SEP, Syx, R², slope and intercept, with the count of complete pairs
 (`n`) and of pairs skipped for a missing value (`missingPairs`, NaN or null
 in either value). With `numBootstraps` it resamples whole batches within each
 cohort for percentile intervals (`confidence`, `seed`), drawn from MATLAB's
-`mt19937ar` stream, so a seed gives PATworks' intervals. With `specimenIds`
+`mt19937ar` stream, so a seed gives PATworks' intervals. Every replicate
+is kept to take the percentiles (as PATworks does), so replicates ×
+responses × 8 metrics may not exceed 2²⁴ values (128 MiB: two million
+replicates of one response); a larger request is refused at once
+(`INVALID_OPTION`) instead of exhausting the browser's memory. With `specimenIds`
 it adds the statistics of the equally weighted specimen means and the pooled
 within-specimen SD (`repeatability`, split by `conditions` and batch);
-`scanIds` must be unique within a cohort. Inputs are numbers (one response),
+`scanIds` must be unique within a cohort. Labels are strings, true/false
+or numbers, which are named as MATLAB's `string` writes them (1/3 is
+`"0.33333"`), so numbers that it writes alike, such as 1.00001 and
+1.00002, are refused as indistinguishable, as in PATworks. Inputs are numbers (one response),
 rows of numbers (several), `{ values, rows, cols }`, a dataset (its
 reference values) or predictions; option names follow PATworks in any case.
 
@@ -697,12 +709,20 @@ identifiers. Indices and fold numbers are 0-based.
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as
   AsLS/arPLS, EMSC, RNV, OSC/EPO, filters such as the modified sinc), and
   every other PATworks method.
-- **Labels are text.** `regressionStatistics` takes cohorts, batches and
-  ids as strings (numbers and true/false are written with JavaScript's
-  `String`, not MATLAB's `string`, which keeps 5 significant digits: two
-  numeric labels that MATLAB would refuse as indistinguishable stay
-  distinct here). Labels mixing strings and numbers are refused. More than
-  10⁹ bootstrap replicates are refused.
+- **Labels.** Numeric labels of `regressionStatistics` are written as
+  MATLAB's `string` does for a scalar double (num2str's digit count:
+  integers in full, otherwise max(1, ⌊log₁₀|x|⌋ + 1) + 4 significant digits
+  in C's `%g` form), as read from MATLAB's documentation; MATLAB was not run.
+  Integers of 10¹⁵ and more, and values exactly halfway at the last digit
+  (rounded away from zero here), may be written differently. Labels mixing strings
+  and numbers, and text with lone surrogates, are refused. Whitespace-only
+  labels are refused as MATLAB's `strtrim` decides (a no-break space is a
+  label). Bootstraps are limited to 2²⁴ kept values (above).
+- **`evaluate` in JavaScript keeps missing values.** Unweighted, a NaN or
+  infinite reference or prediction gives NaN or infinite metrics rather
+  than PATworks' `InvalidResponses` error (the page and scripts relied on
+  this before the metrics were ported); the Rust `metrics::evaluate` refuses
+  them as PATworks does.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a

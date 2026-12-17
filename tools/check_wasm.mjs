@@ -745,14 +745,136 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   fitted4.dispose();
   typed("evaluate weights of the wrong length: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { weights: [1, 2] })));
   typed("evaluate negative weight: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { weights: predicted20.ids.map((_, i) => (i ? 1 : -1)) })));
-  typed("evaluate unknown option: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { metric: "sep" })));
-  const holedY = new pw.Dataset({ ...test20, y: test20.y.map((v, i) => (i === 3 ? NaN : v)) });
-  typed("evaluate a missing reference: NON_FINITE", await expectError("NON_FINITE", () => pw.evaluate(holedY, predicted20)));
   typed("regressionStatistics duplicate scan: DUPLICATE_SCAN", await expectError("DUPLICATE_SCAN", () => pw.regressionStatistics([1, 1], [1, 2], { specimenIds: ["A", "A"], scanIds: [7, 7] })));
   typed("regressionStatistics mixed label types: INVALID_LABELS", await expectError("INVALID_LABELS", () => pw.regressionStatistics([1, 2], [1, 2], { batches: [1, "1"] })));
   typed("regressionStatistics unknown option: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.regressionStatistics([1, 2], [1, 2], { batch: ["a", "b"] })));
   typed("regressionStatistics shapes differ: SHAPE_MISMATCH", await expectError("SHAPE_MISMATCH", () => pw.regressionStatistics([1, 2, 3], [1, 2])));
+
+  // Review of c395853: each check below failed on that commit.
+  const ms = (run) => {
+    const start = performance.now();
+    return run().then((value) => ({ value, ms: performance.now() - start }));
+  };
+  const outcome = async (run) => {
+    try {
+      return { value: await run() };
+    } catch (error) {
+      return { error };
+    }
+  };
+  // A check that throws counts as failed (on c395853 several threw).
+  const guard = async (what, run) => {
+    try {
+      await run();
+    } catch (error) {
+      failures++;
+      console.log(`    FAIL ${what}: ${error?.code ?? ""} ${error?.message ?? error}`);
+    }
+  };
   const plain = await pw.evaluate(test20, predicted20);
+  const y8 = [1, 2, 3, 4, 5, 6, 7, 8];
+  const p8 = [1.5, 1.8, 3.3, 4.6, 4.7, 6.2, 7.4, 7.7];
+  const b8 = ["a", "a", "b", "b", "c", "c", "d", "d"];
+  const holedY = new pw.Dataset({ ...test20, y: test20.y.map((v, i) => (i === 3 ? NaN : v)) });
+  // (1) A huge bootstrap is refused at once and leaves the engine working.
+  await guard("review check 1", async () => {
+    const huge = await ms(() => outcome(() => pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 1e8 })));
+    const wide = await ms(() =>
+      outcome(() => pw.regressionStatistics(y8.map((v) => Array(10).fill(v)), p8.map((v) => Array(10).fill(v)), { batches: b8, numBootstraps: 1e7 })),
+    );
+    const after = await pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 2000, seed: 3 });
+    check(
+      "numBootstraps 1e8 (and 1e7 x 10 responses) refused at once: INVALID_OPTION; the engine still works",
+      huge.value.error?.code === "INVALID_OPTION" && wide.value.error?.code === "INVALID_OPTION" && huge.ms + wide.ms < 2000 && after.intervals.every((row) => row.validReplicates === 2000) && pw.metricDefinition("rmse").name === "rmse" ? 0 : 1,
+      0,
+    );
+  });
+  // (2) A missing reference or prediction gives NaN metrics and every row, as before.
+  await guard("review check 2", async () => {
+    const holed = await pw.evaluate(holedY, predicted20);
+    const infinite = await pw.evaluate(test20, { ids: predicted20.ids, values: predicted20.values.map((v, i) => (i === 0 ? Infinity : v)) });
+    check(
+      "evaluate with a missing reference: NaN metrics, all 20 rows, shares 0 (as before); an infinite prediction: RMSE Infinity",
+      [holed.rmse, holed.bias, holed.r2, holed.sep, holed.slope].every(Number.isNaN) && holed.rows.length === 20 && holed.rows.every((row) => row.squaredErrorShare === 0) && worstOf(holed.rows.map((row, i) => [row.predicted, predicted20.values[i]])) === 0 && infinite.rmse === Infinity && infinite.bias === Infinity
+        ? 0
+        : 1,
+      0,
+    );
+    const grouped4 = new pw.Dataset({ ...scoringData([1, NaN, 3, 4], ["a", "a", "b", "b"]) });
+    const byGroup4 = await pw.evaluate(grouped4, { ids: grouped4.ids, values: Float64Array.from([1, 2, 3, 5]) }, { by: "group" });
+    check(
+      "evaluate by group with a missing reference in group a: group b keeps RMSE sqrt(1/2), bias 1/2",
+      Number.isNaN(byGroup4.byGroup[0].rmse) ? worstOf([[byGroup4.byGroup[1].rmse, Math.SQRT1_2], [byGroup4.byGroup[1].bias, 0.5]]) : 1,
+      1e-15,
+    );
+    typed("weighted evaluate with a missing reference: NON_FINITE naming T4", await expectError("NON_FINITE", async () => {
+      try {
+        await pw.evaluate(holedY, predicted20, { weights: predicted20.ids.map(() => 1) });
+      } catch (error) {
+        if (error.details?.ids?.join() === "T4") throw error;
+        throw new pw.PatworksError("WRONG_IDS", error.message);
+      }
+    }));
+  });
+  // (3) Scoring by group is linear in the group size.
+  await guard("review check 3", async () => {
+    const bigN = 60000;
+    const big = scoringData(Array.from({ length: bigN }, (_, i) => i % 97), Array(bigN).fill("only"));
+    const bigScored = await ms(() => pw.evaluate(big, { ids: big.ids, values: Float64Array.from(big.y, (v, i) => v + Math.sin(i)) }, { by: "group" }));
+    check(`evaluate by group, ${bigN} rows in one group, under 2 s (${bigScored.ms.toFixed(0)} ms)`, bigScored.ms < 2000 && bigScored.value.byGroup[0].n === bigN ? 0 : 1, 0);
+  });
+  // (4) Unknown option keys are ignored, as before; sampleWeights is PATworks' name for weights.
+  await guard("review check 4", async () => {
+    const lenient = await pw.evaluate(test20, predicted20, { by: undefined, metrics: ["rmse"] });
+    const alias = await pw.evaluate(test20, predicted20, { sampleWeights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
+    const named = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
+    check("evaluate ignores unknown option keys (a recipe's evaluation object); sampleWeights = weights", lenient.rmse === plain.rmse && alias.sep === named.sep && alias.totalWeight === 39 && named.totalWeight === 39 ? 0 : 1, 0);
+  });
+  // (5) Numeric labels as MATLAB's string() writes them, and its distinguishable-labels error.
+  await guard("review check 5", async () => {
+    const numericBatches = await pw.regressionStatistics([1, 2, 3, 4], [1.1, 2.2, 2.9, 4.1], { batches: [1 / 3, 1 / 3, 2.5, 1.00001] });
+    const written = [Math.PI, 123.456, 1.5e-5, -0.5, 1234567, 99999.95, 0.1 + 0.2].map(pw.matlabNumberLabel);
+    check(
+      "numeric labels: 1/3 -> 0.33333, 1.00001 -> 1, pi -> 3.1416, 1.5e-5 -> 1.5e-05, ...",
+      numericBatches.byBatch.map((row) => row.batch).join() === "0.33333,2.5,1" && written.join() === "3.1416,123.456,1.5e-05,-0.5,1234567,99999.95,0.3" ? 0 : 1,
+      0,
+    );
+    typed("labels 1.00001 and 1.00002 (both \"1\" in MATLAB): INVALID_LABELS", await expectError("INVALID_LABELS", () => pw.regressionStatistics([1, 2, 3, 4], [1, 2, 3, 4], { batches: [1.00001, 1.00001, 1.00002, 1.00002] })));
+  });
+  // (6) strtrim keeps significant whitespace: a no-break space is a label.
+  await guard("review check 6", async () => {
+    const nbsp = await pw.regressionStatistics([1, 2, 3, 4], [1.1, 2.2, 2.9, 4.1], { cohorts: ["\u00a0", "\u00a0", "a", "a"] });
+    check("a cohort named U+00A0 is accepted, as MATLAB's strtrim keeps it", nbsp.summary[0].cohort === "\u00a0" ? 0 : 1, 0);
+  });
+  // (7) Shares of the squared error do not depend on the scale of the weights.
+  await guard("review check 7", async () => {
+    const tiny = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map(() => 5e-324) });
+    check("squared-error shares with subnormal weights = unweighted shares", worstOf(tiny.rows.map((row, i) => [row.squaredErrorShare, plain.rows[i].squaredErrorShare])), 1e-12);
+  });
+  // (8) Lone surrogates are refused rather than merged.
+  await guard("review check 8", async () => {
+    typed("labels with lone surrogates: INVALID_LABELS", await expectError("INVALID_LABELS", () => pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6], { batches: ["\ud800", "\ud800", "\udc00", "\udc00"] })));
+  });
+  // (9) Error codes and messages.
+  await guard("review check 9", async () => {
+    const unloaded = await import("../web/patworks.js?unloaded");
+    typed("metricDefinition before load: NOT_LOADED", await expectError("NOT_LOADED", () => unloaded.metricDefinition("rmse")));
+    const sixIds = Array.from({ length: 6 }, (_, i) => `r${i}`);
+    const sixData = scoringData([1, 2, 3, 4, 5, 6]);
+    const shortIds = await outcome(() => pw.regressionStatistics(sixData, { ids: ["r0"], values: new Float64Array(6) }));
+    const half = await outcome(() => pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 1.5 }));
+    const shortBatches = await outcome(() => pw.regressionStatistics(y8, p8, { Batches: ["a"] }));
+    check(
+      "messages: id count named; JavaScript option names (numBootstraps, batches)",
+      shortIds.error?.code === "SHAPE_MISMATCH" && /1 ids for 6 rows/.test(shortIds.error.message) && /numBootstraps/.test(half.error?.message) && /^batches/.test(shortBatches.error?.message) && sixIds.length === 6 ? 0 : 1,
+      0,
+    );
+  });
+  // (10) The PcaModel class keeps its doc comment in the bindings.
+  await guard("review check 10", async () => {
+    const glue = readFileSync(root + "web/pkg/patworks_wasm.js", "utf8");
+    check("bindings: PcaModel documented, regressionScores not described as a PCA model", /Fitted PCA model[^/]*\*\/\s*export class PcaModel/.test(glue) && !/Fitted PCA model[\s\S]{0,400}export function regressionScores/.test(glue) ? 0 : 1, 0);
+  });
   const weighted = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map(() => 2) });
   check(
     "evaluate keeps its fields; uniform weights equal no weights",

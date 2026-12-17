@@ -469,17 +469,19 @@ export function regressionMetrics(y, prediction) {
 }
 
 /**
- * Fitted PCA model. Port of `patworks.decomposition.PCA`.
  * Every regression metric of `patworks.metrics.evaluate` for one response:
  * `[mse, rmse, mae, r2, sep, slope, syx, bias, sampleCount,
  * positiveWeightCount, totalWeight]`. `weights` holds one nonnegative
- * weight per sample (`SampleWeights`), or is empty for none.
+ * weight per sample (`SampleWeights`), or is empty for none. With
+ * `unchecked` (and no weights) NaN and infinite values are not refused:
+ * they propagate into the metrics.
  * @param {Float64Array} y
  * @param {Float64Array} prediction
  * @param {Float64Array} weights
+ * @param {boolean} unchecked
  * @returns {Float64Array}
  */
-export function regressionScores(y, prediction, weights) {
+export function regressionScores(y, prediction, weights, unchecked) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
@@ -488,7 +490,7 @@ export function regressionScores(y, prediction, weights) {
         const len1 = WASM_VECTOR_LEN;
         const ptr2 = passArrayF64ToWasm0(weights, wasm.__wbindgen_export_1);
         const len2 = WASM_VECTOR_LEN;
-        wasm.regressionScores(retptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        wasm.regressionScores(retptr, ptr0, len0, ptr1, len1, ptr2, len2, unchecked);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -1146,7 +1148,9 @@ export class OutlierOutput {
 const PcaModelFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_pcamodel_free(ptr >>> 0, 1));
-
+/**
+ * Fitted PCA model. Port of `patworks.decomposition.PCA`.
+ */
 export class PcaModel {
 
     static __wrap(ptr) {

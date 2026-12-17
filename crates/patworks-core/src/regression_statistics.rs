@@ -25,6 +25,13 @@ use crate::matrix::Mat;
 use crate::mt19937::Mt19937;
 use crate::outliers::linear_percentile;
 
+/// Most bootstrap values kept at once (replicates x responses x 8 metrics):
+/// 2^24 doubles, 128 MiB. PATworks keeps every replicate too (to take
+/// percentiles); a larger request is refused
+/// (`patworks:metrics:BootstrapSize`) rather than exhausting the
+/// WebAssembly memory, which a browser cannot give back.
+pub const MAX_BOOTSTRAP_VALUES: usize = 1 << 24;
+
 /// Column names of the metric tables, in PATworks' order.
 pub const METRIC_NAMES: [&str; 8] = [
     "RMSE",
@@ -182,12 +189,20 @@ fn labels(value: &Option<Vec<String>>, n: usize, name: &str) -> Result<Option<Ve
             "{name} requires one valid label per entry."
         )));
     }
-    if value.iter().any(|v| v.trim().is_empty()) {
+    if value.iter().any(|v| strtrim(v).is_empty()) {
         return Err(labels_error(format!(
             "Use nonempty, distinguishable labels for {name}."
         )));
     }
     Ok(Some(value.clone()))
+}
+
+/// MATLAB `strtrim`: leading and trailing whitespace removed, except the
+/// "significant" whitespace MATLAB keeps (U+0085, U+00A0, U+2007, U+202F).
+pub fn strtrim(text: &str) -> &str {
+    let space =
+        |c: char| c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}');
+    text.trim_matches(space)
 }
 
 /// One text key for a tuple of labels (length-prefixed, so that distinct
@@ -388,6 +403,17 @@ pub fn regression_statistics(
         ));
     }
 
+    if boots > 0 && boots.saturating_mul(r).saturating_mul(8) > MAX_BOOTSTRAP_VALUES {
+        return Err(Error::new(
+            "patworks:metrics:BootstrapSize",
+            format!(
+                "{boots} bootstrap replicates of {r} response(s) would keep {} values; at most {} fit (about {} replicates).",
+                boots.saturating_mul(r).saturating_mul(8),
+                MAX_BOOTSTRAP_VALUES,
+                MAX_BOOTSTRAP_VALUES / (8 * r)
+            ),
+        ));
+    }
     let (firsts, cohort_of) = unique_stable(&cohorts);
     let cohort_rows = members(&cohort_of, firsts.len());
     let mut stream = Mt19937::matlab(options.seed);
@@ -435,7 +461,7 @@ pub fn regression_statistics(
                     &mut stream,
                     boots,
                     options.confidence,
-                ));
+                )?);
             }
         }
         summary.extend(table);
@@ -482,23 +508,33 @@ fn cluster_intervals(
     stream: &mut Mt19937,
     replicates: usize,
     confidence: f64,
-) -> Vec<IntervalRow> {
+) -> Result<Vec<IntervalRow>> {
     let r = names.len();
     let nb = batch_rows.len();
-    // draws[rep][response] = the 8 metrics
-    let mut draws: Vec<Vec<[f64; 8]>> = Vec::new();
-    if nb >= 2 && represented.iter().any(|&c| c >= 2) {
-        for _ in 0..replicates {
+    // draws[(metric * r + response) * replicates + rep], one flat buffer
+    // whose size the caller has bounded; allocated fallibly so that a
+    // browser short of memory gets an error, not a trap.
+    let mut draws: Vec<f64> = Vec::new();
+    let sampled = nb >= 2 && represented.iter().any(|&c| c >= 2);
+    if sampled {
+        let size = 8 * r * replicates;
+        draws.try_reserve_exact(size).map_err(|_| {
+            Error::new(
+                "patworks:metrics:BootstrapSize",
+                format!("Could not allocate {size} bootstrap values."),
+            )
+        })?;
+        draws.resize(size, f64::NAN);
+        for rep in 0..replicates {
             let indices: Vec<usize> = (0..nb)
                 .map(|_| stream.randi(nb) - 1)
                 .flat_map(|b| batch_rows[b].iter().copied())
                 .collect();
-            draws.push(
-                measures_rows(y, p, &indices)
-                    .into_iter()
-                    .map(|(v, _)| v)
-                    .collect(),
-            );
+            for (response, (values, _)) in measures_rows(y, p, &indices).iter().enumerate() {
+                for (metric, v) in values.iter().enumerate() {
+                    draws[(metric * r + response) * replicates + rep] = *v;
+                }
+            }
         }
     }
     let tail = (1.0 - confidence) / 2.0;
@@ -508,11 +544,16 @@ fn cluster_intervals(
             let estimate = point[response].0[metric];
             let (mut lower, mut upper, mut valid) = (f64::NAN, f64::NAN, 0);
             if represented[response] >= 2 && estimate.is_finite() {
-                let samples: Vec<f64> = draws
-                    .iter()
-                    .map(|d| d[response][metric])
-                    .filter(|v| v.is_finite())
-                    .collect();
+                let start = (metric * r + response) * replicates;
+                let samples: Vec<f64> = if sampled {
+                    draws[start..start + replicates]
+                        .iter()
+                        .copied()
+                        .filter(|v| v.is_finite())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 valid = samples.len();
                 if valid >= 2 {
                     lower = linear_percentile(&samples, tail);
@@ -530,7 +571,7 @@ fn cluster_intervals(
             });
         }
     }
-    rows
+    Ok(rows)
 }
 
 /// `specimenStatistics`: specimen means within cohort, their statistics,
@@ -918,6 +959,39 @@ mod tests {
         assert!((t[1].values[6] - 3.0).abs() < 1e-12 && (t[1].values[7] + 4.0).abs() < 1e-12);
         assert!((t[0].values[5] - (1.0 - 16.0 / 5.0)).abs() < 1e-12);
         assert!(s.intervals.is_empty());
+    }
+
+    #[test]
+    fn strtrim_keeps_significant_whitespace() {
+        assert_eq!(strtrim(" \t a \n"), "a");
+        for kept in ["\u{a0}", "\u{85}", "\u{2007}", "\u{202f}"] {
+            assert_eq!(strtrim(kept), kept);
+        }
+        // A no-break space is a label for PATworks, not a blank one.
+        let y = mat(4, 1, &[1.0, 2.0, 3.0, 4.0]);
+        let options = RegressionStatisticsOptions {
+            cohorts: strings(&["\u{a0}", "\u{a0}", "a", "a"]),
+            ..Default::default()
+        };
+        let s = regression_statistics(&y, &y, &options).unwrap();
+        assert_eq!(s.summary[0].cohort, "\u{a0}");
+    }
+
+    #[test]
+    fn bootstrap_size_is_bounded() {
+        let y = mat(4, 1, &[1.0, 2.0, 3.0, 4.0]);
+        let p = mat(4, 1, &[1.5, 1.8, 3.3, 4.6]);
+        let boot = |num_bootstraps| RegressionStatisticsOptions {
+            batches: strings(&["a", "a", "b", "b"]),
+            num_bootstraps,
+            ..Default::default()
+        };
+        let e = regression_statistics(&y, &p, &boot(100_000_000)).unwrap_err();
+        assert_eq!(e.id, "patworks:metrics:BootstrapSize");
+        let largest = MAX_BOOTSTRAP_VALUES / 8;
+        assert!(regression_statistics(&y, &p, &boot(largest + 1)).is_err());
+        let s = regression_statistics(&y, &p, &boot(2000)).unwrap();
+        assert_eq!(s.intervals.len(), 8);
     }
 
     #[test]

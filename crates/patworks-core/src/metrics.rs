@@ -412,9 +412,30 @@ pub fn regression_scores(
     let t = Mat::new(truth.len(), 1, truth.to_vec())?;
     let p = Mat::new(prediction.len(), 1, prediction.to_vec())?;
     check_inputs(&t, &p)?;
+    scores(&t, &p, sample_weights)
+}
+
+/// [`regression_scores`] without weights and without the finiteness check:
+/// the same formulas, so a NaN or infinite value gives NaN or infinite
+/// metrics instead of `patworks:metrics:InvalidResponses` (what the
+/// JavaScript `evaluate` reported before it gained these metrics).
+pub fn regression_scores_unchecked(truth: &[f64], prediction: &[f64]) -> Result<RegressionScores> {
+    if truth.is_empty() || truth.len() != prediction.len() {
+        return Err(Error::new(
+            "patworks:metrics:PredictionSize",
+            "Responses and predictions must have identical, non-zero sizes.",
+        ));
+    }
+    let t = Mat::new(truth.len(), 1, truth.to_vec())?;
+    let p = Mat::new(prediction.len(), 1, prediction.to_vec())?;
+    scores(&t, &p, None)
+}
+
+fn scores(t: &Mat, p: &Mat, sample_weights: Option<&[f64]>) -> Result<RegressionScores> {
+    let (truth, prediction) = (&t.data, &p.data);
     let n = truth.len();
     let weights = sample_weights.map(|w| check_weights(w, n)).transpose()?;
-    let get = |metric| column(metric, &t, &p, 0, weights.as_ref());
+    let get = |metric| column(metric, t, p, 0, weights.as_ref());
     let bias = match &weights {
         None => sum((0..n).map(|i| prediction[i] - truth[i])) / n as f64,
         Some(w) => sum(w
@@ -529,6 +550,19 @@ mod tests {
         let wide = Mat::new(3, 2, vec![1.0; 6]).unwrap();
         let e = evaluate(&wide, &ok, "mae", None).unwrap_err();
         assert_eq!(e.id, "patworks:metrics:PredictionSize");
+    }
+
+    #[test]
+    fn unchecked_scores_propagate_missing_values() {
+        let s = regression_scores_unchecked(&[1.0, f64::NAN, 3.0], &[1.0, 2.0, 3.5]).unwrap();
+        for v in [s.mse, s.rmse, s.mae, s.r2, s.sep, s.slope, s.syx, s.bias] {
+            assert!(v.is_nan());
+        }
+        let finite = regression_scores_unchecked(&[1.0, 2.0, 3.0], &[1.0, 2.5, 3.5]).unwrap();
+        assert_eq!(
+            finite,
+            regression_scores(&[1.0, 2.0, 3.0], &[1.0, 2.5, 3.5], None).unwrap()
+        );
     }
 
     #[test]
