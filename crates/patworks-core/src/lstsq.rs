@@ -16,6 +16,8 @@ pub struct Qr {
     betas: Vec<f64>,
     /// R by rows: r[i][j] for j >= i.
     r: Vec<Vec<f64>>,
+    /// Frobenius norm of the design, for the rank tolerance.
+    norm: f64,
 }
 
 impl Qr {
@@ -27,6 +29,7 @@ impl Qr {
             m >= k,
             "least squares needs at least as many rows as columns"
         );
+        let norm = columns.iter().map(|c| dot(c, c)).sum::<f64>().sqrt();
         let mut a: Vec<Vec<f64>> = columns.to_vec();
         let mut vectors = Vec::with_capacity(k);
         let mut betas = Vec::with_capacity(k);
@@ -62,14 +65,15 @@ impl Qr {
             vectors,
             betas,
             r,
+            norm,
         }
     }
 
-    /// Numerical rank: diagonal entries of R above `max(m, k) * eps * max|R_ii|`
-    /// (MATLAB's `rank` tolerance applied to R).
+    /// Numerical rank: diagonal entries of R above `max(m, k) * eps * ||A||_F`
+    /// (MATLAB's `rank` tolerance, with the Frobenius norm for the largest
+    /// singular value: without pivoting, max|R_ii| can sit far below ||A||).
     pub fn rank(&self) -> usize {
-        let largest = (0..self.k).map(|i| self.r[i][i].abs()).fold(0.0, f64::max);
-        let tolerance = self.m.max(self.k) as f64 * f64::EPSILON * largest;
+        let tolerance = self.m.max(self.k) as f64 * f64::EPSILON * self.norm;
         (0..self.k)
             .filter(|&i| self.r[i][i].abs() > tolerance)
             .count()
@@ -142,6 +146,12 @@ mod tests {
         assert!((x[0] - 2.0).abs() < 1e-14 && (x[1] - 3.0).abs() < 1e-14);
         assert_eq!(qr.rank(), 2);
         assert_eq!(Qr::new(&[vec![1.0; 5], vec![2.0; 5]]).rank(), 1);
+        // A small first column (the review's MSC case): still rank 1.
+        assert_eq!(
+            Qr::new(&[vec![0.1, 0.1, 0.0, 0.0, 0.0], vec![1.0, 1.0, 0.0, 0.0, 0.0]]).rank(),
+            1
+        );
+        assert_eq!(Qr::new(&[vec![0.1; 8], vec![1.0; 8]]).rank(), 1);
     }
 
     #[test]

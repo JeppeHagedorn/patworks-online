@@ -82,8 +82,8 @@ const rows = (flat, count, width) =>
 // analyses and blind records: "none", or up to one scatter correction and one
 // Savitzky-Golay derivative joined by ">", applied in that order:
 //   "snv", "msc", "sg(15,2,1)", "snv>sg(15,2,1)", "msc>sg(21,2,2)"
-// sg(window, polynomial order, derivative): odd window 5-51, order 1-4 below
-// the window, derivative 1-2 not above the order.
+// sg(window, polynomial order, derivative): odd window 5-51, order 2 (the
+// order the controls use), derivative 1 or 2.
 
 const SCATTER = { snv: { step: "SNV" }, msc: { step: "MSC" } };
 const SG = /^sg\((\d+),(\d+),(\d+)\)$/;
@@ -97,12 +97,14 @@ export function parsePreprocess(token) {
   let scatter = null;
   let sg = null;
   for (const [k, part] of parts.entries()) {
-    if (part in SCATTER && k === 0 && !scatter) scatter = part;
+    if (Object.hasOwn(SCATTER, part) && k === 0 && !scatter) scatter = part;
     else {
       const m = SG.exec(part);
       if (!m || sg || k !== parts.length - 1) return null;
       const [window, order, derivative] = m.slice(1).map(Number);
-      const valid = window % 2 === 1 && window >= 5 && window <= 51 && order >= 1 && order <= 4 && order < window && derivative >= 1 && derivative <= 2 && derivative <= order;
+      // Order 2 only: the page's controls cannot show another order, so a
+      // link or file with one would change silently on the next click.
+      const valid = window % 2 === 1 && window >= 5 && window <= 51 && order === 2 && derivative >= 1 && derivative <= 2;
       if (!valid) return null;
       sg = { window, order, derivative };
     }
@@ -175,11 +177,27 @@ export function analyze(wasm, study, settings) {
   // Preprocessing fitted on the calibration rows (MSC learns its reference
   // there) and applied to the test rows. Cross-validation refits it per fold.
   const stepsJson = JSON.stringify(preprocessSteps(settings.preprocess));
+  // Engine errors name a row of the block they came from; name the sample.
+  const named = (block, ids, prefix) => (error) => {
+    const message = String(error?.message ?? error).replace(/row (\d+) \(0-based\)/, (_, k) => `${block} sample ${ids?.[Number(k)] ?? `${prefix}${Number(k) + 1}`}`);
+    return new Error(message);
+  };
   if (stepsJson !== "[]") {
-    const pre = wasm.Preprocessor.fit(stepsJson, raw, n, p, Float64Array.from(axis));
+    let pre;
+    try {
+      pre = wasm.Preprocessor.fit(stepsJson, raw, n, p, Float64Array.from(axis));
+    } catch (error) {
+      throw named("calibration", study.cal.ids, "C")(error);
+    }
     try {
       X = pre.transformed;
-      if (nTest) XTest = pre.transform(XTest, nTest);
+      if (nTest) {
+        try {
+          XTest = pre.transform(XTest, nTest);
+        } catch (error) {
+          throw named("test", study.test.ids, "T")(error);
+        }
+      }
     } finally {
       pre.free();
     }

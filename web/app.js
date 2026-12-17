@@ -1859,10 +1859,13 @@ function bindControls() {
   const preprocessChanged = () => {
     const scatter = document.querySelector('input[name="preprocess"]:checked')?.value ?? "none";
     const derivative = Number(document.querySelector('input[name="derivative"]:checked')?.value ?? 0);
-    let window = Math.round(Number($("sg-window").value));
+    const typed = $("sg-window").value.trim();
+    let window = typed === "" ? NaN : Math.round(Number(typed));
     if (!Number.isFinite(window)) window = sgWindowChoice;
     window = Math.min(51, Math.max(5, window % 2 ? window : window + 1));
     sgWindowChoice = window;
+    // Show the window the model uses, even while the field has focus.
+    $("sg-window").value = window;
     const token = preprocessToken({ scatter: scatter === "none" ? null : scatter, sg: derivative ? { window, order: 2, derivative } : null });
     if (token === state.preprocess) return syncControls();
     state.preprocess = token;
@@ -2333,6 +2336,7 @@ async function start(saved) {
   saved = { ...saved, ...settingsFromAddress() };
   for (const key of Object.keys(state)) {
     if (key === "selected" || key === "exposures" || key === "script") continue;
+    if (key === "preprocess" && saved && !isPreprocessToken(saved.preprocess)) continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
   }
@@ -2360,6 +2364,11 @@ async function start(saved) {
     // page shows results without waiting for it.
     startEngine();
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
+    if (!result) {
+      // Saved or linked settings that cannot be fitted: start from the default preprocessing.
+      state.preprocess = "snv";
+      await setWindow(state.from, state.to);
+    }
     let storedScript = null;
     try {
       storedScript = localStorage.getItem(storeKey("script"));

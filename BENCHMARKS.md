@@ -147,11 +147,13 @@ about eight minutes, do not see quite the same machine. Ratios between runners
 are therefore good to about a factor of 1.5. Only conclusions that held in
 every session are stated here; the device you use is measured by `bench.html`.
 
-- **WebAssembly runs about 1.5–4× slower than native Rust.** That is the
-  usual range for scalar f64 code without SIMD. The largest ratios are for
+- **WebAssembly runs up to about 4× slower than native Rust,** typically
+  1.5–3×, the usual range for scalar f64 code without SIMD. A few cells of
+  the tables show parity or better; that is the VM's drift between the
+  native and the browser run, not WebAssembly outrunning native code. The largest ratios are for
   SNV and predict, where copying the matrix into and out of WebAssembly
   memory costs about as much as the arithmetic.
-- **PLS and cross-validation are 1–2.5× slower than ikpls on NumPy** (both
+- **PLS and cross-validation are 1–3× slower than ikpls on NumPy** (both
   centred, not scaled). ikpls does its matrix products in BLAS; the port
   loops. A 5-fold, 10-LV RMSECV curve of a 786 × 2729 set takes 0.3–0.5 s in
   the browser on this VM.

@@ -32,14 +32,20 @@ pub struct FittedPreprocessing {
     pub axis: Option<Vec<f64>>,
 }
 
-/// SNV of a flat spectrum is undefined; rounding can hide that (a constant
-/// row of 0.1 need not give NaN), so the input is checked first.
+/// SNV and MSC of a flat spectrum are undefined; rounding can hide that (a
+/// constant row of 0.1 need not give NaN), so the input is checked first.
 fn check_input(x: &Mat, step: &Step) -> Result<()> {
-    if *step == Step::Snv {
+    // MSC of a flat spectrum divides by a slope that rounding leaves at
+    // 1e-17 or so: NaN for some constants, a silent arbitrary number for
+    // others. Refused like SNV.
+    if matches!(step, Step::Snv | Step::Msc { .. }) {
         if let Some(i) = crate::snv::flat_rows(x).first() {
             return Err(Error::new(
                 "patworks:preprocessing:FlatSpectrum",
-                format!("SNV is undefined for a flat spectrum: row {i} (0-based)."),
+                format!(
+                    "{} is undefined for a flat spectrum: row {i} (0-based).",
+                    step.name()
+                ),
             ));
         }
     }
@@ -112,7 +118,12 @@ impl Preprocessing {
             owned = Some(output);
             if let Some(columns) = f.kept_columns() {
                 kept = columns.iter().map(|c| kept[*c]).collect();
-                current_axis = current_axis.map(|a| columns.iter().map(|c| a[*c]).collect());
+                // A selector given its own Axis passes it on when the data
+                // had none (PATworks transformMetadata).
+                let input_axis = current_axis
+                    .take()
+                    .or_else(|| f.own_axis().map(<[f64]>::to_vec));
+                current_axis = input_axis.map(|a| columns.iter().map(|c| a[*c]).collect());
             }
             fitted.push(f);
         }
@@ -336,6 +347,57 @@ mod tests {
             &[4, 9, 13],
         );
         assert_eq!(error.message, "X gave NaN in row 13 (0-based), e.g.");
+    }
+
+    #[test]
+    fn a_selector_passes_its_own_axis_on() {
+        let (x, _) = spectra(2, 20);
+        let axis: Vec<f64> = (0..20).map(|j| 1000.0 + 10.0 * j as f64).collect();
+        let json = format!(
+            r#"[{{"step":"RangeSelector","Axis":{axis:?},"Start":1050,"End":1100}},{{"step":"RangeSelector","Start":1060,"End":1080}}]"#
+        );
+        let (fitted, out) = steps(&json).fit_transform(&x, None).unwrap();
+        assert_eq!(fitted.kept, vec![6, 7, 8]);
+        assert_eq!(fitted.axis.as_deref(), Some(&[1060.0, 1070.0, 1080.0][..]));
+        assert_eq!(out.cols, 3);
+        let median = steps(r#"[{"step":"MedianFilter","Window":3}]"#);
+        let nan = Mat::new(1, 5, vec![1.0, 2.0, f64::NAN, 4.0, 5.0]).unwrap();
+        assert_eq!(
+            median.fit_transform(&nan, None).unwrap_err().id,
+            "patworks:preprocessing:NonFiniteOutput"
+        );
+    }
+
+    #[test]
+    fn zero_rows_and_short_interp_data() {
+        let (x, _) = spectra(10, 6);
+        let across = steps(r#"[{"step":"SavGol","Window":3,"Dimension":1}]"#);
+        let (fitted, _) = across.fit_transform(&x, None).unwrap();
+        assert_eq!(
+            fitted
+                .transform(&Mat::new(0, 6, vec![]).unwrap())
+                .unwrap()
+                .rows,
+            0
+        );
+        let interp = steps(
+            r#"[{"step":"SavGol","Window":5,"PolyOrder":2,"Derivative":1,"PaddingMode":"interp","Dimension":1}]"#,
+        );
+        let (fitted, _) = interp.fit_transform(&x, None).unwrap();
+        let error = fitted.transform(&x.select_rows(&[0, 1, 2])).unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:WindowTooLong");
+        let folds = vec![0, 1, 0, 1, 0, 1, 0, 1, 0, u32::MAX as usize];
+        let error = cross_validate_pipeline_pls(
+            &x,
+            &[1.0; 10],
+            None,
+            &Preprocessing::default(),
+            &folds,
+            1,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(error.id, "patworks:modelSelection:InvalidSplits");
     }
 
     #[test]

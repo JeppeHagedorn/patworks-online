@@ -74,6 +74,14 @@ pub(crate) fn check_folds(
             "Fold ids and responses must have one value per sample.",
         ));
     }
+    // A fold id must name a fold of at most n; larger ids (a -1 cast to
+    // u32, say) are refused before anything is allocated from them.
+    if fold_ids.iter().any(|id| *id >= n) {
+        return Err(Error::new(
+            "patworks:modelSelection:InvalidSplits",
+            "Fold ids must be smaller than the number of samples.",
+        ));
+    }
     let num_folds = fold_ids.iter().max().map_or(0, |m| m + 1);
     let mut sizes = vec![0usize; num_folds];
     for id in fold_ids {

@@ -142,6 +142,20 @@ await page.locator("#code-panel summary").click();
 await page.goto(`${origin}/?pre=${encodeURIComponent("msc>sg(14,2,1)")}`);
 await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 check("an invalid chain in a link (even SG window) is ignored", await page.evaluate(() => globalThis.patworksPage.state().preprocess) !== "msc>sg(14,2,1)", true);
+for (const bad of ["constructor", "__proto__", "toString>sg(15,2,1)", "sg(15,4,2)"]) {
+  await page.goto(`${origin}/?pre=${encodeURIComponent(bad)}`);
+  await page.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 15000 }).catch(() => {});
+  check(`a link with ?pre=${bad} is ignored and the page starts`, (await page.evaluate(() => globalThis.patworksPage?.state().preprocess)) !== bad && (await page.textContent("#tile-rmsecv")) !== "–", true);
+}
+// The SG window field shows the window the model uses.
+await page.goto(`${origin}/?pre=${encodeURIComponent("msc>sg(21,2,2)")}`);
+await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+for (const [typed, used] of [["4", "5"], ["14", "15"], ["60", "51"], ["", "51"]]) {
+  await page.fill("#sg-window", typed);
+  await page.press("#sg-window", "Enter");
+  await page.click("h1");
+  check(`SG window typed "${typed}" (empty keeps the last): the field and the model use ${used}`, [await page.inputValue("#sg-window"), (await page.evaluate(() => globalThis.patworksPage.state().preprocess))], [used, `msc>sg(${used},2,2)`]);
+}
 await page.goto(`${origin}/?pre=none`);
 await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 

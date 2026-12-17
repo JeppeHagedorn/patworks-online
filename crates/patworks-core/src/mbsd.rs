@@ -174,10 +174,10 @@ pub fn moving_block_sd(x: &Mat, time: Option<&[f64]>, options: &MbsdOptions) -> 
         end_point_time: None,
     };
     if let Some(t) = time {
-        if t.len() != n || t.iter().any(|v| !v.is_finite()) {
+        if t.len() != n {
             return Err(Error::new(
                 "patworks:monitoring:MovingBlockTime",
-                "Time must be a finite vector with one value per scan.",
+                "Time must have one value per scan.",
             ));
         }
     }

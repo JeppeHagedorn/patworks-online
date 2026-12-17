@@ -275,6 +275,32 @@ check(
   maxAbs([a15twice.equalGroup, a15twice.meanGroup], [a15.equalGroup, a15.meanGroup]) === 0 && a15twice.pooled > a15.pooled ? 0 : 1,
   0,
 );
+// Preprocessing through the API: refusals the review asked for.
+{
+  const beerData = beer;
+  const cal = beerData.role("calibration");
+  const fitted = await pw.pipeline(pw.msc(), pw.pls({ components: 5 })).fit(cal);
+  const flatTest = new pw.Dataset({ ...beerData.role("test"), X: Float64Array.from(beerData.role("test").X).fill(1, 0, cal.cols) });
+  let code = null;
+  try {
+    await fitted.predict(flatTest);
+  } catch (error) {
+    code = `${error.code} ${error.details?.ids?.join(",")}`;
+  }
+  check("MSC refuses a flat spectrum (constant 1, which rounding would let through)", code === "FLAT_SPECTRUM T1" ? 0 : 1, 0);
+  fitted.dispose();
+  const typed = await pw.pipeline(pw.selectFeatures({ features: [1100, 1200], axis: cal.axis }), pw.pls({ components: 1 })).fit(cal);
+  check("typed-array options (an axis) are accepted", typed.outputAxis.join(",") === "1100,1200" ? 0 : 1, 0);
+  typed.dispose();
+  let ddof = null;
+  try {
+    pw.pipeline(pw.standardScale({ ddof: 1 }), pw.pls({ components: 1 })).describe();
+  } catch (error) {
+    ddof = error.code;
+  }
+  check("an unknown option (ddof on a scaler) is refused", ddof === "INVALID_STEP" ? 0 : 1, 0);
+}
+
 // A1.4 moving-block SD: one channel [0 2 2 2 2], block 2, threshold 0.1, three
 // blocks: SDs [sqrt 2, 0, 0, 0], end point at the fifth scan (index 4). With
 // times [0 1 2 20 21] s and a reset for gaps over 5 s, no end point.

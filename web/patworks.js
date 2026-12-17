@@ -320,7 +320,9 @@ export function step(name, options = {}) {
   for (const key of ["op", "version", "step", "kind"]) {
     if (key in options) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${name}.`);
   }
-  return Object.freeze({ op: name, version: 1, ...options });
+  // Typed arrays (an axis, a reference spectrum) as plain lists, nested too.
+  const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : Array.isArray(value) ? value.map(plain) : value);
+  return Object.freeze({ op: name, version: 1, ...Object.fromEntries(Object.entries(options).map(([k, v]) => [k, plain(v)])) });
 }
 
 const named = (name) => (options) => step(name, options);
@@ -359,7 +361,11 @@ export const selectFeatures = named("IndexSelector");
 
 /** The steps (without the final pls) as the engine reads them. */
 function engineSteps(steps) {
-  return JSON.stringify(steps.map(({ op, version, ddof, ...options }) => ({ step: op, ...options })));
+  // snv() records ddof: 0 for the recipe; the engine's SNV takes no options.
+  return JSON.stringify(steps.map(({ op, version, ...options }) => {
+    if (op === "snv" && options.ddof === 0) delete options.ddof;
+    return { step: op, ...options };
+  }));
 }
 
 /** Every option of `steps` resolved (defaults filled in), as a recipe records them. */
@@ -377,10 +383,23 @@ function preprocessError(error, dataset) {
   const ids = row ? [dataset.ids[Number(row[1])]] : undefined;
   const text = row ? message.replace(/row \d+ \(0-based\)/, `row ${ids[0]}`) : message;
   if (/patworks:preprocessing:FlatSpectrum/.test(message)) {
-    return new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${ids?.join(", ")}.`, { ids });
+    const step = /^(\w+) is undefined/.exec(message)?.[1] ?? "SNV";
+    return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat spectra: ${ids?.join(", ")}.`, { ids });
   }
   if (/patworks:preprocessing:NonFiniteOutput/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
   return new PatworksError("INVALID_STEP", text);
+}
+
+/**
+ * SNV or MSC first: list every flat spectrum at once (the engine stops at
+ * the first; it also checks before an SNV or MSC later in the chain).
+ */
+function checkFlat(steps, dataset) {
+  const first = steps[0]?.op;
+  const name = first === "snv" || /^snv$/i.test(first ?? "") ? "SNV" : /^msc$/i.test(first ?? "") ? "MSC" : null;
+  if (!name) return;
+  const flat = Array.from(engine.flatRows(dataset.X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
+  if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `${name} is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
 }
 
 /**
@@ -390,10 +409,7 @@ function preprocessError(error, dataset) {
  */
 function fitPreprocessing(steps, dataset) {
   if (!steps.length) return { X: dataset.X, cols: dataset.cols, handle: null, kept: null, axis: dataset.axis.slice() };
-  if (steps[0].op === "snv") {
-    const flat = Array.from(engine.flatRows(dataset.X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
-    if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
-  }
+  checkFlat(steps, dataset);
   let handle;
   try {
     handle = engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
@@ -481,11 +497,7 @@ class FittedPipeline {
     requireFinite(dataset);
     let X = dataset.X;
     if (this.preprocessor) {
-      const steps = this.steps.slice(0, -1);
-      if (steps[0].op === "snv") {
-        const flat = Array.from(engine.flatRows(X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
-        if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
-      }
+      checkFlat(this.steps.slice(0, -1), dataset);
       try {
         X = this.preprocessor.transform(X, dataset.rows);
       } catch (error) {
@@ -590,10 +602,7 @@ export async function crossValidate(template, dataset, options = {}) {
   const split = resolveSplit(dataset.rows, options, names.length);
   requireFinite(dataset, { response: true });
   const steps = template.steps.slice(0, -1);
-  if (steps[0]?.op === "snv") {
-    const flat = Array.from(engine.flatRows(dataset.X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
-    if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `SNV is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
-  }
+  checkFlat(steps, dataset);
   // Leave one group out: the fold of a row is its group's place in groupNames().
   const foldIds =
     split.method === "groups"

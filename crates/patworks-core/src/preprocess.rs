@@ -590,15 +590,23 @@ impl Step {
                 };
                 let mut ranges = Vec::new();
                 if let Some(v) = o.get("Ranges") {
-                    let (rows, cols, data) = v
-                        .as_rows()
-                        .or_else(|| v.as_f64_vec().map(|d| (d.len() / 2, 2, d)))
-                        .ok_or_else(|| {
-                            Error::new(
-                                "patworks:preprocessing:InvalidRange",
-                                "Ranges must be [low, high] pairs.",
-                            )
-                        })?;
+                    // [[lo, hi], ...] or one flat pair [lo, hi] (or flat pairs).
+                    let flat = v
+                        .as_array()
+                        .is_some_and(|items| items.iter().all(|x| x.as_f64().is_some()));
+                    let parsed = if flat {
+                        v.as_f64_vec()
+                            .filter(|d| d.len() % 2 == 0)
+                            .map(|d| (d.len() / 2, 2, d))
+                    } else {
+                        v.as_rows()
+                    };
+                    let (rows, cols, data) = parsed.ok_or_else(|| {
+                        Error::new(
+                            "patworks:preprocessing:InvalidRange",
+                            "Ranges must be [low, high] pairs.",
+                        )
+                    })?;
                     if rows > 0 && cols != 2 || data.iter().any(|x| !x.is_finite()) {
                         return Err(Error::new(
                             "patworks:preprocessing:InvalidRange",
@@ -1251,6 +1259,14 @@ impl Fitted {
         }
     }
 
+    /// A selector's own `Axis` option (the axis of its input), if given.
+    pub fn own_axis(&self) -> Option<&[f64]> {
+        match &self.step {
+            Step::IndexSelector { axis, .. } | Step::RangeSelector { axis, .. } => axis.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Output width.
     pub fn output_columns(&self) -> usize {
         self.kept_columns().map_or(self.columns, <[usize]>::len)
@@ -1274,6 +1290,27 @@ impl Fitted {
             ));
         }
         let (n, p) = (x.rows, x.cols);
+        if n == 0 {
+            return Ok(Mat::zeros(0, self.output_columns()));
+        }
+        if let Step::SavGol {
+            window,
+            derivative,
+            padding: Padding::Interp,
+            across_samples,
+            ..
+        } = self.step
+        {
+            // PATworks savitzkyGolayCore refuses at transform time: a
+            // derivative cannot fall back to "nearest" for short data.
+            let length = if across_samples { n } else { p };
+            if derivative > 0 && length < window {
+                return Err(Error::new(
+                    "patworks:preprocessing:WindowTooLong",
+                    "Window cannot exceed the feature count in interp mode.",
+                ));
+            }
+        }
         let mut out = match &self.state {
             State::Select(columns) => {
                 let mut out = Mat::zeros(n, columns.len());
@@ -1347,6 +1384,11 @@ impl Fitted {
                     pad_row(x.row(i), half, half, *padding, &mut padded);
                     for (j, o) in out.row_mut(i).iter_mut().enumerate() {
                         buffer.copy_from_slice(&padded[j..j + window]);
+                        // movmedian's default: a window holding NaN gives NaN.
+                        if buffer.iter().any(|v| v.is_nan()) {
+                            *o = f64::NAN;
+                            continue;
+                        }
                         buffer.sort_unstable_by(|a, b| a.total_cmp(b));
                         *o = buffer[half];
                     }
@@ -1576,6 +1618,9 @@ fn convolve_full(a: &[f64], b: &[f64]) -> Vec<f64> {
 fn pad_row(row: &[f64], left: usize, right: usize, mode: Padding, out: &mut Vec<f64>) {
     let p = row.len() as i64;
     out.clear();
+    if p == 0 {
+        return;
+    }
     for position in -(left as i64)..p + right as i64 {
         let value = match mode {
             Padding::Nearest | Padding::Interp => row[position.clamp(0, p - 1) as usize],
@@ -1745,6 +1790,9 @@ mod tests {
         let bad =
             Step::from_json(&Value::parse(r#"{"step":"SavGol","Windw":7}"#).unwrap()).unwrap_err();
         assert!(bad.message.contains("Windw"), "{}", bad.message);
+        assert!(
+            matches!(step(r#"{"step":"RangeSelector","Ranges":[1000,1100]}"#), Step::RangeSelector { ref ranges, .. } if ranges == &[[1000.0, 1100.0]])
+        );
         let unknown = Step::from_json(&Value::parse(r#"{"step":"Wavelet"}"#).unwrap()).unwrap_err();
         assert_eq!(unknown.id, "patworks:preprocessing:UnknownStep");
         let even =
