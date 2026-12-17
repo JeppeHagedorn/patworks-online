@@ -1389,7 +1389,7 @@ impl Fitted {
                             *o = f64::NAN;
                             continue;
                         }
-                        buffer.sort_unstable_by(|a, b| a.total_cmp(b));
+                        buffer.sort_by(f64::total_cmp);
                         *o = buffer[half];
                     }
                 }
@@ -1527,7 +1527,7 @@ fn ulp(x: f64) -> f64 {
 /// axis step outside the axis (PATworks `axisPoint`).
 pub fn axis_point(coordinates: &[f64], value: f64, label: &str) -> Result<usize> {
     let mut sorted = coordinates.to_vec();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    sorted.sort_by(f64::total_cmp);
     let (low, high) = (sorted[0], sorted[sorted.len() - 1]);
     let (low_step, high_step) = if sorted.len() > 1 {
         (
@@ -1571,7 +1571,7 @@ fn column_medians(x: &Mat) -> Vec<f64> {
     (0..x.cols)
         .map(|j| {
             let mut column = x.column(j);
-            column.sort_by(|a, b| a.total_cmp(b));
+            column.sort_by(f64::total_cmp);
             let m = column.len();
             if m % 2 == 1 {
                 column[m / 2]

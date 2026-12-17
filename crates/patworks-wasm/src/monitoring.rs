@@ -258,9 +258,27 @@ impl BatchMonitorStream {
         ])
     }
 
-    /// The report of the rows so far, as JSON.
-    pub fn report(&self) -> String {
-        report_json(&self.state.report(&self.monitor))
+    /// The batch-level statistics of the rows so far, as JSON
+    /// (O(bins + variables): the stream keeps no rows).
+    pub fn summary(&self) -> String {
+        let s = self.state.summary(&self.monitor);
+        object(vec![
+            ("samples", Value::Number(s.samples as f64)),
+            (
+                "referenceSamples",
+                Value::Number(s.reference_samples as f64),
+            ),
+            ("qExceededCount", Value::Number(s.q_exceeded_count as f64)),
+            ("t2ExceededCount", Value::Number(s.t2_exceeded_count as f64)),
+            ("psi", numbers(&s.psi)),
+            (
+                "batchBinCounts",
+                Value::Array(s.batch_bin_counts.iter().map(|c| counts(c)).collect()),
+            ),
+            ("psiFlag", Value::Bool(s.psi_flag)),
+            ("standardizedMeanShift", numbers(&s.standardized_mean_shift)),
+            ("meanShiftFlag", Value::Bool(s.mean_shift_flag)),
+        ])
     }
 }
 

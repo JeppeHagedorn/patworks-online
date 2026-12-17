@@ -1031,15 +1031,16 @@ export class BatchMonitorStream {
         }
     }
     /**
-     * The report of the rows so far, as JSON.
+     * The batch-level statistics of the rows so far, as JSON
+     * (O(bins + variables): the stream keeps no rows).
      * @returns {string}
      */
-    report() {
+    summary() {
         let deferred1_0;
         let deferred1_1;
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            wasm.batchmonitorstream_report(retptr, this.__wbg_ptr);
+            wasm.batchmonitorstream_summary(retptr, this.__wbg_ptr);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             deferred1_0 = r0;

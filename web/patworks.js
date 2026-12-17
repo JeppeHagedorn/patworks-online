@@ -2393,6 +2393,7 @@ const MONITORING_CODES = {
   "patworks:monitoring:UnfittedChart": "NOT_FITTED",
   "patworks:estimator:NotFitted": "NOT_FITTED",
   "patworks:monitoring:AlignID": "INVALID_LABELS",
+  "patworks:monitoring:TooManyBins": "INVALID_OPTION",
 };
 
 // An engine (or JavaScript-side) error with its PATworks identifier.
@@ -2422,9 +2423,12 @@ function monitoringOptions(what, options, allowed) {
     throw new PatworksError("INVALID_OPTION", `${what} options must be an object.`);
   }
   const out = {};
+  const seen = new Map();
   for (const [key, value] of Object.entries(options)) {
     const name = allowed.find((a) => a.toLowerCase() === key.toLowerCase());
     if (!name) throw new PatworksError("INVALID_OPTION", `${what} has no option "${key}"; it takes ${allowed.join(", ")}.`);
+    if (seen.has(name)) throw new PatworksError("INVALID_OPTION", `${what} has the option ${name} twice ("${seen.get(name)}" and "${key}"): names ignore case.`);
+    seen.set(name, key);
     if (value !== undefined) out[name] = value;
   }
   return out;
@@ -2439,25 +2443,27 @@ const restore = (values) => values.map(nanOf);
 // malformed value is INVALID_INPUT, or the PATworks error `id`.
 function matrixInput(value, name, { vector = "column", id } = {}) {
   const message = `${name} must be a number, a list of numbers or a list of rows of numbers.`;
-  const bad = () => (id ? failWith(id, message) : new PatworksError("INVALID_INPUT", message));
+  // Not numbers at all: INVALID_INPUT; numbers in a ragged shape: `id`.
+  const notNumbers = () => new PatworksError("INVALID_INPUT", message);
+  const bad = () => (id ? failWith(id, `${name} must have rows of equal length.`) : notNumbers());
   if (isNumber(value)) return { data: [value], rows: 1, cols: 1 };
   if (ArrayBuffer.isView(value)) value = Array.from(value);
-  if (!Array.isArray(value)) throw bad();
+  if (!Array.isArray(value)) throw notNumbers();
   if (value.length === 0) return { data: [], rows: 0, cols: vector === "row" ? 0 : 1 };
   if (value.every((v) => v === null || isNumber(v))) {
     const data = value.map(nanOf);
     return vector === "row" ? { data, rows: 1, cols: data.length } : { data, rows: data.length, cols: 1 };
   }
-  if (!value.every((row) => Array.isArray(row) || ArrayBuffer.isView(row))) throw bad();
+  if (!value.every((row) => Array.isArray(row) || ArrayBuffer.isView(row))) throw notNumbers();
   const cols = value[0].length;
   const data = [];
   for (const row of value) {
-    if (row.length !== cols) throw bad();
     for (const v of row) {
-      if (v !== null && !isNumber(v)) throw bad();
+      if (v !== null && !isNumber(v)) throw notNumbers();
       data.push(nanOf(v));
     }
   }
+  if (value.some((row) => row.length !== cols)) throw bad();
   return { data, rows: value.length, cols };
 }
 
@@ -2473,12 +2479,32 @@ function spectraInput(input, what) {
     return { X: Float64Array.from(m.data), rows: m.rows, cols: m.cols, axis: null, ids: null };
   }
   if (!input || !input.X) throw new PatworksError("INVALID_INPUT", `${what} must be a dataset, { X, rows, cols } or a list of rows.`);
+  if (!(input.X instanceof Float64Array) && !Array.from(input.X).every((v) => v === null || isNumber(v))) {
+    throw new PatworksError("INVALID_INPUT", `${what}: X must hold numbers.`);
+  }
   const rows = input.rows;
   const cols = input.cols ?? input.X.length / rows;
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || input.X.length !== rows * cols) {
     throw new PatworksError("INVALID_INPUT", `${what}: X must hold rows x cols values.`);
   }
-  return { X: Float64Array.from(input.X), rows, cols, axis: input.axis ? Array.from(input.axis) : null, ids: input.ids ?? null };
+  return { X: Float64Array.from(input.X, nanOf), rows, cols, axis: input.axis ? Array.from(input.axis) : null, ids: input.ids ?? null };
+}
+
+// Spectra must be finite (NaN, null and infinities are NON_FINITE, as for
+// every dataset in this API; PATworks: mustBeFinite).
+function requireFiniteSpectra(data, what) {
+  const bad = data.X.findIndex((v) => !Number.isFinite(v));
+  if (bad >= 0) {
+    const row = Math.floor(bad / data.cols);
+    const name = data.ids?.[row] ?? `row ${row}`;
+    throw new PatworksError("NON_FINITE", `${what} must be finite: ${name} has a missing or infinite value.`, { id: "MATLAB:validators:mustBeFinite" });
+  }
+}
+
+// A stream's handle, or STALE_HANDLE once it was disposed.
+function liveHandle(handle, what) {
+  if (!handle) throw new PatworksError("STALE_HANDLE", `This ${what} was disposed.`);
+  return handle;
 }
 
 // --------------------------------------------------------- BatchMonitor
@@ -2521,10 +2547,11 @@ export function batchMonitor(options = {}) {
     options: settings,
     async fit(calibration) {
       const data = spectraInput(calibration, "The calibration spectra");
+      requireFiniteSpectra(data, "The calibration spectra");
       const model = monitoringCall(() =>
         engine.BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
       );
-      return new FittedBatchMonitor(model, settings, data);
+      return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
     },
   });
 }
@@ -2589,31 +2616,54 @@ class FittedBatchMonitor {
   async compare(batch) {
     const data = spectraInput(batch, "The new spectra");
     this.#check(data);
+    requireFiniteSpectra(data, "The new spectra");
     return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows)), data.ids);
   }
 
   /**
-   * New spectra one at a time: push(spectrum) returns its { index, q, t2,
-   * qExceeded, t2Exceeded, alarm }; report() is compare() of the spectra so
-   * far (PSI and mean shift NaN before the first).
+   * New spectra one at a time: push(spectrum, id?) checks the spectrum as
+   * compare() does and returns its { index, q, t2, qExceeded, t2Exceeded,
+   * alarm }; summary() gives the batch-level part of compare() of the
+   * spectra so far (psi, standardizedMeanShift, psiFlag, meanShiftFlag,
+   * batchBinCounts, samples, and how many spectra exceeded each limit; PSI
+   * and shift NaN before the first). The stream keeps only running sums
+   * and bin counts, not the spectra or their distances: memory and the cost
+   * of summary() do not grow with the number of spectra.
    */
   stream() {
     this.#check({ cols: this.inputColumns });
-    const stream = this.model.stream();
-    const ids = [];
+    let stream = monitoringCall(() => this.model.stream());
+    const limits = { qLimit: this.qLimit, t2Limit: this.t2Limit, definedT2: this.definedT2 };
     return {
       push(spectrum, id) {
-        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => stream.push(Float64Array.from(spectrum)));
-        ids.push(id ?? null);
-        const row = { index, q, t2, qExceeded: Boolean(qExceeded), t2Exceeded: Boolean(t2Exceeded) };
-        if (id !== undefined) row.id = id;
-        return { ...row, alarm: row.qExceeded || row.t2Exceeded };
+        const live = liveHandle(stream, "batch monitor stream");
+        if (!ArrayBuffer.isView(spectrum) && !Array.isArray(spectrum)) throw new PatworksError("INVALID_INPUT", "push takes one spectrum: a list of numbers.");
+        const m = matrixInput([spectrum], "The spectrum");
+        const data = { X: Float64Array.from(m.data), rows: 1, cols: m.cols, ids: id === undefined ? null : [id] };
+        requireFiniteSpectra(data, "The new spectra");
+        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X));
+        const out = { index, q, t2, qExceeded: Boolean(qExceeded), t2Exceeded: Boolean(t2Exceeded) };
+        if (id !== undefined) out.id = id;
+        return { ...out, alarm: out.qExceeded || out.t2Exceeded };
       },
-      report() {
-        return batchReport(monitoringCall(() => stream.report()), ids.some((v) => v !== null) ? ids : null);
+      summary() {
+        const r = JSON.parse(monitoringCall(() => liveHandle(stream, "batch monitor stream").summary()));
+        return {
+          samples: r.samples,
+          referenceSamples: r.referenceSamples,
+          qExceededCount: r.qExceededCount,
+          t2ExceededCount: r.t2ExceededCount,
+          ...limits,
+          psi: Float64Array.from(restore(r.psi)),
+          batchBinCounts: r.batchBinCounts,
+          psiFlag: r.psiFlag,
+          standardizedMeanShift: Float64Array.from(restore(r.standardizedMeanShift)),
+          meanShiftFlag: r.meanShiftFlag,
+        };
       },
       dispose() {
-        stream.free();
+        stream?.free();
+        stream = null;
       },
     };
   }
@@ -2651,14 +2701,17 @@ export function residualControlChart(options = {}) {
       const { target } = monitoringOptions("fit", fitOptions, ["target"]);
       const r = matrixInput(reference, "The reference residuals");
       let t = [];
-      if (target !== undefined && target !== null) {
-        const list = isNumber(target) ? [target] : Array.from(target ?? []);
+      // An empty target is no target (PATworks: isempty(Target)).
+      const given = target !== undefined && target !== null && !(typeof target === "object" && target.length === 0);
+      if (given) {
+        if (!isNumber(target) && !Array.isArray(target) && !ArrayBuffer.isView(target)) throw new PatworksError("INVALID_OPTION", "target must be a number or one number per response.");
+        const list = isNumber(target) ? [target] : Array.from(target);
         if (list.some((v) => !isNumber(v))) throw new PatworksError("INVALID_OPTION", "target must be a number or one number per response.");
         t = list;
       }
       if (r.data.some((v) => !Number.isNaN(v) && !Number.isFinite(v))) throw failWith("patworks:monitoring:Residuals", "Supply a dense matrix of finite residuals or NaNs.");
-      const handle = monitoringCall(() => engine.ResidualChart.fit(Float64Array.from(r.data), r.rows, r.cols, Float64Array.from(t), target !== undefined && target !== null, o.lambda, o.limitMultiplier, o.allowance, o.decisionInterval));
-      return new FittedChart(handle, settings);
+      const handle = monitoringCall(() => engine.ResidualChart.fit(Float64Array.from(r.data), r.rows, r.cols, Float64Array.from(t), given, o.lambda, o.limitMultiplier, o.allowance, o.decisionInterval));
+      return monitoringCall(() => new FittedChart(handle, settings));
     },
     update() {
       throw failWith("patworks:monitoring:UnfittedChart", "Fit a chart to a stable reference period first.");
@@ -2685,8 +2738,10 @@ function chartValues(json) {
 }
 
 class FittedChart {
+  #handle;
+
   constructor(handle, options) {
-    this.handle = handle;
+    this.#handle = handle;
     this.options = options;
     const s = JSON.parse(handle.state());
     this.target = s.target;
@@ -2694,62 +2749,71 @@ class FittedChart {
     this.calibrationCount = s.calibrationCount;
     this.validCount = s.validCount;
     this.rowsSeen = s.rowsSeen;
+    this.responseCount = handle.responses;
   }
 
   get responses() {
-    return this.handle.responses;
+    liveHandle(this.#handle, "chart");
+    return this.responseCount;
   }
 
   #rows(residuals) {
-    const r = matrixInput(residuals, "The residuals", { vector: this.responses > 1 ? "row" : "column" });
+    const r = matrixInput(residuals, "The residuals", { vector: this.responseCount > 1 ? "row" : "column" });
     if (r.data.some((v) => !Number.isNaN(v) && !Number.isFinite(v))) throw failWith("patworks:monitoring:Residuals", "Supply a dense matrix of finite residuals or NaNs.");
     if (r.rows * r.cols === 0) throw failWith("MATLAB:validators:mustBeNonempty", "The residuals must not be empty.");
-    if (r.cols !== this.responses) throw failWith("patworks:monitoring:ChartWidth", "Supply one column per fitted response in its original order.");
+    if (r.cols !== this.responseCount) throw failWith("patworks:monitoring:ChartWidth", "Supply one column per fitted response in its original order.");
     return r;
   }
 
   /** Chart new rows; returns the chart values and `chart`, the chart after them. */
   update(residuals) {
+    const handle = liveHandle(this.#handle, "chart");
     const r = this.#rows(residuals);
-    const next = this.handle.fork();
-    const values = chartValues(monitoringCall(() => next.update(Float64Array.from(r.data), r.rows)));
-    values.target = this.target;
-    values.referenceScale = this.referenceScale;
-    values.decisionInterval = this.options.decisionInterval;
-    values.chart = new FittedChart(next, this.options);
-    return values;
+    return monitoringCall(() => {
+      const next = handle.fork();
+      const values = chartValues(next.update(Float64Array.from(r.data), r.rows));
+      values.target = this.target;
+      values.referenceScale = this.referenceScale;
+      values.decisionInterval = this.options.decisionInterval;
+      values.chart = new FittedChart(next, this.options);
+      return values;
+    });
   }
 
   /**
    * One check at a time: push(residual) (a number, or one per response)
    * returns that row's { row, residual, ewma, lowerLimit, upperLimit,
    * cusumPositive, cusumNegative, ewmaAlarm, cusumAlarm, validCount, alarm }
-   * (arrays over responses); `chart` is the chart so far.
+   * (arrays over responses); `chart` is the chart so far. The stream keeps
+   * only the chart's state.
    */
   stream() {
-    const handle = this.handle.fork();
+    let handle = monitoringCall(() => liveHandle(this.#handle, "chart").fork());
     const options = this.options;
-    const self = this;
+    const rows = (residual) => this.#rows(Array.isArray(residual) || ArrayBuffer.isView(residual) ? [Array.from(residual)] : [residual]);
     return {
       push(residual) {
-        const r = self.#rows(isNumber(residual) || residual === null ? [residual] : [Array.from(residual)]);
-        const v = chartValues(monitoringCall(() => handle.update(Float64Array.from(r.data), 1)));
+        const live = liveHandle(handle, "chart stream");
+        const r = rows(residual);
+        const v = chartValues(monitoringCall(() => live.update(Float64Array.from(r.data), 1)));
         const row = Object.fromEntries(Object.entries(v).map(([key, value]) => [key, value[0]]));
         row.alarm = row.ewmaAlarm.some(Boolean) || row.cusumAlarm.some(Boolean);
         return row;
       },
       get chart() {
-        return new FittedChart(handle.fork(), options);
+        const live = liveHandle(handle, "chart stream");
+        return monitoringCall(() => new FittedChart(live.fork(), options));
       },
       dispose() {
-        handle.free();
+        handle?.free();
+        handle = null;
       },
     };
   }
 
   dispose() {
-    this.handle?.free();
-    this.handle = null;
+    this.#handle?.free();
+    this.#handle = null;
   }
 }
 
@@ -2863,10 +2927,11 @@ function kalmanStep(setup, zRow, k, dt, time) {
   return { priorState, priorCovariance, state, covariance, innovation, innovationCovariance, gain, updated: out[at] === 1 };
 }
 
-function finalStateOf(setup) {
-  const { runner, n } = setup;
-  const out = { state: Array.from(runner.state), covariance: rowsOf(Array.from(runner.covariance), n, n) };
-  if (setup.timed || setup.initialTime !== undefined) out.time = setup.clock.back(runner.time);
+function finalStateOf(setup, runner = setup.runner) {
+  const { n } = setup;
+  const out = monitoringCall(() => ({ state: Array.from(runner.state), covariance: rowsOf(Array.from(runner.covariance), n, n), time: runner.time }));
+  if (setup.timed || setup.initialTime !== undefined) out.time = setup.clock.back(out.time);
+  else delete out.time;
   return out;
 }
 
@@ -2908,28 +2973,34 @@ export async function kalmanFilter(Z, options = {}) {
  */
 export function kalmanStream(options = {}) {
   const setup = kalmanSetup(null, options, true);
+  let runner = setup.runner;
   let k = 0;
   return {
     push(z, time) {
-      const row = isNumber(z) || z === null ? [nanOf(z)] : Array.from(z, nanOf);
+      const live = liveHandle(runner, "Kalman stream");
+      const row = matrixInput(z, "z", { vector: "row", id: "patworks:monitoring:KalmanDimensions" }).data;
       if (row.length !== setup.m) throw failWith("patworks:monitoring:KalmanDimensions", `Z must have one column per row of H (${setup.m}); it has ${row.length}.`);
       let dt = NaN;
       let seconds = NaN;
       if (setup.timed) {
         if (time === undefined) throw failWith("patworks:monitoring:KalmanTimes", "Each row needs its time (the filter has an initialTime).");
-        if ((time instanceof Date) !== setup.clock.dates) throw failWith("patworks:monitoring:KalmanTimes", "time must use the clock of initialTime.");
+        if (setup.clock.dates ? !(time instanceof Date) : !isNumber(time)) throw failWith("patworks:monitoring:KalmanTimes", `time must use the clock of initialTime (${setup.clock.dates ? "a Date" : "a number of seconds"}).`);
         seconds = setup.clock.seconds(time);
-        dt = monitoringCall(() => setup.runner.intervalTo(seconds));
+        dt = monitoringCall(() => live.intervalTo(seconds));
       } else if (time !== undefined) {
         throw failWith("patworks:monitoring:KalmanInitialTime", "A time needs initialTime (the time of x0 and P0).");
       }
-      return { step: k, ...kalmanStep(setup, row, k++, dt, seconds) };
+      const step = kalmanStep(setup, row, k, dt, seconds);
+      // Counted only once the row is accepted: `step` is the row's index in
+      // the equivalent kalmanFilter run.
+      return { step: k++, ...step };
     },
     get finalState() {
-      return finalStateOf(setup);
+      return finalStateOf(setup, liveHandle(runner, "Kalman stream"));
     },
     dispose() {
-      setup.runner.free();
+      runner?.free();
+      runner = null;
     },
   };
 }
@@ -2940,31 +3011,43 @@ const ALIGN_OPTIONS = ["lag", "timeUnit", "aggregation", "minScans", "minCoverag
 const ALIGN_RESERVED = ["CorrectedTime", "WindowStart", "WindowEnd", "NumScans", "Coverage", "Adequate", "Status", "Reason", "UsableFrom", "UpdateStatus"];
 const UNIT_SECONDS = { seconds: 1, minutes: 60, hours: 3600 };
 
-// A table as named columns: a list of row objects or an object of columns.
-// Names match PATworks' case-insensitively (runId for RunID).
+// A table as named columns: a list of row objects or an object of columns
+// (each an array or typed array). Names match PATworks' case-insensitively
+// (runId for RunID); two names that differ only in case are refused. An
+// empty list of rows is a table of no rows (any column reads as empty);
+// `width` is the number of named columns (0: PATworks' table()).
 function tableColumns(table, label) {
+  const shape = () => failWith("patworks:monitoring:AlignColumns", `The ${label} table must be a list of row objects or an object of columns (arrays).`);
   let columns;
   if (Array.isArray(table)) {
     const names = [];
     for (const row of table) {
-      if (!row || typeof row !== "object") throw failWith("patworks:monitoring:AlignColumns", `The ${label} table must be a list of row objects or an object of columns.`);
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw shape();
       for (const key of Object.keys(row)) if (!names.includes(key)) names.push(key);
     }
     columns = Object.fromEntries(names.map((name) => [name, table.map((row) => row[name])]));
-    columns.__rows = table.length;
-  } else if (table && typeof table === "object") {
+  } else if (table && typeof table === "object" && !ArrayBuffer.isView(table)) {
     columns = { ...table };
-    const lengths = Object.values(table).map((v) => v?.length);
-    if (lengths.some((n) => typeof n !== "number") || new Set(lengths).size > 1) throw failWith("patworks:monitoring:AlignColumns", `Every column of the ${label} table needs one value per row.`);
-    columns.__rows = lengths[0] ?? 0;
+    const values = Object.values(columns);
+    if (values.some((v) => !Array.isArray(v) && !ArrayBuffer.isView(v))) throw shape();
+    if (new Set(values.map((v) => v.length)).size > 1) throw failWith("patworks:monitoring:AlignColumns", `Every column of the ${label} table needs one value per row.`);
   } else {
-    throw failWith("patworks:monitoring:AlignColumns", `The ${label} table must be a list of row objects or an object of columns.`);
+    throw shape();
   }
-  const find = (name) => Object.keys(columns).find((key) => key !== "__rows" && key.toLowerCase() === name.toLowerCase());
-  return { columns, rows: columns.__rows, find, get: (name) => (find(name) ? Array.from(columns[find(name)]) : undefined) };
+  const names = Object.keys(columns);
+  const lower = names.map((n) => n.toLowerCase());
+  const twice = names.find((n, k) => lower.indexOf(n.toLowerCase()) !== k);
+  if (twice !== undefined) {
+    throw failWith("patworks:monitoring:AlignColumns", `The ${label} table has two columns named ${shown(names[lower.indexOf(twice.toLowerCase())])} and ${shown(twice)}: column names ignore case.`);
+  }
+  const empty = Array.isArray(table) && table.length === 0;
+  const rows = empty ? 0 : Array.isArray(table) ? table.length : (Object.values(columns)[0]?.length ?? 0);
+  const find = (name) => names.find((key) => key.toLowerCase() === name.toLowerCase());
+  return { columns, rows, width: names.length, empty, find, get: (name) => (find(name) ? Array.from(columns[find(name)]) : empty ? [] : undefined) };
 }
 
 function requireColumns(t, names, label) {
+  if (t.empty) return;
   const absent = names.filter((name) => !t.find(name));
   if (absent.length) throw failWith("patworks:monitoring:AlignColumns", `The ${label} table is missing column(s): ${absent.join(", ")}.`);
 }
@@ -3014,8 +3097,9 @@ export async function alignMeasurements(scans, samples, window, options = {}) {
   if (s.rows === 0) throw failWith("patworks:monitoring:AlignClock", "Supply at least one scan.");
   const hasStart = Boolean(s.find("ExposureStart"));
   if (hasStart !== Boolean(s.find("ExposureEnd"))) throw failWith("patworks:monitoring:AlignExposure", "Give both ExposureStart and ExposureEnd, or neither.");
-  const hasAvailable = Boolean(a.find("AvailableTime"));
-  const hasPredictions = o.predictionTimes !== undefined && o.predictionTimes !== null;
+  const hasAvailable = Boolean(a.find("AvailableTime")) || a.empty;
+  // A table with no columns (PATworks' default table()) means every scan.
+  const hasPredictions = o.predictionTimes !== undefined && o.predictionTimes !== null && tableColumns(o.predictionTimes, "PredictionTimes").width > 0;
   if (hasPredictions && !o.causal) throw failWith("patworks:monitoring:AlignCausal", "PredictionTimes needs Causal=true.");
   const clash = ALIGN_RESERVED.filter((name) => a.find(name));
   if (clash.length) throw failWith("patworks:monitoring:AlignColumns", `The samples table already has output column(s): ${clash.join(", ")}.`);

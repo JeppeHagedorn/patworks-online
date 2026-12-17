@@ -104,22 +104,22 @@ console.log("\nbatchMonitor on a spectral run with MSC, spectrum by spectrum");
     const stream = monitor.stream();
     const pushed = X.map((spectrum, i) => stream.push(spectrum, `${name}-${i}`));
     same(`${name}: stream equals compare, row by row (bit for bit)`, pushed.map((p) => [p.q, p.t2, p.qExceeded, p.t2Exceeded]), Array.from(batch.q, (q, i) => [q, batch.t2[i], batch.qExceeded[i], batch.t2Exceeded[i]]));
-    const report = stream.report();
-    same(`${name}: stream report equals compare`, [report.psi, report.standardizedMeanShift, report.batchBinCounts, report.psiFlag], [batch.psi, batch.standardizedMeanShift, batch.batchBinCounts, batch.psiFlag]);
+    const report = stream.summary();
+    same(`${name}: stream summary equals compare`, [report.psi, report.standardizedMeanShift, report.batchBinCounts, report.psiFlag, report.meanShiftFlag, report.qExceededCount, report.t2ExceededCount], [batch.psi, batch.standardizedMeanShift, batch.batchBinCounts, batch.psiFlag, batch.meanShiftFlag, batch.qExceeded.filter(Boolean).length, batch.t2Exceeded.filter(Boolean).length]);
     stream.dispose();
     const prefix = monitor.stream();
     let done = 0;
     let w = 0;
     for (const p of b.prefixes) {
       while (done < p.rows) prefix.push(X[done++]);
-      const r = prefix.report();
+      const r = prefix.summary();
       w = Math.max(w, worst([r.psi, r.standardizedMeanShift], [p.psi, p.standardizedMeanShift]));
     }
     ok(`${name}: PSI and shift of the first 1, 10, 30, 45, 60 spectra (NumPy)`, w <= 1e-10, `worst ${w.toExponential(2)}`);
     const first = pushed.findIndex((p) => p.alarm);
     console.log(`         first alarm at spectrum ${first} of ${X.length}`);
   }
-  const empty = monitor.stream().report();
+  const empty = monitor.stream().summary();
   ok("an empty stream has NaN PSI", empty.samples === 0 && Number.isNaN(empty.psi[0]));
   await throws("other wavelengths are refused", () => monitor.compare({ ...matrix(run.runs.normal), axis: axis.map((v) => v + 1) }), "AXIS_MISMATCH");
   await throws("a spectrum of the wrong width", () => monitor.stream().push([1, 2, 3]), "INVALID_SHAPE", "patworks:estimator:FeatureMismatch");
@@ -157,7 +157,7 @@ console.log("\nbatchMonitor: PATworks' BatchMonitorTest");
   await throws("Confidence 1", () => pw.batchMonitor({ confidence: 1 }), "INVALID_OPTION", "MATLAB:validators:mustBeGreaterThan");
   await throws("a model as preprocessing", () => pw.batchMonitor({ preprocessing: [pw.pls({ components: 2 })] }), "INVALID_OPTION");
   await throws("one calibration row", () => pw.batchMonitor().fit([[1, 2, 3]]), "TOO_FEW_ROWS", "patworks:monitoring:Samples");
-  await throws("non-finite calibration", () => pw.batchMonitor().fit([[1, NaN], [2, 3], [4, 5]]), "INVALID_OPTION", "MATLAB:validators:mustBeFinite");
+  await throws("non-finite calibration", () => pw.batchMonitor().fit([[1, NaN], [2, 3], [4, 5]]), "NON_FINITE", "MATLAB:validators:mustBeFinite");
 }
 
 // ------------------------------------------------------ ResidualControlChart
@@ -388,6 +388,120 @@ console.log("\nalignMeasurements: PATworks' MeasurementAlignmentTest");
   ok("other sample columns are kept", kept.matched[0].Operator === "JD" && kept.matched[0].Value === 3.5 && kept.averaged === null && kept.availability === null);
   const numeric = await pw.alignMeasurements({ RunID: [1, 1], ScanID: [0.1, 2], ScanTime: [0, 1] }, { RunID: [1], SampleID: [7], SampleTime: [0.5] }, 2);
   ok("numeric identifiers are kept as given", numeric.audit.map((a) => a.scanId).join() === "0.1,2");
+}
+
+// ------------------------------------------------- edge cases (review of c4e1b32)
+console.log("\nedge cases: sizes, streams, disposal, tables");
+{
+  // A fixed pseudo-random calibration (no Math.random: reproducible).
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const cal = Array.from({ length: 30 }, () => Array.from({ length: 6 }, rand));
+  const wide = Array.from({ length: 30 }, () => Array.from({ length: 50 }, rand));
+  // 1. Counts too large for memory are refused before anything is allocated,
+  // and every numeric option either works or is a typed refusal.
+  for (const numBins of [2 ** 32 + 5, 1e9, 1e7, 2 ** 20 + 1]) {
+    await throws(`numBins ${numBins} refused`, () => pw.batchMonitor({ numBins }).fit(cal), "INVALID_OPTION", "patworks:monitoring:TooManyBins");
+  }
+  await throws("numBins x variables beyond 2^20 refused", () => pw.batchMonitor({ numBins: 30000, limitMethod: "resubstitution" }).fit(wide), "INVALID_OPTION", "patworks:monitoring:TooManyBins");
+  const t = timer();
+  const big = await pw.batchMonitor({ numBins: 20000, limitMethod: "resubstitution" }).fit(wide);
+  ok("20000 bins x 50 variables still fit", big.binEdges.length === 50, t());
+  const extremes = [0, -1, 0.5, NaN, Infinity, -Infinity, 1e300, 2 ** 53, 2 ** 32 + 5, "3", null];
+  let untyped = [];
+  const sweep = async (label, run) => {
+    for (const v of extremes) {
+      try {
+        await run(v);
+      } catch (error) {
+        if (!(error instanceof pw.PatworksError) || error.code === "ENGINE_FAILED") untyped.push(`${label}=${String(v)}: ${error.code ?? error.message}`);
+      }
+    }
+  };
+  for (const key of ["numComponents", "numBins", "confidence", "pseudoCount", "psiThreshold", "meanShiftThreshold"]) await sweep(`batchMonitor ${key}`, (v) => pw.batchMonitor({ [key]: v }).fit(cal));
+  for (const key of ["lambda", "limitMultiplier", "allowance", "decisionInterval"]) await sweep(`chart ${key}`, (v) => pw.residualControlChart({ [key]: v }).fit([1, 2, 4]).update([3]));
+  for (const key of ["F", "Q", "R", "P0", "x0", "H", "tolerance"]) await sweep(`kalman ${key}`, (v) => pw.kalmanFilter([1, 2], { F: 1, H: 1, Q: 0.1, R: 1, x0: 0, P0: 1, [key]: v }));
+  await sweep("kalmanModel q", (v) => pw.kalmanModel("randomWalk", v));
+  const scans = { RunID: Array(10).fill("R"), ScanID: Array.from({ length: 10 }, (_, i) => i), ScanTime: Array.from({ length: 10 }, (_, i) => 5 * i) };
+  const sample = { RunID: ["R"], SampleID: [1], SampleTime: [20], AvailableTime: [21] };
+  for (const key of ["lag", "minScans", "minCoverage"]) await sweep(`align ${key}`, (v) => pw.alignMeasurements(scans, sample, 10, { [key]: v }));
+  await sweep("align window", (v) => pw.alignMeasurements(scans, sample, v));
+  ok("every extreme option value works or is a typed refusal (no engine trap)", untyped.length === 0, untyped.slice(0, 3).join("; "));
+
+  // 2. A stream checks each spectrum exactly as compare() does.
+  const monitor = await pw.batchMonitor({ numComponents: 2 }).fit(cal);
+  const withNull = cal[3].slice();
+  withNull[2] = null;
+  await throws("compare refuses a missing value", () => monitor.compare([withNull]), "NON_FINITE");
+  await throws("stream.push refuses a missing value (not read as 0)", () => monitor.stream().push(withNull), "NON_FINITE");
+  await throws("stream.push refuses numeric strings", () => monitor.stream().push(cal[3].map(String)), "INVALID_INPUT");
+  await throws("compare refuses numeric strings", () => monitor.compare([cal[3].map(String)]), "INVALID_INPUT");
+  await throws("stream.push refuses undefined", () => monitor.stream().push(undefined), "INVALID_INPUT");
+  // 11. The stream keeps no rows: its summary costs the same after many spectra.
+  const live = monitor.stream();
+  for (let i = 0; i < 20000; i++) live.push(cal[i % 30]);
+  const tSum = performance.now();
+  for (let i = 0; i < 200; i++) live.summary();
+  const perSummary = (performance.now() - tSum) / 200;
+  const summary = live.summary();
+  ok("a summary after 20000 spectra is cheap and complete", summary.samples === 20000 && !("q" in summary) && perSummary < 5, `${perSummary.toFixed(3)} ms per summary`);
+  // 7. Disposed handles.
+  live.dispose();
+  live.dispose();
+  await throws("a disposed monitor stream", () => live.push(cal[0]), "STALE_HANDLE");
+  await throws("a disposed monitor stream's summary", () => live.summary(), "STALE_HANDLE");
+  const chart = pw.residualControlChart().fit([1, 2, 3, 5]);
+  const cs = chart.stream();
+  await throws("chart stream push(undefined)", () => cs.push(undefined), "INVALID_INPUT");
+  cs.dispose();
+  cs.dispose();
+  await throws("a disposed chart stream", () => cs.push(1), "STALE_HANDLE");
+  chart.dispose();
+  chart.dispose();
+  await throws("a disposed chart: update", () => chart.update([1]), "STALE_HANDLE");
+  await throws("a disposed chart: stream", () => chart.stream(), "STALE_HANDLE");
+  await throws("a disposed chart: responses", () => chart.responses, "STALE_HANDLE");
+  const ks = pw.kalmanStream({ F: 1, H: 1, Q: 0.01, R: 0.04, x0: 2, P0: 1 });
+  // 5. A refused push does not advance the step count.
+  const first = ks.push(2.1);
+  await throws("an infinite observation in a stream", () => ks.push(Infinity), "NON_FINITE");
+  const second = ks.push(2.2);
+  const batch = await pw.kalmanFilter([2.1, 2.2], { F: 1, H: 1, Q: 0.01, R: 0.04, x0: 2, P0: 1 });
+  ok("the step count skips refused rows", first.step === 0 && second.step === 1 && second.state[0] === batch.state[1][0]);
+  // 6. The stream accepts what kalmanFilter accepts.
+  await throws("kalmanStream refuses a numeric string", () => ks.push("7"), "INVALID_INPUT");
+  await throws("kalmanFilter refuses a numeric string", () => pw.kalmanFilter(["7"], { F: 1, H: 1, Q: 0.01, R: 0.04, x0: 2, P0: 1 }), "INVALID_INPUT");
+  const timedStream = pw.kalmanStream({ F: () => 1, H: 1, Q: 0.01, R: 0.04, x0: 2, P0: 1, initialTime: 0 });
+  await throws("kalmanStream refuses a time given as text", () => timedStream.push(7, "1"), "INVALID_TIME", "patworks:monitoring:KalmanTimes");
+  await throws("kalmanStream refuses a time given as a list", () => timedStream.push(7, [5]), "INVALID_TIME", "patworks:monitoring:KalmanTimes");
+  ok("after refused rows the timed stream starts at step 0", timedStream.push(7, 1).step === 0);
+  ks.dispose();
+  ks.dispose();
+  await throws("a disposed Kalman stream", () => ks.push(1), "STALE_HANDLE");
+  await throws("a disposed Kalman stream's final state", () => ks.finalState, "STALE_HANDLE");
+  // 3. An empty target is no target.
+  const noTarget = pw.residualControlChart().fit([0.1, -0.2, 0.3, 0.05], { target: [] });
+  const meanTarget = pw.residualControlChart().fit([0.1, -0.2, 0.3, 0.05]);
+  same("target [] means the reference mean (PATworks isempty(Target))", noTarget.target, meanTarget.target);
+  // 4. A predictionTimes table without columns means every scan.
+  const every = await pw.alignMeasurements(scans, sample, 10, { causal: true });
+  for (const empty of [[], {}]) {
+    const r = await pw.alignMeasurements(scans, sample, 10, { causal: true, predictionTimes: empty });
+    same(`predictionTimes ${JSON.stringify(empty)} means every scan`, r.availability, every.availability);
+  }
+  const plain = await pw.alignMeasurements(scans, sample, 10, { predictionTimes: [] });
+  ok("predictionTimes [] needs no causal", plain.availability === null);
+  // 9. Names that differ only in case are refused.
+  await throws("a samples row with RunID and runid", () => pw.alignMeasurements(scans, [{ RunID: "R", runid: "X", SampleID: 1, SampleTime: 20 }], 10), "INVALID_OPTION", "patworks:monitoring:AlignColumns");
+  await throws("options numBins and NumBins", () => pw.batchMonitor({ numBins: 3, NumBins: 5 }), "INVALID_OPTION");
+  // 10. Columns must be arrays; an empty list of rows is no samples.
+  await throws("a string as a column", () => pw.alignMeasurements({ RunID: "RR", ScanID: [1, 2], ScanTime: [0, 5] }, sample, 10), "INVALID_OPTION", "patworks:monitoring:AlignColumns");
+  const none = await pw.alignMeasurements(scans, [], 10);
+  const noneColumns = await pw.alignMeasurements(scans, { RunID: [], SampleID: [], SampleTime: [] }, 10);
+  ok("an empty list of samples is no samples", none.matched.length === 0 && noneColumns.matched.length === 0);
+  // 8. Bad data is NON_FINITE, bad options INVALID_OPTION.
+  await throws("compare of a spectrum with Infinity", () => monitor.compare([cal[0].map((v, j) => (j ? v : Infinity))]), "NON_FINITE");
+  await throws("an infinite option is an option error", () => pw.residualControlChart({ limitMultiplier: Infinity }), "INVALID_OPTION");
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll monitoring checks passed.");

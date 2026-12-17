@@ -356,7 +356,7 @@ const monitor = await pw.batchMonitor({ numComponents: 3, confidence: 0.99, prep
 const report = await monitor.compare(batch);  // q, t2, qExceeded, t2Exceeded, psi, standardizedMeanShift, flags
 const live = monitor.stream();
 live.push(spectrum);                           // { index, q, t2, qExceeded, t2Exceeded, alarm }
-live.report();                                 // compare() of the spectra so far
+live.summary();                                // PSI, mean shift, flags of the spectra so far
 
 // EWMA and CUSUM of prediction residuals (one column per response, null = missing)
 const chart = pw.residualControlChart({ lambda: 0.2 }).fit(referenceResiduals, { target: 0 });
@@ -390,7 +390,10 @@ a.availability;  // per prediction time: the reference values already usable, an
   Q, T² and flags, and per variable the population stability index (PSI,
   smoothed by `pseudoCount`) and the mean shift in calibration SDs, with
   batch flags (`psiThreshold`, `meanShiftThreshold`). The flags are
-  descriptive: no p-values, and PSI depends on the batch size.
+  descriptive: no p-values, and PSI depends on the batch size. A stream
+  checks each spectrum as `compare` does and keeps only running sums and
+  bin counts (not the spectra or their distances), so its memory and the
+  cost of `summary()` do not grow with the number of spectra.
 - **`residualControlChart`** standardises each response by its reference SD
   around its target (the reference mean, or `target`), and charts the EWMA
   with its exact start-up variance (limit `limitMultiplier` SDs of the EWMA)
@@ -1185,7 +1188,12 @@ identifiers. Indices and fold numbers are 0-based.
     clock types, identifiers) before the engine checks the rest, so when an
     input has several errors the first one named can differ from
     PATworks'.
-  - An empty stream's report has NaN PSI and mean shift.
+  - An empty stream's summary has NaN PSI and mean shift.
+  - `numBins` is limited to 2²⁰, and `numBins` × variables to 2²⁰ bins
+    (`patworks:monitoring:TooManyBins`); PATworks has no limit, but beyond
+    it the edges and counts would not fit in a browser's memory.
+  - Option names and table column names ignore case, so two names that
+    differ only in case are refused rather than one silently winning.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as

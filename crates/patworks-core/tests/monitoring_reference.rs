@@ -183,7 +183,7 @@ fn check_monitor(label: &str, cal: &Mat, batches: &Value, case: &Value) -> f64 {
                     assert_eq!(row.q, r.q[done], "stream q equals compare");
                     done += 1;
                 }
-                let report = stream.report(&monitor);
+                let report = stream.summary(&monitor);
                 assert_close(
                     &format!("{name} prefix {rows} psi"),
                     &report.psi,
@@ -199,9 +199,18 @@ fn check_monitor(label: &str, cal: &Mat, batches: &Value, case: &Value) -> f64 {
                     1e-10,
                 );
             }
+            let whole = stream.summary(&monitor);
             assert_eq!(
-                stream.report(&monitor),
-                r,
+                (
+                    whole.psi,
+                    whole.standardized_mean_shift,
+                    whole.batch_bin_counts
+                ),
+                (
+                    r.psi.clone(),
+                    r.standardized_mean_shift.clone(),
+                    r.batch_bin_counts.clone()
+                ),
                 "the whole stream equals compare"
             );
         }

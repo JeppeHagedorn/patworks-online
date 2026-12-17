@@ -15,7 +15,9 @@
 //!
 //! [`MonitorStream`] takes new rows one at a time: each row's Q and T² as it
 //! arrives, and the PSI and mean shift of the rows so far, which equal
-//! `compare` of those rows (the same accumulation, so bit for bit).
+//! `compare` of those rows (the same accumulation, so bit for bit). A stream
+//! keeps only running sums and bin counts (constant memory; its summary
+//! costs O(bins + variables)), not the rows or their distances.
 //!
 //! Where PATworks warns (`patworks:monitoring:LimitFallback`), the fitted
 //! monitor lists the message in `warnings`.
@@ -32,6 +34,11 @@ pub enum LimitMethod {
     /// Order statistics of the in-sample distances.
     Resubstitution,
 }
+
+/// Most histogram bins, per variable and over all variables together (a
+/// bound PATworks does not have: beyond it the edges and counts would not
+/// fit in a browser's memory).
+pub const MAX_BINS: usize = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BatchMonitorOptions {
@@ -77,6 +84,12 @@ impl BatchMonitorOptions {
                 "MATLAB:validators:mustBeGreaterThanOrEqual",
                 "NumBins must be at least 2.",
             );
+        }
+        if self.num_bins > MAX_BINS {
+            return Err(Error::new(
+                "patworks:monitoring:TooManyBins",
+                format!("NumBins must be at most {MAX_BINS} in this port."),
+            ));
         }
         if !(self.confidence > 0.0 && self.confidence < 1.0) {
             return bad(
@@ -288,7 +301,7 @@ fn bins(values: &[f64], num_bins: usize) -> Vec<f64> {
     let (first, last) = (sorted[0], sorted[n - 1]);
     let mut edges = vec![f64::NEG_INFINITY];
     if first != last {
-        let mut interior = Vec::with_capacity(num_bins - 1);
+        let mut interior = Vec::new();
         for k in 1..num_bins {
             // positions = 1 + (n - 1) * k / B (1-based), as MATLAB evaluates it.
             let position = 1.0 + (n as f64 - 1.0) * k as f64 / num_bins as f64;
@@ -478,6 +491,15 @@ impl BatchMonitor {
             }
             None => (1..=p).map(|j| j as f64).collect(),
         };
+        if options.num_bins.saturating_mul(p) > MAX_BINS {
+            return Err(Error::new(
+                "patworks:monitoring:TooManyBins",
+                format!(
+                    "NumBins x variables ({} x {p}) must be at most {MAX_BINS} histogram bins in this port.",
+                    options.num_bins
+                ),
+            ));
+        }
         let (reference_mean, reference_scale) = standardisation(&processed);
         let z = standardise(&processed, &reference_mean, &reference_scale);
         let count = options.num_components.min(n - 1).min(p);
@@ -614,18 +636,35 @@ impl BatchMonitor {
     pub fn compare(&self, x: &Mat) -> Result<BatchReport> {
         let mut stream = self.stream();
         let processed = self.preprocess(x)?;
-        for i in 0..processed.rows {
-            stream.add(self, processed.row(i));
-        }
-        Ok(stream.report(self))
+        let rows: Vec<RowDistances> = (0..processed.rows)
+            .map(|i| stream.add(self, processed.row(i)))
+            .collect();
+        let s = stream.summary(self);
+        Ok(BatchReport {
+            samples: s.samples,
+            reference_samples: s.reference_samples,
+            q: rows.iter().map(|r| r.q).collect(),
+            t2: rows.iter().map(|r| r.t2).collect(),
+            defined_t2: self.defined_t2,
+            q_exceeded: rows.iter().map(|r| r.q_exceeded).collect(),
+            t2_exceeded: rows.iter().map(|r| r.t2_exceeded).collect(),
+            q_limit: self.q_limit,
+            t2_limit: self.t2_limit,
+            psi: s.psi,
+            batch_bin_counts: s.batch_bin_counts,
+            psi_flag: s.psi_flag,
+            standardized_mean_shift: s.standardized_mean_shift,
+            mean_shift_flag: s.mean_shift_flag,
+        })
     }
 
     /// Start a stream of new rows (an empty batch).
     pub fn stream(&self) -> MonitorStream {
         let p = self.num_model_features;
         MonitorStream {
-            q: Vec::new(),
-            t2: Vec::new(),
+            rows: 0,
+            q_exceeded: 0,
+            t2_exceeded: 0,
             sums: vec![0.0; p],
             counts: self
                 .bin_edges
@@ -640,8 +679,9 @@ impl BatchMonitor {
 /// the monitor it was started from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonitorStream {
-    q: Vec<f64>,
-    t2: Vec<f64>,
+    rows: usize,
+    q_exceeded: usize,
+    t2_exceeded: usize,
     sums: Vec<f64>,
     counts: Vec<Vec<usize>>,
 }
@@ -670,15 +710,17 @@ impl MonitorStream {
             self.sums[j] += v;
             self.counts[j][bin_of(&m.bin_edges[j], *v)] += 1;
         }
-        self.q.push(q);
-        self.t2.push(t2);
-        RowDistances {
-            index: self.q.len() - 1,
+        let row = RowDistances {
+            index: self.rows,
             q,
             t2,
             q_exceeded: q > m.q_limit,
             t2_exceeded: t2 > m.t2_limit,
-        }
+        };
+        self.rows += 1;
+        self.q_exceeded += usize::from(row.q_exceeded);
+        self.t2_exceeded += usize::from(row.t2_exceeded);
+        row
     }
 
     /// Add one raw row (preprocessed with the fitted chain first).
@@ -689,17 +731,18 @@ impl MonitorStream {
     }
 
     pub fn len(&self) -> usize {
-        self.q.len()
+        self.rows
     }
 
     pub fn is_empty(&self) -> bool {
-        self.q.is_empty()
+        self.rows == 0
     }
 
-    /// The report of the rows so far, as `compare` of them gives it. With
+    /// The batch-level part of `compare` of the rows so far (PSI, mean
+    /// shift, flags, bin counts) and how many rows exceeded each limit. With
     /// no rows, PSI and mean shift are NaN.
-    pub fn report(&self, m: &BatchMonitor) -> BatchReport {
-        let n = self.q.len();
+    pub fn summary(&self, m: &BatchMonitor) -> StreamSummary {
+        let n = self.rows;
         let p = m.num_model_features;
         let mut psi_values = vec![f64::NAN; p];
         let mut shift = vec![f64::NAN; p];
@@ -715,16 +758,11 @@ impl MonitorStream {
                 shift[j] = (self.sums[j] / n as f64 - m.reference_mean[j]) / m.reference_scale[j];
             }
         }
-        BatchReport {
+        StreamSummary {
             samples: n,
             reference_samples: m.num_samples,
-            q: self.q.clone(),
-            t2: self.t2.clone(),
-            defined_t2: m.defined_t2,
-            q_exceeded: self.q.iter().map(|q| *q > m.q_limit).collect(),
-            t2_exceeded: self.t2.iter().map(|t| *t > m.t2_limit).collect(),
-            q_limit: m.q_limit,
-            t2_limit: m.t2_limit,
+            q_exceeded_count: self.q_exceeded,
+            t2_exceeded_count: self.t2_exceeded,
             psi_flag: psi_values.iter().any(|v| *v > m.options.psi_threshold),
             psi: psi_values,
             batch_bin_counts: self.counts.clone(),
@@ -734,6 +772,21 @@ impl MonitorStream {
             standardized_mean_shift: shift,
         }
     }
+}
+
+/// The batch-level statistics of a stream's rows so far.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamSummary {
+    pub samples: usize,
+    pub reference_samples: usize,
+    /// Rows above the Q and the T² limit.
+    pub q_exceeded_count: usize,
+    pub t2_exceeded_count: usize,
+    pub psi: Vec<f64>,
+    pub batch_bin_counts: Vec<Vec<usize>>,
+    pub psi_flag: bool,
+    pub standardized_mean_shift: Vec<f64>,
+    pub mean_shift_flag: bool,
 }
 
 #[cfg(test)]
@@ -884,6 +937,26 @@ mod tests {
     }
 
     #[test]
+    fn too_many_bins_are_refused_before_allocating() {
+        let o = BatchMonitorOptions {
+            num_bins: usize::MAX,
+            ..Default::default()
+        };
+        assert_eq!(
+            BatchMonitor::fit(&o, &data(), None).unwrap_err().id,
+            "patworks:monitoring:TooManyBins"
+        );
+        let o = BatchMonitorOptions {
+            num_bins: MAX_BINS / 2,
+            ..Default::default()
+        };
+        assert_eq!(
+            BatchMonitor::fit(&o, &data(), None).unwrap_err().id,
+            "patworks:monitoring:TooManyBins"
+        );
+    }
+
+    #[test]
     fn stream_equals_compare_of_the_rows_so_far() {
         let x = data();
         let monitor = BatchMonitor::fit(&options(2), &x, None).unwrap();
@@ -899,8 +972,19 @@ mod tests {
             let prefix = monitor
                 .compare(&shifted.select_rows(&(0..=i).collect::<Vec<_>>()))
                 .unwrap();
-            assert_eq!(stream.report(&monitor), prefix);
+            let summary = stream.summary(&monitor);
+            assert_eq!(summary.psi, prefix.psi);
+            assert_eq!(
+                summary.standardized_mean_shift,
+                prefix.standardized_mean_shift
+            );
+            assert_eq!(summary.batch_bin_counts, prefix.batch_bin_counts);
+            assert_eq!(
+                summary.q_exceeded_count,
+                prefix.q_exceeded.iter().filter(|b| **b).count()
+            );
             assert_eq!(row.q, prefix.q[i]);
+            assert_eq!(row.t2.to_bits(), prefix.t2[i].to_bits());
         }
     }
 }
