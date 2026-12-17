@@ -1062,8 +1062,11 @@ script, and nothing carries over between runs. Inside a script:
   `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
 - `select("T2")` selects a beer on the page;
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
-  spectra…*): text as a string, SPC and other binary files as a
-  `Uint8Array`.
+  spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON
+  sidecars); SPC (`.spc`), OPUS (`.opus`, `.0`, `.1`, …, or any file that
+  starts with the OPUS signature), MRSpectra (`.mrspectra`) and other binary
+  files as a `Uint8Array`, which is what `fromSPC`, `fromOPUS` and
+  `fromMRSpectra` take.
 
 Runtime errors show the line (syntax errors cannot, as the browser reports
 them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
@@ -1116,10 +1119,15 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   is not a file (`NO_TEXT`).
 - Files in the script cell are read as UTF-8, as UTF-16 when they start with
   a byte-order mark (Excel's "Unicode Text"), and otherwise as Windows-1252,
-  which the cell then says (once, naming the files). SPC files (`.spc`)
-  reach a script as bytes, a `Uint8Array`, and so does any other file that
-  is neither valid UTF-8 nor UTF-16 with a byte-order mark and holds a NUL
-  byte; such files are listed with "bytes". Control characters alone do not
+  which the cell then says (once, naming the files). SPC (`.spc`), OPUS
+  (`.opus` and numbered names, `.0`, `.1`, …, `.12`) and MRSpectra
+  (`.mrspectra`) files reach a script as bytes, a `Uint8Array`, whatever
+  their contents (a `.mrspectra` binary can happen to be valid UTF-8); so
+  does a file of any name that starts with the OPUS signature, and any other
+  file that is neither valid UTF-8 nor UTF-16 with a byte-order mark and
+  holds a NUL byte; such files are listed with "bytes". A text file with a
+  numbered name (`notes.1`) therefore arrives as bytes too:
+  `new TextDecoder().decode(files["notes.1"])` reads it. Control characters alone do not
   make a file binary: valid UTF-8 is text. Files may be up to 32 MB, 64 MB
   in all.
 
@@ -1143,8 +1151,8 @@ console.log(cv.rmse);
 ### In the page
 
 *Open spectra…* (at the top) opens such a file in the page itself, from Files
-on an iPad (JCAMP-DX and SPC files open there too, with a reference table:
-see below): every chart, tile, the selection, blind mode, the CSV export, the
+on an iPad (JCAMP-DX, SPC, OPUS and MRSpectra files open there too, with a
+reference table: see below): every chart, tile, the selection, blind mode, the CSV export, the
 code panel and *Save analysis* then work on it, with its own ids, response
 name and unit. The axis may run either way (wavenumbers high to low are drawn
 that way); the window presets are beer's, so only *Full* is offered. A file
@@ -1262,7 +1270,8 @@ const data = pw.datasets.withReferences(spectra, files["refs.csv"], { name: "ref
   `dataset.source` (`files`, `spectra`). Times are `yyyy-mm-ddThh:mm:ss.sss`
   without a zone (the file's clock): JCAMP-DX `##LONG DATE=`, the SPC file
   date, and per SPC subfile the file date plus its Z offset when Z is a
-  time (`zOffsetSeconds`), to the millisecond; `null` when there is none or
+  time (`zOffsetSeconds`), to the millisecond (further digits cut off,
+  never rounded up, as for OPUS); `null` when there is none or
   it is not a real date. A year outside 0000-9999 (a Z offset of centuries)
   is written in ISO 8601's expanded form, sign and six digits
   (`+014702-05-15T22:27:08.000`, `-001143-12-31T00:24:28.000`), as PATworks
@@ -1333,12 +1342,29 @@ file names).
 
 *Open spectra…* takes several files at once (on an iPad: *Select* in the
 Files picker, then the files). One CSV file alone opens as always (above).
-Otherwise pick JCAMP-DX (`.jdx`, `.dx`, `.jcamp`) and SPC (`.spc`) files
-together with exactly one reference table (`.csv`, `.tsv`, `.txt`); the
-kind of each file is decided by its extension. JCAMP-DX and SPC files may be
-mixed when their axes are identical. The page then works on them as on a
-CSV file: its own ids, the response and unit from the table's header, the
-axis and its unit from the files (*Window (nm)*), groups from the table.
+Otherwise pick instrument files together with exactly one reference table
+(`.csv`, `.tsv`, `.txt`): JCAMP-DX (`.jdx`, `.dx`, `.jcamp`), SPC
+(`.spc`), Bruker OPUS (`.0`, `.1`, … or `.opus`) and MRSpectra (each
+binary with its sidecar: `run1.mrspectra` with `run1.json`; see below).
+The kind of each file is decided by its extension, and a file of another
+name that starts with the OPUS signature is OPUS. Its contents are checked
+against that kind before any reader runs: an OPUS file starts with the OPUS
+signature, an SPC file has an SPC version byte, a JCAMP-DX file is text of
+`##`-labelled lines, and an MRSpectra binary (float32 values, no signature)
+looks like neither text nor another format. Files of different formats may
+be mixed when their axes are identical, value for value and in unit (JCAMP-DX
+in `1/CM` with OPUS in `WN`, say): each format is read by its reader and the
+results stacked, in the order JCAMP-DX, SPC, OPUS, MRSpectra. The page then
+works on them as on a CSV file: its own ids, the response and unit from the
+table's header, the axis and its unit from the files (*Window (nm)*,
+*Window (cm^-1)*), groups from the table.
+
+The page takes no reader options. OPUS files are read as `fromOPUS` reads
+them without options: the block PATworks' priority picks (absorbance over
+single channels, a processed block over the original), which must be the
+same in every file; the line under the buttons names it. MRSpectra files are
+read as `fromMRSpectra` reads them: a point that is not finite in some
+spectrum is left out of every spectrum, and the line says how many were.
 
 The line under the buttons says what was opened, how many spectra matched by
 file name, and how many rows of the table had no spectrum (they are ignored,
@@ -1347,10 +1373,26 @@ up to five named). It refuses, changing nothing:
 - spectra without a reference table, explaining the table's format and that
   spectra alone can be explored in the script cell;
 - spectra without a row in the table, naming up to five;
-- files on different axes, with the reader's message (for JCAMP-DX with SPC:
-  "the JCAMP-DX and SPC spectra are not on one axis, and spectra are never
-  resampled. The spectra of d.spc have a different axis (102 points, 1100 to
-  1302 nm) from those of 6 JCAMP-DX files (101 points, 1100 to 1300 nm). …");
+- files on different axes, with the reader's message (for files of two
+  formats, which ones: "the JCAMP-DX and SPC spectra are not on one axis,
+  and spectra are never resampled. The spectra of d.spc have a different
+  axis (102 points, 1100 to 1302 nm) from those of 6 JCAMP-DX files (101
+  points, 1100 to 1300 nm). …");
+- two spectra with one id, saying of which formats (a JCAMP-DX file
+  exported from OPUS often keeps the OPUS file's name as its title: "two
+  spectra have the id "k1.0" (a JCAMP-DX and an OPUS spectrum), and each
+  spectrum needs its own. …"), and a table that names a spectrum twice
+  (`DUPLICATE_ID: protein.csv: The id "t01" appears on line 2 and line
+  14.`);
+- a file that is not what its extension says ("t01.0 is not an OPUS file: it
+  does not start with the OPUS signature (0A 0A FE FE); it looks like
+  JCAMP-DX text.");
+- an MRSpectra binary without its sidecar, or a JSON file that is not the
+  sidecar of a binary picked with it (a saved analysis opens with *Open
+  analysis…*);
+- OPUS files whose automatic choice differs (an absorbance and a
+  transmittance file), pointing to `fromOPUS(…, { block })` in the script
+  cell;
 - more than one table, a file of another kind or two files of one name;
 - a file a reader refuses, or a table that breaks the format, with the
   error code and message (`AMBIGUOUS_RESPONSE: refs.csv: Several columns
@@ -1358,12 +1400,14 @@ up to five named). It refuses, changing nothing:
 - as for CSV: missing values, fewer than 6 calibration rows, fewer than 10
   points per spectrum;
 - files over 32 MB, more than 64 MB in all, or more than a reader takes
-  (64 MB of JCAMP-DX, 64 MB of SPC), checked before any file is read.
+  (64 MB each of JCAMP-DX, SPC, OPUS and MRSpectra; an MRSpectra sidecar
+  16.8 MB), checked before any file is read.
 
 Every file is attached to the script cell as a script sees it (text, or
-bytes for SPC), and the page builds its dataset from exactly those values
-with the calls its generated script makes (`fromJCAMP`, `fromSPC`, `stack`
-if both, `withReferences`), so *Use the settings above* followed by *Run*
+bytes for SPC, OPUS and MRSpectra binaries), and the page builds its
+dataset from exactly those values with the calls its generated script makes
+(`fromJCAMP`, `fromSPC`, `fromOPUS`, `fromMRSpectra`, `stack` if more than
+one, `withReferences`), so *Use the settings above* followed by *Run*
 reproduces the page's numbers. JCAMP-DX files are therefore decoded as the
 script cell decodes text (UTF-8, else Windows-1252; bytes, and so the
 reader's ISO-8859-1 rule, only for a file that is not UTF-8 and holds a NUL
@@ -1381,18 +1425,22 @@ to continue).
 
 *Open spectra…* lists the extensions and MIME types it expects, and
 `application/octet-stream` as well: iPadOS filters the Files picker by type
-identifiers, and `.jdx` and `.spc` have no registered ones, so without that
-catch-all they could be greyed out. Files of other kinds can therefore be
-picked, and are refused by name. `node tools/page_fixtures.mjs <folder>`
+identifiers, and `.jdx`, `.spc`, `.0`–`.9`, `.opus` and `.mrspectra` have
+no registered ones, so without that catch-all they could be greyed out (and
+an OPUS file numbered `.10` or beyond is not listed at all). Files of other
+kinds can therefore be picked, and are refused by name, unless they start
+with the OPUS signature. `node tools/page_fixtures.mjs <folder>`
 writes the synthetic sets `tools/check_page.mjs` opens, to try on a device.
 
 ## Your own spectra (OPUS, MRSpectra and tidy tables)
 
-Three more readers, from code (the page does not open these files yet).
-The script cell hands an OPUS file to a script as a `Uint8Array` (its
-signature is never valid UTF-8); a `.mrspectra` binary reaches a script as
-bytes too unless its contents happen to be valid UTF-8, and `fromMRSpectra`
-refuses such text (`NO_BYTES`) rather than misread it:
+Three more readers. *Open spectra…* opens OPUS and MRSpectra files with a
+reference table, alone or mixed with JCAMP-DX and SPC (see *In the page*
+above); tidy tables are read from code. The script cell hands OPUS and
+MRSpectra files to a script as a `Uint8Array` (by name, `.opus`, `.0`, `.1`,
+… and `.mrspectra`, or by the OPUS signature), and the JSON sidecars as
+text; `fromMRSpectra` refuses a binary given as text (`NO_BYTES`) rather
+than misread it:
 
 ```js
 // Bruker OPUS (.0, .1, ..., .opus): one block of each file is one row.

@@ -297,7 +297,7 @@ export function readSpc(bytes, options = {}) {
   const zCode = r.u8(30);
   const zSeconds = Z_SECONDS[zCode];
   for (const sub of subfiles) {
-    // The file time plus Z when Z is a time, to the millisecond (null when
+    // The file time plus Z when Z is a time, to the millisecond, the rest cut off (null when
     // the sum is outside what a Date can hold; the offset is kept).
     const offset = zSeconds !== undefined ? sub.z * zSeconds : NaN;
     sub.zOffsetSeconds = Number.isFinite(offset) ? offset : null;
