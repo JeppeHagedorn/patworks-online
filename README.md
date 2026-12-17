@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 395 kB of WebAssembly (155 kB gzipped) and 73 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB.) |
+| How big is it? | 478 kB of WebAssembly (182 kB gzipped) and 111 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio 42 kB and the raw PLS2 binding 41 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -133,6 +133,49 @@ const template = pw.pipeline(
 // pw.step("SavGol", { ... }) by PATworks class name.
 ```
 
+A pipeline ends with one of three models, all fitted, predicted and
+cross-validated the same way:
+
+```js
+pw.pls({ components: 4, scale: false })     // PLS1 (IKPLS algorithm 1)
+pw.pcr({ components: 6, scale: false, fitIntercept: true })  // principal component regression
+pw.mlr({ scale: false, fitIntercept: true })                // multiple linear regression
+
+const cv = await pw.crossValidate(pw.pipeline(pw.msc(), pw.pcr({ components: 10 })), cal, { folds: 5 });
+cv.rmse;            // RMSECV with 10 components
+cv.rmsecv;          // RMSECV with 1..10 components (one fit per fold); also cv.rmsec
+cv.bestComponents;  // the count with the lowest RMSECV
+
+const fitted = await pw.pipeline(pw.snv(), pw.selectRange({ start: 1100, end: 1700 }), pw.pls({ components: 5 })).fit(cal);
+const vip = await fitted.vip();               // { scores, axis, columns, selected, threshold: 1 }
+const sr = await fitted.selectivityRatio();   // { threshold: 1, center: true }
+vip.selected.axis;  // wavelengths with VIP > 1; vip.selected.columns indexes the raw spectra
+```
+
+`pcr()` ports `patworks.regression.PCR` (one response): components above
+the numerical rank of the calibration rows are refused
+(`COMPONENTS_UNAVAILABLE`), and its components are nested, so the RMSECV
+curve costs one fit per fold, as for PLS. `fitted.diagnostics()` reads a PCR
+as the PCA of the (preprocessed) spectra it regresses on. `mlr()` ports
+`patworks.regression.MLR` (one response): least squares, minimum-norm on the
+numerical rank; with more variables than calibration rows it reproduces the
+calibration references exactly and `fitted.warnings` says so (`fitted.rank`
+gives the rank), so select a few variables first. It has no components
+(`crossValidate` gives one RMSECV, `bestComponents` is null) and no
+diagnostics (`UNSUPPORTED_MODEL`). `fitted.vip()` and
+`fitted.selectivityRatio()` port `VIPSelector` and `SRSelector` for a fitted
+`pls()` pipeline: one score per variable reaching the model (so per
+wavelength of a `selectRange`), the variables strictly above `threshold`
+(default 1) in `selected`; other models are refused (`UNSUPPORTED_MODEL`).
+The selectivity ratio is computed on the preprocessed calibration rows.
+
+PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
+is a raw binding only, `Pls2Model` in `web/pkg/patworks_wasm.js`: `fit(X, Y,
+rows, cols, responses, components, scale, algorithm)` with Y a row-major
+rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
+`scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
+A dataset carries one response, so `pipeline()` has no PLS2 model.
+
 `crossValidate` refits MSC and the scalers inside every training fold;
 `fitted.predict` applies the steps fitted on the calibration rows. A
 misspelt option is an error naming the options the step takes
@@ -232,6 +275,13 @@ as a ratio to its limit; the limits are:
   linear percentile of the calibration rows;
 - **DModX** (SIMCA) with its F limit, calibration rows with the workset
   correction √(N/(N − A − 1)).
+
+For a `pcr()` pipeline the model space is the PCA of the preprocessed
+calibration spectra the regression uses (its scores, score variances
+s²/(N − 1), and residuals in the units of the spectra, scaled back when the
+PCR autoscales); PATworks ports no PCR diagnostics, so this follows its PCA
+detectors. An `mlr()` pipeline has no scores or X residual, and
+`diagnostics()` refuses it (`UNSUPPORTED_MODEL`).
 
 These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and
 `Leverage`, with PATworks' departures from the chemotools originals. All
@@ -541,7 +591,10 @@ node tools/check_glucose.mjs
 - `tools/check_wasm.mjs` runs the built module under Node, through the same
   `web/analysis.js` the page uses, against the Python reference, and prints
   timings; then the public API on the handoff's Appendix A fixtures and its
-  typed errors.
+  typed errors; then `pcr()`, `mlr()`, VIP and selectivity ratio, PCR
+  diagnostics and the raw `Pls2Model` against
+  `tools/make_model_api_reference.py`, with SNV and with MSC refitted in
+  every fold, and their refusals.
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
@@ -580,15 +633,19 @@ node tools/check_glucose.mjs
 | `preprocess` | `preprocessing.*` (17 classes) | `SNV`, `MSC`, `SavGol`, `NorrisWilliamsDerivative`, `PolynomialBaseline`, `LinearBaseline`, `VectorNormalizer`, `RangeNormalizer`, `StandardScaler`, `ParetoScaler`, `MeanCenter`, `NonNegativeClip`, `MeanFilter`, `MedianFilter`, `IntensityConverter`, `IndexSelector`, `RangeSelector`, with PATworks' options, defaults, padding modes and error identifiers. All 100 cases of these classes in PATworks' `upstream_reference.json` pass at `ReferenceTest`'s tolerances, and 75 more cases on beer spectra agree with SciPy, NumPy and scikit-learn to 4·10⁻¹⁴. |
 | `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, scaling) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
-| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. |
+| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. Raw WebAssembly binding `Pls2Model` (no JS pipeline: datasets carry one response). |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
 | `topsvd` | (none: a faster route to the same PCA) | Leading singular triplets: cross-product, tridiagonalisation, bisection, inverse iteration, Rayleigh–Ritz on the data. |
 | `splits` | `modelSelection.makeSplits` | Venetian blinds, contiguous blocks, leave-one-out and shuffled k-fold, row-wise. |
-| `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. |
+| `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. One fold loop for PLS1, PCR (nested components) and MLR (one value). |
+| `pcr` | `regression.PCR` | One response, `FitIntercept`, `Scale`, refuses components above the numerical rank; predictions and coefficients for every leading component count. JS: `pw.pcr()`. |
+| `mlr` | `regression.MLR`, `linearSolve.m` | One response, `FitIntercept`, `Scale`, minimum-norm least squares on the numerical rank. JS: `pw.mlr()`. |
+| `linear` | `regression.internal.LinearRegressor` | Centring, scaling and prediction shared by PCR and MLR. |
+| `feature_selection` | `featureSelection.VIPSelector`, `SRSelector` | VIP and selectivity ratio of a PLS1 model, strictly-above-threshold selection. JS: `fitted.vip()`, `fitted.selectivityRatio()`. |
 | `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
 | `metrics` | `metrics.rmse`, `metrics.r2` | Plus bias. R² follows `metrics.evaluate`: NaN below two samples, 1 or 0 for constant truth. |
-| `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA and PLS models (one or more responses); limits as above. |
+| `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA, PLS (one or more responses) and PCR models (PCR read as the PCA of its X); limits as above. |
 | `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 
@@ -670,6 +727,13 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_handoff_reference.py`: the handoff's own NumPy oracle (PLS1 by
   successive deflation, a different algorithm from the port's IKPLS), with
   every beer and glucose prediction at full precision.
+- `crates/patworks-core/tests/fixtures/model_api_reference.json` is written
+  by `tools/make_model_api_reference.py` (NumPy SVD and least squares, NumPy
+  NIPALS checked against `ikpls==6.1.2`, scikit-learn PCA, `scipy.stats`):
+  PCR and MLR cross-validated on beer after SNV and with MSC refitted in
+  every fold, VIP and selectivity ratio after SNV and a 1100–1700 nm window,
+  PCR outlier statistics, and PLS2 with three responses; read by
+  `tools/check_wasm.mjs`.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

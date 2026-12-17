@@ -1,4 +1,4 @@
-//! Outlier statistics and their limits for PCA and PLS models: Hotelling T²,
+//! Outlier statistics and their limits for PCA, PLS and PCR models: Hotelling T²,
 //! Q residuals, DModX and leverage. Port of `patworks.outliers.HotellingT2`,
 //! `QResiduals`, `DModX` and `Leverage` (with PATworks' departures from the
 //! chemotools originals: N - 1 score variances for every model, the exact
@@ -7,10 +7,18 @@
 //! A detector is fitted on calibration rows `xcal` already in the model's
 //! input space (after any preprocessing) and then scores any rows. Each
 //! statistic is compared with its `critical_value`; larger is worse.
+//!
+//! A PCR model ([`Latent::Pcr`]) is read as the PCA of X it regresses on:
+//! its scores, unit loadings and score variances `s^2 / (N - 1)` (PCA's
+//! `ExplainedVariance`), with the residual in original units,
+//! `X - ((T V') .* XScale + XMean)`. Centred and unscaled, this is exactly
+//! PCA of the same rows. PATworks ports no PCR diagnostics; this follows
+//! its PCA and PLS detectors.
 
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
 use crate::pca::Pca;
+use crate::pcr::Pcr;
 use crate::pls::Pls;
 use crate::pls2::Pls2;
 use crate::specfun::{beta_inc_inv, chi2_quantile, f_quantile, norm_ppf};
@@ -22,6 +30,8 @@ pub enum Latent<'a> {
     Pls(&'a Pls),
     /// PLS with one or more responses (`pls2::Pls2`).
     Pls2(&'a Pls2),
+    /// Principal component regression: the PCA of X it regresses on.
+    Pcr(&'a Pcr),
 }
 
 impl Latent<'_> {
@@ -30,6 +40,7 @@ impl Latent<'_> {
             Latent::Pca(m) => m.mean.len(),
             Latent::Pls(m) => m.x_mean.len(),
             Latent::Pls2(m) => m.x_mean.len(),
+            Latent::Pcr(m) => m.x_mean.len(),
         }
     }
 
@@ -38,6 +49,7 @@ impl Latent<'_> {
             Latent::Pca(m) => m.num_components,
             Latent::Pls(m) => m.num_components,
             Latent::Pls2(m) => m.num_components,
+            Latent::Pcr(m) => m.num_components,
         }
     }
 
@@ -47,6 +59,7 @@ impl Latent<'_> {
             Latent::Pca(m) => m.num_samples,
             Latent::Pls(m) => m.x_scores.rows,
             Latent::Pls2(m) => m.x_scores.rows,
+            Latent::Pcr(m) => m.num_samples,
         }
     }
 
@@ -55,6 +68,7 @@ impl Latent<'_> {
             Latent::Pca(m) => m.transform(x),
             Latent::Pls(m) => m.transform(x),
             Latent::Pls2(m) => m.transform(x),
+            Latent::Pcr(m) => m.transform(x),
         }
     }
 
@@ -80,6 +94,20 @@ impl Latent<'_> {
                 out
             }
             Latent::Pls2(m) => m.inverse_transform(&scores)?,
+            Latent::Pcr(m) => {
+                // (T V') .* XScale + XMean, V the unit loadings.
+                let a = m.num_components;
+                let p = m.x_mean.len();
+                let mut out = Mat::zeros(x.rows, p);
+                for i in 0..x.rows {
+                    let t = &scores.data[i * a..(i + 1) * a];
+                    for (j, o) in out.row_mut(i).iter_mut().enumerate() {
+                        let value: f64 = (0..a).map(|c| t[c] * m.x_loadings.data[j * a + c]).sum();
+                        *o = value * m.x_scale[j] + m.x_mean[j];
+                    }
+                }
+                out
+            }
         };
         let mut residual = x.clone();
         for (r, b) in residual.data.iter_mut().zip(&rebuilt.data) {
@@ -94,6 +122,7 @@ impl Latent<'_> {
             Latent::Pca(m) => m.explained_variance.clone(),
             Latent::Pls(m) => column_variances(&m.x_scores),
             Latent::Pls2(m) => column_variances(&m.x_scores),
+            Latent::Pcr(m) => m.explained_variance.clone(),
         }
     }
 
@@ -642,5 +671,54 @@ mod tests {
             "patworks:outliers:TooFewSamples"
         );
         assert!(Mat::new(1 << 31, 2, vec![]).is_err());
+    }
+
+    #[test]
+    fn centred_unscaled_pcr_reads_as_the_pca_of_x() {
+        use crate::linear::RegressionOptions;
+        let (n, p) = (25, 12);
+        let x = Mat::new(n, p, noise(n, p, 7)).unwrap();
+        let y: Vec<f64> = (0..n).map(|i| x.get(i, 0) - 2.0 * x.get(i, 3)).collect();
+        let other = Mat::new(6, p, noise(6, p, 8)).unwrap();
+        let pca = Pca::fit(&x, Some(3)).unwrap();
+        let pcr = Pcr::fit(&x, &y, 3, RegressionOptions::default()).unwrap();
+        let close = |a: &[f64], b: &[f64]| {
+            assert_eq!(a.len(), b.len());
+            for (u, v) in a.iter().zip(b) {
+                assert!((u - v).abs() <= 1e-10 * (1.0 + v.abs()), "{u} vs {v}");
+            }
+        };
+        let (a, b) = (Latent::Pca(&pca), Latent::Pcr(&pcr));
+        let t2 = |m| HotellingT2::fit(m, 0.95).unwrap();
+        close(
+            &t2(a).statistics(a, &other).unwrap(),
+            &t2(b).statistics(b, &other).unwrap(),
+        );
+        assert_eq!(t2(a).prediction_limit, t2(b).prediction_limit);
+        close(
+            &QResiduals::limits(a, &x, 0.95).unwrap(),
+            &QResiduals::limits(b, &x, 0.95).unwrap(),
+        );
+        let q = |m| QResiduals::fit(m, &x, QLimit::JacksonMudholkar, 0.95).unwrap();
+        close(
+            &q(a).statistics(a, &other).unwrap(),
+            &q(b).statistics(b, &other).unwrap(),
+        );
+        let d = |m| DModX::fit(m, &x, true, 0.95).unwrap();
+        close(
+            &d(a).statistics(a, &x, true).unwrap(),
+            &d(b).statistics(b, &x, true).unwrap(),
+        );
+        // Scaled PCR: the residual is in original units, zero with every component.
+        let scaled = RegressionOptions {
+            fit_intercept: true,
+            scale: true,
+        };
+        let full = Pcr::fit(&x, &y, p, scaled).unwrap();
+        let q_full = QResiduals::fit(Latent::Pcr(&full), &x, QLimit::Percentile, 0.95)
+            .unwrap()
+            .statistics(Latent::Pcr(&full), &other)
+            .unwrap();
+        assert!(q_full.iter().all(|v| *v < 1e-25), "{q_full:?}");
     }
 }

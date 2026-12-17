@@ -33,7 +33,9 @@
 //!   exactly the first `a` terms of this one, as a refit with
 //!   `NumComponents = a` would give.
 //!
-//! Not ported: several responses, `NJobs`, `diagnostics` and `score`.
+//! Not ported: several responses, `NJobs`, `diagnostics` and `score`. The
+//! outlier detectors read a PCR as the PCA of its X instead
+//! ([`crate::outliers::Latent::Pcr`], an addition).
 
 use crate::error::{Error, Result};
 use crate::linear::{self, RegressionOptions};

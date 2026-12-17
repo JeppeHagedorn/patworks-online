@@ -17,6 +17,30 @@ fn matrix(x: &[f64], rows: usize, cols: usize) -> Result<Mat, JsError> {
     Mat::new(rows, cols, x.to_vec()).map_err(js_error)
 }
 
+/// A count given as a JS number (f64, so that 2^32 + 2 cannot wrap to 2 at
+/// the boundary): a whole number of at least `minimum`.
+fn whole(name: &str, value: f64, minimum: usize) -> Result<usize, JsError> {
+    if !(value.is_finite() && value >= minimum as f64 && value.fract() == 0.0) {
+        return Err(js_error(core::Error::new(
+            "MATLAB:validators:mustBeInteger",
+            format!("{name} must be a whole number of at least {minimum}; got {value}."),
+        )));
+    }
+    // Above usize::MAX it exceeds any count of rows: the engine refuses it.
+    Ok(if value > usize::MAX as f64 {
+        usize::MAX
+    } else {
+        value as usize
+    })
+}
+
+fn regression_options(fit_intercept: bool, scale: bool) -> core::RegressionOptions {
+    core::RegressionOptions {
+        fit_intercept,
+        scale,
+    }
+}
+
 /// Crate version, to check that the page and the module match.
 #[wasm_bindgen]
 pub fn version() -> String {
@@ -460,6 +484,61 @@ pub fn cross_validate_pipeline(
     .map_err(js_error)
 }
 
+/// Cross-validate the preprocessing chain `steps_json` followed by `model`:
+/// "pls" (1..`max_components` latent variables; `fit_intercept` must be
+/// true), "pcr" (1..`max_components` principal components) or "mlr" (no
+/// components: `max_components` must be 1). As `crossValidatePipeline`, which
+/// is this with "pls": the same fold loop, with steps that learn from the
+/// data fitted inside every training fold.
+#[wasm_bindgen(js_name = crossValidateModel)]
+#[allow(clippy::too_many_arguments)]
+pub fn cross_validate_model(
+    steps_json: &str,
+    model: &str,
+    x: &[f64],
+    y: &[f64],
+    rows: usize,
+    cols: usize,
+    axis: &[f64],
+    fold_ids: &[u32],
+    max_components: f64,
+    fit_intercept: bool,
+    scale: bool,
+) -> Result<CvOutput, JsError> {
+    let model = match model {
+        "pls" if fit_intercept => core::CvModel::Pls { scale },
+        "pls" => {
+            return Err(js_error(core::Error::new(
+                "patworks:regression:InvalidOption",
+                "PLS is always mean-centred: fit_intercept must be true.",
+            )))
+        }
+        "pcr" => core::CvModel::Pcr(regression_options(fit_intercept, scale)),
+        "mlr" => core::CvModel::Mlr(regression_options(fit_intercept, scale)),
+        other => {
+            return Err(js_error(core::Error::new(
+                "patworks:modelSelection:UnknownModel",
+                format!("Unknown model \"{other}\" (pls, pcr or mlr)."),
+            )))
+        }
+    };
+    let max_components = whole("max_components", max_components, 1)?;
+    let steps = parse_steps(steps_json)?;
+    let ids: Vec<usize> = fold_ids.iter().map(|id| *id as usize).collect();
+    let axis = if axis.is_empty() { None } else { Some(axis) };
+    core::pipeline::cross_validate_pipeline(
+        &matrix(x, rows, cols)?,
+        y,
+        axis,
+        &steps,
+        &ids,
+        &model,
+        max_components,
+    )
+    .map(CvOutput)
+    .map_err(js_error)
+}
+
 fn mbsd_options(
     block_size: usize,
     statistic: &str,
@@ -866,6 +945,423 @@ impl PcaModel {
         let cols = self.0.mean.len();
         outliers_of(
             core::outliers::Latent::Pca(&self.0),
+            &matrix(x, rows, cols)?,
+            &matrix(other, other_rows, cols)?,
+            confidence,
+        )
+    }
+}
+
+/// Feature scores of a fitted model with the variables kept by a threshold.
+/// Port of `patworks.featureSelection.VIPSelector` and `SRSelector`.
+#[wasm_bindgen]
+pub struct FeatureScores(core::FeatureSelection);
+
+#[wasm_bindgen]
+impl FeatureScores {
+    /// One score per variable (`FeatureScores`).
+    #[wasm_bindgen(getter)]
+    pub fn scores(&self) -> Vec<f64> {
+        self.0.feature_scores.clone()
+    }
+
+    /// 1 where the score is strictly above the threshold (`SupportMask`);
+    /// a NaN score is never kept.
+    #[wasm_bindgen(getter)]
+    pub fn support(&self) -> Vec<u8> {
+        self.0.support_mask.iter().map(|k| u8::from(*k)).collect()
+    }
+}
+
+#[wasm_bindgen]
+impl PlsModel {
+    /// Variable importance in projection of every variable, over all fitted
+    /// components, with the variables above `threshold` (PATworks default 1).
+    pub fn vip(&self, threshold: f64) -> Result<FeatureScores, JsError> {
+        core::VipSelector::new(threshold)
+            .and_then(|s| s.select(&self.0))
+            .map(FeatureScores)
+            .map_err(js_error)
+    }
+
+    /// Selectivity ratio of every variable on the rows `x` (normally the
+    /// calibration rows the model was fitted on), centred on their own
+    /// column means when `center`, with the variables above `threshold`.
+    #[wasm_bindgen(js_name = selectivityRatio)]
+    pub fn selectivity_ratio(
+        &self,
+        x: &[f64],
+        rows: usize,
+        threshold: f64,
+        center: bool,
+    ) -> Result<FeatureScores, JsError> {
+        let x = matrix(x, rows, self.0.x_mean.len())?;
+        core::SrSelector::new(threshold, center)
+            .and_then(|s| s.fit(&self.0, &x))
+            .map(FeatureScores)
+            .map_err(js_error)
+    }
+}
+
+/// Fitted principal component regression. Port of `patworks.regression.PCR`
+/// (one response); components are nested, so any count up to the fitted one
+/// can be read from one fit.
+#[wasm_bindgen]
+pub struct PcrModel(core::Pcr);
+
+#[wasm_bindgen]
+impl PcrModel {
+    /// Fit `num_components` principal components of the rows of `x` and
+    /// regress `y` on their scores. More components than the numerical rank
+    /// of the centred (scaled) `x` are refused.
+    pub fn fit(
+        x: &[f64],
+        y: &[f64],
+        rows: usize,
+        cols: usize,
+        num_components: f64,
+        fit_intercept: bool,
+        scale: bool,
+    ) -> Result<PcrModel, JsError> {
+        let count = whole("num_components", num_components, 1)?;
+        core::Pcr::fit(
+            &matrix(x, rows, cols)?,
+            y,
+            count,
+            regression_options(fit_intercept, scale),
+        )
+        .map(PcrModel)
+        .map_err(js_error)
+    }
+
+    #[wasm_bindgen(getter, js_name = numComponents)]
+    pub fn num_components(&self) -> usize {
+        self.0.num_components
+    }
+
+    /// n x A calibration scores, row-major.
+    #[wasm_bindgen(getter)]
+    pub fn scores(&self) -> Vec<f64> {
+        self.0.x_scores.data.clone()
+    }
+
+    /// p x A unit loadings, row-major.
+    #[wasm_bindgen(getter)]
+    pub fn loadings(&self) -> Vec<f64> {
+        self.0.x_loadings.data.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = singularValues)]
+    pub fn singular_values(&self) -> Vec<f64> {
+        self.0.singular_values.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = explainedVariance)]
+    pub fn explained_variance(&self) -> Vec<f64> {
+        self.0.explained_variance.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = explainedVarianceRatio)]
+    pub fn explained_variance_ratio(&self) -> Vec<f64> {
+        self.0.explained_variance_ratio.clone()
+    }
+
+    /// Calibration column means (zeros without intercept).
+    #[wasm_bindgen(getter, js_name = xMean)]
+    pub fn x_mean(&self) -> Vec<f64> {
+        self.0.x_mean.clone()
+    }
+
+    /// Column standard deviations, or ones without scaling.
+    #[wasm_bindgen(getter, js_name = xScale)]
+    pub fn x_scale(&self) -> Vec<f64> {
+        self.0.x_scale.clone()
+    }
+
+    /// Regression coefficients in original units with `components` components.
+    pub fn coef(&self, components: f64) -> Result<Vec<f64>, JsError> {
+        self.0
+            .coef_with(whole("components", components, 1)?)
+            .map_err(js_error)
+    }
+
+    /// Intercept with `components` components:
+    /// `prediction = x . coef(components) + intercept(components)`.
+    pub fn intercept(&self, components: f64) -> Result<f64, JsError> {
+        self.0
+            .intercept_with(whole("components", components, 1)?)
+            .map_err(js_error)
+    }
+
+    /// Predictions of `rows` samples with `components` components.
+    pub fn predict(&self, x: &[f64], rows: usize, components: f64) -> Result<Vec<f64>, JsError> {
+        let components = whole("components", components, 1)?;
+        self.0
+            .predict_with(&matrix(x, rows, self.0.x_mean.len())?, components)
+            .map_err(js_error)
+    }
+
+    /// A x rows predictions, row `a` with `a + 1` components, row-major.
+    #[wasm_bindgen(js_name = predictAll)]
+    pub fn predict_all(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        Ok(self
+            .0
+            .predict_all_components(&matrix(x, rows, self.0.x_mean.len())?)
+            .map_err(js_error)?
+            .data)
+    }
+
+    /// Scores of new samples, rows x A row-major.
+    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        Ok(self
+            .0
+            .transform(&matrix(x, rows, self.0.x_mean.len())?)
+            .map_err(js_error)?
+            .data)
+    }
+
+    /// As `PlsModel.outliers`, reading the PCR as the PCA of X it regresses
+    /// on (see `outliers::Latent::Pcr`).
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: usize,
+        other: &[f64],
+        other_rows: usize,
+        confidence: f64,
+    ) -> Result<OutlierOutput, JsError> {
+        let cols = self.0.x_mean.len();
+        outliers_of(
+            core::outliers::Latent::Pcr(&self.0),
+            &matrix(x, rows, cols)?,
+            &matrix(other, other_rows, cols)?,
+            confidence,
+        )
+    }
+}
+
+/// Fitted multiple linear regression (least squares, minimum-norm on the
+/// numerical rank). Port of `patworks.regression.MLR` (one response).
+#[wasm_bindgen]
+pub struct MlrModel(core::Mlr);
+
+#[wasm_bindgen]
+impl MlrModel {
+    pub fn fit(
+        x: &[f64],
+        y: &[f64],
+        rows: usize,
+        cols: usize,
+        fit_intercept: bool,
+        scale: bool,
+    ) -> Result<MlrModel, JsError> {
+        core::Mlr::fit(
+            &matrix(x, rows, cols)?,
+            y,
+            regression_options(fit_intercept, scale),
+        )
+        .map(MlrModel)
+        .map_err(js_error)
+    }
+
+    /// Numerical rank of the centred (scaled) calibration X.
+    #[wasm_bindgen(getter)]
+    pub fn rank(&self) -> usize {
+        self.0.rank
+    }
+
+    /// Coefficients in original units.
+    #[wasm_bindgen(getter)]
+    pub fn coef(&self) -> Vec<f64> {
+        self.0.coef.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn intercept(&self) -> f64 {
+        self.0.intercept
+    }
+
+    #[wasm_bindgen(getter, js_name = xMean)]
+    pub fn x_mean(&self) -> Vec<f64> {
+        self.0.x_mean.clone()
+    }
+
+    pub fn predict(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        self.0
+            .predict(&matrix(x, rows, self.0.x_mean.len())?)
+            .map_err(js_error)
+    }
+}
+
+/// Fitted PLS of one or more responses (IKPLS algorithm 1 or 2). Port of
+/// `patworks.regression.PLS` for q >= 1 responses. Responses cross as a
+/// row-major rows x q matrix.
+#[wasm_bindgen]
+pub struct Pls2Model(core::Pls2);
+
+#[wasm_bindgen]
+impl Pls2Model {
+    /// Fit `num_components` latent variables of the rows x `responses`
+    /// matrix `y` on the rows of `x`; `algorithm` is 1 or 2.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit(
+        x: &[f64],
+        y: &[f64],
+        rows: usize,
+        cols: usize,
+        responses: usize,
+        num_components: f64,
+        scale: bool,
+        algorithm: f64,
+    ) -> Result<Pls2Model, JsError> {
+        let algorithm = core::pls2::Algorithm::parse(&algorithm.to_string()).map_err(js_error)?;
+        let options = core::Pls2Options {
+            num_components: whole("num_components", num_components, 1)?,
+            scale,
+            algorithm,
+        };
+        core::Pls2::fit(
+            &matrix(x, rows, cols)?,
+            &matrix(y, rows, responses)?,
+            &options,
+        )
+        .map(Pls2Model)
+        .map_err(js_error)
+    }
+
+    #[wasm_bindgen(getter, js_name = numComponents)]
+    pub fn num_components(&self) -> usize {
+        self.0.num_components
+    }
+
+    #[wasm_bindgen(getter, js_name = numResponses)]
+    pub fn num_responses(&self) -> usize {
+        self.0.num_responses()
+    }
+
+    /// Components extracted before the PATworks stopping rule fired.
+    #[wasm_bindgen(getter, js_name = maxStableComponents)]
+    pub fn max_stable_components(&self) -> usize {
+        self.0.max_stable_components
+    }
+
+    /// 1 or 2.
+    #[wasm_bindgen(getter)]
+    pub fn algorithm(&self) -> usize {
+        self.0.algorithm.number()
+    }
+
+    /// n x A calibration X scores, row-major.
+    #[wasm_bindgen(getter)]
+    pub fn scores(&self) -> Vec<f64> {
+        self.0.x_scores.data.clone()
+    }
+
+    /// p x A weights, row-major.
+    #[wasm_bindgen(getter)]
+    pub fn weights(&self) -> Vec<f64> {
+        self.0.x_weights.data.clone()
+    }
+
+    /// p x A X loadings, row-major.
+    #[wasm_bindgen(getter)]
+    pub fn loadings(&self) -> Vec<f64> {
+        self.0.x_loadings.data.clone()
+    }
+
+    /// q x A response loadings, row-major.
+    #[wasm_bindgen(getter, js_name = yLoadings)]
+    pub fn y_loadings(&self) -> Vec<f64> {
+        self.0.y_loadings.data.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = xMean)]
+    pub fn x_mean(&self) -> Vec<f64> {
+        self.0.x_mean.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = yMean)]
+    pub fn y_mean(&self) -> Vec<f64> {
+        self.0.y_mean.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = explainedX)]
+    pub fn explained_x(&self) -> Vec<f64> {
+        self.0.explained_x_variance_ratio.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = explainedY)]
+    pub fn explained_y(&self) -> Vec<f64> {
+        self.0.explained_y_variance_ratio.clone()
+    }
+
+    /// q x p coefficients in original units with `components` LVs, row-major.
+    pub fn coef(&self, components: f64) -> Result<Vec<f64>, JsError> {
+        self.0
+            .coef_with(whole("components", components, 1)?)
+            .map(|m| m.data)
+            .map_err(js_error)
+    }
+
+    /// q intercepts with `components` LVs: `y = x . coef row + intercept`.
+    pub fn intercept(&self, components: f64) -> Result<Vec<f64>, JsError> {
+        let coef = self
+            .0
+            .coef_with(whole("components", components, 1)?)
+            .map_err(js_error)?;
+        Ok((0..coef.rows)
+            .map(|k| {
+                self.0.y_mean[k]
+                    - coef
+                        .row(k)
+                        .iter()
+                        .zip(&self.0.x_mean)
+                        .map(|(b, m)| b * m)
+                        .sum::<f64>()
+            })
+            .collect())
+    }
+
+    /// rows x q predictions with `components` LVs, row-major.
+    pub fn predict(&self, x: &[f64], rows: usize, components: f64) -> Result<Vec<f64>, JsError> {
+        let components = whole("components", components, 1)?;
+        self.0
+            .predict_with(&matrix(x, rows, self.0.x_mean.len())?, components)
+            .map(|m| m.data)
+            .map_err(js_error)
+    }
+
+    /// A x rows x q predictions (entry `a` with `a + 1` LVs), flat.
+    #[wasm_bindgen(js_name = predictAll)]
+    pub fn predict_all(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        let all = self
+            .0
+            .predict_all_components(&matrix(x, rows, self.0.x_mean.len())?)
+            .map_err(js_error)?;
+        Ok(all.into_iter().flat_map(|m| m.data).collect())
+    }
+
+    /// Scores of new samples, rows x A row-major.
+    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        Ok(self
+            .0
+            .transform(&matrix(x, rows, self.0.x_mean.len())?)
+            .map_err(js_error)?
+            .data)
+    }
+
+    /// As `PlsModel.outliers`, for the multi-response model.
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: usize,
+        other: &[f64],
+        other_rows: usize,
+        confidence: f64,
+    ) -> Result<OutlierOutput, JsError> {
+        let cols = self.0.x_mean.len();
+        outliers_of(
+            core::outliers::Latent::Pls2(&self.0),
             &matrix(x, rows, cols)?,
             &matrix(other, other_rows, cols)?,
             confidence,

@@ -337,6 +337,162 @@ check(
   fitted.dispose();
 }
 
+// PCR, MLR, VIP and selectivity ratio through the API, and PLS2 through the
+// raw binding, against the independent NumPy / scikit-learn / ikpls
+// reference (tools/make_model_api_reference.py). SNV runs once; MSC is
+// refitted inside every training fold.
+{
+  console.log("\npatworks.js API, PCR, MLR, VIP / selectivity ratio; raw PLS2 binding");
+  const ref = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/model_api_reference.json", "utf8"));
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  const row = (matrix, a) => matrix[a - 1];
+
+  // PCR after SNV: the RMSECV curve of 1-10 components, out-of-fold and test predictions.
+  const pcrSnv = ref.pcr.snv;
+  const cvPcr = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pcr({ components: 10 })), cal, { method: "venetian", folds: 5 });
+  check("PCR SNV: fold ids", maxAbs(cvPcr.foldIds, pcrSnv.foldIds), 0);
+  check("PCR SNV: RMSECV, 1-10 PCs", maxAbs(cvPcr.rmsecv, pcrSnv.rmsecv), 1e-10);
+  check("PCR SNV: RMSEC, 1-10 PCs", maxAbs(cvPcr.rmsec, pcrSnv.rmsec), 1e-10);
+  check("PCR SNV: out-of-fold predictions, 10 PCs", maxAbs(cvPcr.predictions.values, row(pcrSnv.outOfFold, 10)), 1e-9);
+  check("PCR SNV: rmse is RMSECV at 10 PCs; best count", Math.abs(cvPcr.rmse - pcrSnv.rmsecv[9]) + Math.abs(cvPcr.bestComponents - pcrSnv.best), 1e-10);
+  for (const a of [3, 10]) {
+    const fittedPcr = await pw.pipeline(pw.snv(), pw.pcr({ components: a })).fit(cal);
+    const predicted = await fittedPcr.predict(test);
+    check(`PCR SNV: ${a} PCs, test predictions (% Plato)`, maxAbs(predicted.values, row(pcrSnv.testPredictions, a)), 1e-9);
+    fittedPcr.dispose();
+  }
+  const cvPcrScaled = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pcr({ components: 6, scale: true })), cal, { method: "venetian", folds: 5 });
+  check("PCR SNV, autoscaled: RMSECV, 1-6 PCs", maxAbs(cvPcrScaled.rmsecv, ref.pcr.snvScaled.rmsecv), 1e-10);
+
+  // PCR after MSC: the MSC reference comes from each fold's training rows.
+  const pcrMsc = ref.pcr.msc;
+  const cvPcrMsc = await pw.crossValidate(pw.pipeline(pw.msc(), pw.pcr({ components: 8 })), cal, { method: "contiguous", folds: 4 });
+  check("PCR MSC per fold: fold ids", maxAbs(cvPcrMsc.foldIds, pcrMsc.foldIds), 0);
+  check("PCR MSC per fold: RMSECV, 1-8 PCs", maxAbs(cvPcrMsc.rmsecv, pcrMsc.rmsecv), 1e-10);
+  check("PCR MSC per fold: out-of-fold predictions, 8 PCs", maxAbs(cvPcrMsc.predictions.values, row(pcrMsc.outOfFold, 8)), 1e-9);
+  const fittedPcrMsc = await pw.pipeline(pw.msc(), pw.pcr({ components: 8 })).fit(cal);
+  check("PCR MSC: 8 PCs, test predictions (% Plato)", maxAbs((await fittedPcrMsc.predict(test)).values, row(pcrMsc.testPredictions, 8)), 1e-9);
+  fittedPcrMsc.dispose();
+
+  // MLR on six wavelengths, after MSC (refitted per fold) and on raw spectra.
+  const six = { features: ref.six };
+  const mlrTemplate = pw.pipeline(pw.msc(), pw.selectFeatures(six), pw.mlr());
+  const cvMlr = await pw.crossValidate(mlrTemplate, cal, { method: "venetian", folds: 5 });
+  check("MLR MSC per fold, six wavelengths: out-of-fold predictions", maxAbs(cvMlr.predictions.values, ref.mlr.msc.outOfFold[0]), 1e-10);
+  check("MLR MSC per fold: RMSECV and RMSEC (one value each)", maxAbs([...cvMlr.rmsecv, ...cvMlr.rmsec, cvMlr.rmse], [...ref.mlr.msc.rmsecv, ...ref.mlr.msc.rmsec, ref.mlr.msc.rmsecv[0]]), 1e-11);
+  check("MLR: no components, no best count", cvMlr.components === null && cvMlr.bestComponents === null && cvMlr.rmsecv.length === 1 ? 0 : 1, 0);
+  const fittedMlr = await mlrTemplate.fit(cal);
+  check("MLR MSC: test predictions (% Plato)", maxAbs((await fittedMlr.predict(test)).values, ref.mlr.msc.testPredictions[0]), 1e-10);
+  check("MLR MSC: rank 6, no warning", fittedMlr.rank === 6 && fittedMlr.warnings.length === 0 && fittedMlr.components === null ? 0 : 1, 0);
+  const cvMlrRaw = await pw.crossValidate(pw.pipeline(pw.selectFeatures(six), pw.mlr()), cal, { method: "venetian", folds: 5 });
+  check("MLR raw, six wavelengths: RMSECV", Math.abs(cvMlrRaw.rmse - ref.mlr.raw.rmsecv[0]), 1e-11);
+  typed("MLR diagnostics: UNSUPPORTED_MODEL", await expectError("UNSUPPORTED_MODEL", () => fittedMlr.diagnostics(test)));
+  typed("selectivity ratio of an MLR pipeline: UNSUPPORTED_MODEL", await expectError("UNSUPPORTED_MODEL", () => fittedMlr.selectivityRatio()));
+  fittedMlr.dispose();
+  typed("mlr({ components: 3 }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.mlr({ components: 3 })));
+  const wide = await pw.pipeline(pw.snv(), pw.mlr()).fit(cal);
+  check("MLR on 926 wavelengths: rank 39, the exact-fit warning", wide.rank === 39 && /reproduce the calibration references exactly/.test(wide.warnings[0] ?? "") ? 0 : 1, 0);
+  wide.dispose();
+
+  // VIP and selectivity ratio of SNV -> 1100-1700 nm -> PLS5: one score per wavelength of the window.
+  const sel = ref.selectors;
+  const fittedPls = await pw.pipeline(pw.snv(), pw.selectRange({ start: sel.window[0], end: sel.window[1] }), pw.pls({ components: sel.components })).fit(cal);
+  const vip = await fittedPls.vip();
+  const sr = await fittedPls.selectivityRatio();
+  check("VIP: scored columns are the window's", maxAbs(vip.columns, sel.columns), 0);
+  check("VIP vs NumPy NIPALS, 301 wavelengths", maxAbs(vip.scores, sel.vip), 1e-11);
+  check("VIP: mean of VIP² is 1", Math.abs(vip.scores.reduce((t, v) => t + v * v, 0) / vip.scores.length - 1), 1e-12);
+  check("VIP > 1 selection (positions)", maxAbs(vip.selected.positions, sel.vipAbove1), 0);
+  check("VIP selection: input columns and axis of the picks", maxAbs(vip.selected.columns, sel.vipAbove1.map((j) => sel.columns[j])) + maxAbs(vip.selected.axis, sel.vipAbove1.map((j) => beer.axis[sel.columns[j]])), 0);
+  const srRelative = Math.max(...Array.from(sr.scores, (v, j) => Math.abs(v / sel.sr[j] - 1)));
+  check("selectivity ratio vs NumPy target projection, relative", srRelative, 1e-9);
+  check("selectivity ratio > 1 selection (positions)", maxAbs(sr.selected.positions, sel.srAbove1), 0);
+  const strict = await fittedPls.vip({ threshold: 1.5 });
+  check("VIP threshold 1.5 keeps a subset of VIP > 1", strict.selected.positions.every((j) => vip.selected.positions.includes(j)) && strict.selected.positions.length < vip.selected.positions.length && strict.threshold === 1.5 ? 0 : 1, 0);
+  typed("VIP threshold -1: INVALID_OPTION", await expectError("INVALID_OPTION", () => fittedPls.vip({ threshold: -1 })));
+  fittedPls.dispose();
+
+  // PCR outliers: the PCA of the SNV spectra it regresses on, centred and autoscaled.
+  for (const expected of ref.pcrOutliers) {
+    const label = `PCR${expected.components} SNV${expected.scale ? " autoscaled" : ""} diagnostics`;
+    const fittedOut = await pw.pipeline(pw.snv(), pw.pcr({ components: expected.components, scale: expected.scale })).fit(cal);
+    const own = await fittedOut.diagnostics();
+    const fresh = await fittedOut.diagnostics(test, { confidence: expected.confidence });
+    const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
+    check(`${label}: calibration T² and Q`, Math.max(maxAbs(own.rows.map((r) => r.t2), expected.t2Cal) / 10, maxAbs(own.rows.map((r) => r.q), expected.qCal)), 1e-11);
+    check(`${label}: test T², Q, DModX`, Math.max(maxAbs(fresh.rows.map((r) => r.t2), expected.t2Test) / 10, maxAbs(fresh.rows.map((r) => r.q), expected.qTest), maxAbs(fresh.rows.map((r) => r.dmodx), expected.dmodxTest)), 1e-10);
+    check(`${label}: limits T², Q (J-M), DModX, relative`, Math.max(rel(fresh.limits.t2, expected.t2PredictionLimit), rel(fresh.limits.q, expected.qJacksonMudholkar), rel(fresh.limits.dmodx, expected.dmodxLimit)), 1e-9);
+    fittedOut.dispose();
+  }
+  const fittedPcr = await pw.pipeline(pw.snv(), pw.pcr({ components: 4 })).fit(cal);
+  typed("VIP of a PCR pipeline: UNSUPPORTED_MODEL", await expectError("UNSUPPORTED_MODEL", () => fittedPcr.vip()));
+  fittedPcr.dispose();
+
+  // Component counts the data do not support.
+  typed("pcr({ components: 0 }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.pcr({ components: 0 })));
+  typed("pcr({ components: 2.5 }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.pcr({ components: 2.5 })));
+  typed("pcr, 41 components on 40 rows: COMPONENTS_UNAVAILABLE", await expectError("COMPONENTS_UNAVAILABLE", () => pw.pipeline(pw.snv(), pw.pcr({ components: 41 })).fit(cal)));
+  typed("pcr, 40 components above the rank 39 of centred rows: COMPONENTS_UNAVAILABLE", await expectError("COMPONENTS_UNAVAILABLE", () => pw.pipeline(pw.snv(), pw.pcr({ components: 40 })).fit(cal)));
+  typed("pls, 2^32 + 2 components: COMPONENTS_UNAVAILABLE (no wrap to 2)", await expectError("COMPONENTS_UNAVAILABLE", () => pw.pipeline(pw.snv(), pw.pls({ components: 2 ** 32 + 2 })).fit(cal)));
+  typed("pcr CV, 33 components with 32 training rows: COMPONENTS_UNAVAILABLE", await expectError("COMPONENTS_UNAVAILABLE", () => pw.crossValidate(pw.pipeline(pw.snv(), pw.pcr({ components: 33 })), cal, { folds: 5 })));
+  typed("pcr CV, 32 components above a fold's rank 31: COMPONENTS_UNAVAILABLE", await expectError("COMPONENTS_UNAVAILABLE", () => pw.crossValidate(pw.pipeline(pw.snv(), pw.pcr({ components: 32 })), cal, { folds: 5 })));
+  typed("a pipeline with two models: UNSUPPORTED_PIPELINE", await expectError("UNSUPPORTED_PIPELINE", () => pw.pipeline(pw.pcr({ components: 2 }), pw.mlr())));
+  typed("pcr() as a selectSamples step: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(cal, { count: 5, steps: [pw.pcr({ components: 2 })] })));
+
+  // The old PLS binding and the model one share the fold loop: same numbers.
+  const stepsJson = JSON.stringify([{ step: "MSC" }]);
+  const ids = wasm.makeFoldIds(cal.rows, "venetian", 5, 1, 0);
+  const old = wasm.crossValidatePipeline(stepsJson, cal.X, cal.y, cal.rows, cal.cols, Float64Array.from(cal.axis), ids, 6, false);
+  const now = wasm.crossValidateModel(stepsJson, "pls", cal.X, cal.y, cal.rows, cal.cols, Float64Array.from(cal.axis), ids, 6, true, false);
+  check("crossValidatePipeline and crossValidateModel(\"pls\") agree bit for bit", maxAbs(old.outOfFoldPredictions, now.outOfFoldPredictions), 0);
+  old.free();
+  now.free();
+
+  // PLS2 (three responses) through the raw binding, algorithms 1 and 2.
+  const Y = Float64Array.from(ref.responses.flat());
+  for (const expected of ref.pls2) {
+    const model = wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, expected.components, false, expected.algorithm);
+    const label = `PLS2 algorithm ${expected.algorithm}, 3 responses`;
+    const scale = Math.max(...ref.responses.flat().map(Math.abs));
+    check(`${label}: test predictions, 4 LV / max |y|`, maxAbs(model.predict(test.X, test.rows, 4), expected.testPredictions.flat()) / scale, 1e-12);
+    check(`${label}: test predictions, 2 LV / max |y|`, maxAbs(model.predict(test.X, test.rows, 2), expected.testPredictions2.flat()) / scale, 1e-12);
+    const coef = expected.coef.flat();
+    check(`${label}: coefficients (q x p) / max |coef|`, maxAbs(model.coef(4), coef) / Math.max(...coef.map(Math.abs)), 1e-10);
+    const scores = model.scores;
+    const sign = (c) => Math.sign(scores[c]) * Math.sign(expected.scores[0][c]);
+    const aligned = Array.from(scores, (v, k) => v * sign(k % 4));
+    check(`${label}: calibration scores up to sign / max`, maxAbs(aligned, expected.scores.flat()) / Math.max(...expected.scores.flat().map(Math.abs)), 1e-10);
+    const outliers = model.outliers(cal.X, cal.rows, test.X, test.rows, 0.95);
+    const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
+    check(`${label}: test T² and Q`, Math.max(maxAbs(outliers.t2Other, expected.t2Test) / 10, maxAbs(outliers.qOther, expected.qTest)), 1e-10);
+    check(`${label}: T² and Q (J-M) limits, relative`, Math.max(rel(outliers.limits[0], expected.t2PredictionLimit), rel(outliers.limits[2], expected.qJacksonMudholkar)), 1e-9);
+    outliers.free();
+    model.free();
+  }
+  const rawError = (run) => {
+    try {
+      run().free();
+      return "no error";
+    } catch (error) {
+      return error.message;
+    }
+  };
+  const one = wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 4, false, 1);
+  const single = wasm.PlsModel.fit(cal.X, cal.y, cal.rows, cal.cols, 4, false);
+  check("PLS2 with one response predicts as PLS1", maxAbs(one.predict(test.X, test.rows, 4), single.predict(test.X, test.rows, 4)), 1e-12);
+  one.free();
+  single.free();
+  const badAlgorithm = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2, false, 3));
+  const wrapped = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2 ** 32 + 2, false, 1));
+  const tooMany = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 41, false, 1));
+  check(
+    "raw PLS2 refuses algorithm 3, 2^32 + 2 components (no wrap) and 41 components",
+    /InvalidAlgorithm/.test(badAlgorithm) && /TooManyComponents/.test(wrapped) && /TooManyComponents/.test(tooMany) ? 0 : 1,
+    0,
+  );
+}
+
 // A1.4 moving-block SD: one channel [0 2 2 2 2], block 2, threshold 0.1, three
 // blocks: SDs [sqrt 2, 0, 0, 0], end point at the fifth scan (index 4). With
 // times [0 1 2 20 21] s and a reset for gaps over 5 s, no end point.
