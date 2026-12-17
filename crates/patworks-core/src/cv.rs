@@ -38,7 +38,7 @@ pub enum CvModel {
 impl CvModel {
     /// A x m predictions of `test` (row `a` with `a + 1` components; one row
     /// for MLR) from the model fitted on `train`.
-    fn fit_predict_all(
+    pub(crate) fn fit_predict_all(
         &self,
         train: &Mat,
         y_train: &[f64],
@@ -179,7 +179,7 @@ pub(crate) type Prepare<'a> = dyn FnMut(&[usize], &[usize]) -> Result<(Mat, Mat)
 
 /// An error from one fold's fit says which fold (0-based; the JS layer
 /// names the fold, the held-out row or the group).
-fn in_fold(mut error: Error, fold: usize) -> Error {
+pub(crate) fn in_fold(mut error: Error, fold: usize) -> Error {
     error.message = format!("Training rows of fold {fold} (0-based): {}", error.message);
     error
 }

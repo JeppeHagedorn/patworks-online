@@ -24,6 +24,8 @@
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
+//! | [`search`]| `gridSearch`'s cross-validations, `crossValidate` scoring    |
+//! | [`permutation`]| `permutationTest` row orders, `metrics.randomizationTest` |
 
 pub mod cv;
 pub mod error;
@@ -39,11 +41,13 @@ pub mod mt19937;
 pub mod outliers;
 pub mod pca;
 pub mod pcr;
+pub mod permutation;
 pub mod pipeline;
 pub mod pls;
 pub mod pls2;
 pub mod preprocess;
 pub mod regression_statistics;
+pub mod search;
 pub mod selection;
 pub mod snv;
 pub mod specfun;
