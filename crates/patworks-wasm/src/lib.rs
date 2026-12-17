@@ -624,3 +624,96 @@ impl MbsdStream {
         self.0.end_point.map_or(-1, |v| v as i32)
     }
 }
+
+/// Kennard-Stone or DUPLEX selection. Port of
+/// `patworks.modelSelection.selectSamples`; every index is 0-based.
+#[wasm_bindgen]
+pub struct SelectionOutput(core::Selection);
+
+fn indices_u32(values: &[usize]) -> Vec<u32> {
+    values.iter().map(|v| *v as u32).collect()
+}
+
+#[wasm_bindgen]
+impl SelectionOutput {
+    /// Selected rows, ascending.
+    #[wasm_bindgen(getter)]
+    pub fn indices(&self) -> Vec<u32> {
+        indices_u32(&self.0.indices)
+    }
+    /// Selected rows in the order they were picked.
+    #[wasm_bindgen(getter, js_name = selectionOrder)]
+    pub fn selection_order(&self) -> Vec<u32> {
+        indices_u32(&self.0.selection_order)
+    }
+    /// Picked units (positions among the eligible units) in order.
+    #[wasm_bindgen(getter, js_name = unitSelectionOrder)]
+    pub fn unit_selection_order(&self) -> Vec<u32> {
+        indices_u32(&self.0.unit_selection_order)
+    }
+    /// Eligible rows not selected, ascending (DUPLEX's test set).
+    #[wasm_bindgen(getter, js_name = testIndices)]
+    pub fn test_indices(&self) -> Vec<u32> {
+        indices_u32(&self.0.test_indices)
+    }
+    #[wasm_bindgen(getter, js_name = excludedIndices)]
+    pub fn excluded_indices(&self) -> Vec<u32> {
+        indices_u32(&self.0.excluded_indices)
+    }
+    /// The label of every eligible unit: its row, or its group code.
+    #[wasm_bindgen(getter, js_name = unitLabels)]
+    pub fn unit_labels(&self) -> Vec<u32> {
+        indices_u32(&self.0.group_labels)
+    }
+    #[wasm_bindgen(getter, js_name = numEligibleUnits)]
+    pub fn num_eligible_units(&self) -> usize {
+        self.0.num_eligible_units
+    }
+    /// Mean of the eligible units, subtracted before the distances.
+    #[wasm_bindgen(getter)]
+    pub fn center(&self) -> Vec<f64> {
+        self.0.center.clone()
+    }
+    /// Divisor of each column (ones unless `scale`).
+    #[wasm_bindgen(getter, js_name = columnScale)]
+    pub fn column_scale(&self) -> Vec<f64> {
+        self.0.column_scale.clone()
+    }
+    #[wasm_bindgen(getter, js_name = distanceStorageBytes)]
+    pub fn distance_storage_bytes(&self) -> usize {
+        self.0.distance_storage_bytes
+    }
+}
+
+/// Pick `count` rows (or groups) of `x` that cover it evenly. `method` is
+/// "kennard-stone" or "duplex"; `groups` holds one integer code per row, or
+/// is empty for none; `included` lists the candidate rows (0-based), empty
+/// for every row, as PATworks' `IncludedRows`.
+#[wasm_bindgen(js_name = selectSamples)]
+#[allow(clippy::too_many_arguments)]
+pub fn select_samples(
+    x: &[f64],
+    rows: usize,
+    cols: usize,
+    count: usize,
+    method: &str,
+    groups: &[u32],
+    included: &[u32],
+    scale: bool,
+) -> Result<SelectionOutput, JsError> {
+    let groups: Vec<usize> = groups.iter().map(|g| *g as usize).collect();
+    let included: Vec<usize> = included.iter().map(|i| *i as usize).collect();
+    let options = core::SelectionOptions {
+        method: core::SelectionMethod::parse(method).map_err(js_error)?,
+        groups: if groups.is_empty() {
+            None
+        } else {
+            Some(&groups)
+        },
+        included: core::selection::Included::Rows(&included),
+        scale,
+    };
+    core::select_samples(&matrix(x, rows, cols)?, count, &options)
+        .map(SelectionOutput)
+        .map_err(js_error)
+}
