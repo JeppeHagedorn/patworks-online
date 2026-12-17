@@ -242,6 +242,17 @@ check("iPad: tapping T1 again clears the selection", await tapAt("residuals", "t
 check("iPad: tapping calibration beer C7 in predicted vs measured", await tapAt("predicted", "cal", 6), { set: "cal", index: 6 });
 check("iPad: tapping a spectrum selects that beer", await tapAt("spectra", "test", 4), { set: "test", index: 4 });
 check("iPad: tapping a PCA score selects that beer", await tapAt("scores", "cal", 11), { set: "cal", index: 11 });
+// The outlier panel: tapping the calibration beer with the largest T² selects it.
+const farthest = await ipad.evaluate(() => {
+  const o = globalThis.patworksPage.outliers();
+  return Array.from(o.t2).indexOf(Math.max(...o.t2));
+});
+check("iPad: tapping the largest T² in the outlier panel selects that beer", await tapAt("outliers", "cal", farthest), { set: "cal", index: farthest });
+check(
+  "iPad: the outlier hint names the samples beyond a limit and the chance rate",
+  /dashed lines are 95 % limits.*about 1 in 20 is expected/.test(await ipad.textContent("#outliers-hint")),
+  true,
+);
 await ipad.locator("#selection-clear").tap();
 check("iPad: Clear selection", await ipad.evaluate(() => globalThis.patworksPage.state().selected), null);
 
@@ -691,10 +702,18 @@ bench.on("pageerror", (error) => errors.push(`bench: ${error.message}`));
 await bench.goto(`${origin}/bench.html`);
 await bench.waitForFunction(() => document.getElementById("reference-note").textContent !== "");
 const benchRows = await bench.$$eval("#table tbody tr", (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent)));
+// Reference times for every operation the reference file has (a newly added
+// operation shows "–" until the runners are run again).
+const referenced = new Set(
+  Object.values(JSON.parse(readFileSync(join(web, "data/bench-reference.json"), "utf8")))
+    .filter((run) => run?.results)
+    .flatMap((run) => run.results.flatMap((r) => Object.keys(r.timings))),
+);
+const opLabels = Object.fromEntries((await import(join(web, "bench-core.js"))).OPERATIONS.map((op) => [op.label, op.name]));
 check(
-  "bench: 4 workloads x 8 operations, each with native, Node and NumPy reference times",
-  [benchRows.length, benchRows.every((cells) => cells.slice(3, 6).every((text) => text !== "–" && text !== ""))],
-  [32, true],
+  "bench: 4 workloads x 9 operations, with native, Node and NumPy reference times wherever the reference file has the operation",
+  [benchRows.length, benchRows.every((cells) => !referenced.has(opLabels[cells[1]]) || cells.slice(3, 6).every((text) => text !== "–" && text !== ""))],
+  [36, true],
 );
 check("bench: the reference note names the machine", /one thread/.test(await bench.textContent("#reference-note")), true);
 // A worker that cannot load reports it instead of hanging with Run disabled.

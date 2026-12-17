@@ -5,33 +5,58 @@
 //!
 //! | Module    | PATworks source                                             |
 //! |-----------|-------------------------------------------------------------|
-//! | [`snv`]   | `+patworks/+preprocessing/SNV.m`                            |
+//! | [`snv`](mod@snv) | `+patworks/+preprocessing/SNV.m`                            |
 //! | [`pls`]   | `+patworks/+regression/PLS.m`, `+internal/fitIKPLS.m`       |
+//! | [`pls2`]  | `PLS.m` for q >= 1 responses, IKPLS algorithms 1 and 2      |
 //! | [`pca`]   | `+patworks/+decomposition/PCA.m` (Solver="full")            |
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
+//! | [`selection`]| `+patworks/+modelSelection/selectSamples.m`              |
 //! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"`                 |
 //! | [`metrics`]| `+patworks/+metrics/{rmse,r2}.m`                           |
+//! | [`feature_selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` (PLS1) |
+//! | [`pcr`]   | `+patworks/+regression/PCR.m` (one response)                |
+//! | [`mlr`]   | `+patworks/+regression/MLR.m`, `+internal/linearSolve.m`    |
+//! | [`linear`]| `+patworks/+regression/+internal/LinearRegressor.m`         |
+//! | [`preprocess`]| `+patworks/+preprocessing` (17 steps)                   |
+//! | [`pipeline`]| the transformer part of `patworks.Pipeline`               |
+//! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
+//! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
+//! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
 
 pub mod cv;
 pub mod error;
+pub mod feature_selection;
 pub mod json;
+pub mod linear;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
 pub mod metrics;
+pub mod mlr;
+pub mod outliers;
 pub mod pca;
+pub mod pcr;
 pub mod pipeline;
 pub mod pls;
+pub mod pls2;
 pub mod preprocess;
+pub mod selection;
 pub mod snv;
+pub mod specfun;
 pub mod splits;
 pub mod svd;
 pub mod topsvd;
 
 pub use cv::{cross_validate_pls, CvResult};
 pub use error::{Error, Result};
+pub use feature_selection::{FeatureSelection, SrSelector, VipSelector};
+pub use linear::RegressionOptions;
 pub use matrix::Mat;
+pub use mlr::Mlr;
 pub use pca::Pca;
+pub use pcr::Pcr;
 pub use pls::Pls;
+pub use pls2::{Pls2, Pls2Options};
+pub use selection::{select_samples, Selection, SelectionMethod, SelectionOptions};
 pub use snv::snv;
 pub use splits::{make_fold_ids, SplitMethod};

@@ -1,0 +1,338 @@
+# PATworks capabilities in the port
+
+Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
+
+Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 later, 20 ported, 11 in progress, 8 partly ported (of 243). Status as of this commit; the README says what each ported piece is checked against.
+
+## patworks
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `Pipeline` | ported | core | easy |  |
+| `Transformer` | ported | core | easy |  |
+
+## patworks.preprocessing
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `IndexSelector` | ported | core | easy |  |
+| `IntensityConverter` | ported | medium | easy |  |
+| `LinearBaseline` | ported | low | easy |  |
+| `MeanCenter` | ported | core | easy |  |
+| `MeanFilter` | ported | low | easy |  |
+| `MedianFilter` | ported | low | easy |  |
+| `MSC` | ported | core | easy |  |
+| `NonNegativeClip` | ported | low | easy |  |
+| `NorrisWilliamsDerivative` | ported | high | easy |  |
+| `ParetoScaler` | ported | medium | easy |  |
+| `PolynomialBaseline` | ported | high | easy |  |
+| `RangeNormalizer` | ported | low | easy |  |
+| `RangeSelector` | ported | core | easy |  |
+| `SavGol` | ported | core | easy |  |
+| `SNV` | ported | core | easy |  |
+| `StandardScaler` | ported | core | easy |  |
+| `VectorNormalizer` | ported | medium | easy |  |
+| `AirPLS` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
+| `ArPLS` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
+| `AsLS` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
+| `BackgroundFit` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
+| `BandNormalizer` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
+| `BEADS` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
+| `BlockScaler` | not yet scheduled | medium | easy |  |
+| `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
+| `ConstantBaseline` | later | low | easy |  |
+| `DirectOrthogonalization` | later | medium | moderate |  |
+| `EISC` | not yet scheduled | low | moderate |  |
+| `EMSC` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
+| `EPO` | later | high | moderate |  |
+| `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
+| `FeatureModeScaler` | not yet scheduled | low | easy |  |
+| `FittedImputer` | not yet scheduled | medium | easy |  |
+| `GaussianSmoother` | not yet scheduled | low | easy |  |
+| `GLSW` | later | high | moderate | external parameter orthogonalisation family, with EPO |
+| `GroupCenter` | not yet scheduled | medium | easy |  |
+| `HampelFilter` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
+| `IModPolyBaseline` | not yet scheduled | medium | easy |  |
+| `LOWESSSmoother` | not yet scheduled | low | easy |  |
+| `MinMaxScaler` | later | low | easy |  |
+| `ModifiedSincFilter` | later | medium | easy |  |
+| `normalizationReport` | not yet scheduled | medium | easy |  |
+| `OPLEC` | not yet scheduled | medium | moderate |  |
+| `OPLSFilter` | later | medium | easy |  |
+| `OSC` | later | medium | moderate |  |
+| `PeakNormalizer` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
+| `PoissonScaler` | not yet scheduled | medium | easy |  |
+| `PQN` | not yet scheduled | medium | easy |  |
+| `PSplineSmoother` | not yet scheduled | low | easy |  |
+| `ReferenceBaseline` | later | medium | easy |  |
+| `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
+| `RNV` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
+| `RubberbandBaseline` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
+| `SIMCADerivative` | not yet scheduled | medium | easy |  |
+| `SNIPBaseline` | not yet scheduled | medium | easy |  |
+| `SpectralBandFeatures` | not yet scheduled | medium | easy |  |
+| `SplineBaseline` | planned, batch 6 | low | easy | Calibration transfer and process monitoring |
+| `SubsetSNV` | not yet scheduled | medium | easy |  |
+| `TopHatBaseline` | not yet scheduled | low | easy |  |
+| `VastScaler` | not yet scheduled | low | easy |  |
+| `VSN` | not planned for the browser | medium | hard | bit parity needs MATLAB mrg32k3a randi/randperm. Port the transform-from-fitted-weights only if asked. |
+| `WaveletDenoiser` | not yet scheduled | low | easy |  |
+| `WhittakerFilter` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
+
+## decomposition
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `PCA` | partly ported | core | easy | Solver="full", NumComponents as a count; no whitening, fraction counts or missing values |
+| `Autoencoder` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `ConvAutoencoder` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `KernelPCA` | not planned for the browser | low | moderate | exploration only, O(n^2) or random. |
+| `MCR` | planned, batch 7 | high | moderate | Identification and mixture analysis |
+| `orthomax` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
+| `RobustPCA` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |
+| `RotatedPCA` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
+| `RotatedPredictor` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
+| `SparsePCA` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
+| `TSNE` | not planned for the browser | low | moderate | exploration only, O(n^2) or random. |
+| `UMAP` | not planned for the browser | low | hard | exploration only, O(n^2) or random. |
+
+## regression
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `PLS` | partly ported | core | easy | PLS1, IKPLS algorithm 1, Scale; PLS2 and algorithm 2 in progress |
+| `MLR` | in progress | medium | easy | agent branch |
+| `PCR` | in progress | medium | easy | agent branch |
+| `bayesianCLS` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
+| `BiasCorrectedRegressor` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `CLS` | planned, batch 7 | high | moderate | Identification and mixture analysis |
+| `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `ConsistencyRegressor` | not planned for the browser | low | moderate | optimiser- or MCMC-heavy research methods with no parity. |
+| `correctBias` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `DomainInvariantPLS` | not yet scheduled | medium | moderate |  |
+| `GaussianProcess` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
+| `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
+| `HuberPLS` | later | medium | easy |  |
+| `KernelPLS` | not yet scheduled | low | easy |  |
+| `KNN` | planned, batch 7 | low | easy | Identification and mixture analysis |
+| `LocallyWeightedPLS` | later | medium | easy |  |
+| `LSSVM` | later | medium | easy |  |
+| `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `MultiBlockRegressor` | not yet scheduled | medium | easy |  |
+| `PACLS` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `PairedBarlowRegressor` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
+| `PredictionEnsemble` | not yet scheduled | low | easy |  |
+| `PredictorEnvelope` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
+| `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
+| `RobustPLS` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |
+| `SBC` | later | medium | easy |  |
+| `SplitConformalRegressor` | not yet scheduled | medium | easy |  |
+| `SPORT` | not yet scheduled | medium | easy |  |
+| `SVR` | not planned for the browser | low | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
+
+## classification
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `DiscriminantAnalysis` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
+| `KNN` | planned, batch 7 | low | easy | Identification and mixture analysis |
+| `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `PLSDA` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
+| `SIMCA` | planned, batch 7 | high | moderate | Identification and mixture analysis |
+| `SVMDA` | not planned for the browser | medium | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
+
+## modelSelection
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `crossValidate` | partly ported | core | easy | PLS1 with a preprocessing chain, pooled and per-group scoring |
+| `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); not stratified, holdout, time |
+| `plsPathSearch` | partly ported | core | easy | one recipe, pooled RMSECV, lowest RMSECV |
+| `selectSamples` | in progress | high | easy | agent branch |
+| `bootstrapPCA` | not yet scheduled | medium | moderate |  |
+| `bootstrapPLS` | not yet scheduled | medium | moderate |  |
+| `gridSearch` | planned, batch 4 | high | easy | model-selection workflows |
+| `imputedCrossValidate` | not yet scheduled | low | easy |  |
+| `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
+| `intervalSteps` | not yet scheduled | medium | easy |  |
+| `multiIntervalPLSSearch` | planned, batch 4 | high | moderate | Model-selection workflows |
+| `nestedValidate` | planned, batch 4 | high | easy | Model-selection workflows |
+| `nextReferenceSample` | not yet scheduled | medium | easy |  |
+| `parameterGrid` | planned, JS track | medium | easy |  |
+| `permutationTest` | planned, batch 4 | high | moderate | Model-selection workflows |
+| `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
+| `plsdaPathSearch` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `plsSelectionWorkflow` | not yet scheduled | low | easy |  |
+| `randomSearch` | not yet scheduled | low | easy |  |
+| `reconstructScreenedPipeline` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
+| `sampleParameters` | not yet scheduled | low | easy |  |
+| `screeningPlan` | planned, JS track | medium | easy |  |
+| `screenPLS` | later | high | moderate |  |
+| `screenPLSDA` | not yet scheduled | medium | moderate |  |
+| `selectAssayBatch` | not yet scheduled | low | moderate |  |
+| `selectionStability` | not yet scheduled | medium | easy |  |
+| `stepGrid` | not yet scheduled | medium | easy |  |
+
+## validation
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `assessMethodPerformance` | not planned for the browser | high | moderate | XL table surface. Do assessSpectralPrecision first. |
+| `assessSpectralPrecision` | later | high | moderate |  |
+| `challengeModel` | later | high | easy |  |
+| `compareChallenges` | not yet scheduled | medium | easy |  |
+| `propagateSpectralUncertainty` | not yet scheduled | medium | easy |  |
+| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | not yet scheduled | low | easy |  |
+
+## metrics
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `accuracy / balancedAccuracy / confusionMatrix` | not yet scheduled | medium | easy |  |
+| `classificationReport` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `detectionPerformance` | not yet scheduled | low | easy |  |
+| `evaluate / definition` | partly ported | core | easy | evaluate: rmse, bias, r2, scoring by group (pooled, equal-group, mean-group); not sep/slope/syx or weights yet (batch 4) |
+| `limitOfDetection` | later | medium | easy |  |
+| `matthewsCorrelation` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `pairedClassifierComparison` | not yet scheduled | low | easy |  |
+| `pairedModelComparison` | later | high | easy |  |
+| `randomizationTest` | planned, batch 4 | high | easy | Model-selection workflows |
+| `regressionStatistics` | planned, batch 4 | core | easy | Model-selection workflows |
+| `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | partly ported | core | easy | rmse, r2, bias; the others in batch 4 |
+| `spectralDistance` | not yet scheduled | medium | easy |  |
+| `trustworthiness` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
+
+## featureSelection
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `SRSelector` | in progress | medium | easy | agent branch |
+| `VIPSelector` | in progress | high | easy | agent branch |
+| `CARSSelector` | later | high | moderate |  |
+| `CovSelSelector` | not yet scheduled | medium | easy |  |
+| `FoldPLSSelector` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `IntervalPLSSelector` | planned, batch 4 | high | easy | with intervalPLSSearch |
+| `MCUVESelector` | later | medium | moderate |  |
+| `RecursivePLSSelector` | not yet scheduled | medium | easy |  |
+| `SPASelector` | not yet scheduled | medium | easy |  |
+
+## outliers
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `DModX` | in progress | high | easy | outlier batch (in review) |
+| `HotellingT2` | in progress | core | easy | outlier batch (in review) |
+| `Leverage` | in progress | medium | easy | outlier batch (in review) |
+| `QResiduals` | in progress | core | easy | outlier batch (in review) |
+| `CooksDistance` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `mccvOutlierMap` | later | high | moderate |  |
+| `OneClassSVM` | not planned for the browser | low | hard | a large SMO port for low PAT value. T2/Q covers novelty detection. |
+| `scoreEllipse` | planned, batch 2 | medium | easy | Outlier diagnostics and limits |
+| `StudentizedResiduals` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+
+## diagnostics
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `latentDiagnostics` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `modelContributions` | later | high | easy |  |
+| `plsInnerRelations` | later | medium | easy |  |
+| `regressionInfluence` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `sampleDiagnostics` | planned, batch 2 | core | easy | Outlier diagnostics and limits |
+| `sampleDiagnosticsSupport` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
+| `summarizeWorkflow` | not yet scheduled | medium | easy |  |
+
+## monitoring
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `movingBlockSD` | ported | high | easy |  |
+| `alignMeasurements` | planned, batch 6 | high | easy | process data alignment, with the monitoring batch |
+| `BatchMonitor` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `kalmanFilter` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
+| `kalmanModel` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
+| `kernelTwoSampleTest` | not yet scheduled | medium | easy |  |
+| `replayReferenceRun` | not yet scheduled | medium | easy |  |
+| `ResidualControlChart` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `traceRunPrediction` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
+| `variogram` | not yet scheduled | medium | easy |  |
+
+## adaptation
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `CanonicalCorrelationTransfer` | not yet scheduled | medium | easy |  |
+| `checkMetadataFunction` | not yet scheduled | low | easy |  |
+| `DirectStandardization` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `DynamicOrthogonalProjection` | not yet scheduled | medium | easy |  |
+| `LoadingSpaceStandardization` | not yet scheduled | medium | easy |  |
+| `MetadataFunctionTransformer` | not yet scheduled | medium | easy |  |
+| `PiecewiseDirectStandardization` | planned, batch 6 | core | easy | Calibration transfer and process monitoring |
+| `PiecewiseSpectralRegistration` | not yet scheduled | medium | easy |  |
+| `SpectralRegistration` | not yet scheduled | medium | easy |  |
+| `SpectralSpaceTransform` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `subtractReference / divideByReference / scaleByFactor / addOffset` | not yet scheduled | medium | easy |  |
+| `TransferOrthogonalProjection` | not yet scheduled | medium | easy |  |
+| `XAxisInterpolator` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+
+## io
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `readJCAMP` | in progress | high | easy | agent branch |
+| `readSPC` | in progress | high | easy | agent branch |
+| `FeatureSchema` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups); JCAMP-DX and SPC on an agent branch |
+| `readMRSpectra` | planned, JS track | medium | easy |  |
+| `readOPUS` | planned, JS track | high | easy |  |
+| `readTable` | planned, JS track | core | easy |  |
+
+## detection
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `applyTargetDetection / scoreTargetTiles` | not yet scheduled | low | moderate |  |
+| `fitNetAnalyteSignal / applyNetAnalyteSignal` | not yet scheduled | medium | easy |  |
+| `iterativeTargetDetection` | not planned for the browser | low | moderate | imaging, out of scope. SAM alone is trivial if wanted. |
+| `spectralSimilarity` | not planned for the browser | medium | easy | imaging, out of scope. SAM alone is trivial if wanted. |
+| `StreamingRX` | not planned for the browser | low | easy | imaging, out of scope. SAM alone is trivial if wanted. |
+| `unmixSuccessiveProjection` | not planned for the browser | low | moderate | imaging, out of scope. SAM alone is trivial if wanted. |
+
+## multiway
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `MLPCA` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
+| `MultiwayPCA` | later | medium | easy |  |
+| `NPLS` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
+| `PARAFAC` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
+| `Tucker` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
+
+## augmentation
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `AddNoise` | not yet scheduled | medium | easy |  |
+| `Augmenter (base) + RandomState + seedGlobalRandomState` | not yet scheduled | low | moderate |  |
+| `BaselineShift` | not yet scheduled | low | easy |  |
+| `FractionalShift` | planned, batch 6 | low | easy | Calibration transfer and process monitoring |
+| `GaussianBroadening` | not yet scheduled | low | easy |  |
+| `IndexShift` | not yet scheduled | low | easy |  |
+| `ScatterShift` | not yet scheduled | medium | easy |  |
+| `SpectrumScale` | not yet scheduled | low | easy |  |
+
+## doe
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `asca` | later | medium | easy |  |
+| `design` | not planned for the browser | low | moderate | not spectral calibration. |
+| `designSpaceMC` | not planned for the browser | low | moderate | not spectral calibration. |
+| `desirability / optimizeCandidates` | not yet scheduled | low | easy |  |
+| `FactorSchema` | not yet scheduled | low | easy |  |
+| `fitResponseSurface / ResponseSurfaceModel` | not yet scheduled | low | moderate |  |
+| `joinSpectra / planRunSheet / exportPlan` | not yet scheduled | low | easy |  |
+| `modelMatrix / diagnostics` | not yet scheduled | low | moderate |  |
