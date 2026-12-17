@@ -28,6 +28,8 @@
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
 //! | [`transfer`]| `patworks.adaptation.{DirectStandardization,PiecewiseDirectStandardization,SpectralSpaceTransform}` |
 //! | [`interpolate`]| `patworks.adaptation.XAxisInterpolator`                |
+//! | [`search`]| `gridSearch`'s cross-validations, `crossValidate` scoring    |
+//! | [`permutation`]| `permutationTest` row orders, `metrics.randomizationTest` |
 
 pub mod banded;
 pub mod baselines;
@@ -46,11 +48,13 @@ pub mod mt19937;
 pub mod outliers;
 pub mod pca;
 pub mod pcr;
+pub mod permutation;
 pub mod pipeline;
 pub mod pls;
 pub mod pls2;
 pub mod preprocess;
 pub mod regression_statistics;
+pub mod search;
 pub mod selection;
 pub mod snv;
 pub mod specfun;

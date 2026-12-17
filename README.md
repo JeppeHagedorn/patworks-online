@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 678 kB of WebAssembly (254 kB gzipped) and 127 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB; the baseline and Raman steps about 75 kB; calibration transfer about 55 kB.) |
+| How big is it? | 739 kB of WebAssembly (279 kB gzipped) and 143 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. (It was 122 kB before the preprocessing steps: most of the growth is the JSON reading and number formatting that step specifications and error messages need; sample selection added 35 kB; PCR, MLR, VIP and selectivity ratio about 40 kB and the raw PLS2 binding about 40 kB; the regression metrics and `regressionStatistics` about 70 kB; the baseline and Raman steps about 75 kB; calibration transfer about 55 kB; the model-selection workflows about 60 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -953,6 +953,115 @@ and pandas (weights, groups, NaN pairs, n = 1 and 2, constant references,
 specimens, bootstrap intervals): metrics agree to 6·10⁻¹⁶ and the tables,
 intervals included, to 1.5·10⁻¹⁴ relative, natively and in WebAssembly.
 
+## Model selection: grids, nested validation and permutation tests
+
+PATworks' model-selection workflows, with its option names in camelCase and
+results as plain objects (rows for tables, arrays for plots):
+
+```js
+// Every combination, the first key varying fastest (parameterGrid).
+const grid = pw.parameterGrid({ window: [7, 11, 15], components: [2, 3, 4, 5, 6] });
+const factory = (p) => pw.pipeline(pw.snv(), pw.savgol({ window: p.window, polyOrder: 2, derivative: 1 }), pw.pls({ components: p.components }));
+const search = await pw.gridSearch(factory, grid, cal, { method: "venetian", folds: 5 });
+console.table(search.results);   // candidate, parameters, score, meanScore, pooledScore, foldScores, rank, status
+search.bestParameters;           // { window: 15, components: 4 }; bestEstimator is it refitted on all rows
+
+// The whole search again inside every outer training set: an honest error.
+const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(factory, grid, train, inner), cal, { method: "venetian", folds: 4 });
+nested.score; nested.outerFolds.map((f) => f.bestParameters);
+
+// Does the model beat chance? Responses shuffled 199 times, every fold refitted.
+const perm = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { cv: { method: "venetian", folds: 5 } });
+perm.pValue; perm.observedStatistic; perm.nullStatistics;
+
+// Do two models predict the same test rows equally well? (paired sign flips)
+const pls2 = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+const pls4 = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+const r = await pw.randomizationTest(test, await pls2.predict(test), await pls4.predict(test));
+r.pValue; r.difference; r.scoreA; r.scoreB;
+
+// Savitzky-Golay steps for every window and derivative, duplicates dropped.
+const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, derivative: [1, 2] });
+```
+
+- `parameterGrid(grid)` ports `modelSelection.parameterGrid`; `stepGrid(factory,
+  grid)` ports `stepGrid`: combinations with `derivative > polyOrder` and
+  those the step refuses are dropped silently, and so is a Savitzky-Golay
+  step whose filter equals the one of `polyOrder - 1` in the grid; `filter:
+  (settings) => boolean` keeps a combination.
+- `gridSearch(factory, candidates, dataset, options)` ports
+  `modelSelection.gridSearch`: every candidate is cross-validated on the same
+  folds (crossValidate's `method`, `folds`, `blockSize`, `seed`), scored by
+  `scoring` ("auto" is the pooled RMSE; a metric name; or `(truth,
+  predictions[, weights]) => number` with an explicit `direction`),
+  `aggregation` ("pooled" or "mean-fold") and `weights`, ranked (ties keep
+  the earlier candidate) and the best refitted on all rows (`refit`). A
+  failing candidate (its factory throws, its step options are refused, or
+  its cross-validation fails) is recorded (`status`, `errorCode`,
+  `errorMessage`) unless `errorAction: "error"`; all failing is
+  `NO_SUCCESSFUL_CANDIDATES`. The factory gets a copy of its settings, and
+  `results[].parameters` keep a frozen one.
+  Candidates sharing their leading row-wise steps (SNV, derivatives,
+  selectors) compute them once, and candidates differing only in the
+  component count share one fit per fold, as `plsPathSearch` does: 15
+  candidates of the example above are 3 cross-validations. Everything that
+  learns from the data is fitted in each training fold. More than 1000
+  candidates are refused (`GRID_TOO_LARGE`, `pw.MAX_GRID_CANDIDATES`), as
+  are grids of more combinations in `parameterGrid` and `stepGrid`.
+- `nestedValidate(search, dataset, options)` ports
+  `modelSelection.nestedValidate`: the outer folds come from the split
+  options; `search(train, inner, context)` gets the outer training rows only
+  (a dataset), the inner fold options (`inner`, default `"kfold"` with
+  `min(numInnerFolds, rows)` folds and seed `innerSeed + k`, 2300 by default)
+  and `{ fold, trainIds, seed, weights }`, and returns an object whose
+  `bestEstimator` is fitted (gridSearch with refit). The outer test rows are
+  predicted by that estimator and scored by `scoring` ("auto": the search's
+  metric) with `aggregation`. A dataset with groups must keep them together
+  at both levels (`NESTED_GROUP_LEAKAGE`).
+- `permutationTest(workflow, dataset, options)` ports
+  `modelSelection.permutationTest`: a pipeline template is cross-validated
+  with `cv` (split, `scoring`, `aggregation`, `weights`), or a function
+  `(dataset) => number | { score, scoring }` does everything that learns
+  itself (a gridSearch or nestedValidate result can be returned as it is;
+  its fitted pipelines are disposed once its score is read, so memory stays
+  flat over the shuffles). The responses are shuffled `numPermutations`
+  times (199; at most 100000, `pw.MAX_PERMUTATIONS`, which also bounds
+  supplied orders) on MATLAB's `mt19937ar` stream from `seed` (2300),
+  within `exchangeabilityBlocks` and moving whole `groups` (`true`: the
+  dataset's); `permutations` gives the row orders instead. `pValue` is `(1 +
+  extremeCount) / (1 + numPermutations)`, `direction` follows the returned
+  metric; a scoring function (reported as `"custom"`) names none, so
+  `direction` must be given. With a template, each fold's preprocessing is
+  computed once (no ported step reads the response), so a shuffle costs the
+  model fits, and its cross-validation's `warnings` are returned.
+- `randomizationTest(reference, predictionsA, predictionsB, options)` ports
+  `metrics.randomizationTest` (van der Voet 1994) for one response: `loss`
+  ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
+  (replicates flip together), every sign pattern when there are few units
+  (`exact`), otherwise `numPermutations` (1999) random patterns on MATLAB's
+  stream from `seed`. The Rust `permutation::randomization_test` takes
+  several responses.
+
+Long runs take `onProgress({ stage, done, total })`, called after each
+cross-validation, outer fold or shuffle (and awaited); in the page the API
+runs in the script cell's worker, so the page stays responsive.
+
+Checked against two references: every runnable case of PATworks' tests of
+these functions (`RandomizationTestTest`, `PermutationExpansionTest`,
+`PipelineSearchTest`, `ChemometricCVTest`, `PipelineScreeningTest`,
+`NestedSelectionExpansionTest`: 19 randomizationTest, 16 permutationTest,
+10 gridSearch, 3 parameterGrid, 8 stepGrid and 7 nestedValidate cases, with
+their tolerances and error identifiers), and an independent recomputation with NumPy, SciPy and ikpls
+on beer (`tools/make_workflow_reference.py`: three grids with eight scorings
+and weights, SNV, MSC, Savitzky-Golay, PLS, PCR and MLR; two nested
+validations; three permutation tests with exchangeability blocks and
+groups, row orders from NumPy's `RandomState`, which is MATLAB's
+`mt19937ar`; five randomization tests, exact and random): every row order,
+rank, choice and p-value equal, predictions to 5·10⁻¹⁴ % Plato and scores to
+2·10⁻¹³ relative, natively and in WebAssembly (`tools/check_workflows.mjs`,
+`tests/workflows_reference.rs`). The best candidate of a grid gives exactly
+`pw.crossValidate`'s predictions of its pipeline.
+
 ## Save and open
 
 *Save analysis* offers a JSON file for download (on an iPad, Safari asks
@@ -1036,6 +1145,7 @@ node tools/check_io.mjs
 
 ```bash
 node tools/check_transfer.mjs
+node tools/check_workflows.mjs
 ```
 
 ```bash
@@ -1081,6 +1191,10 @@ node tools/check_glucose.mjs
   the reference helpers through the public API against both transfer
   fixtures (below), beer with a simulated second instrument, and the API's
   pairing, axis, recipe and disposal rules.
+- `tools/check_workflows.mjs` runs `parameterGrid`, `stepGrid`,
+  `gridSearch`, `nestedValidate`, `permutationTest` and `randomizationTest`
+  through the module against PATworks' test cases and the independent
+  reference, with their refusals and progress callbacks.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -1130,6 +1244,8 @@ node tools/check_glucose.mjs
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 | `transfer` | `adaptation.DirectStandardization`, `PiecewiseDirectStandardization`, `SpectralSpaceTransform` | DS with background correction, PDS (centred or through the origin, scaling, double-window pooling, PATworks' unstable-window warning), SST with `WithMean` / `WithStd`. JS: `pw.directStandardization()` and the like, `fit({ primary, secondary })`, `transform`, `describe` / `refitTransfer`. |
 | `interpolate` | `adaptation.XAxisInterpolator` | MATLAB `interp1` linear, `spline` (not-a-knot) and `pchip`, fills, descending and per-row axes. JS: `pw.interpolateAxis`. The reference helpers (`subtractReference`, `divideByReference`, `scaleByFactor`, `addOffset`) are JavaScript in `patworks.js`. |
+| `search` | `modelSelection.gridSearch`, `crossValidate` (scoring) | The cross-validations of a grid with shared row-wise prefixes and component paths, a pipeline prepared on folds for repeated responses, `Scoring`/`Aggregation`/`SampleWeights` scores and the ranking. JS: `pw.gridSearch`, `nestedValidate`, `permutationTest` (the loops), `parameterGrid`, `stepGrid`. |
+| `permutation` | `modelSelection.permutationTest`, `metrics.randomizationTest` | Row orders within exchangeability blocks and whole groups on MATLAB's `mt19937ar` (`randperm` as the order of sorted `rand` draws), checks of supplied orders, p-values; the paired sign-flip test, exact or random. JS: `pw.permutationTest`, `pw.randomizationTest`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -1236,6 +1352,35 @@ identifiers. Indices and fold numbers are 0-based.
 - **`interpolateAxis` needs finite spectra** (PATworks' transformers check
   `mustBeFinite`) and gives cubic and pchip an error for a one-point axis,
   as MATLAB's `spline` does; `NJobs` (parallel rows) is not ported.
+- **Model-selection workflows.** `randperm(stream, n)` is taken as the order
+  of `n` sorted `rand` draws (MATLAB's original `randperm.m`). MATLAB was
+  not run; this reproduces four published outputs, which sorting single
+  32-bit draws does not: the documentation's `r = randperm(6)` (`6 3 5 1 2
+  4`) and `s = rng; r = randperm(8)` (`6 3 7 8 5 1 2 4`) in a fresh session,
+  and the MathWorks blog's `rng(0); randperm(10)` and `rng(1);
+  randperm(10)` (unit test `randperm_reproduces_the_published_matlab_outputs`).
+  Larger `n` are unchecked, so permutation tests reproduce PATworks' row
+  orders only as far as that holds. `randperm(n, k)` with `k < n` is a
+  different algorithm (the documentation's `randperm(8, 4)` is `6 4 7 3`)
+  and is not ported.
+  `gridSearch` builds each candidate once (PATworks calls the factory in
+  every fold), refits the cross-validated template, reads smaller component
+  counts from the largest fit of the same pipeline (PCR then agrees to
+  round-off), checks `weights` before any candidate (PATworks fails every
+  candidate, then reports `NoSuccessfulCandidates`), and with `errorAction:
+  "error"` evaluates every candidate before it throws the error of the first
+  failing one. Not ported: `Scoring="model"`, classifiers and their metrics,
+  `FoldIDs`/`Splits` structures (folds come from the split options), the
+  `Groups` refusal (a row-wise split of grouped data gives crossValidate's
+  warning instead), `Metadata`, `NJobs`; at most 1000 candidates. `nestedValidate` takes its
+  outer folds from the split options; with groups its default inner design
+  is leave one group out (PATworks: three-fold group k-fold), the dataset's
+  groups are always kept together (PATworks: with its `Groups` option), the
+  default inner k-fold uses the port's stream (above), and
+  `InnerSplitsFcn` and the inner `Labels`/`FoldIDs` are not ported.
+  `permutationTest` refuses more than 100000 shuffles, and its workflow
+  calls have no global random stream to seed. `randomizationTest` in
+  JavaScript takes one response.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (OSC/EPO, the SNIP,
@@ -1324,6 +1469,13 @@ identifiers. Indices and fold numbers are 0-based.
   SST papers and `XAxisInterpolator`'s semantics: synthetic paired
   instruments, resampling cases, and beer with a simulated second
   instrument predicted by a NumPy NIPALS PLS.
+- `crates/patworks-core/tests/fixtures/workflows_patworks.json` is transcribed
+  by `tools/extract_workflow_fixtures.py` from PATworks' MATLAB tests of the
+  model-selection workflows (quoted lines pinned, as for the metrics).
+- `crates/patworks-core/tests/fixtures/workflows_reference.json` is written
+  by `tools/make_workflow_reference.py` (NumPy, SciPy, `ikpls==6.1.2`):
+  grid searches, nested validation, permutation and randomization tests on
+  beer.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

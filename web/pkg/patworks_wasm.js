@@ -709,6 +709,121 @@ export function interpolateAxis(x, rows, cols, axis, common, method, left, right
     }
 }
 
+/**
+ * `[score, pooled, mean, fold scores...]` of out-of-fold predictions with
+ * a named metric (`search::cv_score`); `aggregation` "pooled" or
+ * "mean-fold"; empty `weights` for none.
+ * @param {string} metric
+ * @param {string} aggregation
+ * @param {Float64Array} y
+ * @param {Float64Array} predictions
+ * @param {Uint32Array} fold_ids
+ * @param {Float64Array} weights
+ * @returns {Float64Array}
+ */
+export function cvScore(metric, aggregation, y, predictions, fold_ids, weights) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(metric, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(aggregation, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passArrayF64ToWasm0(predictions, wasm.__wbindgen_export_1);
+        const len3 = WASM_VECTOR_LEN;
+        const ptr4 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
+        const len4 = WASM_VECTOR_LEN;
+        const ptr5 = passArrayF64ToWasm0(weights, wasm.__wbindgen_export_1);
+        const len5 = WASM_VECTOR_LEN;
+        wasm.cvScore(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v7 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+        return v7;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * 1-based ranks of selection scores (NaN: a failed candidate, rank 0), and
+ * the 0-based index of the best last; empty when every candidate failed.
+ * @param {Float64Array} scores
+ * @param {boolean} maximize
+ * @returns {Uint32Array}
+ */
+export function rankScores(scores, maximize) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(scores, wasm.__wbindgen_export_1);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.rankScores(retptr, ptr0, len0, maximize);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v2 = getArrayU32FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export_0(r0, r1 * 4, 4);
+        return v2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * `randomizationTest(Y, PA, PB)` on rows x cols matrices; `groups`: one
+ * label code per row, or empty; `loss` "squared" or "absolute"; `tail`
+ * "both", "left" or "right". Returns, for q responses, `[pValue (q),
+ * difference (q), scoreA (q), scoreB (q), numUnits, numPermutations, exact,
+ * null (patterns x q, row-major)]`.
+ * @param {Float64Array} y
+ * @param {Float64Array} a
+ * @param {Float64Array} b
+ * @param {number} rows
+ * @param {number} cols
+ * @param {Uint32Array} groups
+ * @param {string} loss
+ * @param {string} tail
+ * @param {number} num_permutations
+ * @param {number} seed
+ * @returns {Float64Array}
+ */
+export function randomizationTest(y, a, b, rows, cols, groups, loss, tail, num_permutations, seed) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(a, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(b, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+        const len3 = WASM_VECTOR_LEN;
+        const ptr4 = passStringToWasm0(loss, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len4 = WASM_VECTOR_LEN;
+        const ptr5 = passStringToWasm0(tail, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len5 = WASM_VECTOR_LEN;
+        wasm.randomizationTest(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, num_permutations, seed);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v7 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+        return v7;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
 function getArrayJsValueFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     const mem = getDataViewMemory0();
@@ -930,6 +1045,127 @@ export class FeatureScores {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
+    }
+}
+
+const GridSearchRunFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_gridsearchrun_free(ptr >>> 0, 1));
+/**
+ * The cross-validations of a grid (`search::GridSearch`): `step()` runs one
+ * unit (candidates sharing preprocessing and model), so that the caller can
+ * report progress between units.
+ */
+export class GridSearchRun {
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        GridSearchRunFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_gridsearchrun_free(ptr, 0);
+    }
+    /**
+     * Candidate `k`'s out-of-fold predictions (empty when it failed).
+     * @param {number} k
+     * @returns {Float64Array}
+     */
+    predictions(k) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gridsearchrun_predictions(retptr, this.__wbg_ptr, k);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get numEvaluated() {
+        const ret = wasm.gridsearchrun_numEvaluated(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * `candidates_json`: a JSON array of candidates (see `candidate`).
+     * @param {string} candidates_json
+     * @param {Float64Array} x
+     * @param {Float64Array} y
+     * @param {number} rows
+     * @param {number} cols
+     * @param {Float64Array} axis
+     * @param {Uint32Array} fold_ids
+     */
+    constructor(candidates_json, x, y, rows, cols, axis, fold_ids) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(candidates_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
+            const len3 = WASM_VECTOR_LEN;
+            const ptr4 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
+            const len4 = WASM_VECTOR_LEN;
+            wasm.gridsearchrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            GridSearchRunFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Run the next unit; false once every candidate has an outcome.
+     * @returns {boolean}
+     */
+    step() {
+        const ret = wasm.gridsearchrun_step(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Candidate `k`'s error as "message (id)", or "" when it has none.
+     * @param {number} k
+     * @returns {string}
+     */
+    error(k) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gridsearchrun_error(retptr, this.__wbg_ptr, k);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get numUnits() {
+        const ret = wasm.gridsearchrun_numUnits(this.__wbg_ptr);
+        return ret >>> 0;
     }
 }
 
@@ -2005,6 +2241,106 @@ export class PcrModel {
     }
 }
 
+const PermutationDrawsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_permutationdraws_free(ptr >>> 0, 1));
+/**
+ * Row orders of a permutation test (`permutation::Exchangeability` on
+ * MATLAB's mt19937ar stream): `next()` gives the next order, 0-based.
+ */
+export class PermutationDraws {
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PermutationDrawsFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_permutationdraws_free(ptr, 0);
+    }
+    /**
+     * @returns {number}
+     */
+    get numBlocks() {
+        const ret = wasm.permutationdraws_numBlocks(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * `blocks`, `groups`: one label code per row, or empty for none.
+     * @param {number} n
+     * @param {Uint32Array} blocks
+     * @param {Uint32Array} groups
+     * @param {number} seed
+     */
+    constructor(n, blocks, groups, seed) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray32ToWasm0(blocks, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.permutationdraws_new(retptr, n, ptr0, len0, ptr1, len1, seed);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            PermutationDrawsFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {Uint32Array}
+     */
+    next() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.permutationdraws_next(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Refuse a supplied order that is not a permutation of the rows or
+     * breaks groups or blocks.
+     * @param {Float64Array} rows
+     */
+    check(rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(rows, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.permutationdraws_check(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get numUnits() {
+        const ret = wasm.permutationdraws_numUnits(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+
 const Pls2ModelFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_pls2model_free(ptr >>> 0, 1));
@@ -2740,6 +3076,93 @@ export class PlsModel {
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
             const len0 = WASM_VECTOR_LEN;
             wasm.plsmodel_transform(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
+const PreparedCvRunFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_preparedcvrun_free(ptr >>> 0, 1));
+/**
+ * A pipeline prepared on given folds (`search::PreparedCv`): `run(y)` gives
+ * the out-of-fold predictions for another response at the cost of the
+ * model fits alone.
+ */
+export class PreparedCvRun {
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PreparedCvRunFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_preparedcvrun_free(ptr, 0);
+    }
+    /**
+     * @param {string} steps_json
+     * @param {string} model
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} cols
+     * @param {Float64Array} axis
+     * @param {Uint32Array} fold_ids
+     * @param {number} components
+     * @param {boolean} fit_intercept
+     * @param {boolean} scale
+     */
+    constructor(steps_json, model, x, rows, cols, axis, fold_ids, components, fit_intercept, scale) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(model, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
+            const len3 = WASM_VECTOR_LEN;
+            const ptr4 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
+            const len4 = WASM_VECTOR_LEN;
+            wasm.preparedcvrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, components, fit_intercept, scale);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            PreparedCvRunFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Out-of-fold predictions of `y` with the model's components.
+     * @param {Float64Array} y
+     * @returns {Float64Array}
+     */
+    run(y) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.preparedcvrun_run(retptr, this.__wbg_ptr, ptr0, len0);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

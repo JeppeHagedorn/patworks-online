@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 75 not yet scheduled, 39 planned, 48 not planned for the browser, 26 later, 44 ported, 11 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 74 not yet scheduled, 34 planned, 48 not planned for the browser, 26 later, 47 ported, 14 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -154,15 +154,15 @@ Summary: 75 not yet scheduled, 39 planned, 48 not planned for the browser, 26 la
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
 | `bootstrapPCA` | not yet scheduled | medium | moderate |  |
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
-| `gridSearch` | planned, batch 4 | high | easy | model-selection workflows |
+| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
 | `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
 | `intervalSteps` | not yet scheduled | medium | easy |  |
 | `multiIntervalPLSSearch` | planned, batch 4 | high | moderate | Model-selection workflows |
-| `nestedValidate` | planned, batch 4 | high | easy | Model-selection workflows |
+| `nestedValidate` | partly ported | high | easy | JS `pw.nestedValidate` with any search callback; outer folds from split options; groups kept at both levels (default inner: leave one group out); no `InnerSplitsFcn`, inner `Labels`/`FoldIDs`; inner k-fold on the port's stream |
 | `nextReferenceSample` | not yet scheduled | medium | easy |  |
-| `parameterGrid` | planned, JS track | medium | easy |  |
-| `permutationTest` | planned, batch 4 | high | moderate | Model-selection workflows |
+| `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
+| `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
 | `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `plsdaPathSearch` | planned, batch 7 | medium | easy | Identification and mixture analysis |
 | `plsSelectionWorkflow` | not yet scheduled | low | easy |  |
@@ -174,7 +174,7 @@ Summary: 75 not yet scheduled, 39 planned, 48 not planned for the browser, 26 la
 | `screenPLSDA` | not yet scheduled | medium | moderate |  |
 | `selectAssayBatch` | not yet scheduled | low | moderate |  |
 | `selectionStability` | not yet scheduled | medium | easy |  |
-| `stepGrid` | not yet scheduled | medium | easy |  |
+| `stepGrid` | ported | medium | easy | JS `pw.stepGrid` (factory or step name, `filter`), equivalent Savitzky-Golay filters dropped |
 
 ## validation
 
@@ -199,7 +199,7 @@ Summary: 75 not yet scheduled, 39 planned, 48 not planned for the browser, 26 la
 | `matthewsCorrelation` | planned, batch 7 | medium | easy | Identification and mixture analysis |
 | `pairedClassifierComparison` | not yet scheduled | low | easy |  |
 | `pairedModelComparison` | later | high | easy |  |
-| `randomizationTest` | planned, batch 4 | high | easy | Model-selection workflows |
+| `randomizationTest` | ported | high | easy | exact and random sign patterns on MATLAB's `mt19937ar`, groups, loss, tail; several responses in Rust, one in JS `pw.randomizationTest` |
 | `regressionStatistics` | ported | core | easy | all outputs, bootstrap on MATLAB's mt19937ar stream |
 | `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; one response in JavaScript, matrices in Rust |
 | `spectralDistance` | not yet scheduled | medium | easy |  |

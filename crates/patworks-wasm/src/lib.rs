@@ -10,6 +10,7 @@ use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
 
 mod transfer;
+mod workflows;
 
 fn js_error(error: core::Error) -> JsError {
     JsError::new(&error.to_string())
