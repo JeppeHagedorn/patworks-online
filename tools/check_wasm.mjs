@@ -8,6 +8,7 @@
 // Exits non-zero when a difference exceeds its limit.
 
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as wasm from "../web/pkg/patworks_wasm.js";
 import { analyze, prepareStudy, nearestIndex } from "../web/analysis.js";
@@ -857,8 +858,10 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   });
   // (9) Error codes and messages.
   await guard("review check 9", async () => {
-    const unloaded = await import("../web/patworks.js?unloaded");
-    typed("metricDefinition before load: NOT_LOADED", await expectError("NOT_LOADED", () => unloaded.metricDefinition("rmse")));
+    // A fresh process: this one initialised the module directly (initSync).
+    const probe = `const pw = await import(${JSON.stringify(root + "web/patworks.js")}); try { pw.metricDefinition("rmse"); console.log("no error"); } catch (e) { console.log(e.code); }`;
+    const unloadedCode = execFileSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" }).trim();
+    typed("metricDefinition before any initialisation: NOT_LOADED", unloadedCode === "NOT_LOADED" ? 0 : unloadedCode);
     const sixIds = Array.from({ length: 6 }, (_, i) => `r${i}`);
     const sixData = scoringData([1, 2, 3, 4, 5, 6]);
     const shortIds = await outcome(() => pw.regressionStatistics(sixData, { ids: ["r0"], values: new Float64Array(6) }));
@@ -875,6 +878,32 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     const glue = readFileSync(root + "web/pkg/patworks_wasm.js", "utf8");
     check("bindings: PcaModel documented, regressionScores not described as a PCA model", /Fitted PCA model[^/]*\*\/\s*export class PcaModel/.test(glue) && !/Fitted PCA model[\s\S]{0,400}export function regressionScores/.test(glue) ? 0 : 1, 0);
   });
+  // Review of f98456c: each check below failed on that commit.
+  await guard("review check 11", async () => {
+    // initSync on web/pkg (as this script does at the top), without pw.load(),
+    // is enough for the metrics, as for fit and predict.
+    const direct = await import("../web/patworks.js?direct");
+    const scored = await direct.evaluate(test20, predicted20);
+    const table = await direct.regressionStatistics([1, 2, 3], [1, 2, 4]);
+    check("engine initialised by initSync, not pw.load(): evaluate, regressionStatistics, metricDefinition work", scored.rmse === plain.rmse && table.summary.length === 1 && direct.metricDefinition("sep").direction === "minimize" ? 0 : 1, 0);
+  });
+  await guard("review check 12", async () => {
+    // Labels that spell option names stay as the user wrote them.
+    const { error } = await outcome(() => pw.regressionStatistics([1, 2, 3, 3], [1.1, 2.2, 2.9, 4.1], { specimenIds: ["Seed", "Seed", "x", "x"], responseNames: ["Batches"] }));
+    check("an error quoting labels Seed and Batches keeps them as written", error?.code === "INCONSISTENT_REFERENCE" && error.message.includes("specimen Seed, response Batches") ? 0 : 1, 0);
+  });
+  await guard("review check 13", async () => {
+    const { error } = await outcome(() => pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 1e9 }));
+    check("numBootstraps 1e9 refused naming the true 8000000000 kept values", error?.code === "INVALID_OPTION" && error.message.includes("would keep 8000000000 values") ? 0 : 1, 0);
+  });
+  await guard("review check 14", async () => {
+    // C's %g rounds exact ties half to even; Inf, -Inf and NaN as MATLAB writes them.
+    const labels = independent.numberLabels.map(([x, text]) => [typeof x === "string" ? Number(x) : x, text]);
+    const wrong = labels.filter(([x, text]) => pw.matlabNumberLabel(x) !== text);
+    for (const [x, text] of wrong.slice(0, 5)) console.log(`      ${x}: ${pw.matlabNumberLabel(x)} vs ${text}`);
+    check(`numeric labels vs Python's %g with num2str's digits (${labels.length} values, ties included)`, wrong.length, 0);
+  });
+
   const weighted = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map(() => 2) });
   check(
     "evaluate keeps its fields; uniform weights equal no weights",

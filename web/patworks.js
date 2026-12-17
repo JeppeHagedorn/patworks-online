@@ -763,7 +763,7 @@ export async function crossValidate(template, dataset, options = {}) {
 
 const SCORE_KEYS = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias", "sampleCount", "positiveWeightCount", "totalWeight"];
 
-// PATworks option names in engine messages, as the JavaScript API spells them.
+// PATworks option names, as the JavaScript API spells them.
 const JS_OPTION_NAMES = {
   NumBootstraps: "numBootstraps",
   Confidence: "confidence",
@@ -772,14 +772,44 @@ const JS_OPTION_NAMES = {
   Batches: "batches",
   SpecimenIDs: "specimenIds",
   ScanIDs: "scanIds",
-  ScanID: "scanId",
   Conditions: "conditions",
   ResponseNames: "responseNames",
   SampleWeights: "weights",
 };
+const OPTION_NAME = Object.keys(JS_OPTION_NAMES).join("|");
 
+// The engine's message for an error id, in the JavaScript API's words. Only
+// the engine's own fixed wording is rewritten (option names at known places);
+// messages that quote the user's labels, such as SpecimenReference's, pass
+// through unchanged.
+function jsMessage(id, message) {
+  const rename = (name) => JS_OPTION_NAMES[name];
+  const templates = {
+    "patworks:metrics:ValidationLabels": [
+      [new RegExp(`^(${OPTION_NAME}) requires one valid label per entry\\.`), (_, name) => `${rename(name)} requires one valid label per entry.`],
+      [new RegExp(`^Use nonempty, distinguishable labels for (${OPTION_NAME})\\.`), (_, name) => `Use nonempty, distinguishable labels for ${rename(name)}.`],
+    ],
+    "patworks:metrics:ValidationSpecimens": [[/^Conditions require SpecimenIDs\./, () => "conditions require specimenIds."]],
+    "patworks:metrics:DuplicateScans": [[/^Each cohort must contain at most one prediction per physical ScanID\./, () => "Each cohort must contain at most one prediction per physical scan id (scanIds)."]],
+    "patworks:metrics:InvalidWeights": [[/^SampleWeights /, () => "weights "]],
+  };
+  const generic = [[new RegExp(`^(${OPTION_NAME}) must `), (_, name) => `${rename(name)} must `]];
+  for (const [pattern, replace] of templates[id] ?? (id.startsWith("MATLAB:validators:") ? generic : [])) {
+    if (pattern.test(message)) return message.replace(pattern, replace);
+  }
+  return message;
+}
+
+// Whether the WebAssembly module is instantiated, by pw.load() or by
+// initSync on web/pkg directly: the bindings throw before that.
 function requireEngine() {
-  if (!ready) throw new PatworksError("NOT_LOADED", "The engine is not loaded: await pw.load() first.");
+  if (ready) return;
+  try {
+    engine.version();
+    ready = true;
+  } catch {
+    throw new PatworksError("NOT_LOADED", "The engine is not loaded: await pw.load() first.");
+  }
 }
 
 // An engine error as a PatworksError: the PATworks identifier at the end of
@@ -793,7 +823,7 @@ function metricsError(error, fallback) {
     const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
     return new PatworksError("ENGINE_FAILED", trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
   }
-  message = message.replace(/\b(NumBootstraps|Confidence|Seed|Cohorts|Batches|SpecimenIDs|ScanIDs|ScanID|Conditions|ResponseNames|SampleWeights)\b/g, (name) => JS_OPTION_NAMES[name]);
+  message = jsMessage(id, message);
   const code =
     {
       "patworks:metrics:InvalidResponses": "NON_FINITE",
@@ -1030,23 +1060,65 @@ function responseMatrix(input, what) {
 const STATISTICS_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames", "numBootstraps", "confidence", "seed"];
 const LABEL_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames"];
 
+// The exact decimal value of a finite double: digits (no leading zeros)
+// and the power of ten of the last one, |x| = digits x 10^last.
+function exactDecimal(x) {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, Math.abs(x));
+  const bits = view.getBigUint64(0);
+  const biased = Number(bits >> 52n);
+  const fraction = bits & ((1n << 52n) - 1n);
+  const mantissa = biased ? fraction | (1n << 52n) : fraction;
+  const power = (biased || 1) - 1075; // |x| = mantissa x 2^power
+  if (power >= 0) return { digits: (mantissa << BigInt(power)).toString(), last: 0 };
+  // mantissa / 2^k = mantissa x 5^k / 10^k
+  const digits = (mantissa * 5n ** BigInt(-power)).toString();
+  return { digits, last: power };
+}
+
+// C's printf("%.<precision>g", x) as glibc writes it: rounded half to even on
+// the exact binary value, trailing zeros removed, exponent of two digits at
+// least.
+function formatG(x, precision) {
+  const { digits, last } = exactDecimal(x);
+  let exponent = digits.length - 1 + last; // of the leading digit
+  let head = digits.slice(0, precision).padEnd(precision, "0");
+  const rest = digits.slice(precision);
+  const above = rest.length > 0 && (rest[0] > "5" || (rest[0] === "5" && /[1-9]/.test(rest.slice(1))));
+  const tie = rest.length > 0 && rest[0] === "5" && !/[1-9]/.test(rest.slice(1));
+  if (above || (tie && Number(head[head.length - 1]) % 2 === 1)) {
+    const up = (BigInt(head) + 1n).toString();
+    if (up.length > precision) {
+      exponent += 1;
+      head = up.slice(0, precision);
+    } else {
+      head = up;
+    }
+  }
+  const sign = x < 0 ? "-" : "";
+  const strip = (text) => (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text);
+  if (exponent < -4 || exponent >= precision) {
+    const mantissa = strip(`${head[0]}.${head.slice(1)}`);
+    return `${sign}${mantissa}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+  }
+  if (exponent >= 0) return sign + strip(`${head.slice(0, exponent + 1)}.${head.slice(exponent + 1)}`);
+  return sign + strip(`0.${"0".repeat(-exponent - 1)}${head}`);
+}
+
 /**
  * MATLAB's string() of a double label, as regressionStatistics names its
  * groups: integers (below 1e15) in full; other values to num2str's number of
- * significant digits, max(1, floor(log10|x|) + 1) + 4 (5 below 10), in C's
- * %g form, so 1/3 is "0.33333" and 1.00001 is "1".
+ * significant digits, max(1, floor(log10|x|) + 1) + 4 (5 below 10), as C's
+ * %g writes them (rounded half to even on the exact binary value), so 1/3
+ * is "0.33333", 1.00001 is "1" and 0.828125 is "0.82812"; Inf, -Inf, NaN.
  */
 export function matlabNumberLabel(x) {
+  if (Number.isNaN(x)) return "NaN";
+  if (!Number.isFinite(x)) return x > 0 ? "Inf" : "-Inf";
   if (Number.isInteger(x) && Math.abs(x) < 1e15) return String(x === 0 ? 0 : x);
-  const magnitude = Number(Math.abs(x).toExponential().split("e")[1]);
-  const digits = Math.min(16, Math.max(1, magnitude + 1) + 4);
-  const [mantissa, exponentText] = x.toExponential(digits - 1).split("e");
-  const exponent = Number(exponentText);
-  const strip = (text) => (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text);
-  if (exponent < -4 || exponent >= digits) {
-    return `${strip(mantissa)}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
-  }
-  return strip(x.toFixed(Math.max(0, digits - 1 - exponent)));
+  const { digits, last } = exactDecimal(x);
+  const magnitude = digits.length - 1 + last; // floor(log10|x|), exactly
+  return formatG(x, Math.min(16, Math.max(1, magnitude + 1) + 4));
 }
 
 const wellFormed = (text) => (typeof text.isWellFormed === "function" ? text.isWellFormed() : !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text));

@@ -18,6 +18,10 @@ MATLAB source line by line; nothing here does):
 - slope and intercept of predicted on reference: `scipy.stats.linregress`,
   weighted `numpy.polyfit(w=sqrt(w))`; Syx the residual SD about that line
   (n - 2, weighted nEff/(nEff - 2))
+- numeric labels as MATLAB's string() names them: num2str's digit count,
+  max(1, floor(log10|x|) + 1) + 4, from the exact decimal value (decimal
+  module), written by Python's printf-style %g (round half to even on the
+  exact binary value, as C), integers below 1e15 in full
 - regressionStatistics: the same quantities per cohort, batch and response
   with pandas, pairs with a NaN skipped, constant reference giving NaN R²;
   whole-batch bootstrap with MATLAB's mt19937ar stream (NumPy RandomState
@@ -30,6 +34,7 @@ tools/check_wasm.mjs.
 """
 import json
 import math
+from decimal import Decimal
 import pathlib
 import warnings
 
@@ -307,6 +312,35 @@ def regression_statistics(observed, predicted, options):
     return out
 
 
+def matlab_label(x):
+    """MATLAB string() of a double, by num2str's rule and C's %g."""
+    if math.isnan(x):
+        return "NaN"
+    if math.isinf(x):
+        return "Inf" if x > 0 else "-Inf"
+    if x == int(x) and abs(x) < 1e15:
+        return str(int(x))
+    magnitude = Decimal(abs(x)).adjusted()  # floor(log10|x|), exactly
+    digits = min(16, max(1, magnitude + 1) + 4)
+    return "%.*g" % (digits, x)
+
+
+def number_labels(rng):
+    """Values with exact ties at the last digit, powers of ten, subnormals and random ones."""
+    values = [1 / 3, 1.00001, 1.00002, math.pi, 0.828125, 7.03125, 0.0703125, 2.5e-5, 1.5e-5, 99999.95,
+              9.99995, 0.1 + 0.2, 123456.789, 1e15 + 0.5, 1e20, 1e300, 5e-324, 2.2250738585072014e-308,
+              -0.5, -2.675, 12345.65, 0.000123456785, math.inf, -math.inf, math.nan, 1e-5, 2 ** 53, -0.0]
+    # Binary fractions k/2^m with a 5 just past the digits kept: exact ties.
+    for m in range(1, 25):
+        for k in rng.integers(1, 2 ** m, 4):
+            values.append(float(k) / 2 ** m * 10 ** int(rng.integers(-3, 6)))
+    values += (rng.standard_normal(150) * 10.0 ** rng.integers(-8, 12, 150)).tolist()
+    values += rng.uniform(-1e3, 1e3, 50).round(3).tolist()
+    # JSON has no Inf or NaN: those values are written as text ("Infinity", "NaN").
+    return [[v if math.isfinite(v) else repr(v).replace("inf", "Infinity").replace("nan", "NaN"), matlab_label(v)]
+            for v in values]
+
+
 def statistics_case(name, observed, predicted, **options):
     observed = np.asarray(observed, float)
     observed = observed.reshape(len(observed), -1)
@@ -383,6 +417,7 @@ def main():
         "evaluate": evaluate_cases,
         "grouped": grouped,
         "regressionStatistics": statistics,
+        "numberLabels": number_labels(np.random.default_rng(5)),
     }
     OUT.write_text(json.dumps(clean(reference), indent=1) + "\n")
     print(f"wrote {OUT.relative_to(ROOT)}: {len(evaluate_cases)} evaluate, {len(grouped)} grouped, "

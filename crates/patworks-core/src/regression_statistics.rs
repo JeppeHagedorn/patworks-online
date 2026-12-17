@@ -403,12 +403,13 @@ pub fn regression_statistics(
         ));
     }
 
-    if boots > 0 && boots.saturating_mul(r).saturating_mul(8) > MAX_BOOTSTRAP_VALUES {
+    // Counted in u64: usize is 32 bits in WebAssembly.
+    let kept = (boots as u64).saturating_mul(r as u64).saturating_mul(8);
+    if boots > 0 && kept > MAX_BOOTSTRAP_VALUES as u64 {
         return Err(Error::new(
             "patworks:metrics:BootstrapSize",
             format!(
-                "{boots} bootstrap replicates of {r} response(s) would keep {} values; at most {} fit (about {} replicates).",
-                boots.saturating_mul(r).saturating_mul(8),
+                "{boots} bootstrap replicates of {r} response(s) would keep {kept} values; at most {} fit (about {} replicates).",
                 MAX_BOOTSTRAP_VALUES,
                 MAX_BOOTSTRAP_VALUES / (8 * r)
             ),
@@ -986,8 +987,13 @@ mod tests {
             num_bootstraps,
             ..Default::default()
         };
-        let e = regression_statistics(&y, &p, &boot(100_000_000)).unwrap_err();
+        let e = regression_statistics(&y, &p, &boot(1_000_000_000)).unwrap_err();
         assert_eq!(e.id, "patworks:metrics:BootstrapSize");
+        assert!(
+            e.message.contains("would keep 8000000000 values"),
+            "{}",
+            e.message
+        );
         let largest = MAX_BOOTSTRAP_VALUES / 8;
         assert!(regression_statistics(&y, &p, &boot(largest + 1)).is_err());
         let s = regression_statistics(&y, &p, &boot(2000)).unwrap();

@@ -712,9 +712,10 @@ identifiers. Indices and fold numbers are 0-based.
 - **Labels.** Numeric labels of `regressionStatistics` are written as
   MATLAB's `string` does for a scalar double (num2str's digit count:
   integers in full, otherwise max(1, ⌊log₁₀|x|⌋ + 1) + 4 significant digits
-  in C's `%g` form), as read from MATLAB's documentation; MATLAB was not run.
-  Integers of 10¹⁵ and more, and values exactly halfway at the last digit
-  (rounded away from zero here), may be written differently. Labels mixing strings
+  in C's `%g` form, rounded half to even on the exact binary value as glibc
+  does; checked against Python's `%g` on 324 values, ties included), as read
+  from MATLAB's documentation; MATLAB was not run. Integers of 10¹⁵ and more
+  may be written differently. Labels mixing strings
   and numbers, and text with lone surrogates, are refused. Whitespace-only
   labels are refused as MATLAB's `strtrim` decides (a no-break space is a
   label). Bootstraps are limited to 2²⁴ kept values (above).
