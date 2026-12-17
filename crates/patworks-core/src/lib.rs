@@ -12,7 +12,9 @@
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
 //! | [`selection`]| `+patworks/+modelSelection/selectSamples.m`              |
 //! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"`                 |
-//! | [`metrics`]| `+patworks/+metrics/{rmse,r2}.m`                           |
+//! | [`metrics`]| `+patworks/+metrics/{evaluate,definition}.m` (regression)  |
+//! | [`regression_statistics`]| `+patworks/+metrics/regressionStatistics.m` |
+//! | [`mt19937`]| MATLAB's `RandStream('mt19937ar')` (`rand`, `randi`)       |
 //! | [`feature_selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` (PLS1) |
 //! | [`pcr`]   | `+patworks/+regression/PCR.m` (one response)                |
 //! | [`mlr`]   | `+patworks/+regression/MLR.m`, `+internal/linearSolve.m`    |
@@ -33,6 +35,7 @@ pub mod matrix;
 pub mod mbsd;
 pub mod metrics;
 pub mod mlr;
+pub mod mt19937;
 pub mod outliers;
 pub mod pca;
 pub mod pcr;
@@ -40,6 +43,7 @@ pub mod pipeline;
 pub mod pls;
 pub mod pls2;
 pub mod preprocess;
+pub mod regression_statistics;
 pub mod selection;
 pub mod snv;
 pub mod specfun;
@@ -57,6 +61,9 @@ pub use pca::Pca;
 pub use pcr::Pcr;
 pub use pls::Pls;
 pub use pls2::{Pls2, Pls2Options};
+pub use regression_statistics::{
+    regression_statistics, RegressionStatistics, RegressionStatisticsOptions,
+};
 pub use selection::{select_samples, Selection, SelectionMethod, SelectionOptions};
 pub use snv::snv;
 pub use splits::{make_fold_ids, SplitMethod};

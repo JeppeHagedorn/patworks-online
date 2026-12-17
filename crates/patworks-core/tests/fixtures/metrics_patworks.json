@@ -1,0 +1,3580 @@
+{
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "987286cd818391c054dcce38a0b74b59a87ae216",
+ "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null.",
+ "regressionStatistics": [
+  {
+   "name": "knownOffsetAndSlopeForTwoResponses",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "knownOffsetAndSlopeForTwoResponses",
+    "lines": [
+     12,
+     13,
+     14,
+     17,
+     18,
+     19,
+     20,
+     21,
+     22,
+     23,
+     24
+    ],
+    "matlab": [
+     "y = [(1:4)',(2:5)'];",
+     "p = [y(:,1)+2,3*y(:,2)-4];",
+     "ResponseNames=[\"mass\",\"strength\"]",
+     "testCase.verifyEqual(t.Slope,[1;3],AbsTol=1e-12);",
+     "testCase.verifyEqual(t.Intercept,[2;-4],AbsTol=1e-12);",
+     "testCase.verifyEqual(t.Bias,[2;3]);",
+     "testCase.verifyEqual(t.SEP(1),0);",
+     "testCase.verifyEqual(t.Syx,[0;0],AbsTol=1e-12);",
+     "testCase.verifyEqual(t.R2(1),1-16/5,AbsTol=1e-12);",
+     "testCase.verifyEqual(t.RMSE.^2,t.Bias.^2+(t.N-1)./t.N.*t.SEP.^2,AbsTol=1e-12);",
+     "testCase.verifyEmpty(r.Intervals);"
+    ]
+   },
+   "observed": [
+    [
+     1.0,
+     2.0
+    ],
+    [
+     2.0,
+     3.0
+    ],
+    [
+     3.0,
+     4.0
+    ],
+    [
+     4.0,
+     5.0
+    ]
+   ],
+   "predicted": [
+    [
+     3.0,
+     2.0
+    ],
+    [
+     4.0,
+     5.0
+    ],
+    [
+     5.0,
+     8.0
+    ],
+    [
+     6.0,
+     11.0
+    ]
+   ],
+   "options": {
+    "responseNames": [
+     "mass",
+     "strength"
+    ]
+   },
+   "checks": [
+    {
+     "table": "summary",
+     "column": "response",
+     "expected": [
+      "mass",
+      "strength"
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "summary",
+     "column": "slope",
+     "expected": [
+      1,
+      3
+     ],
+     "absTol": 1e-12
+    },
+    {
+     "table": "summary",
+     "column": "intercept",
+     "expected": [
+      2,
+      -4
+     ],
+     "absTol": 1e-12
+    },
+    {
+     "table": "summary",
+     "column": "bias",
+     "expected": [
+      2,
+      3
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "summary",
+     "column": "sep",
+     "expected": [
+      0
+     ],
+     "absTol": 0.0,
+     "where": {
+      "response": "mass"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "syx",
+     "expected": [
+      0,
+      0
+     ],
+     "absTol": 1e-12
+    },
+    {
+     "table": "summary",
+     "column": "r2",
+     "expected": [
+      -2.2
+     ],
+     "absTol": 1e-12,
+     "where": {
+      "response": "mass"
+     }
+    }
+   ],
+   "rmseIdentity": 1e-12,
+   "rows": {
+    "intervals": 0
+   }
+  },
+  {
+   "name": "missingPairsAndDegenerateCohortsAreExplicit",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "missingPairsAndDegenerateCohortsAreExplicit",
+    "lines": [
+     28,
+     29,
+     30,
+     31,
+     34,
+     35,
+     36,
+     37,
+     38,
+     40,
+     42
+    ],
+    "matlab": [
+     "y = [1 2;2 NaN;3 2;4 1;5 NaN];",
+     "p = [2 3;NaN 7;4 5;6 1;6 NaN];",
+     "cohorts = [\"train\";\"train\";\"train\";\"test\";\"blank\"];",
+     "Cohorts=cohorts,Batches=[1;1;2;1;1]",
+     "testCase.verifyEqual(train.N,[2;2]);",
+     "testCase.verifyEqual(train.MissingPairs,[1;1]);",
+     "testCase.verifyEqual(train.NumBatches,[2;2]);",
+     "isnan(train.Slope(2)) && isnan(train.Intercept(2)) && isnan(train.R2(2))",
+     "testCase.verifyTrue(all(isnan(t.SEP(t.Cohort==\"test\"))));",
+     "testCase.verifyEqual(missing.N,0);",
+     "testCase.verifyEqual(height(r.ByBatch),8);"
+    ]
+   },
+   "observed": [
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     null
+    ],
+    [
+     3,
+     2
+    ],
+    [
+     4,
+     1
+    ],
+    [
+     5,
+     null
+    ]
+   ],
+   "predicted": [
+    [
+     2,
+     3
+    ],
+    [
+     null,
+     7
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     1
+    ],
+    [
+     6,
+     null
+    ]
+   ],
+   "options": {
+    "cohorts": [
+     "train",
+     "train",
+     "train",
+     "test",
+     "blank"
+    ],
+    "batches": [
+     "1",
+     "1",
+     "2",
+     "1",
+     "1"
+    ]
+   },
+   "checks": [
+    {
+     "table": "summary",
+     "column": "n",
+     "expected": [
+      2,
+      2
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "train"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "missingPairs",
+     "expected": [
+      1,
+      1
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "train"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "numBatches",
+     "expected": [
+      2,
+      2
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "train"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "slope",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "train",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "intercept",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "train",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "r2",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "train",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "sep",
+     "expected": [
+      null,
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "test"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "n",
+     "expected": [
+      0
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "rmse",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "mae",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "bias",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "sep",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "syx",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "r2",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "slope",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    },
+    {
+     "table": "summary",
+     "column": "intercept",
+     "expected": [
+      null
+     ],
+     "absTol": 0.0,
+     "where": {
+      "cohort": "blank",
+      "response": "Response 2"
+     }
+    }
+   ],
+   "rows": {
+    "byBatch": 8
+   }
+  },
+  {
+   "name": "wholeBatchBootstrapMatchesHandResamplingAndPreservesRNG",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "wholeBatchBootstrapMatchesHandResamplingAndPreservesRNG",
+    "lines": [
+     46,
+     47,
+     49,
+     50,
+     51,
+     52,
+     57,
+     58,
+     59,
+     62,
+     64,
+     65,
+     66,
+     67
+    ],
+    "matlab": [
+     "y = (1:5)';",
+     "p = y+[0;0;12;12;12];",
+     "seed = 10;",
+     "B = 99;",
+     "Batches=[\"A\";\"A\";\"B\";\"B\";\"B\"]",
+     "NumBootstraps=B,Confidence=.80,Seed=seed);",
+     "draws = randi(local,2,2,B);",
+     "pickedB = sum(draws==2,1);",
+     "possible = [0,36/5,12];",
+     "testCase.verifyEqual(interval.Estimate,36/5,AbsTol=1e-12);",
+     "interp1(1:B,sampled,1+(B-1)*[.1 .9]),AbsTol=1e-12);",
+     "testCase.verifyEqual(interval.ValidReplicates,B);",
+     "testCase.verifyEqual(r.ByBatch.Bias,[0;12]);",
+     "testCase.verifyEqual(r.ByBatch.N,[2;3]);"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "predicted": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     15
+    ],
+    [
+     16
+    ],
+    [
+     17
+    ]
+   ],
+   "options": {
+    "batches": [
+     "A",
+     "A",
+     "B",
+     "B",
+     "B"
+    ],
+    "numBootstraps": 99,
+    "confidence": 0.8,
+    "seed": 10
+   },
+   "checks": [
+    {
+     "table": "intervals",
+     "column": "estimate",
+     "expected": [
+      7.2
+     ],
+     "absTol": 1e-12,
+     "where": {
+      "metric": "bias"
+     }
+    },
+    {
+     "table": "intervals",
+     "column": "lower",
+     "expected": [
+      0.0
+     ],
+     "absTol": 1e-12,
+     "where": {
+      "metric": "bias"
+     }
+    },
+    {
+     "table": "intervals",
+     "column": "upper",
+     "expected": [
+      12.0
+     ],
+     "absTol": 1e-12,
+     "where": {
+      "metric": "bias"
+     }
+    },
+    {
+     "table": "intervals",
+     "column": "validReplicates",
+     "expected": [
+      99
+     ],
+     "absTol": 0.0,
+     "where": {
+      "metric": "bias"
+     }
+    },
+    {
+     "table": "byBatch",
+     "column": "bias",
+     "expected": [
+      0,
+      12
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "byBatch",
+     "column": "n",
+     "expected": [
+      2,
+      3
+     ],
+     "absTol": 0.0
+    }
+   ]
+  },
+  {
+   "name": "oneContributingBatchCannotSupplyAnInterval",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "oneContributingBatchCannotSupplyAnInterval",
+    "lines": [
+     71,
+     72,
+     73,
+     74,
+     75
+    ],
+    "matlab": [
+     "regressionStatistics([1;2;3;4],[0;3;NaN;NaN], ...",
+     "Batches=[1;1;2;2],NumBootstraps=5);",
+     "testCase.verifyEqual(r.Summary.NumBatches,1);",
+     "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(8,1));",
+     "testCase.verifyTrue(all(isnan(r.Intervals.Lower)));"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "predicted": [
+    [
+     0
+    ],
+    [
+     3
+    ],
+    [
+     null
+    ],
+    [
+     null
+    ]
+   ],
+   "options": {
+    "batches": [
+     "1",
+     "1",
+     "2",
+     "2"
+    ],
+    "numBootstraps": 5
+   },
+   "checks": [
+    {
+     "table": "summary",
+     "column": "numBatches",
+     "expected": [
+      1
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "intervals",
+     "column": "validReplicates",
+     "expected": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "intervals",
+     "column": "lower",
+     "expected": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "absTol": 0.0
+    }
+   ]
+  },
+  {
+   "name": "singularResamplesAreCountedPerStatistic",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "singularResamplesAreCountedPerStatistic",
+    "lines": [
+     79,
+     80,
+     81,
+     83,
+     84,
+     85,
+     86
+    ],
+    "matlab": [
+     "y = [0;0;1;1];",
+     "regressionStatistics(y,2*y+1,Batches=[1;1;2;2], ...",
+     "NumBootstraps=75,Seed=71);",
+     "testCase.verifyGreaterThan(slope.ValidReplicates,2);",
+     "testCase.verifyLessThan(slope.ValidReplicates,75);",
+     "testCase.verifyEqual([slope.Estimate slope.Lower slope.Upper],[2 2 2],AbsTol=1e-12);",
+     "testCase.verifyEqual(r.Intervals.ValidReplicates(r.Intervals.Metric==\"Bias\"),75);"
+    ]
+   },
+   "observed": [
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "predicted": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     3
+    ],
+    [
+     3
+    ]
+   ],
+   "options": {
+    "batches": [
+     "1",
+     "1",
+     "2",
+     "2"
+    ],
+    "numBootstraps": 75,
+    "seed": 71
+   },
+   "checks": [
+    {
+     "table": "intervals",
+     "column": "estimate",
+     "expected": [
+      2
+     ],
+     "absTol": 1e-12,
+     "where": {
+      "metric": "slope"
+     }
+    },
+    {
+     "table": "intervals",
+     "column": "lower",
+     "expected": [
+      2
+     ],
+     "absTol": 1e-12,
+     "where": {
+      "metric": "slope"
+     }
+    },
+    {
+     "table": "intervals",
+     "column": "upper",
+     "expected": [
+      2
+     ],
+     "absTol": 1e-12,
+     "where": {
+      "metric": "slope"
+     }
+    },
+    {
+     "table": "intervals",
+     "column": "validReplicates",
+     "expected": [
+      39
+     ],
+     "absTol": 0.0,
+     "where": {
+      "metric": "slope"
+     }
+    },
+    {
+     "table": "intervals",
+     "column": "validReplicates",
+     "expected": [
+      75
+     ],
+     "absTol": 0.0,
+     "where": {
+      "metric": "bias"
+     }
+    }
+   ],
+   "derived": "slope ValidReplicates = 39: replicates whose two draws differ (MATLAB stream, seed 71)"
+  },
+  {
+   "name": "bootstrapRequiresBatches",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "bootstrapRequiresBatchesAndMatchingRows",
+    "lines": [
+     90,
+     91
+    ],
+    "matlab": [
+     "regressionStatistics((1:4)',(1:4)',NumBootstraps=5), ...",
+     "'patworks:metrics:ValidationBootstrap');"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "predicted": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "options": {
+    "numBootstraps": 5
+   },
+   "error": "patworks:metrics:ValidationBootstrap"
+  },
+  {
+   "name": "bootstrapRequiresMatchingRows",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "bootstrapRequiresBatchesAndMatchingRows",
+    "lines": [
+     92,
+     93
+    ],
+    "matlab": [
+     "regressionStatistics((1:4)',(1:4)',Batches=[\"A\",\"B\"]), ...",
+     "'patworks:metrics:ValidationLabels');"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "predicted": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "options": {
+    "batches": [
+     "A",
+     "B"
+    ]
+   },
+   "error": "patworks:metrics:ValidationLabels"
+  },
+  {
+   "name": "plotReturnsOriginalRowIdentities (residuals and ByBatch)",
+   "source": {
+    "file": "tests/RegressionStatisticsTest.m",
+    "test": "plotReturnsOriginalRowIdentitiesAndConsistentBatchColors",
+    "lines": [
+     111,
+     112,
+     116
+    ],
+    "matlab": [
+     "regressionStatistics([1;2;NaN;4],[0;2;3;6], ...",
+     "Cohorts=[\"holdout\";\"train\";\"train\";\"holdout\"],Batches=[\"B\";\"A\";\"B\";\"A\"],ResponseNames=\"mass\");",
+     "testCase.verifyEqual(v.Points(1).YData(:),[-1;2]);"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     null
+    ],
+    [
+     4
+    ]
+   ],
+   "predicted": [
+    [
+     0
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     6
+    ]
+   ],
+   "options": {
+    "cohorts": [
+     "holdout",
+     "train",
+     "train",
+     "holdout"
+    ],
+    "batches": [
+     "B",
+     "A",
+     "B",
+     "A"
+    ],
+    "responseNames": [
+     "mass"
+    ]
+   },
+   "residuals": [
+    -1,
+    0,
+    null,
+    2
+   ],
+   "checks": [
+    {
+     "table": "summary",
+     "column": "cohort",
+     "expected": [
+      "holdout",
+      "train"
+     ],
+     "absTol": 0.0
+    }
+   ]
+  },
+  {
+   "name": "unequalScanCountsHaveEqualSpecimenWeights",
+   "source": {
+    "file": "tests/SpecimenRegressionTest.m",
+    "test": "unequalScanCountsHaveEqualSpecimenWeights",
+    "lines": [
+     10,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "matlab": [
+     "id=[ones(9,1);2]; y=[5*ones(9,1);8]; p=y+[ones(9,1);3];",
+     "t.verifyEqual(s.Summary.RMSE,sqrt(1.8),AbsTol=1e-12);",
+     "t.verifyEqual(s.SpecimenSummary.RMSE,sqrt(5),AbsTol=1e-12);",
+     "t.verifyEqual(s.SpecimenSummary.Bias,2);",
+     "t.verifyEqual(s.SpecimenMeans.Scans,[9;1]);",
+     "t.verifyEqual(s.SpecimenMeans.MeanPrediction,[6;11]);",
+     "t.verifyEqual(s.Repeatability.PooledSD,0);",
+     "t.verifyEqual(s.Repeatability.DegreesOfFreedom,8);"
+    ]
+   },
+   "observed": [
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     8
+    ]
+   ],
+   "predicted": [
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     11
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "2"
+    ]
+   },
+   "checks": [
+    {
+     "table": "summary",
+     "column": "rmse",
+     "expected": [
+      1.3416407864998738
+     ],
+     "absTol": 1e-12
+    },
+    {
+     "table": "specimenSummary",
+     "column": "rmse",
+     "expected": [
+      2.23606797749979
+     ],
+     "absTol": 1e-12
+    },
+    {
+     "table": "specimenSummary",
+     "column": "bias",
+     "expected": [
+      2
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "specimenMeans",
+     "column": "scans",
+     "expected": [
+      9,
+      1
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "specimenMeans",
+     "column": "meanPrediction",
+     "expected": [
+      6,
+      11
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "pooledSd",
+     "expected": [
+      0
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "degreesOfFreedom",
+     "expected": [
+      8
+     ],
+     "absTol": 0.0
+    }
+   ]
+  },
+  {
+   "name": "unequalScanCountsHaveEqualSpecimenWeights (reordered, rows repeated)",
+   "source": {
+    "file": "tests/SpecimenRegressionTest.m",
+    "test": "unequalScanCountsHaveEqualSpecimenWeights",
+    "lines": [
+     19,
+     21
+    ],
+    "matlab": [
+     "extra=[10;1;2;3;4;5;6;7;8;9;1;2;3;4;5;6;7;8;9];",
+     "t.verifyEqual(r.SpecimenSummary,s.SpecimenSummary);"
+    ]
+   },
+   "observed": [
+    [
+     8
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ]
+   ],
+   "predicted": [
+    [
+     11
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ],
+    [
+     6
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "2",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1",
+     "1"
+    ]
+   },
+   "checks": [
+    {
+     "table": "specimenSummary",
+     "column": "rmse",
+     "expected": [
+      2.23606797749979
+     ],
+     "absTol": 1e-12
+    },
+    {
+     "table": "specimenSummary",
+     "column": "bias",
+     "expected": [
+      2
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "specimenSummary",
+     "column": "n",
+     "expected": [
+      2
+     ],
+     "absTol": 0.0
+    }
+   ]
+  },
+  {
+   "name": "repeatabilitySeparatesBatchesAndConditions",
+   "source": {
+    "file": "tests/SpecimenRegressionTest.m",
+    "test": "repeatabilitySeparatesBatchesAndConditions",
+    "lines": [
+     25,
+     26,
+     28,
+     29,
+     30,
+     31,
+     32,
+     33,
+     34,
+     35,
+     36
+    ],
+    "matlab": [
+     "y=ones(8,1);",
+     "p=[1;3;7;7;5;9;4;12];",
+     "SpecimenIDs=[1;1;1;1;2;2;2;3], ...",
+     "Batches=[1;1;2;2;1;1;1;2], ...",
+     "Conditions=[\"static\";\"static\";\"static\";\"static\";\"static\";\"static\";\"moving\";\"moving\"]);",
+     "t.verifyEqual(s.Repeatability.Condition,[\"static\";\"moving\"]);",
+     "t.verifyEqual(s.Repeatability.DegreesOfFreedom,[3;0]);",
+     "t.verifyEqual(s.Repeatability.WithinSumSquares,[10;0]);",
+     "t.verifyEqual(s.Repeatability.ReplicatedSets,[3;0]);",
+     "t.verifyEqual(s.Repeatability.PooledSD(1),sqrt(10/3),AbsTol=1e-12);",
+     "t.verifyTrue(isnan(s.Repeatability.PooledSD(2)));"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "predicted": [
+    [
+     1
+    ],
+    [
+     3
+    ],
+    [
+     7
+    ],
+    [
+     7
+    ],
+    [
+     5
+    ],
+    [
+     9
+    ],
+    [
+     4
+    ],
+    [
+     12
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1",
+     "1",
+     "1",
+     "2",
+     "2",
+     "2",
+     "3"
+    ],
+    "batches": [
+     "1",
+     "1",
+     "2",
+     "2",
+     "1",
+     "1",
+     "1",
+     "2"
+    ],
+    "conditions": [
+     "static",
+     "static",
+     "static",
+     "static",
+     "static",
+     "static",
+     "moving",
+     "moving"
+    ]
+   },
+   "checks": [
+    {
+     "table": "repeatability",
+     "column": "condition",
+     "expected": [
+      "static",
+      "moving"
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "degreesOfFreedom",
+     "expected": [
+      3,
+      0
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "withinSumSquares",
+     "expected": [
+      10,
+      0
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "replicatedSets",
+     "expected": [
+      3,
+      0
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "pooledSd",
+     "expected": [
+      1.8257418583505538,
+      null
+     ],
+     "absTol": 1e-12
+    }
+   ]
+  },
+  {
+   "name": "missingResponsesAndReusedIDsAcrossCohorts",
+   "source": {
+    "file": "tests/SpecimenRegressionTest.m",
+    "test": "missingResponsesAndReusedIDsAcrossCohorts",
+    "lines": [
+     40,
+     41,
+     42,
+     43,
+     44,
+     45,
+     46
+    ],
+    "matlab": [
+     "y=[1 NaN;1 4;8 6;NaN 6]; p=[2 100;4 NaN;8 7;8 5];",
+     "SpecimenIDs=ones(4,1), ...",
+     "ScanIDs=[1;2;1;2],Cohorts=[\"A\";\"A\";\"B\";\"B\"],ResponseNames=[\"x\",\"y\"]);",
+     "t.verifyEqual(s.SpecimenMeans.ValidPairs,[2;1;0;2]);",
+     "t.verifyEqual(s.SpecimenMeans.MeanPrediction,[3;8;NaN;6]);",
+     "t.verifyEqual(s.SpecimenMeans.Observed,[1;8;4;6]);",
+     "t.verifyEqual(s.SpecimenSummary.N,[1;0;1;1]);"
+    ]
+   },
+   "observed": [
+    [
+     1,
+     null
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     8,
+     6
+    ],
+    [
+     null,
+     6
+    ]
+   ],
+   "predicted": [
+    [
+     2,
+     100
+    ],
+    [
+     4,
+     null
+    ],
+    [
+     8,
+     7
+    ],
+    [
+     8,
+     5
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1",
+     "1",
+     "1"
+    ],
+    "scanIds": [
+     "1",
+     "2",
+     "1",
+     "2"
+    ],
+    "cohorts": [
+     "A",
+     "A",
+     "B",
+     "B"
+    ],
+    "responseNames": [
+     "x",
+     "y"
+    ]
+   },
+   "checks": [
+    {
+     "table": "specimenMeans",
+     "column": "validPairs",
+     "expected": [
+      2,
+      1,
+      0,
+      2
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "specimenMeans",
+     "column": "meanPrediction",
+     "expected": [
+      3,
+      8,
+      null,
+      6
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "specimenMeans",
+     "column": "observed",
+     "expected": [
+      1,
+      8,
+      4,
+      6
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "specimenSummary",
+     "column": "n",
+     "expected": [
+      1,
+      0,
+      1,
+      1
+     ],
+     "absTol": 0.0
+    }
+   ]
+  },
+  {
+   "name": "rejectsInconsistentReferencesEvenWhenAPredictionIsMissing",
+   "source": {
+    "file": "tests/SpecimenRegressionTest.m",
+    "test": "rejectsInconsistentReferencesEvenWhenAPredictionIsMissing",
+    "lines": [
+     54,
+     55
+    ],
+    "matlab": [
+     "regressionStatistics([1;2],[NaN;2],SpecimenIDs=[1;1])",
+     "'patworks:metrics:SpecimenReference');"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "predicted": [
+    [
+     null
+    ],
+    [
+     2
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1"
+    ]
+   },
+   "error": "patworks:metrics:SpecimenReference"
+  },
+  {
+   "name": "rejectsRepeatedPhysicalScanInOneCohort",
+   "source": {
+    "file": "tests/SpecimenRegressionTest.m",
+    "test": "rejectsRepeatedPhysicalScanInOneCohort",
+    "lines": [
+     59,
+     60
+    ],
+    "matlab": [
+     "regressionStatistics([1;1],[1;2], ...",
+     "SpecimenIDs=[\"A\";\"A\"],ScanIDs=[7;7]),'patworks:metrics:DuplicateScans');"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "predicted": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "A",
+     "A"
+    ],
+    "scanIds": [
+     "7",
+     "7"
+    ]
+   },
+   "error": "patworks:metrics:DuplicateScans"
+  },
+  {
+   "name": "conditionsRequireSpecimens",
+   "source": {
+    "file": "tests/SpecimenRegressionTest.m",
+    "test": "rejectsRepeatedPhysicalScanInOneCohort",
+    "lines": [
+     62
+    ],
+    "matlab": [
+     "Conditions=[1;2]),'patworks:metrics:ValidationSpecimens');"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "predicted": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "options": {
+    "conditions": [
+     "1",
+     "2"
+    ]
+   },
+   "error": "patworks:metrics:ValidationSpecimens"
+  },
+  {
+   "name": "pureOffsetSeparatesBiasFromSEPSyxAndSlope (regressionStatistics)",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "pureOffsetSeparatesBiasFromSEPSyxAndSlope",
+    "lines": [
+     13,
+     14,
+     21,
+     22,
+     23,
+     24,
+     25
+    ],
+    "matlab": [
+     "y = [1; 2; 3; 4; 5];",
+     "p = y + 0.5;",
+     "testCase.verifyEqual(stats.Summary.Bias, 0.5, AbsTol=1e-15);",
+     "testCase.verifyEqual(stats.Summary.SEP, 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(stats.Summary.Syx, 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(stats.Summary.Slope, 1, AbsTol=1e-15);",
+     "testCase.verifyEqual(stats.Summary.Intercept, 0.5, AbsTol=1e-15);"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "predicted": [
+    [
+     1.5
+    ],
+    [
+     2.5
+    ],
+    [
+     3.5
+    ],
+    [
+     4.5
+    ],
+    [
+     5.5
+    ]
+   ],
+   "options": {},
+   "checks": [
+    {
+     "table": "summary",
+     "column": "bias",
+     "expected": [
+      0.5
+     ],
+     "absTol": 1e-15
+    },
+    {
+     "table": "summary",
+     "column": "sep",
+     "expected": [
+      0
+     ],
+     "absTol": 1e-15
+    },
+    {
+     "table": "summary",
+     "column": "syx",
+     "expected": [
+      0
+     ],
+     "absTol": 1e-15
+    },
+    {
+     "table": "summary",
+     "column": "slope",
+     "expected": [
+      1
+     ],
+     "absTol": 1e-15
+    },
+    {
+     "table": "summary",
+     "column": "intercept",
+     "expected": [
+      0.5
+     ],
+     "absTol": 1e-15
+    }
+   ]
+  }
+ ],
+ "evaluate": [
+  {
+   "name": "pure offset: rmse",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "pureOffsetSeparatesBiasFromSEPSyxAndSlope",
+    "lines": [
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "matlab": [
+     "y = [1; 2; 3; 4; 5];",
+     "p = y + 0.5;",
+     "testCase.verifyEqual(patworks.metrics.rmse(y, p), 0.5, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.sep(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.syx(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.slope(y, p), 1, AbsTol=1e-15);"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     1.5
+    ],
+    [
+     2.5
+    ],
+    [
+     3.5
+    ],
+    [
+     4.5
+    ],
+    [
+     5.5
+    ]
+   ],
+   "weights": null,
+   "expected": 0.5,
+   "absTol": 1e-15,
+   "relTol": 0.0
+  },
+  {
+   "name": "pure offset: sep",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "pureOffsetSeparatesBiasFromSEPSyxAndSlope",
+    "lines": [
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "matlab": [
+     "y = [1; 2; 3; 4; 5];",
+     "p = y + 0.5;",
+     "testCase.verifyEqual(patworks.metrics.rmse(y, p), 0.5, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.sep(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.syx(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.slope(y, p), 1, AbsTol=1e-15);"
+    ]
+   },
+   "metric": "sep",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     1.5
+    ],
+    [
+     2.5
+    ],
+    [
+     3.5
+    ],
+    [
+     4.5
+    ],
+    [
+     5.5
+    ]
+   ],
+   "weights": null,
+   "expected": 0,
+   "absTol": 1e-15,
+   "relTol": 0.0
+  },
+  {
+   "name": "pure offset: syx",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "pureOffsetSeparatesBiasFromSEPSyxAndSlope",
+    "lines": [
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "matlab": [
+     "y = [1; 2; 3; 4; 5];",
+     "p = y + 0.5;",
+     "testCase.verifyEqual(patworks.metrics.rmse(y, p), 0.5, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.sep(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.syx(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.slope(y, p), 1, AbsTol=1e-15);"
+    ]
+   },
+   "metric": "syx",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     1.5
+    ],
+    [
+     2.5
+    ],
+    [
+     3.5
+    ],
+    [
+     4.5
+    ],
+    [
+     5.5
+    ]
+   ],
+   "weights": null,
+   "expected": 0,
+   "absTol": 1e-15,
+   "relTol": 0.0
+  },
+  {
+   "name": "pure offset: slope",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "pureOffsetSeparatesBiasFromSEPSyxAndSlope",
+    "lines": [
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "matlab": [
+     "y = [1; 2; 3; 4; 5];",
+     "p = y + 0.5;",
+     "testCase.verifyEqual(patworks.metrics.rmse(y, p), 0.5, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.sep(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.syx(y, p), 0, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.slope(y, p), 1, AbsTol=1e-15);"
+    ]
+   },
+   "metric": "slope",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     1.5
+    ],
+    [
+     2.5
+    ],
+    [
+     3.5
+    ],
+    [
+     4.5
+    ],
+    [
+     5.5
+    ]
+   ],
+   "weights": null,
+   "expected": 1,
+   "absTol": 1e-15,
+   "relTol": 0.0
+  },
+  {
+   "name": "pure slope: slope",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "pureMultiplicativeSlopeHasZeroSyxAndNonzeroSEP",
+    "lines": [
+     30,
+     31,
+     32
+    ],
+    "matlab": [
+     "p = 1.2 * y;",
+     "testCase.verifyEqual(patworks.metrics.slope(y, p), 1.2, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.syx(y, p), 0, AbsTol=1e-14);"
+    ]
+   },
+   "metric": "slope",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     1.2
+    ],
+    [
+     2.4
+    ],
+    [
+     3.6
+    ],
+    [
+     4.8
+    ],
+    [
+     6.0
+    ]
+   ],
+   "weights": null,
+   "expected": 1.2,
+   "absTol": 1e-15,
+   "relTol": 0.0
+  },
+  {
+   "name": "pure slope: syx",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "pureMultiplicativeSlopeHasZeroSyxAndNonzeroSEP",
+    "lines": [
+     30,
+     31,
+     32
+    ],
+    "matlab": [
+     "p = 1.2 * y;",
+     "testCase.verifyEqual(patworks.metrics.slope(y, p), 1.2, AbsTol=1e-15);",
+     "testCase.verifyEqual(patworks.metrics.syx(y, p), 0, AbsTol=1e-14);"
+    ]
+   },
+   "metric": "syx",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     1.2
+    ],
+    [
+     2.4
+    ],
+    [
+     3.6
+    ],
+    [
+     4.8
+    ],
+    [
+     6.0
+    ]
+   ],
+   "weights": null,
+   "expected": 0,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "n = 1: sep",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([1; 2], [1.1; 2.2])));",
+     "testCase.verifyEqual(patworks.metrics.sep([1; 2], [1.1; 2.3]), std([0.1; 0.3], 0), AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep([1 2], [1 3], VectorAsSamples=false)));"
+    ]
+   },
+   "metric": "sep",
+   "truth": [
+    [
+     1
+    ]
+   ],
+   "prediction": [
+    [
+     2
+    ]
+   ],
+   "weights": null,
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "n = 1: slope",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([1; 2], [1.1; 2.2])));",
+     "testCase.verifyEqual(patworks.metrics.sep([1; 2], [1.1; 2.3]), std([0.1; 0.3], 0), AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep([1 2], [1 3], VectorAsSamples=false)));"
+    ]
+   },
+   "metric": "slope",
+   "truth": [
+    [
+     1
+    ]
+   ],
+   "prediction": [
+    [
+     2
+    ]
+   ],
+   "weights": null,
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "n = 2: syx",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([1; 2], [1.1; 2.2])));",
+     "testCase.verifyEqual(patworks.metrics.sep([1; 2], [1.1; 2.3]), std([0.1; 0.3], 0), AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep([1 2], [1 3], VectorAsSamples=false)));"
+    ]
+   },
+   "metric": "syx",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "prediction": [
+    [
+     1.1
+    ],
+    [
+     2.2
+    ]
+   ],
+   "weights": null,
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "n = 2: sep",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([1; 2], [1.1; 2.2])));",
+     "testCase.verifyEqual(patworks.metrics.sep([1; 2], [1.1; 2.3]), std([0.1; 0.3], 0), AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep([1 2], [1 3], VectorAsSamples=false)));"
+    ]
+   },
+   "metric": "sep",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "prediction": [
+    [
+     1.1
+    ],
+    [
+     2.3
+    ]
+   ],
+   "weights": null,
+   "expected": 0.1414213562373095,
+   "absTol": 1e-15,
+   "relTol": 0.0
+  },
+  {
+   "name": "constant y: slope",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([1; 2], [1.1; 2.2])));",
+     "testCase.verifyEqual(patworks.metrics.sep([1; 2], [1.1; 2.3]), std([0.1; 0.3], 0), AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep([1 2], [1 3], VectorAsSamples=false)));"
+    ]
+   },
+   "metric": "slope",
+   "truth": [
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     4
+    ],
+    [
+     5
+    ],
+    [
+     6
+    ]
+   ],
+   "weights": null,
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "constant y: syx",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([1; 2], [1.1; 2.2])));",
+     "testCase.verifyEqual(patworks.metrics.sep([1; 2], [1.1; 2.3]), std([0.1; 0.3], 0), AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep([1 2], [1 3], VectorAsSamples=false)));"
+    ]
+   },
+   "metric": "syx",
+   "truth": [
+    [
+     5
+    ],
+    [
+     5
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     4
+    ],
+    [
+     5
+    ],
+    [
+     6
+    ]
+   ],
+   "weights": null,
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "one sample, two responses: sep",
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(1, 2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([1; 2], [1.1; 2.2])));",
+     "testCase.verifyEqual(patworks.metrics.sep([1; 2], [1.1; 2.3]), std([0.1; 0.3], 0), AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx([5; 5; 5], [4; 5; 6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep([1 2], [1 3], VectorAsSamples=false)));"
+    ]
+   },
+   "metric": "sep",
+   "truth": [
+    [
+     1,
+     2
+    ]
+   ],
+   "prediction": [
+    [
+     1,
+     3
+    ]
+   ],
+   "weights": null,
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "weighted two responses: mse",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "weightedMultiresponseErrorsUseDocumentedAveraging",
+    "lines": [
+     22,
+     23,
+     24,
+     28,
+     29,
+     30,
+     32,
+     33
+    ],
+    "matlab": [
+     "truth = [1 2;3 4;5 8];",
+     "prediction = truth+[1 4;2 0;3 -2];",
+     "weights = [1;2;1];",
+     "truth,prediction,SampleWeights=weights),4.75,AbsTol=1e-14);",
+     "testCase.verifyEqual(rmse,mean(sqrt([4.5 5])),AbsTol=1e-14);",
+     "testCase.verifyEqual(details.PerOutput,sqrt([4.5 5]),AbsTol=1e-14);",
+     "truth,prediction,SampleWeights=weights),1.75,AbsTol=1e-14);",
+     "testCase.verifyEqual(details.TotalWeight,4,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "mse",
+   "truth": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "prediction": [
+    [
+     2,
+     6
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     8,
+     6
+    ]
+   ],
+   "weights": [
+    1,
+    2,
+    1
+   ],
+   "expected": 4.75,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "weighted two responses: rmse",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "weightedMultiresponseErrorsUseDocumentedAveraging",
+    "lines": [
+     22,
+     23,
+     24,
+     28,
+     29,
+     30,
+     32,
+     33
+    ],
+    "matlab": [
+     "truth = [1 2;3 4;5 8];",
+     "prediction = truth+[1 4;2 0;3 -2];",
+     "weights = [1;2;1];",
+     "truth,prediction,SampleWeights=weights),4.75,AbsTol=1e-14);",
+     "testCase.verifyEqual(rmse,mean(sqrt([4.5 5])),AbsTol=1e-14);",
+     "testCase.verifyEqual(details.PerOutput,sqrt([4.5 5]),AbsTol=1e-14);",
+     "truth,prediction,SampleWeights=weights),1.75,AbsTol=1e-14);",
+     "testCase.verifyEqual(details.TotalWeight,4,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "prediction": [
+    [
+     2,
+     6
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     8,
+     6
+    ]
+   ],
+   "weights": [
+    1,
+    2,
+    1
+   ],
+   "expected": 2.178694160529716,
+   "absTol": 1e-14,
+   "relTol": 0.0,
+   "perOutput": [
+    2.1213203435596424,
+    2.23606797749979
+   ],
+   "totalWeight": 4
+  },
+  {
+   "name": "weighted two responses: mae",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "weightedMultiresponseErrorsUseDocumentedAveraging",
+    "lines": [
+     22,
+     23,
+     24,
+     28,
+     29,
+     30,
+     32,
+     33
+    ],
+    "matlab": [
+     "truth = [1 2;3 4;5 8];",
+     "prediction = truth+[1 4;2 0;3 -2];",
+     "weights = [1;2;1];",
+     "truth,prediction,SampleWeights=weights),4.75,AbsTol=1e-14);",
+     "testCase.verifyEqual(rmse,mean(sqrt([4.5 5])),AbsTol=1e-14);",
+     "testCase.verifyEqual(details.PerOutput,sqrt([4.5 5]),AbsTol=1e-14);",
+     "truth,prediction,SampleWeights=weights),1.75,AbsTol=1e-14);",
+     "testCase.verifyEqual(details.TotalWeight,4,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "mae",
+   "truth": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "prediction": [
+    [
+     2,
+     6
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     8,
+     6
+    ]
+   ],
+   "weights": [
+    1,
+    2,
+    1
+   ],
+   "expected": 1.75,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "vectors as one response: rmse",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "vectorsIgnoreOrientationAndCalculateInDouble",
+    "lines": [
+     37,
+     38
+    ],
+    "matlab": [
+     "value = patworks.metrics.rmse(single([1 3 5]),single([2;4;4]));",
+     "testCase.verifyEqual(value,1,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     1
+    ],
+    [
+     3
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     2
+    ],
+    [
+     4
+    ],
+    [
+     4
+    ]
+   ],
+   "weights": null,
+   "expected": 1,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "rmse without overflow",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "rmseAvoidsOverflowOfIntermediateSquaredErrors",
+    "lines": [
+     43,
+     44
+    ],
+    "matlab": [
+     "value = patworks.metrics.rmse([0;0],[1e200;1e200]);",
+     "testCase.verifyEqual(value,1e200,RelTol=5e-15,AbsTol=0);"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "prediction": [
+    [
+     1e+200
+    ],
+    [
+     1e+200
+    ]
+   ],
+   "weights": null,
+   "expected": 1e+200,
+   "absTol": 0,
+   "relTol": 5e-15
+  },
+  {
+   "name": "weighted r2",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "weightedR2UsesWeightedTargetMean",
+    "lines": [
+     48,
+     49,
+     50
+    ],
+    "matlab": [
+     "value = patworks.metrics.r2([1;3;5],[2;4;4], ...",
+     "SampleWeights=[1;2;1]);",
+     "testCase.verifyEqual(value,.5,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "r2",
+   "truth": [
+    [
+     1
+    ],
+    [
+     3
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     2
+    ],
+    [
+     4
+    ],
+    [
+     4
+    ]
+   ],
+   "weights": [
+    1,
+    2,
+    1
+   ],
+   "expected": 0.5,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "constant reference: r2 1 and 0",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "constantTargetsHaveFiniteExplicitConvention",
+    "lines": [
+     55,
+     56,
+     57,
+     58
+    ],
+    "matlab": [
+     "[1 5;2 5;3 5],[1 4;2 4;3 4]);",
+     "testCase.verifyEqual(value,.5,AbsTol=1e-14);",
+     "testCase.verifyEqual(details.PerOutput,[1 0],AbsTol=1e-14);",
+     "testCase.verifyEqual(patworks.metrics.r2([5;5],[5;5]), ..."
+    ]
+   },
+   "metric": "r2",
+   "truth": [
+    [
+     1,
+     5
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     3,
+     4
+    ]
+   ],
+   "weights": null,
+   "expected": 0.5,
+   "absTol": 1e-14,
+   "relTol": 0.0,
+   "perOutput": [
+    1,
+    0
+   ]
+  },
+  {
+   "name": "constant reference, exact: r2",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "constantTargetsHaveFiniteExplicitConvention",
+    "lines": [
+     55,
+     56,
+     57,
+     58
+    ],
+    "matlab": [
+     "[1 5;2 5;3 5],[1 4;2 4;3 4]);",
+     "testCase.verifyEqual(value,.5,AbsTol=1e-14);",
+     "testCase.verifyEqual(details.PerOutput,[1 0],AbsTol=1e-14);",
+     "testCase.verifyEqual(patworks.metrics.r2([5;5],[5;5]), ..."
+    ]
+   },
+   "metric": "r2",
+   "truth": [
+    [
+     5
+    ],
+    [
+     5
+    ]
+   ],
+   "prediction": [
+    [
+     5
+    ],
+    [
+     5
+    ]
+   ],
+   "weights": null,
+   "expected": 1,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "one positive weight: r2",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "singleEffectiveSampleHasUndefinedR2",
+    "lines": [
+     63,
+     64
+    ],
+    "matlab": [
+     "value = patworks.metrics.r2([1;2],[1;2],SampleWeights=[1;0]);",
+     "testCase.verifyTrue(isnan(value));"
+    ]
+   },
+   "metric": "r2",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "prediction": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "weights": [
+    1,
+    0
+   ],
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "zero weight excludes a row: mae",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "zeroWeightsExcludeRowsFromNumericErrors",
+    "lines": [
+     68,
+     69,
+     70
+    ],
+    "matlab": [
+     "value = patworks.metrics.mae([0;0;0],[0;100;0], ...",
+     "SampleWeights=[1;0;1]);",
+     "testCase.verifyEqual(value,0,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "mae",
+   "truth": [
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "prediction": [
+    [
+     0
+    ],
+    [
+     100
+    ],
+    [
+     0
+    ]
+   ],
+   "weights": [
+    1,
+    0,
+    1
+   ],
+   "expected": 0,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "zero weight row cannot overflow: mse",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "zeroWeightRowsCannotOverflowAnOtherwiseFiniteMetric",
+    "lines": [
+     74,
+     75,
+     76
+    ],
+    "matlab": [
+     "value = patworks.metrics.mse([0;-realmax;0],[0;realmax;0], ...",
+     "SampleWeights=[1;0;1]);",
+     "testCase.verifyEqual(value,0,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "mse",
+   "truth": [
+    [
+     0
+    ],
+    [
+     -1.7976931348623157e+308
+    ],
+    [
+     0
+    ]
+   ],
+   "prediction": [
+    [
+     0
+    ],
+    [
+     1.7976931348623157e+308
+    ],
+    [
+     0
+    ]
+   ],
+   "weights": [
+    1,
+    0,
+    1
+   ],
+   "expected": 0,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "constant 0.1 under weights: r2",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "constantDetectionIsIndependentOfWeightedMeanRounding",
+    "lines": [
+     80,
+     81,
+     82
+    ],
+    "matlab": [
+     "value = patworks.metrics.r2(repmat(.1,3,1),zeros(3,1), ...",
+     "SampleWeights=[1;2;4]);",
+     "testCase.verifyEqual(value,0,AbsTol=1e-14);"
+    ]
+   },
+   "metric": "r2",
+   "truth": [
+    [
+     0.1
+    ],
+    [
+     0.1
+    ],
+    [
+     0.1
+    ]
+   ],
+   "prediction": [
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "weights": [
+    1,
+    2,
+    4
+   ],
+   "expected": 0,
+   "absTol": 1e-14,
+   "relTol": 0.0
+  },
+  {
+   "name": "one sample, two responses: rmse",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "matrixOrientationPreservesOneRowMultipleResponses",
+    "lines": [
+     86,
+     88,
+     89,
+     90,
+     91
+    ],
+    "matlab": [
+     "[value,details] = patworks.metrics.rmse([0 0],[1 3], ...",
+     "testCase.verifyEqual(value,2,AbsTol=1e-14);",
+     "testCase.verifyEqual(details.PerOutput,[1 3],AbsTol=1e-14);",
+     "testCase.verifyEqual(details.SampleCount,1);",
+     "testCase.verifyTrue(isnan(patworks.metrics.r2([1 2],[1 2], ..."
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     0,
+     0
+    ]
+   ],
+   "prediction": [
+    [
+     1,
+     3
+    ]
+   ],
+   "weights": null,
+   "expected": 2,
+   "absTol": 1e-14,
+   "relTol": 0.0,
+   "perOutput": [
+    1,
+    3
+   ],
+   "sampleCount": 1
+  },
+  {
+   "name": "one sample, two responses: r2",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "matrixOrientationPreservesOneRowMultipleResponses",
+    "lines": [
+     86,
+     88,
+     89,
+     90,
+     91
+    ],
+    "matlab": [
+     "[value,details] = patworks.metrics.rmse([0 0],[1 3], ...",
+     "testCase.verifyEqual(value,2,AbsTol=1e-14);",
+     "testCase.verifyEqual(details.PerOutput,[1 3],AbsTol=1e-14);",
+     "testCase.verifyEqual(details.SampleCount,1);",
+     "testCase.verifyTrue(isnan(patworks.metrics.r2([1 2],[1 2], ..."
+    ]
+   },
+   "metric": "r2",
+   "truth": [
+    [
+     1,
+     2
+    ]
+   ],
+   "prediction": [
+    [
+     1,
+     2
+    ]
+   ],
+   "weights": null,
+   "expected": null,
+   "absTol": 0.0,
+   "relTol": 0.0
+  },
+  {
+   "name": "invalid weights (negative)",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "rejectsInvalidWeights",
+    "lines": [
+     97,
+     98
+    ],
+    "matlab": [
+     "[1;2;3],[1;2;3],SampleWeights=invalidWeights), ...",
+     "'patworks:metrics:InvalidWeights');"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ]
+   ],
+   "prediction": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ]
+   ],
+   "weights": [
+    1,
+    -1,
+    1
+   ],
+   "error": "patworks:metrics:InvalidWeights"
+  },
+  {
+   "name": "invalid weights (allZero)",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "rejectsInvalidWeights",
+    "lines": [
+     97,
+     98
+    ],
+    "matlab": [
+     "[1;2;3],[1;2;3],SampleWeights=invalidWeights), ...",
+     "'patworks:metrics:InvalidWeights');"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ]
+   ],
+   "prediction": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ]
+   ],
+   "weights": [
+    0,
+    0,
+    0
+   ],
+   "error": "patworks:metrics:InvalidWeights"
+  },
+  {
+   "name": "invalid weights (wrongCount)",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "rejectsInvalidWeights",
+    "lines": [
+     97,
+     98
+    ],
+    "matlab": [
+     "[1;2;3],[1;2;3],SampleWeights=invalidWeights), ...",
+     "'patworks:metrics:InvalidWeights');"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ]
+   ],
+   "prediction": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ]
+   ],
+   "weights": [
+    1,
+    2
+   ],
+   "error": "patworks:metrics:InvalidWeights"
+  },
+  {
+   "name": "NaN reference",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "rejectsNonfiniteAndMisalignedRegressionResponses",
+    "lines": [
+     102,
+     103,
+     106,
+     107
+    ],
+    "matlab": [
+     "testCase.verifyError(@() patworks.metrics.rmse([1;NaN],[1;2]), ...",
+     "'patworks:metrics:InvalidResponses');",
+     "testCase.verifyError(@() patworks.metrics.mae(ones(3,2),ones(3,1)), ...",
+     "'patworks:metrics:PredictionSize');"
+    ]
+   },
+   "metric": "rmse",
+   "truth": [
+    [
+     1
+    ],
+    [
+     null
+    ]
+   ],
+   "prediction": [
+    [
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "weights": null,
+   "error": "patworks:metrics:InvalidResponses"
+  },
+  {
+   "name": "sizes differ",
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "rejectsNonfiniteAndMisalignedRegressionResponses",
+    "lines": [
+     102,
+     103,
+     106,
+     107
+    ],
+    "matlab": [
+     "testCase.verifyError(@() patworks.metrics.rmse([1;NaN],[1;2]), ...",
+     "'patworks:metrics:InvalidResponses');",
+     "testCase.verifyError(@() patworks.metrics.mae(ones(3,2),ones(3,1)), ...",
+     "'patworks:metrics:PredictionSize');"
+    ]
+   },
+   "metric": "mae",
+   "truth": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "prediction": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "weights": null,
+   "error": "patworks:metrics:PredictionSize"
+  }
+ ],
+ "definition": [
+  {
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "caseInsensitiveMetricDefinitionsHaveCorrectDirections",
+    "lines": [
+     111,
+     112,
+     113,
+     114,
+     115,
+     116,
+     117,
+     118
+    ],
+    "matlab": [
+     "errorMetric = patworks.metrics.definition('RMSE');",
+     "classMetric = patworks.metrics.definition('BALANCEDACCURACY');",
+     "testCase.verifyEqual(errorMetric.Direction,\"minimize\");",
+     "testCase.verifyEqual(classMetric.Name,\"balancedAccuracy\");",
+     "testCase.verifyEqual(classMetric.Direction,\"maximize\");",
+     "testCase.verifyEqual(classMetric.Task,\"classification\");",
+     "testCase.verifyError(@() patworks.metrics.definition('notAMetric'), ...",
+     "'patworks:metrics:UnknownMetric');"
+    ]
+   },
+   "name": "RMSE",
+   "expected": {
+    "direction": "minimize"
+   }
+  },
+  {
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "caseInsensitiveMetricDefinitionsHaveCorrectDirections",
+    "lines": [
+     111,
+     112,
+     113,
+     114,
+     115,
+     116,
+     117,
+     118
+    ],
+    "matlab": [
+     "errorMetric = patworks.metrics.definition('RMSE');",
+     "classMetric = patworks.metrics.definition('BALANCEDACCURACY');",
+     "testCase.verifyEqual(errorMetric.Direction,\"minimize\");",
+     "testCase.verifyEqual(classMetric.Name,\"balancedAccuracy\");",
+     "testCase.verifyEqual(classMetric.Direction,\"maximize\");",
+     "testCase.verifyEqual(classMetric.Task,\"classification\");",
+     "testCase.verifyError(@() patworks.metrics.definition('notAMetric'), ...",
+     "'patworks:metrics:UnknownMetric');"
+    ]
+   },
+   "name": "BALANCEDACCURACY",
+   "expected": {
+    "name": "balancedAccuracy",
+    "direction": "maximize",
+    "task": "classification"
+   }
+  },
+  {
+   "source": {
+    "file": "tests/MetricsTest.m",
+    "test": "caseInsensitiveMetricDefinitionsHaveCorrectDirections",
+    "lines": [
+     111,
+     112,
+     113,
+     114,
+     115,
+     116,
+     117,
+     118
+    ],
+    "matlab": [
+     "errorMetric = patworks.metrics.definition('RMSE');",
+     "classMetric = patworks.metrics.definition('BALANCEDACCURACY');",
+     "testCase.verifyEqual(errorMetric.Direction,\"minimize\");",
+     "testCase.verifyEqual(classMetric.Name,\"balancedAccuracy\");",
+     "testCase.verifyEqual(classMetric.Direction,\"maximize\");",
+     "testCase.verifyEqual(classMetric.Task,\"classification\");",
+     "testCase.verifyError(@() patworks.metrics.definition('notAMetric'), ...",
+     "'patworks:metrics:UnknownMetric');"
+    ]
+   },
+   "name": "notAMetric",
+   "error": "patworks:metrics:UnknownMetric"
+  },
+  {
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     76,
+     77,
+     78
+    ],
+    "matlab": [
+     "testCase.verifyEqual(patworks.metrics.definition(\"sep\").Direction, \"minimize\");",
+     "testCase.verifyEqual(patworks.metrics.definition(\"syx\").Direction, \"minimize\");",
+     "testCase.verifyEqual(patworks.metrics.definition(\"slope\").Task, \"regression\");"
+    ]
+   },
+   "name": "sep",
+   "expected": {
+    "direction": "minimize"
+   }
+  },
+  {
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     76,
+     77,
+     78
+    ],
+    "matlab": [
+     "testCase.verifyEqual(patworks.metrics.definition(\"sep\").Direction, \"minimize\");",
+     "testCase.verifyEqual(patworks.metrics.definition(\"syx\").Direction, \"minimize\");",
+     "testCase.verifyEqual(patworks.metrics.definition(\"slope\").Task, \"regression\");"
+    ]
+   },
+   "name": "syx",
+   "expected": {
+    "direction": "minimize"
+   }
+  },
+  {
+   "source": {
+    "file": "tests/SepSyxSlopeReportingTest.m",
+    "test": "randomScatterMultiResponseAndEdgeCasesMatchDefinitions",
+    "lines": [
+     76,
+     77,
+     78
+    ],
+    "matlab": [
+     "testCase.verifyEqual(patworks.metrics.definition(\"sep\").Direction, \"minimize\");",
+     "testCase.verifyEqual(patworks.metrics.definition(\"syx\").Direction, \"minimize\");",
+     "testCase.verifyEqual(patworks.metrics.definition(\"slope\").Task, \"regression\");"
+    ]
+   },
+   "name": "slope",
+   "expected": {
+    "task": "regression"
+   }
+  }
+ ]
+}

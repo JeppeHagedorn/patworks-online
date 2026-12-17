@@ -558,6 +558,221 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
   console.log(`      SNV-PLS4 on the DUPLEX split: RMSEP ${scoredSplit.rmse.toFixed(4)} % Plato over ${scoredSplit.n} test beers`);
   typed("assignRoles to an unknown role: INVALID_OPTION", await expectError("INVALID_OPTION", () => beer.assignRoles(split, { rest: "validation" })));
 }
+// Regression metrics (patworks.metrics.evaluate) and regressionStatistics
+// through the API: the cases of PATworks' MATLAB tests
+// (tools/extract_metrics_fixtures.py) and the independent scikit-learn /
+// SciPy / pandas reference (tools/make_metrics_reference.py).
+console.log("\npatworks.js API, regression metrics and regressionStatistics");
+{
+  const fixture = (name) => JSON.parse(readFileSync(root + `crates/patworks-core/tests/fixtures/${name}`, "utf8"), (key, value) => (value === null && key !== "weights" && key !== "error" ? NaN : value));
+  const upstream = fixture("metrics_patworks.json");
+  const independent = fixture("metrics_reference.json");
+  // Worst difference relative to max(1, |expected|); NaN must match NaN.
+  const worstOf = (pairs) => {
+    let worst = 0;
+    for (const [a, e] of pairs) {
+      if (Number.isNaN(e) || Number.isNaN(a)) {
+        if (!(Number.isNaN(e) && Number.isNaN(a))) return Infinity;
+        continue;
+      }
+      worst = Math.max(worst, Math.abs(a - e) / Math.max(1, Math.abs(e)));
+    }
+    return worst;
+  };
+  const SCORES = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias"];
+  const scoresOf = (t, p, w) => {
+    const out = wasm.regressionScores(Float64Array.from(t), Float64Array.from(p), w ? Float64Array.from(w) : new Float64Array(0));
+    return Object.fromEntries(SCORES.map((key, k) => [key, out[k]]));
+  };
+  const columnOf = (rows, j) => rows.map((row) => row[j]);
+  // A one-column dataset to score through pw.evaluate.
+  const scoringData = (truth, groups) =>
+    new pw.Dataset({
+      name: "metrics",
+      axis: Float64Array.from([1]),
+      axisName: "x",
+      axisUnit: "",
+      responseName: "y",
+      responseUnit: "",
+      X: new Float64Array(truth.length),
+      y: Float64Array.from(truth),
+      ids: truth.map((_, i) => `r${i}`),
+      roles: truth.map(() => "calibration"),
+      sourceRows: truth.map((_, i) => i),
+      ...(groups ? { groups } : {}),
+    });
+
+  // PATworks' evaluate cases through the engine (each response separately, then the mean).
+  let worst = 0;
+  let errors = 0;
+  let cases = 0;
+  // PredictionSize needs matrices of different widths, which pw.evaluate
+  // (one response) cannot receive; Rust checks it (tests/metrics_reference.rs).
+  for (const c of upstream.evaluate.filter((c) => c.error !== "patworks:metrics:PredictionSize")) {
+    const cols = c.truth[0].length;
+    try {
+      const per = Array.from({ length: cols }, (_, j) => scoresOf(columnOf(c.truth, j), columnOf(c.prediction, j), c.weights)[c.metric]);
+      if (c.error) {
+        errors++;
+        continue;
+      }
+      const value = per.reduce((a, b) => a + b, 0) / cols;
+      const diff = Number.isNaN(c.expected) ? (Number.isNaN(value) ? 0 : Infinity) : Math.abs(value - c.expected);
+      const ok = diff <= c.absTol || diff <= c.relTol * Math.abs(c.expected);
+      if (!ok) {
+        errors++;
+        console.log(`      ${c.name}: ${value} vs ${c.expected}`);
+      }
+      if (c.perOutput) worst = Math.max(worst, worstOf(per.map((v, j) => [v, c.perOutput[j]])));
+      cases++;
+    } catch (error) {
+      if (!c.error || !error.message.includes(c.error)) {
+        errors++;
+        console.log(`      ${c.name}: ${error.message}`);
+      }
+      cases++;
+    }
+  }
+  check(`PATworks metric tests (${cases} cases, their tolerances)`, errors, 0);
+  const definitions = upstream.definition.map((c) => {
+    try {
+      const d = pw.metricDefinition(c.name);
+      return !c.error && Object.entries(c.expected).every(([k, v]) => d[k] === v) ? 0 : 1;
+    } catch (error) {
+      return c.error && error.code === "UNKNOWN_METRIC" && error.message.includes(c.error) ? 0 : 1;
+    }
+  });
+  check(`PATworks definition cases (${definitions.length})`, definitions.reduce((a, b) => a + b, 0), 0);
+
+  // regressionStatistics: PATworks' cases (checks, row counts, errors).
+  const statistics = async (c) => pw.regressionStatistics(c.observed, c.predicted, c.options);
+  let failed = 0;
+  for (const c of upstream.regressionStatistics) {
+    let r;
+    try {
+      r = await statistics(c);
+    } catch (error) {
+      if (!c.error || !error.message.includes(c.error)) {
+        failed++;
+        console.log(`      ${c.name}: ${error.message}`);
+      }
+      continue;
+    }
+    if (c.error) {
+      failed++;
+      console.log(`      ${c.name}: no error (expected ${c.error})`);
+      continue;
+    }
+    for (const k of c.checks ?? []) {
+      const rows = r[k.table].filter((row) => Object.entries(k.where ?? {}).every(([key, v]) => row[key] === v));
+      const bad =
+        rows.length !== k.expected.length ||
+        rows.some((row, i) => {
+          const [a, e] = [row[k.column], k.expected[i]];
+          if (typeof e === "string") return a !== e;
+          if (Number.isNaN(e)) return !Number.isNaN(a);
+          const d = Math.abs(a - e);
+          return !(d <= k.absTol || d <= (k.relTol ?? 0) * Math.abs(e));
+        });
+      if (bad) {
+        failed++;
+        console.log(`      ${c.name}: ${k.table}.${k.column} ${JSON.stringify(rows.map((row) => row[k.column]))} vs ${JSON.stringify(k.expected)}`);
+      }
+    }
+    for (const [table, count] of Object.entries(c.rows ?? {})) if (r[table].length !== count) failed++;
+    if (c.rmseIdentity && r.summary.some((s) => Math.abs(s.rmse ** 2 - (s.bias ** 2 + ((s.n - 1) / s.n) * s.sep ** 2)) > c.rmseIdentity)) failed++;
+    if (c.residuals && worstOf(Array.from(r.residuals, (v, i) => [v, c.residuals[i]])) !== 0) failed++;
+  }
+  check(`PATworks regressionStatistics tests (${upstream.regressionStatistics.length} cases)`, failed, 0);
+
+  // Independent reference: every metric, weighted and not, n = 1 and 2, constant references.
+  const pairs = [];
+  for (const c of independent.evaluate) {
+    const cols = c.truth[0].length;
+    for (let j = 0; j < cols; j++) {
+      const s = scoresOf(columnOf(c.truth, j), columnOf(c.prediction, j), c.weights);
+      for (const key of SCORES) pairs.push([s[key], c.expected[key].perOutput[j]]);
+    }
+    if (cols === 1) {
+      // The same through pw.evaluate (one response).
+      const data = scoringData(columnOf(c.truth, 0));
+      const scored = await pw.evaluate(data, { ids: data.ids, values: Float64Array.from(columnOf(c.prediction, 0)) }, c.weights ? { weights: c.weights } : {});
+      for (const key of SCORES) pairs.push([scored[key], c.expected[key].perOutput[0]]);
+    }
+  }
+  check(`evaluate metrics vs scikit-learn/SciPy (${independent.evaluate.length} cases), relative`, worstOf(pairs), 1e-12);
+
+  // Groups and weights through pw.evaluate: pooled, per group, and the three summaries.
+  const groupPairs = [];
+  let groupShape = 0;
+  for (const c of independent.grouped) {
+    const data = scoringData(c.truth, c.groups);
+    const scored = await pw.evaluate(data, { ids: data.ids, values: Float64Array.from(c.prediction) }, { by: "group", ...(c.weights ? { weights: c.weights } : {}) });
+    for (const key of SCORES) groupPairs.push([scored[key], c.pooled[key]]);
+    for (const g of scored.byGroup) {
+      const e = c.byGroup[g.group];
+      for (const key of SCORES) groupPairs.push([g[key], e ? e[key] : NaN]);
+    }
+    for (const key of ["pooled", "equalGroup", "meanGroup"]) groupPairs.push([scored.rmseByGroup[key], c.rmseByGroup[key]]);
+    if (scored.rmseByGroup.groups !== c.rmseByGroup.groups || scored.byGroup.length !== Object.keys(c.byGroup).length) groupShape++;
+    if (c.weights && Math.abs(scored.rows.reduce((t, row) => t + row.squaredErrorShare, 0) - 1) > 1e-12) groupShape++;
+  }
+  check(`evaluate by group with weights (${independent.grouped.length} cases), relative`, Math.max(worstOf(groupPairs), groupShape ? Infinity : 0), 1e-12);
+  check("byGroup ordered B1, B2, B10 (numeric order)", (await pw.evaluate(scoringData(independent.grouped[0].truth, independent.grouped[0].groups), { ids: independent.grouped[0].truth.map((_, i) => `r${i}`), values: Float64Array.from(independent.grouped[0].prediction) }, { by: "group" })).byGroup.map((g) => g.group).join() === "B1,B2,B10" ? 0 : 1, 0);
+
+  // regressionStatistics: every table of the independent reference.
+  const tablePairs = [];
+  let tableShape = 0;
+  for (const c of independent.regressionStatistics) {
+    const r = await statistics(c);
+    for (const [table, rows] of Object.entries(c.expected)) {
+      if (r[table].length !== rows.length) tableShape++;
+      rows.forEach((row, i) => {
+        for (const [key, e] of Object.entries(row)) {
+          const a = r[table][i]?.[key];
+          if (typeof e === "string") tableShape += a === e ? 0 : 1;
+          else tablePairs.push([a, e]);
+        }
+      });
+    }
+  }
+  check(`regressionStatistics vs pandas/SciPy (${independent.regressionStatistics.length} cases, bootstrap), relative`, Math.max(worstOf(tablePairs), tableShape ? Infinity : 0), 1e-12);
+
+  // Typed errors and the shape of the output.
+  const test20 = beer.role("test");
+  const fitted4 = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(beer.role("calibration"));
+  const predicted20 = await fitted4.predict(test20);
+  fitted4.dispose();
+  typed("evaluate weights of the wrong length: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { weights: [1, 2] })));
+  typed("evaluate negative weight: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { weights: predicted20.ids.map((_, i) => (i ? 1 : -1)) })));
+  typed("evaluate unknown option: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.evaluate(test20, predicted20, { metric: "sep" })));
+  const holedY = new pw.Dataset({ ...test20, y: test20.y.map((v, i) => (i === 3 ? NaN : v)) });
+  typed("evaluate a missing reference: NON_FINITE", await expectError("NON_FINITE", () => pw.evaluate(holedY, predicted20)));
+  typed("regressionStatistics duplicate scan: DUPLICATE_SCAN", await expectError("DUPLICATE_SCAN", () => pw.regressionStatistics([1, 1], [1, 2], { specimenIds: ["A", "A"], scanIds: [7, 7] })));
+  typed("regressionStatistics mixed label types: INVALID_LABELS", await expectError("INVALID_LABELS", () => pw.regressionStatistics([1, 2], [1, 2], { batches: [1, "1"] })));
+  typed("regressionStatistics unknown option: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.regressionStatistics([1, 2], [1, 2], { batch: ["a", "b"] })));
+  typed("regressionStatistics shapes differ: SHAPE_MISMATCH", await expectError("SHAPE_MISMATCH", () => pw.regressionStatistics([1, 2, 3], [1, 2])));
+  const plain = await pw.evaluate(test20, predicted20);
+  const weighted = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map(() => 2) });
+  check(
+    "evaluate keeps its fields; uniform weights equal no weights",
+    Math.max(
+      Object.keys(plain).slice(0, 5).join() === "n,unit,rmse,bias,r2" && Object.keys(plain.rows[0]).join() === "id,reference,predicted,residual,squaredErrorShare" ? 0 : 1,
+      worstOf(SCORES.map((key) => [weighted[key], plain[key]])),
+    ),
+    1e-14,
+  );
+  const beerStats = await pw.regressionStatistics(test20, predicted20);
+  check(
+    "regressionStatistics of beer test = evaluate (RMSE, bias, SEP, slope, Syx)",
+    worstOf(["rmse", "bias", "sep", "slope", "syx"].map((key) => [beerStats.summary[0][key], plain[key]])),
+    1e-13,
+  );
+  console.log(
+    `      beer SNV-PLS4 test set: RMSEP ${plain.rmse.toFixed(4)}, bias ${plain.bias.toFixed(4)}, SEP ${plain.sep.toFixed(4)}, slope ${plain.slope.toFixed(4)}, ` +
+      `intercept ${beerStats.summary[0].intercept.toFixed(4)}, Syx ${plain.syx.toFixed(4)} % Plato`,
+  );
+}
 console.log("");
 
 if (failures) {

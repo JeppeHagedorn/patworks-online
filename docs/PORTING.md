@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 later, 20 ported, 11 in progress, 8 partly ported (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 later, 22 ported, 11 in progress, 7 partly ported (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -194,14 +194,14 @@ Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 la
 | `accuracy / balancedAccuracy / confusionMatrix` | not yet scheduled | medium | easy |  |
 | `classificationReport` | planned, batch 7 | medium | easy | Identification and mixture analysis |
 | `detectionPerformance` | not yet scheduled | low | easy |  |
-| `evaluate / definition` | partly ported | core | easy | evaluate: rmse, bias, r2, scoring by group (pooled, equal-group, mean-group); not sep/slope/syx or weights yet (batch 4) |
+| `evaluate / definition` | partly ported | core | easy | every regression metric with SampleWeights, scoring by group (pooled, equal-group, mean-group); definition complete. Classification metrics (accuracy, balancedAccuracy, mcc) not computed: they come with those functions |
 | `limitOfDetection` | later | medium | easy |  |
 | `matthewsCorrelation` | planned, batch 7 | medium | easy | Identification and mixture analysis |
 | `pairedClassifierComparison` | not yet scheduled | low | easy |  |
 | `pairedModelComparison` | later | high | easy |  |
 | `randomizationTest` | planned, batch 4 | high | easy | Model-selection workflows |
-| `regressionStatistics` | planned, batch 4 | core | easy | Model-selection workflows |
-| `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | partly ported | core | easy | rmse, r2, bias; the others in batch 4 |
+| `regressionStatistics` | ported | core | easy | all outputs, bootstrap on MATLAB's mt19937ar stream |
+| `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; one response in JavaScript, matrices in Rust |
 | `spectralDistance` | not yet scheduled | medium | easy |  |
 | `trustworthiness` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
 
