@@ -74,7 +74,7 @@ plot can be exported as CSV (see *Export*).
 
 ## Preprocessing and model in the page
 
-The *Preprocessing* card has one row per slot of a chain that is always
+The *Preprocessing* card has one block per slot of a chain that is always
 applied in this order, each slot optional: a **baseline** (none, *Detrend*:
 a polynomial of order 1–3 over the spectrum, `PolynomialBaseline`; *AsLS*
 with λ 10²–10⁹ and asymmetry p 0.001–0.1, default λ 10⁵, p 0.01; *ArPLS* and
@@ -86,10 +86,10 @@ polynomial order 2–4 and derivative 0 (smoothing), 1 or 2, `PaddingMode`
 `"nearest"`; *Norris–Williams* with an odd segment and gap of 3–31 and
 derivative 1 or 2), and the **scaling** of the variables that reach the
 model (*Mean-centre only*, which is what PLS and PCR do anyway; *Autoscale*,
-`StandardScaler`; *Pareto*, `ParetoScaler`). Each row shows only the options
-of its choice; every control is 44 px tall. The line under the card says in
-words what happens to each spectrum and each variable, and what is learned
-from the calibration rows. The default is SNV alone, as before.
+`StandardScaler`; *Pareto*, `ParetoScaler`). Each slot shows a select and
+only the options of its choice; every control is 44 px tall. The line under
+the card names the steps in order and the model, and which steps are
+refitted in every cross-validation fold. The default is SNV alone, as before.
 
 Every step is the engine's PATworks port, with PATworks' option names and
 defaults for every option the card does not show (ArPLS's tolerance 0.01,
@@ -98,10 +98,10 @@ the scatter correction (so detrend here precedes SNV, unlike Barnes' SNV +
 detrend), the derivative after it, as before, and the scaling last. MSC, EMSC
 and the scalers learn from the calibration rows and are refitted inside every
 training fold of the cross-validation, exactly as `pw.crossValidate` does it
-(the page calls the same engine function); the row-wise steps (the
-baselines, SNV, RNV, the derivatives) are applied once. Variables excluded
-under *Curation* are taken out after the row-wise steps and before the
-scaling, which then learns from the variables that reach the model only (the
+(the page calls the same engine function); the leading row-wise steps (the
+baselines, SNV, RNV, a derivative after them) are applied once. Variables
+excluded under *Curation* are taken out after the baseline, the scatter
+correction and the derivative, and before the scaling, which then learns from the variables that reach the model only (the
 same numbers either way, as scaling is per variable). *Autoscale* is the
 `StandardScaler` step (population standard deviation): its predictions equal
 those of `pls({ scale: true })` (sample standard deviation) to 2e-15 on beer,
@@ -151,7 +151,8 @@ PLS without saying so.
 round-trips 3760 chains, refuses 58 invalid tokens and compares the page's
 numbers with `pw.crossValidate` and fitted pipelines for PLS and PCR with
 fitted steps, baselines, derivatives, scalings, excluded rows and variables
-(largest difference 3e-16 % Plato).
+(largest difference 3e-16 % Plato), and the outlier panel of PCR and of
+scaled chains with `fitted.diagnostics()`.
 
 Speed: the slowest chains are the reweighted baselines at their extremes.
 On beer (60 × 926, curves of 10 components), in headless Chromium on one
