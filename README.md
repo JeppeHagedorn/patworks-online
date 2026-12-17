@@ -326,7 +326,10 @@ script, and nothing carries over between runs. Inside a script:
   editor, numbers at full precision;
 - `plot.scatter({ x, y, labels, xLabel, yLabel, title })` and
   `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
-- `select("T2")` selects a beer on the page.
+- `select("T2")` selects a beer on the page;
+- `files["name"]` holds the attached files (*Attach files…*, or *Open
+  spectra…*): text as a string, SPC and other binary files as a
+  `Uint8Array`.
 
 Runtime errors show the line (syntax errors cannot, as the browser reports
 them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
@@ -379,11 +382,16 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   is not a file (`NO_TEXT`).
 - Files in the script cell are read as UTF-8, as UTF-16 when they start with
   a byte-order mark (Excel's "Unicode Text"), and otherwise as Windows-1252,
-  which the cell then says. Files may be up to 32 MB, 64 MB in all.
+  which the cell then says. SPC files (`.spc`) and any file that is not text
+  (one holding a NUL or another control character other than tab, line
+  breaks, form feed, SUB or ESC, without a UTF-16 byte-order mark) reach a
+  script as bytes, a `Uint8Array`, and are listed with "bytes". Files may be
+  up to 32 MB, 64 MB in all.
 
 `pw.datasets.toCSV(dataset)` writes the same layout at full precision. In the
 script cell, *Attach files…* picks files (on an iPad, from Files); a script
-reads them as text from `files["name.csv"]`. *Example CSV* downloads the beer
+reads them from `files["name.csv"]`: text as a string, binary files as a
+`Uint8Array`. *Example CSV* downloads the beer
 study in this layout (while blind, without the test references). Attached
 files stay in memory on the device: they are not stored by the browser, not
 put in saved analyses, and gone after a reload.
@@ -400,7 +408,8 @@ console.log(cv.rmse);
 ### In the page
 
 *Open spectra…* (at the top) opens such a file in the page itself, from Files
-on an iPad: every chart, tile, the selection, blind mode, the CSV export, the
+on an iPad (JCAMP-DX and SPC files open there too, with a reference table:
+see below): every chart, tile, the selection, blind mode, the CSV export, the
 code panel and *Save analysis* then work on it, with its own ids, response
 name and unit. The axis may run either way (wavenumbers high to low are drawn
 that way); the window presets are beer's, so only *Full* is offered. A file
@@ -432,16 +441,43 @@ const nir = pw.datasets.fromJCAMP([
 ```
 
 SPC is binary: `fromSPC` needs the file's bytes (ArrayBuffer, Uint8Array,
-DataView, or `{ name, bytes }`). The script cell hands attached files to a
-script as text only, so for now SPC files are read from Node (or from page
-code that has the bytes), not from the script cell:
+DataView, or `{ name, bytes }`). The script cell hands an attached `.spc`
+file to a script as a `Uint8Array`, so it reads the same in the script cell
+as under Node:
 
 ```js
+// In the script cell
+const raman = pw.datasets.fromSPC({ name: "run1.spc", bytes: files["run1.spc"] }, { roles: "test" });
+const runs = pw.datasets.fromSPC(["a.spc", "b.spc"].map((name) => ({ name, bytes: files[name] })));
+
 // node --input-type=module, from the repository root
 import { readFileSync } from "node:fs";
 const pw = await import("./web/patworks.js");
-const raman = pw.datasets.fromSPC({ name: "run1.spc", bytes: readFileSync("run1.spc") }, { roles: "test" });
-const runs = pw.datasets.fromSPC(["a.spc", "b.spc"].map((name) => ({ name, bytes: readFileSync(name) })));
+const spectra = pw.datasets.fromSPC({ name: "run1.spc", bytes: readFileSync("run1.spc") });
+```
+
+Reference values usually live in a table of their own. Two more calls put
+files together:
+
+- `pw.datasets.withReferences(spectra, text, { name })` joins a reference
+  table (CSV, TSV or TXT text, in the format below) to spectra by id and
+  returns a new dataset with the response, and the table's roles and groups
+  when it has them. A spectrum without a row is `MISSING_REFERENCE` (its ids
+  in `error.details.ids`); rows without a spectrum are ignored and listed in
+  `dataset.source.references.ignored` (spectra matched by file name in
+  `byFileName`). `{ response: "…" }` names the response column when there
+  are several; `{ group: "…" }` the group column.
+- `pw.datasets.stack([a, b, …], { name })` puts the rows of datasets on one
+  axis together, e.g. JCAMP-DX and SPC spectra of one instrument:
+  `AXIS_MISMATCH` unless the axes are identical in every value and in unit
+  (spectra are never resampled), `DUPLICATE_ID` if an id repeats.
+
+```js
+const spectra = pw.datasets.stack([
+  pw.datasets.fromJCAMP(["a.jdx", "b.jdx"].map((name) => ({ name, text: files[name] }))),
+  pw.datasets.fromSPC(["run1.spc"].map((name) => ({ name, bytes: files[name] }))),
+]);
+const data = pw.datasets.withReferences(spectra, files["refs.csv"], { name: "refs.csv" });
 ```
 
 - JCAMP-DX 4.24 and 5.x (IR, NIR, Raman, UV-Vis): `##XYDATA=(X++(Y..Y))`
@@ -498,6 +534,98 @@ The readers follow the PATworks MATLAB readers (`patworks.io.readJCAMP`,
 the fixtures `tools/make_io_fixtures.py` writes from the format
 specifications and compares every value.
 
+### Reference tables
+
+One row per spectrum, the first line a header; comma, semicolon or tab
+delimited and with the decimal mark decided as for a spectra CSV (a point
+with commas; with semicolons or tabs, from the reference values, so `12,5`
+works). Headers are compared without regard to case or surrounding spaces:
+
+| Column | Header | |
+| --- | --- | --- |
+| id | `id`, `sample`, `sample id`, `sample_id`, `sampleid`, `name`, `file`, `filename`, `file name`, `file_name` or `spectrum` | required, exactly one such column |
+| response | any other header, with its unit as `name (unit)` or `name [unit]` | required, exactly one |
+| role | `role`: calibration, cal, train, training; test, validation, val, prediction | optional; without it every spectrum is calibration |
+| group | `group`, `batch`, `run` or `lot` | optional; at most one |
+
+```
+sample,role,batch,moisture (%)
+Sample 01,calibration,B1,12.31
+Sample 02,test,B1,11.87
+run1.spc#3,calibration,B2,12.05
+s04,calibration,B2,NA
+```
+
+Ids are unique and every row has one. A response cell may be empty, `NA`
+or `NaN` (missing: the page refuses the set, naming the spectra); anything
+else that is not a number is an error with its line. Columns with an empty
+header are ignored.
+
+A spectrum's id is its block title when every spectrum read together has a
+title and they all differ, otherwise its file name (`s04.jdx`), or file name
+and position for a file with several spectra (`run1.spc#3`). A row matches
+a spectrum when its id is the spectrum's id exactly (case and spaces count;
+both are compared after Unicode NFC normalisation, as iPadOS may write file
+names decomposed). Failing that, a file that holds a single spectrum also
+matches the row named after the file, with or without its extension
+(`s04.jdx` or `s04`), provided that row matched no spectrum exactly, it is
+the only free row named after that file, and no other such file claims it
+(`s04.jdx` and `s04.spc` against a row `s04`: neither matches).
+
+### In the page
+
+*Open spectra…* takes several files at once (on an iPad: *Select* in the
+Files picker, then the files). One CSV file alone opens as always (above).
+Otherwise pick JCAMP-DX (`.jdx`, `.dx`, `.jcamp`) and SPC (`.spc`) files
+together with exactly one reference table (`.csv`, `.tsv`, `.txt`); the
+kind of each file is decided by its extension. JCAMP-DX and SPC files may be
+mixed when their axes are identical. The page then works on them as on a
+CSV file: its own ids, the response and unit from the table's header, the
+axis and its unit from the files (*Window (nm)*), groups from the table.
+
+The line under the buttons says what was opened, how many spectra matched by
+file name, and how many rows of the table had no spectrum (they are ignored,
+up to five named). It refuses, changing nothing:
+
+- spectra without a reference table, explaining the table's format and that
+  spectra alone can be explored in the script cell;
+- spectra without a row in the table, naming up to five;
+- files on different axes, with the reader's message (for JCAMP-DX with SPC:
+  "the JCAMP-DX and SPC spectra are not on one axis, and spectra are never
+  resampled. The spectra of d.spc have a different axis (102 points, 1100 to
+  1302 nm) from those of 6 JCAMP-DX files (101 points, 1100 to 1300 nm). …");
+- more than one table, a file of another kind or two files of one name;
+- a file a reader refuses, or a table that breaks the format, with the
+  error code and message (`AMBIGUOUS_RESPONSE: refs.csv: Several columns
+  could be the response …`);
+- as for CSV: missing values, fewer than 6 calibration rows, fewer than 10
+  points per spectrum;
+- files over 32 MB, more than 64 MB in all, or more than a reader takes
+  (64 MB of JCAMP-DX, 64 MB of SPC), checked before any file is read.
+
+Every file is attached to the script cell as a script sees it (text, or
+bytes for SPC), and the page builds its dataset from exactly those values
+with the calls its generated script makes (`fromJCAMP`, `fromSPC`, `stack`
+if both, `withReferences`), so *Use the settings above* followed by *Run*
+reproduces the page's numbers. JCAMP-DX files are therefore decoded as the
+script cell decodes text (UTF-8, else Windows-1252), not by the reader's
+byte rule; the two differ only for non-ASCII characters in titles and
+headers. The study is keyed by the SHA-256 of a `sha256sum`-style listing
+(`<sha256 of the file>  <name>`, one line per file, the files sorted by
+name, the table included): the same files in any order are the same study,
+a changed byte or a renamed file another. As for a CSV file, blind mode and
+the script are kept per study under that key, a saved analysis records its
+SHA-256 and the file names and opens only on the same files, and after a
+reload the page shows beer again (the files are not stored; open them again
+to continue).
+
+*Open spectra…* lists the extensions and MIME types it expects, and
+`application/octet-stream` as well: iPadOS filters the Files picker by type
+identifiers, and `.jdx` and `.spc` have no registered ones, so without that
+catch-all they could be greyed out. Files of other kinds can therefore be
+picked, and are refused by name. `node tools/page_fixtures.mjs <folder>`
+writes the synthetic sets `tools/check_page.mjs` opens, to try on a device.
+
 ## Batches: grouped validation and scoring
 
 In process data the independent unit is usually the batch or run, not the
@@ -539,7 +667,8 @@ console.log(scored.rmseByGroup);
 *Save analysis* offers a JSON file for download (on an iPad, Safari asks
 first and saves to Downloads in Files by default):
 the settings, the script, the selected beer, the blind-mode log, the study's
-SHA-256, the app and build ids, and every cross-validation and test
+SHA-256 (and, for JCAMP-DX or SPC files with a table, their names), the app
+and build ids, and every cross-validation and test
 prediction at full precision (while blind, without the test RMSEP, bias and
 R²). *Open analysis…* restores it, refits, and reports whether every saved
 prediction still matches, naming both builds if they differ, and lists any
@@ -633,7 +762,9 @@ node tools/check_glucose.mjs
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares
   every value, every error code, every truncated prefix of several files and
-  hundreds of mutated copies (a dataset or a typed error, never a hang).
+  hundreds of mutated copies (a dataset or a typed error, never a hang);
+  then `pw.datasets.stack` and `withReferences` (matching by id and by file
+  name, delimiters, decimal commas, every table error).
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
@@ -641,7 +772,12 @@ node tools/check_glucose.mjs
   plot, *Run it here*, the generated code executed as text, blind mode
   (nothing of the test outcome in the page text, lock, log, reload, CSV), the
   script cell (results, tables, plots, `select`, error lines, Stop on an
-  endless loop while the page keeps working) and Save/Open in a fresh browser. This is
+  endless loop while the page keeps working) and Save/Open in a fresh browser;
+  then JCAMP-DX, SPC and mixed sets with reference tables
+  (`tools/page_fixtures.mjs` writes them, deterministically): the page's
+  numbers against its generated script run in the script cell, Save/Open,
+  the study key across a reload and a different file order, every refusal,
+  and binary attachments reaching scripts as `Uint8Array`. This is
   Chromium emulating an iPad, not Safari on one.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not

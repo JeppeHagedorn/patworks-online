@@ -4,8 +4,10 @@
 // the readers) through pw.datasets.fromJCAMP and fromSPC, and compare every
 // value with what the generator encoded; check that every malformed file
 // gives its typed error; that no truncated file is read (every prefix of
-// several files is tried); and that mutated files give a dataset or a typed
-// error, never another exception and never a hang.
+// several files is tried); that mutated files give a dataset or a typed
+// error, never another exception and never a hang; and that
+// pw.datasets.stack and withReferences put files and reference tables
+// together as documented.
 //
 //   node tools/check_io.mjs
 //
@@ -238,6 +240,83 @@ try {
   check("a descending JCAMP axis windows like any dataset", windowed.axis[0] === 3000 && windowed.axis[windowed.cols - 1] === 2000);
 } catch (error) {
   check("inputs and options: no unexpected exception", false, error.stack ?? String(error));
+}
+
+// ------------------------------------------------------------ stack and references
+console.log("\nstack and withReferences");
+try {
+  const errorCode = (run) => {
+    try {
+      run();
+      return "read";
+    } catch (error) {
+      return typed(error) ? error.code : `untyped ${error}`;
+    }
+  };
+  const one = (name) => pw.datasets.fromSPC({ name, bytes: bytesOf(name) });
+  const a = one("nir_float.spc");
+  const b = one("nir_float_b.spc");
+  const stacked = pw.datasets.stack([a, b]);
+  const together = pw.datasets.fromSPC([{ name: "nir_float.spc", bytes: bytesOf("nir_float.spc") }, { name: "nir_float_b.spc", bytes: bytesOf("nir_float_b.spc") }]);
+  check(
+    "stack: two reads stacked equal one read of both files (ids, axis, X, source spectra)",
+    !differ(stacked.X, together.X, "X") && !differ(stacked.axis, together.axis, "axis") && stacked.ids.join() === together.ids.join() && stacked.source.spectra.length === 2 && stacked.name === "nir_float.spc + nir_float_b.spc",
+  );
+  check("stack: another axis is AXIS_MISMATCH", errorCode(() => pw.datasets.stack([a, one("ir_multi.spc")])) === "AXIS_MISMATCH");
+  check("stack: a repeated id is DUPLICATE_ID", errorCode(() => pw.datasets.stack([a, a])) === "DUPLICATE_ID");
+  check("stack: not datasets, or an unknown option, is INVALID_OPTION", [errorCode(() => pw.datasets.stack([])), errorCode(() => pw.datasets.stack([a], { y: [1] }))].join() === "INVALID_OPTION,INVALID_OPTION");
+
+  const multi = one("ir_multi.spc"); // ids ir_multi.spc#1..#4
+  const table = "Sample;Role;Batch;Fat [%]\nir_multi.spc#2;test;B;2,5\nir_multi.spc#1;cal;A;1,5\nir_multi.spc#3;calibration;A;NA\nir_multi.spc#4;cal;B;4\nspare;cal;C;9\n";
+  const joined = pw.datasets.withReferences(multi, table, { name: "fat.csv" });
+  check(
+    "withReferences: rows by id in any order, semicolons, decimal commas, NA, roles, groups, response name and unit; spare rows ignored",
+    Object.is(joined.y[0], 1.5) && joined.y[1] === 2.5 && Number.isNaN(joined.y[2]) && joined.y[3] === 4 &&
+      joined.roles.join() === "calibration,test,calibration,calibration" && joined.groups.join() === "A,B,A,B" && joined.groupName === "Batch" &&
+      joined.responseName === "Fat" && joined.responseUnit === "%" && joined.source.references.ignored.join() === "spare" && joined.source.references.lines.join() === "3,2,4,5",
+    JSON.stringify({ y: Array.from(joined.y), roles: joined.roles, refs: joined.source.references }),
+  );
+  const missing = (() => {
+    try {
+      pw.datasets.withReferences(multi, "id,y\nir_multi.spc#1,1\n", { name: "r.csv" });
+    } catch (error) {
+      return error;
+    }
+  })();
+  check("withReferences: spectra without a row are MISSING_REFERENCE, listed in details.ids", missing?.code === "MISSING_REFERENCE" && missing.details.ids.join() === "ir_multi.spc#2,ir_multi.spc#3,ir_multi.spc#4", missing?.message);
+  // By file name: a one-spectrum file matches its name or its stem; a
+  // multifile's spectra never do; an exact id wins; two claimants, neither.
+  const pair = pw.datasets.stack([a, b]);
+  const stems = pw.datasets.withReferences(pair, "file,y\nnir_float,1\nnir_float_b.spc,2\n");
+  check("withReferences: a one-spectrum file matches by file name with or without extension", stems.y.join() === "1,2" && stems.source.references.byFileName.length === 1);
+  check("withReferences: a multifile's spectra do not match by file name", errorCode(() => pw.datasets.withReferences(multi, "id,y\nir_multi.spc,1\nir_multi,2\n")) === "MISSING_REFERENCE");
+  const jcampTitled = pw.datasets.fromJCAMP({ name: "ir_difdup.jdx", text: input("jcamp", "ir_difdup.jdx").text }); // id: its title
+  check("withReferences: a titled spectrum matches its title, or else its file name", [pw.datasets.withReferences(jcampTitled, "id,y\nIR reference,1\nir_difdup,2\n").y[0], pw.datasets.withReferences(jcampTitled, "id,y\nir_difdup,2\n").y[0]].join() === "1,2");
+  const twins = pw.datasets.stack([pw.datasets.fromSPC({ name: "x.spc", bytes: bytesOf("nir_float.spc") }), pw.datasets.fromSPC({ name: "x.dat", bytes: bytesOf("nir_float_b.spc") })]);
+  const twinError = (() => {
+    try {
+      pw.datasets.withReferences(twins, "id,y\nx,1\n");
+    } catch (error) {
+      return error;
+    }
+  })();
+  check("withReferences: a row two files could claim by name is nobody's", twinError?.code === "MISSING_REFERENCE" && twinError.details.ids.join() === "x.spc,x.dat", twinError?.message);
+  check(
+    "withReferences: table errors are typed (no id column, two id columns, no response, two responses, duplicate id, bad number, bad role, bytes)",
+    [
+      errorCode(() => pw.datasets.withReferences(a, "what,y\nx,1\n")),
+      errorCode(() => pw.datasets.withReferences(a, "id,name,y\nx,x,1\n")),
+      errorCode(() => pw.datasets.withReferences(a, "id,role\nnir_float.spc,cal\n")),
+      errorCode(() => pw.datasets.withReferences(a, "id,y,z\nnir_float.spc,1,2\n")),
+      errorCode(() => pw.datasets.withReferences(a, "id,y\nnir_float.spc,1\nnir_float.spc,2\n")),
+      errorCode(() => pw.datasets.withReferences(a, "id,y\nnir_float.spc,one\n")),
+      errorCode(() => pw.datasets.withReferences(a, "id,role,y\nnir_float.spc,maybe,1\n")),
+      errorCode(() => pw.datasets.withReferences(a, new Uint8Array(4))),
+    ].join() === "NO_ID_COLUMN,AMBIGUOUS_ID,NO_RESPONSE,AMBIGUOUS_RESPONSE,DUPLICATE_ID,INVALID_NUMBER,UNKNOWN_ROLE,NO_TEXT",
+  );
+  check("withReferences: { response } names the response among several", pw.datasets.withReferences(a, "id,y,z (mg)\nnir_float.spc,1,2\n", { response: "z" }).responseUnit === "mg");
+} catch (error) {
+  check("stack and withReferences: no unexpected exception", false, error.stack ?? String(error));
 }
 
 // ------------------------------------------------------------ truncation

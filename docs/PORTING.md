@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 later, 20 ported, 11 in progress, 8 partly ported (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 later, 22 ported, 9 in progress, 8 partly ported (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -282,10 +282,10 @@ Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `readJCAMP` | in progress | high | easy | agent branch |
-| `readSPC` | in progress | high | easy | agent branch |
+| `readJCAMP` | ported | high | easy | `pw.datasets.fromJCAMP` (`web/jcamp.js`); the page opens JCAMP-DX files with a reference table |
+| `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
 | `FeatureSchema` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
-| `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups); JCAMP-DX and SPC on an agent branch |
+| `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX and SPC (`fromCSV`, `fromJCAMP`, `fromSPC`, `stack`, `withReferences` for a reference table); the page opens all three |
 | `readMRSpectra` | planned, JS track | medium | easy |  |
 | `readOPUS` | planned, JS track | high | easy |  |
 | `readTable` | planned, JS track | core | easy |  |

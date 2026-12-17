@@ -20,7 +20,7 @@
 // the calling thread. Errors are PatworksError with a stable `code`.
 
 import init, * as engine from "./pkg/patworks_wasm.js";
-import { readSpectraCsv } from "./csv.js";
+import { readSpectraCsv, readReferenceTable } from "./csv.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 
@@ -317,6 +317,38 @@ export const datasets = {
   fromSPC(input, options = {}) {
     return importSpectra("spc", input, options);
   },
+  /**
+   * The rows of several datasets on one axis, in order: e.g. spectra read
+   * from JCAMP-DX files and from SPC files, stacked into one dataset. The
+   * axes must be identical, value for value and in the same unit
+   * (AXIS_MISMATCH otherwise: spectra are never resampled); responses (name
+   * and unit) must agree, and either all or none must have groups. Ids must
+   * stay unique (DUPLICATE_ID). options: { name }
+   */
+  stack(list, options = {}) {
+    return stackDatasets(list, options);
+  },
+  /**
+   * Spectra with their reference values from a table (CSV, TSV or TXT text):
+   * one row per spectrum, an id column (id, sample, sample id, name, file,
+   * filename or spectrum), one response column ("moisture (%)"), and
+   * optionally role (calibration/test) and group (group, batch, run or lot)
+   * columns; headers in any case. Delimiter and decimal mark as fromCSV.
+   * A spectrum matches the row whose id equals its id (after Unicode NFC
+   * normalisation, case and all); failing that, a spectrum that is the only
+   * one in its file matches the row named after that file, with or without
+   * its extension ("sample1.jdx" or "sample1"), if no other spectrum claims
+   * that row and no spectrum matches it exactly. A spectrum without a row is
+   * an error (MISSING_REFERENCE, details.ids); rows without a spectrum are
+   * ignored and listed in source.references.ignored. Without a role column
+   * the spectra keep their roles, without a group column their groups.
+   * Missing response cells (empty, NA) become NaN. See csv.js.
+   * options: { name (the table's file name, for messages), response, group,
+   *            delimiter }
+   */
+  withReferences(dataset, text, options = {}) {
+    return joinReferences(dataset, text, options);
+  },
   /** CSV text of a dataset in the layout fromCSV reads (numbers at full precision). */
   toCSV(dataset) {
     const quote = (text) => (/[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
@@ -566,6 +598,161 @@ function spectraDataset(format, parts, options) {
       file: parts[0].meta.name,
       files: parts.map((part) => part.meta),
       spectra: spectra.map((s) => ({ file: s.label, index: s.index, ...s.meta })),
+    },
+  });
+}
+
+// ------------------------------------------------- stacking and references
+
+function stackDatasets(list, options) {
+  if (!Array.isArray(list) || !list.length || !list.every((d) => d instanceof Dataset)) {
+    throw new PatworksError("INVALID_OPTION", "stack needs an array of one or more datasets.");
+  }
+  if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
+  for (const key of Object.keys(options)) {
+    if (key !== "name") throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of stack; the only option is name.`);
+  }
+  checkImportOptions(options);
+  const first = list[0];
+  for (const other of list.slice(1)) {
+    if (!sameAxis(other.axis, first.axis) || other.axisUnit !== first.axisUnit) {
+      throw new PatworksError(
+        "AXIS_MISMATCH",
+        `The spectra of ${other.name} have a different axis (${describeAxis(other.axis, other.axisUnit)}) from those of ${first.name} (${describeAxis(first.axis, first.axisUnit)}). Spectra are not resampled: open files measured on one axis together, and the others on their own.`,
+        { dataset: other.name },
+      );
+    }
+    if (other.responseName !== first.responseName || other.responseUnit !== first.responseUnit) {
+      throw new PatworksError("RESPONSE_MISMATCH", `${other.name} has the response "${other.responseName}" (${other.responseUnit || "no unit"}), ${first.name} "${first.responseName}" (${first.responseUnit || "no unit"}): stack datasets of one response, or join the reference values afterwards.`);
+    }
+    if (Boolean(other.groups) !== Boolean(first.groups)) {
+      throw new PatworksError("INVALID_OPTION", `${first.groups ? first.name : other.name} has groups and ${first.groups ? other.name : first.name} has none: give all or none of them groups.`);
+    }
+  }
+  const ids = list.flatMap((d) => d.ids);
+  const seen = new Map();
+  ids.forEach((id, i) => {
+    if (seen.has(id)) throw new PatworksError("DUPLICATE_ID", `The id "${id}" is given to two spectra (rows ${seen.get(id) + 1} and ${i + 1} of the stack); give the files different names, or set ids when reading them.`, { id });
+    seen.set(id, i);
+  });
+  const p = first.cols;
+  const X = new Float64Array(ids.length * p);
+  let offset = 0;
+  for (const d of list) {
+    X.set(d.X, offset);
+    offset += d.X.length;
+  }
+  const sources = list.map((d) => d.source ?? null);
+  return new Dataset({
+    name: options.name ?? list.map((d) => d.name).join(" + "),
+    axis: first.axis,
+    axisName: first.axisName,
+    axisUnit: first.axisUnit,
+    responseName: first.responseName,
+    responseUnit: first.responseUnit,
+    X,
+    y: Float64Array.from(list.flatMap((d) => Array.from(d.y))),
+    ids,
+    roles: list.flatMap((d) => d.roles),
+    groups: first.groups ? list.flatMap((d) => d.groups) : null,
+    groupName: first.groups ? first.groupName : null,
+    sourceRows: ids.map((_, i) => i),
+    source: {
+      format: [...new Set(sources.map((s) => s?.format ?? "dataset"))].join("+"),
+      parts: sources,
+      files: sources.flatMap((s) => s?.files ?? []),
+      ...(sources.every((s) => Array.isArray(s?.spectra)) ? { spectra: sources.flatMap((s) => s.spectra) } : {}),
+    },
+  });
+}
+
+/** "sample1.jdx" -> "sample1"; a name without an extension stays as it is. */
+const fileStem = (name) => name.replace(/(.)\.[^./\\]*$/, "$1");
+
+function joinReferences(dataset, text, options) {
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "withReferences needs a dataset (from fromJCAMP, fromSPC, stack or fromCSV) first.");
+  if (typeof text !== "string") {
+    throw new PatworksError("NO_TEXT", `withReferences needs the text of a reference table; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : text === null ? "null" : ArrayBuffer.isView(text) ? "bytes (is it a table?)" : typeof text}.`);
+  }
+  if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
+  for (const key of Object.keys(options)) {
+    if (!["name", "response", "group", "delimiter"].includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of withReferences; the options are name, response, group, delimiter.`);
+  }
+  checkImportOptions({ name: options.name });
+  let table;
+  try {
+    table = readReferenceTable(text, options);
+  } catch (error) {
+    if (error?.code) throw new PatworksError(error.code, `${options.name ? `${options.name}: ` : ""}${error.message}`, error.details);
+    throw new PatworksError("INVALID_CSV", error?.message ?? String(error));
+  }
+  const tableName = options.name ?? "the reference table";
+  const rowOf = new Map(table.ids.map((id, r) => [id.normalize("NFC"), r]));
+  const n = dataset.rows;
+  const match = new Array(n).fill(-1);
+  const used = new Set();
+  dataset.ids.forEach((id, i) => {
+    const r = rowOf.get(String(id).normalize("NFC"));
+    if (r !== undefined) {
+      match[i] = r;
+      used.add(r);
+    }
+  });
+  // By file name, for spectra alone in their file: unambiguous claims only.
+  const byFileName = [];
+  const spectra = dataset.source?.spectra;
+  if (Array.isArray(spectra) && spectra.length === n) {
+    const perFile = new Map();
+    for (const s of spectra) perFile.set(s.file, (perFile.get(s.file) ?? 0) + 1);
+    // Each unmatched spectrum alone in its file names the free rows called
+    // like its file; a row named by exactly one such spectrum, the only row
+    // that spectrum names, is its row.
+    const claims = new Map();
+    match.forEach((r, i) => {
+      const file = spectra[i]?.file;
+      if (r >= 0 || typeof file !== "string" || perFile.get(file) !== 1) return;
+      const rows = new Set([file, fileStem(file)].map((key) => rowOf.get(key.normalize("NFC"))).filter((row) => row !== undefined && !used.has(row)));
+      if (rows.size === 1) {
+        const [row] = rows;
+        claims.set(row, [...(claims.get(row) ?? []), i]);
+      }
+    });
+    for (const [row, claimants] of claims) {
+      if (claimants.length !== 1) continue;
+      match[claimants[0]] = row;
+      byFileName.push({ spectrum: dataset.ids[claimants[0]], row: table.ids[row] });
+    }
+  }
+  const missing = dataset.ids.filter((_, i) => match[i] < 0);
+  if (missing.length) {
+    const shown = missing.slice(0, 5).join(", ") + (missing.length > 5 ? `, and ${missing.length - 5} more` : "");
+    throw new PatworksError(
+      "MISSING_REFERENCE",
+      `${missing.length} spectr${missing.length > 1 ? "a have" : "um has"} no row in ${tableName}: ${shown}. A row's id must be the spectrum's id (its title, or its file name, with #k for the k-th spectrum of a file), or, for a file with one spectrum, the file name with or without its extension.`,
+      { ids: missing },
+    );
+  }
+  const matched = new Set(match);
+  const ignored = table.ids.filter((_, r) => !matched.has(r));
+  return new Dataset({
+    ...dataset,
+    responseName: table.responseName,
+    responseUnit: table.responseUnit,
+    y: Float64Array.from(match, (r) => table.y[r]),
+    roles: table.roles ? match.map((r) => table.roles[r]) : dataset.roles,
+    groups: table.groups ? match.map((r) => table.groups[r]) : dataset.groups,
+    groupName: table.groups ? table.groupName : dataset.groupName,
+    source: {
+      ...dataset.source,
+      references: {
+        file: options.name ?? null,
+        delimiter: table.delimiter,
+        decimalMark: table.decimalMark,
+        rows: table.ids.length,
+        lines: match.map((r) => table.lines[r]),
+        byFileName,
+        ignored,
+      },
     },
   });
 }

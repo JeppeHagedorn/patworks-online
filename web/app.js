@@ -8,6 +8,8 @@ import * as pw from "./patworks.js";
 import { analyze, prepareStudy, studyFromDataset, nearestIndex, parsePreprocess, preprocessToken, isPreprocessToken, describePreprocess } from "./analysis.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
+import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
+import { LIMITS as SPC_LIMITS } from "./spc.js";
 
 const MAX_COMPONENTS = 10;
 const PCA_COMPONENTS = 6;
@@ -607,16 +609,24 @@ function analysisCode({ relative = false } = {}) {
     shown.lv === "auto"
       ? `// ${lv} latent variables: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
       : `// ${lv} latent variables, chosen by hand.`;
+  const plan = info().plan;
   const source = info().bundled
-    ? `(await pw.datasets.load("beer")).window(${shown.from}, ${shown.to})`
-    : `pw.datasets.fromCSV(files[${JSON.stringify(info().fileName)}]).window(${shown.from}, ${shown.to})`;
+    ? [`const data = (await pw.datasets.load("beer")).window(${shown.from}, ${shown.to});`]
+    : plan
+      ? spectraCode(plan, shown)
+      : [`const data = pw.datasets.fromCSV(files[${JSON.stringify(info().fileName)}]).window(${shown.from}, ${shown.to});`];
   const test = hasTest();
+  const needs = info().bundled
+    ? []
+    : plan
+      ? [`// Needs the ${info().files.length} files named below attached (Attach files…; Open spectra… attaches them).`]
+      : [`// Needs ${info().fileName} attached (Attach files…; Open spectra… attaches it).`];
   return [
     `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}PLS1, ${axisRange(shown.from, shown.to)}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
-    ...(info().bundled ? [] : [`// Needs ${info().fileName} attached (Attach files…; Open spectra… attaches it).`]),
+    ...needs,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
-    `const data = ${source};`,
+    ...source,
     `const cal = data.role("calibration");`,
     ...(test ? [`const test = data.role("test");`] : []),
     ``,
@@ -635,6 +645,33 @@ function analysisCode({ relative = false } = {}) {
         ]
       : [``, `console.log({ rmsecv: cv.rmse });`, `({ cv });`]),
   ].join("\n");
+}
+
+/**
+ * Spectra files and their reference table as a dataset: the calls the page
+ * makes, which spectraCode writes out for the script cell. `files` maps
+ * names to what the script cell hands a script (text, or bytes).
+ */
+function spectraDataset(plan, files) {
+  const reads = [];
+  if (plan.jcamp.length) reads.push(pw.datasets.fromJCAMP(plan.jcamp.map((name) => ({ name, text: files[name] }))));
+  if (plan.spc.length) reads.push(pw.datasets.fromSPC(plan.spc.map((name) => ({ name, bytes: files[name] }))));
+  const spectra = reads.length > 1 ? pw.datasets.stack(reads) : reads[0];
+  return pw.datasets.withReferences(spectra, files[plan.table], { name: plan.table });
+}
+
+/** spectraDataset as code, then the window. */
+function spectraCode(plan, shown) {
+  const names = (list) => `[${list.map((name) => JSON.stringify(name)).join(", ")}]`;
+  const reads = [
+    ...(plan.jcamp.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: files[name] })))`] : []),
+    ...(plan.spc.length ? [`pw.datasets.fromSPC(${names(plan.spc)}.map((name) => ({ name, bytes: files[name] })))`] : []),
+  ];
+  const table = JSON.stringify(plan.table);
+  return [
+    reads.length > 1 ? `const spectra = pw.datasets.stack([\n  ${reads.join(",\n  ")},\n]);` : `const spectra = ${reads[0]};`,
+    `const data = pw.datasets.withReferences(spectra, files[${table}], { name: ${table} }).window(${shown.from}, ${shown.to});`,
+  ];
 }
 
 function templateFor(lv) {
@@ -661,7 +698,7 @@ function updateCode() {
     template: templateFor(lv),
     validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
   });
-  recipe.study = { name: info().name, sha256: info().digest };
+  recipe.study = studyRecord();
   if (state.audit) {
     recipe.confirmation = {
       blind: state.blind,
@@ -678,36 +715,70 @@ function updateCode() {
 
 
 let scriptCell = null;
-// Files attached to the script cell: name -> text. Kept in memory only (not
-// in the browser's storage or in saved analyses); they stay on this device.
+// Files attached to the script cell: name -> text, or bytes (Uint8Array) for
+// SPC and other binary files. Kept in memory only (not in the browser's
+// storage or in saved analyses); they stay on this device.
 const attachedFiles = new Map();
 const MAX_FILE_BYTES = 32e6;
 const MAX_ATTACHED_BYTES = 64e6;
 let attachNotes = [];
 
-/** Text of a file: UTF-8, UTF-16 (with a byte-order mark), or else Windows-1252, which is said. */
-async function readText(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder("utf-16le").decode(bytes) };
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder("utf-16be").decode(bytes) };
+const utf16 = (bytes) => (bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : null);
+
+/** Text of bytes: UTF-8, UTF-16 (with a byte-order mark), or else Windows-1252, which is said. */
+function decodeText(bytes, name) {
+  if (utf16(bytes)) return { text: new TextDecoder(utf16(bytes)).decode(bytes) };
   try {
     return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
   } catch {
-    return { text: new TextDecoder("windows-1252").decode(bytes), note: `${file.name} is not UTF-8; it was read as Windows-1252.` };
+    return { text: new TextDecoder("windows-1252").decode(bytes), note: `${name} is not UTF-8; it was read as Windows-1252.` };
   }
 }
+
+/** Text of a file, as decodeText reads it. */
+async function readText(file) {
+  return decodeText(new Uint8Array(await file.arrayBuffer()), file.name);
+}
+
+/**
+ * Bytes that are not text: a NUL or another C0 control character other than
+ * tab, line feed, vertical tab, form feed, carriage return, SUB (an old end
+ * of file mark) and ESC. Text with a UTF-16 byte-order mark is text.
+ */
+function isBinary(bytes) {
+  if (utf16(bytes)) return false;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b < 0x20 && (b < 0x09 || (b > 0x0d && b !== 0x1a && b !== 0x1b))) return true;
+  }
+  return false;
+}
+
+/**
+ * A file as the script cell hands it to scripts: SPC files (.spc) and any
+ * other file that is not text as bytes (Uint8Array), the rest as text.
+ * Returns { value, bytes, note? }.
+ */
+async function readAttachment(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (/\.spc$/i.test(file.name) || isBinary(bytes)) return { value: bytes, bytes };
+  const { text, note } = decodeText(bytes, file.name);
+  return { value: text, bytes, note };
+}
+
+const attachedSize = (value) => (typeof value === "string" ? value.length : value.byteLength);
 
 async function attachFiles(list) {
   attachNotes = [];
   for (const file of list) {
-    const total = [...attachedFiles.values()].reduce((sum, text) => sum + text.length, 0);
+    const total = [...attachedFiles.values()].reduce((sum, value) => sum + attachedSize(value), 0);
     if (file.size > MAX_FILE_BYTES || total + file.size > MAX_ATTACHED_BYTES) {
       attachNotes.push(`${file.name} (${(file.size / 1e6).toFixed(1)} MB) was not attached: files may be up to ${MAX_FILE_BYTES / 1e6} MB, ${MAX_ATTACHED_BYTES / 1e6} MB in all.`);
       continue;
     }
     try {
-      const { text, note } = await readText(file);
-      attachedFiles.set(file.name, text);
+      const { value, note } = await readAttachment(file);
+      attachedFiles.set(file.name, value);
       if (note) attachNotes.push(note);
     } catch (error) {
       attachNotes.push(`${file.name} could not be read: ${error.message}`);
@@ -721,7 +792,10 @@ function showAttached() {
   note.replaceChildren();
   if (attachNotes.length) note.append(`${attachNotes.join(" ")} `);
   if (!attachedFiles.size) return;
-  const names = [...attachedFiles].map(([name, text]) => `${name} (${text.length < 1e6 ? `${Math.ceil(text.length / 1e3)} kB` : `${(text.length / 1e6).toFixed(1)} MB`})`);
+  const names = [...attachedFiles].map(([name, value]) => {
+    const size = attachedSize(value);
+    return `${name} (${size < 1e6 ? `${Math.ceil(size / 1e3)} kB` : `${(size / 1e6).toFixed(1)} MB`}${typeof value === "string" ? "" : ", bytes"})`;
+  });
   const clear = document.createElement("button");
   clear.type = "button";
   clear.textContent = "Remove files";
@@ -759,6 +833,9 @@ function selectById(id) {
 
 const ANALYSIS_SCHEMA = "patworks.analysis";
 
+/** The study a saved analysis or recipe was made from: its name, SHA-256 and, for a set of files, their names. */
+const studyRecord = () => ({ name: info().name, sha256: info().digest, ...(info().files ? { files: info().files } : {}) });
+
 /** Everything needed to rebuild the analysis on screen, and its results. */
 function analysisFile() {
   const shown = displayed();
@@ -769,7 +846,7 @@ function analysisFile() {
     version: 1,
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
-    study: { name: info().name, sha256: info().digest },
+    study: studyRecord(),
     settings: {
       preprocess: shown.preprocess,
       from: shown.from,
@@ -844,7 +921,7 @@ async function openAnalysis(file) {
   if (saved.study?.sha256 !== info().digest) {
     status.textContent =
       saved.study?.name && saved.study.name !== info().name
-        ? `${file.name} was made from ${saved.study.name}; open that with Open spectra… (or go back to beer) first.`
+        ? `${file.name} was made from ${saved.study.name}; open ${Array.isArray(saved.study.files) && saved.study.files.length > 1 ? "those files together" : "that"} with Open spectra… (or go back to beer) first.`
         : `${file.name} was made from a different revision of the ${saved.study?.name ?? "?"} data; not opened.`;
     return;
   }
@@ -2064,9 +2141,9 @@ function bindControls() {
   }
   $("analysis-save").addEventListener("click", saveAnalysis);
   $("spectra-open").addEventListener("change", (event) => {
-    const file = event.target.files?.[0];
+    const list = [...(event.target.files ?? [])];
     event.target.value = "";
-    if (file) openSpectra(file);
+    if (list.length) openSpectraFiles(list);
   });
   $("study-beer").addEventListener("click", async () => {
     await switchStudy(beer.study, beer.dataset, beerInfo(beer.dataset));
@@ -2267,7 +2344,7 @@ function setStudyText() {
   label("chart-coef", `PLS regression coefficients against ${i.axisName}`);
   $("code-hint").textContent = i.bundled
     ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of latent variables fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here makes the same calls and compares every prediction with the plots."
-    : `The same analysis written against patworks.js, with the settings above and the number of latent variables fixed. It reads ${i.fileName} from the script cell, where Open spectra… attached it: paste it there. Run it here makes the same calls and compares every prediction with the plots.`;
+    : `The same analysis written against patworks.js, with the settings above and the number of latent variables fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here makes the same calls and compares every prediction with the plots.`;
   $("window-legend").textContent = i.bundled ? "Wavelength window (nm)" : i.axisUnit ? `Window (${i.axisUnit})` : "Window";
   for (const item of document.querySelectorAll(".test-only")) item.hidden = !nTest;
   $("test-set-controls").hidden = !nTest;
@@ -2324,6 +2401,22 @@ async function switchStudy(next, dataset, nextInfo) {
   return fitted;
 }
 
+/** Why the page cannot fit a dataset (the same rules for every kind of file), or "". */
+function unfit(dataset) {
+  const calibration = dataset.roles.filter((role) => role === "calibration").length;
+  const missing = [];
+  for (let i = 0; i < dataset.rows; i++) {
+    let finite = Number.isFinite(dataset.y[i]);
+    for (let j = 0; finite && j < dataset.cols; j++) finite = Number.isFinite(dataset.X[i * dataset.cols + j]);
+    if (!finite) missing.push(dataset.ids[i]);
+  }
+  if (!dataset.responseName && !dataset.y.some(Number.isFinite)) return "it has no response column. The page needs reference values; spectra alone can be explored in the script cell.";
+  if (missing.length) return `${missing.length} row${missing.length > 1 ? "s have" : " has"} missing or infinite values (${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ", …" : ""}).`;
+  if (calibration < 6) return `it has ${calibration} calibration rows; cross-validation needs at least 6.`;
+  if (dataset.cols < 10) return `its spectra have ${dataset.cols} points; the page needs at least 10.`;
+  return "";
+}
+
 /** Open spectra from a CSV file in the page (they stay on this device). */
 async function openSpectra(file) {
   const status = $("file-status");
@@ -2348,19 +2441,11 @@ async function openSpectra(file) {
   }
   const calibration = dataset.roles.filter((role) => role === "calibration").length;
   const tests = dataset.rows - calibration;
-  const missing = [];
-  for (let i = 0; i < dataset.rows; i++) {
-    let finite = Number.isFinite(dataset.y[i]);
-    for (let j = 0; finite && j < dataset.cols; j++) finite = Number.isFinite(dataset.X[i * dataset.cols + j]);
-    if (!finite) missing.push(dataset.ids[i]);
-  }
-  const refuse = (why) => {
+  const why = unfit(dataset);
+  if (why) {
     status.textContent = `${file.name} was not opened: ${why}`;
-  };
-  if (!dataset.responseName && !dataset.y.some(Number.isFinite)) return refuse("it has no response column. The page needs reference values; spectra alone can be explored in the script cell.");
-  if (missing.length) return refuse(`${missing.length} row${missing.length > 1 ? "s have" : " has"} missing or infinite values (${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ", …" : ""}).`);
-  if (calibration < 6) return refuse(`it has ${calibration} calibration rows; cross-validation needs at least 6.`);
-  if (dataset.cols < 10) return refuse(`its spectra have ${dataset.cols} points; the page needs at least 10.`);
+    return;
+  }
   const digest = await sha256Hex(new TextEncoder().encode(text));
   attachedFiles.set(file.name, text);
   attachNotes = note ? [note] : [];
@@ -2382,6 +2467,159 @@ async function openSpectra(file) {
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
     `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}. It stays on this device.${note ? ` ${note}` : ""}`;
+}
+
+// Instrument files the page opens with a reference table, by extension.
+const FILE_KINDS = [
+  ["jcamp", /\.(jdx|dx|jcamp)$/i],
+  ["spc", /\.spc$/i],
+  ["table", /\.(csv|tsv|txt)$/i],
+];
+const kindOf = (name) => FILE_KINDS.find(([, pattern]) => pattern.test(name))?.[0] ?? "other";
+const FORMAT_NAMES = { jcamp: "JCAMP-DX", spc: "SPC" };
+const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const TABLE_FORMAT =
+  "the page needs reference values: open the spectra together with one reference table (.csv, .tsv or .txt) whose header names an id column " +
+  "(id, sample, name, file or spectrum; each row's id is a spectrum's title or file name), one column of reference values headed by their name, " +
+  'such as "moisture (%)", and optionally role (calibration or test) and group (group, batch, run or lot) columns. ' +
+  "Spectra alone can be explored in the script cell: Attach files…, then pw.datasets.fromJCAMP or fromSPC.";
+
+/** The intensity the spectra share: JCAMP-DX ##YUNITS= when every spectrum has the same ("Absorbance"), else "Signal". */
+function signalOf(dataset) {
+  const units = new Set((dataset.source?.spectra ?? []).map((spectrum) => (typeof spectrum.yUnits === "string" ? spectrum.yUnits.trim() : "")));
+  const [only] = units;
+  return units.size === 1 && only && only.length <= 40 ? only.charAt(0).toUpperCase() + only.slice(1).toLowerCase() : "Signal";
+}
+
+/** "12 JCAMP-DX files and refs.csv": the files of a set, for messages and as the study's name. */
+function describeFiles(groups) {
+  const parts = [];
+  for (const kind of ["jcamp", "spc"]) {
+    const files = groups[kind];
+    if (files.length === 1) parts.push(files[0].name);
+    else if (files.length > 1) parts.push(`${files.length} ${FORMAT_NAMES[kind]} files`);
+  }
+  for (const kind of ["table", "other"]) {
+    const files = groups[kind];
+    if (files.length > 0 && files.length < 3) parts.push(...files.map((file) => file.name));
+    else if (files.length) parts.push(`${files.length} ${kind === "table" ? "tables" : "other files"}`);
+  }
+  return listed(parts);
+}
+
+/** Open spectra from the files picked with Open spectra…: one CSV as always, or instrument files and a reference table. */
+function openSpectraFiles(list) {
+  if (list.length === 1 && !["jcamp", "spc"].includes(kindOf(list[0].name))) return openSpectra(list[0]);
+  return openSpectraSet(list);
+}
+
+/**
+ * Open JCAMP-DX and SPC files with one reference table in the page. The
+ * files are attached to the script cell as scripts see them, the dataset is
+ * built from exactly those values (spectraDataset), and the study is keyed
+ * by the SHA-256 of a sha256sum-style listing of every file, sorted by name.
+ */
+async function openSpectraSet(list) {
+  const status = $("file-status");
+  const groups = { jcamp: [], spc: [], table: [], other: [] };
+  for (const file of list) groups[kindOf(file.name)].push(file);
+  for (const files of Object.values(groups)) files.sort(byName);
+  const what = describeFiles(groups);
+  const refuse = (why) => {
+    status.textContent = `${what} ${list.length === 1 ? "was" : "were"} not opened: ${why}`;
+  };
+  const names = list.map((file) => file.name);
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice !== undefined) return refuse(`two of the files are called ${twice}.`);
+  if (groups.other.length) {
+    const others = groups.other.map((file) => file.name);
+    return refuse(`${listed(others.slice(0, 5))}${others.length > 5 ? " and others" : ""} ${others.length > 1 ? "are" : "is"} not JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc) or a reference table (.csv, .tsv, .txt).`);
+  }
+  const spectraFiles = [...groups.jcamp, ...groups.spc];
+  if (!spectraFiles.length) return refuse("open one CSV file of spectra at a time, or JCAMP-DX or SPC files together with one reference table.");
+  if (!groups.table.length) return refuse(TABLE_FORMAT);
+  if (groups.table.length > 1) return refuse(`there are ${groups.table.length} tables; open the spectra with exactly one reference table.`);
+  // Sizes, before anything is read: each file, all of them (they are
+  // attached to the script cell), and each reader's own limit.
+  const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+  const big = list.find((file) => file.size > MAX_FILE_BYTES);
+  if (big) return refuse(`${big.name} is ${mb(big.size)}; files may be up to ${MAX_FILE_BYTES / 1e6} MB.`);
+  const total = list.reduce((sum, file) => sum + file.size, 0);
+  if (total > MAX_ATTACHED_BYTES) return refuse(`they are ${mb(total)} together; files may be up to ${MAX_FILE_BYTES / 1e6} MB each, ${MAX_ATTACHED_BYTES / 1e6} MB in all.`);
+  for (const [kind, limit] of [["jcamp", JCAMP_LIMITS.characters], ["spc", SPC_LIMITS.bytes]]) {
+    const size = groups[kind].reduce((sum, file) => sum + file.size, 0);
+    if (size > limit) return refuse(`the ${FORMAT_NAMES[kind]} files are ${mb(size)} together; the reader takes up to ${limit / 1e6} MB.`);
+  }
+
+  status.textContent = `Reading ${what}…`;
+  const read = new Map();
+  const notes = [];
+  for (const file of [...list].sort(byName)) {
+    try {
+      const entry = await readAttachment(file);
+      read.set(file.name, entry);
+      if (entry.note) notes.push(entry.note);
+    } catch (error) {
+      return refuse(`${file.name} could not be read: ${error.message}`);
+    }
+  }
+  const plan = { jcamp: groups.jcamp.map((file) => file.name), spc: groups.spc.map((file) => file.name), table: groups.table[0].name };
+  if (typeof read.get(plan.table).value !== "string") return refuse(`${plan.table} is not text, so it cannot be the reference table.`);
+  const files = Object.fromEntries([...read].map(([name, entry]) => [name, entry.value]));
+  let dataset;
+  try {
+    dataset = spectraDataset(plan, files);
+  } catch (error) {
+    if (error.code === "MISSING_REFERENCE") {
+      const ids = error.details?.ids ?? [];
+      return refuse(
+        `${ids.length} spectr${ids.length > 1 ? "a have" : "um has"} no row in ${plan.table} (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}). ` +
+          "A row's id must be the spectrum's id: its title, or its file name (with #k for the k-th spectrum of a file); a file with one spectrum may also be named without its extension.",
+      );
+    }
+    if (error.code === "AXIS_MISMATCH" && plan.jcamp.length && plan.spc.length && error.details?.dataset) {
+      return refuse(`the JCAMP-DX and SPC spectra are not on one axis, and spectra are never resampled. ${error.message}`);
+    }
+    return refuse(`${error.code ? `${error.code}: ` : ""}${error.message}`);
+  }
+  const why = unfit(dataset);
+  if (why) return refuse(why.replace(/^it has (\d+) calibration rows/, "there are $1 calibration rows").replace(/^its spectra have /, "the spectra have "));
+
+  const listing = [];
+  for (const name of [...read.keys()].sort()) listing.push(`${await sha256Hex(read.get(name).bytes)}  ${name}\n`);
+  const digest = await sha256Hex(new TextEncoder().encode(listing.join("")));
+  for (const [name, entry] of read) attachedFiles.set(name, entry.value);
+  attachNotes = notes;
+  showAttached();
+  await switchStudy(studyFromDataset(dataset), dataset, {
+    key: `spectra-${digest.slice(0, 16)}`,
+    name: what,
+    noun: "sample",
+    nouns: "samples",
+    responseName: dataset.responseName || "response",
+    unit: dataset.responseUnit,
+    // The page writes axis names in lower case ("wavelength"), names ("Raman shift") as they are.
+    axisName: !dataset.axisName ? "axis" : /^Raman\b/.test(dataset.axisName) ? dataset.axisName : dataset.axisName.charAt(0).toLowerCase() + dataset.axisName.slice(1),
+    axisUnit: dataset.axisUnit ?? "",
+    signal: signalOf(dataset),
+    bundled: false,
+    digest,
+    fileName: null,
+    files: [...read.keys()].sort(),
+    plan,
+  });
+  const calibration = dataset.roles.filter((role) => role === "calibration").length;
+  const tests = dataset.rows - calibration;
+  const { ignored, byFileName } = dataset.source.references;
+  const axis = dataset.axis;
+  status.textContent =
+    `Opened ${what}: ${dataset.rows} spectra of ${dataset.cols} points (${axis[0]}–${axis[axis.length - 1]}${dataset.axisUnit ? ` ${dataset.axisUnit}` : ""}), ` +
+    `${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
+    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}.` +
+    `${byFileName.length ? ` ${byFileName.length} matched ${byFileName.length > 1 ? "their rows" : "its row"} by file name.` : ""}` +
+    `${ignored.length ? ` ${ignored.length} row${ignored.length > 1 ? "s" : ""} of ${plan.table} had no spectrum and ${ignored.length > 1 ? "were" : "was"} ignored (${ignored.slice(0, 5).join(", ")}${ignored.length > 5 ? ", …" : ""}).` : ""}` +
+    ` They stay on this device.${notes.length ? ` ${notes.join(" ")}` : ""}`;
 }
 
 // ---------------------------------------------------------------- offline
@@ -2541,6 +2779,19 @@ async function start(saved) {
     state: () => structuredClone(state),
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
     outliers: () => result?.outliers ?? null,
+    // The numbers on screen at full precision, and the study they belong to.
+    numbers: () => {
+      if (!result) return null;
+      const lv = result.pls.numComponents;
+      return {
+        key: info().key,
+        lv,
+        rmsecv: result.cv.rmsecv[lv - 1],
+        rmsep: hasTest() && !testHidden() ? result.pls.rmsep[lv - 1] : null,
+        outOfFold: Array.from(result.cv.outOfFold[lv - 1]),
+        testPredictions: Array.from(result.pls.predicted[lv - 1]),
+      };
+    },
     point(chartName, set, index) {
       const chart = charts[chartName];
       const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints, outliers: outlierPoints }[chartName]?.();

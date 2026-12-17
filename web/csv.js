@@ -395,3 +395,112 @@ export function readSpectraCsv(text, options = {}) {
     ...fields,
   };
 }
+
+// Reference tables: the reference values of spectra read from instrument
+// files (JCAMP-DX, SPC), one row per spectrum, matched by id. Delimiter and
+// decimal mark as above. Headers are compared without regard to case or
+// surrounding spaces:
+//   id        required: id, sample, sample id, sample_id, sampleid, name,
+//             file, filename, file name or spectrum (exactly one of these)
+//   role      optional: calibration/test, as in a spectra file
+//   group     optional: group, batch, run or lot (one, or name it)
+//   response  required: the one other column with a header, "name (unit)"
+// Columns with an empty header are ignored. Response cells may be empty, NA
+// or NaN (missing, NaN); ids must be present and unique.
+const REFERENCE_ID_NAMES = new Set([...ID_NAMES, "file", "filename", "file name", "file_name", "spectrum"]);
+
+/**
+ * Parse a reference table. options: { name (for messages), response,
+ * group, delimiter }. Returns { ids, y, roles (or null), groups (or null),
+ * groupName, responseName, responseUnit, lines, delimiter, decimalMark }.
+ */
+export function readReferenceTable(text, options = {}) {
+  const delimiter = options.delimiter ?? detectDelimiter(text);
+  const rows = splitCsv(text, delimiter);
+  if (rows.length < 2) throw new CsvError("INVALID_CSV", "A reference table needs a header row and at least one more row.");
+  const header = rows[0].cells.map((h) => h.trim());
+  const lower = header.map((h) => h.toLowerCase());
+  const columns = header.map((_, j) => j).filter((j) => header[j] !== "");
+  const quoteList = (list) => list.map((j) => `"${header[j]}"`).join(", ");
+
+  const idColumns = columns.filter((j) => REFERENCE_ID_NAMES.has(lower[j]));
+  if (!idColumns.length) {
+    throw new CsvError("NO_ID_COLUMN", `A reference table needs an id column, headed id, sample, name, file or spectrum; the headers are ${quoteList(columns) || "empty"}.`);
+  }
+  if (idColumns.length > 1) throw new CsvError("AMBIGUOUS_ID", `Several columns could hold the ids (${quoteList(idColumns)}); keep one of them, or rename the others.`);
+  const idColumn = idColumns[0];
+  const roleColumns = columns.filter((j) => lower[j] === "role");
+  if (roleColumns.length > 1) throw new CsvError("INVALID_CSV", "The table has more than one role column.");
+  const roleColumn = roleColumns[0];
+  const named = (j, name) => header[j].toLowerCase() === name.toLowerCase() || nameAndUnit(header[j]).name.toLowerCase() === name.toLowerCase();
+  const free = columns.filter((j) => j !== idColumn && j !== roleColumn);
+  const explicitResponse = options.response !== undefined ? free.find((j) => named(j, options.response)) : undefined;
+  if (options.response !== undefined && explicitResponse === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
+  let groupColumn;
+  const groupCandidates = free.filter((j) => GROUP_NAMES.has(lower[j]) && j !== explicitResponse);
+  if (options.group !== undefined) {
+    groupColumn = free.find((j) => j !== explicitResponse && named(j, options.group));
+    if (groupColumn === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.group}".`);
+  } else if (groupCandidates.length > 1) {
+    throw new CsvError("AMBIGUOUS_GROUP", `Several columns could define the groups (${quoteList(groupCandidates)}); keep one, or name it with { group: "..." }.`);
+  } else groupColumn = groupCandidates[0];
+  const rest = free.filter((j) => j !== groupColumn && !groupCandidates.includes(j));
+  let responseColumn = explicitResponse;
+  if (responseColumn === undefined) {
+    if (rest.length > 1) {
+      throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`);
+    }
+    if (!rest.length) throw new CsvError("NO_RESPONSE", "The reference table has no response column: besides the id (and role or group) it needs one column of reference values, headed with their name, e.g. \"moisture (%)\".");
+    responseColumn = rest[0];
+  }
+
+  const body = rows.slice(1);
+  const mark = decimalMark(delimiter, body.map(({ cells }) => cells[responseColumn] ?? ""));
+  const parse = numberParser(mark);
+  const ids = [];
+  const y = new Float64Array(body.length);
+  const roles = roleColumn !== undefined ? [] : null;
+  const groups = groupColumn !== undefined ? [] : null;
+  const lines = [];
+  const seen = new Map();
+  body.forEach(({ cells, line }, i) => {
+    if (cells.length !== header.length) throw new CsvError("INVALID_CSV", `Line ${line} has ${cells.length} cells; the header has ${header.length}.`, { line });
+    const id = cells[idColumn].trim();
+    if (id === "") throw new CsvError("INVALID_CSV", `Line ${line} has no id.`, { line });
+    const key = id.normalize("NFC");
+    if (seen.has(key)) throw new CsvError("DUPLICATE_ID", `The id "${id}" appears on line ${seen.get(key)} and line ${line}.`, { id });
+    seen.set(key, line);
+    ids.push(id);
+    const value = parse(cells[responseColumn]);
+    if (value === undefined) {
+      const raw = cells[responseColumn].trim();
+      const hint = mark === "," && DOT_DECIMAL.test(raw) ? ' (this file uses "," as decimal mark)' : mark === "." && COMMA_DECIMAL.test(raw) ? ' (this file uses "." as decimal mark)' : "";
+      throw new CsvError("INVALID_NUMBER", `Line ${line}, column "${header[responseColumn]}": "${cells[responseColumn]}" is not a number${hint}.`, { line, column: header[responseColumn] });
+    }
+    y[i] = value;
+    if (roles) {
+      const role = ROLES[cells[roleColumn].trim().toLowerCase()];
+      if (!role) throw new CsvError("UNKNOWN_ROLE", `Line ${line}: role "${cells[roleColumn]}" is not calibration or test.`, { line });
+      roles.push(role);
+    }
+    if (groups) {
+      const group = cells[groupColumn].trim().normalize("NFC");
+      if (group === "") throw new CsvError("INVALID_CSV", `Line ${line} has no ${header[groupColumn]}.`, { line });
+      groups.push(group);
+    }
+    lines.push(line);
+  });
+  const response = nameAndUnit(header[responseColumn]);
+  return {
+    ids,
+    y,
+    roles,
+    groups,
+    groupName: groupColumn !== undefined ? header[groupColumn] : null,
+    responseName: response.name,
+    responseUnit: response.unit,
+    lines,
+    delimiter,
+    decimalMark: mark,
+  };
+}
