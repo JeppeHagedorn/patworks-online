@@ -451,6 +451,16 @@ write("bad_overflow_then_ycheck.jdx", small({"FIRSTX": "1", "LASTX": "2", "NPOIN
 bad("JCAMP more values than ##NPOINTS=, then a failed Y check: the Y check", "jcamp", ["bad_overflow_then_ycheck.jdx"], "JCAMP_YCHECK")
 write("bad_dup_huge_then_ycheck.jdx", small({"FIRSTX": "1", "LASTX": "2", "NPOINTS": "2"}, lines=["1A%Z99999999999999", "9B"]))
 bad("JCAMP a DUP run of 10^14 past ##NPOINTS=, then a failed Y check: the Y check", "jcamp", ["bad_dup_huge_then_ycheck.jdx"], "JCAMP_YCHECK")
+# A nonzero DIF run past ##NPOINTS= (1, then +1 x 5 = 6): the Y check holds
+# (only the count fails) when it repeats 6, and fails for 7.
+write("bad_dif_run_then_count.jdx", small({"FIRSTX": "1", "LASTX": "2", "NPOINTS": "2"}, lines=["1 A J W", "6 F"]))
+bad("JCAMP a DIF run past ##NPOINTS= ending at the Y check value: the count", "jcamp", ["bad_dif_run_then_count.jdx"], "JCAMP_NPOINTS")
+write("bad_dif_run_then_ycheck.jdx", small({"FIRSTX": "1", "LASTX": "2", "NPOINTS": "2"}, lines=["1 A J W", "6 G"]))
+bad("JCAMP a DIF run past ##NPOINTS= not ending at the Y check value: the Y check", "jcamp", ["bad_dif_run_then_ycheck.jdx"], "JCAMP_YCHECK")
+# 1000 x 0.1 summed one by one is 99.9999999999986 (PATworks' cumsum), and
+# the check value 99.9999998999996 is within 1e-9 of it: only the count fails.
+write("bad_dif_rounding_then_count.jdx", small({"FIRSTX": "1", "LASTX": "2", "NPOINTS": "2"}, lines=["1 @ %.1 S000", "2 I9.9999998999996"]))
+bad("JCAMP a DIF run past ##NPOINTS= checked with PATworks' rounding: the count", "jcamp", ["bad_dif_rounding_then_count.jdx"], "JCAMP_NPOINTS")
 
 # A LINK file whose blocks have the same length on shifted axes, or the same
 # numbers in other units; a "?" carried through a DIF Y check; line breaks

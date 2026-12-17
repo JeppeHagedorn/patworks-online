@@ -109,6 +109,12 @@ function junk(text, where, line) {
 }
 
 const BREAK = /\r\n|\r|\n/g;
+/**
+ * Additions a table may spend on DIF runs past ##NPOINTS= (a refused file:
+ * only its error code depends on them). Up to this many, the running value
+ * is summed value by value, bit for bit as PATworks; beyond, in one step.
+ */
+const FAST_FORWARD = 2 ** 24;
 
 /**
  * Visit the lines of text[start, end) without splitting the text:
@@ -448,6 +454,8 @@ function decodeXYData(text, block, nPoints, forced, geometry) {
   let values = new Float64Array(Math.min(nPoints, 1 << 16));
   let count = 0;
   let overflow = 0; // the line of the first value past ##NPOINTS=
+  // Additions spent on DIF runs past ##NPOINTS= (see FAST_FORWARD).
+  let forwarded = 0;
   let head = null;
   let bad = null;
   let tailX = NaN;
@@ -505,9 +513,16 @@ function decodeXYData(text, block, nPoints, forced, geometry) {
         let r = 1;
         for (; r < tokenValue && !overflow; r++) emit(lastKind, lastValue);
         if (r < tokenValue) {
-          // Past ##NPOINTS=: the rest of the run at once, nothing kept.
+          // Past ##NPOINTS=: nothing is kept, only the running value the
+          // Y check needs. A DIF run is added value by value, as PATworks'
+          // cumsum does, so the Y check sees the same rounding; past
+          // FAST_FORWARD additions in all, the rest is one multiply.
           const rest = tokenValue - r;
-          current = lastKind === DIF ? current + lastValue * rest : lastValue;
+          if (lastKind !== DIF) current = lastValue;
+          else if (forwarded + rest <= FAST_FORWARD) {
+            for (let s = 0; s < rest; s++) current += lastValue;
+            forwarded += rest;
+          } else current += lastValue * rest;
           index += rest;
         }
       } else {

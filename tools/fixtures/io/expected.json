@@ -6349,6 +6349,33 @@ null
 "error":"JCAMP_YCHECK"
 },
 {
+"name":"JCAMP a DIF run past ##NPOINTS= ending at the Y check value: the count",
+"reader":"jcamp",
+"files":[
+"bad_dif_run_then_count.jdx"
+],
+"options":{},
+"error":"JCAMP_NPOINTS"
+},
+{
+"name":"JCAMP a DIF run past ##NPOINTS= not ending at the Y check value: the Y check",
+"reader":"jcamp",
+"files":[
+"bad_dif_run_then_ycheck.jdx"
+],
+"options":{},
+"error":"JCAMP_YCHECK"
+},
+{
+"name":"JCAMP a DIF run past ##NPOINTS= checked with PATworks' rounding: the count",
+"reader":"jcamp",
+"files":[
+"bad_dif_rounding_then_count.jdx"
+],
+"options":{},
+"error":"JCAMP_NPOINTS"
+},
+{
 "name":"JCAMP LINK blocks of the same length on shifted axes are refused",
 "reader":"jcamp",
 "files":[

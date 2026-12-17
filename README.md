@@ -720,10 +720,13 @@ identifiers. Indices and fold numbers are 0-based.
   `TruncatedFile` as `TRUNCATED` and so on. They also refuse an axis that is
   not strictly monotonic or has one point (a dataset needs one), read header
   numbers strictly (`##NPOINTS=1,000` is refused; MATLAB's `str2double`
-  reads 1000), do not expand a DUP run value by value once the table holds
-  more values than `##NPOINTS=` (they still read the rest of the table, so
-  a later bad character or Y check is reported first, as in PATworks, and
-  the count error last), give no timestamp for an impossible date (MATLAB rolls
+  reads 1000), do not store a DUP run once the table holds more values
+  than `##NPOINTS=` (they still read the rest of the table, so a later bad
+  character or Y check is reported first, as in PATworks, and the count
+  error last; past `##NPOINTS=` a DIF run is summed value by value, with
+  PATworks' rounding, for up to 2^24 additions per table, and beyond that in
+  one step, which can change which of the two errors a refused file gets),
+  give no timestamp for an impossible date (MATLAB rolls
   31 February over), have fixed size limits instead of `MaxBytes`, and no
   `SortByTime`. Ids are titles or file names (`run1.spc#2`), not full paths.
   They accept two files PATworks refuses: JCAMP-DX bytes that start with a
