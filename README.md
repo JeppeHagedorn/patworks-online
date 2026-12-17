@@ -489,6 +489,7 @@ node tools/check_glucose.mjs
 | `preprocess` | `preprocessing.*` (17 classes) | `SNV`, `MSC`, `SavGol`, `NorrisWilliamsDerivative`, `PolynomialBaseline`, `LinearBaseline`, `VectorNormalizer`, `RangeNormalizer`, `StandardScaler`, `ParetoScaler`, `MeanCenter`, `NonNegativeClip`, `MeanFilter`, `MedianFilter`, `IntensityConverter`, `IndexSelector`, `RangeSelector`, with PATworks' options, defaults, padding modes and error identifiers. All 100 cases of these classes in PATworks' `upstream_reference.json` pass at `ReferenceTest`'s tolerances, and 75 more cases on beer spectra agree with SciPy, NumPy and scikit-learn to 4·10⁻¹⁴. |
 | `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, scaling) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
+| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
 | `topsvd` | (none: a faster route to the same PCA) | Leading singular triplets: cross-product, tridiagonalisation, bisection, inverse iteration, Rayleigh–Ritz on the data. |
@@ -524,7 +525,7 @@ identifiers. Indices and fold numbers are 0-based.
 - **A pipeline refuses NaN and infinite output** of any step
   (`patworks:preprocessing:NonFiniteOutput`, naming the row), and a flat
   spectrum before SNV (`FlatSpectrum`); PATworks warns and passes NaN on.
-- **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
+- **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as
   AsLS/arPLS, EMSC, RNV, OSC/EPO, filters such as the modified sinc), and
@@ -542,6 +543,13 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks' `tests/fixtures` by `tools/extract_patworks_fixtures.py`: the SNV
   case of `ReferenceTest`, seven one-response cases of `ModelsReferenceTest`,
   and the full-solver PCA case of `EcosystemCompanionTest`.
+- `crates/patworks-core/tests/fixtures/pls2_patworks_reference.json` is copied
+  by `tools/extract_pls2_fixtures.py`: every regression case of
+  `ModelsReferenceTest` (17 of 22; the five PLS-DA cases are skipped), run by
+  `tests/pls2_reference.rs` with that test's checks and tolerances.
+- `crates/patworks-core/tests/fixtures/pls2_python_reference.json` is written
+  by `tools/make_pls2_reference.py` (`ikpls==6.1.2` algorithms 1 and 2,
+  scikit-learn `PLSRegression`): three responses on beer and synthetic sets.
 - `crates/patworks-core/tests/fixtures/upstream_preprocessing.json` is copied
   by the same script: every case of the ported preprocessing classes from
   PATworks' `upstream_reference.json` (chemotools and scikit-learn oracles).

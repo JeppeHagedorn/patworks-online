@@ -7,6 +7,7 @@
 //! |-----------|-------------------------------------------------------------|
 //! | [`snv`]   | `+patworks/+preprocessing/SNV.m`                            |
 //! | [`pls`]   | `+patworks/+regression/PLS.m`, `+internal/fitIKPLS.m`       |
+//! | [`pls2`]  | `PLS.m` for q >= 1 responses, IKPLS algorithms 1 and 2      |
 //! | [`pca`]   | `+patworks/+decomposition/PCA.m` (Solver="full")            |
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
 //! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"`                 |
@@ -22,6 +23,7 @@ pub mod metrics;
 pub mod pca;
 pub mod pipeline;
 pub mod pls;
+pub mod pls2;
 pub mod preprocess;
 pub mod snv;
 pub mod splits;
@@ -33,5 +35,6 @@ pub use error::{Error, Result};
 pub use matrix::Mat;
 pub use pca::Pca;
 pub use pls::Pls;
+pub use pls2::{Pls2, Pls2Options};
 pub use snv::snv;
 pub use splits::{make_fold_ids, SplitMethod};
