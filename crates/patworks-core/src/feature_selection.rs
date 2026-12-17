@@ -84,7 +84,7 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
     check_width(x, model.x_mean.len())?;
     // Scaled 2-norm, as MATLAB's norm: no overflow for large finite entries.
     let largest = model.coef.iter().fold(0.0_f64, |m, b| m.max(b.abs()));
-    if !(largest.is_finite() && largest > 0.0) {
+    if model.coef.iter().any(|b| !b.is_finite()) || largest == 0.0 {
         return Err(Error::new(
             "MATLAB:svd:matrixWithNaNInf",
             "The model's regression vector is zero or not finite (no stable component), \
@@ -92,9 +92,27 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
         ));
     }
     let (n, p) = (x.rows, x.cols);
-    let mut data = x.clone();
+    // The ratios do not change when X is scaled, so far from 1 (beyond
+    // 2^+-64) compute them on X times an exact power of two: near 1e-155,
+    // t't would otherwise be subnormal and lose digits.
+    let largest_x = x.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let exponent = if largest_x > 0.0 {
+        largest_x.log2().round() as i32
+    } else {
+        0
+    };
+    let mut data = if exponent.abs() > 64 {
+        let scaled = x
+            .data
+            .iter()
+            .map(|v| crate::mlr::times_power_of_two(*v, -exponent))
+            .collect();
+        Mat::new(n, p, scaled)?
+    } else {
+        x.clone()
+    };
     if center {
-        let means = x.column_means();
+        let means = data.column_means();
         for i in 0..n {
             for (v, m) in data.row_mut(i).iter_mut().zip(&means) {
                 *v -= m;
@@ -107,7 +125,8 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
     let scores: Vec<f64> = (0..n).map(|i| dot(data.row(i), &direction)).collect();
     let tt = dot(&scores, &scores);
     // numpyPinv of the n-by-1 scores: t'/(t't), or zeros when t is zero.
-    let inverse = if tt > 0.0 { 1.0 / tt } else { 0.0 };
+    // Divide rather than multiply by 1/(t't): t't can be subnormal (X near
+    // 1e-155), where its reciprocal overflows.
     let mut cross = vec![0.0; p];
     let mut total = vec![0.0; p];
     for (i, &t) in scores.iter().enumerate() {
@@ -120,7 +139,7 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
         .iter()
         .zip(&total)
         .map(|(c, s)| {
-            let loading = c * inverse;
+            let loading = if tt > 0.0 { c / tt } else { 0.0 };
             let explained = loading * loading * tt;
             explained / (s - explained).max(spacing(*s))
         })
@@ -475,6 +494,35 @@ mod tests {
         assert_eq!(
             selectivity_ratios(&model, &infinite, false).unwrap_err().id,
             "MATLAB:validators:mustBeFinite"
+        );
+    }
+
+    #[test]
+    fn selectivity_ratio_is_scale_invariant_down_to_subnormal_scores() {
+        let (x, y) = toy();
+        let model = Pls::fit(&x, &y, 2, false).unwrap();
+        let reference = selectivity_ratios(&model, &x, true).unwrap();
+        // At 1e-155 the scores' t't is subnormal: its reciprocal overflows.
+        for scale in [1e-150, 1e-155, 1e-158, 1e150] {
+            let small =
+                Mat::new(x.rows, x.cols, x.data.iter().map(|v| v * scale).collect()).unwrap();
+            let model = Pls::fit(&small, &y, 2, false).unwrap();
+            let sr = selectivity_ratios(&model, &small, true).unwrap();
+            for (a, b) in sr.iter().zip(&reference) {
+                // The PLS fit itself loses a few digits near 1e-155 (6e-8 here).
+                assert!((a - b).abs() <= 1e-6 * b.abs(), "scale {scale}: {a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn selectivity_ratio_refuses_any_non_finite_coefficient() {
+        let (x, y) = toy();
+        let mut model = Pls::fit(&x, &y, 2, false).unwrap();
+        model.coef[2] = f64::NAN;
+        assert_eq!(
+            selectivity_ratios(&model, &x, true).unwrap_err().id,
+            "MATLAB:svd:matrixWithNaNInf"
         );
     }
 }

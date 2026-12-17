@@ -242,7 +242,7 @@ export class Dataset {
    */
   assignRoles(selection, { selected = "calibration", rest = "test" } = {}) {
     for (const role of [selected, rest]) {
-      if (!Object.hasOwn(ROLE_PREFIX, role)) throw new PatworksError("INVALID_OPTION", `Roles must be "calibration" or "test"; got "${role}".`);
+      if (typeof role !== "string" || !Object.hasOwn(ROLE_PREFIX, role)) throw new PatworksError("INVALID_OPTION", `Roles must be "calibration" or "test"; got "${role}".`);
     }
     if (!Array.isArray(selection?.ids) || !Array.isArray(selection?.testIds)) {
       throw new PatworksError("INVALID_OPTION", "assignRoles needs a selection with ids and testIds (the result of selectSamples).");

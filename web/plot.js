@@ -19,16 +19,22 @@ export function niceTicks(min, max, target = 6) {
   return { ticks, step };
 }
 
-export function formatTick(value, step) {
+/**
+ * Label for a tick: as many decimals as the step resolves. Exponent
+ * notation when the step is above 1e6, or below 1e-6 on an axis whose
+ * ticks are all below 1e-3 in size (`extent`, the largest |tick|), as for
+ * the Q residuals of a near-exact fit; narrow ranges at an offset
+ * (1234.500002) keep fixed notation.
+ */
+export function formatTick(value, step, extent = Math.abs(value)) {
   const stepPower = Math.floor(Math.log10(step) + 1e-9);
-  // Steps below 1e-4 or above 1e6 (Q residuals of a near-exact fit, say):
-  // exponent notation, with as many digits as the step resolves.
-  if (stepPower < -4 || stepPower > 6) {
+  if (stepPower > 6 || (stepPower < -6 && extent < 1e-3)) {
     if (value === 0) return "0";
-    const digits = Math.floor(Math.log10(Math.abs(value)) + 1e-9) - stepPower;
+    // One digit count for the whole axis, from its largest tick.
+    const digits = Math.floor(Math.log10(Math.max(extent, Math.abs(value))) + 1e-9) - stepPower;
     return value.toExponential(Math.max(0, Math.min(6, digits)));
   }
-  return value.toFixed(Math.max(0, -stepPower));
+  return value.toFixed(Math.min(20, Math.max(0, -stepPower)));
 }
 
 /** Pad a [min, max] range by a fraction of its span. */
@@ -290,17 +296,20 @@ export class Chart {
     ctx.fillStyle = t.ink2;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
+    const extentOf = (ticks) => ticks.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    const xExtent = extentOf(xt.ticks);
+    const yExtent = extentOf(yt.ticks);
     for (const v of xt.ticks) {
       const x = this.sx(v);
       if (x < p.x - 1 || x > p.x + p.w + 1) continue;
-      ctx.fillText(formatTick(v, xt.step), x, p.y + p.h + 7);
+      ctx.fillText(formatTick(v, xt.step, xExtent), x, p.y + p.h + 7);
     }
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     for (const v of yt.ticks) {
       const y = this.sy(v);
       if (y < p.y - 1 || y > p.y + p.h + 1) continue;
-      ctx.fillText(formatTick(v, yt.step), p.x - 8, y);
+      ctx.fillText(formatTick(v, yt.step, yExtent), p.x - 8, y);
     }
 
     ctx.textAlign = "center";

@@ -1108,16 +1108,16 @@ function update() {
     const cal = named("cal");
     const test = hasTest() ? named("test") : [];
     const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
+    const finite = (key) => Number.isFinite(result.outliers.limits[key]);
+    const t2Drawn = [...(finite("t2Calibration") ? ["a calibration"] : []), ...(finite("t2") ? [`a new ${info().noun}`] : [])];
+    const drawn = [...(t2Drawn.length ? [`T² for ${t2Drawn.join(" and for ")}`] : []), ...(finite("q") ? ["Q by Jackson–Mudholkar"] : [])];
     const undefinedLimits = [
-      ...(Number.isFinite(result.outliers.limits.t2) ? [] : ["T²"]),
-      ...(Number.isFinite(result.outliers.limits.t2Calibration) || !Number.isFinite(result.outliers.limits.t2) ? [] : ["calibration T²"]),
-      ...(Number.isFinite(result.outliers.limits.q) ? [] : ["Q (the calibration residuals are numerically zero)"]),
+      ...(finite("t2Calibration") ? [] : ["calibration T²"]),
+      ...(finite("t2") ? [] : ["T² for new rows"]),
+      ...(finite("q") ? [] : ["Q (the calibration residuals are numerically zero)"]),
     ];
     $("outliers-hint").textContent =
-      `The ${lv}-LV PLS model; dashed lines are 95 % limits (${[
-        ...(Number.isFinite(result.outliers.limits.t2) ? [`T² for a calibration and for a new ${info().noun}`] : []),
-        ...(Number.isFinite(result.outliers.limits.q) ? ["Q by Jackson–Mudholkar"] : []),
-      ].join(", ") || "none here"}). ` +
+      `The ${lv}-LV PLS model; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
       (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
       (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
       (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +

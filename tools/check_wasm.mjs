@@ -482,7 +482,7 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
   const fourRows = tiny([0, 1, 5, 9]);
   const fourSel = await pw.selectSamples(fourRows, { count: 2 });
   const roleCodes = [];
-  for (const role of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+  for (const role of ["constructor", "toString", "__proto__", "hasOwnProperty", ["calibration"], { toString: () => "test" }]) {
     for (const key of ["selected", "rest"]) {
       try {
         fourRows.assignRoles(fourSel, { [key]: role });
@@ -492,7 +492,7 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
       }
     }
   }
-  check("assignRoles refuses inherited names (constructor, toString, __proto__, ...): INVALID_OPTION", roleCodes.every((c) => c === "INVALID_OPTION") ? 0 : 1, 0);
+  check("assignRoles refuses inherited names (constructor, toString, __proto__, ...) and non-strings: INVALID_OPTION", roleCodes.every((c) => c === "INVALID_OPTION") ? 0 : 1, 0);
   const calIds = beer.ids.filter((id) => id.startsWith("C"));
   const flatT20 = new pw.Dataset({ ...beer, X: beer.X.map((v, k) => (k >= (beer.rows - 1) * beer.cols ? 1 : v)) });
   const nanT20 = new pw.Dataset({ ...beer, X: beer.X.map((v, k) => (k === (beer.rows - 1) * beer.cols + 3 ? NaN : v)), y: beer.y.map((v, i) => (i === beer.rows - 1 ? NaN : v)) });
