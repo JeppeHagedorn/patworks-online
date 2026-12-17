@@ -319,6 +319,89 @@ most of it that cross-product; on beer it is instantaneous. The page draws
 both T² limits (calibration and new rows) and says so when a limit is
 undefined.
 
+### Influence, studentized residuals and the per-sample table
+
+A fitted `pls()`, `pcr()` or `mlr()` pipeline also ports PATworks'
+regression influence and sample diagnostics:
+
+```js
+const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+const table = await fitted.sampleDiagnostics(beer);   // one row per beer, in order
+table.rows[45];   // { id: "T6", cohort: "test", leverage, studentizedResidual: 5.43, t2, q,
+                  //   cooksDistance: NaN, reducedT2, reducedQ, archetype: "influential-assay-suspect", ... }
+const cook = await fitted.cooksDistance(cal);              // labels -1 above 4/N
+const influence = await fitted.regressionInfluence(cal, { method: "refit" });  // every count 1..A
+const student = await fitted.studentizedResiduals(cal, { dataset: test });
+const path = await fitted.latentDiagnostics(undefined, { test });  // Q and T² with 1, 2, ..., A components
+const ellipse = await pw.scoreEllipse(path.calibration.scores, { components: [1, 2], points: path.test.scores });
+```
+
+- `regressionInfluence(calibration, { components, method, refitRows })`
+  (`patworks.diagnostics.regressionInfluence`) and `cooksDistance(calibration,
+  { threshold, components, method })` (`patworks.outliers.CooksDistance`):
+  Cook's distance (Cook 1977), leverage and residual of every calibration
+  row, per component count (MLR: one full-design path). The rows must be the
+  model's own calibration rows in order: as in PATworks, their means, scores
+  and least-squares fit must reproduce the model to 128 eps n
+  (`NOT_CALIBRATION`). `"conditional"` (default) keeps the fitted scores
+  and preprocessing fixed: D = e² h / (p s² (1 − h)²) on the design
+  [1 T(:, 1:A)], p its rank, computed on e / max|e| so that no square
+  overflows; `"refit"` refits the preprocessing and the model without each
+  row (`refitRows`: ids, default all) and divides the change of all n
+  predictions by the same p s². Undefined values are NaN with the reason
+  (`highLeverage`, `perfectFit`, no residual degrees of freedom, a PLS
+  count beyond its stable components, a failed refit with its error). 4/N is
+  a screening line, not a confidence limit.
+- `studentizedResiduals(calibration, { confidence, dataset })`
+  (`patworks.outliers.StudentizedResiduals`, `pls()` only): s² = SSE/(N − A
+  − 1) and h = 1/N + (t − t̄) (T꜀'T꜀)⁻¹ (t − t̄)'; calibration rows
+  e/(s√(1 − h)), the rows of `dataset` e/(s√(1 + h)); the limit is the
+  `confidence` percentile of the calibration values, one-sided as in
+  PATworks.
+- `sampleDiagnostics(dataset, { confidence, method, trainingRows })`
+  (`patworks.diagnostics.sampleDiagnostics`, `pls()` and `pcr()` with an
+  intercept): the training rows (role `"calibration"` by default, or
+  `trainingRows` ids) must be the calibration rows and set every limit;
+  the other rows are scored as new samples (a missing reference gives NaN
+  in their response columns). Columns as in PATworks: reference,
+  prediction, residual, leverage, studentized residual, T², Q, Cook's
+  distance (training rows only), each over its limit (T² of a training row
+  over the calibration limit, of another row over the new-row limit; Q over
+  Jackson–Mudholkar; Cook over 4/N), |studentized| and the archetype:
+  `"good-leverage"` (T² above, nothing else), `"spectral-residual"` (Q
+  above), `"influential-assay-suspect"` (training rows: Cook above 4/N with
+  |studentized| above 2; other rows: |studentized| above 2) or
+  `"inlier"`. A PLS with fewer stable components than asked is diagnosed on
+  its stable ones (`limits.stableComponents`). A PCR reads T² and Q of its
+  PCA part.
+- `latentDiagnostics(reference, { test, validation, components,
+  confidence })` (`patworks.diagnostics.latentDiagnostics`): Q and T² of
+  every row with the first 1, 2, …, A fitted components (no refit), with
+  the `confidence` percentile of the reference rows (default the calibration
+  rows) as descriptive limits. A count beyond the stable components or with
+  a zero score variance is NaN with its reason. PCA models have the raw
+  binding `PcaModel.latentDiagnostics`.
+- `pw.scoreEllipse(scores, { components, confidence, points, numVertices })`
+  (`patworks.outliers.scoreEllipse`): the new-row T² limit of one or two
+  score columns (1-based), k(n² − 1)/(n(n − k)) F⁻¹(c; k, n − k), its
+  ellipse (or interval) around the scores' mean and covariance, and the
+  points beyond it.
+
+Checked: the cases of PATworks' `NativeCooksDistanceTest`,
+`SampleDiagnosticsTest` (its NumPy fixture for PLS and PCR, the far-row,
+missing-reference and rank-deficient cases), `OutliersTest`'s studentized
+closed forms, `ScoreEllipseTest` and `NativeLatentDiagnosticsTest`, with
+their tolerances (the largest Cook difference from PATworks' deletion oracle
+is 6.5·10⁻¹⁴; the table's values are within 8.4·10⁻¹³ of PATworks' NumPy
+fixture, whose test allows 10⁻⁸); and an independent
+NumPy/SciPy/scikit-learn/ikpls recomputation on beer (PLS1, PLS with two
+responses, PCR, MLR and PCA after SNV, a column standardisation or nothing;
+conditional and deletion Cook's distances, the table, the latent paths and
+ellipses), which agrees to 7.6·10⁻¹³ of each array's largest value natively
+and 8.4·10⁻¹³ in WebAssembly (`tools/check_diagnostics.mjs`; limits 10⁻¹⁰,
+10⁻⁹ for the deletion refits in WebAssembly). On beer (40 × 926)
+every call is instantaneous except `"refit"`, which fits the model 40 times.
+
 ## Blend monitoring: moving-block SD
 
 `pw.movingBlockSD(scans, options)` ports
@@ -906,6 +989,10 @@ node tools/check_io.mjs
 ```
 
 ```bash
+node tools/check_diagnostics.mjs
+```
+
+```bash
 python3 tools/convert_glucose.py /path/to/patworks
 ```
 
@@ -944,6 +1031,11 @@ node tools/check_glucose.mjs
   the study key across a reload and a different file order, every refusal,
   and binary attachments reaching scripts as `Uint8Array`. This is
   Chromium emulating an iPad, not Safari on one.
+- `tools/check_diagnostics.mjs` runs the influence and sample diagnostics
+  through the public API and the built module against both diagnostics
+  fixtures, checks their typed errors, and that the raw `PcaModel` and
+  `PlsModel` bindings refuse fractional counts and counts beyond 2³² rather
+  than wrapping them.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -988,6 +1080,9 @@ node tools/check_glucose.mjs
 | `regression_statistics` | `metrics.regressionStatistics` | Summary per cohort and response, per batch, whole-batch bootstrap intervals, specimen means and repeatability, NaN pairs skipped. |
 | `mt19937` | MATLAB `RandStream('mt19937ar')` | `rand` and `randi` bit for bit (the bootstrap's stream). |
 | `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA, PLS (one or more responses) and PCR models (PCR read as the PCA of its X); limits as above. |
+| `influence` | `diagnostics.regressionInfluence` (with `influenceRefit`), `outliers.CooksDistance` | Conditional and deletion-refit Cook's distance, leverage, residuals, every component path, PATworks' calibration-identity checks and undefined cases; MLR, PCR, PLS (one or more responses). JS: `fitted.regressionInfluence()`, `fitted.cooksDistance()`. |
+| `sample_diagnostics` | `diagnostics.sampleDiagnostics` (`outlierTriage`), `outliers.StudentizedResiduals` | The per-sample table with its limits and archetypes for PLS (one or more responses) and PCR; studentized residuals of PLS. JS: `fitted.sampleDiagnostics()`, `fitted.studentizedResiduals()`. |
+| `latent_diagnostics` | `diagnostics.latentDiagnostics`, `outliers.scoreEllipse` | Q and T² along the component path of PCA, PLS and PCR, percentile limits, validity; the score ellipse. JS: `fitted.latentDiagnostics()`, `pw.scoreEllipse()`. |
 | `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 
@@ -1070,6 +1165,31 @@ identifiers. Indices and fold numbers are 0-based.
   than PATworks' `InvalidResponses` error (the page and scripts relied on
   this before the metrics were ported); the Rust `metrics::evaluate` refuses
   them as PATworks does.
+- **Influence and sample diagnostics** (`influence`, `sample_diagnostics`,
+  `latent_diagnostics`). The models are the port's: MLR and PCR with one
+  response (PATworks allows several), PLS with one or more; PLS-DA,
+  RobustPLS, KernelPLS, RobustPCA and the rotated models are not ported, so
+  neither are their diagnostics. There is no `NJobs`, `Metadata` or
+  `SampleMetadata` (the port's steps take no metadata); refits run one
+  after the other. In JavaScript the training and refit rows are given by
+  id, and the table has `position` (0-based) and `id` instead of `Row`,
+  `SampleID` and `Occurrence` (ids are unique in a dataset), `cohort` is the
+  row's role, and it does not carry PATworks' `Unavailable`,
+  `TrainingOnly` and `References` tables; `cooksDistance()` returns the
+  values and labels in one call (PATworks' detector is fitted, then asked
+  about the same rows). Numerically: the design's thin SVD is the port's
+  Jacobi SVD and its re-orthonormalisation modified Gram–Schmidt (PATworks:
+  LAPACK SVD and QR; the hat values do not depend on the basis); score Gram
+  matrices are inverted by scaled Gauss–Jordan; a new row's leverage
+  switches to the pseudo-inverse when the exact 1-norm reciprocal
+  condition of the Gram matrix is at most 10⁻¹² (MATLAB's `rcond` estimates
+  it); spectra must be finite. `scoreEllipse` takes its axes from the
+  closed-form eigenvectors of the 2 × 2 covariance, each signed so that its
+  largest entry is positive: the curve is the same set of points as
+  PATworks', but may start at a different point or run the other way, as
+  LAPACK's eigenvector signs decide there. As in PATworks a Q limit that
+  is undefined (an exact fit) is replaced by the smallest normal double in
+  the table, so every Q above zero is over it.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -1120,6 +1240,19 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_metrics_reference.py` (scikit-learn, SciPy, NumPy, pandas):
   the metrics with and without weights, by group, and `regressionStatistics`
   with cohorts, batches, NaN pairs, specimens and bootstrap intervals.
+- `crates/patworks-core/tests/fixtures/diagnostics_patworks.json` is
+  transcribed by `tools/extract_diagnostics_fixtures.py` from PATworks'
+  `sample_diagnostics_reference.json` and the MATLAB tests of
+  `regressionInfluence`, `CooksDistance`, `StudentizedResiduals`,
+  `scoreEllipse`, `latentDiagnostics` and `sampleDiagnostics`, the tests'
+  own expectations evaluated in NumPy as written; each case quotes its
+  MATLAB lines and the script stops if one is gone. Read by
+  `tests/diagnostics_patworks.rs` and `tools/check_diagnostics.mjs`.
+- `crates/patworks-core/tests/fixtures/diagnostics_independent.json` is
+  written by `tools/make_diagnostics_reference.py` (NumPy, SciPy,
+  scikit-learn, `ikpls==6.1.2`) from the definitions: Cook's distances
+  (conditional and by deletion refits), studentized residuals, the
+  per-sample table, latent paths and score ellipses on beer.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 
