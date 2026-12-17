@@ -13,8 +13,16 @@ cd "$(dirname "$0")/.."
 # anywhere (CI compares its build with the committed web/pkg).
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 export RUSTFLAGS="--remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$PWD=/src"
-# The `wasm` profile (Cargo.toml) is `release` optimised for size.
-cargo build -p patworks-wasm --profile wasm --target wasm32-unknown-unknown
-wasm-bindgen --target web --no-typescript --out-dir web/pkg \
-    target/wasm32-unknown-unknown/wasm/patworks_wasm.wasm
+# The `wasm` profile (Cargo.toml) is `release` optimised for size. Two
+# modules from one source (crates/patworks-wasm/src/lib.rs): the start
+# module, which the page loads first, and the extras module, which
+# patworks.js loads on first use.
+OUT=target/wasm32-unknown-unknown/wasm
+cargo build -p patworks-wasm --profile wasm --target wasm32-unknown-unknown \
+    --no-default-features --features start
+wasm-bindgen --target web --no-typescript --out-dir web/pkg "$OUT/patworks_wasm.wasm"
+cargo build -p patworks-wasm --profile wasm --target wasm32-unknown-unknown \
+    --no-default-features --features extra
+cp "$OUT/patworks_wasm.wasm" "$OUT/patworks_extra.wasm"
+wasm-bindgen --target web --no-typescript --out-dir web/pkg "$OUT/patworks_extra.wasm"
 ls -l web/pkg

@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as wasm from "../web/pkg/patworks_wasm.js";
 import { analyze, prepareStudy, nearestIndex } from "../web/analysis.js";
+import { extra } from "./wasm_modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const bytes = readFileSync(root + "web/pkg/patworks_wasm_bg.wasm");
@@ -453,7 +454,7 @@ check(
   // PLS2 (three responses) through the raw binding, algorithms 1 and 2.
   const Y = Float64Array.from(ref.responses.flat());
   for (const expected of ref.pls2) {
-    const model = wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, expected.components, false, expected.algorithm);
+    const model = extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, expected.components, false, expected.algorithm);
     const label = `PLS2 algorithm ${expected.algorithm}, 3 responses`;
     const scale = Math.max(...ref.responses.flat().map(Math.abs));
     check(`${label}: test predictions, 4 LV / max |y|`, maxAbs(model.predict(test.X, test.rows, 4), expected.testPredictions.flat()) / scale, 1e-12);
@@ -479,14 +480,14 @@ check(
       return error.message;
     }
   };
-  const one = wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 4, false, 1);
+  const one = extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 4, false, 1);
   const single = wasm.PlsModel.fit(cal.X, cal.y, cal.rows, cal.cols, 4, false);
   check("PLS2 with one response predicts as PLS1", maxAbs(one.predict(test.X, test.rows, 4), single.predict(test.X, test.rows, 4)), 1e-12);
   one.free();
   single.free();
-  const badAlgorithm = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2, false, 3));
-  const wrapped = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2 ** 32 + 2, false, 1));
-  const tooMany = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 41, false, 1));
+  const badAlgorithm = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2, false, 3));
+  const wrapped = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2 ** 32 + 2, false, 1));
+  const tooMany = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 41, false, 1));
   check(
     "raw PLS2 refuses algorithm 3, 2^32 + 2 components (no wrap) and 41 components",
     /InvalidAlgorithm/.test(badAlgorithm) && /TooManyComponents/.test(wrapped) && /TooManyComponents/.test(tooMany) ? 0 : 1,
@@ -578,9 +579,9 @@ check(
       return error.message;
     }
   };
-  const wrappedResponses = rawMessage(() => wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 2 ** 32 + 1, 2, false, 1));
+  const wrappedResponses = rawMessage(() => extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 2 ** 32 + 1, 2, false, 1));
   const wrappedRows = rawMessage(() => wasm.PcrModel.fit(cal.X, cal.y, 2 ** 32 + 40, cal.cols, 2, true, false));
-  const algorithmText = rawMessage(() => wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 2, false, 3));
+  const algorithmText = rawMessage(() => extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 2, false, 3));
   check("raw Pls2Model: 2^32 + 1 responses refused (no wrap to 1)", wrappedResponses === "no error" ? 1 : 0, 0);
   check("raw PcrModel: 2^32 + 40 rows refused (no wrap to 40)", wrappedRows === "no error" ? 1 : 0, 0);
   check("raw Pls2Model: algorithm 3 says 1 or 2, no strings", /algorithm must be 1 or 2/.test(algorithmText) && !/ikpls/.test(algorithmText) ? 0 : 1, 0);
@@ -767,9 +768,9 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
     }
   };
   const none32 = new Uint32Array(0);
-  const rawCount = rawError(() => wasm.selectSamples(Float64Array.from([0, 1, 4, 8, 13, 20]), 6, 1, 2 ** 32 + 1, "kennard-stone", Uint32Array.from([0, 0, 1, 1, 2, 2]), none32, false));
-  const rawFraction = rawError(() => wasm.selectSamples(Float64Array.from([0, 1, 4]), 3, 1, 1.5, "kennard-stone", none32, none32, false));
-  const rawHuge = rawError(() => wasm.selectSamples(new Float64Array(0), 65536, 65536, 1, "kennard-stone", none32, none32, false));
+  const rawCount = rawError(() => extra.selectSamples(Float64Array.from([0, 1, 4, 8, 13, 20]), 6, 1, 2 ** 32 + 1, "kennard-stone", Uint32Array.from([0, 0, 1, 1, 2, 2]), none32, false));
+  const rawFraction = rawError(() => extra.selectSamples(Float64Array.from([0, 1, 4]), 3, 1, 1.5, "kennard-stone", none32, none32, false));
+  const rawHuge = rawError(() => extra.selectSamples(new Float64Array(0), 65536, 65536, 1, "kennard-stone", none32, none32, false));
   check(
     "raw binding: count 2^32 + 1 and 1.5 refused, 65536 x 65536 with an empty buffer a JsError (not a trap)",
     /SelectionCount/.test(rawCount) && /mustBeInteger/.test(rawFraction) && /patworks:arguments:Size/.test(rawHuge) ? 0 : 1,
@@ -832,7 +833,7 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
       if (!same(got, [ids(c.order), ids(c.indices), ids(c.test)])) mismatches.push(`${c.data} ${c.method} ${c.count}`);
     } else {
       const rows = reference.datasets[c.data];
-      const out = wasm.selectSamples(Float64Array.from(rows.flat()), rows.length, rows[0].length, c.count, c.method, new Uint32Array(0), new Uint32Array(0), c.scale);
+      const out = extra.selectSamples(Float64Array.from(rows.flat()), rows.length, rows[0].length, c.count, c.method, new Uint32Array(0), new Uint32Array(0), c.scale);
       got = [Array.from(out.selectionOrder), Array.from(out.indices), Array.from(out.testIndices)];
       out.free();
       if (!same(got, [c.order, c.indices, c.test])) mismatches.push(`${c.data} ${c.method} ${c.count}`);

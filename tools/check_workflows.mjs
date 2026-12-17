@@ -20,7 +20,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
-import * as pkg from "../web/pkg/patworks_wasm.js";
+import { memoryBytes } from "./wasm_modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
@@ -483,7 +483,8 @@ console.log("\nReview fixes");
 }
 {
   // 2. A permutation test of a nested search frees each shuffle's models.
-  const memory = () => pkg.initSync({ module: new Uint8Array(0) }).memory.buffer.byteLength;
+  // Both modules: the folds run in the start module, the search in the extras.
+  const memory = memoryBytes;
   const factory = (p) => pw.pipeline(pw.snv(), pw.pls({ components: p.components }));
   const workflow = (d) => pw.nestedValidate((train, inner) => pw.gridSearch(factory, { components: [2, 3, 4] }, train, inner), d, { method: "venetian", folds: 4 });
   let early = 0;

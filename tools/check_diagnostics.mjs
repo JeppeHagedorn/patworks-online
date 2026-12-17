@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import * as engine from "../web/pkg/patworks_wasm.js";
+import { extra } from "./wasm_modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
@@ -126,7 +127,8 @@ for (const entry of independent.cases) {
 for (const entry of independent.cases.filter((c) => c.model === "pca")) {
   const X = engine.snv(cal.X, cal.rows, cal.cols);
   const Xt = engine.snv(test.X, test.rows, test.cols);
-  const pca = engine.PcaModel.fit(X, cal.rows, cal.cols, entry.components);
+  // The diagnostics are in the extras module (with its own model classes).
+  const pca = extra.PcaModel.fit(X, cal.rows, cal.cols, entry.components);
   const out = pca.latentDiagnostics(X, cal.rows, Xt, test.rows, new Float64Array(0), 0, new Float64Array(0), 0.95);
   const v = out.numbers;
   out.free();
@@ -297,12 +299,12 @@ console.log("\nOption bounds:");
     }
     check(`raw ${what}: a typed error, not a trap`, ok);
   };
-  raw("scoreEllipse numVertices 2^32 + 5", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, none, 0, 0, 2 ** 32 + 5));
-  raw("scoreEllipse numVertices 2^31", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, none, 0, 0, 2 ** 31));
-  raw("scoreEllipse component 2^32 + 1", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2 ** 32 + 1), 0.95, none, 0, 0, 241));
-  raw("scoreEllipse 2^32 + 3 point rows", () => engine.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, X, 2 ** 32 + 3, 3, 241));
+  raw("scoreEllipse numVertices 2^32 + 5", () => extra.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, none, 0, 0, 2 ** 32 + 5));
+  raw("scoreEllipse numVertices 2^31", () => extra.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, none, 0, 0, 2 ** 31));
+  raw("scoreEllipse component 2^32 + 1", () => extra.scoreEllipse(X, 10, 3, Float64Array.of(1, 2 ** 32 + 1), 0.95, none, 0, 0, 241));
+  raw("scoreEllipse 2^32 + 3 point rows", () => extra.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, X, 2 ** 32 + 3, 3, 241));
   const Z = engine.snv(cal.X, cal.rows, cal.cols);
-  const model = engine.PlsModel.fit(Z, cal.y, cal.rows, cal.cols, 3, false);
+  const model = extra.PlsModel.fit(Z, cal.y, cal.rows, cal.cols, 3, false);
   raw("regressionInfluence components 2^32 + 1", () => model.regressionInfluence(Z, cal.rows, cal.y, Float64Array.of(2 ** 32 + 1), false, NaN, false, "[]", none, 0, none, none));
   raw("regressionInfluence 1e300 rows", () => model.regressionInfluence(Z, 1e300, cal.y, none, false, NaN, false, "[]", none, 0, none, none));
   raw("sampleDiagnostics response 2^32 + 1", () => model.sampleDiagnostics(Z, cal.rows, cal.y, none, 0, none, 0.95, 2 ** 32 + 1, false, "[]", none, 0, none));

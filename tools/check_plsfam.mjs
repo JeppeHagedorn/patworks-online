@@ -21,6 +21,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as wasm from "../web/pkg/patworks_wasm.js";
+import { extra } from "./wasm_modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const pw = await import(new URL("../web/patworks.js", import.meta.url));
@@ -108,7 +109,7 @@ for (const c of upstream.bias) {
   const o = c.options;
   let handle;
   try {
-    handle = wasm.BiasCorrectionModel.fit(Float64Array.from(c.prediction.flat()), Float64Array.from(c.reference.flat()), rows, q, o.useSlope ?? true, o.method ?? "least-squares", 3, 100, 1e-10);
+    handle = extra.BiasCorrectionModel.fit(Float64Array.from(c.prediction.flat()), Float64Array.from(c.reference.flat()), rows, q, o.useSlope ?? true, o.method ?? "least-squares", 3, 100, 1e-10);
   } catch (error) {
     truth(`PATworks: ${c.name}`, c.error && error.message.includes(c.error), error.message);
     continue;
@@ -128,7 +129,7 @@ for (const c of upstream.bias) {
   if (c.absTol !== undefined) check(`PATworks: ${c.name}`, worst, c.absTol);
   if (e.weightZero !== undefined) truth(`PATworks: ${c.name}: weight of the outlier is 0, converged`, s.weights[e.weightZero] === 0 && s.converged[0]);
   if (e.interceptCloserTo !== undefined) {
-    const ordinary = JSON.parse(wasm.BiasCorrectionModel.fit(Float64Array.from(c.prediction.flat()), Float64Array.from(c.reference.flat()), rows, 1, true, "least-squares", 3, 100, 1e-10).statistics);
+    const ordinary = JSON.parse(extra.BiasCorrectionModel.fit(Float64Array.from(c.prediction.flat()), Float64Array.from(c.reference.flat()), rows, 1, true, "least-squares", 3, 100, 1e-10).statistics);
     truth(`PATworks: ${c.name}`, Math.abs(s.intercept[0] - 2) < Math.abs(ordinary.intercept[0] - 2) && s.weights[e.weightBelow[0]] < e.weightBelow[1]);
   }
   handle.free();

@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | 1056 kB of WebAssembly (377 kB gzipped) and 244 kB of generated bindings, downloaded once and kept for offline use. No runtime dependencies. The module is built for size (opt-level "s", one shared copy of each sort): 15 % smaller than at opt-level 3 (20 % gzipped), no measurable loss of speed, the same numbers bit for bit ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. A split into a start-up module and a module loaded on first use is in progress.) |
+| How big is it? | The page starts with 537 kB of WebAssembly (202 kB gzipped) and 110 kB of generated bindings; the rest of the engine, 945 kB (339 kB gzipped) and 197 kB of bindings, loads the first time a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1245 kB (472 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -117,6 +117,17 @@ const evaluation = await pw.evaluate(test, await fitted.predict(test));
 node examples/beer_snv_pls4.mjs
 ```
 
+The engine is two WebAssembly modules: `pkg/patworks_wasm` (`pw.load()`
+starts it: preprocessing, PLS, PCR, MLR, PCA, cross-validation, outliers,
+VIP and selectivity ratio, the metrics) and `pkg/patworks_extra` (everything
+else), which `patworks.js` loads the first time an async function needs it;
+nothing in the API changes. Under Node, `pw.load({ module })` takes the bytes
+of `pkg/patworks_wasm_bg.wasm` and the extras are read from next to
+`patworks.js` (or pass their bytes as `extra`). The diagnostics of a fitted
+pipeline run in the extras module on a copy of its model refitted there from
+the same rows, so the same model bit for bit. `tools/wasm_modules.mjs` loads
+both for scripts that call the bindings directly.
+
 Any ported preprocessing step can go before `pls()`, with PATworks' option
 names in camelCase (MATLAB's capitalisation works too):
 
@@ -184,7 +195,7 @@ from a recipe is checked by the same rules, so one without its component
 count is an error.
 
 PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
-is a raw binding only, `Pls2Model` in `web/pkg/patworks_wasm.js`: `fit(X, Y,
+is a raw binding only, `Pls2Model` in `web/pkg/patworks_extra.js`: `fit(X, Y,
 rows, cols, responses, components, scale, algorithm)` with Y a row-major
 rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
 `scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
@@ -1557,8 +1568,9 @@ node tools/check_glucose.mjs
   standard-library sorts outside `patworks_core::sort`: each sort call with
   its own closure adds a 3–7 kB copy of the sort to the module, so sort
   through `sort::sort_f64`, `sort::sort_usize` or `sort::sort_indices_by`.
-- `tools/build.sh` compiles the module with the `wasm` profile of
-  `Cargo.toml` (`release` optimised for size) and writes `web/pkg`.
+- `tools/build.sh` compiles the two modules (features `start` and `extra` of
+  `crates/patworks-wasm`) with the `wasm` profile of `Cargo.toml` (`release`
+  optimised for size) and writes `web/pkg`.
 - `tools/check_wasm.mjs` runs the built module under Node, through the same
   `web/analysis.js` the page uses, against the Python reference, and prints
   timings; then the public API on the handoff's Appendix A fixtures and its
@@ -1629,7 +1641,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built module), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

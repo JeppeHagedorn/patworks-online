@@ -34,10 +34,12 @@ fn axis_of(axis: &[f64]) -> Option<&[f64]> {
 
 // ------------------------------------------------------------------ bias
 
+#[cfg(feature = "extra")]
 /// A fitted slope/bias correction (`BiasCorrectedRegressor`).
 #[wasm_bindgen]
 pub struct BiasCorrectionModel(BiasCorrection);
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl BiasCorrectionModel {
     /// Fit the correction of `prediction` (rows x responses, row-major: the
@@ -110,12 +112,14 @@ fn parse_chain(steps_json: &str) -> Result<Chain, JsError> {
     Chain::from_json(&parse(steps_json)?).map_err(js_error)
 }
 
+#[cfg(feature = "start")]
 /// The steps (selectors included) with every option resolved, as JSON.
 #[wasm_bindgen(js_name = resolveChainSteps)]
 pub fn resolve_chain_steps(steps_json: &str) -> Result<String, JsError> {
     Ok(parse_chain(steps_json)?.to_json().to_json())
 }
 
+#[cfg(feature = "extra")]
 /// A chain with selector steps fitted on calibration rows and their
 /// responses; the same interface as `Preprocessor`.
 #[wasm_bindgen]
@@ -124,6 +128,7 @@ pub struct SupervisedPreprocessor {
     transformed: Vec<f64>,
 }
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl SupervisedPreprocessor {
     pub fn fit(
@@ -199,6 +204,7 @@ impl SupervisedPreprocessor {
     }
 }
 
+#[cfg(feature = "extra")]
 /// Cross-validate a chain with selector steps followed by `model` ("pls",
 /// "pcr" or "mlr"), as `crossValidateModel`: selectors and every step that
 /// learns from the data are refitted on each training fold.
@@ -429,6 +435,7 @@ fn common(
     ]
 }
 
+#[cfg(feature = "extra")]
 /// `intervalPLSSearch` on `x` (rows x cols) with fold ids. `options_json`:
 /// width, step, ranges, mandatoryFeatures, excludedFeatures, components,
 /// scale, scoring, direction, aggregation, errorAction, recipes (lists of
@@ -498,6 +505,7 @@ pub fn interval_pls_search(
     Ok(obj(members).to_json())
 }
 
+#[cfg(feature = "extra")]
 /// `multiIntervalPLSSearch` (strategies forward, backward, exhaustive): as
 /// `intervalPlsSearch`, plus strategy, minIntervals, maxIntervals,
 /// maxCandidates, stopOnNoImprovement, improvementTolerance.
@@ -620,6 +628,7 @@ pub fn multi_interval_pls_search(
     Ok(obj(members).to_json())
 }
 
+#[cfg(feature = "start")]
 /// `intervalSteps`: the variables of each window step, as JSON lists.
 /// `options_json`: widths (list), steps (list), ranges, mandatoryFeatures,
 /// excludedFeatures.

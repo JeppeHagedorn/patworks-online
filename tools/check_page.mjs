@@ -1052,6 +1052,12 @@ await offline.fill("#script", 'const pw = await import("./patworks.js"); await p
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
 check("offline: a script runs and reads the study with no network", await offline.locator("#script-output pre").first().textContent(), "60");
+// regressionStatistics is in the engine's extras module, loaded on first use:
+// from the offline copy here.
+await offline.fill("#script", 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);');
+await offline.locator("#script-run").tap();
+await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check("offline: a script loads the engine's extras module from the copy", await offline.locator("#script-output pre").first().textContent(), "1");
 // Online, but the server answers 503 (an outage): the copy answers instead.
 await offlineContext.setOffline(false);
 serverDown = true;

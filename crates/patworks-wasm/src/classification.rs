@@ -76,6 +76,7 @@ fn indices(v: &[usize]) -> Vec<u32> {
     v.iter().map(|i| *i as u32).collect()
 }
 
+#[cfg(feature = "start")]
 /// `patworks.metrics.evaluate` for a classification metric, as JSON:
 /// `{name, direction, value, sampleCount, positiveWeightCount, totalWeight,
 /// confusionMatrix (rows: true classes), classOrder, classRecall, classMcc}`
@@ -118,6 +119,7 @@ pub fn classification_metric(
     Ok(Value::Object(members).to_json())
 }
 
+#[cfg(feature = "start")]
 /// `patworks.metrics.classificationReport` as JSON. With `membership`
 /// non-empty (row-major rows x `membership_columns`, 0 or 1) it is the
 /// acceptance matrix and `classes_json` is required; otherwise
@@ -219,10 +221,12 @@ pub fn classification_report(
     Ok(Value::Object(members).to_json())
 }
 
+#[cfg(feature = "extra")]
 /// Fitted PLS-DA model. Port of `patworks.classification.PLSDA`.
 #[wasm_bindgen]
 pub struct PlsdaModel(core::plsda::Plsda);
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl PlsdaModel {
     /// Fit `num_components` latent variables to the class labels
@@ -328,10 +332,12 @@ impl PlsdaModel {
     }
 }
 
+#[cfg(feature = "extra")]
 /// The result of `plsdaPathSearch`.
 #[wasm_bindgen]
 pub struct PlsdaSearchOutput(core::plsda_search::PathSearch);
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl PlsdaSearchOutput {
     /// Everything but the predictions, as JSON (NaN as null): `rows`
@@ -409,6 +415,7 @@ impl PlsdaSearchOutput {
     }
 }
 
+#[cfg(feature = "extra")]
 /// Port of `patworks.modelSelection.plsdaPathSearch` with fold ids.
 /// `candidates_json` is a JSON list of step lists (`[]` for none);
 /// `components` the counts to try; `direction` "auto", "maximize" or

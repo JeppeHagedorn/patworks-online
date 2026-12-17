@@ -28,6 +28,8 @@ const ASSETS = [
   "script-worker.js",
   "pkg/patworks_wasm.js",
   "pkg/patworks_wasm_bg.wasm",
+  "pkg/patworks_extra.js",
+  "pkg/patworks_extra_bg.wasm",
   "data/beer.json",
   "data/bench-reference.json",
   "bench.html",

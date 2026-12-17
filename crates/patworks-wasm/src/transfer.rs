@@ -26,6 +26,7 @@ fn shaped(x: &[f64], rows: f64, cols: f64) -> Result<Mat, JsError> {
     Mat::new(r, c, x.to_vec()).map_err(js_error)
 }
 
+#[cfg(feature = "extra")]
 /// A count as given, for messages: above usize::MAX `whole` clamps it, and
 /// the engine's message would show the clamped value.
 fn given(result: Result<Transfer, Error>, count: f64) -> Result<TransferModel, JsError> {
@@ -39,10 +40,12 @@ fn given(result: Result<Transfer, Error>, count: f64) -> Result<TransferModel, J
     })
 }
 
+#[cfg(feature = "extra")]
 /// A fitted transfer map from the secondary to the primary instrument.
 #[wasm_bindgen]
 pub struct TransferModel(Transfer);
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl TransferModel {
     /// `DirectStandardization` on paired standards (row-major, rows x cols
@@ -162,6 +165,7 @@ impl TransferModel {
     }
 }
 
+#[cfg(feature = "start")]
 /// Resample rows onto `common` (`XAxisInterpolator`). `axis` has one value
 /// per column, or one per value of `x` (an axis per row). `left` / `right`:
 /// a fill value (NaN by default in JS) or undefined for the end value.

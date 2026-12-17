@@ -261,6 +261,45 @@ downloads the compressed bytes).
   generics (`collect` 37 copies, 16 kB; drop glue 10 kB) are small one by
   one.
 
+### Start module and extras module
+
+The page needs only part of the engine at start, so `tools/build.sh` builds
+the bindings crate twice: with the `start` feature (`pkg/patworks_wasm`,
+loaded by `pw.load()`: preprocessing, PLS, PCR, MLR, PCA, cross-validation,
+outliers, VIP/SR, the metrics, and the option checks behind the API's
+synchronous functions) and with `extra` (`pkg/patworks_extra`, loaded on
+first use by `patworks.js`: diagnostics, workflows, PLS-DA, the interval
+searches and bias correction, transfer, the monitoring models, sample
+selection, regression statistics, PLS2). Each module carries its own copy of
+the runtime, the JSON code and the preprocessing the extras also need:
+
+| Module ("s", shared sorts) | raw | gzip | brotli | bindings (JS) |
+|---|--:|--:|--:|--:|
+| one module (before the split) | 1,056,373 | 376,571 | 301,478 | 243,833 |
+| **start** | **536,663** | **201,554** | **166,417** | **109,628** |
+| extras | 945,458 | 338,742 | 273,311 | 197,484 |
+| extras without the monitoring models (measured, not used) | 871,622 | 313,850 | 254,088 | |
+
+A third module for monitoring would save its users 74 kB of extras but cost
+another copy of the shared code (about 300 kB), so there is one extras
+module. Startup with the split (fresh Chromium, gzip, 40 ms round trip, the
+page's first result, medians of 4–6 interleaved loads):
+
+| Connection | one module, opt-level 3 | one module, "s" | start module, "s" |
+|---|--:|--:|--:|
+| 3 Mbit/s | 2,740 ms | 2,472 ms | **1,958 ms** |
+| 10 Mbit/s | 1,105 ms | 1,032 ms | **855 ms** |
+| unthrottled | 510 ms | 459 ms | **438 ms** |
+
+Compiling the start module takes 2.5 ms in Chromium (4.3 ms for the single
+opt-level 3 module); with lazy compilation off in Node, 14 ms against 26 ms.
+The extras module compiles in about 3 ms (20 ms eagerly) the first time a
+script needs it. The offline copy stores both, so installing it downloads
+more than before (540 kB gzipped instead of 472 kB). Speed is unchanged (the
+benchmark operations and the heavy API operations above are 0.67–1.27× of
+opt-level 3 with the split), and every engine result through every check is
+the same bit for bit (48,001 results compared in call order).
+
 To repeat: build with `cargo build -p patworks-wasm --target
 wasm32-unknown-unknown --profile wasm --config 'profile.wasm.opt-level=3'`
 (or `"z"`, or `profile.wasm.strip=false` for `twiggy`), run `wasm-bindgen` as

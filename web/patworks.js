@@ -48,9 +48,12 @@ let wasmBytes = null;
 
 /**
  * Start the WebAssembly engine once. In a browser call it with no argument;
- * in Node pass the bytes of pkg/patworks_wasm_bg.wasm as `module`.
+ * in Node pass the bytes of pkg/patworks_wasm_bg.wasm as `module` (and, if
+ * you like, those of pkg/patworks_extra_bg.wasm as `extra`; otherwise they
+ * are read from next to this file when first needed).
  */
-export function load({ module } = {}) {
+export function load({ module, extra } = {}) {
+  if (extra && !extraBytes) extraBytes = extra;
   if (!loading) {
     if (module) {
       wasmBytes = module;
@@ -64,6 +67,46 @@ export function load({ module } = {}) {
     }
   }
   return loading.then(() => ({ api: API_VERSION, engine: engine.version() }));
+}
+
+// The engine comes as two WebAssembly modules (crates/patworks-wasm): the
+// start module, loaded by load(), with what the page and every synchronous
+// function need; and the extras module (diagnostics, workflows, PLS-DA, the
+// PLS family's searches, transfer, the monitoring models, sample selection,
+// regression statistics), loaded the first time an async function needs it.
+// Both come from one build (sourceId), and the offline copy keeps both.
+let extraBytes = null;
+let extraModule = null;
+let extraLoading = null;
+
+/** The extras module, loaded once (async functions await it before use). */
+function extras() {
+  requireEngine();
+  extraLoading ??= (async () => {
+    const glue = await import("./pkg/patworks_extra.js");
+    let bytes = extraBytes;
+    if (!bytes && typeof process !== "undefined" && process.versions?.node && !globalThis.window) {
+      const { readFile } = await import("node:fs/promises");
+      bytes = await readFile(new URL("./pkg/patworks_extra_bg.wasm", import.meta.url));
+    }
+    if (bytes) glue.initSync({ module: bytes });
+    else await glue.default();
+    if (glue.sourceId() !== engine.sourceId()) {
+      throw new PatworksError("ENGINE_FAILED", "The engine's two modules come from different builds (the page was updated while open): reload the page.");
+    }
+    extraModule = glue;
+    return glue;
+  })().catch((error) => {
+    extraLoading = null;
+    throw error instanceof PatworksError ? error : new PatworksError("ENGINE_FAILED", `The engine's extras module did not load (${error?.message ?? error}).`);
+  });
+  return extraLoading;
+}
+
+/** The extras module, once an async caller has awaited extras(). */
+function xengine() {
+  if (!extraModule) throw new PatworksError("NOT_LOADED", "The engine's extras module is not loaded yet (internal: await extras() first).");
+  return extraModule;
 }
 
 /** First 12 hex digits of the SHA-256 of the WebAssembly file in use. */
@@ -976,17 +1019,17 @@ const MODELS = {
   pls1: {
     name: "pls()",
     engine: "pls",
-    fit: (m, X, y, rows, cols) => engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale),
+    fit: (m, X, y, rows, cols, e = engine) => e.PlsModel.fit(X, y, rows, cols, m.components, m.scale),
   },
   pcr: {
     name: "pcr()",
     engine: "pcr",
-    fit: (m, X, y, rows, cols) => engine.PcrModel.fit(X, y, rows, cols, m.components, m.fitIntercept, m.scale),
+    fit: (m, X, y, rows, cols, e = engine) => e.PcrModel.fit(X, y, rows, cols, m.components, m.fitIntercept, m.scale),
   },
   mlr: {
     name: "mlr()",
     engine: "mlr",
-    fit: (m, X, y, rows, cols) => engine.MlrModel.fit(X, y, rows, cols, m.fitIntercept, m.scale),
+    fit: (m, X, y, rows, cols, e = engine) => e.MlrModel.fit(X, y, rows, cols, m.fitIntercept, m.scale),
   },
 };
 const isModel = (step) => Object.hasOwn(MODELS, step?.op ?? "");
@@ -1146,7 +1189,7 @@ function fitPreprocessing(steps, dataset) {
   let handle;
   try {
     handle = hasSelectorSteps(steps)
-      ? engine.SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis))
+      ? xengine().SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis))
       : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
     throw preprocessError(error, dataset);
@@ -1184,6 +1227,25 @@ class Predictions {
     this.responseUnit = responseUnit;
     Object.freeze(this);
   }
+}
+
+// The diagnostics run in the extras module, on a copy of a fitted model
+// refitted there from the same preprocessed rows and responses: the same
+// computation, so the same model bit for bit. Made on first use, freed with
+// the pipeline.
+const FIT_INPUTS = new WeakMap();
+const EXTRA_MODELS = new WeakMap();
+
+async function diagnosticsModel(fitted) {
+  const x = await extras();
+  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  let model = EXTRA_MODELS.get(fitted);
+  if (!model) {
+    const { last, y, cols } = FIT_INPUTS.get(fitted);
+    model = MODELS[last.op].fit(last, fitted.calibration.X, y, fitted.calibration.rows, cols, x);
+    EXTRA_MODELS.set(fitted, model);
+  }
+  return model;
 }
 
 class FittedPipeline {
@@ -1249,6 +1311,7 @@ class FittedPipeline {
     this.outputAxis = prepared.axis;
     // The preprocessed calibration rows: the outlier limits come from them.
     this.calibration = { X: Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
+    FIT_INPUTS.set(this, { last: steps[steps.length - 1], y: Float64Array.from(dataset.y), cols: prepared.cols });
   }
 
   /**
@@ -1437,6 +1500,8 @@ class FittedPipeline {
   /** Release the engine's copy of the model. */
   dispose() {
     this.model?.free();
+    EXTRA_MODELS.get(this)?.free();
+    EXTRA_MODELS.delete(this);
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
@@ -1462,6 +1527,7 @@ class Pipeline {
   async fit(dataset) {
     const last = this.steps[this.steps.length - 1];
     requireFinite(dataset, { response: true });
+    if (hasSelectorSteps(this.steps.slice(0, -1))) await extras();
     const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
     let model;
     try {
@@ -1554,9 +1620,10 @@ export async function crossValidate(template, dataset, options = {}) {
   // data (MSC, scaling) are fitted inside every training fold.
   // mlr() has no components: one "component" in the engine's curve.
   const components = last.components ?? 1;
+  if (hasSelectorSteps(steps)) await extras();
   let out;
   try {
-    out = (hasSelectorSteps(steps) ? engine.crossValidateChain : engine.crossValidateModel)(
+    out = (hasSelectorSteps(steps) ? xengine().crossValidateChain : engine.crossValidateModel)(
       engineSteps(steps),
       MODELS[last.op].engine,
       dataset.X,
@@ -2104,10 +2171,10 @@ export async function regressionStatistics(reference, predicted, options = {}) {
       resolved[name] = value;
     }
   }
-  requireEngine();
+  await extras();
   let text;
   try {
-    text = engine.regressionStatistics(observed.values, estimate.values, observed.rows, observed.cols, JSON.stringify(resolved));
+    text = xengine().regressionStatistics(observed.values, estimate.values, observed.rows, observed.cols, JSON.stringify(resolved));
   } catch (error) {
     throw metricsError(error, "STATISTICS_FAILED");
   }
@@ -2231,6 +2298,7 @@ export async function selectSamples(dataset, options = {}) {
     Xc = fitRows.X;
     cols = fitRows.cols;
     if (steps.length) {
+      await extras();
       const prepared = fitPreprocessing(steps, fitRows);
       prepared.handle?.free();
       Xc = prepared.X;
@@ -2258,9 +2326,10 @@ export async function selectSamples(dataset, options = {}) {
     candidates.forEach((row, k) => X.set(Xc.subarray(k * cols, (k + 1) * cols), row * cols));
   }
 
+  await extras();
   let out;
   try {
-    out = engine.selectSamples(X, dataset.rows, cols, count, method, groupCodes, Uint32Array.from(candidates), scale);
+    out = xengine().selectSamples(X, dataset.rows, cols, count, method, groupCodes, Uint32Array.from(candidates), scale);
   } catch (error) {
     const message = error?.message ?? String(error);
     const code = /SelectionCount/.test(message)
@@ -2335,8 +2404,9 @@ export async function movingBlockSD(scans, { time, ...options } = {}) {
   const cols = scans.cols ?? X.length / rows;
   const stamps = time === undefined ? new Float64Array(0) : Float64Array.from(time);
   if (time !== undefined && stamps.length !== rows) throw new PatworksError("INVALID_OPTION", `time needs one value per scan (${rows}); got ${stamps.length}.`);
+  await extras();
   const out = engineCall("MONITORING_FAILED", () =>
-    engine.movingBlockSD(X, rows, cols, stamps, args.blockSize, args.statistic, args.relative, args.threshold, args.consecutive, args.maxGap),
+    xengine().movingBlockSD(X, rows, cols, stamps, args.blockSize, args.statistic, args.relative, args.threshold, args.consecutive, args.maxGap),
   );
   try {
     const value = Float64Array.from(out.value);
@@ -2593,11 +2663,12 @@ class TransferTemplate {
     requireFiniteSpectra(primary, "primary standards");
     requireFiniteSpectra(secondary, "secondary standards");
     const o = this.options;
+    await extras();
     const fit = {
-      DirectStandardization: () => engine.TransferModel.fitDirect(secondary.X, primary.X, primary.rows, primary.cols, o.backgroundCorrection),
+      DirectStandardization: () => xengine().TransferModel.fitDirect(secondary.X, primary.X, primary.rows, primary.cols, o.backgroundCorrection),
       PiecewiseDirectStandardization: () =>
-        engine.TransferModel.fitPiecewise(secondary.X, primary.X, primary.rows, primary.cols, o.windowLength, o.numComponents, o.scale, o.poolingWindow, o.backgroundCorrection),
-      SpectralSpaceTransform: () => engine.TransferModel.fitSpectralSpace(secondary.X, primary.X, primary.rows, primary.cols, o.numComponents, o.withMean, o.withStd),
+        xengine().TransferModel.fitPiecewise(secondary.X, primary.X, primary.rows, primary.cols, o.windowLength, o.numComponents, o.scale, o.poolingWindow, o.backgroundCorrection),
+      SpectralSpaceTransform: () => xengine().TransferModel.fitSpectralSpace(secondary.X, primary.X, primary.rows, primary.cols, o.numComponents, o.withMean, o.withStd),
     }[this.method];
     let handle;
     try {
@@ -3138,9 +3209,10 @@ async function callScore(fn, truth, predicted, weights, allowNaN) {
  */
 async function cvScores(scoring, y, predicted, foldIds, weights) {
   if (scoring.metric) {
+    await extras();
     let out;
     try {
-      out = engine.cvScore(scoring.metric, scoring.aggregation, y, predicted, foldIds, weights ?? new Float64Array(0));
+      out = xengine().cvScore(scoring.metric, scoring.aggregation, y, predicted, foldIds, weights ?? new Float64Array(0));
     } catch (error) {
       throw engineFailure(error, "INVALID_SCORE");
     }
@@ -3372,11 +3444,12 @@ export async function gridSearch(factory, candidates, dataset, options = {}) {
       outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
     }
   }
+  await extras();
   let numCrossValidations = 0;
   if (built.length) {
     let run;
     try {
-      run = new engine.GridSearchRun(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds);
+      run = new (xengine().GridSearchRun)(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds);
     } catch (error) {
       run?.free();
       throw engineFailure(error, "GRID_SEARCH_FAILED", dataset, plan);
@@ -3427,7 +3500,7 @@ export async function gridSearch(factory, candidates, dataset, options = {}) {
     const first = outcomes.find((outcome) => outcome.error);
     if (first) throw first.error;
   }
-  const ranked = engine.rankScores(scores, scoring.maximize);
+  const ranked = xengine().rankScores(scores, scoring.maximize);
   if (!ranked.length) {
     throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${total} candidates failed. First failure [${results[0].errorCode}]: ${results[0].errorMessage}`);
   }
@@ -3685,11 +3758,12 @@ export async function permutationTest(workflow, dataset, options = {}) {
   }
   const drawCount = supplied ? supplied.length : drawCount0;
 
+  await extras();
   let draws;
   let runner = null;
   try {
     try {
-      draws = new engine.PermutationDraws(n, blocks, groups, seed);
+      draws = new (xengine().PermutationDraws)(n, blocks, groups, seed);
     } catch (error) {
       throw engineFailure(error, "PERMUTATION_EXCHANGEABILITY");
     }
@@ -3721,7 +3795,7 @@ export async function permutationTest(workflow, dataset, options = {}) {
       const pre = workflow.steps.slice(0, -1);
       checkFlat(pre, dataset);
       try {
-        runner = new engine.PreparedCvRun(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
+        runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
       } catch (error) {
         throw engineFailure(error, "CV_FAILED", dataset, plan);
       }
@@ -3867,10 +3941,10 @@ export async function randomizationTest(reference, predictionsA, predictionsB, o
   const tail = o.tail ?? "both";
   const numPermutations = wholeNumber(o.numPermutations ?? 1999, "numPermutations", 0, Number.MAX_SAFE_INTEGER);
   const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
-  requireEngine();
+  await extras();
   let out;
   try {
-    out = engine.randomizationTest(y.values, a.values, b.values, y.rows, 1, groups, String(loss), String(tail), numPermutations, seed);
+    out = xengine().randomizationTest(y.values, a.values, b.values, y.rows, 1, groups, String(loss), String(tail), numPermutations, seed);
   } catch (error) {
     throw engineFailure(error, "RANDOMIZATION_FAILED");
   }
@@ -4120,6 +4194,7 @@ class ClassifierPipeline {
     const last = this.steps[this.steps.length - 1];
     const classes = requireClasses(dataset, "plsda()");
     requireFinite(dataset);
+    await extras();
     const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
     let model;
     try {
@@ -4130,7 +4205,7 @@ class ClassifierPipeline {
           `plsda() with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
         );
       }
-      model = engine.PlsdaModel.fit(prepared.X, dataset.rows, prepared.cols, labelJSON(classes), last.components, last.scale, last.algorithm);
+      model = xengine().PlsdaModel.fit(prepared.X, dataset.rows, prepared.cols, labelJSON(classes), last.components, last.scale, last.algorithm);
     } catch (error) {
       prepared.handle?.free();
       throw error instanceof PatworksError ? error : classError(error, "FIT_FAILED");
@@ -4189,7 +4264,7 @@ function runClassSearch(dataset, candidates, components, foldIds, model, setting
   requireFinite(dataset);
   for (const steps of candidates) checkFlat(steps, dataset);
   try {
-    return engine.plsdaPathSearch(
+    return xengine().plsdaPathSearch(
       JSON.stringify(candidates.map((steps) => JSON.parse(engineSteps(steps)))),
       dataset.X,
       dataset.rows,
@@ -4243,6 +4318,7 @@ async function crossValidateClasses(template, dataset, options) {
   requireClasses(dataset, "crossValidate of plsda()");
   const foldIds = classFolds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
+  await extras();
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
   try {
     const summary = JSON.parse(search.summary);
@@ -4335,6 +4411,7 @@ export async function plsdaPathSearch(candidates, components, dataset, options =
   const split = resolveSplit(dataset.rows, options, names.length);
   requireClasses(dataset, "plsdaPathSearch");
   const foldIds = classFolds(dataset, split, names);
+  await extras();
   const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction });
   let summary;
   let bestLabels;
@@ -4685,7 +4762,7 @@ function readInfluence(ids, detector) {
   };
 }
 
-function influenceOf(fitted, calibration, options, detector) {
+async function influenceOf(fitted, calibration, options, detector) {
   const what = detector ? "cooksDistance()" : "regressionInfluence()";
   onlyOptions(what, options, detector ? ["components", "method", "threshold"] : ["components", "method", "refitRows"]);
   const { components, method = "conditional", threshold, refitRows } = options;
@@ -4698,9 +4775,10 @@ function influenceOf(fitted, calibration, options, detector) {
   const X = modelInput(fitted, calibration, what, { response: true });
   const rows = refitRows === undefined ? new Float64Array(0) : Float64Array.from(idPositions(calibration, refitRows, "refitRows"));
   const [refit, steps, raw, rawCols, axis] = refitArguments(fitted, calibration, method);
+  const model = await diagnosticsModel(fitted);
   const out = diagnosticsCall(
     "DIAGNOSTICS_FAILED",
-    () => fitted.model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, refit, steps, raw, rawCols, axis, rows),
+    () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, refit, steps, raw, rawCols, axis, rows),
     readInfluence(calibration.ids, detector),
   );
   return { method, ...out };
@@ -4728,7 +4806,7 @@ Object.assign(FittedPipeline.prototype, {
    * message }] }.
    */
   async regressionInfluence(calibration, options = {}) {
-    const out = influenceOf(this, calibration, options, false);
+    const out = await influenceOf(this, calibration, options, false);
     delete out.criticalValue;
     return out;
   },
@@ -4743,7 +4821,7 @@ Object.assign(FittedPipeline.prototype, {
    * label, ... }] }], rows (those of the last path) }.
    */
   async cooksDistance(calibration, options = {}) {
-    const out = influenceOf(this, calibration, options, true);
+    const out = await influenceOf(this, calibration, options, true);
     return { ...out, rows: out.paths[out.paths.length - 1].rows };
   },
 
@@ -4766,9 +4844,10 @@ Object.assign(FittedPipeline.prototype, {
     checkConfidence(confidence);
     const X = modelInput(this, calibration, "studentizedResiduals()", { response: true });
     const other = dataset === undefined ? null : modelInput(this, dataset, "studentizedResiduals()", { response: true });
+    const model = await diagnosticsModel(this);
     return diagnosticsCall(
       "DIAGNOSTICS_FAILED",
-      () => this.model.studentizedResiduals(X, calibration.rows, calibration.y, other ?? new Float64Array(0), dataset?.rows ?? 0, dataset?.y ?? new Float64Array(0), confidence),
+      () => model.studentizedResiduals(X, calibration.rows, calibration.y, other ?? new Float64Array(0), dataset?.rows ?? 0, dataset?.y ?? new Float64Array(0), confidence),
       (v) => {
         const [n, m, q, criticalValue] = v;
         const values = v.subarray(4 + q);
@@ -4828,9 +4907,10 @@ Object.assign(FittedPipeline.prototype, {
     const others = order.slice(n);
     const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
     const [refit, steps, raw, rawCols, axis] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
+    const model = await diagnosticsModel(this);
     return diagnosticsCall(
       "DIAGNOSTICS_FAILED",
-      () => this.model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, refit, steps, raw, rawCols, axis),
+      () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, refit, steps, raw, rawCols, axis),
       (v, codes, kind) => {
         const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
         const rows = new Array(dataset.rows);
@@ -4875,9 +4955,10 @@ Object.assign(FittedPipeline.prototype, {
     const cohort = (dataset) => (dataset === undefined ? [new Float64Array(0), 0] : [modelInput(this, dataset, "latentDiagnostics()"), dataset.rows]);
     const [testX, testRows] = cohort(test);
     const [validationX, validationRows] = cohort(validation);
+    const model = await diagnosticsModel(this);
     return diagnosticsCall(
       "DIAGNOSTICS_FAILED",
-      () => this.model.latentDiagnostics(X, rows, testX, testRows, validationX, validationRows, counts, confidence),
+      () => model.latentDiagnostics(X, rows, testX, testRows, validationX, validationRows, counts, confidence),
       (v, codes, text) => {
         const meta = JSON.parse(text);
         const k = v[0];
@@ -4960,9 +5041,10 @@ export async function scoreEllipse(scores, options = {}) {
   }
   const s = matrixInput(scores, "scores");
   const p = points === undefined ? { X: new Float64Array(0), rows: 0, cols: 0 } : matrixInput(points, "points");
+  await extras();
   return diagnosticsCall(
     "DIAGNOSTICS_FAILED",
-    () => engine.scoreEllipse(s.X, s.rows, s.cols, Float64Array.from(components), confidence, p.X, p.rows, p.cols, numVertices),
+    () => xengine().scoreEllipse(s.X, s.rows, s.cols, Float64Array.from(components), confidence, p.X, p.rows, p.cols, numVertices),
     (v, codes) => {
       const k = v[0];
       let at = 2;
@@ -5202,9 +5284,10 @@ export function biasCorrected(model, options = {}) {
       requireFittedModel(model);
       requireFinite(dataset, { response: true });
       const predicted = await referencePredictions(model, dataset, input, predictions);
+      await extras();
       let handle;
       try {
-        handle = engine.BiasCorrectionModel.fit(predicted, dataset.y, dataset.rows, 1, resolved.useSlope, resolved.method, resolved.minSamples, resolved.maxIterations, resolved.tolerance);
+        handle = xengine().BiasCorrectionModel.fit(predicted, dataset.y, dataset.rows, 1, resolved.useSlope, resolved.method, resolved.minSamples, resolved.maxIterations, resolved.tolerance);
       } catch (error) {
         throw plsFamilyError(error, "FIT_FAILED");
       }
@@ -5367,7 +5450,8 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
   const { split, foldIds, names } = searchFolds(dataset, options);
   const { request, recipes, counts } = searchRequest(kind, options, extra);
   for (const recipe of recipes) checkFlat(recipe, dataset);
-  const run = kind === "intervalPLSSearch" ? engine.intervalPlsSearch : engine.multiIntervalPlsSearch;
+  await extras();
+  const run = kind === "intervalPLSSearch" ? xengine().intervalPlsSearch : xengine().multiIntervalPlsSearch;
   let out;
   try {
     out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds));
@@ -5740,8 +5824,9 @@ export function batchMonitor(options = {}) {
     async fit(calibration) {
       const data = spectraInput(calibration, "The calibration spectra");
       monitorFiniteSpectra(data, "The calibration spectra");
+      await extras();
       const model = monitoringCall(() =>
-        engine.BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
+        xengine().BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
       );
       return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
     },
@@ -6376,8 +6461,9 @@ export async function alignMeasurements(scans, samples, window, options = {}) {
     if (values.rows !== s.rows) throw failWith("patworks:monitoring:AlignValues", `Values must have one row per scan (${s.rows} rows).`);
     present |= 128;
   }
+  await extras();
   const out = monitoringCall(() =>
-    engine.alignMeasurements(JSON.stringify(text), Float64Array.from(scanT), Float64Array.from(start), Float64Array.from(end), Uint8Array.from(excluded, Number), Float64Array.from(sequence), Float64Array.from(sampleT), Float64Array.from(available), Float64Array.from(sampleValue), Float64Array.from(predictionTime), present, Float64Array.from(values.data), values.cols, lag, width, o.aggregation, o.minScans, o.minCoverage, o.causal),
+    xengine().alignMeasurements(JSON.stringify(text), Float64Array.from(scanT), Float64Array.from(start), Float64Array.from(end), Uint8Array.from(excluded, Number), Float64Array.from(sequence), Float64Array.from(sampleT), Float64Array.from(available), Float64Array.from(sampleValue), Float64Array.from(predictionTime), present, Float64Array.from(values.data), values.cols, lag, width, o.aggregation, o.minScans, o.minCoverage, o.causal),
   );
   let r;
   let averagedData;

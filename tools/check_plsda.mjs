@@ -24,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import * as wasm from "../web/pkg/patworks_wasm.js";
+import { extra } from "./wasm_modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const bytes = readFileSync(root + "web/pkg/patworks_wasm_bg.wasm");
@@ -100,7 +101,7 @@ for (const c of patworks.models) {
   const X = flat(c.Xtrain);
   const Xt = flat(c.Xtest);
   const p = c.Xtrain[0].length;
-  const model = wasm.PlsdaModel.fit(X, c.Xtrain.length, p, JSON.stringify(c.labels), c.numComponents, c.scale, c.algorithm);
+  const model = extra.PlsdaModel.fit(X, c.Xtrain.length, p, JSON.stringify(c.labels), c.numComponents, c.scale, c.algorithm);
   const k = c.numComponents;
   const s = signs(model.scores, c.trainXScores, k);
   const classes = JSON.parse(model.classes);

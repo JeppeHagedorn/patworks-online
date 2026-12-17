@@ -86,6 +86,7 @@ fn monitor_options(
     Ok(options)
 }
 
+#[cfg(feature = "start")]
 /// Check BatchMonitor's options as its constructor does.
 #[wasm_bindgen(js_name = checkBatchMonitorOptions)]
 #[allow(clippy::too_many_arguments)]
@@ -136,10 +137,12 @@ fn report_json(r: &core::batch_monitor::BatchReport) -> String {
     ])
 }
 
+#[cfg(feature = "extra")]
 /// A fitted `patworks.monitoring.BatchMonitor`.
 #[wasm_bindgen]
 pub struct BatchMonitorModel(Rc<core::batch_monitor::BatchMonitor>);
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl BatchMonitorModel {
     /// Fit on the calibration rows. `axis` empty for none; `steps_json` a
@@ -237,6 +240,7 @@ impl BatchMonitorModel {
     }
 }
 
+#[cfg(feature = "extra")]
 /// New rows of one batch, one at a time.
 #[wasm_bindgen]
 pub struct BatchMonitorStream {
@@ -244,6 +248,7 @@ pub struct BatchMonitorStream {
     state: core::batch_monitor::MonitorStream,
 }
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl BatchMonitorStream {
     /// One raw row: [index, q, t2, qExceeded, t2Exceeded].
@@ -300,6 +305,7 @@ fn chart_options(
     Ok(options)
 }
 
+#[cfg(feature = "start")]
 /// Check ResidualControlChart's options as its constructor does.
 #[wasm_bindgen(js_name = checkChartOptions)]
 pub fn check_chart_options(
@@ -311,10 +317,12 @@ pub fn check_chart_options(
     chart_options(lambda, limit, allowance, decision).map(|_| ())
 }
 
+#[cfg(feature = "start")]
 /// A fitted `patworks.monitoring.ResidualControlChart` and its state.
 #[wasm_bindgen]
 pub struct ResidualChart(core::control_chart::ResidualControlChart);
 
+#[cfg(feature = "start")]
 #[wasm_bindgen]
 impl ResidualChart {
     /// `target` empty for the reference means.
@@ -402,10 +410,12 @@ fn model_input(
     })
 }
 
+#[cfg(feature = "start")]
 /// `patworks.monitoring.kalmanFilter` stepped from JavaScript.
 #[wasm_bindgen]
 pub struct KalmanRunner(core::kalman::KalmanRun);
 
+#[cfg(feature = "start")]
 #[wasm_bindgen]
 impl KalmanRunner {
     /// Check the inputs (PATworks' checks and order) and start. `times`
@@ -563,6 +573,7 @@ fn text_list(value: &Value, key: &str) -> Result<Option<Vec<String>>, JsError> {
     }
 }
 
+#[cfg(feature = "extra")]
 /// The result of `alignMeasurements`: JSON, and the averaged values.
 #[wasm_bindgen]
 pub struct AlignOutput {
@@ -570,6 +581,7 @@ pub struct AlignOutput {
     averaged: Vec<f64>,
 }
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl AlignOutput {
     #[wasm_bindgen(getter)]
@@ -584,6 +596,7 @@ impl AlignOutput {
     }
 }
 
+#[cfg(feature = "extra")]
 /// `patworks.monitoring.alignMeasurements` on the internal time axis.
 /// `text` is JSON with scanRun, scanId, sampleRun, sampleId and, when
 /// present, role and predictionRun. `present` flags the optional columns:

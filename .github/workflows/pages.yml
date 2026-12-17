@@ -58,7 +58,7 @@ jobs:
           command -v wasm-bindgen >/dev/null || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
           cp -r web/pkg "$RUNNER_TEMP/committed-pkg"
           ./tools/build.sh
-          for file in patworks_wasm_bg.wasm patworks_wasm.js; do
+          for file in patworks_wasm_bg.wasm patworks_wasm.js patworks_extra_bg.wasm patworks_extra.js; do
             if ! cmp -s "web/pkg/$file" "$RUNNER_TEMP/committed-pkg/$file"; then
               echo "::warning file=web/pkg/$file::The committed web/pkg/$file differs from this build of the source (Rust $RUST_VERSION, wasm-bindgen $WASM_BINDGEN_VERSION). The tested build is the one deployed; rebuild with tools/build.sh and commit web/pkg."
             fi
