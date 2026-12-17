@@ -914,13 +914,20 @@ const tapIn = async (target, chart, set, index) => {
   const point = await target.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
   await target.touchscreen.tap(point.x, point.y);
 };
-// Every entry of a log: long logs show their latest entries until "Show all" is pressed.
+// Every entry of a log: long logs show a page of their entries at a time.
 // Every line of a log as the page writes it (a long log draws only the rows in view).
 const curationLines = (target) => target.evaluate(() => globalThis.patworksPage.logLines("curation"));
 const blindLines = (target) => target.evaluate(() => globalThis.patworksPage.logLines("blind"));
-const openIn = async (target, name, json) => {
+// The page asks in a dialog of its own (never a blocking one): answer it.
+const answer = async (target, yes = true) => {
+  await target.locator("#ask[open]").waitFor({ timeout: 30000 });
+  await target.locator(yes ? "#ask-yes" : "#ask-no").click();
+  await idle(target);
+};
+const openIn = async (target, name, json, { answer: reply } = {}) => {
   await target.evaluate(() => (document.getElementById("file-status").textContent = ""));
   await target.setInputFiles("#analysis-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)) });
+  if (reply !== undefined) await answer(target, reply);
   await target.waitForFunction(() => document.getElementById("file-status").textContent !== "", null, { timeout: 30000 });
   await idle(target);
   return target.textContent("#file-status");
@@ -961,7 +968,7 @@ check(
     blindAfterForge.includes(genuineBlind),
     blindAfterForge.some((t) => /nothing excluded: sample excluded after test results were seen.*from forged\.json;.* differs/.test(t)),
     /2 entries of its logs differ from this browser's entries of the same time/.test(forgedStatus),
-    JSON.parse(await rv.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v3"))).curation.some((e) => e.id === "C7" && e.testSeen === true && e.reason === "after the test set" && !e.imported),
+    JSON.parse(await rv.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v4"))).curation.some((e) => e.id === "C7" && e.testSeen === true && e.reason === "after the test set" && !e.imported),
   ],
   [true, true, true, true, true, true],
 );
@@ -1039,7 +1046,7 @@ await tabA.locator("#reveal").tap();
 await tapIn(tabB, "predicted", "cal", 6);
 await tabB.locator("#exclude-sample").tap();
 const storedTabs = await tabB.evaluate(() => {
-  const record = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v3"));
+  const record = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4"));
   return { curation: { log: record.curation }, exposures: record };
 });
 check(
@@ -1141,7 +1148,7 @@ for (const [label, options] of [["iPad portrait", { viewport: { width: 1024, hei
     const at = (k) => new Date(Date.UTC(2026, 0, 1, 0, 0, k)).toISOString();
     const log = Array.from({ length: 30 }, (_, k) => ({ at: at(k), action: "excluded", id: `C${k + 1}`, reason: k === 3 ? "x".repeat(200) : `reason ${k}`, testSeen: false }));
     log.push({ at: at(40), action: "variables excluded", range: [1380, 1520], reason: "", testSeen: false }, { at: at(41), action: "variables excluded", range: [1900, 1950], reason: "", testSeen: false });
-    localStorage.setItem("patworks-online:beer:logs:v3", JSON.stringify({ v: 3, generation: 0, exposures: [], curation: log }));
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 3, generation: 0, exposures: [], curation: log }));
   });
   await sz.reload();
   await sz.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
@@ -1226,7 +1233,7 @@ const exclude2 = async (target, id, reason = "") => {
 // The stored record of a study (both logs and the blind state), with `log` for its curation log.
 const storedOf = (target, kind, studyKey = "beer") =>
   target.evaluate((s) => {
-    const record = JSON.parse(localStorage.getItem(`patworks-online:${s}:logs:v3`) ?? "null");
+    const record = JSON.parse(localStorage.getItem(`patworks-online:${s}:logs:v4`) ?? "null");
     return record && { ...record, log: record.curation };
   }, studyKey);
 // 1: a colleague's file for the same model does not stand in for this browser's own record.
@@ -1298,7 +1305,7 @@ const curationBefore = (await storedOf(user, "curation")).log;
 const exposuresBefore = await storedOf(user, "exposures");
 await user.evaluate(([c, x]) => {
   // A stale write from another tab: the newest entry of each log missing.
-  localStorage.setItem("patworks-online:beer:logs:v3", JSON.stringify({ ...x, curation: c.slice(0, -1), exposures: x.exposures.slice(0, -1) }));
+  localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ ...x, curation: c.slice(0, -1), exposures: x.exposures.slice(0, -1) }));
 }, [curationBefore, exposuresBefore]);
 await holder.waitForTimeout(800);
 await user.waitForTimeout(400);
@@ -1497,7 +1504,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   const fullOpen = await openIn(tab, "curated.json", curatedFile);
   check(
     "review3 G: with storage full, a saved analysis that would change the curation is not opened; nothing changes",
-    [/^curated\.json was not opened: this browser's storage is full/.test(fullOpen), await excludedNow(tab), await tab.textContent("#tile-lv")],
+    [/^curated\.json was not opened: (this browser's storage is full|its log entries need \d+ kB more, and this site's storage)/.test(fullOpen), await excludedNow(tab), await tab.textContent("#tile-lv")],
     [true, [], "4"],
   );
   await freeStorage(tab);
@@ -1598,7 +1605,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await tab.locator("#reveal").click();
   await tab.selectOption("#lv", "6");
   const kept = await saveFrom(tab);
-  await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v3"));
+  await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v4"));
   await tab.reload();
   await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(tab);
@@ -1758,17 +1765,17 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   const tab = await context.newPage();
   await ready(tab, `${origin}/?lv=4`);
   await tab.selectOption("#lv", "5");
-  const before4 = await tab.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v3"));
+  const before4 = await tab.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v4"));
   await fillStorage(tab);
   const status4 = await openIn(tab, "blind-file.json", { ...blindFile, blind: { ...blindFile.blind, exposures: [...blindFile.blind.exposures, { at: new Date().toISOString(), how: "locked", model: "a colleague's lock", key: "c|1" }] } });
-  const after4 = await tab.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v3"));
+  const after4 = await tab.evaluate(() => localStorage.getItem("patworks-online:beer:logs:v4"));
   await freeStorage(tab);
   await tab.reload();
   await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(tab);
   check(
     "review4 4: a saved analysis refused because storage is full leaves storage as it was: blind mode stays off",
-    [/^blind-file\.json was not opened: this browser's storage is full/.test(status4), after4 === before4, await tab.isChecked("#blind"), await tab.textContent("#tile-rmsep")],
+    [/^blind-file\.json was not opened: (this browser's storage is full|its log entries need \d+ kB more, and this site's storage)/.test(status4), after4 === before4, await tab.isChecked("#blind"), await tab.textContent("#tile-rmsep")],
     [true, true, false, "0.792"],
   );
   await context.close();
@@ -1777,8 +1784,6 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
 {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
   const tab = await context.newPage();
-  let answer = true;
-  tab.on("dialog", (dialog) => (answer ? dialog.accept() : dialog.dismiss()));
   tab.on("pageerror", (error) => errors.push(`review4 5: ${error.message}`));
   await ready(tab, `${origin}/?lv=4&blind=1`);
   await tab.locator("#reveal").click();
@@ -1787,9 +1792,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   const copiedEntries = (count, tag) =>
     Array.from({ length: count }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), how: "seen after locking", model: `${tag} ${i} ${"m".repeat(180)}`, key: `${tag}${i}` }));
   const tooMuch = { ...base, blind: { ...base.blind, exposures: [...base.blind.exposures, ...copiedEntries(2500, "big")] } };
-  answer = false;
-  const tooMuchStatus = await openIn(tab, "too-much.json", tooMuch);
-  answer = true;
+  const tooMuchStatus = await openIn(tab, "too-much.json", tooMuch, { answer: false });
   check(
     "review4 5: a file whose copied entries would pass this study's budget needs a yes; declined, it is not opened and nothing changes",
     [/^too-much\.json was not opened: its copied log entries would take \d+ kB of this browser's storage for beer, more than the 1000 kB kept without asking, and that was declined\. Open it again and accept/.test(tooMuchStatus), (await storedOf(tab, "exposures")).exposures.filter((e) => e.imported).length],
@@ -1801,7 +1804,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await ready(otherTab, `${origin}/?lv=4`);
   check("review4 5: within the budget the file's 1003 entries are taken", (await storedOf(tab, "exposures")).exposures.filter((e) => e.imported === "some.json").length, 1003);
   await tab.locator("#remove-copied").click();
-  await idle(tab);
+  await answer(tab, true);
   await otherTab.selectOption("#lv", "6"); // the other tab, which held the copied entries, writes
   await tab.waitForTimeout(500);
   const afterRemove = await storedOf(tab, "exposures");
@@ -1811,17 +1814,19 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     [0, true, true, true],
   );
   await otherTab.close();
+  // Enough own entries that a summary frees room.
+  for (const lv of ["2", "3", "5", "6", "7", "8", "9", "4"]) await tab.selectOption("#lv", lv);
   // The storage warning: how much the logs take, and remedies that free this page's own storage.
   await fillStorage(tab);
   await exclude2(tab, "C9");
   const warning5 = await tab.textContent("#storage-warning");
   check(
     "review5 7: the storage warning says what this study's logs take, offers to summarise them after saving, and no remedy outside this page",
-    [/This study's logs take \d+ kB/.test(warning5), /Nothing was lost: what could not be stored was refused/.test(warning5), await tab.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).count(), /other sites/.test(warning5)],
+    [/this study's logs \d+ kB/.test(warning5), /Nothing was lost: what could not be stored was refused/.test(warning5), await tab.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).count(), /other sites/.test(warning5)],
     [true, true, 1, false],
   );
   const [kept5] = await Promise.all([tab.waitForEvent("download"), tab.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click()]);
-  await idle(tab);
+  await answer(tab, true);
   const keptJson = JSON.parse(await readFile(await kept5.path(), "utf8"));
   const summarised = await storedOf(tab, "exposures");
   check(
@@ -1858,15 +1863,15 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await tab.evaluate(() => {
     const exposures = Array.from({ length: 5000 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), seq: Date.UTC(2026, 0, 1) + i * 1000, how: "seen after locking", model: `model ${i}`, key: `k${i}` }));
     const curation = Array.from({ length: 5000 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), seq: Date.UTC(2026, 0, 1) + i * 1000, action: i % 2 ? "restored" : "excluded", id: "C3", reason: "", testSeen: true }));
-    localStorage.setItem("patworks-online:beer:logs:v3", JSON.stringify({ v: 3, generation: 0, audit: true, blind: false, revealed: false, exposures, curation }));
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 3, generation: 0, audit: true, blind: false, revealed: false, exposures, curation }));
   });
   await ready(tab, `${origin}/?lv=4`);
   const start6 = Date.now();
   for (const lv of ["5", "6", "7", "8", "9"]) await tab.selectOption("#lv", lv);
   const elapsed6 = Date.now() - start6;
   check(
-    `review4 6: with 5000 entries in each log, only the latest 200 are drawn until Show all, and five changes of LV take ${elapsed6} ms (under 6 s)`,
-    [await tab.locator("#blind-status li").count(), await tab.locator("#curation-log li").count(), await tab.locator("#blind-show-all").count(), elapsed6 < 6000],
+    `review4 6: with 5000 entries in each log, only the latest 200 are drawn (the rest a page at a time), and five changes of LV take ${elapsed6} ms (under 6 s)`,
+    [await tab.locator("#blind-status li").count(), await tab.locator("#curation-log li").count(), await tab.locator("#blind-earlier").count(), elapsed6 < 6000],
     [200, 200, 1, true],
   );
   await context.close();
@@ -1903,7 +1908,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   const second = await saveFrom(colleague5);
   await colleagueContext5.close();
   // The user's stored logs are gone (say, summarised elsewhere or lost); the file brings back the user's own C9 exclusion and the colleague's restore.
-  await user5.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v3"));
+  await user5.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v4"));
   await user5.reload();
   await user5.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(user5);
@@ -1949,16 +1954,15 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
   const tabA = await context.newPage();
   const tabB = await context.newPage();
-  tabA.on("dialog", (dialog) => dialog.accept());
   await ready(tabA, `${origin}/?lv=4&blind=1`);
   await tabA.locator("#reveal").click();
-  await tabA.selectOption("#lv", "5");
+  for (const lv of ["5", "6", "7", "8", "9", "3", "2", "1", "10", "8"]) await tabA.selectOption("#lv", lv);
   await ready(tabB, `${origin}/?lv=4`);
   await fillStorage(tabA);
   await tabB.selectOption("#lv", "6"); // B shows 6 LV: its entry cannot be stored
   await exclude2(tabA, "C7"); // refused: A's warning offers the summary
   await Promise.all([tabA.waitForEvent("download"), tabA.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click()]);
-  await idle(tabA);
+  await answer(tabA, true);
   await tabB.waitForTimeout(1000);
   // Room again: B's next write stores what it still holds.
   await freeStorage(tabA);
@@ -1997,7 +2001,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   plain.settings.excluded = [{ id: "C5", reason: "odd" }];
   await openIn(tab2, "a  file\u200b  name.json", plain); // two spaces and a zero-width space: cleaned before signing
   const withName = await saveFrom(tab2);
-  await tab2.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v3"));
+  await tab2.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v4"));
   await tab2.reload();
   await tab2.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(tab2);
@@ -2037,13 +2041,12 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await context.close();
   const fresh = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
   const tab = await fresh.newPage();
-  tab.on("dialog", (dialog) => dialog.accept());
   await ready(tab, `${origin}/?lv=4`);
-  const status7 = await openIn(tab, "long-session.json", longFile);
+  const status7 = await openIn(tab, "long-session.json", longFile, { answer: true });
   check("review5 7: in a fresh browser a long session over the budget opens once accepted", [/^Opened long-session\.json/.test(status7), await excludedNow(tab)], [true, ["C7"]]);
   await fresh.close();
 }
-// 8: 10,000 entries per log with Show all on: an exclusion and a restore each well under a second.
+// 8: 10,000 entries per log, paged back: an exclusion and a restore each well under a second.
 {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
   const tab = await context.newPage();
@@ -2052,12 +2055,13 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     const t = (i) => new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
     const exposures = Array.from({ length: 10000 }, (_, i) => ({ at: t(i), seq: Date.UTC(2026, 0, 1) + i * 1000, how: "seen after locking", model: `model ${i}`, key: `k${i}` }));
     const curation = Array.from({ length: 10000 }, (_, i) => ({ at: t(i), seq: Date.UTC(2026, 0, 1) + i * 1000, action: i % 2 ? "restored" : "excluded", id: "C3", reason: "", testSeen: true }));
-    localStorage.setItem("patworks-online:beer:logs:v3", JSON.stringify({ v: 3, generation: 0, audit: true, blind: false, revealed: false, exposures, curation }));
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 3, generation: 0, audit: true, blind: false, revealed: false, exposures, curation }));
   });
   await ready(tab, `${origin}/?lv=4`);
   await tab.locator("#curation-log-panel summary").click();
-  await tab.locator("#curation-show-all").click();
-  await tab.locator("#blind-show-all").click();
+  // Page back to the oldest entries of both logs.
+  for (let k = 0; k < 3; k++) await tab.locator("#curation-earlier").click();
+  for (let k = 0; k < 3; k++) await tab.locator("#blind-earlier").click();
   const timeIt = async (action) => {
     const start = Date.now();
     await action();
@@ -2068,11 +2072,232 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     await tab.locator('#curation-list button[data-key="restore:C11"]').click();
     await idle(tab);
   });
-  check(`review5 8: with 10,000 entries per log and Show all, an exclusion took ${excludeTime} ms and a restore ${restoreTime} ms (each under 1 s)`, [excludeTime < 1000, restoreTime < 1000], [true, true]);
+  check(`review5 8: with 10,000 entries per log, paged back, an exclusion took ${excludeTime} ms and a restore ${restoreTime} ms (each under 1 s)`, [excludeTime < 1000, restoreTime < 1000], [true, true]);
   check(
-    "review5 8: …the full list scrolls in a window that draws only the rows in view",
-    [await tab.evaluate(() => document.querySelector("#curation-log .log-virtual")?.dataset.count), (await tab.locator("#curation-log .log-row").count()) < 100],
-    ["10002", true],
+    "review5 8: …the log shows a page of entries in full, each with its place in the whole",
+    [await tab.locator("#curation-log li").count(), await tab.locator("#curation-log li").first().getAttribute("aria-setsize"), /^Entries \d+–\d+ of 10002\.$/.test(await tab.locator("#curation-log .log-pages .hint").textContent())],
+    [200, "10002", true],
+  );
+  await context.close();
+}
+
+// ------------------------------------------------------------------
+// Sixth review of curation (each of these failed on 71849f8).
+const { createHmac } = await import("node:crypto");
+/** Signed own entries for a browser whose secret is `secretHex` (as the page signs them). */
+const signedLogs = (secretHex, count, studyKey = "beer") => {
+  const sign = (array) => createHmac("sha256", Buffer.from(secretHex, "hex")).update(JSON.stringify(array)).digest("hex");
+  const t0 = Date.UTC(2026, 0, 1);
+  const exposures = Array.from({ length: count }, (_, i) => {
+    const e = { at: new Date(t0 + i * 1000).toISOString(), seq: t0 + i * 1000, how: "seen after locking", model: `model ${i}`, key: `k${i}` };
+    return { ...e, mac: sign(["exposure", studyKey, e.at, e.seq, e.how, e.model, e.key]) };
+  });
+  const curation = Array.from({ length: count }, (_, i) => {
+    const e = { at: new Date(t0 + i * 1000).toISOString(), action: i % 2 ? "restored" : "excluded", reason: "", testSeen: true, seq: t0 + i * 1000, id: "C3" };
+    return { ...e, mac: sign(["curation", studyKey, e.at, e.seq, e.action, e.id, null, e.reason, e.testSeen, null, null, null, null]) };
+  });
+  return { exposures, curation };
+};
+// 1, 2: a summary asks in the page, and writes only after the answer, in the study's lock, from the latest record.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  await context.addInitScript(() => {
+    window.confirm = () => {
+      window.blockingDialogs = (window.blockingDialogs ?? 0) + 1;
+      return true;
+    };
+  });
+  const tabA = await context.newPage();
+  const tabB = await context.newPage();
+  await ready(tabA, `${origin}/?lv=4&blind=1`);
+  await tabA.locator("#reveal").click();
+  for (const lv of ["5", "6", "7", "8", "9", "3", "2", "1", "10", "8"]) await tabA.selectOption("#lv", lv);
+  await ready(tabB, `${origin}/?lv=4`);
+  await fillStorage(tabA);
+  await exclude2(tabA, "C7");
+  await Promise.all([tabA.waitForEvent("download"), tabA.locator("#storage-warning button", { hasText: "Save analysis, then summarise" }).click()]);
+  await tabA.locator("#ask[open]").waitFor();
+  // While A's question is open, B frees some room and makes a decision.
+  await freeStorage(tabB);
+  await exclude2(tabB, "C9", "made in B meanwhile");
+  await answer(tabA, true);
+  await tabB.waitForTimeout(800);
+  const record6 = await storedOf(tabA, "curation");
+  check(
+    "review6 1, 2: a decision made in another tab while the summary question is open is kept (the summary reads the record after the answer, in the study's lock); no blocking dialog was used",
+    [
+      record6.curation.filter((e) => !e.imported && e.action === "summary").flatMap((e) => e.excluded.map((x) => x.id)),
+      await excludedNow(tabA),
+      await excludedNow(tabB),
+      await tabA.evaluate(() => window.blockingDialogs ?? 0),
+    ],
+    [["C9"], ["C9"], ["C9"], 0],
+  );
+  await context.close();
+}
+// 3: a decision another tab makes while a file is being fitted: the opening tab ends on the replay of the log, refitted.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabA = await context.newPage();
+  const tabB = await context.newPage();
+  await ready(tabA, `${origin}/?lv=4`);
+  const fileA = await saveFrom(tabA);
+  fileA.settings.excluded = [{ id: "C5", reason: "from the file" }];
+  await ready(tabB, `${origin}/?lv=4`);
+  const cdp = await context.newCDPSession(tabA);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 20 });
+  await tabA.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  const opening = tabA.setInputFiles("#analysis-open", { name: "slow.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(fileA)) });
+  await tabA.waitForFunction(() => document.body.dataset.busy === "1", null, { timeout: 30000 });
+  await exclude2(tabB, "C9", "during the fit");
+  await opening;
+  await tabA.waitForFunction(() => document.getElementById("file-status").textContent !== "", null, { timeout: 60000 });
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await idle(tabA);
+  await tabA.waitForTimeout(500);
+  await idle(tabA);
+  const shown3 = await tabA.evaluate(() => [globalThis.patworksPage.numbers().excludedIds, globalThis.patworksPage.invariant().ok]);
+  check(
+    "review6 3: when another tab decides during a file's fit, the opening tab's model and settings end on the replay of the log, with no broken invariant",
+    [shown3[1], JSON.stringify(shown3[0]) === JSON.stringify(await excludedNow(tabB))],
+    [true, true],
+  );
+  await context.close();
+}
+// 4: another study's logs are summarised (its exclusions kept), not removed.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4`);
+  const [csv6] = await Promise.all([tab.waitForEvent("download"), tab.locator("#script-example").tap()]);
+  await tab.setInputFiles("#spectra-open", { name: "beer-copy.csv", mimeType: "text/csv", buffer: Buffer.from(await readFile(await csv6.path(), "utf8")) });
+  await tab.waitForFunction(() => /^Opened beer-copy\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  for (const id of ["C4", "C6", "C8", "C10", "C12"]) await exclude2(tab, id, "in the copy, a long reason to take some room");
+  for (const id of ["C4", "C6", "C8"]) {
+    await tab.locator(`#curation-list button[data-key="restore:${id}"]`).click();
+    await idle(tab);
+  }
+  const copyKey = (await tab.evaluate(() => globalThis.patworksPage.numbers())).key;
+  await tab.locator("#study-beer").tap();
+  await idle(tab);
+  await fillStorage(tab);
+  await exclude2(tab, "C7");
+  const offer = tab.locator("#storage-warning button", { hasText: "Save the history of beer-copy.csv, then summarise its logs" });
+  const offered = await offer.count();
+  const removal = await tab.locator("#storage-warning button", { hasText: "remove them" }).count();
+  await Promise.all([tab.waitForEvent("download"), offer.click()]);
+  await answer(tab, true);
+  const other6 = await storedOf(tab, "curation", copyKey);
+  await freeStorage(tab);
+  await tab.setInputFiles("#spectra-open", { name: "beer-copy.csv", mimeType: "text/csv", buffer: Buffer.from(await readFile(await csv6.path(), "utf8")) });
+  await tab.waitForFunction(() => /^Opened beer-copy\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  check(
+    "review6 4: another study's logs are summarised after saving their history, and its exclusions stay (no removal is offered)",
+    [offered, removal, other6.curation.filter((e) => !e.imported).map((e) => e.action), await excludedNow(tab)],
+    [1, 0, ["summary"], ["C10", "C12"]],
+  );
+  await context.close();
+}
+// 5: the warning tells the real situation; it clears once a remedy freed room; a file that can never fit is refused at once.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  const own6 = await saveFrom(tab);
+  const some6 = { ...own6, blind: { ...own6.blind, exposures: [...own6.blind.exposures, ...Array.from({ length: 400 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), how: "seen after locking", model: `copied ${i} ${"m".repeat(150)}`, key: `c${i}` }))] } };
+  await openIn(tab, "some-copied.json", some6);
+  await fillStorage(tab);
+  await exclude2(tab, "C7");
+  const warning6 = await tab.textContent("#storage-warning");
+  await tab.locator("#storage-warning button", { hasText: "Remove copied entries" }).click();
+  await answer(tab, true);
+  check(
+    "review6 5: with other pages' data filling the site's storage the warning says so; after Remove copied entries freed room it is gone at once",
+    [/Most of it is kept by other pages on this address/.test(warning6), await tab.isVisible("#storage-warning")],
+    [true, false],
+  );
+  await freeStorage(tab);
+  const huge = { ...own6, blind: { ...own6.blind, exposures: Array.from({ length: 30000 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), how: "seen after locking", model: `view ${i} ${"m".repeat(150)}`, key: `h${i}` })) } };
+  const start6 = Date.now();
+  const hugeStatus = await openIn(tab, "huge.json", huge);
+  check(
+    `review6 5, 7: a file whose logs could never fit is refused at once (${Date.now() - start6} ms), with the sizes, without asking`,
+    [/^huge\.json was not opened: its logs take \d+ kB, more than the about 10486 kB a browser keeps for this site/.test(hugeStatus), await tab.locator("#ask[open]").count(), Date.now() - start6 < 3000],
+    [true, 0, true],
+  );
+  await context.close();
+}
+// 6: a record (or a tab) of a newer build: this page stops writing and asks to be reloaded.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4`);
+  const other = await context.newPage();
+  await other.goto(`${origin}/sw.js`);
+  await other.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 99 }));
+  await tab.waitForTimeout(300);
+  await exclude2(tab, "C7");
+  check(
+    "review6 6: when a newer build announces itself, this page says to reload and writes nothing",
+    [await tab.isVisible("#outdated"), await excludedNow(tab), await storedOf(tab, "curation")],
+    [true, [], null],
+  );
+  await context.close();
+}
+// 7: opening this browser's own large file after a summary stays under a second.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}/sw.js`);
+  const secretHex = "ab".repeat(32);
+  // 7,000 per log: about as much as this site's storage holds (localStorage, about 5 million characters).
+  const logs = signedLogs(secretHex, 7000);
+  await tab.evaluate(([hex, record]) => {
+    localStorage.setItem("patworks-online:secret", hex);
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 4, schema: 4, generation: 0, audit: true, blind: false, revealed: false, ...record }));
+  }, [secretHex, logs]);
+  await ready(tab, `${origin}/?lv=4`);
+  const own7 = await saveFrom(tab);
+  check("review6 7: the seeded entries are this browser's own (signed as the page signs them)", (await storedOf(tab, "curation")).curation.filter((e) => !e.imported).length >= 7000, true);
+  const start7 = Date.now();
+  const status7b = await openIn(tab, "own-7000.json", own7);
+  const openTime = Date.now() - start7;
+  check(`review6 7: opening this browser's own file with 7,000 entries per log took ${openTime} ms (under 1 s)`, [/^Opened own-7000\.json/.test(status7b), openTime < 1000], [true, true]);
+  // The stored logs lost (the secret kept): every entry of the file is checked, with WebCrypto, and comes back as this browser's own.
+  await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v4"));
+  await tab.reload();
+  await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+  await idle(tab);
+  const start7c = Date.now();
+  await openIn(tab, "own-7000-again.json", own7);
+  const verifyTime = Date.now() - start7c;
+  const back7 = await storedOf(tab, "curation");
+  check(
+    `review6 7: …and with the stored logs lost, verifying all 14,000 signatures and opening took ${verifyTime} ms (under 2 s); they are own again`,
+    [back7.curation.filter((e) => !e.imported).length >= 7000, back7.exposures.filter((e) => !e.imported).length >= 7000, verifyTime < 2000],
+    [true, true, true],
+  );
+  await context.close();
+}
+// 8: every entry of a long log can be read in full (pages, full text, its place in the whole) and downloaded.
+{
+  const context = await browser.newContext({ ...devices["iPhone 13"] });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}/sw.js`);
+  await tab.evaluate((record) => localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ v: 4, schema: 4, generation: 0, audit: true, blind: false, revealed: false, ...record })), signedLogs("cd".repeat(32), 450));
+  await ready(tab, `${origin}/?lv=4`);
+  await tab.locator("#blind-earlier").tap();
+  const row = tab.locator("#blind-status li").first();
+  const styles = await row.evaluate((li) => [getComputedStyle(li).whiteSpace, getComputedStyle(li).textOverflow, li.getAttribute("aria-posinset"), li.getAttribute("aria-setsize"), li.title]);
+  const [logCsvFile] = await Promise.all([tab.waitForEvent("download"), tab.locator("#blind-status button", { hasText: "Download the log (CSV)" }).tap()]);
+  const logTable = parseCsv(await readFile(await logCsvFile.path(), "utf8"));
+  check(
+    "review6 8: a long log pages through every entry in full text (no tooltip-only content), with each entry's place, and downloads as CSV",
+    [styles[0] !== "nowrap", styles[1], Number(styles[2]) >= 1, styles[3], styles[4], logTable.header.join(","), logTable.rows.length >= 450],
+    [true, "clip", true, String(await tab.evaluate(() => globalThis.patworksPage.state().exposures.length)), "", "n,time,kind,subject,reason,test_seen,by_opening,recorded,from_file,notes", true],
   );
   await context.close();
 }

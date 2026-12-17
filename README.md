@@ -169,50 +169,87 @@ own entries have no limit.
 Each own entry carries a sequence number after every own entry already
 held, so the exclusions replay in the order the decisions were made even if
 the clock goes back. Both logs and the blind state of a study are one stored
-record (`patworks-online:<study>:logs:v3`), so a decision, with its curation
+record (`patworks-online:<study>:logs:v4`), so a decision, with its curation
 entry and its blind-mode entry, is one write: stored whole or not at all,
 and no other tab can see half of it; a decision that cannot be stored is not
-made, and the page says so. Every write is the union of what is stored and
-what the page holds, built from the record read just before it is written
-(if another tab wrote meanwhile, it is built again), and a page that sees
-another tab write a record lacking entries it holds writes them back, so no
-entry is lost while any tab has it. A deliberate removal (copied entries) or
-summary starts a new generation of the record, which other tabs take
-instead of merging, adding only their own entries that were never stored.
-Earlier builds' keys are read once to move their logs over; a tab of an
-earlier version of the page left open still writes the old `…:exposures`,
-and entries it adds there are taken as this browser's own, once each (by
-time, model and kind).
+made, and the page says so. Every read-merge-write of a study's record runs
+holding that study's Web Lock (`navigator.locks`, in Chromium, Firefox and
+Safari 15.4 and later), so no other tab of the browser reads or writes the
+record meanwhile; inside it the record is read again, merged and written.
+Where Web Locks are missing, the page re-reads the record just before
+writing and builds the write again if another tab wrote meanwhile, which
+narrows but does not close the window. A page that sees another tab write a
+record lacking entries it holds writes them back, so no entry is lost while
+any tab has it. A deliberate removal (copied entries) or summary starts a
+new generation of the record, which other tabs take instead of merging,
+adding only their own entries that were never stored. Questions before such
+actions are asked in the page (not a blocking dialog), and the record is
+read after the answer, inside the lock.
 
-*Save analysis, then summarise* (offered when storage is full) saves the
-analysis with both logs in full, then replaces this study's own entries by
-one signed summary per log: what is excluded, with the reasons, whether
-test results had been seen, and whether this browser had locked. Nothing in
-effect changes, the full history is in the saved file, and opening that
-file later adds nothing the summary covers (own entries up to its sequence
-number are not taken again).
+While a saved analysis is fitted, changes other tabs store wait; the file's
+changes are then worked out, in the lock, from the latest log (a decision
+another tab made meanwhile is part of the starting point), and the page
+follows the log and refits if another tab changed it since. A file refused
+on the way leaves the exclusions on the replay of the log (with what other
+tabs decided meanwhile), never a list saved before.
+
+The record carries the format it is written in (`schema`). A page of an
+earlier build that finds a newer one, or hears from a newer build's tab
+(`BroadcastChannel`), stops writing and asks to be reloaded. Earlier builds'
+keys (`…:logs:v3`, `…:exposures`, `…:exposures:v2`, `…:curation:v2`,
+`…:curation`) are read to move their logs over and never written; entries a
+tab of an earlier build left open adds there are taken as this browser's
+own, once each, except those a summary already covers. (Tabs of builds
+before this one cannot be told to stop: they keep writing their own key,
+which this page only reads.)
+
+*Save analysis, then summarise* (offered when storage is full and it frees
+room) saves the analysis with both logs in full, then replaces this study's
+own entries by one signed summary per log: what is excluded, with the
+reasons, whether test results had been seen, and whether this browser had
+locked. Nothing in effect changes, the full history is in the saved file,
+and opening that file later adds nothing the summary covers (own entries up
+to its sequence number are not taken again). Another study's logs are
+summarised the same way after their full history is downloaded (a JSON file
+to keep; the page does not open it); its exclusions and blind state stay.
 
 When a write fails (storage full or unavailable), a warning under the tiles
-says so, how much this study's logs take (and copied entries in them) and
-what other studies' logs take, whether anything is only on the page
-(entries of models shown since: *Save analysis* keeps them) or nothing was
-lost (what could not be stored was refused), and offers what frees this
-page's storage: the summary, *Remove copied entries*, and downloading
-another study's logs and removing them. Until a write succeeds,
-exclusions and restores, and opening a saved analysis that would change the
-curation or add to the logs, are refused. The page tries the write again
-when it is hidden or closed. Long logs show their latest 200 entries; *Show
-all* shows every entry, one line each (the full text on hover), in a
-scrolling window that draws only the rows in view, so the page does not
-slow down with the log (10,000 entries per log: an exclusion takes about a
-quarter of a second in desktop Chromium).
+says so; how much the site's storage holds, of it this study's logs (and the
+copied entries in them), other studies' logs and what other pages on the
+same address keep (other project pages of one github.io account share it);
+whether anything is only on the page (entries of models shown since: *Save
+analysis* keeps them) or nothing was lost; and offers only what frees this
+site's storage: the summaries, when they free room, and *Remove copied
+entries*. When other pages' data fills most of it, the warning says that
+this page cannot free it and to clear the site's data after saving. Once a
+remedy has made room, the warning goes. Until a write succeeds, exclusions
+and restores, and opening a saved analysis that would change the curation
+or add to the logs, are refused. The page tries the write again when it is
+hidden or closed. A saved analysis whose logs could never fit (about 5
+million characters, what Chromium and Safari give a site) or that needs more
+room than is free is refused at once, with the sizes, before anything is
+asked; a file within reach but over the copied-entry budget is opened only
+if the person says so.
 
-The logs stay in `localStorage` (about 5 million characters per origin,
-some 20,000 entries) rather than IndexedDB: every decision here is one
-synchronous write that other tabs see whole, and the summary keeps a long
-history to two entries, so the full-storage paths remain only for
-extreme use; IndexedDB would give more room at the cost of making every
-decision asynchronous.
+Opening a file checks the signatures of its entries that are not already
+held with WebCrypto's HMAC (asynchronous, native); 7,000 entries per log
+(about all a site's storage holds) open in under a second in desktop
+Chromium whether held or checked anew.
+
+Long logs show their latest 200 entries, each in full; *Earlier entries*
+and *Later entries* page through every entry (each with its place in the
+whole for screen readers), and *Download the log (CSV)* gives all of it:
+columns `n`, `time`, `kind`, `subject` (sample, range, or model), `reason`,
+`test_seen`, `by_opening` (the file whose opening made the change),
+`recorded` (`own` or `copied`), `from_file` (where a copied entry came
+from), `notes`. With 10,000 entries per log an exclusion takes about a
+quarter of a second in desktop Chromium.
+
+The logs stay in `localStorage` (about 5 million characters per site, some
+20,000 entries) rather than IndexedDB: a decision is then one write that
+other tabs see whole, and the summary keeps a long history to two entries,
+so the full-storage paths remain only for extreme use; IndexedDB would give
+more room at the cost of making every write asynchronous and a migration.
 
 ## Blind mode
 

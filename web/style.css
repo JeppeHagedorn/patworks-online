@@ -296,6 +296,9 @@ footer strong { color: var(--ink); font-weight: 600; }
 .blind-status ol { max-height: 320px; overflow-y: auto; }
 /* Long logs: a change inside a log list is laid out inside it only (a full log can hold thousands of entries). */
 .curation-log ol, .blind-status ol { contain: content; }
-.log-virtual { height: 320px; overflow-y: auto; position: relative; contain: strict; margin-top: 6px; border: 1px solid var(--grid); border-radius: 6px; }
-.log-virtual-inner { position: relative; }
-.log-row { position: absolute; left: 0; right: 0; height: 24px; line-height: 24px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#ask { max-width: min(560px, 92vw); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); padding: 16px; font-size: 14px; }
+#ask::backdrop { background: rgba(0, 0, 0, 0.25); }
+.ask-actions { margin-top: 12px; justify-content: flex-end; }
+.ask-actions button, #outdated-reload { height: 44px; }
+.log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.log-pages button { height: 44px; }

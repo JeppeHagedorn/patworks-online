@@ -117,6 +117,7 @@
   </section>
 
   <section class="blind-status" id="blind-status" aria-live="polite" hidden></section>
+  <p class="storage-warning" id="outdated" role="alert" hidden><strong>This page was updated in another tab.</strong> Reload it to go on (its logs are kept in this browser); until then it does not write to them. <button type="button" id="outdated-reload">Reload</button></p>
   <p class="storage-warning" id="storage-warning" role="alert" hidden></p>
 
   <section class="selection" aria-label="Selected beer">
@@ -313,6 +314,10 @@
 </footer>
 
 <div class="tooltip" id="tooltip" role="status" hidden></div>
+<dialog id="ask" aria-labelledby="ask-text">
+  <p id="ask-text"></p>
+  <div class="row ask-actions"><button type="button" id="ask-yes" class="primary">Yes</button><button type="button" id="ask-no">Cancel</button></div>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>
