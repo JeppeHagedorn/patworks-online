@@ -81,16 +81,7 @@ pub fn svd_top(a: &Mat, keep: usize) -> TopSvd {
     let tri = tridiagonalize(g, k);
 
     // 3. Leading eigenpairs of the tridiagonal matrix, then of G.
-    let norm = tri
-        .d
-        .iter()
-        .enumerate()
-        .map(|(i, d)| {
-            d.abs()
-                + if i > 0 { tri.e[i - 1].abs() } else { 0.0 }
-                + tri.e.get(i).map_or(0.0, |e| e.abs())
-        })
-        .fold(0.0, f64::max);
+    let norm = tridiagonal_norm(&tri.d, &tri.e);
     let mut basis: Vec<Vec<f64>> = Vec::with_capacity(keep);
     let mut found: Vec<(f64, Vec<f64>)> = Vec::with_capacity(keep);
     let mut gram_values = Vec::with_capacity(keep + 1);
@@ -179,28 +170,61 @@ pub fn svd_top(a: &Mat, keep: usize) -> TopSvd {
     }
 }
 
-/// All eigenvalues of the symmetric k x k matrix `g` (row-major), descending:
-/// Householder tridiagonalisation and bisection. Absolute accuracy about
-/// eps times the largest magnitude.
-pub(crate) fn symmetric_eigenvalues(g: Vec<f64>, k: usize) -> Vec<f64> {
+/// Sums of the first, second and third powers of the eigenvalues of the
+/// symmetric k x k matrix `g` (row-major; only its lower triangle is read)
+/// that exceed `cutoff`, with their count. The power sums of all eigenvalues
+/// are traces of the tridiagonal form T (tr T, tr T^2, tr T^3), O(k); the
+/// eigenvalues at or below the cutoff, counted by Sturm sequence, are found
+/// by bisection and subtracted. Absolute accuracy about eps times the largest
+/// eigenvalue magnitude per eigenvalue.
+pub(crate) fn eigenvalue_power_sums_above(g: Vec<f64>, k: usize, cutoff: f64) -> (usize, [f64; 3]) {
     if k == 0 {
-        return Vec::new();
+        return (0, [0.0; 3]);
     }
     let tri = tridiagonalize(g, k);
-    let norm = tri
-        .d
-        .iter()
+    let (d, e) = (&tri.d, &tri.e);
+    let mut sums = [0.0; 3];
+    for (i, di) in d.iter().enumerate() {
+        sums[0] += di;
+        sums[1] += di * di;
+        sums[2] += di * di * di;
+        if let Some(ei) = e.get(i) {
+            let e2 = ei * ei;
+            sums[1] += 2.0 * e2;
+            sums[2] += 3.0 * e2 * (di + d[i + 1]);
+        }
+    }
+    let norm = tridiagonal_norm(d, e);
+    let scale = norm.max(f64::MIN_POSITIVE);
+    let pivmin = f64::MIN_POSITIVE * scale.max(1.0);
+    // Eigenvalues <= cutoff: those below the next float up.
+    let excluded = count_below(d, e, cutoff.next_up(), pivmin);
+    let lo = -scale * 1.01 - pivmin;
+    for index in 0..excluded {
+        let lambda = bisect(
+            d,
+            e,
+            index,
+            lo,
+            cutoff.next_up(),
+            pivmin,
+            f64::EPSILON * scale,
+        );
+        sums[0] -= lambda;
+        sums[1] -= lambda * lambda;
+        sums[2] -= lambda * lambda * lambda;
+    }
+    (k - excluded, sums)
+}
+
+/// Largest absolute row sum of the tridiagonal (d, e).
+fn tridiagonal_norm(d: &[f64], e: &[f64]) -> f64 {
+    d.iter()
         .enumerate()
-        .map(|(i, d)| {
-            d.abs()
-                + if i > 0 { tri.e[i - 1].abs() } else { 0.0 }
-                + tri.e.get(i).map_or(0.0, |e| e.abs())
+        .map(|(i, di)| {
+            di.abs() + if i > 0 { e[i - 1].abs() } else { 0.0 } + e.get(i).map_or(0.0, |v| v.abs())
         })
-        .fold(0.0, f64::max);
-    (0..k)
-        .rev()
-        .map(|index| kth_eigenvalue(&tri.d, &tri.e, index, norm))
-        .collect()
+        .fold(0.0, f64::max)
 }
 
 struct Tridiagonal {
@@ -227,15 +251,17 @@ impl Tridiagonal {
 }
 
 /// Householder reduction of the symmetric k x k matrix `a` (row-major):
-/// `a = Q T Q'` with T tridiagonal (diagonal d, off-diagonal e).
+/// `a = Q T Q'` with T tridiagonal (diagonal d, off-diagonal e). Only the
+/// lower triangle (column index <= row index) is read and updated.
 fn tridiagonalize(mut a: Vec<f64>, k: usize) -> Tridiagonal {
     let mut d = vec![0.0; k];
     let mut e = vec![0.0; k.saturating_sub(1)];
     let mut reflectors = Vec::with_capacity(k.saturating_sub(2));
+    let mut p = vec![0.0; k];
     for j in 0..k.saturating_sub(2) {
         d[j] = a[j * k + j];
-        // x = a[j+1.., j] (the column equals the row by symmetry).
-        let x: Vec<f64> = a[j * k + j + 1..j * k + k].to_vec();
+        // x = a[j+1.., j], column j below the diagonal.
+        let x: Vec<f64> = (j + 1..k).map(|r| a[r * k + j]).collect();
         let alpha_norm = dot(&x, &x).sqrt();
         let tail_norm2: f64 = x[1..].iter().map(|v| v * v).sum();
         if tail_norm2 == 0.0 {
@@ -249,18 +275,28 @@ fn tridiagonalize(mut a: Vec<f64>, k: usize) -> Tridiagonal {
         let beta = 2.0 / dot(&v, &v);
         e[j] = alpha;
         // Trailing block B = a[j+1.., j+1..]: B <- H B H with H = I - beta v v'.
+        // p = beta B v from the lower triangle, one contiguous row at a time.
         let size = k - j - 1;
         let offset = j + 1;
-        let mut p = vec![0.0; size];
-        for (r, pr) in p.iter_mut().enumerate() {
-            let row = &a[(offset + r) * k + offset..(offset + r) * k + k];
-            *pr = beta * dot(row, &v);
+        let p = &mut p[..size];
+        p.fill(0.0);
+        for r in 0..size {
+            let row = &a[(offset + r) * k + offset..(offset + r) * k + offset + r + 1];
+            let (below, diagonal) = row.split_at(r);
+            let vr = v[r];
+            for (pc, bc) in p[..r].iter_mut().zip(below) {
+                *pc += vr * bc;
+            }
+            p[r] += dot(below, &v[..r]) + diagonal[0] * vr;
         }
-        let half = 0.5 * beta * dot(&p, &v);
+        for pr in p.iter_mut() {
+            *pr *= beta;
+        }
+        let half = 0.5 * beta * dot(p, &v);
         let w: Vec<f64> = p.iter().zip(&v).map(|(pi, vi)| pi - half * vi).collect();
         for r in 0..size {
             let (vr, wr) = (v[r], w[r]);
-            let row = &mut a[(offset + r) * k + offset..(offset + r) * k + k];
+            let row = &mut a[(offset + r) * k + offset..(offset + r) * k + offset + r + 1];
             for ((x, vc), wc) in row.iter_mut().zip(&v).zip(&w) {
                 *x -= vr * wc + wr * vc;
             }
@@ -301,10 +337,29 @@ fn count_below(d: &[f64], e: &[f64], x: f64, pivmin: f64) -> usize {
 fn kth_eigenvalue(d: &[f64], e: &[f64], index: usize, norm: f64) -> f64 {
     let scale = norm.max(f64::MIN_POSITIVE);
     let pivmin = f64::MIN_POSITIVE * scale.max(1.0);
-    let (mut lo, mut hi) = (-scale * 1.01 - pivmin, scale * 1.01 + pivmin);
+    let bound = scale * 1.01 + pivmin;
+    bisect(d, e, index, -bound, bound, pivmin, 0.0)
+}
+
+/// Bisection for the eigenvalue of ascending index `index` in (lo, hi],
+/// which must bracket it, to relative width 2 eps or absolute width
+/// `absolute` (0 for relative only).
+fn bisect(
+    d: &[f64],
+    e: &[f64],
+    index: usize,
+    mut lo: f64,
+    mut hi: f64,
+    pivmin: f64,
+    absolute: f64,
+) -> f64 {
     for _ in 0..200 {
         let mid = 0.5 * (lo + hi);
-        if mid == lo || mid == hi || hi - lo <= 2.0 * f64::EPSILON * lo.abs().max(hi.abs()) {
+        if mid == lo
+            || mid == hi
+            || hi - lo <= 2.0 * f64::EPSILON * lo.abs().max(hi.abs())
+            || hi - lo <= absolute
+        {
             break;
         }
         if count_below(d, e, mid, pivmin) > index {
@@ -480,6 +535,62 @@ mod tests {
                 assert!((x - sign * y).abs() < 1e-9, "left vector {c}");
             }
         }
+    }
+
+    /// Q diag(values) Q' with Q a product of three random reflectors.
+    fn with_eigenvalues(values: &[f64], seed: u64) -> Vec<f64> {
+        let k = values.len();
+        let mut g = vec![0.0; k * k];
+        for (i, v) in values.iter().enumerate() {
+            g[i * k + i] = *v;
+        }
+        for r in 0..3 {
+            let u = pseudo_random(1, k, seed + r).data;
+            let beta = 2.0 / dot(&u, &u);
+            // g <- H g H with H = I - beta u u'.
+            for row in 0..k {
+                let projection = beta * dot(&g[row * k..(row + 1) * k], &u);
+                for (x, ui) in g[row * k..(row + 1) * k].iter_mut().zip(&u) {
+                    *x -= projection * ui;
+                }
+            }
+            for col in 0..k {
+                let projection = beta * (0..k).map(|row| g[row * k + col] * u[row]).sum::<f64>();
+                for row in 0..k {
+                    g[row * k + col] -= projection * u[row];
+                }
+            }
+        }
+        g
+    }
+
+    #[test]
+    fn power_sums_apply_the_cutoff_eigenvalue_by_eigenvalue() {
+        let cutoff = 1e-6;
+        let mut values: Vec<f64> = (0..20).map(|i| 1.0 + 0.45 * i as f64).collect();
+        // Just below (excluded) and just above (kept) the cutoff, exact
+        // zeros and rounding-sized negatives (excluded).
+        values.extend([
+            0.9e-6, 0.95e-6, 0.99e-6, 1.01e-6, 1.1e-6, 0.0, 0.0, 0.0, -1e-15, -2e-15,
+        ]);
+        let kept: Vec<f64> = values.iter().copied().filter(|v| *v > cutoff).collect();
+        let g = with_eigenvalues(&values, 11);
+        let (count, sums) = eigenvalue_power_sums_above(g.clone(), values.len(), cutoff);
+        assert_eq!(count, kept.len());
+        for (power, sum) in sums.iter().enumerate() {
+            let exact: f64 = kept.iter().map(|v| v.powi(power as i32 + 1)).sum();
+            assert!(
+                (sum - exact).abs() <= 1e-12 * exact,
+                "power {}: {sum} vs {exact}",
+                power + 1
+            );
+        }
+        // The excluded eigenvalues would change theta1 by 2.84e-6: far
+        // more than the tolerance above, so the cutoff was applied.
+        let all: f64 = values.iter().sum();
+        assert!((all - sums[0]).abs() > 2e-6);
+        // Nothing above the cutoff.
+        assert_eq!(eigenvalue_power_sums_above(g, values.len(), 100.0).0, 0);
     }
 
     #[test]

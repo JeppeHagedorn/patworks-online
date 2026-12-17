@@ -82,8 +82,9 @@ pub fn vip_scores(model: &Pls) -> Vec<f64> {
 pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>> {
     check_matrix(x)?;
     check_width(x, model.x_mean.len())?;
-    let norm_b = dot(&model.coef, &model.coef).sqrt();
-    if !(norm_b.is_finite() && norm_b > 0.0) {
+    // Scaled 2-norm, as MATLAB's norm: no overflow for large finite entries.
+    let largest = model.coef.iter().fold(0.0_f64, |m, b| m.max(b.abs()));
+    if !(largest.is_finite() && largest > 0.0) {
         return Err(Error::new(
             "MATLAB:svd:matrixWithNaNInf",
             "The model's regression vector is zero or not finite (no stable component), \
@@ -100,7 +101,9 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
             }
         }
     }
-    let direction: Vec<f64> = model.coef.iter().map(|b| b / norm_b).collect();
+    let unit: Vec<f64> = model.coef.iter().map(|b| b / largest).collect();
+    let unit_norm = dot(&unit, &unit).sqrt();
+    let direction: Vec<f64> = unit.iter().map(|b| b / unit_norm).collect();
     let scores: Vec<f64> = (0..n).map(|i| dot(data.row(i), &direction)).collect();
     let tt = dot(&scores, &scores);
     // numpyPinv of the n-by-1 scores: t'/(t't), or zeros when t is zero.

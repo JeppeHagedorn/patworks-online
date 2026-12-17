@@ -20,8 +20,15 @@ export function niceTicks(min, max, target = 6) {
 }
 
 export function formatTick(value, step) {
-  const decimals = Math.max(0, Math.min(6, -Math.floor(Math.log10(step) + 1e-9)));
-  return value.toFixed(decimals);
+  const stepPower = Math.floor(Math.log10(step) + 1e-9);
+  // Steps below 1e-4 or above 1e6 (Q residuals of a near-exact fit, say):
+  // exponent notation, with as many digits as the step resolves.
+  if (stepPower < -4 || stepPower > 6) {
+    if (value === 0) return "0";
+    const digits = Math.floor(Math.log10(Math.abs(value)) + 1e-9) - stepPower;
+    return value.toExponential(Math.max(0, Math.min(6, digits)));
+  }
+  return value.toFixed(Math.max(0, -stepPower));
 }
 
 /** Pad a [min, max] range by a fraction of its span. */

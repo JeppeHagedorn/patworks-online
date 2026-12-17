@@ -186,12 +186,12 @@ pub fn jackson_mudholkar(eigenvalues: &[f64], confidence: f64) -> f64 {
 /// 3: all the parametric Q limits need. `None` when no eigenvalue passes (an
 /// exact fit), where PATworks' limits are NaN.
 ///
-/// Fast path: traces of the cross-product G on the smaller side (theta1 =
-/// tr G, theta2 = ||G||_F^2, theta3 = tr G^3, scaled) include the eigenvalues
-/// below the cutoff, which together add at most k x cutoff to theta1. When
-/// that bound is below 1e-10 theta1 (so far less for theta2 and theta3), the
-/// traces are used. Otherwise every eigenvalue of G is computed and the
-/// cutoff applied one by one, exactly as PATworks does.
+/// The eigenvalues are those of the cross-product G of the centred residuals
+/// on the smaller side, divided by N - 1. G is reduced to tridiagonal form T;
+/// the power sums of all eigenvalues are traces of T, T^2 and T^3, and the
+/// few eigenvalues at or below the cutoff (counted by Sturm sequence) are
+/// found by bisection and subtracted, so the cutoff applies eigenvalue by
+/// eigenvalue, exactly as in PATworks, without computing the others.
 fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
     let (n, p) = (residual.rows, residual.cols);
     let mean = residual.column_means();
@@ -206,9 +206,7 @@ fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
     if n <= p {
         for i in 0..n {
             for j in 0..=i {
-                let v = dot(c.row(i), c.row(j));
-                g[i * k + j] = v;
-                g[j * k + i] = v;
+                g[i * k + j] = dot(c.row(i), c.row(j));
             }
         }
     } else {
@@ -221,14 +219,9 @@ fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
                 }
             }
         }
-        for i in 0..k {
-            for j in 0..i {
-                g[j * k + i] = g[i * k + j];
-            }
-        }
     }
+    // Only the lower triangle of g is filled: all the reduction reads.
     let scale = (n - 1) as f64;
-    let theta1 = (0..k).map(|i| g[i * k + i]).sum::<f64>() / scale;
     let x_mean = x.column_means();
     let total: f64 = (0..x.cols)
         .map(|j| {
@@ -238,31 +231,17 @@ fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
                 / (x.rows - 1) as f64
         })
         .sum();
+    // PATworks keeps the eigenvalues above 1e-12 times the total variance.
     let cutoff = 1e-12 * total;
-    if !(k as f64 * cutoff < 1e-10 * theta1) {
-        // Eigenvalues near the cutoff could matter: apply it one by one.
-        let kept: Vec<f64> = crate::topsvd::symmetric_eigenvalues(g, k)
-            .into_iter()
-            .map(|l| l / scale)
-            .filter(|l| *l > cutoff)
-            .collect();
-        if kept.is_empty() {
-            return None;
-        }
-        let power = |j: i32| kept.iter().map(|l| l.powi(j)).sum::<f64>();
-        return Some([power(1), power(2), power(3)]);
+    let (kept, sums) = crate::topsvd::eigenvalue_power_sums_above(g, k, cutoff * scale);
+    if kept == 0 {
+        return None;
     }
-    let theta2 = g.iter().map(|v| v * v).sum::<f64>() / (scale * scale);
-    // tr G^3 = sum_ij (G^2)_ij G_ij with (G^2)_ij = <G_i, G_j> (G symmetric).
-    let mut cube = 0.0;
-    for i in 0..k {
-        let gi = &g[i * k..(i + 1) * k];
-        cube += dot(gi, gi) * gi[i];
-        for j in 0..i {
-            cube += 2.0 * dot(gi, &g[j * k..(j + 1) * k]) * gi[j];
-        }
-    }
-    Some([theta1, theta2, cube / (scale * scale * scale)])
+    Some([
+        sums[0] / scale,
+        sums[1] / (scale * scale),
+        sums[2] / (scale * scale * scale),
+    ])
 }
 
 /// Jackson-Mudholkar limit from theta1..3 (see `jackson_mudholkar`).

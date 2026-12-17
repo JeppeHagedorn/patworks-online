@@ -1110,10 +1110,14 @@ function update() {
     const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
     const undefinedLimits = [
       ...(Number.isFinite(result.outliers.limits.t2) ? [] : ["T²"]),
+      ...(Number.isFinite(result.outliers.limits.t2Calibration) || !Number.isFinite(result.outliers.limits.t2) ? [] : ["calibration T²"]),
       ...(Number.isFinite(result.outliers.limits.q) ? [] : ["Q (the calibration residuals are numerically zero)"]),
     ];
     $("outliers-hint").textContent =
-      `The ${lv}-LV PLS model; dashed lines are 95 % limits (T² for a calibration and for a new ${info().noun}, Q by Jackson–Mudholkar). ` +
+      `The ${lv}-LV PLS model; dashed lines are 95 % limits (${[
+        ...(Number.isFinite(result.outliers.limits.t2) ? [`T² for a calibration and for a new ${info().noun}`] : []),
+        ...(Number.isFinite(result.outliers.limits.q) ? ["Q by Jackson–Mudholkar"] : []),
+      ].join(", ") || "none here"}). ` +
       (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
       (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
       (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
