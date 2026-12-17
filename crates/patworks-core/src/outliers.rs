@@ -40,7 +40,7 @@ pub enum Latent<'a> {
 }
 
 impl Latent<'_> {
-    fn input_width(&self) -> usize {
+    pub(crate) fn input_width(&self) -> usize {
         match self {
             Latent::Pca(m) => m.mean.len(),
             Latent::Pls(m) => m.x_mean.len(),
@@ -68,7 +68,7 @@ impl Latent<'_> {
         }
     }
 
-    fn scores(&self, x: &Mat) -> Result<Mat> {
+    pub(crate) fn scores(&self, x: &Mat) -> Result<Mat> {
         match self {
             Latent::Pca(m) => m.transform(x),
             Latent::Pls(m) => m.transform(x),
@@ -78,7 +78,7 @@ impl Latent<'_> {
     }
 
     /// X minus its reconstruction from the model's scores.
-    fn residual(&self, x: &Mat) -> Result<Mat> {
+    pub(crate) fn residual(&self, x: &Mat) -> Result<Mat> {
         let scores = self.scores(x)?;
         let rebuilt = match self {
             Latent::Pca(m) => m.inverse_transform(&scores)?,
@@ -122,7 +122,7 @@ impl Latent<'_> {
     }
 
     /// Score variances (N - 1 divisor) of the calibration rows.
-    fn score_variances(&self) -> Vec<f64> {
+    pub(crate) fn score_variances(&self) -> Vec<f64> {
         match self {
             Latent::Pca(m) => m.explained_variance.clone(),
             Latent::Pls(m) => column_variances(&m.x_scores),
@@ -168,7 +168,7 @@ impl Latent<'_> {
 }
 
 /// Column variances with an N - 1 divisor (PLS score variances, as PCA's).
-fn column_variances(t: &Mat) -> Vec<f64> {
+pub(crate) fn column_variances(t: &Mat) -> Vec<f64> {
     (0..t.cols)
         .map(|c| {
             let column = t.column(c);
@@ -190,7 +190,7 @@ fn check_calibration(xcal: &Mat) -> Result<()> {
     Ok(())
 }
 
-fn check_confidence(confidence: f64) -> Result<()> {
+pub(crate) fn check_confidence(confidence: f64) -> Result<()> {
     if !(confidence > 0.0 && confidence < 1.0) {
         return Err(Error::new(
             "patworks:outliers:InvalidConfidence",
@@ -200,7 +200,7 @@ fn check_confidence(confidence: f64) -> Result<()> {
     Ok(())
 }
 
-fn row_sums_of_squares(x: &Mat) -> Vec<f64> {
+pub(crate) fn row_sums_of_squares(x: &Mat) -> Vec<f64> {
     (0..x.rows).map(|i| dot(x.row(i), x.row(i))).collect()
 }
 
@@ -563,7 +563,7 @@ impl Leverage {
 /// unit diagonal first (the result does not depend on the scale of the
 /// components), then Gauss-Jordan with partial pivoting. `None` only for an
 /// exactly zero pivot or a non-finite result, as PATworks' `rcond(G) == 0`.
-fn invert_spd(a: &[f64], k: usize) -> Option<Vec<f64>> {
+pub(crate) fn invert_spd(a: &[f64], k: usize) -> Option<Vec<f64>> {
     let d: Vec<f64> = (0..k).map(|i| a[i * k + i]).collect();
     if d.iter().any(|v| !(*v > 0.0) || !v.is_finite()) {
         return None;
