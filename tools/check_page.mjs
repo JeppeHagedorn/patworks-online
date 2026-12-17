@@ -3807,13 +3807,14 @@ await broken.close();
   );
   await nw.context().close();
 
-  // 7: a study with groups of equal size: whole groups are shuffled (pw.permutationTest's groups: true),
-  // and the library's advice is put in the page's terms.
-  {
-    const beerJson = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
+  // 7: a study with groups of equal size: from 7 groups on, whole groups are shuffled (pw.permutationTest's
+  // groups: true); with fewer (k groups have only k! orders) rows are shuffled one by one, and the card says
+  // why. The library's advice is put in the page's terms.
+  const beerJson = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
+  for (const [count, size] of [[8, 5], [2, 20]]) {
     const lines = [["id", "role", "batch", "extract (% Plato)", ...beerJson.axis].join(",")];
-    beerJson.calibration.X.forEach((x, i) => lines.push([`C${i + 1}`, "calibration", `B${Math.floor(i / 5)}`, beerJson.calibration.y[i], ...x].join(",")));
-    beerJson.test.X.forEach((x, i) => lines.push([`T${i + 1}`, "test", `B${8 + Math.floor(i / 5)}`, beerJson.test.y[i], ...x].join(",")));
+    beerJson.calibration.X.forEach((x, i) => lines.push([`C${i + 1}`, "calibration", `B${Math.floor(i / size)}`, beerJson.calibration.y[i], ...x].join(",")));
+    beerJson.test.X.forEach((x, i) => lines.push([`T${i + 1}`, "test", `B${count + Math.floor(i / size)}`, beerJson.test.y[i], ...x].join(",")));
     const gp = await (await browser.newContext({ ...devices["iPad (gen 7) landscape"] })).newPage();
     gp.on("pageerror", (error) => errors.push(`checks groups: ${error.message}`));
     await ready(gp, `${origin}/?lv=4`);
@@ -3826,21 +3827,64 @@ await broken.close();
     await gp.selectOption("#perm-count", "99");
     await runCheck(gp, "#perm-run");
     const grouped = (await checks(gp)).permutation.data;
-    const groupedApi = await gp.evaluate(async () => {
-      const pw = await import(new URL("patworks.js", location.href).href);
-      await pw.load();
-      const cal = (await pw.datasets.load("beer")).role("calibration");
-      const data = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `B${Math.floor(i / 5)}`), groupName: "batch" });
-      const r = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), data, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 99, seed: 2300, groups: true });
-      return { pValue: r.pValue, nulls: Array.from(r.nullStatistics), units: r.numPermutationUnits };
-    });
-    const text = await gp.textContent("#perm-text");
-    check(
-      "checks groups: 8 batches of 5 are shuffled whole (= pw.permutationTest with groups: true), and said so in the page's terms",
-      [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /do not keep a group together/.test(text), /method: "groups"/.test(text)],
-      [true, groupedApi.pValue, true, 8, true, true, false],
+    const groupedApi = await gp.evaluate(
+      async ([size, whole]) => {
+        const pw = await import(new URL("patworks.js", location.href).href);
+        await pw.load();
+        const cal = (await pw.datasets.load("beer")).role("calibration");
+        const data = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `B${Math.floor(i / size)}`), groupName: "batch" });
+        const r = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), data, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 99, seed: 2300, ...(whole ? { groups: true } : {}) });
+        return { pValue: r.pValue, nulls: Array.from(r.nullStatistics), units: r.numPermutationUnits };
+      },
+      [size, count >= 7],
     );
+    const text = await gp.textContent("#perm-text");
+    if (count >= 7) {
+      check(
+        "checks groups: 8 batches of 5 are shuffled whole (= pw.permutationTest with groups: true), and said so in the page's terms",
+        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /do not keep a group together/.test(text), /method: "groups"/.test(text)],
+        [true, groupedApi.pValue, true, 8, true, true, false],
+      );
+    } else {
+      check(
+        "checks groups: 2 batches of 20 (2 orders only) are not shuffled whole: rows one by one (= the API without groups), the reason and the caveat said",
+        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), /only 2 groups \(batch\): 2 groups have 2 orders, so a test that keeps them together cannot give p below about 1\/2/.test(text), /replicates within a group make this p optimistic/.test(text), /does not clearly beat chance/.test(text)],
+        [false, groupedApi.pValue, true, true, true, false],
+      );
+    }
     await gp.context().close();
+  }
+
+  // N1: a fit that fails (too few variables left) does not leave the card waiting: Use this window stays
+  // available, and it recovers.
+  {
+    const fp = await (await browser.newContext({ ...devices["iPad (gen 7) landscape"] })).newPage();
+    fp.on("pageerror", (error) => errors.push(`checks failed fit: ${error.message}`));
+    await ready(fp, `${origin}/?lv=4&from=1100&to=2250`);
+    await fp.locator("#checks-panel > summary").tap();
+    await fp.waitForFunction(() => globalThis.patworksModelChecks);
+    await fp.locator("#curation-form-panel summary").tap();
+    await fp.fill("#range-from", "1110");
+    await fp.fill("#range-to", "1300");
+    await fp.locator("#exclude-range-button").tap();
+    await runCheck(fp, "#ipls-run");
+    await runCheck(fp, "#grid-run");
+    const offered = await fp.textContent("#ipls-use");
+    await fp.fill("#window-to", "1300");
+    await fp.locator("#window-to").press("Tab");
+    check(
+      "checks: after a fit that fails, nothing waits for it: no refit note, Use this window and Apply stay available",
+      [await fp.isVisible("#error"), await fp.textContent("#check-ipls-stale"), await fp.isEnabled("#ipls-use"), await fp.locator('#grid-table tr[data-token="msc"] button').isEnabled()],
+      [true, "", true, true],
+    );
+    await fp.locator("#ipls-use").tap();
+    const [, from, to] = /\((\d+)–(\d+) nm\)/.exec(offered);
+    check(
+      "checks: Use this window then recovers the page",
+      [await fp.isVisible("#error"), await fp.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to]), (await checks(fp)).intervals.stale],
+      [false, [Number(from), Number(to)], true],
+    );
+    await fp.context().close();
   }
 
   // Blind mode: the checks run, receive calibration rows only, log nothing and show no test number.

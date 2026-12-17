@@ -21,6 +21,10 @@ import { Chart, padded } from "./plot.js";
 
 export const PERMUTATION_SEED = 2300; // patworks.js's default, shown on the page
 const MAX_INTERVALS = 3; // forward combination: at most this many windows
+// Whole groups are shuffled only from 7 groups on: 7! = 5040 orders (6! = 720 is
+// under 1000), so the test can resolve p down to 1/1000 and below.
+export const MIN_GROUPS_EXCHANGED = 7;
+const factorial = (k) => (k <= 1 ? 1 : k * factorial(k - 1));
 
 const $ = (id) => document.getElementById(id);
 const fixed = (value, digits = 4) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
@@ -291,11 +295,14 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     const count = Number($("perm-count").value);
     const rechoose = rechoosing(model);
     const components = Array.from({ length: model.maxComponents }, (_, k) => k + 1);
-    // Groups (batches) of equal size are shuffled whole; the API cannot exchange groups of different sizes.
+    // Groups (batches) are shuffled whole when they are of equal size (the API cannot exchange
+    // groups of different sizes) and there are at least MIN_GROUPS_EXCHANGED of them: k groups
+    // have only k! orders, so a test that keeps them together cannot give p below about 1/k!.
     const data = model.calibration;
     const sizes = new Map();
     for (const g of data.groups ?? []) sizes.set(g, (sizes.get(g) ?? 0) + 1);
-    const groups = sizes.size > 1 && new Set(sizes.values()).size === 1;
+    const equalSizes = sizes.size > 1 && new Set(sizes.values()).size === 1;
+    const groups = equalSizes && sizes.size >= MIN_GROUPS_EXCHANGED;
     const options = `numPermutations: ${count}, seed: ${PERMUTATION_SEED}${groups ? ", groups: true" : ""}`;
     const code = [
       `// Permutation test of the model on screen: calibration rows only (no test row is read).`,
@@ -318,7 +325,7 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       { steps: model.template.steps, pre: model.modelPre, model: model.modelStep, components, rechoose, groups, cv: model.cv, numPermutations: count, seed: PERMUTATION_SEED },
       model,
       code,
-      { unit: "shuffles", groupNames: sizes.size, groupName: data.groupName },
+      { unit: "shuffles", groupNames: sizes.size, groupName: data.groupName, equalSizes },
     );
   }
 
@@ -425,9 +432,11 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       : `the RMSECV of the model with ${m.lv} LV, the same count in every shuffle (this tests that one model; if its count was picked from the RMSECV curve, choosing it again in every shuffle is the honest test)`;
     const shuffled = r.data.groups
       ? `whole groups (${r.groupName ?? "group"}: ${plural(r.data.numPermutationUnits, "group")} of equal size) are shuffled, so replicates stay together`
-      : r.groupNames > 1
+      : r.groupNames > 1 && !r.equalSizes
         ? `rows are shuffled one by one, because the groups (${r.groupName ?? "group"}) differ in size and only groups of equal size can be exchanged whole, so replicates within a group make p optimistic`
-        : "rows are shuffled one by one";
+        : r.groupNames > 1
+          ? `rows are shuffled one by one, because there are only ${r.groupNames} groups (${r.groupName ?? "group"}): ${r.groupNames} groups have ${factorial(r.groupNames)} orders, so a test that keeps them together cannot give p below about 1/${factorial(r.groupNames)} (whole groups are shuffled from ${MIN_GROUPS_EXCHANGED} groups on); replicates within a group make this p optimistic`
+          : "rows are shuffled one by one";
     $("perm-text").textContent =
       `Calibration cross-validation only. Real responses: ${fixed(observedStatistic)}${unit}; ` +
       `p = (1 + ${extremeCount}) / (1 + ${numPermutations}) = ${pValue.toPrecision(3)}` +

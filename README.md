@@ -1740,9 +1740,13 @@ writing code:
   histogram with the real one marked, p = (1 + shuffles at least as good) /
   (1 + shuffles), and one sentence reading it. Rows are shuffled one by one;
   in a study with groups (a batch column) of equal size, whole groups are
-  shuffled (`groups: true`), so replicates stay together. Groups of
-  different sizes cannot be exchanged whole, and the card then says that
-  replicates within a group make p optimistic.
+  shuffled (`groups: true`), so replicates stay together, but only from 7
+  groups on: k groups have only k! orders, so a test that keeps them
+  together cannot give p below about 1/k! (2 groups: 1/2; 6 groups: 1/720),
+  and 7! = 5040 is the first that resolves 1/1000. With fewer groups, or
+  groups of different sizes (which cannot be exchanged whole), rows are
+  shuffled one by one and the card says why and that replicates within a
+  group make p optimistic.
 - **Interval PLS** (5, 10 or 20 intervals of the window; best single interval,
   or forward combination of up to 3): `pw.intervalPLSSearch` /
   `pw.multiIntervalPLSSearch` with the page's preprocessing (applied to the
@@ -1809,9 +1813,9 @@ nominal rates.
 `tools/check_page.mjs` checks the card against the same API calls made in
 the page (p-values with and without choosing again and with whole groups,
 every shuffled RMSECV, every interval's scores, the forward choice, every
-grid score), with excluded rows and variables, in blind mode, Stop, a
-worker that cannot load, a study opened during a run, the stale and pending
-marking, the window buttons' labels, and that *Use this window* and *Apply*
+grid score), with excluded rows and variables, with 8 and 2 groups, in blind
+mode, Stop, a worker that cannot load, a study opened during a run, the
+stale and pending marking (also after a fit that fails), the window buttons' labels, and that *Use this window* and *Apply*
 give the model and tiles the card promised.
 
 ## Classification: PLS-DA

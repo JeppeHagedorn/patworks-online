@@ -2177,6 +2177,7 @@ async function compute() {
     pcaComponents: PCA_COMPONENTS,
   };
   const mine = ++revision;
+  fitting = mine;
   modelChecks?.refresh(); // the settings now differ from the model shown
   const request = {
     preprocess: state.preprocess,
@@ -2195,6 +2196,7 @@ async function compute() {
     const left = study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length;
     if (left < MIN_WINDOW_COLUMNS) {
       setBusy(false);
+      fitFailed(mine);
       showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
       return false;
     }
@@ -2206,12 +2208,14 @@ async function compute() {
   } catch (error) {
     if (mine !== revision || error instanceof Superseded) return "superseded";
     setBusy(false);
+    fitFailed(mine);
     showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
     return false;
   }
   if (mine !== revision) return "superseded";
   result = next;
   result.request = request;
+  if (fitting === mine) fitting = 0;
   drawnResults++;
   showError(null);
   update();
@@ -2392,8 +2396,8 @@ function checkedModel() {
     key: `${info().key}|${modelKey()}`,
     // What the preprocessing comparison depends on: everything but the preprocessing and the count.
     gridKey: JSON.stringify([info().key, shown.from, shown.to, cvOptions(), ids, ranges, modelStep]),
-    // A newer fit is asked for (the settings above differ from the model shown).
-    pending: result.request?.revision !== revision,
+    // A fit of newer settings is under way (not one that failed: the model shown then stays).
+    pending: fitting !== 0,
     // The window the page's window controls would set, and the one asked for now.
     windowFor,
     requestedWindow: [state.from, state.to],
@@ -2451,6 +2455,13 @@ function checkCandidates() {
 
 let modelChecks = null;
 let modelChecksLoading = null;
+// The revision of the fit under way (0: none). A fit that fails clears it, so
+// the Model checks card does not wait for a model that will not come.
+let fitting = 0;
+function fitFailed(mine) {
+  if (fitting === mine) fitting = 0;
+  modelChecks?.refresh();
+}
 
 /**
  * The Model checks card loads its module (model-checks.js) when first
