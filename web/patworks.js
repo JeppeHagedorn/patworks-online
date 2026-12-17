@@ -1006,6 +1006,18 @@ export function step(name, options = {}) {
   }
   // Typed arrays (an axis, a reference spectrum) as plain lists, nested too.
   const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : Array.isArray(value) ? value.map(plain) : value);
+  // Steps reach the engine as JSON, where NaN and ±Infinity become null,
+  // which the engine reads as "not given": refuse them rather than let an
+  // option silently take its default.
+  const nonFinite = (value, path) => {
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new PatworksError("INVALID_OPTION", `Option ${path} of ${name} is ${value}; step options must be finite numbers (JSON cannot carry ${value}, so it would silently become the default).`);
+    }
+    if (Array.isArray(value)) value.forEach((v, i) => nonFinite(v, `${path}[${i}]`));
+    else if (ArrayBuffer.isView(value)) Array.from(value).forEach((v, i) => nonFinite(v, `${path}[${i}]`));
+    else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) nonFinite(v, `${path}.${k}`);
+  };
+  for (const [key, value] of Object.entries(options)) nonFinite(value, key);
   return Object.freeze({ op: name, version: 1, ...Object.fromEntries(Object.entries(options).map(([k, v]) => [k, plain(v)])) });
 }
 

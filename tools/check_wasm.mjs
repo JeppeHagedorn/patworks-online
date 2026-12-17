@@ -1349,6 +1349,26 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   check("…and the module still fits SNV-PLS afterwards", after.coef.length === cal.cols ? 0 : 1, 0);
   after.dispose();
 }
+// Step options travel as JSON, where NaN and Infinity become null (= the
+// default): pw.step refuses them instead.
+{
+  console.log("\nnon-finite step options");
+  for (const [label, make] of [
+    ["savgol window Infinity", () => pw.savgol({ window: Infinity })],
+    ["msc weights with NaN", () => pw.msc({ weights: [1, NaN] })],
+    ["selectRange start -Infinity", () => pw.selectRange({ start: -Infinity, end: 5 })],
+    ["step() nested object", () => pw.step("SNV", { extra: { a: NaN } })],
+  ]) {
+    let code = "accepted";
+    try {
+      make();
+    } catch (error) {
+      code = error.code;
+    }
+    check(`pw.step refuses ${label}: INVALID_OPTION`, code === "INVALID_OPTION" ? 0 : 1, 0);
+  }
+  check("finite options still pass (savgol window 15)", pw.savgol({ window: 15 }).window === 15 ? 0 : 1, 0);
+}
 console.log("");
 
 if (failures) {
