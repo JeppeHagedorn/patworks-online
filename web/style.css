@@ -289,3 +289,4 @@ footer strong { color: var(--ink); font-weight: 600; }
 }
 /* Long ids from files (in hints, the selection, the curation panel) wrap instead of widening the page. */
 .hint, .card-head > div, .selection p { min-width: 0; overflow-wrap: anywhere; }
+.curation .code-status, #file-status, #storage-warning { overflow-wrap: anywhere; }

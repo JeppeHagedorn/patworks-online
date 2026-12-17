@@ -959,7 +959,7 @@ check(
     blindAfterForge.includes(genuineBlind),
     blindAfterForge.some((t) => /nothing excluded: sample excluded after test results were seen.*from forged\.json; differs/.test(t)),
     /2 entries of its logs differ from this browser's entries of the same time/.test(forgedStatus),
-    JSON.parse(await rv.evaluate(() => localStorage.getItem("patworks-online:beer:curation"))).log.some((e) => e.id === "C7" && e.testSeen === true && e.reason === "after the test set" && !e.imported),
+    JSON.parse(await rv.evaluate(() => localStorage.getItem("patworks-online:beer:curation:v2"))).log.some((e) => e.id === "C7" && e.testSeen === true && e.reason === "after the test set" && !e.imported),
   ],
   [true, true, true, true, true, true],
 );
@@ -968,17 +968,23 @@ flood.curation.log = Array.from({ length: 1000 }, (_, i) => ({ at: `2999-01-01T0
 flood.blind.exposures = Array.from({ length: 1000 }, (_, i) => ({ at: `2999-01-01T00:00:${String(i % 60).padStart(2, "0")}.${String(i).padStart(3, "0")}Z`, how: "locked", model: `m${i}`, key: `k${i}` }));
 const floodStatus = await openIn(rv, "flood.json", flood);
 check(
-  "review 2: a file with future-dated entries is refused whole and pushes nothing out of either log",
-  [(await curationLines(rv)).includes(genuineCuration), (await blindLines(rv)).includes(genuineBlind), (await curationLines(rv)).some((t) => /2999|12\/31\/98|1\/1\/99/.test(t)), /^flood\.json was not opened: its curation log holds entries dated after tomorrow .*Nothing changed\.$/.test(floodStatus)],
-  [true, true, false, true],
+  "review 2: future-dated entries are taken, marked as dated ahead, and push nothing out of either log",
+  [
+    /^Opened flood\.json/.test(floodStatus),
+    (await curationLines(rv)).includes(genuineCuration),
+    (await blindLines(rv)).includes(genuineBlind),
+    (await curationLines(rv)).filter((t) => /from flood\.json; dated ahead of this device's clock\)/.test(t)).length,
+    (await blindLines(rv)).filter((t) => /from flood\.json; dated ahead of this device's clock\)/.test(t)).length,
+  ],
+  [true, true, true, 1000, 1000],
 );
 const past = structuredClone(genuine);
 past.curation.log = Array.from({ length: 1500 }, (_, i) => ({ at: new Date(Date.UTC(2020, 0, 1) + i * 1000).toISOString(), action: "restored", id: "C1", reason: "", testSeen: false }));
 const pastStatus = await openIn(rv, "past.json", past);
 check(
-  "review 2: a file that would add more than 1000 entries to a log is refused whole; every entry of this browser stays",
-  [/^past\.json was not opened: its curation log would add more than 1000 entries/.test(pastStatus), (await curationLines(rv)).filter((t) => /from past\.json/.test(t)).length, (await curationLines(rv)).includes(genuineCuration)],
-  [true, 0, true],
+  "review 2: a file with 1500 entries is taken whole (no count limit); every entry of this browser stays",
+  [/^Opened past\.json/.test(pastStatus), (await curationLines(rv)).filter((t) => /from past\.json/.test(t)).length, (await curationLines(rv)).includes(genuineCuration)],
+  [true, 1500, true],
 );
 const widened = structuredClone(genuine);
 widened.settings.excluded = [...widened.settings.excluded, { id: "C20", reason: "colleague's" }];
@@ -1030,7 +1036,7 @@ check("review 4: tab B starts blind from storage", await tabB.textContent("#tile
 await tabA.locator("#reveal").tap();
 await tapIn(tabB, "predicted", "cal", 6);
 await tabB.locator("#exclude-sample").tap();
-const storedTabs = await tabB.evaluate(() => ({ curation: JSON.parse(localStorage.getItem("patworks-online:beer:curation")), exposures: JSON.parse(localStorage.getItem("patworks-online:beer:exposures")) }));
+const storedTabs = await tabB.evaluate(() => ({ curation: JSON.parse(localStorage.getItem("patworks-online:beer:curation:v2")), exposures: JSON.parse(localStorage.getItem("patworks-online:beer:exposures:v2")) }));
 check(
   "review 4: an exclusion in tab B after tab A unblinded counts as after seeing the test set, in both logs",
   [storedTabs.curation.log.find((e) => e.id === "C7")?.testSeen, storedTabs.exposures.exposures.map((e) => e.how).filter((how) => how !== "seen after locking")],
@@ -1130,7 +1136,7 @@ for (const [label, options] of [["iPad portrait", { viewport: { width: 1024, hei
     const at = (k) => new Date(Date.UTC(2026, 0, 1, 0, 0, k)).toISOString();
     const log = Array.from({ length: 30 }, (_, k) => ({ at: at(k), action: "excluded", id: `C${k + 1}`, reason: k === 3 ? "x".repeat(200) : `reason ${k}`, testSeen: false }));
     log.push({ at: at(40), action: "variables excluded", range: [1380, 1520], reason: "", testSeen: false }, { at: at(41), action: "variables excluded", range: [1900, 1950], reason: "", testSeen: false });
-    localStorage.setItem("patworks-online:beer:curation", JSON.stringify({ log }));
+    localStorage.setItem("patworks-online:beer:curation:v2", JSON.stringify({ log }));
   });
   await sz.reload();
   await sz.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
@@ -1212,7 +1218,7 @@ const exclude2 = async (target, id, reason = "") => {
   await target.locator("#exclude-id-button").click();
   await idle(target);
 };
-const storedOf = (target, kind) => target.evaluate((k) => JSON.parse(localStorage.getItem(`patworks-online:beer:${k}`) ?? "null"), kind);
+const storedOf = (target, kind) => target.evaluate((k) => JSON.parse(localStorage.getItem(`patworks-online:beer:${k}:v2`) ?? "null"), kind);
 // 1: a colleague's file for the same model does not stand in for this browser's own record.
 const user = await r2Context.newPage();
 user.on("pageerror", (error) => errors.push(`review2: ${error.message}`));
@@ -1282,8 +1288,8 @@ const curationBefore = (await storedOf(user, "curation")).log;
 const exposuresBefore = await storedOf(user, "exposures");
 await user.evaluate(([c, x]) => {
   // A stale write from another tab: the newest entry of each log missing.
-  localStorage.setItem("patworks-online:beer:curation", JSON.stringify({ log: c.slice(0, -1) }));
-  localStorage.setItem("patworks-online:beer:exposures", JSON.stringify({ ...x, exposures: x.exposures.slice(0, -1) }));
+  localStorage.setItem("patworks-online:beer:curation:v2", JSON.stringify({ log: c.slice(0, -1) }));
+  localStorage.setItem("patworks-online:beer:exposures:v2", JSON.stringify({ ...x, exposures: x.exposures.slice(0, -1) }));
 }, [curationBefore, exposuresBefore]);
 await holder.waitForTimeout(800);
 await user.waitForTimeout(400);
@@ -1339,7 +1345,7 @@ check(
     (await fu.evaluate(() => globalThis.patworksPage.numbers())).excludedIds,
     /C7 was not excluded: this browser's storage is full or unavailable/.test(await fu.textContent("#curation-status")),
     await fu.isVisible("#storage-warning"),
-    /did not store the curation log.*Save analysis now/.test(await fu.textContent("#storage-warning")),
+    /did not store the (curation|blind-mode) log.*Save analysis now/.test(await fu.textContent("#storage-warning")),
   ],
   [[], true, true, true],
 );
@@ -1369,6 +1375,7 @@ longRows[1][0] = "Z".repeat(150);
 longRows[2][0] = "-3";
 longRows[3][0] = "-1+2";
 longRows[4][0] = "+0.5";
+longRows[5][0] = "'x";
 await ui.setInputFiles("#spectra-open", { name: "long-ids.csv", mimeType: "text/csv", buffer: Buffer.from(longRows.map((cells) => cells.join(",")).join("\n")) });
 await ui.waitForFunction(() => /^Opened long-ids\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
 await idle(ui);
@@ -1390,8 +1397,10 @@ const small2 = await ui.evaluate(() =>
 check("review2 8: every curation control is at least 44 px tall on an iPad", small2, []);
 await ui.locator("#export-panel summary").tap();
 const [signed2] = await Promise.all([ui.waitForEvent("download"), ui.locator('button[data-export="predictions"]').tap()]);
-const signedIds = parseCsv(await readFile(await signed2.path(), "utf8")).records.map((r) => r.id).slice(0, 4);
-check("review2 9: signed plain numbers stay as they are, a signed expression gets the apostrophe", signedIds, ["Z".repeat(150), "-3", "'-1+2", "+0.5"]);
+const signedIds = parseCsv(await readFile(await signed2.path(), "utf8")).records.map((r) => r.id).slice(0, 5);
+check("review2 9: signed plain numbers stay as they are, a signed expression gets the apostrophe (an apostrophe one more)", signedIds, ["Z".repeat(150), "-3", "'-1+2", "+0.5", "''x"]);
+const undo = (cell) => (/^'[=+\-@\t\r']/.test(cell) ? cell.slice(1) : cell);
+check("review3 F: removing the first apostrophe before those characters gives every id back", signedIds.map(undo), ["Z".repeat(150), "-3", "-1+2", "+0.5", "'x"]);
 check("review2 9: the README documents it", /`-3` and `\+0\.5` are written as they are/.test(readFileSync(join(root, "README.md"), "utf8")), true);
 await uiContext.close();
 const unitContext = await browser.newContext();
@@ -1399,6 +1408,245 @@ const un = await unitContext.newPage();
 await ready(un, `${origin}/?lv=4`);
 check("review2 10: the range fields' accessible names carry the unit", [await un.getAttribute("#range-from", "aria-label"), await un.getAttribute("#range-to", "aria-label")], ["Exclude variables from (nm)", "Exclude variables to (nm)"]);
 await unitContext.close();
+
+// ------------------------------------------------------------------
+// Third review of curation (each of these failed on 59d638d).
+/** Fill this origin's storage, then free about `room` characters. */
+const fillStorage = (target, room = 0) =>
+  target.evaluate((room) => {
+    let n = 0;
+    for (const size of [1000000, 100000, 10000, 1000, 100, 10, 1]) {
+      const chunk = "x".repeat(size);
+      try {
+        for (;;) localStorage.setItem(`junk${n++}`, chunk);
+      } catch {}
+    }
+    if (room) {
+      for (let i = 0; i < n; i++) {
+        const value = localStorage.getItem(`junk${i}`);
+        if (value && value.length >= room + 10) {
+          localStorage.setItem(`junk${i}`, value.slice(room));
+          break;
+        }
+      }
+    }
+  }, room);
+const freeStorage = (target) => target.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("junk")).forEach((k) => localStorage.removeItem(k)));
+const storedV2 = (target, kind, studyKey = "beer") => target.evaluate(([k, s]) => JSON.parse(localStorage.getItem(`patworks-online:${s}:${k}:v2`) ?? "null"), [kind, studyKey]);
+const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.numbers().excludedIds);
+
+// A: a refused decision is kept nowhere: it does not come back when another tab writes.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tabOne = await context.newPage();
+  const tabTwo = await context.newPage();
+  for (const tab of [tabOne, tabTwo]) tab.on("pageerror", (error) => errors.push(`review3 A: ${error.message}`));
+  await ready(tabOne, `${origin}/?lv=4`);
+  await ready(tabTwo, `${origin}/?lv=4`);
+  await fillStorage(tabOne);
+  await exclude2(tabOne, "C7", "r".repeat(200));
+  const refused = /C7 was not excluded/.test(await tabOne.textContent("#curation-status"));
+  await fillStorage(tabTwo, 1000);
+  await exclude2(tabTwo, "C9");
+  await tabOne.waitForTimeout(1500);
+  await idle(tabOne);
+  check(
+    "review3 A: an exclusion refused for want of storage stays refused when another tab writes",
+    [refused, await excludedNow(tabOne), (await storedV2(tabOne, "curation")).log.map((e) => e.id), (await curationLines(tabOne)).some((t) => /^C7 excluded/.test(t))],
+    [true, ["C9"], ["C9"], false],
+  );
+  await freeStorage(tabOne);
+  await context.close();
+}
+// A, G: room for the curation entry but not the blind-mode entry: neither is kept.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`review3 A2: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  await fillStorage(tab, 200);
+  await exclude2(tab, "C7");
+  check(
+    "review3 A, G: after the reveal, with room for the curation entry only, the exclusion is refused and neither log keeps it",
+    [
+      await excludedNow(tab),
+      /C7 was not excluded/.test(await tab.textContent("#curation-status")),
+      ((await storedV2(tab, "curation"))?.log ?? []).length,
+      (await storedV2(tab, "exposures")).exposures.map((e) => e.how),
+      /exclusions and restores, and opening a saved analysis that would change the curation or add to the logs, are refused/.test(await tab.textContent("#storage-warning")),
+    ],
+    [[], true, 0, ["locked"], true],
+  );
+  // G: a curated file is not applied while storage is full.
+  await freeStorage(tab);
+  await exclude2(tab, "C11", "for the file");
+  const curatedFile = await saveFrom(tab);
+  await tab.locator('#curation-list button[data-key="restore:C11"]').click();
+  await idle(tab);
+  await fillStorage(tab);
+  const fullOpen = await openIn(tab, "curated.json", curatedFile);
+  check(
+    "review3 G: with storage full, a saved analysis that would change the curation is not opened; nothing changes",
+    [/^curated\.json was not opened: this browser's storage is full/.test(fullOpen), await excludedNow(tab), await tab.textContent("#tile-lv")],
+    [true, [], "4"],
+  );
+  await freeStorage(tab);
+  await context.close();
+}
+// B: a long genuine session's file opens anywhere; so does a colleague's with a fast clock.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`review3 B: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  await exclude2(tab, "C7", "long session");
+  const long = await saveFrom(tab);
+  const otherDevice = "ab".repeat(16);
+  long.blind.exposures = [
+    ...long.blind.exposures.map((e) => ({ ...e, device: otherDevice })),
+    ...Array.from({ length: 1003 }, (_, i) => ({ at: new Date(Date.now() - 3600e3 + i).toISOString(), seq: Date.now() - 3600e3 + i, device: otherDevice, how: "seen after locking", model: `model ${i}`, key: `key${i}` })),
+  ];
+  long.curation.log = long.curation.log.map((e) => ({ ...e, device: otherDevice }));
+  const fast = structuredClone(long);
+  const ahead = (iso) => new Date(Date.parse(iso) + 48 * 3600e3).toISOString();
+  fast.blind.exposures = fast.blind.exposures.map((e) => ({ ...e, at: ahead(e.at) }));
+  fast.curation.log = fast.curation.log.map((e) => ({ ...e, at: ahead(e.at) }));
+  const fresh = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const other = await fresh.newPage();
+  await ready(other, `${origin}/?lv=4`);
+  const longStatus = await openIn(other, "long.json", long);
+  check(
+    "review3 B: a file whose blind-mode log has more than 1000 entries opens, and every entry is taken",
+    [/^Opened long\.json/.test(longStatus), (await storedV2(other, "exposures")).exposures.filter((e) => e.imported === "long.json").length >= 1003, await excludedNow(other)],
+    [true, true, ["C7"]],
+  );
+  const fastContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const third = await fastContext.newPage();
+  await ready(third, `${origin}/?lv=4`);
+  const fastStatus = await openIn(third, "fast-clock.json", fast);
+  check(
+    "review3 B: a colleague's file from a clock two days fast opens, its entries marked as dated ahead",
+    [/^Opened fast-clock\.json/.test(fastStatus), await excludedNow(third), (await curationLines(third)).some((t) => /dated ahead of this device's clock/.test(t))],
+    [true, ["C7"], true],
+  );
+  await fastContext.close();
+  await fresh.close();
+  await context.close();
+}
+// C: a tab of an earlier version writing the old key loses nothing; an old log moves over.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`review3 C: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  await exclude2(tab, "C7", "new page");
+  const before = (await storedV2(tab, "exposures")).exposures;
+  const oldTab = await context.newPage();
+  await oldTab.goto(`${origin}/sw.js`); // any page of the origin: it writes as an old tab would
+  await oldTab.evaluate((entries) => {
+    const old = entries.filter((e) => e.how === "locked").map(({ at, how, model, key }) => ({ at, how, model, key }));
+    old.push({ at: new Date().toISOString(), how: "seen after locking", model: "written by an old tab", key: "old|tab" });
+    localStorage.setItem("patworks-online:beer:exposures", JSON.stringify({ audit: true, blind: true, revealed: true, exposures: old }));
+  }, before);
+  await tab.waitForTimeout(800);
+  const after = (await storedV2(tab, "exposures")).exposures;
+  check(
+    "review3 C: an old tab rewriting the old key loses nothing: the new log keeps every entry and takes the old tab's new one once",
+    [
+      before.every((e) => after.some((a) => JSON.stringify(a) === JSON.stringify(e))),
+      after.filter((e) => e.model === "written by an old tab").length,
+      after.filter((e) => e.how === "locked").length,
+      after.some((e) => /sample excluded after test results were seen/.test(e.how)),
+    ],
+    [true, 1, 1, true],
+  );
+  await context.close();
+  const migrateContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  await migrateContext.addInitScript(() => {
+    if (!localStorage.getItem("patworks-online:beer:exposures")) {
+      localStorage.setItem("patworks-online:beer:exposures", JSON.stringify({ audit: true, blind: true, revealed: true, exposures: [{ at: "2026-11-01T10:00:00.000Z", how: "locked", model: "from the live page", key: "live|1" }] }));
+    }
+  });
+  const migrated = await migrateContext.newPage();
+  await ready(migrated, `${origin}/?lv=4`);
+  await migrated.selectOption("#lv", "5");
+  check(
+    "review3 C: on its first start the page moves the live page's log to its own key",
+    [(await blindLines(migrated)).some((t) => /^from the live page: locked/.test(t)), (await storedV2(migrated, "exposures")).exposures.some((e) => e.model === "from the live page" && !e.imported)],
+    [true, true],
+  );
+  await migrateContext.close();
+}
+// D: entries a file brings back from this same browser are its own again.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`review3 D: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4&blind=1`);
+  await tab.locator("#reveal").click();
+  await tab.selectOption("#lv", "6");
+  const kept = await saveFrom(tab);
+  await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:exposures:v2"));
+  await tab.reload();
+  await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+  await idle(tab);
+  await openIn(tab, "kept.json", kept);
+  check(
+    "review3 D: after the stored log was lost, opening this browser's own file restores its entries as its own",
+    (await storedV2(tab, "exposures")).exposures.filter((e) => /6 LV/.test(e.model)).map((e) => [e.how, e.imported ?? "own"]),
+    [["seen after locking", "own"]],
+  );
+  await tab.evaluate(() => localStorage.clear());
+  await tab.reload();
+  await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+  await idle(tab);
+  await openIn(tab, "kept.json", kept);
+  check(
+    "review3 D: after storage was cleared (a new browser id) they come back marked as recorded elsewhere or before the reset",
+    (await blindLines(tab)).filter((t) => /6 LV/.test(t)).every((t) => /from kept\.json; recorded by another browser, or by this one before its storage was cleared/.test(t)),
+    true,
+  );
+  await context.close();
+}
+// E, F: an id over 300 characters is not excluded unlogged; a long id in the status wraps.
+{
+  const context = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`review3 E: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4`);
+  const [example3] = await Promise.all([tab.waitForEvent("download"), tab.locator("#script-example").tap()]);
+  const rows3 = (await readFile(await example3.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+  rows3[1][0] = "Y".repeat(301);
+  rows3[2][0] = "W".repeat(250);
+  await tab.setInputFiles("#spectra-open", { name: "very-long-ids.csv", mimeType: "text/csv", buffer: Buffer.from(rows3.map((cells) => cells.join(",")).join("\n")) });
+  await tab.waitForFunction(() => /^Opened very-long-ids\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  await tab.locator("#curation-form-panel summary").tap();
+  await tab.selectOption("#exclude-id", "Y".repeat(301));
+  await tab.locator("#exclude-id-button").tap();
+  await idle(tab);
+  check(
+    "review3 E: an id of 301 characters is refused, not excluded without a log entry",
+    [await excludedNow(tab), /its id has 301 characters, and the curation log records ids of at most 300/.test(await tab.textContent("#curation-status")), await tab.locator("#curation-log li").count()],
+    [[], true, 0],
+  );
+  await tab.selectOption("#exclude-id", "W".repeat(250));
+  await tab.locator("#exclude-id-button").tap();
+  await idle(tab);
+  check("review3 F: a 250-character id excluded: the status wraps, the page stays 1080 px wide", [(await excludedNow(tab)).length, await tab.evaluate(() => document.documentElement.scrollWidth)], [1, 1080]);
+  await context.close();
+}
+{
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  check(
+    "review3 F: the README's export note says which cells get the apostrophe and how to undo it, and no longer sends exports to fromCSV",
+    [/strip a leading apostrophe/.test(readme), /remove\nthe first character of a text cell only where it is an apostrophe followed by\n`=`, `\+`, `-`, `@`, a tab, a carriage return or another apostrophe/.test(readme), /`pw\.datasets\.fromCSV`\nreads spectra and cannot read them/.test(readme)],
+    [false, true, true],
+  );
+}
 
 // Locking while a newer fit is pending logs the model whose results were on
 // screen at the lock, then the new one when it arrives.

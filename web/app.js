@@ -118,7 +118,9 @@ const csvCell = (value) => {
   // A plain number with its sign (-3, +0.5, -1e3) is no formula; anything
   // else starting with these characters may be one (-1+2, -SUM(A1), =…, @…).
   const plainNumber = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(raw);
-  const text = /^[=+\-@\t\r]/.test(raw) && !plainNumber ? `'${raw}` : raw;
+  // A cell that starts with an apostrophe gets one more, so that removing
+  // the first apostrophe before any of these characters always gives it back.
+  const text = (/^[=+\-@\t\r]/.test(raw) && !plainNumber) || raw.startsWith("'") ? `'${raw}` : raw;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
@@ -298,11 +300,37 @@ const EXPOSURE_KINDS = new Set([
   "variables excluded after test results were seen",
   "variables restored after test results were seen",
 ]);
-// How many new entries one saved analysis may add to each log (a file with
-// more is refused). Entries this browser recorded are never dropped or changed.
-const MAX_IMPORTED = 1000;
-// A file's entries dated later than this ahead of the clock are refused.
+// A file's entries dated more than this ahead of this device's clock are
+// marked so (a colleague's clock may run fast); they are taken all the same.
 const FUTURE_SLACK_MS = 24 * 3600 * 1000;
+// Ids up to this length are logged (and so can be excluded).
+const MAX_ID = 300;
+
+/**
+ * This browser's id: a random token kept in storage and stamped on every
+ * log entry it records, so that entries a file brings back from this same
+ * browser (Save analysis, then open it after storage was full or cleared)
+ * are restored as its own. A browser whose storage was cleared gets a new
+ * id: its old entries then count as another browser's.
+ */
+let deviceId = null;
+function device() {
+  if (deviceId) return deviceId;
+  try {
+    deviceId = localStorage.getItem("patworks-online:device");
+  } catch {
+    deviceId = null;
+  }
+  if (!/^[0-9a-f]{32}$/.test(deviceId ?? "")) {
+    deviceId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    try {
+      localStorage.setItem("patworks-online:device", deviceId);
+    } catch {
+      // kept for this page only
+    }
+  }
+  return deviceId;
+}
 
 const cleanTime = (at) => (typeof at === "string" && Number.isFinite(Date.parse(at)) ? new Date(Date.parse(at)).toISOString() : null);
 
@@ -316,8 +344,11 @@ function withProvenance(clean, entry) {
   // Any string marks a copied entry, even an empty one (a file without a name).
   if (typeof entry.imported === "string" || entry.imported === true) clean.imported = (typeof entry.imported === "string" && cleanReason(entry.imported)) || "a file without a name";
   if (clean.imported && entry.conflict === true) clean.conflict = true;
-  // This browser's own order of its entries (see nextSeq).
+  // A copied entry dated more than a day ahead of this device's clock when it was copied.
+  if (clean.imported && entry.ahead === true) clean.ahead = true;
+  // This browser's own order of its entries (see nextSeq), and which browser recorded it.
   if (Number.isSafeInteger(entry.seq) && entry.seq > 0) clean.seq = entry.seq;
+  if (typeof entry.device === "string" && /^[0-9a-f]{32}$/.test(entry.device)) clean.device = entry.device;
   return clean;
 }
 
@@ -336,7 +367,12 @@ function nextSeq(...logs) {
   return Math.max(Date.now(), held + 1);
 }
 const provenanceText = (entry) =>
-  entry.imported ? ` (from ${entry.imported}${entry.conflict ? "; differs from this browser's entry of the same time, which is kept" : ""})` : "";
+  entry.imported
+    ? ` (from ${entry.imported}` +
+      `${entry.device && entry.device !== device() ? "; recorded by another browser, or by this one before its storage was cleared" : ""}` +
+      `${entry.ahead ? "; dated ahead of this device's clock" : ""}` +
+      `${entry.conflict ? "; differs from this browser's entry of the same time, which is kept" : ""})`
+    : "";
 
 /** A log entry as stored, or null when it is malformed. */
 function cleanEntry(entry) {
@@ -374,30 +410,31 @@ const mergeLogs = (...logs) => mergeHeld(logs, cleanEntry);
  * never change: a file entry with the same content as one held is already
  * there; one whose time and subject match a held entry but whose content
  * differs (a changed reason, testSeen cleared, another model) is kept beside
- * it, marked as a conflict. Every added entry names the file. A log that
- * could only be taken in part (malformed entries, entries dated more than a
- * day ahead, more than MAX_IMPORTED new entries in one file) is not taken
- * at all: `problem` says why, and the file is refused, so that whatever is
- * imported can be saved again in full.
+ * it, marked as a conflict. Every other entry is added, named after the
+ * file, and marked when it is dated more than a day ahead of this device's
+ * clock; entries this browser recorded itself (its id on them) come back as
+ * its own. A log with an entry this page cannot read is refused (`problem`),
+ * so that whatever is taken can be saved again in full.
  */
 function importLog(held, incoming, { clean, identity, from, what }) {
   const out = held.slice();
   const contents = new Set(held.map(contentOf));
   const identities = new Set(held.filter((e) => !e.imported).map(identity));
   const now = Date.now();
-  let added = 0;
+  const added = [];
   let conflicts = 0;
   if (incoming !== undefined && incoming !== null && !Array.isArray(incoming)) return { problem: `its ${what} is not a list` };
   for (const raw of incoming ?? []) {
-    const entry = raw && typeof raw === "object" ? clean({ ...raw, imported: undefined, conflict: undefined }) : null;
+    const entry = raw && typeof raw === "object" ? clean({ ...raw, imported: undefined, conflict: undefined, ahead: undefined }) : null;
     if (!entry) return { problem: `its ${what} holds an entry this page cannot read` };
-    if (Date.parse(entry.at) > now + FUTURE_SLACK_MS) return { problem: `its ${what} holds entries dated after tomorrow (${entry.at})` };
     const content = contentOf(entry);
     if (contents.has(content)) continue;
-    if (++added > MAX_IMPORTED) return { problem: `its ${what} would add more than ${MAX_IMPORTED} entries` };
-    const conflict = identities.has(identity(entry));
-    out.push({ ...entry, imported: from, ...(conflict ? { conflict: true } : {}) });
     contents.add(content);
+    const conflict = identities.has(identity(entry));
+    const own = entry.device === device() && !conflict;
+    const kept = own ? entry : { ...entry, imported: from, ...(conflict ? { conflict: true } : {}), ...(Date.parse(entry.at) > now + FUTURE_SLACK_MS ? { ahead: true } : {}) };
+    out.push(kept);
+    added.push(kept);
     if (conflict) conflicts++;
   }
   out.sort(byOrder);
@@ -406,13 +443,33 @@ function importLog(held, incoming, { clean, identity, from, what }) {
 const exposureIdentity = (entry) => `${entry.at}|${entry.key}|${entry.how}`;
 const curationIdentity = (entry) => `${entry.at}|${entry.action}|${entry.id ?? entry.range.join("-")}`;
 
-function readStore() {
+// The logs are stored under keys of their own ("…:exposures:v2",
+// "…:curation:v2"), so that a tab of an earlier version of the page left
+// open, which rewrites "…:exposures" in its own format (dropping entry kinds
+// it does not know and where entries came from), cannot touch them. What
+// such a tab writes there is still read: entries it adds are taken as this
+// browser's own, matched by time, model and kind so none is taken twice.
+const logKey = (studyKey, kind) => `patworks-online:${studyKey}:${kind}:v2`;
+const legacyKey = (studyKey, kind) => `patworks-online:${studyKey}:${kind}`;
+function readJson(key) {
   try {
-    const stored = JSON.parse(localStorage.getItem(storeKey("exposures")) ?? "null");
-    return stored && typeof stored === "object" ? stored : null;
+    const value = JSON.parse(localStorage.getItem(key) ?? "null");
+    return value && typeof value === "object" ? value : null;
   } catch {
     return null;
   }
+}
+
+/** The stored blind state and log of a study (this one by default), with what an older tab wrote merged in. */
+function readStore(studyKey = info().key) {
+  const current = readJson(logKey(studyKey, "exposures"));
+  const legacy = readJson(legacyKey(studyKey, "exposures"));
+  if (!current && !legacy) return null;
+  const base = current ?? { audit: legacy.audit === true, blind: legacy.blind === true, revealed: legacy.revealed === true, exposures: [] };
+  const held = mergeLogs(base.exposures);
+  const known = new Set(held.map(exposureIdentity));
+  const fromLegacy = mergeLogs((Array.isArray(legacy?.exposures) ? legacy.exposures : []).map(({ at, how, model, key }) => ({ at, how, model, key }))).filter((entry) => !known.has(exposureIdentity(entry)));
+  return { ...base, exposures: fromLegacy.length ? mergeLogs(held, fromLegacy) : held };
 }
 
 /**
@@ -423,7 +480,7 @@ function saveExposures() {
   const stored = readStore();
   state.exposures = mergeLogs(stored?.exposures, state.exposures);
   state.audit = state.audit || Boolean(stored?.audit);
-  const saved = writeStore(storeKey("exposures"), { audit: state.audit, blind: state.blind, revealed: state.revealed, exposures: state.exposures }, "blind-mode log");
+  const saved = writeStore(logKey(info().key, "exposures"), { audit: state.audit, blind: state.blind, revealed: state.revealed, exposures: state.exposures }, "blind-mode log");
   snapshot();
   return saved;
 }
@@ -459,13 +516,13 @@ function showStorageWarning() {
     strong,
     " Its storage for this site is full or unavailable, so the latest entries are only on this page and a reload would lose them. " +
       "Save analysis now to keep the record (the file holds both logs and the exclusions), then free some storage (in Safari: Settings, Apps, Safari, Advanced, Website Data). " +
-      "Until a write succeeds, new exclusions and restores are refused.",
+      "Until a write succeeds, exclusions and restores, and opening a saved analysis that would change the curation or add to the logs, are refused; the entries of models shown stay on this page and go into Save analysis.",
   );
 }
 
 function logExposure(how) {
   if (!result) return; // nothing has been shown yet
-  state.exposures.push({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readStore()?.exposures), how, model: modelText(), key: modelKey() });
+  state.exposures.push({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readStore()?.exposures), device: device(), how, model: modelText(), key: modelKey() });
   saveExposures();
 }
 
@@ -568,7 +625,7 @@ function cleanCurationEntry(entry) {
     if (!isRange(entry.range)) return null;
     clean.range = [Math.min(...entry.range), Math.max(...entry.range)];
   } else {
-    if (typeof entry.id !== "string" || !entry.id || entry.id.length > 300) return null;
+    if (typeof entry.id !== "string" || !entry.id || entry.id.length > MAX_ID) return null;
     clean.id = entry.id;
   }
   // `file`: this browser made the change by opening that saved analysis.
@@ -604,7 +661,7 @@ function cleanExcluded(list, ignored = []) {
   const out = [];
   for (const entry of Array.isArray(list) ? list : []) {
     const id = typeof entry?.id === "string" ? entry.id : null;
-    if (id === null || !study.cal.ids.includes(id) || out.some((e) => e.id === id)) {
+    if (id === null || id.length > MAX_ID || !study.cal.ids.includes(id) || out.some((e) => e.id === id)) {
       ignored.push(id ?? "?");
       continue;
     }
@@ -627,13 +684,12 @@ const exclusionOf = (id, list = state.excluded) => list.find((entry) => entry.id
 const isExcluded = (set, index) => set === "cal" && Boolean(result?.excluded?.[index]);
 const anyExcluded = () => Boolean(result?.excluded?.some((v) => v));
 
-function readCuration(key = study.info.key) {
-  try {
-    const stored = JSON.parse(localStorage.getItem(`patworks-online:${key}:curation`) ?? "null");
-    return stored && typeof stored === "object" ? stored : null;
-  } catch {
-    return null;
-  }
+/** The stored curation log of a study (builds before the v2 key wrote "…:curation"). */
+function readCuration(studyKey = study.info.key) {
+  const current = readJson(logKey(studyKey, "curation"));
+  const legacy = readJson(legacyKey(studyKey, "curation"));
+  if (!current && !legacy) return null;
+  return { log: mergeCurationLogs(current?.log, legacy?.log) };
 }
 
 /**
@@ -644,10 +700,50 @@ function readCuration(key = study.info.key) {
 function saveCuration() {
   const stored = readCuration();
   state.curationLog = mergeCurationLogs(stored?.log, state.curationLog);
-  curationRecords.set(info().key, { log: state.curationLog.slice() });
-  const saved = writeStore(storeKey("curation"), { log: state.curationLog }, "curation log");
+  const saved = writeStore(logKey(info().key, "curation"), { log: state.curationLog }, "curation log");
+  if (saved) curationRecords.set(info().key, { log: state.curationLog.slice() });
   snapshot();
   return saved;
+}
+
+/**
+ * Store new log entries all or nothing: the blind-mode entries, then the
+ * curation entries; if the second write fails the first is undone. Only
+ * once both are stored do they enter this page's logs. Returns false (and
+ * the warning says why) when they could not be stored.
+ */
+function commitLogs({ curation = [], exposures = [], audit = state.audit }) {
+  const exposureKey = logKey(info().key, "exposures");
+  const curationKey = logKey(info().key, "curation");
+  let before = null;
+  try {
+    before = localStorage.getItem(exposureKey);
+  } catch {
+    before = null;
+  }
+  const storedExposures = readStore();
+  const nextExposures = exposures.length ? mergeLogs(storedExposures?.exposures, state.exposures, exposures) : null;
+  const nextAudit = audit || Boolean(storedExposures?.audit);
+  if (nextExposures && !writeStore(exposureKey, { audit: nextAudit, blind: state.blind, revealed: state.revealed, exposures: nextExposures }, "blind-mode log")) return false;
+  const nextCuration = curation.length ? mergeCurationLogs(readCuration()?.log, state.curationLog, curation) : null;
+  if (nextCuration && !writeStore(curationKey, { log: nextCuration }, "curation log")) {
+    try {
+      if (nextExposures) before === null ? localStorage.removeItem(exposureKey) : localStorage.setItem(exposureKey, before);
+    } catch {
+      // the blind-mode entries stay stored: they are true records of what was shown
+    }
+    return false;
+  }
+  if (nextExposures) {
+    state.exposures = nextExposures;
+    state.audit = nextAudit;
+  }
+  if (nextCuration) {
+    state.curationLog = nextCuration;
+    curationRecords.set(info().key, { log: nextCuration.slice() });
+  }
+  snapshot();
+  return true;
 }
 
 /** Restore the curation of the study on screen (on start, when switching studies, and when another tab changes it). */
@@ -671,29 +767,32 @@ const CURATION_HOW = { excluded: "sample excluded", restored: "sample restored",
  * into the blind-mode log (when that runs, here or in another tab), so that
  * a calibration changed after looking at the test set is on record.
  */
-function logCuration(entry, words, { required = true } = {}) {
-  const seen = testSeen();
+function curationEntries(entry, words, { seen = testSeen(), audit = state.audit || Boolean(readStore()?.audit), seqs = {} } = {}) {
   const at = new Date().toISOString();
-  const before = state.curationLog;
-  state.curationLog = mergeCurationLogs(state.curationLog, [{ ...entry, at, seq: nextSeq(state.curationLog, readCuration()?.log), testSeen: seen }]);
-  // The curation log first: a decision that cannot be stored is not made
-  // (unless it is already made, as by opening a file: then it is warned about).
-  if (!saveCuration() && required) {
-    state.curationLog = before;
-    return false;
-  }
-  const stored = readStore();
-  if (seen && (state.audit || stored?.audit) && result) {
-    state.audit = true;
-    state.exposures = mergeLogs(stored?.exposures, state.exposures);
-    state.exposures.push({ at, seq: nextSeq(state.exposures), how: `${CURATION_HOW[entry.action]} after test results were seen`, model: `${modelText()}; ${words}`.slice(0, 300), key: `${modelKey()}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) });
-    saveExposures();
-    updateBlind();
-  }
-  return true;
+  const stamped = { ...entry, at, seq: seqs.curation ?? nextSeq(state.curationLog, readCuration()?.log), device: device(), testSeen: seen };
+  const blind =
+    seen && audit && result
+      ? { at, seq: seqs.exposures ?? nextSeq(state.exposures, readStore()?.exposures), device: device(), how: `${CURATION_HOW[entry.action]} after test results were seen`, model: `${modelText()}; ${words}`.slice(0, 300), key: `${modelKey()}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) }
+      : null;
+  return { curation: stamped, exposure: blind };
 }
 
-const NOT_STORED = "this browser's storage is full or unavailable, so the decision could not be recorded (see the warning above); nothing changed.";
+/**
+ * Record a curation decision: its curation entry and, once test results
+ * have been seen while the blind-mode log runs (here or in another tab), its
+ * blind-mode entry, so a calibration changed after looking at the test set
+ * is on record. Both are stored or neither (commitLogs); false: not stored,
+ * and the decision is not to be made.
+ */
+function logCuration(entry, words) {
+  const { curation, exposure } = curationEntries(entry, words);
+  if (!cleanCurationEntry(curation)) return false;
+  const ok = commitLogs({ curation: [curation], exposures: exposure ? [exposure] : [], audit: state.audit || Boolean(exposure) });
+  if (ok && exposure) updateBlind();
+  return ok;
+}
+
+const NOT_STORED = "this browser's storage is full or unavailable, so the decision could not be recorded in its logs (see the warning above); nothing changed.";
 
 const quoted = (reason) => (reason ? ` (“${reason.length > 60 ? `${reason.slice(0, 59)}…` : reason}”)` : "");
 
@@ -717,6 +816,10 @@ function focusLater(target) {
 
 function excludeSample(index, reasonText, { focus = "restore-sample" } = {}) {
   const id = study.cal.ids[index];
+  if (id.length > MAX_ID) {
+    curationStatus(`${id.slice(0, 40)}… was not excluded: its id has ${id.length} characters, and the curation log records ids of at most ${MAX_ID}. Give it a shorter id in the file.`);
+    return false;
+  }
   if (exclusionOf(id)) {
     curationStatus(`${id} is already excluded.`);
     return false;
@@ -1629,20 +1732,20 @@ async function openAnalysis(file) {
   state.excludedRanges = cleanRanges(s.excludedRanges).filter((r) => (r[1] >= axisLo && r[0] <= axisHi) || !offAxis.push(r));
   if (offAxis.length) ignored.push(`excludedRanges (${offAxis.slice(0, 3).map(([a, c]) => `${a}–${c}`).join(", ")}: outside the spectra)`);
   const excludedAfter = excludedIdsOf(state.excluded);
-  state.curationLog = importedCuration.log;
 
   // Blind state. While the test set is hidden here, opening a file keeps it
   // hidden: only Lock shows results. Otherwise a file can switch blind mode on
   // (and start the log); a file whose results were shown is logged as such.
+  // The file's log entries are stored (and enter this page's logs) only
+  // together with the changes the file makes, once it has been fitted.
   const wasHidden = testHidden();
-  state.exposures = importedExposures.log;
   if (!wasHidden && b.blind === true) {
     state.blind = true;
     state.audit = true;
     state.revealed = b.revealed === true;
   }
   if (state.blind) state.audit = true;
-  state.audit = state.audit || Boolean(b.audit) || state.exposures.length > 0;
+  state.audit = state.audit || Boolean(b.audit) || state.exposures.length > 0 || importedExposures.log.length > 0;
 
   const pickSet = typeof saved.selected === "string" ? ["cal", "test"].find((set) => study[set].ids.includes(saved.selected)) : undefined;
   const pick = pickSet ? { set: pickSet, index: study[pickSet].ids.indexOf(saved.selected) } : null;
@@ -1654,40 +1757,65 @@ async function openAnalysis(file) {
   // Blind bookkeeping first: it must hold even if the fit is overtaken.
   if (testHidden()) concealOutputs();
   saveExposures();
-  saveCuration();
   updateBlind();
   const fitting = setWindow(state.from, state.to);
   exposureReasons.set(revision, "shown by opening a saved analysis");
   const fitted = await fitting;
+  /** Back to what was on screen; the blind-mode entries of what was shown meanwhile stay. */
+  const revert = async () => {
+    const shown = state.exposures;
+    Object.assign(state, previous);
+    state.exposures = mergeLogs(previous.exposures, shown);
+    await setWindow(state.from, state.to);
+    updateCuration();
+  };
   if (!fitted) {
     // The saved settings could not be fitted: go back to what was on screen.
-    Object.assign(state, previous);
-    saveCuration();
-    await setWindow(state.from, state.to);
+    await revert();
     status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
     return;
   }
-  // The exclusions this file changed, one log entry each (and in the
-  // blind-mode log once test results have been seen), as for a tap.
+  // The changes this file makes to the curation, one log entry each (and
+  // in the blind-mode log once test results have been seen), stored all
+  // together with the file's own log entries, or the file is not opened.
   const changes = [];
+  const staged = { curation: [], exposures: [] };
+  const seen = testSeen();
+  const audit = state.audit || Boolean(readStore()?.audit);
+  let curationSeq = nextSeq(state.curationLog, readCuration()?.log);
+  let exposureSeq = nextSeq(state.exposures, readStore()?.exposures);
+  const stage = (entry, words, change) => {
+    const { curation, exposure } = curationEntries(entry, `${words} by opening ${fileName}`, { seen, audit, seqs: { curation: curationSeq++, exposures: exposureSeq } });
+    staged.curation.push(curation);
+    if (exposure) {
+      staged.exposures.push(exposure);
+      exposureSeq++;
+    }
+    changes.push(change);
+  };
   for (const id of excludedAfter.filter((id) => !excludedBefore.includes(id))) {
     const reason = exclusionOf(id)?.reason ?? "";
-    logCuration({ action: "excluded", id, reason, file: fileName }, `excluded ${id}${quoted(reason)} by opening ${fileName}`, { required: false });
-    changes.push(`excluded ${id}`);
+    stage({ action: "excluded", id, reason, file: fileName }, `excluded ${id}${quoted(reason)}`, `excluded ${id}`);
   }
-  for (const id of excludedBefore.filter((id) => !excludedAfter.includes(id))) {
-    logCuration({ action: "restored", id, reason: "", file: fileName }, `restored ${id} by opening ${fileName}`, { required: false });
-    changes.push(`restored ${id}`);
-  }
+  for (const id of excludedBefore.filter((id) => !excludedAfter.includes(id))) stage({ action: "restored", id, reason: "", file: fileName }, `restored ${id}`, `restored ${id}`);
   for (const range of state.excludedRanges.filter((r) => !rangesBefore.some((b) => sameRange(b, r)))) {
-    logCuration({ action: "variables excluded", range, reason: "", file: fileName }, `excluded ${axisRange(range[0], range[1])} by opening ${fileName}`, { required: false });
-    changes.push(`excluded ${axisRange(range[0], range[1])}`);
+    stage({ action: "variables excluded", range, reason: "", file: fileName }, `excluded ${axisRange(range[0], range[1])}`, `excluded ${axisRange(range[0], range[1])}`);
   }
   for (const range of rangesBefore.filter((r) => !state.excludedRanges.some((b) => sameRange(b, r)))) {
-    logCuration({ action: "variables restored", range, reason: "", file: fileName }, `restored ${axisRange(range[0], range[1])} by opening ${fileName}`, { required: false });
-    changes.push(`restored ${axisRange(range[0], range[1])}`);
+    stage({ action: "variables restored", range, reason: "", file: fileName }, `restored ${axisRange(range[0], range[1])}`, `restored ${axisRange(range[0], range[1])}`);
   }
-  if (changes.length) updateCuration();
+  const toStore = {
+    curation: [...importedCuration.added, ...staged.curation],
+    exposures: [...importedExposures.added, ...staged.exposures],
+    audit: audit || staged.exposures.length > 0,
+  };
+  if ((toStore.curation.length || toStore.exposures.length) && !commitLogs(toStore)) {
+    await revert();
+    status.textContent = `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning above); nothing changed.`;
+    return;
+  }
+  updateBlind();
+  updateCuration();
   const changed = changes.length
     ? `Opening it changed the curation, as logged: ${changes.length > 6 ? `${changes.slice(0, 6).join(", ")} and ${changes.length - 6} more` : changes.join(", ")}.`
     : "";
@@ -3122,22 +3250,32 @@ function bindControls() {
       const there = new Set((stored ?? []).map((entry) => JSON.stringify(entry)));
       return held.some((entry) => !there.has(JSON.stringify(entry)));
     };
-    if (event.key === storeKey("curation")) {
+    if (event.key === logKey(info().key, "curation")) {
       const stored = mergeCurationLogs(readCuration()?.log);
       if (lacks(stored, state.curationLog)) saveCuration();
       curationFromStorage();
     }
-    if (event.key === storeKey("exposures")) {
+    // The current log, or the old key a tab of an earlier version writes.
+    if (event.key === logKey(info().key, "exposures") || event.key === legacyKey(info().key, "exposures")) {
       const stored = readStore();
+      const current = readJson(logKey(info().key, "exposures"));
       state.exposures = mergeLogs(state.exposures, stored?.exposures);
       state.audit = state.audit || Boolean(stored?.audit);
-      if (lacks(mergeLogs(stored?.exposures), state.exposures)) {
-        // Keep the blind state the other tab stored; add the missing entries.
-        writeStore(storeKey("exposures"), { ...(stored ?? {}), audit: state.audit, exposures: mergeLogs(stored?.exposures, state.exposures) }, "blind-mode log");
+      if (lacks(mergeLogs(current?.exposures), state.exposures)) {
+        // Keep the blind state stored; add the missing entries.
+        writeStore(logKey(info().key, "exposures"), { ...(current ?? stored ?? {}), audit: state.audit, exposures: mergeLogs(current?.exposures, state.exposures) }, "blind-mode log");
       }
       updateBlind();
     }
   });
+  // Before the page is hidden or closed, try once more to store what could not be.
+  const retry = () => {
+    if (!failedWrites.size || !study?.info) return;
+    saveExposures();
+    saveCuration();
+  };
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && retry());
+  window.addEventListener("pagehide", retry);
   for (const radio of document.querySelectorAll('input[name="drag"]')) {
     radio.addEventListener("change", () => {
       state.dragMode = radio.value;
@@ -3265,14 +3403,7 @@ const studyRecords = new Map();
 // Each study's curation, also in memory, for the same reason.
 const curationRecords = new Map();
 
-function readStoreFor(key) {
-  try {
-    const stored = JSON.parse(localStorage.getItem(`patworks-online:${key}:exposures`) ?? "null");
-    return stored && typeof stored === "object" ? stored : null;
-  } catch {
-    return null;
-  }
-}
+const readStoreFor = (key) => readStore(key);
 
 function rememberStudy() {
   if (!study?.info) return;
@@ -3291,13 +3422,13 @@ function beerHidden() {
 /** Log against beer while another study is on screen (a script can read beer). */
 function logToBeer(how) {
   const record = studyRecords.get("beer") ?? { ...(readStoreFor("beer") ?? {}), exposures: readStoreFor("beer")?.exposures ?? [] };
-  const entry = { at: new Date().toISOString(), seq: nextSeq(record.exposures, readStoreFor("beer")?.exposures), how, model: "beer, not on screen", key: "beer:offscreen" };
+  const entry = { at: new Date().toISOString(), seq: nextSeq(record.exposures, readStoreFor("beer")?.exposures), device: device(), how, model: "beer, not on screen", key: "beer:offscreen" };
   record.exposures = mergeLogs(record.exposures, [entry]);
   record.audit = true;
   studyRecords.set("beer", record);
   const stored = readStoreFor("beer");
   writeStore(
-    "patworks-online:beer:exposures",
+    logKey("beer", "exposures"),
     { audit: true, blind: record.blind ?? stored?.blind ?? false, revealed: record.revealed ?? stored?.revealed ?? false, exposures: mergeLogs(stored?.exposures, record.exposures) },
     "blind-mode log of beer",
   );

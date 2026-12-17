@@ -85,7 +85,8 @@ residual is still shown. *Restore to calibration* (or *Restore* under
 *Curation*) puts it back. Test beers cannot be excluded: they never enter the
 model, and dropping one from the test set would change the RMSEP, not the
 model. The page refuses an exclusion that would leave fewer than 6
-calibration rows, or fewer rows than folds. Without a pointer, *Exclude by
+calibration rows, or fewer rows than folds, and one of an id longer than 300
+characters (the log records ids up to 300). Without a pointer, *Exclude by
 id or range* (at the end of the selection bar) takes a calibration id (a
 list) and a reason, or the two ends of a range of variables; after Exclude
 or Restore the keyboard focus moves to the control that undoes it.
@@ -131,22 +132,43 @@ blind-mode log. The file's own logs are history from elsewhere: their
 entries are added marked with the file's name and never change or displace
 an entry this browser holds. A file entry with the time and subject of a
 held entry but another content (a changed reason, testSeen cleared, another
-model text) is added beside it and marked as differing; entries dated more
-than a day ahead, malformed entries, or more than 1000 new entries in one
-log make the whole file refused (nothing changes), so whatever is copied can
-be saved again in full and nothing is ever dropped to make room. Copied
-entries never change what is excluded, also from a file without a name.
+model text) is added beside it and marked as differing; an entry dated more
+than a day ahead of this device's clock (a colleague's clock may run fast)
+is added and marked "dated ahead of this device's clock". There is no count
+limit: this browser's own entries are never dropped, so none can be pushed
+out. A file with an entry the page cannot read is refused whole (nothing
+changes), so whatever is copied can be saved again in full. Copied entries
+never change what is excluded, also from a file without a name.
+
+Every entry this browser records carries its id, a random token kept in
+storage (`patworks-online:device`). Entries that a file brings back from
+this same browser, for example after storage was full or cleared, return as
+its own; after storage was cleared the token is new, and such entries show
+"(from <file>; recorded by another browser, or by this one before its
+storage was cleared)".
 
 Each entry this browser records carries a sequence number after every entry
 it already holds, so the exclusions replay in the order the decisions were
 made even if the clock goes back, and two decisions in one millisecond stay
 two. Every write to storage is the union of what is stored and what the page
 holds, and a page that sees another tab write a record lacking entries it
-holds writes them back, so no entry is lost while any tab has it. When a
-write fails (storage full or unavailable), a warning under the tiles says
-which log was not stored, that a reload would lose the latest entries and to
-use *Save analysis*; until a write succeeds, new exclusions and restores are
-refused, and blind-mode entries are kept on the page and in saved analyses.
+holds writes them back, so no entry is lost while any tab has it. The logs
+are stored under keys of their own (`…:exposures:v2`, `…:curation:v2`): a
+tab of an earlier version of the page left open rewrites `…:exposures` in
+its own format, which drops entry kinds it does not know and where entries
+came from, so the page only reads that key, taking entries such a tab adds
+as this browser's own (once each, by time, model and kind), and moves an
+earlier version's log over on its first start.
+
+A curation decision is stored whole or not at all: its curation entry and,
+when it goes there, its blind-mode entry, in one step; if either cannot be
+stored, the decision is not made and the page says so. When a write fails
+(storage full or unavailable), a warning under the tiles says which log was
+not stored, that a reload would lose the latest entries and to use *Save
+analysis*; until a write succeeds, exclusions and restores, and opening a
+saved analysis that would change the curation or add to the logs, are
+refused; entries of models shown stay on the page and go into saved
+analyses. The page tries the write again when it is hidden or closed.
 
 ## Blind mode
 
@@ -958,11 +980,15 @@ reason) that a spreadsheet would read as a formula, because it starts with
 apostrophe (`'=1+2`, `'-1+2`, `'@cmd`), as the OWASP guidance on CSV
 injection says, so Excel shows it as text. A signed plain number is no
 formula: ids such as `-3` and `+0.5` are written as they are written. The
-apostrophe is part of the cell for every other reader (pandas, R,
-`pw.datasets.fromCSV`): an id `-1+2` reads back as `'-1+2` and no longer
-matches the id in the generated script, the recipe or `excludedPredictions`;
-strip a leading apostrophe before joining on ids. Number columns are never
-changed. A flag (`t2_beyond`, `q_beyond`,
+apostrophe is part of the cell for every other reader (pandas, R): an id
+`-1+2` reads back as `'-1+2` and no longer matches the id in the generated
+script, the recipe or `excludedPredictions`. A text cell that itself starts
+with an apostrophe gets one more (`'x` is written `''x`). To undo it, remove
+the first character of a text cell only where it is an apostrophe followed by
+`=`, `+`, `-`, `@`, a tab, a carriage return or another apostrophe; every
+other cell is as it was. These files are
+tables of results, for a CSV reader or a spreadsheet; `pw.datasets.fromCSV`
+reads spectra and cannot read them. Number columns are never changed. A flag (`t2_beyond`, `q_beyond`,
 `beyond_limit`) is empty when the value or its limit does not exist, and an
 excluded sample without a prediction says `not predicted`. The model is the one on
 screen (*Latent variables*); T² and Q are the outlier panel's (95 %).
