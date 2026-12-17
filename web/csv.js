@@ -154,16 +154,18 @@ function decimalMark(delimiter, tokens) {
   return commas ? "," : ".";
 }
 
-const ROLES = {
-  calibration: "calibration",
-  cal: "calibration",
-  train: "calibration",
-  training: "calibration",
-  test: "test",
-  validation: "test",
-  val: "test",
-  prediction: "test",
-};
+// A Map, not an object: a role cell such as "constructor" must not find an
+// inherited property.
+const ROLES = new Map([
+  ["calibration", "calibration"],
+  ["cal", "calibration"],
+  ["train", "calibration"],
+  ["training", "calibration"],
+  ["test", "test"],
+  ["validation", "test"],
+  ["val", "test"],
+  ["prediction", "test"],
+]);
 const ID_NAMES = new Set(["id", "sample", "sample id", "sample_id", "sampleid", "name"]);
 const GROUP_NAMES = new Set(["group", "batch", "run", "lot"]);
 
@@ -272,7 +274,7 @@ function readRows(rows, delimiter, options) {
     if (id === "") throw new CsvError("INVALID_CSV", `Line ${line} has no id.`, { line });
     ids.push(id);
     if (roleColumn !== undefined) {
-      const role = ROLES[cells[roleColumn].trim().toLowerCase()];
+      const role = ROLES.get(cells[roleColumn].trim().toLowerCase());
       if (!role) throw new CsvError("UNKNOWN_ROLE", `Line ${line}: role "${cells[roleColumn]}" is not calibration or test.`, { line });
       roles.push(role);
     } else roles.push("calibration");
@@ -491,7 +493,7 @@ export function readReferenceTable(text, options = {}) {
     }
     y[i] = value;
     if (roles) {
-      const role = ROLES[cells[roleColumn].trim().toLowerCase()];
+      const role = ROLES.get(cells[roleColumn].trim().toLowerCase());
       if (!role) throw new CsvError("UNKNOWN_ROLE", `Line ${line}: role "${cells[roleColumn]}" is not calibration or test.`, { line });
       roles.push(role);
     }
