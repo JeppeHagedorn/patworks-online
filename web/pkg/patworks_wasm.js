@@ -665,6 +665,60 @@ export function crossValidatePls(x, y, rows, cols, fold_ids, max_components, sca
     }
 }
 
+function isLikeNone(x) {
+    return x === undefined || x === null;
+}
+/**
+ * Resample rows onto `common` (`XAxisInterpolator`). `axis` has one value
+ * per column, or one per value of `x` (an axis per row). `left` / `right`:
+ * a fill value (NaN by default in JS) or undefined for the end value.
+ * @param {Float64Array} x
+ * @param {number} rows
+ * @param {number} cols
+ * @param {Float64Array} axis
+ * @param {Float64Array} common
+ * @param {string} method
+ * @param {number | null} [left]
+ * @param {number | null} [right]
+ * @returns {Float64Array}
+ */
+export function interpolateAxis(x, rows, cols, axis, common, method, left, right) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(common, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passStringToWasm0(method, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len3 = WASM_VECTOR_LEN;
+        wasm.interpolateAxis(retptr, ptr0, len0, rows, cols, ptr1, len1, ptr2, len2, ptr3, len3, !isLikeNone(left), isLikeNone(left) ? 0 : left, !isLikeNone(right), isLikeNone(right) ? 0 : right);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v5 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+        return v5;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+function getArrayJsValueFromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    const mem = getDataViewMemory0();
+    const result = [];
+    for (let i = ptr; i < ptr + 4 * len; i += 4) {
+        result.push(takeObject(mem.getUint32(i, true)));
+    }
+    return result;
+}
+
 const CvOutputFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_cvoutput_free(ptr >>> 0, 1));
@@ -3026,6 +3080,218 @@ export class SelectionOutput {
     }
 }
 
+const TransferModelFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_transfermodel_free(ptr >>> 0, 1));
+/**
+ * A fitted transfer map from the secondary to the primary instrument.
+ */
+export class TransferModel {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(TransferModel.prototype);
+        obj.__wbg_ptr = ptr;
+        TransferModelFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        TransferModelFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_transfermodel_free(ptr, 0);
+    }
+    /**
+     * `DirectStandardization` on paired standards (row-major, rows x cols
+     * each): `secondary` is PATworks' X, `primary` its Metadata.XSource.
+     * @param {Float64Array} secondary
+     * @param {Float64Array} primary
+     * @param {number} rows
+     * @param {number} cols
+     * @param {boolean} background_correction
+     * @returns {TransferModel}
+     */
+    static fitDirect(secondary, primary, rows, cols, background_correction) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(secondary, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(primary, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.transfermodel_fitDirect(retptr, ptr0, len0, ptr1, len1, rows, cols, background_correction);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return TransferModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `PiecewiseDirectStandardization`.
+     * @param {Float64Array} secondary
+     * @param {Float64Array} primary
+     * @param {number} rows
+     * @param {number} cols
+     * @param {number} window_length
+     * @param {number} num_components
+     * @param {boolean} scale
+     * @param {number} pooling_window
+     * @param {boolean} background_correction
+     * @returns {TransferModel}
+     */
+    static fitPiecewise(secondary, primary, rows, cols, window_length, num_components, scale, pooling_window, background_correction) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(secondary, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(primary, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.transfermodel_fitPiecewise(retptr, ptr0, len0, ptr1, len1, rows, cols, window_length, num_components, scale, pooling_window, background_correction);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return TransferModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * PDS windows with fewer stable components than asked (0 otherwise).
+     * @returns {number}
+     */
+    get unstableWindows() {
+        const ret = wasm.transfermodel_unstableWindows(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * `SpectralSpaceTransform`.
+     * @param {Float64Array} secondary
+     * @param {Float64Array} primary
+     * @param {number} rows
+     * @param {number} cols
+     * @param {number} num_components
+     * @param {boolean} with_mean
+     * @param {boolean} with_std
+     * @returns {TransferModel}
+     */
+    static fitSpectralSpace(secondary, primary, rows, cols, num_components, with_mean, with_std) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(secondary, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(primary, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.transfermodel_fitSpectralSpace(retptr, ptr0, len0, ptr1, len1, rows, cols, num_components, with_mean, with_std);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return TransferModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    get bias() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.transfermodel_bias(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get columns() {
+        const ret = wasm.transfermodel_columns(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * PATworks' warnings, one per entry.
+     * @returns {string[]}
+     */
+    get warnings() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.transfermodel_warnings(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayJsValueFromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The dense p x p map T (row-major): transform(X) = X T + bias.
+     * @returns {Float64Array}
+     */
+    denseMap() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.transfermodel_denseMap(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Map secondary spectra (rows x cols, the standards' width) into the
+     * primary space.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {Float64Array}
+     */
+    transform(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.transfermodel_transform(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
 async function __wbg_load(module, imports) {
     if (typeof Response === 'function' && module instanceof Response) {
         if (typeof WebAssembly.instantiateStreaming === 'function') {
@@ -3062,6 +3328,10 @@ function __wbg_get_imports() {
     imports.wbg = {};
     imports.wbg.__wbindgen_error_new = function(arg0, arg1) {
         const ret = new Error(getStringFromWasm0(arg0, arg1));
+        return addHeapObject(ret);
+    };
+    imports.wbg.__wbindgen_string_new = function(arg0, arg1) {
+        const ret = getStringFromWasm0(arg0, arg1);
         return addHeapObject(ret);
     };
     imports.wbg.__wbindgen_throw = function(arg0, arg1) {

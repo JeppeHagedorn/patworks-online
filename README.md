@@ -342,6 +342,125 @@ PATworks' `MovingBlockSDTest` and the handoff's A1.4 (end point at the fifth
 scan; no end point across a 18 s gap with `maxGap: 5`; a threshold equal to a
 block's SD does not qualify) are checked in Rust and through the API.
 
+## Calibration transfer: DS, PDS, SST
+
+A model calibrated on one instrument (the *primary*) can predict spectra of
+a second instrument (the *secondary*) once those are mapped into the
+primary's space. The map is learnt from *transfer standards*: a few samples
+measured on both instruments, row for row. Ports of
+`patworks.adaptation.DirectStandardization`, `PiecewiseDirectStandardization`
+and `SpectralSpaceTransform`:
+
+```js
+const std1 = cal.select(ids);              // standards on the primary
+const std2 = secondaryCal.select(ids);     // the same samples, same order, on the secondary
+const transfer = await pw.piecewiseDirectStandardization({ windowLength: 7, numComponents: 2 })
+  .fit({ primary: std1, secondary: std2 });
+const mapped = await transfer.transform(secondaryTest);   // same ids, roles, references
+const predictions = await primaryModel.predict(mapped);   // or transfer.withModel(primaryModel).predict(secondaryTest)
+transfer.describe();   // for a recipe: method, every option, the standards' ids (not the map)
+// later: await pw.refitTransfer(description, { primary: cal, secondary: secondaryCal })
+```
+
+- `pw.directStandardization({ backgroundCorrection: false })`: DS (Wang,
+  Veltkamp and Kowalski 1991), one global map, the minimum-norm least-squares
+  solution from a thin SVD of the secondary standards (singular values below
+  max(n, p)·eps·s₁ dropped); with `backgroundCorrection` both sets are
+  centred and the offset goes into a bias. Use it with many standards and
+  differences across the whole spectrum.
+- `pw.piecewiseDirectStandardization({ windowLength: 25, numComponents: 2,
+  scale: false, poolingWindow: 1, backgroundCorrection: true, storage:
+  "dense" })`: PDS (same paper), the usual first choice: for each primary
+  variable a PLS1 map from the secondary variables within `windowLength` (a
+  half-width: 2W + 1 variables, truncated at the ends), with an intercept
+  (background correction; PATworks' PLS) or through the origin (PATworks'
+  NIPALS `uncenteredPLS1`). `poolingWindow` M > 1 is PATworks' double-window
+  PDS: each map is fitted on the window shifted to the M neighbouring
+  variables. Windows that support fewer stable components than asked are
+  counted in one warning (`transfer.warnings`, `unstableWindows`), as
+  PATworks warns once per fit.
+- `pw.spectralSpaceTransform({ numComponents: 2, withMean: true, withStd:
+  false })`: SST (Du et al. 2011), for few standards: the joint SVD of the
+  centred standards [X1, X2] and X2 + (X2 − m2) pinv(P2)(P1 − P2) + m1 − m2
+  (`withStd`: each instrument also divided by its population SD per
+  variable; a constant variable gets 1 and a warning).
+
+Options use PATworks' names in camelCase (MATLAB's capitalisation works too)
+and are checked as PATworks' constructors check them; errors carry
+PATworks' identifier in `details.id` (`patworks:adaptation:TooManyComponents`
+is `COMPONENTS_UNAVAILABLE`, `SourceSize` is `SHAPE_MISMATCH`). The
+standards are paired row for row, as in PATworks; the API refuses the same
+ids in a different order (`PAIRING_MISMATCH`), a different number of rows,
+and standards on two different axes (`AXIS_MISMATCH`: resample first, see
+below). `transform` refuses spectra on any other axis. `transfer.map()`
+gives the fitted map as a dense matrix, `X T + bias`.
+
+**In a recipe** a fitted transfer is its `describe()`: the method, every
+option resolved, the number of standards, their ids on each instrument (with
+each dataset's name and source digest) and the axis, but not the fitted
+map, which is as large as the axis squared (dense PDS, DS) and is
+recomputed from the standards. `pw.refitTransfer(description, { primary,
+secondary })` picks the standards from the two datasets by id, in the
+recorded order, and refits;
+the fit is deterministic, so the map is the same bit for bit (checked).
+`pw.transferTemplate(description)` rebuilds the unfitted method.
+
+**Resampling onto a common axis.** `pw.interpolateAxis(dataset, {
+commonXAxis, method: "cubic", left: NaN, right: NaN })` ports
+`XAxisInterpolator`: MATLAB's not-a-knot `spline` (`"cubic"`), `pchip` or
+`interp1` linear; grid points outside the spectrum's axis get `left` /
+`right` (NaN by default, a number, or `null` for the spectrum's end value),
+nothing is extrapolated. A descending (wavenumber) axis is fine; an input of
+`{ X, rows, cols, axis }` may give one axis per row. A dataset with NaN
+fills is refused by pipelines, so choose a grid inside both instruments'
+ranges or set the fills.
+
+**Reference helpers.** `pw.subtractReference(dataset, reference)`,
+`divideByReference`, `scaleByFactor` and `addOffset` port PATworks' helpers
+of the same names: the value is a number, a flat list (one per variable, a
+reference spectrum) or nested lists read as a MATLAB matrix (1 × p, n × 1:
+one per spectrum, n × p); `divideByReference` refuses zeros.
+
+Checked (`cargo test`, `tools/check_transfer.mjs` through the WebAssembly
+module): all 29 numeric `adaptation_*` cases of PATworks'
+`upstream_reference.json` (DS, PDS dense and band with and without
+scaling, SST with and without mean and SD, the interpolators with fills and
+per-row axes, the reference helpers) at `ReferenceTest`'s tolerances, worst
+difference 3.6·10⁻¹⁴; every numeric hand case of `AdaptationTest`,
+`AdvancedTransferTest`, `AxisAndBugFixesTest` and the PLS review's
+`NativeReviewContractsTest` with their errors and warnings (the unstable-
+window warning's "12 of 12 local PDS windows" on MATLAB's `twister` stream,
+redrawn with `RandomState`), worst 1.4·10⁻¹⁴; and an independent NumPy/SciPy
+implementation of the papers (`tools/make_transfer_reference.py`) on
+synthetic paired instruments (a band shift of 0.4 channel, 15 % broadening,
+gain and sloped offset; 15 transfer settings including double-window PDS
+and PDS through the origin, worst 2.3·10⁻¹³) and on 24 resampling cases
+(SciPy `CubicSpline` and `PchipInterpolator`, `numpy.interp`; 1.4·10⁻¹⁴
+relative).
+
+Beer with a simulated second instrument (spectra shifted by 1.5 nm,
+broadened by a Gaussian of 1.2 channels, gain 0.97–1.03 along the axis, plus
+0.02; re-simulated in the check with `pw.interpolateAxis`), ten calibration
+beers as transfer standards, the primary SNV + 4-LV PLS1 model:
+
+| Test beers measured on | RMSEP, % Plato |
+| --- | --- |
+| the primary instrument | 0.7922 |
+| the secondary, as they are | 4.7086 |
+| the secondary after DS (background correction) | 0.7474 |
+| the secondary after PDS (W = 7, 2 LV) | 0.7485 |
+| the secondary after SST (4 components) | 0.3964 |
+
+Predictions agree with the NumPy reference (NIPALS PLS there, IKPLS here) to
+7·10⁻¹³ % Plato. SST below the primary RMSEP is chance on 20 test beers, not
+a better model. The transfer code adds about 49 kB to the WebAssembly module
+(DS, PDS and SST 39 kB, the interpolators 10 kB).
+
+`patworks.io.FeatureSchema` is not ported: it checks that new spectra have
+the calibration axis, column order and units (or reorders named columns) and
+never aligns axes, and the API's fitted pipelines and transfers already
+refuse any other axis exactly; `pw.interpolateAxis` is the aligning step.
+
 ## Where the work happens
 
 The page's analysis runs in a dedicated Web Worker (`web/engine-worker.js`),
@@ -906,6 +1025,10 @@ node tools/check_io.mjs
 ```
 
 ```bash
+node tools/check_transfer.mjs
+```
+
+```bash
 python3 tools/convert_glucose.py /path/to/patworks
 ```
 
@@ -944,6 +1067,10 @@ node tools/check_glucose.mjs
   the study key across a reload and a different file order, every refusal,
   and binary attachments reaching scripts as `Uint8Array`. This is
   Chromium emulating an iPad, not Safari on one.
+- `tools/check_transfer.mjs` runs calibration transfer, axis resampling and
+  the reference helpers through the public API against both transfer
+  fixtures (below), beer with a simulated second instrument, and the API's
+  pairing, axis, recipe and disposal rules.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -990,6 +1117,8 @@ node tools/check_glucose.mjs
 | `outliers` | `outliers.HotellingT2`, `QResiduals`, `DModX`, `Leverage` | For PCA, PLS (one or more responses) and PCR models (PCR read as the PCA of its X); limits as above. |
 | `specfun` | MATLAB `betaincinv`, `gammaincinv`, `erfinv` | Special functions for the limits, no dependencies. |
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
+| `transfer` | `adaptation.DirectStandardization`, `PiecewiseDirectStandardization`, `SpectralSpaceTransform` | DS with background correction, PDS (centred or through the origin, scaling, double-window pooling, PATworks' unstable-window warning), SST with `WithMean` / `WithStd`. JS: `pw.directStandardization()` and the like, `fit({ primary, secondary })`, `transform`, `describe` / `refitTransfer`. |
+| `interpolate` | `adaptation.XAxisInterpolator` | MATLAB `interp1` linear, `spline` (not-a-knot) and `pchip`, fills, descending and per-row axes. JS: `pw.interpolateAxis`. The reference helpers (`subtractReference`, `divideByReference`, `scaleByFactor`, `addOffset`) are JavaScript in `patworks.js`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -1050,6 +1179,24 @@ identifiers. Indices and fold numbers are 0-based.
   pins both. Constants such
   as 3.0 or 1.5 are unaffected; remove constant columns, or fit without
   `Scale`, to avoid it.
+- **Calibration transfer needs its standards.** PATworks' DS, PDS and SST
+  fitted without `Metadata.XSource` warn `MissingSource` and return the
+  spectra unchanged; `fit()` here requires `{ primary, secondary }` (so the
+  three `*_identity` reference cases are skipped). The API also refuses
+  standards on two different axes, the same ids in a different order, and
+  NaN in the standards or in the spectra to map; PATworks pairs any two
+  matrices of one size. PDS always keeps its local coefficients in band form
+  (`storage` is accepted and recorded but changes only PATworks' memory
+  layout; there is no `CoefBand`, `InteriorStart` or `InteriorEnd`), and
+  `map()` gives SST's effective map (with the SD scaling), not PATworks'
+  unscaled `T`. MATLAB's `rcond` estimate is computed exactly in
+  `uncenteredPLS1` (it chooses between `\` and `pinv`, only for nearly
+  singular windows). SST asked for more components than the standards'
+  rank uses a zero direction where LAPACK returns an arbitrary one, as for
+  PCA. Warnings are text in `transfer.warnings`, not MATLAB warnings.
+- **`interpolateAxis` needs finite spectra** (PATworks' transformers check
+  `mustBeFinite`) and gives cubic and pchip an error for a one-point axis,
+  as MATLAB's `spline` does; `NJobs` (parallel rows) is not ported.
 - **Not ported:** SIMPLS and DSPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as
@@ -1120,6 +1267,17 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_metrics_reference.py` (scikit-learn, SciPy, NumPy, pandas):
   the metrics with and without weights, by group, and `regressionStatistics`
   with cohorts, batches, NaN pairs, specimens and bootstrap intervals.
+- `crates/patworks-core/tests/fixtures/transfer_patworks.json` is copied by
+  `tools/extract_transfer_fixtures.py`: every `adaptation_*` case of
+  `upstream_reference.json` for DS, PDS, SST, `XAxisInterpolator` and the
+  reference helpers, and the numeric hand cases of the MATLAB transfer tests,
+  each quoting the MATLAB lines it comes from (the script stops if one is
+  gone).
+- `crates/patworks-core/tests/fixtures/transfer_reference.json` is written
+  by `tools/make_transfer_reference.py` (NumPy, SciPy) from the DS, PDS and
+  SST papers and `XAxisInterpolator`'s semantics: synthetic paired
+  instruments, resampling cases, and beer with a simulated second
+  instrument predicted by a NumPy NIPALS PLS.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

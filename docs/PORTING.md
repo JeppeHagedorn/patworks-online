@@ -266,17 +266,17 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 |---|---|---|---|---|
 | `CanonicalCorrelationTransfer` | not yet scheduled | medium | easy |  |
 | `checkMetadataFunction` | not yet scheduled | low | easy |  |
-| `DirectStandardization` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `DirectStandardization` | ported | high | easy | `BackgroundCorrection`; JS `pw.directStandardization().fit({ primary, secondary })`; refuses a fit without the primary standards (PATworks: identity) |
 | `DynamicOrthogonalProjection` | not yet scheduled | medium | easy |  |
 | `LoadingSpaceStandardization` | not yet scheduled | medium | easy |  |
 | `MetadataFunctionTransformer` | not yet scheduled | medium | easy |  |
-| `PiecewiseDirectStandardization` | planned, batch 6 | core | easy | Calibration transfer and process monitoring |
+| `PiecewiseDirectStandardization` | ported | core | easy | every option, double-window pooling, through-origin maps, the unstable-window warning; coefficients always in band form (`Storage` recorded only) |
 | `PiecewiseSpectralRegistration` | not yet scheduled | medium | easy |  |
 | `SpectralRegistration` | not yet scheduled | medium | easy |  |
-| `SpectralSpaceTransform` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
-| `subtractReference / divideByReference / scaleByFactor / addOffset` | not yet scheduled | medium | easy |  |
+| `SpectralSpaceTransform` | ported | high | easy | `WithMean`, `WithStd`; JS `pw.spectralSpaceTransform()` |
+| `subtractReference / divideByReference / scaleByFactor / addOffset` | ported | medium | easy | JavaScript (`pw.subtractReference` and the like) on datasets; not through `MetadataFunctionTransformer` |
 | `TransferOrthogonalProjection` | not yet scheduled | medium | easy |  |
-| `XAxisInterpolator` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `XAxisInterpolator` | ported | high | easy | linear, cubic (not-a-knot), pchip, fills, descending and per-row axes; JS `pw.interpolateAxis`; no `NJobs` |
 
 ## io
 
@@ -284,7 +284,7 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 |---|---|---|---|---|
 | `readJCAMP` | ported | high | easy | `pw.datasets.fromJCAMP` (`web/jcamp.js`); the page opens JCAMP-DX files with a reference table |
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
-| `FeatureSchema` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `FeatureSchema` | later | high | easy | checks axis, order and units and never aligns: not needed for transfer, and the API already refuses any other axis exactly |
 | `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX and SPC (`fromCSV`, `fromJCAMP`, `fromSPC`, `stack`, `withReferences` for a reference table); the page opens all three |
 | `readMRSpectra` | planned, JS track | medium | easy |  |
 | `readOPUS` | planned, JS track | high | easy |  |
