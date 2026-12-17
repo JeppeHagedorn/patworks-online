@@ -53,10 +53,15 @@ function cellNumber(raw, mark) {
 }
 
 // Column names as numbers: PATworks' decimalPoints, then a strict number.
+// Every pattern here and above is anchored and has one way to match each
+// character (no two adjacent quantifiers over the same characters), so a
+// test takes time linear in the text; names longer than NAME_DIGITS are
+// not numbers and are not tested at all.
 const ONE_COMMA = /^\s*[+-]?\d+,\d+([eE][+-]?\d+)?\s*$/;
 const THOUSANDS = /^\s*[+-]?\d{1,3},\d{3}\s*$/;
 const GROUPED = /^[+-]?\d{1,3}(,\d{3})+(\.\d*)?([eE][+-]?\d+)?$/;
-const PLAIN = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+const PLAIN = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+const NAME_DIGITS = 256;
 
 /**
  * The axis value of each column name, or NaN when the name is not a finite
@@ -67,9 +72,11 @@ const PLAIN = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
  * thousands too.
  */
 export function headerNumbers(names) {
-  const oneComma = names.map((name) => ONE_COMMA.test(name));
+  const short = names.map((name) => name.trim().length <= NAME_DIGITS);
+  const oneComma = names.map((name, j) => short[j] && ONE_COMMA.test(name));
   const decimalComma = names.some((name, j) => oneComma[j] && !THOUSANDS.test(name));
   return names.map((name, j) => {
+    if (!short[j]) return NaN;
     let text = name.trim();
     if (oneComma[j] && decimalComma) text = text.replace(",", ".");
     else if (GROUPED.test(text)) text = text.replace(/,/g, "");
@@ -78,24 +85,25 @@ export function headerNumbers(names) {
   });
 }
 
-const ROLES = {
-  calibration: "calibration",
-  cal: "calibration",
-  train: "calibration",
-  training: "calibration",
-  test: "test",
-  validation: "test",
-  val: "test",
-  prediction: "test",
-};
+// A Map: role cells such as "constructor" or "__proto__" must not find Object's properties.
+const ROLES = new Map([
+  ["calibration", "calibration"],
+  ["cal", "calibration"],
+  ["train", "calibration"],
+  ["training", "calibration"],
+  ["test", "test"],
+  ["validation", "test"],
+  ["val", "test"],
+  ["prediction", "test"],
+]);
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(", ");
 
-/** A column option as a list of names: text, or a list of texts. */
-function columnList(value, names, option) {
+/** A column option as a list of names (text, or a list of texts), each in the set of the table's names. */
+function columnList(value, nameSet, option) {
   const list = typeof value === "string" ? [value] : value;
   if (!Array.isArray(list) || !list.every((name) => typeof name === "string")) fail("TABLE_COLUMN", `${option} must be text: column names.`);
-  const missing = list.filter((name) => !names.includes(name));
+  const missing = list.filter((name) => !nameSet.has(name));
   if (missing.length) fail("TABLE_COLUMN", `${option} names columns that are not in the table: ${quoted(missing)}.`, { columns: missing });
   return list;
 }
@@ -118,8 +126,11 @@ export function readTidyTable(text, options = {}) {
   const ignored = header.filter((h) => h === "").length;
   const columns = header.map((name, j) => ({ name, j })).filter(({ name }) => name !== "");
   const names = columns.map(({ name }) => name);
-  const repeated = names.filter((name, k) => names.indexOf(name) !== k);
-  if (repeated.length) fail("TABLE_COLUMNS", `The header names ${quoted([...new Set(repeated)].slice(0, 5))} more than once; every column needs its own name.`, { columns: [...new Set(repeated)] });
+  // Linear bookkeeping throughout: sets and maps, never a scan per column.
+  const nameSet = new Set();
+  const repeated = new Set();
+  for (const name of names) (nameSet.has(name) ? repeated : nameSet).add(name);
+  if (repeated.size) fail("TABLE_COLUMNS", `The header names ${quoted([...repeated].slice(0, 5))} more than once; every column needs its own name.`, { columns: [...repeated] });
   const position = new Map(columns.map(({ name, j }) => [name, j]));
   const axisValues = headerNumbers(names);
   const numericName = new Map(names.map((name, k) => [name, !Number.isNaN(axisValues[k])]));
@@ -131,39 +142,43 @@ export function readTidyTable(text, options = {}) {
     spectra = names.filter((name) => numericName.get(name));
     if (!spectra.length) fail("TABLE_NO_SPECTRA", "No column name is a number. Name the spectrum columns by their axis values (1100, 1102.5, ...) or list them with { spectra: [...] }.");
   } else {
-    spectra = columnList(options.spectra, names, "spectra");
+    spectra = columnList(options.spectra, nameSet, "spectra");
     if (!spectra.length) fail("TABLE_NO_SPECTRA", "spectra must name at least one column.");
   }
   let idName = options.sampleId ?? "SampleID";
-  if (idName !== "" && !names.includes(idName)) {
+  if (idName !== "" && !nameSet.has(idName)) {
     if (idName !== "SampleID") fail("TABLE_COLUMN", `sampleId "${idName}" is not a column of the table.`, { columns: [idName] });
     idName = "";
   }
   const idColumns = idName === "" ? [] : [idName];
-  const responses = options.response === undefined ? [] : columnList(options.response, names, "response");
+  const responses = options.response === undefined ? [] : columnList(options.response, nameSet, "response");
   if (responses.length > 1) fail("INVALID_OPTION", `response names ${responses.length} columns; a dataset carries one response: read the table once per response.`);
   if (!responses.length && options.responseUnit !== undefined && options.responseUnit !== "") {
     fail("TABLE_RESPONSES", "responseUnit was given but no response: name the reference column with { response }, or leave responseUnit out for a table of spectra only.");
   }
   const used = [...spectra, ...idColumns, ...responses];
-  if (new Set(used).size < used.length) fail("TABLE_COLUMNS", "A column cannot be both a spectrum column, the SampleID and the response.");
+  const usedSet = new Set(used);
+  if (usedSet.size < used.length) fail("TABLE_COLUMNS", "A column cannot be both a spectrum column, the SampleID and the response.");
   let metadata;
-  if (options.metadata === undefined) metadata = names.filter((name) => !used.includes(name));
+  if (options.metadata === undefined) metadata = names.filter((name) => !usedSet.has(name));
   else {
-    metadata = columnList(options.metadata, names, "metadata");
-    if (metadata.some((name) => used.includes(name))) fail("TABLE_COLUMNS", "metadata overlaps the spectrum, SampleID or response columns.");
+    metadata = columnList(options.metadata, nameSet, "metadata");
+    if (metadata.some((name) => usedSet.has(name))) fail("TABLE_COLUMNS", "metadata overlaps the spectrum, SampleID or response columns.");
   }
   if (idColumns.length && idName !== "SampleID" && metadata.includes("SampleID")) {
     fail("TABLE_COLUMNS", `The table has a "SampleID" column and sampleId is "${idName}"; leave one of them out with { metadata }.`);
   }
-  // Roles and groups (the Dataset's own; PATworks keeps them as sample columns).
-  let roleName = options.role === undefined ? (names.includes("Role") ? "Role" : null) : options.role;
+  // Roles and groups (the Dataset's own; PATworks keeps them as sample
+  // columns): only from the columns named, never guessed. A Role column
+  // read by default would refuse PATworks tables with roles such as
+  // "transfer" or "blank".
+  let roleName = options.role ?? null;
   if (roleName === "") roleName = null;
   const groupName = options.group ?? null;
   for (const [option, column] of [["role", roleName], ["group", groupName]]) {
     if (column === null) continue;
-    if (!names.includes(column)) fail("TABLE_COLUMN", `${option} "${column}" is not a column of the table.`, { columns: [column] });
-    if (used.includes(column)) fail("TABLE_COLUMNS", `The ${option} column "${column}" is also a spectrum, SampleID or response column.`);
+    if (!nameSet.has(column)) fail("TABLE_COLUMN", `${option} "${column}" is not a column of the table.`, { columns: [column] });
+    if (usedSet.has(column)) fail("TABLE_COLUMNS", `The ${option} column "${column}" is also a spectrum, SampleID or response column.`);
   }
 
   // Cells: the decimal mark from the spectrum and response cells, then numbers.
@@ -232,8 +247,8 @@ export function readTidyTable(text, options = {}) {
   const roles = roleName === null
     ? ids.map(() => "calibration")
     : body.map(({ cells, line }) => {
-        const role = ROLES[cells[position.get(roleName)].trim().toLowerCase()];
-        if (!role) fail("UNKNOWN_ROLE", `Line ${line}: ${roleName} "${cells[position.get(roleName)].trim()}" is not calibration or test (calibration, cal, train, training; test, validation, val, prediction). Read the table with { role: null } to keep that column as sample information only.`, { line });
+        const role = ROLES.get(cells[position.get(roleName)].trim().toLowerCase());
+        if (!role) fail("UNKNOWN_ROLE", `Line ${line}: ${roleName} "${cells[position.get(roleName)].trim()}" is not calibration or test (calibration, cal, train, training; test, validation, val, prediction). Read the table without { role } to keep that column as sample information only.`, { line });
         return role;
       });
   const groups = groupName === null
@@ -246,7 +261,7 @@ export function readTidyTable(text, options = {}) {
   // Sample columns: numbers when every cell of the column is one, else text.
   const sampleColumns = metadata.map((name) => ({ name, type: notNumber(name) ? "text" : "number" }));
   const spectraRecords = body.map(({ cells, line }, i) => {
-    const samples = {};
+    const samples = Object.create(null); // a column called "__proto__" is a column like any other
     for (const { name, type } of sampleColumns) {
       const cell = cells[position.get(name)];
       samples[name] = type === "number" ? cellNumber(cell, mark) : cell.trim();

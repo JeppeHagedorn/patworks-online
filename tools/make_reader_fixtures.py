@@ -349,6 +349,9 @@ stamps = [
     ("stamp_trailing.0", "15/11/2026 ", "10:00:00", [], None, "15/11/2026 ", "10:00:00"),
     ("stamp_none.0", None, None, [], None, "", ""),
     ("stamp_year99.0", "01/01/0099", "00:00:00", [], "0099-01-01T00:00:00.000", "01/01/0099", "00:00:00"),
+    ("stamp_year_end.0", "31/12/2026", "23:59:59.9996", [], "2026-12-31T23:59:59.999", "31/12/2026", "23:59:59.9996"),
+    ("stamp_sub_ms.0", "31/12/2026", "10:00:59.99999999", [], "2026-12-31T10:00:59.999", "31/12/2026", "10:00:59.99999999"),
+    ("stamp_one_digit.0", "31/12/2026", "10:00:05.5", [], "2026-12-31T10:00:05.500", "31/12/2026", "10:00:05.5"),
 ]
 for name, dat, tim, sections, iso, date_raw, time_raw in stamps:
     stamp_file(name, dat, tim, sections)
@@ -450,6 +453,8 @@ opus_bad = {
     "bad_parameter_double_zero.0": (opus([(type_word(3, 3, 0, 4), values([1, 2, 3, 4])), (type_word(3, 3, 1, 4), b"XYZ\0" + struct.pack("<HH", 1, 0) + parameters([("NPT", 4), ("DPF", 1), ("FXV", 4000.0), ("LXV", 1000.0), ("CSF", 1.0)]))]), "OPUS_PARAMETER"),
     # A float64 value cut by the end of the file (the status block is last).
     "bad_parameter_at_file_end.0": (opus([(type_word(3, 3, 0, 4), values([1, 2, 3, 4])), (type_word(3, 3, 1, 4), parameters([("NPT", 4), ("DPF", 1)], end=False) + b"FXV\0" + struct.pack("<HH", 1, 4) + b"\0\0\0\0")]), "OPUS_PARAMETER"),
+    # A float64 value declared as 4 bytes, followed by records that parse.
+    "bad_parameter_double_four.0": (opus([(type_word(3, 3, 0, 4), values([1, 2, 3, 4])), (type_word(3, 3, 1, 4), b"XYZ\0" + struct.pack("<HH", 1, 2) + b"\0\0\0\0" + parameters([("NPT", 4), ("DPF", 1), ("FXV", 4000.0), ("LXV", 1000.0), ("CSF", 1.0)]))]), "OPUS_PARAMETER"),
     "bad_parameter_size.0": (opus([(type_word(3, 3, 0, 4), values([1, 2, 3, 4])), (type_word(3, 3, 1, 4), parameters([("NPT", 4, 0, 32767)]))]), "OPUS_PARAMETER"),
     "bad_parameter_duplicate.0": (opus([(type_word(3, 3, 0, 4), values([1, 2, 3, 4])), (type_word(3, 3, 1, 4), parameters([("NPT", 4), ("DPF", 1), ("NPT", 4)]))]), "OPUS_PARAMETER"),
     "bad_parameter_no_end.0": (opus([(type_word(3, 3, 0, 4), values([1, 2, 3, 4])), (type_word(3, 3, 1, 4), parameters([("NPT", 4)], end=False))]), "OPUS_PARAMETER"),
@@ -566,6 +571,13 @@ files = mr("labels_short", [1, 2, 3], {"spectraDimensions": {"Shape": [3], "Labe
 mr_ok("MRSpectra Labels and Units of the wrong count: defaults", [files], {}, ["labels_short.mrspectra"], "mr_789", ["mr_123"], "Axis1", "")
 files = mr("labels_char", [1, 2, 3], {"spectraDimensions": {"Shape": [3], "Labels": "X", "Units": "u", "AxesCoords": [[7, 8, 9]]}})
 mr_ok("MRSpectra one-character Labels and Units text for one dimension", [files], {}, ["labels_char.mrspectra"], "mr_789", ["mr_123"], "X", "u")
+files = mr("units_text", list(range(1, 7)), {"spectraDimensions": {"Shape": [2, 3], "Labels": ["Rep", "Wavelength"], "Units": "nm", "AxesCoords": [[1, 2], [400, 500, 600]]}})
+mr_ok("MRSpectra Units 'nm' for two dimensions: one text, the axis unit (as MATLAB reads it)", [files], {}, ["units_text.mrspectra#1", "units_text.mrspectra#2"], store("mr_400_600", [400, 500, 600]), ["mr_123", "mr_456"], "Wavelength", "nm", coordinates=[[1], [2]])
+for nested, label in [([[2, 3]], "row"), ([[2], [3]], "column")]:
+    files = mr(f"shape_{label}", list(range(1, 7)), {"spectraDimensions": {"Shape": nested, "AxesCoords": [[1, 2], [400, 500, 600]]}})
+    mr_ok(f"MRSpectra Shape as one {label} ({json.dumps(nested)}): a vector, as jsondecode reads it", [files], {}, [f"shape_{label}.mrspectra#1", f"shape_{label}.mrspectra#2"], "mr_400_600", ["mr_123", "mr_456"], "Axis2", "")
+files = mr("shape_matrix", list(range(1, 13)), {"spectraDimensions": {"Shape": [[2, 2], [1, 3]]}})
+bad("MRSpectra Shape as a 2 x 2 matrix", "mrspectra", [files], "INVALID_METADATA")
 files = mr("labels_text_many", list(range(1, 7)), {"spectraDimensions": {"Shape": [2, 3], "Labels": "AB"}})
 bad("MRSpectra Labels as one text of as many characters as dimensions", "mrspectra", [files], "INVALID_METADATA")
 # Missing variables: the union over files is dropped; keep; error.
@@ -575,7 +587,7 @@ mr_ok("MRSpectra non-finite variables of any file are dropped", [f1, f2], {}, ["
       [store("mr_14", [1, 4]), store("mr_58", [5, 8]), store("mr_9_12", [9, 12]), store("mr_13_16", [13, 16])], "Axis2", "", excluded=[1, 2])
 f3 = mr("nan_one", [1, float("nan"), 3, 4, 5, 6, 7, 8, 9], {"spectraDimensions": dims([3, 3], axis=[10, 20, 30])})
 mr_ok("MRSpectra exclude: the variable with NaN goes", [f3], {}, ["nan_one.mrspectra#1", "nan_one.mrspectra#2", "nan_one.mrspectra#3"], store("mr_10_30b", [10, 30]), [store("mr_13", [1, 3]), store("mr_46", [4, 6]), store("mr_79", [7, 9])], "Axis2", "", excluded=[1])
-mr_ok("MRSpectra keep: NaN stays", [f3], {"missingVariables": "keep"}, ["nan_one.mrspectra#1", "nan_one.mrspectra#2", "nan_one.mrspectra#3"], "mr_10_30", [store("mr_1nan3", [1, float("nan"), 3]), "mr_456", store("mr_789b", [7, 8, 9])], "Axis2", "", excluded=[])
+mr_ok("MRSpectra keep: NaN stays", [f3], {"missingVariables": "keep"}, ["nan_one.mrspectra#1", "nan_one.mrspectra#2", "nan_one.mrspectra#3"], "mr_10_30", [store("mr_1nan3", [1, float("nan"), 3]), "mr_456", store("mr_789b", [7, 8, 9])], "Axis2", "", excluded=[1])
 bad("MRSpectra missingVariables error", "mrspectra", [f3], "NON_FINITE_VARIABLES", {"missingVariables": "error"})
 f4 = mr("all_nan", [float("nan")] * 3, {"spectraDimensions": dims([1, 3], axis=[10, 20, 30])})
 bad("MRSpectra nothing finite left", "mrspectra", [f4], "NO_VARIABLES")
@@ -656,9 +668,12 @@ table_ok("table: spectra listed, names not numbers: axis 1..p", "named_columns.c
 bad("table: spectra as one text is read (then one column is no axis)", "table", ["named_columns.csv"], "NO_AXIS", {"spectra": "mid"})
 # Spectrum columns anywhere, a Role column, numbers with exponents, Inf, missing cells.
 write("roles.csv", 'Role,400,SampleID,"Lab, site",410,Fat,420\ncal,1e-3,s1,"Aarhus, DK",2,10.5,3\nTest,4,s2,Kolding,,11,-Inf\nvalidation,7,s3,Vejle,NA,NaN,9\n')
-table_ok("table: spectrum columns not side by side, Role column, quoted cells, missing values", "roles.csv", {"response": "Fat"}, ["s1", "s2", "s3"], store("tab_400", [400, 410, 420]),
+table_ok("table: spectrum columns not side by side, roles from { role: 'Role' }, quoted cells, missing values", "roles.csv", {"response": "Fat", "role": "Role"}, ["s1", "s2", "s3"], store("tab_400", [400, 410, 420]),
          [store("tab_r1", [1e-3, 2, 3]), store("tab_r2", [4, float("nan"), float("-inf")]), store("tab_r3", [7, float("nan"), 9])], y=[10.5, 11, float("nan")],
          roles=["calibration", "test", "test"], samples=[{"Role": "cal", "Lab, site": "Aarhus, DK"}, {"Role": "Test", "Lab, site": "Kolding"}, {"Role": "validation", "Lab, site": "Vejle"}])
+table_ok("table: by default a Role column is sample information only (as in PATworks)", "roles.csv", {"response": "Fat"}, ["s1", "s2", "s3"], "tab_400", ["tab_r1", "tab_r2", "tab_r3"], y=[10.5, 11, float("nan")], roles=["calibration"] * 3,
+         samples=[{"Role": "cal", "Lab, site": "Aarhus, DK"}, {"Role": "Test", "Lab, site": "Kolding"}, {"Role": "validation", "Lab, site": "Vejle"}])
+table_ok("table: role '' and role null read no roles", "roles.csv", {"response": "Fat", "role": "", "metadata": []}, ["s1", "s2", "s3"], "tab_400", ["tab_r1", "tab_r2", "tab_r3"], y=[10.5, 11, float("nan")], roles=["calibration"] * 3)
 table_ok("table: role null keeps Role as sample information only", "roles.csv", {"response": "Fat", "role": None, "metadata": []}, ["s1", "s2", "s3"], "tab_400", ["tab_r1", "tab_r2", "tab_r3"], y=[10.5, 11, float("nan")], roles=["calibration"] * 3)
 # Semicolons with decimal commas, a decimal-comma header.
 write("danish.csv", "SampleID;Fedt (%);1100,5;1101;1101,5\nP1;12,5;0,25;0,5;1\nP2;13;1,5;2;2,5\n")
@@ -706,7 +721,17 @@ bad("table: a repeated SampleID", "table", ["duplicate_id.csv"], "DUPLICATE_ID")
 write("empty_id.csv", "SampleID,100,101\na,1,2\n ,3,4\n")
 bad("table: an empty SampleID", "table", ["empty_id.csv"], "INVALID_CSV")
 write("bad_role.csv", "SampleID,Role,100,101\na,transfer,1,2\n")
-bad("table: an unknown role", "table", ["bad_role.csv"], "UNKNOWN_ROLE")
+bad("table: an unknown role", "table", ["bad_role.csv"], "UNKNOWN_ROLE", {"role": "Role"})
+table_ok("table: an unknown role is fine while roles are not read", "bad_role.csv", {}, ["a"], store("tab_100_101", [100, 101]), [store("tab_12b", [1, 2])], samples=[{"Role": "transfer"}])
+for cell in ["constructor", "__proto__", "toString", "hasOwnProperty"]:
+    name = f"role_{cell.strip('_')}.csv"
+    write(name, f"SampleID,Role,100,101\na,{cell},1,2\nb,test,3,4\n")
+    bad(f"table: the role {cell!r} is unknown (no Object property lookup)", "table", [name], "UNKNOWN_ROLE", {"role": "Role"})
+write("proto_column.csv", "SampleID,__proto__,constructor,100,101\na,5,x,1,2\nb,6,y,3,4\n")
+table_ok("table: columns called __proto__ and constructor are sample columns like any other", "proto_column.csv", {}, ["a", "b"], "tab_100_101", ["tab_12b", store("tab_34", [3, 4])],
+         samples=[{"__proto__": 5, "constructor": "x"}, {"__proto__": 6, "constructor": "y"}])
+write("group_nfc.csv", "SampleID,Lot,100,101\na,Caf\u00e9,1,2\nb,Cafe\u0301,3,4\n")
+table_ok("table: groups are compared after NFC normalisation", "group_nfc.csv", {"group": "Lot", "metadata": []}, ["a", "b"], "tab_100_101", ["tab_12b", "tab_34"], groups=["Caf\u00e9", "Caf\u00e9"], groupName="Lot")
 bad("table: a role column that is missing", "table", ["bad_role.csv"], "TABLE_COLUMN", {"role": "Set"})
 bad("table: group names a missing column", "table", ["bad_role.csv"], "TABLE_COLUMN", {"group": "Lot"})
 bad("table: group is a spectrum column", "table", ["bad_role.csv"], "TABLE_COLUMNS", {"group": "100", "role": None})

@@ -758,7 +758,8 @@ cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
   `DXU` gives the unit (`WN` cm^-1, `WL` um, `PNT`, `F`, `MIN`, `LOGWN`;
   others as written). The acquisition time comes from `DAT`/`TIM` of the
   block's status parameters, else of the parameter sections of its role,
-  day/month/year or ISO dates, as an unzoned wall clock (`timestamp`, with
+  day/month/year or ISO dates, as an unzoned wall clock (`timestamp`, to
+  the millisecond, further digits cut off so that the date never moves;
   `dateRaw` and `timeRaw` verbatim). Each row's record (`source.spectra`)
   has the block, its parameters, directory and status entry numbers and the
   time; `source.files` has the header, every block (`blocks`,
@@ -784,11 +785,14 @@ cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
   `AxesCoords`, else 1..n, or 0..n-1 for a dimension whose label starts with
   "channel") and PATworks' label (`run1_Repetition2`). As in PATworks,
   variables that are not finite in some spectrum of some file are dropped
-  (`{ missingVariables: "exclude" }`, the default; `source.excludedVariables`
-  lists their 0-based positions), refused (`"error"`, `NON_FINITE_VARIABLES`)
-  or kept (`"keep"`). A sidecar over 16 MiB is `METADATA_SIZE`, one that
-  does not describe the data `INVALID_METADATA`, a missing one
-  `NO_METADATA`.
+  (`{ missingVariables: "exclude" }`, the default), refused (`"error"`,
+  `NON_FINITE_VARIABLES`) or kept (`"keep"`); in every mode
+  `source.excludedVariables` lists their 0-based positions, as PATworks'
+  `ExcludedVariables` does (with `"keep"` they are still in `X`). A sidecar
+  over 16 MiB is `METADATA_SIZE`, one that does not describe the data or
+  nests lists and objects more than 64 levels deep `INVALID_METADATA`, a
+  missing one `NO_METADATA`; the parsed sidecar is kept in
+  `source.files[k].metadata`.
 - **Tidy tables** (`fromTable`, `web/table.js`, PATworks' `readTable`):
   what it adds to `fromCSV` is that nothing but the spectrum is guessed.
   The spectrum is every column whose name is a number, wherever it is (or
@@ -798,9 +802,10 @@ cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
   some name of the header can only be a decimal comma). Ids come from the
   `SampleID` column (`{ sampleId: "Code" }` names another, `""` numbers the
   rows 1, 2, ...); the response only from `{ response }` (with
-  `{ responseUnit }`); roles from a `Role` column if there is one
-  (`{ role: null }` to ignore it; values as in a spectra CSV); groups from
-  `{ group }`. Every other column (`{ metadata: [...] }` to choose) is kept
+  `{ responseUnit }`); roles only from the column `{ role: "Role" }` names
+  (values as in a spectra CSV; without it every row is calibration and a
+  `Role` column is a sample column like any other, as in PATworks); groups
+  from `{ group }`. Every other column (`{ metadata: [...] }` to choose) is kept
   per row in `source.spectra[r].samples`, as numbers when the whole column
   is numeric, else as text. Errors follow PATworks' order and names:
   `TABLE_NO_SPECTRA`, `TABLE_COLUMN` (a named column that is not there),
@@ -815,7 +820,11 @@ characters, at most 50 million values and 200,000 spectra; an OPUS file at
 most 65,536 directory entries and 100,000 parameters, and its parameter
 blocks may not hold more bytes in all than the file (only overlapping
 blocks do), so that no file makes the reader decode one region again and
-again. `node tools/check_readers.mjs` reads the fixtures
+again; an MRSpectra `Shape` at most 32 dimensions, the coordinates of the
+leading dimensions counted with the values, and the row labels at most 64
+million characters; a table's column names longer than 256 characters are
+never numbers. Column bookkeeping and every pattern match take time
+linear in the input. `node tools/check_readers.mjs` reads the fixtures
 `tools/make_reader_fixtures.py` writes from public descriptions of the
 formats and PATworks' documentation, compares every value and every
 per-row detail, and tries every truncated prefix and thousands of mutated
@@ -1170,22 +1179,27 @@ identifiers. Indices and fold numbers are 0-based.
   numbers, not as MATLAB's `string`. MRSpectra:
   the JSON is read by `JSON.parse`, not MATLAB's `jsondecode`, with its
   rules where they matter (a number list is a vector, `null` in it is NaN,
-  a flat `AxesCoords` list is one coordinate per dimension); a list of
-  dimension descriptions, a top-level list or nested coordinate lists
-  (`[[1, 2]]` for one dimension) are refused where `jsondecode` may give a
-  usable struct or matrix, and `Labels`/`Units` must be texts (numbers are
-  ignored, MATLAB converts them). Tidy tables: text only (CSV, TSV, TXT; no
+  a flat `AxesCoords` list is one coordinate per dimension, a `Shape` of one
+  row or column such as `[[2, 3]]` is a vector, `Units` given as one text
+  of as many characters as dimensions, such as `"nm"` for two, is the axis
+  unit); a list of dimension descriptions, a top-level list or nested
+  coordinate lists (`[[1, 2]]` for one dimension) are refused where
+  `jsondecode` may give a usable struct or matrix, `Labels` must be texts
+  (numbers are ignored, MATLAB converts them; one text of as many
+  characters as dimensions is `INVALID_METADATA`, where MATLAB fails on an
+  index error), and the limits above on dimensions, label length and
+  nesting depth have no PATworks counterpart. Tidy tables: text only (CSV, TSV, TXT; no
   Excel workbooks, no MATLAB `table` input), one response (`response` with
   several names is `INVALID_OPTION`: read the table once per response),
   unique non-empty ids (PATworks allows repeated `SampleID`s; here
-  `DUPLICATE_ID`), a `Role` column becomes the dataset's roles
-  (calibration/test, `UNKNOWN_ROLE` otherwise, `{ role: null }` to keep it
-  as a sample column only), columns with an empty header are ignored
+  `DUPLICATE_ID`), `{ role }` and `{ group }` name columns that become the
+  dataset's roles (calibration/test, `UNKNOWN_ROLE` otherwise) and groups
+  (PATworks has no such options: `d.role` reads `Samples.Role`), columns with an empty header are ignored
   (MATLAB names them `Var3`), a repeated column name is `TABLE_COLUMNS`
   (MATLAB renames it), cells are read as `fromCSV` reads them (`NA` is
   missing, decimal commas with semicolons or tabs; MATLAB's `readtable`
   makes such a column text), column names as strict numbers (`1d3`,
-  `1+0i` are not), and SampleIDs are kept as written (`007`, where MATLAB
+  `1+0i` and names over 256 characters are not), and SampleIDs are kept as written (`007`, where MATLAB
   reads the number 7).
 - **Autoscaling treats a constant column as constant only if its computed
   standard deviation is at most eps** (`Pls2`, `scale = true`), as PATworks'

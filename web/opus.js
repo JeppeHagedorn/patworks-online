@@ -299,7 +299,7 @@ export function readOpus(bytes, options = {}) {
   let axisUnit = "";
   if (Object.hasOwn(params, "DXU")) {
     const code = upper(asText(params.DXU));
-    [axisLabel, axisUnit] = AXIS_UNITS[code] ?? [`OPUS ${code}`, code];
+    [axisLabel, axisUnit] = Object.hasOwn(AXIS_UNITS, code) ? AXIS_UNITS[code] : [`OPUS ${code}`, code];
   }
   const time = timestamp(params, sections, entry.role);
   return {
@@ -376,7 +376,7 @@ function validateStatus(params, data, prefix) {
  * first parameter sections (in directory order) of no role or the block's
  * role. Day/month/year (with / or .) and ISO year-month-day dates; times
  * hh:mm:ss[.fff] with anything after (a GMT note). An unzoned wall clock, as
- * yyyy-mm-ddThh:mm:ss.sss, or null.
+ * yyyy-mm-ddThh:mm:ss.sss (digits beyond the millisecond cut off), or null.
  */
 function timestamp(params, sections, role) {
   let dateRaw = Object.hasOwn(params, "DAT") ? asText(params.DAT) : "";
@@ -403,6 +403,10 @@ function timestamp(params, sections, role) {
   if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second >= 60) return result;
   const midnight = calendarTime(year, month, day, 0, 0, 0);
   if (midnight === null) return result; // 31 February
-  result.timestamp = isoTime(midnight + ((hour * 60 + minute) * 60 + second) * 1000);
+  // Whole milliseconds, the rest cut off (never rounded up: 23:59:59.9996
+  // stays on its day), from the digits as written.
+  const [whole, fraction = ""] = clock[3].split(".");
+  const ms = Number(whole) * 1000 + Number(fraction.slice(0, 3).padEnd(3, "0"));
+  result.timestamp = isoTime(midnight + (hour * 60 + minute) * 60000 + ms);
   return result;
 }

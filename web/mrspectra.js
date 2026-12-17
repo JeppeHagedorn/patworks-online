@@ -29,7 +29,10 @@ export class MrSpectraError extends Error {
   }
 }
 
-export const LIMITS = Object.freeze({ bytes: 64e6, metadata: 16777216, rows: 200000, cells: 50e6 });
+export const LIMITS = Object.freeze({ bytes: 64e6, metadata: 16777216, rows: 200000, cells: 50e6, dimensions: 32, depth: 64, labelCharacters: 64e6 });
+
+/** The longest text matlabNumberLabel (patworks.js) writes for a coordinate. */
+const NUMBER_LABEL = 24;
 
 const fail = (code, message, details) => {
   throw new MrSpectraError(code, message, details);
@@ -49,16 +52,47 @@ const isEmpty = (value) =>
 /** The number of elements MATLAB sees in a decoded JSON value. */
 const count = (value) => (typeof value === "string" ? value.length : Array.isArray(value) ? value.length : value === null ? 0 : 1);
 
-/** Labels or Units: one text per dimension, else null (the defaults; PATworks uses them unless numel matches). */
+/** A Shape as jsondecode gives it: a number, a list of numbers, or one row ([[2, 3]]) or one column ([[2], [3]]) of them. */
+function shapeNumbers(value) {
+  if (Array.isArray(value) && value.length === 1 && Array.isArray(value[0])) return numbers(value[0]);
+  if (Array.isArray(value) && value.length > 1 && value.every((v) => Array.isArray(v) && v.length === 1)) return numbers(value.map((v) => v[0]));
+  return numbers(value);
+}
+
+/**
+ * Labels or Units: one text per dimension, else null (the defaults, as
+ * PATworks uses them unless numel matches). One text of as many characters
+ * as there are dimensions is what jsondecode makes of "nm" for two: MATLAB
+ * then holds one text, which is the last dimension's (the only unit it
+ * uses, so Units "nm" is the axis unit); as Labels it has no text for the
+ * leading dimensions and MATLAB fails, so it is refused.
+ */
 function texts(value, n, what, prefix) {
   if (typeof value === "string" && value.length === n) {
-    // jsondecode gives a char vector, of value.length elements; MATLAB then
-    // takes it as one text, which is enough for one dimension only.
-    if (n === 1) return [value];
+    if (n === 1 || what === "Units") return Array.from({ length: n }, (_, k) => (k === n - 1 ? value : ""));
     fail("INVALID_METADATA", `${prefix}${what} is one text of ${n} characters for ${n} dimensions; give one text per dimension.`);
   }
   if (Array.isArray(value) && value.length === n && value.every((v) => typeof v === "string")) return value;
   return null;
+}
+
+/** How deeply the JSON text nests lists and objects (strings skipped), counting until it passes `limit`. */
+function nesting(json, limit) {
+  let depth = 0;
+  let deepest = 0;
+  let inString = false;
+  for (let i = 0; i < json.length; i++) {
+    const c = json.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i++; // a backslash escapes the next character
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x5b || c === 0x7b) {
+      depth++;
+      if (depth > deepest && (deepest = depth) > limit) return deepest;
+    } else if (c === 0x5d || c === 0x7d) depth--;
+  }
+  return deepest;
 }
 
 /**
@@ -77,6 +111,7 @@ export function readMrSpectra(view, json, options = {}) {
   const rowBudget = options.rows ?? LIMITS.rows;
   if (view.byteLength > LIMITS.bytes) fail("TOO_LARGE", `${prefix}The binary has ${view.byteLength} bytes; the limit is ${LIMITS.bytes}.`);
   if ((options.metadataBytes ?? json.length) > LIMITS.metadata) fail("METADATA_SIZE", `${prefix}The JSON sidecar has more than ${LIMITS.metadata} bytes (16 MiB), the most it may have.`);
+  if (nesting(json, LIMITS.depth) > LIMITS.depth) fail("INVALID_METADATA", `${prefix}The sidecar nests lists or objects more than ${LIMITS.depth} levels deep.`);
   let meta;
   try {
     meta = JSON.parse(json.charCodeAt(0) === 0xfeff ? json.slice(1) : json);
@@ -92,10 +127,11 @@ export function readMrSpectra(view, json, options = {}) {
   if (dims === null || typeof dims !== "object" || !Object.hasOwn(dims, "Shape")) {
     fail("INVALID_METADATA", `${prefix}The dimension description must be one object with a Shape.`);
   }
-  const shape = numbers(dims.Shape);
+  const shape = shapeNumbers(dims.Shape);
   if (!shape || !shape.length || shape.some((s) => !Number.isFinite(s) || s < 1 || !Number.isInteger(s))) {
     fail("INVALID_METADATA", `${prefix}Shape must be a list of positive whole numbers (the size of each dimension).`);
   }
+  if (shape.length > LIMITS.dimensions) fail("TOO_LARGE", `${prefix}Shape has ${shape.length} dimensions; the limit is ${LIMITS.dimensions}.`);
   const total = shape.reduce((product, s) => product * s, 1);
   if (!Number.isFinite(total) || total > 2 ** 53 || total * 4 !== view.byteLength) {
     fail("SIZE_MISMATCH", `${prefix}The binary has ${view.byteLength} bytes; Shape [${shape.join(", ")}] needs ${total * 4} (float32). Nothing is padded or cut off.`);
@@ -123,15 +159,20 @@ export function readMrSpectra(view, json, options = {}) {
   }
   const n = total / p;
   if (n > rowBudget) fail("TOO_LARGE", `${prefix}${n} spectra; the limit is ${LIMITS.rows}.`);
-  if (total > cellBudget) fail("TOO_LARGE", `${prefix}${total} values: more than the ${LIMITS.cells} values a dataset may hold.`);
+  // The values, and each row's coordinate along each leading dimension.
+  if (total + n * (d - 1) > cellBudget) fail("TOO_LARGE", `${prefix}${total} values and ${n * (d - 1)} coordinates: more than the ${LIMITS.cells} values a dataset may hold.`);
+  const labels = (Object.hasOwn(dims, "Labels") ? texts(dims.Labels, d, "Labels", prefix) : null) ?? shape.map((_, k) => `Axis${k + 1}`);
+  const units = (Object.hasOwn(dims, "Units") ? texts(dims.Units, d, "Units", prefix) : null) ?? shape.map(() => "");
+  // Each row's label (patworks.js): the file's name, then "_", the label
+  // and the coordinate for each leading dimension.
+  const perRow = (file?.length ?? 8) + labels.slice(0, -1).reduce((sum, label) => sum + 1 + label.length + NUMBER_LABEL, 0);
+  if (n * perRow > LIMITS.labelCharacters) fail("TOO_LARGE", `${prefix}The row labels would take ${n * perRow} characters (${n} rows); the limit is ${LIMITS.labelCharacters}.`);
   const rows = [];
   for (let i = 0; i < n; i++) {
     const row = new Float64Array(p);
     for (let k = 0; k < p; k++) row[k] = view.getFloat32(4 * (i * p + k), true);
     rows.push(row);
   }
-  const labels = (Object.hasOwn(dims, "Labels") ? texts(dims.Labels, d, "Labels", prefix) : null) ?? shape.map((_, k) => `Axis${k + 1}`);
-  const units = (Object.hasOwn(dims, "Units") ? texts(dims.Units, d, "Units", prefix) : null) ?? shape.map(() => "");
   const dimensions = [];
   const values = [];
   for (let k = 0; k < d - 1; k++) {

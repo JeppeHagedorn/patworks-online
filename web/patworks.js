@@ -2520,7 +2520,9 @@ Object.assign(datasets, {
    * coordinates along the leading dimensions (channel, repetition, ...) are
    * in its source record. Variables that are not finite in some spectrum
    * are dropped (missingVariables "exclude", as PATworks), or refused
-   * ("error", NON_FINITE_VARIABLES), or kept ("keep"). See mrspectra.js.
+   * ("error", NON_FINITE_VARIABLES), or kept ("keep"); their 0-based
+   * positions are in source.excludedVariables in every mode, as PATworks'
+   * ExcludedVariables. See mrspectra.js.
    * options: { name, missingVariables, ids, y, responseName, responseUnit,
    *            roles, groups, groupName, axisName, axisUnit }
    */
@@ -2579,7 +2581,8 @@ Object.assign(datasets, {
         }
       }
       const dataset = spectraDataset("mrspectra", parts, { ...options, name: options.name ?? (parts.length > 1 ? `${parts.length} MRSpectra files` : undefined) });
-      return new Dataset({ ...dataset, source: { ...dataset.source, missingVariables: missing, excludedVariables: missing === "exclude" ? excluded : [] } });
+      // As PATworks' ExcludedVariables: the variables not finite in some spectrum, whatever the mode (with "keep" they stay in X).
+      return new Dataset({ ...dataset, source: { ...dataset.source, missingVariables: missing, excludedVariables: excluded } });
     } catch (error) {
       throw readerError(error, "fromMRSpectra");
     }
@@ -2591,9 +2594,9 @@ Object.assign(datasets, {
    * options.spectra lists (axis 1..p when those names are not all numbers).
    * Ids from the "SampleID" column (options.sampleId names another, "" for
    * none: "1", "2", ...); the response only from the column
-   * options.response names; roles from a "Role" column when there is one
-   * (options.role names another, null for none); groups from the column
-   * options.group names. Every other column (options.metadata lists them)
+   * options.response names; roles only from the column options.role names
+   * (calibration or test; a Role column is otherwise a sample column, as in
+   * PATworks); groups from the column options.group names. Every other column (options.metadata lists them)
    * is kept per row in source.spectra[r].samples, as numbers when the whole
    * column is numeric. PATworks' readTable; see table.js.
    * options: { name, spectra, sampleId, response, responseUnit, metadata,

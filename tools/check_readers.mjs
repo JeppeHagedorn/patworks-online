@@ -154,6 +154,13 @@ for (const entry of manifest.cases) {
     if (!records.every((r) => r.rowInFile === r.index)) problems.push("rowInFile");
     if (e.excluded && !same(d.source.excludedVariables, e.excluded)) problems.push(`excluded ${JSON.stringify(d.source.excludedVariables)}`);
   }
+  // Every dataset can be stringified and cloned (posted to a worker).
+  try {
+    JSON.stringify(d);
+    structuredClone(d.source);
+  } catch (error) {
+    problems.push(`not serialisable: ${error.message}`);
+  }
   const found = problems.filter(Boolean);
   check(`${entry.name} (${d.rows} x ${d.cols}, every value)`, !found.length, found.join("; "));
 }
@@ -343,14 +350,14 @@ trial("OPUS across files: the cells budget counts every file", () => {
   const codes = [rawCode(() => readOpus(one, { cells: 3 })), rawCode(() => readOpus(one, { cells: 4 }))];
   return [codes.join() === "TOO_LARGE,read", codes.join()];
 });
-trial("MRSpectra budgets: one spectrum or one value too many is TOO_LARGE, exactly enough is read", () => {
+trial("MRSpectra budgets: one spectrum, or one value or coordinate, too many is TOO_LARGE; exactly enough is read", () => {
   const view = new DataView(bytesOf("raman_run.mrspectra").slice().buffer);
   const json = textOf("raman_run.json");
   const codes = [
     rawCode(() => readMrSpectra(view, json, { rows: 4 })),
     rawCode(() => readMrSpectra(view, json, { rows: 5 })),
-    rawCode(() => readMrSpectra(view, json, { cells: 1499 })),
-    rawCode(() => readMrSpectra(view, json, { cells: 1500 })),
+    rawCode(() => readMrSpectra(view, json, { cells: 1504 })), // 5 x 300 values and 5 repetition coordinates
+    rawCode(() => readMrSpectra(view, json, { cells: 1505 })),
     rawCode(() => readMrSpectra(view, json, { metadataBytes: 16777217 })),
   ];
   return [codes.join() === "TOO_LARGE,read,TOO_LARGE,read,METADATA_SIZE", codes.join()];
@@ -386,6 +393,116 @@ trial("table: 200001 rows are TOO_LARGE (the CSV limit)", () => {
 trial("table: a NUL character (UTF-16 text) is ENCODING", () => {
   const code = codeOf(() => pw.datasets.fromTable("S\0,a\0\n1,2\n"));
   return [code === "ENCODING", code];
+});
+
+// ------------------------------------------------------------ review findings: work bounds and keys
+console.log("\nwork bounds, regular expressions and keys");
+/** ms taken by run, and its code. */
+const timed = (run) => {
+  const t0 = performance.now();
+  const code = codeOf(run);
+  return [code, performance.now() - t0];
+};
+const mrInput = (shape, extra = {}, values = shape.reduce((a, b) => a * b, 1)) => ({ name: "x.mrspectra", bytes: new Uint8Array(4 * values), json: JSON.stringify({ spectraDimensions: { Shape: shape, ...extra } }) });
+trial("MRSpectra: 33 dimensions are TOO_LARGE, 32 are read", () => {
+  const codes = [codeOf(() => pw.datasets.fromMRSpectra(mrInput([...new Array(32).fill(1), 2]))), codeOf(() => pw.datasets.fromMRSpectra(mrInput([...new Array(31).fill(1), 2])))];
+  return [codes.join() === "TOO_LARGE,read", codes.join()];
+});
+trial("MRSpectra: 1000 leading dimensions over 200000 spectra (1.6 MB) are TOO_LARGE in well under a second", () => {
+  const [code, ms] = timed(() => pw.datasets.fromMRSpectra(mrInput([...new Array(1000).fill(1), 200000, 2])));
+  return [code === "TOO_LARGE" && ms < 1000, `${code} in ${ms.toFixed(0)} ms`];
+});
+trial("MRSpectra: row labels beyond 64 million characters (long Labels, many rows) are TOO_LARGE before reading", () => {
+  const label = "L".repeat(400);
+  const [code, ms] = timed(() => pw.datasets.fromMRSpectra(mrInput([200000, 2], { Labels: [label, "Shift"] })));
+  const fits = codeOf(() => pw.datasets.fromMRSpectra(mrInput([1000, 2], { Labels: [label, "Shift"] })));
+  return [code === "TOO_LARGE" && ms < 1000 && fits === "read", `${code} in ${ms.toFixed(0)} ms, ${fits}`];
+});
+trial("MRSpectra: leading coordinates count against the values budget", () => {
+  // 3 x 4 values and 3 x 3 coordinates: 21 cells.
+  const view = new DataView(new ArrayBuffer(48));
+  const json = JSON.stringify({ spectraDimensions: { Shape: [3, 1, 1, 4] } });
+  const codes = [rawCode(() => readMrSpectra(view, json, { cells: 20 })), rawCode(() => readMrSpectra(view, json, { cells: 21 }))];
+  return [codes.join() === "TOO_LARGE,read", codes.join()];
+});
+trial("MRSpectra: a sidecar nested 65 levels is INVALID_METADATA; 64 levels are read, and the dataset still stringifies", () => {
+  const nest = (k) => `${"[".repeat(k)}${"]".repeat(k)}`;
+  const at = (k) => ({ name: "n.mrspectra", bytes: new Uint8Array(12), json: `{"spectraDimensions":{"Shape":[3]},"x":${nest(k - 1)}}` });
+  const deep = codeOf(() => pw.datasets.fromMRSpectra(at(65)));
+  const ok = pw.datasets.fromMRSpectra(at(64));
+  const strings = codeOf(() => pw.datasets.fromMRSpectra({ name: "s.mrspectra", bytes: new Uint8Array(12), json: `{"spectraDimensions":{"Shape":[3]},"x":"${"[".repeat(1000)}\\"${"{".repeat(1000)}"}` }));
+  JSON.stringify(ok);
+  structuredClone(ok.source);
+  const [huge, ms] = timed(() => pw.datasets.fromMRSpectra(at(100000)));
+  return [deep === "INVALID_METADATA" && strings === "read" && huge === "INVALID_METADATA" && ms < 1000, `${deep} ${strings} ${huge} ${ms.toFixed(0)} ms`];
+});
+trial("MRSpectra: the 16 MiB limit counts 3- and 4-byte UTF-8 characters as such", () => {
+  const meta = (fill) => `{"spectraDimensions":{"Shape":[2]},"note":"${fill}"}`;
+  const base = utf8(meta("")).length;
+  const room = 16777216 - base;
+  const bin = new Uint8Array(8);
+  const run = (json) => codeOf(() => pw.datasets.fromMRSpectra({ name: "m", bytes: bin, json }));
+  const codes = [
+    run(meta("€".repeat(Math.floor(room / 3)))),
+    run(meta("€".repeat(Math.floor(room / 3) + 1))),
+    run(meta("😀".repeat(Math.floor(room / 4)))),
+    run(meta("😀".repeat(Math.floor(room / 4) + 1))),
+  ];
+  return [codes.join() === "read,METADATA_SIZE,read,METADATA_SIZE", codes.join()];
+});
+trial("OPUS: 200001 files are TOO_LARGE (one spectrum each; the spectra limit), quickly", () => {
+  const tiny = bytesOf("stamp_none.0");
+  const files = Array.from({ length: 200001 }, (_, k) => ({ name: `f${k}.0`, bytes: tiny }));
+  const [code, ms] = timed(() => pw.datasets.fromOPUS(files));
+  return [code === "TOO_LARGE" && ms < 2000, `${code} in ${ms.toFixed(0)} ms`];
+});
+trial("table: 100000 columns are read in linear time (as fromCSV reads them)", () => {
+  const m = 100000;
+  const header = ["SampleID", ...Array.from({ length: m }, (_, k) => String(1000 + k))].join(",");
+  const text = `${header}\na,${new Array(m).fill(1).join(",")}\nb,${new Array(m).fill(2).join(",")}\n`;
+  const [code, ms] = timed(() => pw.datasets.fromTable(text));
+  const listed = Array.from({ length: m }, (_, k) => String(1000 + k));
+  const [code2, ms2] = timed(() => pw.datasets.fromTable(text, { spectra: listed, metadata: [] }));
+  const named = `${["SampleID", ...Array.from({ length: m }, (_, k) => `c${k}`), "1", "2"].join(",")}\na,${new Array(m).fill("x").join(",")},1,2\n`;
+  const [code3, ms3] = timed(() => pw.datasets.fromTable(named));
+  return [code === "read" && code2 === "read" && code3 === "read" && ms < 3000 && ms2 < 3000 && ms3 < 3000, `${code} ${ms.toFixed(0)} ms, ${code2} ${ms2.toFixed(0)} ms, ${code3} ${ms3.toFixed(0)} ms`];
+});
+trial("table: long header names and cells take linear time (no regular-expression backtracking)", () => {
+  const n = 100000;
+  const names = ["1".repeat(n) + "x", "1".repeat(n) + "e", "1".repeat(n) + ".", "1,".repeat(n / 2) + "x", "1".repeat(n) + "," + "1".repeat(n) + "x", " ".repeat(n) + "1x"];
+  const results = names.map((name) => timed(() => pw.datasets.fromTable(`SampleID,1000,1001,"${name}"\na,1,2,3\n`)));
+  const cells = ["1".repeat(n) + "x", "1".repeat(n) + "e1x", "1".repeat(n) + "," + "1".repeat(n) + "x"].map((cell) => timed(() => pw.datasets.fromTable(`SampleID;1000;1001\na;1;${cell}\n`)));
+  const slowest = Math.max(...[...results, ...cells].map(([, ms]) => ms));
+  return [slowest < 500 && results.every(([c]) => c === "read") && cells.every(([c]) => c === "TABLE_SPECTRA"), `${[...results, ...cells].map(([c, ms]) => `${c} ${ms.toFixed(0)}`).join(", ")}`];
+});
+trial("table: a repeated SampleID is named with both its lines", () => {
+  const error = outcome(() => pw.datasets.fromTable(textOf("duplicate_id.csv"))).error;
+  return [error?.code === "DUPLICATE_ID" && /line 2 and line 3/.test(error.message) && error.details?.id === "a", error?.message];
+});
+trial("table: a 257-character numeric name is not a number; a 256-character one is", () => {
+  const short = "1" + "0".repeat(255);
+  const long = "1" + "0".repeat(256);
+  const a = pw.datasets.fromTable(`SampleID,1,${short}\na,1,2\n`);
+  const b = pw.datasets.fromTable(`SampleID,1,2,${long}\na,1,2,3\n`, { metadata: [] });
+  return [a.cols === 2 && a.axis[1] === Number(short) && b.cols === 2, `${a.cols} ${b.cols}`];
+});
+trial("OPUS and MRSpectra regular expressions on long texts take linear time", () => {
+  const text = "1".repeat(100000);
+  const t0 = performance.now();
+  // A status block whose DAT and TIM are 100,000 digits each (written by hand: type 2 text).
+  const rec = (name, value) => {
+    const body = utf8(value + "\0".repeat(4 - (value.length % 4)));
+    const head = new Uint8Array(8);
+    head.set(utf8(name));
+    new DataView(head.buffer).setUint16(4, 2, true);
+    new DataView(head.buffer).setUint16(6, body.length / 2, true);
+    return [...head, ...body];
+  };
+  const status = Uint8Array.from([...record("NPT", 0, 4), ...record("DPF", 0, 1), ...record("FXV", 1, 1), ...record("LXV", 1, 4), ...record("CSF", 1, 1), ...rec("DAT", text.slice(0, 60000)), ...rec("TIM", `${text.slice(0, 60000)}:`), ...END]);
+  const code = codeOf(() => pw.datasets.fromOPUS(opusFile([[A, new Uint8Array(16)], [AS, status]])));
+  const mr = codeOf(() => pw.datasets.fromMRSpectra({ name: "m", bytes: new Uint8Array(8), json: JSON.stringify({ spectraDimensions: { Shape: [1, 2], Labels: ["channel".repeat(20000) + "x", "s"] } }) }));
+  const ms = performance.now() - t0;
+  return [code === "read" && mr === "read" && ms < 500, `${code} ${mr} ${ms.toFixed(0)} ms`];
 });
 
 // ------------------------------------------------------------ truncation
