@@ -23,7 +23,10 @@ fn whole(name: &str, value: f64, minimum: usize) -> Result<usize, JsError> {
     if !(value.is_finite() && value >= minimum as f64 && value.fract() == 0.0) {
         return Err(js_error(core::Error::new(
             "MATLAB:validators:mustBeInteger",
-            format!("{name} must be a whole number of at least {minimum}; got {value}."),
+            format!(
+                "{name} must be a whole number of at least {minimum}; got {}.",
+                number(value)
+            ),
         )));
     }
     // Above usize::MAX it exceeds any count of rows: the engine refuses it.
@@ -32,6 +35,16 @@ fn whole(name: &str, value: f64, minimum: usize) -> Result<usize, JsError> {
     } else {
         value as usize
     })
+}
+
+/// A JS number as a message shows it: whole numbers in full up to 1e15,
+/// larger ones in exponent form (1e300, not 301 digits).
+fn number(value: f64) -> String {
+    if value.is_finite() && value.abs() >= 1e15 {
+        format!("{value:e}")
+    } else {
+        format!("{value}")
+    }
 }
 
 /// A matrix whose shape crosses as JS numbers (f64), so that a count of
@@ -1029,15 +1042,23 @@ impl PcrModel {
         fit_intercept: bool,
         scale: bool,
     ) -> Result<PcrModel, JsError> {
+        let x = matrix_of(x, rows, cols)?;
+        // Above min(rows, cols) the count is refused here, so that the
+        // message shows the count asked for, not one saturated to usize.
+        let limit = x.rows.min(x.cols);
+        if num_components > limit as f64 && num_components.fract() == 0.0 {
+            return Err(js_error(core::Error::new(
+                "patworks:regression:TooManyComponents",
+                format!(
+                    "NumComponents ({}) exceeds min(samples, features) = {limit}.",
+                    number(num_components)
+                ),
+            )));
+        }
         let count = whole("num_components", num_components, 1)?;
-        core::Pcr::fit(
-            &matrix_of(x, rows, cols)?,
-            y,
-            count,
-            regression_options(fit_intercept, scale),
-        )
-        .map(PcrModel)
-        .map_err(js_error)
+        core::Pcr::fit(&x, y, count, regression_options(fit_intercept, scale))
+            .map(PcrModel)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(getter, js_name = numComponents)]

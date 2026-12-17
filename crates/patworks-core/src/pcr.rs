@@ -91,33 +91,21 @@ impl Pcr {
         let calibration = linear::prepare(x, y, options)?;
         let (n, p) = (x.rows, x.cols);
         let count = num_components;
-        let rank_of = |s: &[f64]| {
-            let tolerance = n.max(p) as f64 * linear::spacing(s[0]);
-            s.iter().take_while(|v| **v > tolerance).count()
-        };
-        let too_many = |rank: usize| {
-            let block = match (options.fit_intercept, options.scale) {
-                (true, false) => "centred ",
-                (true, true) => "autoscaled ",
-                (false, true) => "scaled ",
-                (false, false) => "",
-            };
-            Error::new(
+        if count > n.min(p) {
+            // Refused before any decomposition: a full one only to name
+            // the rank would cost seconds on large data.
+            return Err(Error::new(
                 "patworks:regression:TooManyComponents",
                 format!(
-                    "NumComponents ({count}) exceeds the numerical rank ({rank}) of the {block}\
-                     calibration predictors: choose at most {rank} components."
+                    "NumComponents ({count}) exceeds min(samples, features) = {}.",
+                    n.min(p)
                 ),
-            )
-        };
-        if count > n.min(p) {
-            let all = decompose(&calibration.z, n.min(p), Route::Auto);
-            return Err(too_many(rank_of(&all.s[..n.min(p)])));
+            ));
         }
         let svd = decompose(&calibration.z, count, Route::Auto);
-        let tolerance = n.max(p) as f64 * linear::spacing(svd.s[0]);
-        if svd.s[count - 1].is_nan() || svd.s[count - 1] <= tolerance {
-            return Err(too_many(rank_of(&svd.s[..count])));
+        let rank = leading_rank_of(&svd.s[..count], n, p);
+        if rank < count {
+            return Err(rank_error(count, rank, options, "calibration predictors"));
         }
         let mut x_loadings = Mat::zeros(p, count);
         let mut x_scores = Mat::zeros(n, count);
@@ -264,6 +252,49 @@ impl Pcr {
     }
 }
 
+/// Singular values above PATworks' tolerance `max(n, p) * eps(s_1)`,
+/// counted from the largest (NaN counts as below).
+fn leading_rank_of(s: &[f64], n: usize, p: usize) -> usize {
+    let tolerance = n.max(p) as f64 * linear::spacing(s[0]);
+    s.iter().take_while(|v| **v > tolerance).count()
+}
+
+/// The numerical rank of the centred (scaled) block of `x`, counted among
+/// its leading `count` singular values, so at most `count`: what
+/// [`Pcr::fit`] with `count` components checks, at the same cost.
+pub fn leading_rank(x: &Mat, y: &[f64], options: RegressionOptions, count: usize) -> Result<usize> {
+    let calibration = linear::prepare(x, y, options)?;
+    let (n, p) = (x.rows, x.cols);
+    let count = count.min(n.min(p));
+    if count == 0 {
+        return Ok(0);
+    }
+    let svd = decompose(&calibration.z, count, Route::Auto);
+    Ok(leading_rank_of(&svd.s[..count], n, p))
+}
+
+/// `TooManyComponents` naming the count asked for and the rank of `what`.
+pub(crate) fn rank_error(
+    count: usize,
+    rank: usize,
+    options: RegressionOptions,
+    what: &str,
+) -> Error {
+    let block = match (options.fit_intercept, options.scale) {
+        (true, false) => "centred ",
+        (true, true) => "autoscaled ",
+        (false, true) => "scaled ",
+        (false, false) => "",
+    };
+    Error::new(
+        "patworks:regression:TooManyComponents",
+        format!(
+            "NumComponents ({count}) exceeds the numerical rank ({rank}) of the {block}{what}: \
+             choose at most {rank} components."
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,9 +409,17 @@ mod tests {
             "{}",
             error.message
         );
-        // Above min(n, p): the rank still comes from the full decomposition.
+        // Above min(n, p): refused before any decomposition.
         let error = Pcr::fit(&x.select_rows(&[0, 1, 2, 3]), &y[..4], 5, options).unwrap_err();
-        assert!(error.message.contains("rank (3)"), "{}", error.message);
+        assert!(
+            error
+                .message
+                .contains("(5) exceeds min(samples, features) = 4"),
+            "{}",
+            error.message
+        );
+        assert_eq!(leading_rank(&wide, &y, options, 7).unwrap(), 6);
+        assert_eq!(leading_rank(&wide, &y, options, 3).unwrap(), 3);
         assert_eq!(
             Pcr::fit(&x, &y, 0, options).unwrap_err().id,
             "MATLAB:validators:mustBePositive"

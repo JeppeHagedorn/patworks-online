@@ -173,13 +173,49 @@ pub(crate) fn check_folds(
     Ok(num_folds)
 }
 
-/// A component-count error from one fold's fit says which fold: PCR
-/// refuses more components than the rank of a fold's training rows.
+/// Rows `(train, test)` of a fold as the model sees them (for a pipeline,
+/// preprocessing fitted on the training rows alone).
+pub(crate) type Prepare<'a> = dyn FnMut(&[usize], &[usize]) -> Result<(Mat, Mat)> + 'a;
+
+/// An error from one fold's fit says which fold (0-based; the JS layer
+/// names the fold, the held-out row or the group).
 fn in_fold(mut error: Error, fold: usize) -> Error {
-    if error.id == "patworks:regression:TooManyComponents" {
-        error.message = format!("Training rows of fold {fold} (0-based): {}", error.message);
-    }
+    error.message = format!("Training rows of fold {fold} (0-based): {}", error.message);
     error
+}
+
+/// PCR refused a count above the rank of a fold's training rows. Another
+/// fold may have a lower rank, so the error names the lowest over all folds
+/// (one leading decomposition per fold, the cost of the cross-validation
+/// itself, on this error path only). `None` when a fold cannot be prepared
+/// again.
+fn lowest_fold_rank(
+    y: &[f64],
+    fold_ids: &[usize],
+    num_folds: usize,
+    count: usize,
+    options: RegressionOptions,
+    prepare: &mut Prepare,
+) -> Option<Error> {
+    let n = y.len();
+    let mut lowest: Option<(usize, usize)> = None;
+    for fold in 0..num_folds {
+        let train: Vec<usize> = (0..n).filter(|i| fold_ids[*i] != fold).collect();
+        let test: Vec<usize> = (0..n).filter(|i| fold_ids[*i] == fold).collect();
+        let y_train: Vec<f64> = train.iter().map(|i| y[*i]).collect();
+        let (x_train, _) = prepare(&train, &test).ok()?;
+        let rank = crate::pcr::leading_rank(&x_train, &y_train, options, count).ok()?;
+        if lowest.is_none_or(|(_, r)| rank < r) {
+            lowest = Some((fold, rank));
+        }
+    }
+    let (fold, rank) = lowest?;
+    Some(crate::pcr::rank_error(
+        count,
+        rank,
+        options,
+        &format!("training rows of fold {fold} (0-based), the lowest of the {num_folds} folds"),
+    ))
 }
 
 /// The fold loop shared by every cross-validation: `prepare(train, test)`
@@ -192,7 +228,7 @@ pub(crate) fn run_folds(
     num_folds: usize,
     max_components: usize,
     model: &CvModel,
-    prepare: &mut dyn FnMut(&[usize], &[usize]) -> Result<(Mat, Mat)>,
+    prepare: &mut Prepare,
     full: &Mat,
 ) -> Result<CvResult> {
     let n = y.len();
@@ -204,9 +240,24 @@ pub(crate) fn run_folds(
         let y_train: Vec<f64> = train.iter().map(|i| y[*i]).collect();
         let y_test: Vec<f64> = test.iter().map(|i| y[*i]).collect();
         let (x_train, x_test) = prepare(&train, &test)?;
-        let predictions = model
-            .fit_predict_all(&x_train, &y_train, max_components, &x_test)
-            .map_err(|e| in_fold(e, fold))?;
+        let predictions = match model.fit_predict_all(&x_train, &y_train, max_components, &x_test) {
+            Ok(p) => p,
+            Err(e) if e.id == "patworks:regression:TooManyComponents" => {
+                if let CvModel::Pcr(options) = model {
+                    return Err(lowest_fold_rank(
+                        y,
+                        fold_ids,
+                        num_folds,
+                        max_components,
+                        *options,
+                        prepare,
+                    )
+                    .unwrap_or_else(|| in_fold(e, fold)));
+                }
+                return Err(in_fold(e, fold));
+            }
+            Err(e) => return Err(in_fold(e, fold)),
+        };
         for a in 0..max_components {
             let row = predictions.row(a);
             for (k, i) in test.iter().enumerate() {
@@ -369,7 +420,41 @@ mod tests {
         assert!(
             error
                 .message
-                .starts_with("Training rows of fold 0 (0-based): NumComponents (3)"),
+                .contains("NumComponents (3) exceeds the numerical rank (2)")
+                && error
+                    .message
+                    .contains("of fold 0 (0-based), the lowest of the 2 folds"),
+            "{}",
+            error.message
+        );
+        // Fold 0 fails first (rank 3), but fold 2 is lower (rank 2): the
+        // bound is the lowest over all folds.
+        let noise = data().0;
+        let mut blocks = Mat::zeros(30, 6);
+        for i in 0..30 {
+            let (a, b, c) = (
+                noise.get(i % 20, 0),
+                noise.get(i % 20, 1),
+                noise.get(i % 20, 2),
+            );
+            let row = match i / 10 {
+                0 => [a, 0.0, 0.0, 0.0, 0.0, 0.0],
+                1 => [0.0, b, 0.0, 0.0, 0.0, 0.0],
+                _ => [a, b, c, 0.0, 0.0, 0.0],
+            };
+            blocks.row_mut(i).copy_from_slice(&row);
+        }
+        let y30: Vec<f64> = (0..30)
+            .map(|i| blocks.get(i, 0) + blocks.get(i, 1))
+            .collect();
+        let folds3 = make_fold_ids(30, SplitMethod::Contiguous, 3).unwrap();
+        let error = cross_validate(&blocks, &y30, &folds3, &model, 4).unwrap_err();
+        assert!(
+            error.message.contains("rank (2)")
+                && error
+                    .message
+                    .contains("fold 2 (0-based), the lowest of the 3 folds")
+                && error.message.ends_with("choose at most 2 components."),
             "{}",
             error.message
         );

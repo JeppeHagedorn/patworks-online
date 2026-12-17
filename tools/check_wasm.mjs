@@ -561,7 +561,7 @@ check(
   } catch (error) {
     groupMessage = `${error.code} ${error.message}`;
   }
-  check('grouped CV: the refusal names lot "Lot-A" and the rank 21', /^COMPONENTS_UNAVAILABLE .*lot "Lot-A".*\(22\).*rank \(21\)/.test(groupMessage) ? 0 : 1, 0);
+  check('grouped CV: the refusal names lot "Lot-A" and the rank 21', /^COMPONENTS_UNAVAILABLE .*\(22\).*rank \(21\).*without lot "Lot-A"/.test(groupMessage) ? 0 : 1, 0);
   // 6: a model step without its count (or with one it cannot have) is refused.
   typed("a pls1 step without components: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.crossValidate(pw.pipeline({ op: "pls1", version: 1 }), cal, { folds: 5 })));
   typed("an mlr step with components: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.pipeline({ op: "mlr", version: 1, components: 3 })));
@@ -583,6 +583,54 @@ check(
   check("raw Pls2Model: 2^32 + 1 responses refused (no wrap to 1)", wrappedResponses === "no error" ? 1 : 0, 0);
   check("raw PcrModel: 2^32 + 40 rows refused (no wrap to 40)", wrappedRows === "no error" ? 1 : 0, 0);
   check("raw Pls2Model: algorithm 3 says 1 or 2, no strings", /algorithm must be 1 or 2/.test(algorithmText) && !/ikpls/.test(algorithmText) ? 0 : 1, 0);
+}
+
+// Verification findings on the review fixes (each failed on 54aea68).
+{
+  console.log("\npatworks.js API, model wiring verification findings");
+  const cal = beer.role("calibration");
+  const message = async (run) => {
+    try {
+      await run();
+      return "no error";
+    } catch (error) {
+      return `${error.code ?? ""} ${error.message}`;
+    }
+  };
+  // 1: a count above min(rows, cols) is refused before any decomposition.
+  const [n, p] = [600, 2000];
+  let state = 7;
+  const random = () => ((state = (state * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+  const big = Float64Array.from({ length: n * p }, random);
+  const bigY = Float64Array.from({ length: n }, random);
+  const started = performance.now();
+  const bigText = await message(() => wasm.PcrModel.fit(big, bigY, n, p, n + 1, true, false));
+  const elapsed = performance.now() - started;
+  check(`PCR 601 components on 600 x 2000: refused in ${elapsed.toFixed(0)} ms (< 500), naming min(rows, cols)`, /\(601\) exceeds min\(samples, features\) = 600/.test(bigText) && elapsed < 500 ? 0 : 1, 0);
+  // 2: a huge count is shown as asked, not saturated.
+  const huge = await message(() => pw.pipeline(pw.pcr({ components: 2 ** 32 + 3 })).fit(cal));
+  const hugeRaw = await message(() => wasm.PcrModel.fit(cal.X, cal.y, cal.rows, cal.cols, 1e300, true, false));
+  check("PCR 2^32 + 3 and 1e300 components: messages show 4294967299 and 1e300", /^COMPONENTS_UNAVAILABLE .*\(4294967299\)/.test(huge) && /\(1e300\)/.test(hugeRaw) && !/4294967295/.test(huge + hugeRaw) ? 0 : 1, 0);
+  // 3: "choose at most" is the lowest rank over every fold, so it then works.
+  const dupX = new Float64Array(2 * cal.rows * cal.cols);
+  dupX.set(cal.X);
+  dupX.set(cal.X, cal.rows * cal.cols);
+  const dupIds = [...cal.ids, ...cal.ids.map((id) => `${id}b`)];
+  const dup = new pw.Dataset({ ...cal, X: dupX, y: Float64Array.from([...cal.y, ...cal.y]), ids: dupIds, roles: dupIds.map(() => "calibration"), sourceRows: dupIds.map((_, i) => i) });
+  const first = await message(() => pw.crossValidate(pw.pipeline(pw.pcr({ components: 45 })), dup, { method: "kfold", folds: 5, seed: 1 }));
+  const bound = Number(/choose at most (\d+)/.exec(first)?.[1]);
+  const retried = await message(async () => (await pw.crossValidate(pw.pipeline(pw.pcr({ components: bound })), dup, { method: "kfold", folds: 5, seed: 1 })).components);
+  check(`PCR CV bound over all folds: 45 refused, "at most ${bound}" then runs`, /^COMPONENTS_UNAVAILABLE .*the lowest of the 5 folds/.test(first) && retried === "no error" ? 0 : 1, 0);
+  // 4: pls() takes center: true, what it records itself.
+  const described = pw.pipeline(pw.snv(), pw.pls({ components: 4 })).describe();
+  const roundTrip = await message(() => pw.pipeline(pw.snv(), pw.pls(Object.fromEntries(Object.entries(described[1]).filter(([k]) => !["op", "version"].includes(k))))));
+  check("pls({ components: 4, center: true, scale: false }) from describe() is accepted", roundTrip === "no error" ? 0 : 1, 0);
+  typed("pls({ center: false }): INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.pls({ components: 4, center: false })));
+  // 5: folds are named by what they hold out, never by a 0-based index.
+  const loo = await message(() => pw.crossValidate(pw.pipeline(pw.pcr({ components: 39 })), cal, { method: "loo" }));
+  const venetian = await message(() => pw.crossValidate(pw.pipeline(pw.pcr({ components: 32 })), cal, { method: "venetian", folds: 5 }));
+  check("LOO refusal names the row left out (training rows without C…)", /training rows without C\d+, the lowest of the 40 folds/.test(loo) && !/0-based/.test(loo) ? 0 : 1, 0);
+  check("venetian refusal says fold k of 5 and its rows", /training rows of fold [1-5] of 5 \(without C\d+, C\d+, C\d+, … 8 rows\)/.test(venetian) && !/0-based/.test(venetian) ? 0 : 1, 0);
 }
 
 // A1.4 moving-block SD: one channel [0 2 2 2 2], block 2, threshold 0.1, three

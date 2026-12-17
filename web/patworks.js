@@ -330,8 +330,11 @@ export function snv() {
 
 /** PLS1 by Improved Kernel PLS, algorithm 1; mean-centred, scaling optional. */
 export function pls(options = {}) {
-  onlyOptions("pls()", options, ["components", "scale"], ["scale"]);
-  const { components, scale = false } = options;
+  // center: true is accepted (it is what pls() records), so that a step
+  // from describe() or a recipe round-trips through pls().
+  onlyOptions("pls()", options, ["components", "scale", "center"], ["scale", "center"]);
+  const { components, scale = false, center = true } = options;
+  if (center !== true) throw new PatworksError("INVALID_OPTION", "PLS is always mean-centred: center must be true.");
   if (!Number.isInteger(components) || components < 1) {
     throw new PatworksError("INVALID_OPTION", "pls() needs a whole number of components, at least 1.");
   }
@@ -354,7 +357,7 @@ function onlyOptions(name, options, allowed, booleans = []) {
       const hint =
         name === "mlr()" && key === "components"
           ? " MLR has no components; use pcr() or pls() for a component model."
-          : name === "pls()" && (key === "fitIntercept" || key === "center")
+          : name === "pls()" && key === "fitIntercept"
             ? " PLS is always mean-centred."
             : "";
       throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${name} (${allowed.join(", ")}).${hint}`);
@@ -411,9 +414,7 @@ function checkModelStep(step) {
     throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
   }
   if (op === "pls1") {
-    const { center, ...rest } = options;
-    if (center !== undefined && center !== true) throw new PatworksError("INVALID_OPTION", "PLS is always mean-centred: center must be true.");
-    pls(rest);
+    pls(options);
   } else if (op === "pcr") {
     pcr(options);
   } else {
@@ -987,11 +988,20 @@ export async function crossValidate(template, dataset, options = {}) {
   } catch (error) {
     const message = error?.message ?? String(error);
     if (/patworks:preprocessing:/.test(message)) throw preprocessError(error, dataset);
-    // A fold's fit names the fold; with groups, name the group held out.
-    const named =
-      split.method === "groups"
-        ? message.replace(/^Training rows of fold (\d+) \(0-based\)/, (_, k) => `Training rows without ${dataset.groupName ?? "group"} "${names[Number(k)]}"`)
-        : message;
+    // The engine names a fold by its 0-based index; name what it holds out:
+    // the group, the one row (leave-one-out), or fold k of K with its rows.
+    const numFolds = Math.max(...foldIds) + 1;
+    const named = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
+      const k = Number(index);
+      const held = dataset.ids.filter((_, i) => foldIds[i] === k);
+      const what =
+        split.method === "groups"
+          ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
+          : held.length === 1
+            ? `without ${held[0]}`
+            : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
+      return `${t}raining rows ${what}`;
+    });
     throw modelError(named === message ? error : new Error(named), "CV_FAILED");
   }
   try {
