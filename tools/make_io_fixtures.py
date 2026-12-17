@@ -22,6 +22,7 @@ numbers this script encoded) or the expected error code. Everything is
 deterministic: no random numbers, no clock.
 """
 
+import datetime
 import json
 import math
 import pathlib
@@ -41,23 +42,45 @@ def store(name, values):
 
 
 def linspace(first, last, n):
-    """first + k * ((last - first) / (n - 1)), the last point exact (MATLAB linspace)."""
-    step = (last - first) / (n - 1)
-    values = [first + k * step for k in range(n)]
+    """MATLAB's linspace.m (R2014b on; PATworks uses it): d1 + ((0:n1).*(d2-d1))./n1,
+    evaluated left to right, so first + (k*(last-first))/(n-1); then y(1) = d1 and
+    y(end) = d2, or every point d1 when d1 == d2. (Its overflow branches are not
+    needed for these axes.) NumPy's linspace is first + k*((last-first)/(n-1)) and
+    differs in the last bit at many points of an axis with an inexact step.
+    """
+    n1 = n - 1
+    d = last - first
+    assert not math.isinf(d * (n1 - 1))
+    values = [first + (k * d) / n1 for k in range(n)]
+    if first == last:
+        return [float(first)] * n
+    values[0] = float(first)
     values[-1] = float(last)
     return values
 
 
-def write(name, data):
+def iso_ms(ms):
+    """The readers' timestamp text: yyyy-mm-ddThh:mm:ss.sss of ms since 1970 (UTC clock), rounded half up to the ms."""
+    whole = math.floor(ms + 0.5)
+    t = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=whole)
+    return f"{t.year:04d}-{t.month:02d}-{t.day:02d}T{t.hour:02d}:{t.minute:02d}:{t.second:02d}.{t.microsecond // 1000:03d}"
+
+
+def epoch_ms(year, month, day, hour=0, minute=0, second=0):
+    return (datetime.datetime(year, month, day, hour, minute, second) - datetime.datetime(1970, 1, 1)) // datetime.timedelta(milliseconds=1)
+
+
+def write(name, data, encoding="ascii"):
     path = OUT / name
     if isinstance(data, str):
-        data = data.encode("ascii")
+        data = data.encode(encoding)
     path.write_bytes(data)
     return name
 
 
-def ok(name, reader, files, ids, axis, X, axis_name, axis_unit, options=None, extra=None):
-    case = {"name": name, "reader": reader, "files": files, "options": options or {}, "expect": {
+def ok(name, reader, files, ids, axis, X, axis_name, axis_unit, options=None, extra=None, given="both"):
+    """given: for JCAMP, "both" (the reader must give the same from the Latin-1 text and from the bytes) or "bytes"."""
+    case = {"name": name, "reader": reader, "files": files, "options": options or {}, "given": given, "expect": {
         "ids": ids, "axis": axis, "X": X, "axisName": axis_name, "axisUnit": axis_unit}}
     if extra:
         case["expect"].update(extra)
@@ -200,7 +223,7 @@ raman_records = ["##DATA TYPE=RAMAN SPECTRUM", "##LONG DATE=2026/11/15 09:37:12"
 write("raman_difdup.jdx", text(jcamp_block("Raman, polystyrene-like", raman_records, "##XYDATA=(X++(Y..Y))",
                                            xydata(RAMAN_X, RAMAN_INT, "difdup", per_line=12), version="5.01")))
 ok("JCAMP Raman, DIF/DUP, XFACTOR 0.1, LONG DATE", "jcamp", ["raman_difdup.jdx"], ["Raman, polystyrene-like"], "raman_axis", ["raman_y"],
-   "Raman shift", "cm^-1", extra={"timestamp": "2026-11-15T09:37:12"})
+   "Raman shift", "cm^-1", extra={"timestamp": "2026-11-15T09:37:12.000"})
 
 # UV-Vis AFFN with decimals, exponents, mixed separators, a missing value ("?")
 # and $$ comments; ascending nm.
@@ -328,6 +351,72 @@ for name, (content, code) in malformed.items():
     write(name, content)
     bad(f"JCAMP malformed: {name}", "jcamp", [name], code)
 (OUT / "bad_utf16.jdx").write_bytes(small().encode("utf-16"))
+
+# An axis with an inexact step: MATLAB's linspace differs from NumPy's (and
+# from a last point that is not set exactly) at some points; the readers
+# must give MATLAB's, as PATworks does.
+FX, LX = 3999.64, 399.19
+for NX in range(120, 400):
+    lin = linspace(FX, LX, NX)
+    numpy_form = [float(v) for v in np.linspace(FX, LX, NX)]
+    loose_end = FX + ((NX - 1) * (LX - FX)) / (NX - 1)
+    if sum(a != b for a, b in zip(lin, numpy_form)) >= 5 and loose_end != LX:
+        break
+else:
+    raise SystemExit("no inexact axis found")
+INEXACT_Y = [(k * 37) % 101 - 50 for k in range(NX)]
+store("inexact_axis", lin)
+store("inexact_y", [float(v) for v in INEXACT_Y])
+inexact_records = ["##DATA TYPE=INFRARED SPECTRUM", "##XUNITS=1/CM", "##YUNITS=ABSORBANCE", "##XFACTOR=0.01", "##YFACTOR=1",
+                   f"##FIRSTX={FX}", f"##LASTX={LX}", f"##NPOINTS={NX}"]
+write("inexact_axis.jdx", text(jcamp_block("inexact step", inexact_records, "##XYDATA=(X++(Y..Y))",
+                                           xydata([round(x * 100) for x in lin], INEXACT_Y, "difdup", per_line=12))))
+ok(f"JCAMP inexact step ({FX} to {LX}, {NX} points): MATLAB's linspace, exact ends", "jcamp", ["inexact_axis.jdx"], ["inexact step"],
+   "inexact_axis", ["inexact_y"], "Wavenumber", "cm^-1")
+
+# Same length, other axis; same numbers, other unit: both refused when stacked.
+write("small_shifted.jdx", small({"FIRSTX": "3002", "LASTX": "2822"}, lines=xydata([x + 2 for x in IR10_X], IR10, "difdup", per_line=4)))
+bad("JCAMP two files of the same length on shifted axes are refused", "jcamp", ["small_difdup.jdx", "small_shifted.jdx"], "AXIS_MISMATCH")
+write("small_nm.jdx", small({"XUNITS": "NANOMETERS"}))
+bad("JCAMP two files on the same numbers in other units are refused", "jcamp", ["small_difdup.jdx", "small_nm.jdx"], "AXIS_MISMATCH")
+ok("JCAMP the same file twice stacks (titles repeat: ids from the file names)", "jcamp", ["small_difdup.jdx", "small_difdup_copy.jdx"],
+   ["small_difdup.jdx", "small_difdup_copy.jdx"], "small_axis", ["small_y", "small_y"], "Wavenumber", "cm^-1")
+write("small_difdup_copy.jdx", small())
+
+# Header records: strict numbers; the first of a repeated label counts.
+write("bad_npoints_comma.jdx", small({"NPOINTS": "1,000"}))
+bad("JCAMP ##NPOINTS=1,000 is not a number (no thousands separators)", "jcamp", ["bad_npoints_comma.jdx"], "JCAMP_HEADER")
+write("repeated_label.jdx", small().replace("##YFACTOR=1\r\n", "##YFACTOR=0.001\r\n##YFACTOR=1000\r\n"))
+store("small_y_milli", [v * 0.001 for v in IR10])
+ok("JCAMP a repeated ##YFACTOR=: the first counts", "jcamp", ["repeated_label.jdx"], ["bad"], "small_axis", ["small_y_milli"], "Wavenumber", "cm^-1")
+
+# XYPOINTS whose ends do not match ##FIRSTX= / ##LASTX=; a one-point spectrum.
+write("bad_xypoints_firstx.jdx", small({"FIRSTX": "3050", "LASTX": "2960", "NPOINTS": "3"}, label="##XYPOINTS=(XY..XY)", lines=["3000, 1; 2980, 2; 2960, 3"]))
+bad("JCAMP XYPOINTS first X is not ##FIRSTX=", "jcamp", ["bad_xypoints_firstx.jdx"], "JCAMP_FIRSTX")
+write("bad_xypoints_lastx.jdx", small({"FIRSTX": "3000", "LASTX": "2900", "NPOINTS": "3"}, label="##XYPOINTS=(XY..XY)", lines=["3000, 1; 2980, 2; 2960, 3"]))
+bad("JCAMP XYPOINTS last X is not ##LASTX=", "jcamp", ["bad_xypoints_lastx.jdx"], "JCAMP_LASTX")
+write("bad_one_point.jdx", small({"FIRSTX": "3000", "LASTX": "3000", "NPOINTS": "1"}, lines=["3000 5"]))
+bad("JCAMP a one-point spectrum is not a dataset axis", "jcamp", ["bad_one_point.jdx"], "NO_AXIS")
+
+# Dates: 31 February gives no timestamp; titles: blanks collapse, continuation lines join.
+write("feb31.jdx", small().replace("##XUNITS=1/CM", "##LONG DATE=2026/02/31 10:00:00\r\n##XUNITS=1/CM"))
+ok("JCAMP ##LONG DATE=2026/02/31: no timestamp", "jcamp", ["feb31.jdx"], ["bad"], "small_axis", ["small_y"], "Wavenumber", "cm^-1", extra={"timestamp": None})
+write("title_spaces.jdx", small().replace("##TITLE=bad", "##TITLE=two   spaces\t and\r\n   a second line"))
+ok("JCAMP a title's blanks and continuation lines collapse into one id", "jcamp", ["title_spaces.jdx"], ["two spaces and a second line"], "small_axis",
+   ["small_y"], "Wavenumber", "cm^-1")
+
+# Characters beyond ASCII: bytes are ISO-8859-1 (byte = code point, as
+# PATworks' char(bytes)), the same as the Latin-1 text; a UTF-8 byte-order
+# mark is dropped, and what follows it is UTF-8 when it is valid UTF-8.
+latin = small().replace("##TITLE=bad", "##TITLE=Probe 1\x96A \x80 \xb5m").replace("##XUNITS=1/CM", "##XUNITS=\x80x")
+write("latin1.jdx", latin, "latin-1")
+ok("JCAMP bytes 0x80-0xFF are ISO-8859-1 characters (title and unit)", "jcamp", ["latin1.jdx"], ["Probe 1\x96A \x80 \xb5m"], "small_axis", ["small_y"], "X", "\x80x")
+write("utf8_bom.jdx", b"\xef\xbb\xbf" + small().replace("##TITLE=bad", "##TITLE=\u00b5-probe \u2013 1").encode("utf-8"))
+ok("JCAMP bytes with a UTF-8 byte-order mark are UTF-8", "jcamp", ["utf8_bom.jdx"], ["\u00b5-probe \u2013 1"], "small_axis", ["small_y"],
+   "Wavenumber", "cm^-1", given="bytes")
+write("bom_latin1.jdx", b"\xef\xbb\xbf" + small().replace("##TITLE=bad", "##TITLE=\xb5-probe").encode("latin-1"))
+ok("JCAMP a byte-order mark before bytes that are not UTF-8: dropped, the rest ISO-8859-1", "jcamp", ["bom_latin1.jdx"], ["\xb5-probe"], "small_axis",
+   ["small_y"], "Wavenumber", "cm^-1", given="bytes")
 bad("JCAMP malformed: bad_utf16.jdx (UTF-16)", "jcamp", ["bad_utf16.jdx"], "ENCODING")
 
 # --------------------------------------------------------------- SPC
@@ -400,7 +489,7 @@ def nir_float(s):
 write("nir_float.spc", spc([nir_float(0)], first=1100.0, last=2500.0, xtype=3, comment=b"NIR sample A"))
 store("spc_nir0", y_expected(nir_float(0), -128, False))
 ok("SPC single float32, even axis, nm", "spc", ["nir_float.spc"], ["nir_float.spc"], "nir_axis", ["spc_nir0"], "Wavelength", "nm",
-   extra={"date": "2026-11-15T09:37:00", "comment": "NIR sample A"})
+   extra={"date": "2026-11-15T09:37:00.000", "comment": "NIR sample A"})
 write("nir_float_b.spc", spc([nir_float(1)], first=1100.0, last=2500.0, xtype=3))
 store("spc_nir1", y_expected(nir_float(1), -128, False))
 ok("SPC two single files on one axis stack, ids from file names", "spc", ["nir_float.spc", "nir_float_b.spc"], ["nir_float.spc", "nir_float_b.spc"],
@@ -438,7 +527,7 @@ for s in range(4):
     store(f"spc_ir_multi{s}", y_expected(ir_rows[s], -128, False))
 ok("SPC multifile (TMULTI) float32, descending axis, Z in seconds", "spc", ["ir_multi.spc"], [f"ir_multi.spc#{s + 1}" for s in range(4)], "ir_axis",
    [f"spc_ir_multi{s}" for s in range(4)], "Wavenumber", "cm^-1",
-   extra={"timestamps": ["2026-11-15T09:37:00", "2026-11-15T09:37:30", "2026-11-15T09:38:00", "2026-11-15T09:38:30"]})
+   extra={"timestamps": ["2026-11-15T09:37:00.000", "2026-11-15T09:37:30.000", "2026-11-15T09:38:00.000", "2026-11-15T09:38:30.000"]})
 
 # Multifile with a per-subfile exponent, one subfile in float32 (-128).
 mixed = [[2 ** 30, -2 ** 30, 0, 2 ** 29, 123456789], [1.5, -0.25, 0.0, 4.0, 1e-3], [2 ** 28, 0, -2 ** 29, 2 ** 30, -1]]
@@ -490,6 +579,39 @@ write("nir_log.spc", spc([nir_float(2)], first=1100.0, last=2500.0, xtype=3, log
 store("spc_nir2", y_expected(nir_float(2), -128, False))
 ok("SPC with a log block", "spc", ["nir_log.spc"], ["nir_log.spc"], "nir_axis", ["spc_nir2"], "Wavelength", "nm",
    extra={"logText": "operator=fixture\r\nscans=32"})
+
+# An inexact even axis (MATLAB's linspace from FFIRST to FLAST); a shifted
+# axis of the same length; dates of years 1-99 and 31 February; Z offsets
+# beyond what a Date holds, and in fractions of minutes.
+inexact_rows = [[float(v) for v in INEXACT_Y]]
+write("inexact_axis.spc", spc(inexact_rows, first=FX, last=LX, xtype=1))
+store("spc_inexact_y", y_expected(inexact_rows[0], -128, False))
+ok(f"SPC inexact even axis ({FX} to {LX}, {NX} points): MATLAB's linspace", "spc", ["inexact_axis.spc"], ["inexact_axis.spc"], "inexact_axis",
+   ["spc_inexact_y"], "Wavenumber", "cm^-1")
+write("nir_float_shifted.spc", spc([nir_float(1)], first=1102.0, last=2502.0, xtype=3))
+bad("SPC two files of the same length on shifted axes are refused", "spc", ["nir_float.spc", "nir_float_shifted.spc"], "AXIS_MISMATCH")
+write("nir_float_um.spc", spc([nir_float(1)], first=1100.0, last=2500.0, xtype=2))
+bad("SPC two files on the same numbers in other units are refused", "spc", ["nir_float.spc", "nir_float_um.spc"], "AXIS_MISMATCH")
+write("year50.spc", spc([[1.0, 2.0, 3.0]], first=1.0, last=3.0, date=(50, 1, 2, 0, 0)))
+store("axis_1_3", linspace(1.0, 3.0, 3))
+store("one_two_three", [1.0, 2.0, 3.0])
+ok("SPC a date in the year 50 is the year 50", "spc", ["year50.spc"], ["year50.spc"], "axis_1_3", ["one_two_three"], "Wavenumber", "cm^-1",
+   extra={"date": iso_ms(epoch_ms(50, 1, 2))})
+write("feb31.spc", spc([[1.0, 2.0, 3.0]], first=1.0, last=3.0, date=(2026, 2, 31, 10, 0)))
+ok("SPC a date of 31 February is no date", "spc", ["feb31.spc"], ["feb31.spc"], "axis_1_3", ["one_two_three"], "Wavenumber", "cm^-1", extra={"date": None})
+huge_z = [0.0, 1e13]
+write("huge_z.spc", spc([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], flags=TMULTI, first=1.0, last=3.0, zs=huge_z, ztype=4))
+store("four_five_six", [4.0, 5.0, 6.0])
+z32 = [float(np.float32(z)) for z in huge_z]
+ok("SPC a Z offset beyond any date: no timestamp, the offset kept", "spc", ["huge_z.spc"], ["huge_z.spc#1", "huge_z.spc#2"], "axis_1_3",
+   ["one_two_three", "four_five_six"], "Wavenumber", "cm^-1",
+   extra={"timestamps": [iso_ms(epoch_ms(2026, 11, 15, 9, 37)), None], "zOffsets": z32})
+z_min = [0.7, 0.75, 0.0001]
+write("z_minutes.spc", spc([[1.0, 2.0, 3.0]] * 3, flags=TMULTI, first=1.0, last=3.0, zs=z_min, ztype=5))
+offsets = [float(np.float32(z)) * 60 for z in z_min]
+ok("SPC Z in fractions of minutes: timestamps to the millisecond, as the offsets", "spc", ["z_minutes.spc"], [f"z_minutes.spc#{k}" for k in (1, 2, 3)],
+   "axis_1_3", ["one_two_three"] * 3, "Wavenumber", "cm^-1",
+   extra={"timestamps": [iso_ms(epoch_ms(2026, 11, 15, 9, 37) + o * 1000) for o in offsets], "zOffsets": offsets})
 
 # Malformed SPC files.
 good = spc([nir_float(0)], first=1100.0, last=2500.0, xtype=3)

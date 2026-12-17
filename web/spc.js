@@ -20,6 +20,8 @@
 // every count against what the rest of the file can hold before any array
 // is allocated.
 
+import { linspace, calendarTime, isoTime } from "./jcamp.js";
+
 export class SpcError extends Error {
   constructor(code, message, details) {
     super(message);
@@ -159,8 +161,6 @@ const Y_UNITS = {
 /** Seconds per Z unit, for the Z units that are times (fztype). */
 const Z_SECONDS = { 4: 1, 5: 60, 11: 86400, 23: 1e-3, 24: 1e-6, 25: 1e-9, 30: 3600 };
 
-const iso = (ms) => new Date(ms).toISOString().slice(0, 19);
-
 /** The packed fdate (year<<20 | month<<16 | day<<11 | hour<<6 | minute) in ms (UTC clock), or null. */
 function packedDate(code) {
   const year = code >>> 20;
@@ -169,19 +169,7 @@ function packedDate(code) {
   const hour = (code >>> 6) & 31;
   const minute = code & 63;
   if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
-  const ms = Date.UTC(year, month - 1, day, hour, minute);
-  const date = new Date(ms);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null; // 31 February
-  return ms;
-}
-
-/** n points from first to last in equal steps, the ends exact (as MATLAB linspace). */
-function linspace(first, last, n) {
-  const axis = new Float64Array(n);
-  const step = (last - first) / (n - 1);
-  for (let k = 0; k < n; k++) axis[k] = first + k * step;
-  axis[n - 1] = last;
-  return axis;
+  return calendarTime(year, month, day, hour, minute, 0);
 }
 
 const VERSIONS = {
@@ -309,9 +297,11 @@ export function readSpc(bytes, options = {}) {
   const zCode = r.u8(30);
   const zSeconds = Z_SECONDS[zCode];
   for (const sub of subfiles) {
+    // The file time plus Z when Z is a time, to the millisecond (null when
+    // the sum is outside what a Date can hold; the offset is kept).
     const offset = zSeconds !== undefined ? sub.z * zSeconds : NaN;
     sub.zOffsetSeconds = Number.isFinite(offset) ? offset : null;
-    sub.timestamp = fileTime !== null && Number.isFinite(offset) ? iso(fileTime + offset * 1000) : null;
+    sub.timestamp = fileTime !== null && Number.isFinite(offset) ? isoTime(fileTime + offset * 1000) : null;
   }
   const logOffset = r.u32(248);
   const header = {
@@ -326,7 +316,7 @@ export function readSpc(bytes, options = {}) {
     yUnits: Y_UNITS[yCode] ?? `SPC Y unit ${yCode}`,
     zUnitCode: zCode,
     packedDate: dateCode,
-    date: fileTime === null ? null : iso(fileTime),
+    date: isoTime(fileTime),
     resolution: r.text(36, 9),
     instrument: r.text(45, 9),
     comment: r.text(88, 130),

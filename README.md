@@ -330,15 +330,27 @@ Instrument exports read straight into the same `Dataset` as a CSV file, one
 row per spectrum, the axis and its unit from the file:
 
 ```js
+// In the script cell: JCAMP-DX (.jdx, .dx, .jcamp) is text, so attached
+// files work as they are, one or several.
 const pw = await import("./patworks.js");
-// JCAMP-DX (.jdx, .dx, .jcamp): the text of a file, its bytes, or several files.
 const ir = pw.datasets.fromJCAMP(files["sample1.jdx"], { name: "sample1.jdx" });
 const nir = pw.datasets.fromJCAMP([
   { name: "a.jdx", text: files["a.jdx"] },
   { name: "b.jdx", text: files["b.jdx"] },
 ], { y: [12.1, 13.4], responseName: "moisture", responseUnit: "%" });
-// Galactic/Thermo SPC (.spc): bytes (ArrayBuffer, Uint8Array) or { name, bytes }.
-const raman = pw.datasets.fromSPC({ name: "run1.spc", bytes }, { roles: "test" });
+```
+
+SPC is binary: `fromSPC` needs the file's bytes (ArrayBuffer, Uint8Array,
+DataView, or `{ name, bytes }`). The script cell hands attached files to a
+script as text only, so for now SPC files are read from Node (or from page
+code that has the bytes), not from the script cell:
+
+```js
+// node --input-type=module, from the repository root
+import { readFileSync } from "node:fs";
+const pw = await import("./web/patworks.js");
+const raman = pw.datasets.fromSPC({ name: "run1.spc", bytes: readFileSync("run1.spc") }, { roles: "test" });
+const runs = pw.datasets.fromSPC(["a.spc", "b.spc"].map((name) => ({ name, bytes: readFileSync(name) })));
 ```
 
 - JCAMP-DX 4.24 and 5.x (IR, NIR, Raman, UV-Vis): `##XYDATA=(X++(Y..Y))`
@@ -370,9 +382,25 @@ const raman = pw.datasets.fromSPC({ name: "run1.spc", bytes }, { roles: "test" }
   for value and in the same unit (`AXIS_MISMATCH` otherwise): spectra are
   never resampled. The axis must run strictly up or down
   (`AXIS_NOT_MONOTONIC`).
+- An even axis (JCAMP-DX `##FIRSTX=` to `##LASTX=`, SPC `FFIRST` to `FLAST`)
+  is computed as MATLAB's `linspace` does, bit for bit
+  (`first + (k*(last-first))/(n-1)`, the ends exact; NumPy's `linspace`
+  differs in the last bit at many points), so an axis read here equals the
+  one PATworks reads from the same file.
+- JCAMP-DX given as bytes: a UTF-8 byte-order mark is dropped, and if the
+  rest is valid UTF-8 it is read as UTF-8; otherwise every byte is the
+  character of that code (ISO-8859-1, as PATworks' `char(bytes)`). Given as
+  text, a leading U+FEFF is dropped. Plain ASCII files, the norm, read the
+  same either way.
 - Header fields, block titles, dates and units per spectrum are kept in
-  `dataset.source` (`files`, `spectra`). Files may be up to 64 MB (JCAMP-DX:
-  64 million characters) in all, and at most 50 million values.
+  `dataset.source` (`files`, `spectra`). Times are `yyyy-mm-ddThh:mm:ss.sss`
+  without a zone (the file's clock): JCAMP-DX `##LONG DATE=`, the SPC file
+  date, and per SPC subfile the file date plus its Z offset when Z is a
+  time (`zOffsetSeconds`), to the millisecond; `null` when there is none or
+  it is not a real date. Files may be up to 64 MB (JCAMP-DX: 64 million
+  characters or bytes) in all, checked before any is decoded, and at most
+  50 million values and 200,000 spectra. A table is decoded straight into
+  its output array, so reading takes about the memory of the result.
 
 The readers follow the PATworks MATLAB readers (`patworks.io.readJCAMP`,
 `readSPC`) in what they accept and refuse. `node tools/check_io.mjs` reads
@@ -597,6 +625,13 @@ identifiers. Indices and fold numbers are 0-based.
   expanding it, give no timestamp for an impossible date (MATLAB rolls
   31 February over), have fixed size limits instead of `MaxBytes`, and no
   `SortByTime`. Ids are titles or file names (`run1.spc#2`), not full paths.
+  They accept two files PATworks refuses: JCAMP-DX bytes that start with a
+  UTF-8 byte-order mark (the mark is dropped), and an SQZ table whose values
+  all start with 5 or -5, so that its only letters are `E` and `e`: read as
+  AFFN, an `E` is left over (PATworks stops there with `JCAMPFormat`), and
+  the table is then read as SQZ, which is the only reading that uses every
+  character. A table that both readings use in full (such as `1E5`) is read
+  as AFFN, as PATworks does.
 - **Not ported:** several responses, IKPLS algorithm 2, SIMPLS, single
   precision, missing-value handling, stratification in the splits,
   `ScoreTolerance`, the remaining preprocessing classes (baselines such as

@@ -327,7 +327,31 @@ const FORMATS = {
   spc: { noun: "bytes", options: IMPORT_OPTIONS, limit: SPC_LIMITS.bytes, unit: "bytes" },
 };
 
-/** [{ name, data }] from what fromJCAMP / fromSPC were given. */
+/**
+ * Text of JCAMP-DX bytes. One rule, which the text and bytes paths share: a
+ * UTF-8 byte-order mark is dropped (from text, U+FEFF), and the rest is
+ * UTF-8 when it is valid UTF-8 after such a mark; otherwise every byte is
+ * the character of that code (ISO-8859-1, as PATworks' char(bytes)). JCAMP-DX
+ * is ASCII, which reads the same either way.
+ */
+function jcampText(view) {
+  let bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    bytes = bytes.subarray(3);
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      // not UTF-8 after all: ISO-8859-1 below
+    }
+  }
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)));
+  return chunks.join("");
+}
+
+const isPlainObject = (value) => value !== null && typeof value === "object" && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer) && !Array.isArray(value);
+
+/** [{ name, label, data }] from what fromJCAMP / fromSPC were given; the total size is checked before any file is decoded. */
 function importInputs(format, input, options) {
   const spec = FORMATS[format];
   const method = format === "jcamp" ? "fromJCAMP" : "fromSPC";
@@ -338,33 +362,45 @@ function importInputs(format, input, options) {
       `${method} needs the ${spec.noun} of a file${format === "jcamp" ? " (or its bytes)" : " (ArrayBuffer or Uint8Array)"}, { name, ${format === "jcamp" ? "text" : "bytes"} } or an array of these; it was given ${what}.`,
     );
   };
+  // First what each input is (a string or a byte view) and its size ...
   const one = (item, single) => {
     let name = single ? (options.name ?? null) : null;
     let data = item;
-    if (item !== null && typeof item === "object" && !ArrayBuffer.isView(item) && !(item instanceof ArrayBuffer) && !Array.isArray(item)) {
-      if (item.name !== undefined && (typeof item.name !== "string" || item.name === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
+    if (isPlainObject(item)) {
+      if (item.name !== undefined && (typeof item.name !== "string" || item.name.trim() === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
       name = item.name ?? name;
       data = format === "jcamp" ? (item.text ?? item.bytes) : item.bytes;
     }
-    if (format === "jcamp") {
-      if (typeof data === "string") return { name, data };
-      const view = data !== undefined && data !== null ? viewOf(data) : null;
-      if (!view) throw refuse(data);
-      if (view.byteLength > spec.limit) throw new PatworksError("TOO_LARGE", `The file has ${view.byteLength} bytes; the limit is ${spec.limit}.`);
-      // JCAMP-DX is ASCII; Latin-1 keeps any other byte visible as itself.
-      return { name, data: new TextDecoder("latin1").decode(new Uint8Array(view.buffer, view.byteOffset, view.byteLength)) };
-    }
+    if (format === "jcamp" && typeof data === "string") return { name, data, size: data.length };
     const view = data !== undefined && data !== null ? viewOf(data) : null;
     if (!view) throw refuse(data);
-    return { name, data: view };
+    return { name, data: view, size: view.byteLength };
   };
   const list = Array.isArray(input) ? input : [input];
   if (!list.length) throw refuse(input);
   const files = list.map((item) => one(item, !Array.isArray(input)));
-  files.forEach((file, f) => (file.label = file.name ?? `file${f + 1}`));
-  const total = files.reduce((sum, file) => sum + (format === "jcamp" ? file.data.length : file.data.byteLength), 0);
-  if (total > spec.limit) throw new PatworksError("TOO_LARGE", `The files hold ${total} ${spec.unit} in all; the limit is ${spec.limit}.`);
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (total > spec.limit) {
+    throw new PatworksError("TOO_LARGE", `The file${files.length > 1 ? "s hold" : " holds"} ${total} ${format === "jcamp" ? "characters or bytes" : "bytes"}${files.length > 1 ? " in all" : ""}; the limit is ${spec.limit}.`);
+  }
+  // ... then decode.
+  files.forEach((file, f) => {
+    file.label = file.name ?? `file${f + 1}`;
+    if (format === "jcamp" && typeof file.data !== "string") file.data = jcampText(file.data);
+  });
   return files;
+}
+
+/** Refuse option values of the wrong type with INVALID_OPTION. */
+function checkImportOptions(options) {
+  for (const key of ["name", "groupName"]) {
+    if (options[key] !== undefined && (typeof options[key] !== "string" || options[key].trim() === "")) {
+      throw new PatworksError("INVALID_OPTION", `${key} must be a non-empty string.`);
+    }
+  }
+  for (const key of ["responseName", "responseUnit", "axisName", "axisUnit"]) {
+    if (options[key] !== undefined && typeof options[key] !== "string") throw new PatworksError("INVALID_OPTION", `${key} must be a string.`);
+  }
 }
 
 const describeAxis = (axis, unit) => `${axis.length} points, ${axis[0]} to ${axis[axis.length - 1]}${unit ? ` ${unit}` : ""}`;
@@ -375,6 +411,7 @@ function importSpectra(format, input, options) {
   for (const key of Object.keys(options)) {
     if (!FORMATS[format].options.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${format === "jcamp" ? "fromJCAMP" : "fromSPC"}; the options are ${FORMATS[format].options.join(", ")}.`);
   }
+  checkImportOptions(options);
   try {
     const files = importInputs(format, input, options);
     let cells = format === "jcamp" ? JCAMP_LIMITS.cells : SPC_LIMITS.cells;
@@ -436,8 +473,12 @@ function spectraDataset(format, parts, options) {
   const spectra = parts.flatMap((part) => part.spectra.map((spectrum, k) => ({ ...spectrum, label: part.label, index: k + 1, inFile: part.spectra.length })));
   const n = spectra.length;
   const p = axis.length;
-  const X = new Float64Array(n * p);
-  spectra.forEach((spectrum, i) => X.set(spectrum.y, i * p));
+  // One spectrum: its array (the reader's own) is the matrix, not a copy.
+  let X = spectra[0].y;
+  if (n > 1) {
+    X = new Float64Array(n * p);
+    spectra.forEach((spectrum, i) => X.set(spectrum.y, i * p));
+  }
 
   const array = (name, value) => {
     if (!Array.isArray(value) && !ArrayBuffer.isView(value)) throw new PatworksError("INVALID_OPTION", `${name} must be an array with one entry per spectrum (${n}).`);
@@ -464,7 +505,7 @@ function spectraDataset(format, parts, options) {
   if (options.y !== undefined) {
     y = Float64Array.from(array("y", options.y), (v, i) => {
       if (v === null || v === undefined) return NaN;
-      if (typeof v !== "number") throw new PatworksError("INVALID_OPTION", `y[${i}] is ${JSON.stringify(v)}, not a number (use NaN or null for a missing value).`);
+      if (typeof v !== "number") throw new PatworksError("INVALID_OPTION", `y[${i}] is ${typeof v === "string" ? JSON.stringify(v) : `a ${typeof v}`}, not a number (use NaN or null for a missing value).`);
       return v;
     });
   }
@@ -472,7 +513,16 @@ function spectraDataset(format, parts, options) {
   roles.forEach((role, i) => {
     if (role !== "calibration" && role !== "test") throw new PatworksError("UNKNOWN_ROLE", `The role of spectrum ${i + 1} ("${role}") is not calibration or test.`);
   });
-  const groups = options.groups === undefined ? null : array("groups", options.groups);
+  // Groups name batches, runs or lots: strings, or numbers (batch 1, 2, ...),
+  // which become their text, as a CSV group column reads them.
+  const groups =
+    options.groups === undefined
+      ? null
+      : array("groups", options.groups).map((g, i) => {
+          if (typeof g === "number" && Number.isFinite(g)) return String(g);
+          if (typeof g === "string" && g.trim() !== "") return g;
+          throw new PatworksError("INVALID_OPTION", `groups[${i}] is ${typeof g === "string" ? "empty" : `a ${typeof g === "number" ? "non-finite number" : typeof g}`}: a group is a non-empty name or a finite number.`);
+        });
   return new Dataset({
     name: options.name ?? (parts.length > 1 ? `${parts.length} ${format === "jcamp" ? "JCAMP-DX" : "SPC"} files` : (first.meta.name ?? "imported")),
     axis,

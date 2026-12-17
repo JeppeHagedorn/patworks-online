@@ -14,6 +14,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { readJcamp } from "../web/jcamp.js";
+import { readSpc } from "../web/spc.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = root + "tools/fixtures/io/";
@@ -51,9 +53,21 @@ const differ = (actual, expected, what) => {
 
 // ------------------------------------------------------------ every case
 console.log(`${manifest.cases.length} fixture cases from ${manifest.generator}\n`);
+/** What a read gave, as text: the error code, or ids, units and every value (for comparing two reads). */
+const fingerprint = ({ dataset, error }) =>
+  error ? `error ${error.code}` : JSON.stringify([dataset.ids, dataset.axisName, dataset.axisUnit, Array.from(dataset.axis, String), Array.from(dataset.X, String)]);
 for (const entry of manifest.cases) {
-  const files = entry.files.map((name) => input(entry.reader, name));
+  // JCAMP files are read from their bytes and, unless the case is about
+  // bytes, also from their ISO-8859-1 text: both must give the same.
+  const bytesInput = entry.files.map((name) => ({ name, bytes: bytesOf(name) }));
+  const files = entry.reader === "jcamp" && entry.given === "bytes" ? bytesInput : entry.files.map((name) => input(entry.reader, name));
   const result = outcome(() => read(entry.reader, files.length === 1 ? files[0] : files, entry.options));
+  if (entry.reader === "jcamp" && entry.given !== "bytes") {
+    const fromBytes = outcome(() => read("jcamp", bytesInput.length === 1 ? bytesInput[0] : bytesInput, entry.options));
+    if (fingerprint(fromBytes) !== fingerprint(result)) {
+      check(`${entry.name}: the same from bytes as from text`, false, `${fingerprint(fromBytes).slice(0, 200)} vs ${fingerprint(result).slice(0, 200)}`);
+    }
+  }
   if (entry.error) {
     const { error } = result;
     check(
@@ -79,9 +93,10 @@ for (const entry of manifest.cases) {
   if (!d.y.every(Number.isNaN) || d.responseName !== "" || !d.roles.every((r) => r === "calibration")) problems.push("a response or a role that was not given");
   const spectra = d.source.spectra;
   if (e.encoding && !spectra.every((s) => s.encoding === e.encoding)) problems.push(`encoding ${spectra[0].encoding}, expected ${e.encoding}`);
-  if (e.timestamp && spectra[0].timestamp !== e.timestamp) problems.push(`timestamp ${spectra[0].timestamp}, expected ${e.timestamp}`);
+  if ("timestamp" in e && spectra[0].timestamp !== e.timestamp) problems.push(`timestamp ${spectra[0].timestamp}, expected ${e.timestamp}`);
   if (e.timestamps && JSON.stringify(spectra.map((s) => s.timestamp)) !== JSON.stringify(e.timestamps)) problems.push(`timestamps ${JSON.stringify(spectra.map((s) => s.timestamp))}`);
-  if (e.date && d.source.files[0].date !== e.date) problems.push(`date ${d.source.files[0].date}, expected ${e.date}`);
+  if ("date" in e && d.source.files[0].date !== e.date) problems.push(`date ${d.source.files[0].date}, expected ${e.date}`);
+  if (e.zOffsets && differ(spectra.map((s) => s.zOffsetSeconds), e.zOffsets, "zOffsetSeconds")) problems.push(differ(spectra.map((s) => s.zOffsetSeconds), e.zOffsets, "zOffsetSeconds"));
   if (e.comment && d.source.files[0].comment !== e.comment) problems.push(`comment "${d.source.files[0].comment}"`);
   if (e.logText && d.source.files[0].logText !== e.logText) problems.push(`log text ${JSON.stringify(d.source.files[0].logText)}`);
   const found = problems.filter(Boolean);
@@ -117,6 +132,11 @@ try {
   );
   const roleAll = pw.datasets.fromSPC(b, { roles: "test", groups: ["g1", "g1", "g2", "g2"], groupName: "batch" });
   check("SPC options: one role for all, groups", roleAll.role("test").rows === 4 && roleAll.groupNames().join() === "g1,g2" && roleAll.groupName === "batch");
+  const numbered = pw.datasets.fromSPC(b, { groups: [1, 1, 2, 2], axisName: "wavenumber", axisUnit: "1/cm", name: "my run" });
+  check(
+    "SPC options: numeric groups become names, axisName, axisUnit and name override the file's",
+    numbered.groups.join() === "1,1,2,2" && numbered.axisName === "wavenumber" && numbered.axisUnit === "1/cm" && numbered.name === "my run" && numbered.ids[0] === "my run#1",
+  );
   const errorCode = (run) => {
     const { error } = outcome(run);
     return error === undefined ? "no error" : typed(error) ? error.code : `untyped ${error}`;
@@ -134,9 +154,75 @@ try {
     errorCode(() => pw.datasets.fromJCAMP(undefined)),
     errorCode(() => pw.datasets.fromJCAMP(42)),
     errorCode(() => pw.datasets.fromSPC([{ name: "same.spc", bytes: bytesOf("nir_float.spc") }, { name: "same.spc", bytes: bytesOf("nir_float_b.spc") }])),
+    errorCode(() => pw.datasets.fromSPC(b, { name: "" })),
+    errorCode(() => pw.datasets.fromSPC(b, { name: 5 })),
+    errorCode(() => pw.datasets.fromSPC(b, { name: {} })),
+    errorCode(() => pw.datasets.fromSPC(b, { groups: [1, 1, NaN, 2] })),
+    errorCode(() => pw.datasets.fromSPC(b, { groups: ["a", "", "b", "b"] })),
+    errorCode(() => pw.datasets.fromSPC(b, { y: new BigInt64Array(4) })),
+    errorCode(() => pw.datasets.fromSPC(b, { axisUnit: 3 })),
+    errorCode(() => pw.datasets.fromSPC(b, { groupName: "" })),
   ];
-  const expected = ["SHAPE_MISMATCH", "INVALID_OPTION", "DUPLICATE_ID", "UNKNOWN_ROLE", "INVALID_OPTION", "INVALID_OPTION", "NO_BYTES", "NO_BYTES", "NO_BYTES", "NO_TEXT", "NO_TEXT", "DUPLICATE_ID"];
+  const expected = ["SHAPE_MISMATCH", "INVALID_OPTION", "DUPLICATE_ID", "UNKNOWN_ROLE", "INVALID_OPTION", "INVALID_OPTION", "NO_BYTES", "NO_BYTES", "NO_BYTES", "NO_TEXT", "NO_TEXT", "DUPLICATE_ID",
+    "INVALID_OPTION", "INVALID_OPTION", "INVALID_OPTION", "INVALID_OPTION", "INVALID_OPTION", "INVALID_OPTION", "INVALID_OPTION", "INVALID_OPTION"];
   check("option and input errors are typed", JSON.stringify(codes) === JSON.stringify(expected), JSON.stringify(codes));
+
+  // Limits across files: the total size before anything is decoded; values
+  // and spectra counted over every file.
+  const filler = "x".repeat(22e6);
+  const fillerBytes = new Uint8Array(22e6).fill(0x78);
+  const blocks = (count) => "##TITLE=b\n##JCAMP-DX=4.24\n##XUNITS=1/CM\n##FIRSTX=1\n##LASTX=2\n##NPOINTS=2\n##XYDATA=(X++(Y..Y))\n1 1 2\n##END=\n".repeat(count);
+  // n points of 1: an SQZ 1, a zero difference repeated n - 1 times (DUP), the Y check.
+  const dup = (count) => "STUVWXYZs"[Number(String(count)[0]) - 1] + String(count).slice(1);
+  const dupFile = (n) => `##TITLE=d\n##JCAMP-DX=4.24\n##XUNITS=1/CM\n##FIRSTX=1\n##LASTX=${n}\n##NPOINTS=${n}\n##XYDATA=(X++(Y..Y))\n1A%${dup(n - 1)}\n${n}A\n##END=\n`;
+  const many = blocks(100001);
+  const spcMany = (count) => {
+    const bytes = new Uint8Array(512 + count * 40);
+    const view = new DataView(bytes.buffer);
+    bytes[0] = 0x04; // TMULTI
+    bytes[1] = 0x4b;
+    view.setInt8(3, -128);
+    view.setUint32(4, 2, true);
+    view.setFloat64(8, 1, true);
+    view.setFloat64(16, 2, true);
+    view.setUint32(24, count, true);
+    for (let k = 0; k < count; k++) view.setInt8(512 + 40 * k + 1, -128);
+    return bytes;
+  };
+  const acrossFiles = [
+    errorCode(() => pw.datasets.fromJCAMP([0, 1, 2].map((k) => ({ name: `f${k}`, text: filler })))),
+    errorCode(() => pw.datasets.fromJCAMP([0, 1, 2].map((k) => ({ name: `f${k}`, bytes: fillerBytes })))),
+    errorCode(() => pw.datasets.fromSPC([0, 1, 2].map((k) => ({ name: `f${k}`, bytes: fillerBytes })))),
+    errorCode(() => pw.datasets.fromJCAMP([{ name: "a", text: dupFile(26e6) }, { name: "b", text: dupFile(26e6) }])),
+    errorCode(() => pw.datasets.fromJCAMP([{ name: "a", text: many }, { name: "b", text: many }])),
+    errorCode(() => pw.datasets.fromSPC([{ name: "a", bytes: spcMany(100001) }, { name: "b", bytes: spcMany(100001) }])),
+  ];
+  check(
+    "limits across files: total size (text, bytes, SPC), values (2 x 26e6) and spectra (2 x 100001, JCAMP and SPC): TOO_LARGE",
+    acrossFiles.every((code) => code === "TOO_LARGE"),
+    acrossFiles.join(),
+  );
+  check("one file of 26e6 points (DUP) and 100001 blocks read", pw.datasets.fromJCAMP(dupFile(26e6)).cols === 26e6 && pw.datasets.fromJCAMP(many).rows === 100001 && pw.datasets.fromSPC(spcMany(100001)).rows === 100001);
+  // Budgets inside one file (a 64 MB file cannot reach them through the API).
+  const budget = (run) => {
+    const { error } = outcome(run);
+    return error?.code ?? "no error";
+  };
+  const budgets = [
+    budget(() => readSpc(bytesOf("ir_multi.spc"), { cells: 4 * 181 - 1 })),
+    budget(() => readSpc(bytesOf("ir_multi.spc"), { rows: 3 })),
+    budget(() => readSpc(bytesOf("xyxys.spc"), { cells: 3 * 24 - 1 })),
+    budget(() => readJcamp(input("jcamp", "ir_xypoints.jdx").text, { cells: 9 })),
+    budget(() => readJcamp(input("jcamp", "ir_affn.jdx").text, { cells: 180 })),
+    budget(() => readJcamp(input("jcamp", "nir_link.jdx").text, { rows: 2 })),
+  ];
+  const fits = [
+    readSpc(bytesOf("ir_multi.spc"), { cells: 4 * 181, rows: 4 }).rows.length,
+    readSpc(bytesOf("xyxys.spc"), { cells: 3 * 24 }).rows.length,
+    readJcamp(input("jcamp", "ir_xypoints.jdx").text, { cells: 10 }).spectra.length,
+    readJcamp(input("jcamp", "nir_link.jdx").text, { rows: 3, cells: 3 * 351 }).spectra.length,
+  ];
+  check("budgets: one value or one spectrum too many is TOO_LARGE, exactly enough is read", budgets.every((c) => c === "TOO_LARGE") && fits.join() === "4,3,1,3", `${budgets.join()} / ${fits.join()}`);
 
   // Limits: refused before allocation, quickly.
   const t0 = performance.now();

@@ -25,10 +25,14 @@
 // is the X of that repeated point. A table is decoded as ASDF when it holds
 // any of the letters @, %, A-D, F-Z, a-d, f-s; otherwise E and e are exponent
 // marks (AFFN), unless that leaves an E or e unread: then the table is SQZ
-// whose values all start with 5 or -5, and is read as such. The number of values must equal ##NPOINTS=, the first X must
-// be ##FIRSTX=, the last ##LASTX=, and the X of every line must be where its
+// whose values all start with 5 or -5, and is read as such (PATworks refuses
+// it). The number of values must equal ##NPOINTS=, the first X must be
+// ##FIRSTX=, the last ##LASTX=, and the X of every line must be where its
 // point falls (within one X unit plus half a step); the axis is then FIRSTX to
-// LASTX in NPOINTS equal steps.
+// LASTX in NPOINTS steps, as MATLAB's linspace computes them.
+//
+// Memory: the text is never split into lines or tokens; a table is decoded
+// straight into one Float64Array of at most ##NPOINTS= values.
 
 export class JcampError extends Error {
   constructor(code, message, details) {
@@ -51,7 +55,6 @@ const UNSUPPORTED_LABELS = new Set(["NTUPLES", "DATATABLE"]);
 const AFFN_TOKEN = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\?/g;
 const ASDF_TOKEN = /[@%A-Za-s]\d*(?:\.\d*)?|[+-]?(?:\d+\.?\d*|\.\d+)|\?/g;
 const ASDF_MARK = /[@%A-DF-Za-df-s]/;
-const SEPARATOR = /^[ \t,;]*$/;
 
 // Token kinds: 0 number (AFFN/PAC), 1 SQZ, 2 DIF, 3 DUP, 4 missing ("?").
 const NUMBER = 0;
@@ -66,35 +69,68 @@ const CODES = new Map();
 "jklmnopqr".split("").forEach((c, d) => CODES.set(c, [DIF, -(d + 1)]));
 "STUVWXYZs".split("").forEach((c, d) => CODES.set(c, [DUP, d + 1]));
 
-/** Kind and value of one token of a data table. */
+// The kind and value of the last token classified (no array per token).
+let tokenKind = NUMBER;
+let tokenValue = 0;
+
+/** Classify one token of a data table into tokenKind and tokenValue. */
 function classify(token) {
-  if (token === "?") return [MISSING, NaN];
+  if (token === "?") {
+    tokenKind = MISSING;
+    tokenValue = NaN;
+    return;
+  }
   const code = CODES.get(token[0]);
-  if (!code) return [NUMBER, Number(token)];
+  if (!code) {
+    tokenKind = NUMBER;
+    tokenValue = Number(token);
+    return;
+  }
   const [kind, digit] = code;
   const magnitude = Number(String(Math.abs(digit)) + token.slice(1));
-  return [kind, digit < 0 ? -magnitude : magnitude];
+  tokenKind = kind;
+  tokenValue = digit < 0 ? -magnitude : magnitude;
 }
 
-/** The tokens of one line; anything between them but blanks, commas and semicolons is refused. */
-function tokenize(text, pattern, where) {
-  const tokens = [];
-  let end = 0;
-  pattern.lastIndex = 0;
-  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    if (!SEPARATOR.test(text.slice(end, match.index))) junk(text.slice(end, match.index), where);
-    tokens.push(match[0]);
-    end = match.index + match[0].length;
+/** True when text[from, to) holds only blanks, commas and semicolons. */
+function separators(text, from, to) {
+  for (let i = from; i < to; i++) {
+    const c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 44 && c !== 59) return false;
   }
-  if (!SEPARATOR.test(text.slice(end))) junk(text.slice(end), where);
-  return tokens;
+  return true;
 }
 
-function junk(text, where) {
+function junk(text, where, line) {
   const chars = [...new Set(text.replace(/[ \t,;]/g, ""))].sort().join("");
-  const error = new JcampError("JCAMP_FORMAT", `${where.block}, line ${where.line}: unexpected characters in the data table: ${chars}`, { block: where.title, line: where.line });
+  const error = new JcampError("JCAMP_FORMAT", `${where.where}, line ${line}: unexpected characters in the data table: ${chars}`, { block: where.title, line });
   error.junk = true;
   throw error;
+}
+
+const BREAK = /\r\n|\r|\n/g;
+
+/**
+ * Visit the lines of text[start, end) without splitting the text:
+ * visit(line, number, lineStart, nextLineStart), where line has its $$
+ * comment and surrounding blanks removed. Stops when visit returns false.
+ */
+function eachLine(text, start, end, firstNumber, visit) {
+  let position = start;
+  let number = firstNumber;
+  while (position < end) {
+    BREAK.lastIndex = position;
+    const match = BREAK.exec(text);
+    const inside = match !== null && match.index < end;
+    const stop = inside ? match.index : end;
+    const next = inside ? match.index + match[0].length : end;
+    let line = text.slice(position, stop);
+    const comment = line.indexOf("$$");
+    if (comment >= 0) line = line.slice(0, comment);
+    if (visit(line.trim(), number, position, next) === false) return;
+    position = next;
+    number++;
+  }
 }
 
 const STRICT_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -144,13 +180,46 @@ export function axisUnits(units, dataType) {
   }
 }
 
-/** n points from first to last in equal steps, the ends exact (as MATLAB linspace). */
+/**
+ * n points from first to last, bit for bit as MATLAB's linspace.m (which
+ * PATworks uses): first + (k*(last-first))/(n-1), with its two branches for
+ * overflow, the ends set exactly, and every point first when first equals
+ * last. (NumPy's linspace computes first + k*((last-first)/(n-1)), which
+ * differs in the last bit at many points of an axis with an inexact step.)
+ */
 export function linspace(first, last, n) {
   const axis = new Float64Array(n);
-  const step = (last - first) / (n - 1);
-  for (let k = 0; k < n; k++) axis[k] = first + k * step;
-  axis[n - 1] = last;
+  const n1 = n - 1;
+  const d = last - first;
+  if (Math.abs(d * (n1 - 1)) === Infinity) {
+    if (Math.abs(d) === Infinity) for (let k = 0; k < n; k++) axis[k] = first + (last / n1) * k - (first / n1) * k;
+    else for (let k = 0; k < n; k++) axis[k] = first + k * (d / n1);
+  } else {
+    for (let k = 0; k < n; k++) axis[k] = first + (k * d) / n1;
+  }
+  if (n > 0) {
+    if (first === last) axis.fill(first);
+    else {
+      axis[0] = first;
+      axis[n1] = last;
+    }
+  }
   return axis;
+}
+
+/** Milliseconds (UTC clock) of a calendar time, or null for a day the month does not have. Years 0-99 are years 0-99. */
+export function calendarTime(year, month, day, hour, minute, second) {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null; // 31 February
+  date.setUTCHours(hour, minute, second, 0); // second 60 rolls over, as MATLAB's datetime does
+  return date.getTime();
+}
+
+/** "yyyy-mm-ddThh:mm:ss.sss" (no zone) of a time in ms, or null outside what a Date can hold. */
+export function isoTime(ms) {
+  if (ms === null || !Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
+  return new Date(Math.round(ms)).toISOString().slice(0, -1);
 }
 
 /** ##LONG DATE= (yyyy/mm/dd [hh:mm:ss]) as an ISO time without zone, or null. */
@@ -160,70 +229,69 @@ function longDate(raw) {
   while (parts.length < 6) parts.push(0);
   const [year, month, day, hour, minute, second] = parts;
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60) return null;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (date.getUTCDate() !== day) return null; // 31 February
-  const two = (v) => String(v).padStart(2, "0");
-  return `${String(year).padStart(4, "0")}-${two(month)}-${two(day)}T${two(hour)}:${two(minute)}:${two(Math.min(second, 59))}`;
+  return isoTime(calendarTime(year, month, day, hour, minute, second));
 }
 
-/** Split the text into blocks (##TITLE= to ##END=), in the order their titles appear. */
+/**
+ * Split the text into blocks (##TITLE= to ##END=), in the order their titles
+ * appear. A data table is kept as its place in the text, not as lines.
+ */
 function readBlocks(text, file) {
   const prefix = file ? `${file}: ` : "";
-  const lines = text.split(/\r\n|\r|\n/).map((line) => line.replace(/\$\$[\s\S]*$/, "").trim());
-  const first = lines.findIndex((line) => line.startsWith("##"));
-  if (first < 0 || lines.slice(0, first).some((line) => line !== "")) {
-    fail("JCAMP_FORMAT", `${prefix}A JCAMP-DX file starts with ##TITLE=; this file does not.`);
-  }
   const open = [];
   const finished = [];
+  let started = false;
   let record = null; // the record whose continuation lines follow
-  const closeRecord = () => {
+  const closeRecord = (at) => {
     if (!record) return;
     const { block, name, value, body } = record;
-    if (name === "TITLE") block.title = [value, ...body.map((b) => b.text)].join("\n");
-    else if (DATA_LABELS.has(name)) block.data = body;
-    else {
-      const full = [value, ...body.map((b) => b.text)].join("\n");
-      if (!block.values.has(name)) block.values.set(name, full);
-    }
+    if (record.data) block.data.end = at;
+    else if (name === "TITLE") block.title = [value, ...body].join("\n");
+    else if (!block.values.has(name)) block.values.set(name, [value, ...body].join("\n"));
     record = null;
   };
-  for (let i = first; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.startsWith("##")) {
-      if (line !== "" && record) record.body.push({ text: line, line: i + 1 });
-      continue;
+  eachLine(text, 0, text.length, 1, (line, number, lineStart, next) => {
+    if (!started) {
+      if (line === "") return;
+      if (!line.startsWith("##")) fail("JCAMP_FORMAT", `${prefix}A JCAMP-DX file starts with ##TITLE=; this file does not.`);
+      started = true;
     }
-    closeRecord();
+    if (!line.startsWith("##")) {
+      if (line !== "" && record && !record.data) record.body.push(line);
+      return;
+    }
+    closeRecord(lineStart);
     const equals = line.indexOf("=");
-    if (equals < 0) fail("JCAMP_FORMAT", `${prefix}Line ${i + 1} is a ##LABEL without "=".`, { line: i + 1 });
+    if (equals < 0) fail("JCAMP_FORMAT", `${prefix}Line ${number} is a ##LABEL without "=".`, { line: number });
     const name = line.slice(2, equals).replace(/[\s\-/_]/g, "").toUpperCase();
     const value = line.slice(equals + 1).trim();
     if (name === "TITLE") {
       // Nested LINK blocks may omit ##JCAMP-DX=: they inherit it.
-      const block = { title: value, version: open.length ? open[open.length - 1].version : "", values: new Map(), kind: "", form: "", data: [], unsupported: "", line: i + 1, order: i };
+      const block = { title: value, version: open.length ? open[open.length - 1].version : "", values: new Map(), kind: "", form: "", data: null, unsupported: "", line: number, order: number };
       open.push(block);
       record = { block, name, value, body: [] };
-      continue;
+      return;
     }
-    if (!open.length) fail("JCAMP_FORMAT", `${prefix}Line ${i + 1}: records must follow ##TITLE= (or the file has an extra ##END=).`, { line: i + 1 });
+    if (!open.length) fail("JCAMP_FORMAT", `${prefix}Line ${number}: records must follow ##TITLE= (or the file has an extra ##END=).`, { line: number });
     const block = open[open.length - 1];
     if (name === "END") {
       finished.push(open.pop());
-      continue;
+      return;
     }
     if (DATA_LABELS.has(name)) {
-      if (block.kind !== "") fail("JCAMP_FORMAT", `${prefix}Block "${block.title}" holds more than one data table.`, { block: block.title, line: i + 1 });
+      if (block.kind !== "") fail("JCAMP_FORMAT", `${prefix}Block "${block.title}" holds more than one data table.`, { block: block.title, line: number });
       block.kind = name;
       block.form = value.replace(/ /g, "").toUpperCase();
-      block.dataLine = i + 1;
-    } else {
-      if (UNSUPPORTED_LABELS.has(name)) block.unsupported = name;
-      if (name === "JCAMPDX") block.version = value;
+      block.data = { start: next, end: text.length, line: number + 1 };
+      record = { block, name, value, data: true };
+      return;
     }
+    if (UNSUPPORTED_LABELS.has(name)) block.unsupported = name;
+    if (name === "JCAMPDX") block.version = value;
     record = { block, name, value, body: [] };
-  }
-  closeRecord();
+  });
+  if (!started) fail("JCAMP_FORMAT", `${prefix}A JCAMP-DX file starts with ##TITLE=; this file does not.`);
+  closeRecord(text.length);
   if (open.length) fail("JCAMP_FORMAT", `${prefix}Block "${open[open.length - 1].title}" has no closing ##END=.`, { block: open[open.length - 1].title });
   finished.sort((a, b) => a.order - b.order);
   finished.forEach((block, k) => {
@@ -247,7 +315,7 @@ function checkFactors(block, xFactor, yFactor) {
 }
 
 /** ##XYDATA=(X++(Y..Y)): the axis, the Y values and the encoding. */
-function readXYData(block, budget) {
+function readXYData(text, block, budget) {
   if (block.form !== "(X++(Y..Y))") fail("JCAMP_UNSUPPORTED", `${block.where}: ##XYDATA=${block.form} is not supported; only (X++(Y..Y)).`, { block: block.title });
   const firstX = headerNumber(block, "FIRSTX", NaN);
   const lastX = headerNumber(block, "LASTX", NaN);
@@ -259,158 +327,215 @@ function readXYData(block, budget) {
   checkFactors(block, xFactor, yFactor);
   if (nPoints > budget) fail("TOO_LARGE", `${block.where}: ##NPOINTS=${nPoints} is more than the ${LIMITS.cells} values a dataset may hold.`, { block: block.title });
 
+  const deltaX = (lastX - firstX) / Math.max(nPoints - 1, 1);
+  const geometry = { xFactor, firstX, deltaX, tolerance: Math.abs(xFactor) + Math.abs(deltaX) / 2 + 1e-9 * Math.max(Math.abs(firstX), Math.abs(lastX)) };
   let decoded;
   try {
-    decoded = decodeXYData(block, nPoints, null);
+    decoded = decodeXYData(text, block, nPoints, null, geometry);
   } catch (error) {
     // A SQZ table whose values all start with 5 or -5 has no letter but E
     // and e, and looks like AFFN with exponents until a stray E or e is left
-    // over: then it is read again as ASDF (PATworks refuses it).
-    if (error.code !== "JCAMP_FORMAT" || !error.junk || !block.data.some(({ text }) => /[Ee]/.test(text))) throw error;
-    decoded = decodeXYData(block, nPoints, "ASDF");
+    // over: then it is read again as ASDF. PATworks refuses such a table
+    // (README, "Differences from PATworks").
+    if (error.code !== "JCAMP_FORMAT" || !error.junk) throw error;
+    let letters = false;
+    eachLine(text, block.data.start, block.data.end, block.data.line, (line) => !(letters = /[Ee]/.test(line)));
+    if (!letters) throw error;
+    decoded = decodeXYData(text, block, nPoints, "ASDF", geometry);
   }
-  const { values, lines, lastPoint, encoding } = decoded;
-  if (values.length !== nPoints) {
-    fail("JCAMP_NPOINTS", `${block.where}: ##NPOINTS=${nPoints} but the data table holds ${values.length} values.`, { block: block.title });
+  const { values, count, head, tail, bad, encoding } = decoded;
+  if (count !== nPoints) {
+    fail("JCAMP_NPOINTS", `${block.where}: ##NPOINTS=${nPoints} but the data table holds ${count} values.`, { block: block.title });
   }
-  const deltaX = (lastX - firstX) / Math.max(nPoints - 1, 1);
-  const tolerance = Math.abs(xFactor) + Math.abs(deltaX) / 2 + 1e-9 * Math.max(Math.abs(firstX), Math.abs(lastX));
   const actual = (line) => line.x * xFactor;
   const expected = (line) => firstX + (line.point - 1) * deltaX;
-  const head = lines[0];
-  if (!(Math.abs(actual(head) - expected(head)) <= tolerance)) {
+  if (!(Math.abs(actual(head) - expected(head)) <= geometry.tolerance)) {
     fail("JCAMP_FIRSTX", `${block.where}: the first X value (${actual(head)}) does not match ##FIRSTX=${firstX}.`, { block: block.title, line: head.line });
   }
-  const tail = lines[lines.length - 1];
-  const finalX = actual(tail) + (lastPoint - tail.point) * deltaX;
-  if (!(Math.abs(finalX - lastX) <= tolerance)) {
+  const finalX = actual(tail) + (count - tail.point) * deltaX;
+  if (!(Math.abs(finalX - lastX) <= geometry.tolerance)) {
     fail("JCAMP_LASTX", `${block.where}: the data end at X = ${finalX}, not at ##LASTX=${lastX}.`, { block: block.title, line: tail.line });
   }
-  for (const line of lines) {
-    if (!(Math.abs(actual(line) - expected(line)) <= tolerance)) {
-      fail(
-        "JCAMP_XCHECK",
-        `${block.where}: the data line at file line ${line.line} starts at X = ${actual(line)}, but its point ${line.point} should be at X = ${expected(line)} (missing or extra values?).`,
-        { block: block.title, line: line.line },
-      );
-    }
+  if (bad) {
+    fail(
+      "JCAMP_XCHECK",
+      `${block.where}: the data line at file line ${bad.line} starts at X = ${actual(bad)}, but its point ${bad.point} should be at X = ${expected(bad)} (missing or extra values?).`,
+      { block: block.title, line: bad.line },
+    );
   }
-  const y = new Float64Array(nPoints);
-  for (let k = 0; k < nPoints; k++) y[k] = values[k] * yFactor;
-  return { axis: linspace(firstX, lastX, nPoints), y, encoding };
+  for (let k = 0; k < nPoints; k++) values[k] *= yFactor;
+  return { axis: linspace(firstX, lastX, nPoints), y: values, encoding };
 }
 
 /**
- * Decode the lines of an ##XYDATA= table: DUP expansion, DIF sums, Y checks.
- * Returns the values (before ##YFACTOR=), and per line its X and the
- * one-based number of the point that X belongs to.
+ * Decode an ##XYDATA= table straight into one Float64Array of at most
+ * NPOINTS values (grown by doubling): DUP expansion, DIF sums and Y checks in
+ * place, with no per-token or per-line arrays. A table holding more values
+ * than ##NPOINTS= stops at the first value too many. Per line only its X and
+ * point are checked as it goes (the first line that is out of step is kept).
  */
-function decodeXYData(block, nPoints, forced) {
-  const table = block.data;
-  if (!table.length) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table is empty.`, { block: block.title });
-  const encoding = forced ?? (table.some(({ text }) => ASDF_MARK.test(text)) ? "ASDF" : "AFFN");
+function decodeXYData(text, block, nPoints, forced, geometry) {
+  const { start, end, line: firstLine } = block.data;
+  const where = { where: block.where, title: block.title };
+  let filled = false;
+  let marked = false;
+  eachLine(text, start, end, firstLine, (line) => {
+    if (line === "") return true;
+    filled = true;
+    marked = ASDF_MARK.test(line);
+    return !marked;
+  });
+  if (!filled) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table is empty.`, { block: block.title });
+  const encoding = forced ?? (marked ? "ASDF" : "AFFN");
   const pattern = encoding === "ASDF" ? ASDF_TOKEN : AFFN_TOKEN;
-  // At most one value per line is a Y check: more raw values than that
-  // cannot match ##NPOINTS=, so stop before expanding them (a DUP count of
-  // 10^12 must not fill the memory).
-  const ceiling = nPoints + table.length;
-  const values = [];
-  const lines = [];
-  let raw = 0;
-  let previous = null; // { kind, value } of the last Y of the line before
-  let tokensSeen = false;
-  for (const { text, line } of table) {
-    const tokens = tokenize(text, pattern, { block: block.where, title: block.title, line });
-    if (!tokens.length) continue;
-    tokensSeen = true;
-    const [xKind, x] = classify(tokens[0]);
-    if (xKind !== NUMBER) fail("JCAMP_FORMAT", `${block.where}, line ${line}: every data line must start with an X value.`, { block: block.title, line });
-    if (tokens.length === 1) continue; // an X without Y values (as PATworks: ignored)
-    // Expand DUP into the kinds and values it repeats, once the line's DUPs
-    // are known to be well placed.
-    const classified = tokens.map(classify);
-    for (let t = 1; t < tokens.length; t++) {
-      if (classified[t][0] === DUP && (t === 1 || classified[t - 1][0] === DUP)) {
-        fail("JCAMP_COMPRESSION", `${block.where}, line ${line}: a DUP character must follow a value on the same line.`, { block: block.title, line });
-      }
-    }
-    for (let t = 1; t < tokens.length; t++) {
-      const [kind, value] = classified[t];
-      if (kind === DUP && !(Number.isInteger(value) && value >= 1)) {
-        fail("JCAMP_COMPRESSION", `${block.where}, line ${line}: DUP counts must be positive integers.`, { block: block.title, line });
-      }
-    }
-    const kinds = [];
-    const numbers = [];
-    for (let t = 1; t < tokens.length; t++) {
-      const [kind, value] = classified[t];
-      if (kind === DUP) {
-        raw += value - 1;
-        if (raw > ceiling) break;
-        const lastKind = kinds[kinds.length - 1];
-        const lastValue = numbers[numbers.length - 1];
-        for (let r = 1; r < value; r++) {
-          kinds.push(lastKind);
-          numbers.push(lastValue);
-        }
-      } else {
-        raw++;
-        if (raw > ceiling) break;
-        kinds.push(kind);
-        numbers.push(value);
-      }
-    }
-    if (raw > ceiling) {
-      fail("JCAMP_NPOINTS", `${block.where}: ##NPOINTS=${nPoints} but the data table holds more values (line ${line}).`, { block: block.title, line });
-    }
-    if (kinds[0] === DIF) fail("JCAMP_COMPRESSION", `${block.where}, line ${line}: a data line cannot start with a DIF value.`, { block: block.title, line });
-    // DIF: running sums from the last absolute value.
-    const ys = new Array(kinds.length);
-    let current = NaN;
-    for (let k = 0; k < kinds.length; k++) {
-      current = kinds[k] === DIF ? current + numbers[k] : numbers[k];
-      ys[k] = current;
-    }
-    // Y check: after a line that ends in DIF form, this line repeats its last value.
-    const checked = previous !== null && previous.kind === DIF;
-    if (checked) {
-      const same = Math.abs(ys[0] - previous.value) <= 1e-9 * Math.max(1, Math.abs(previous.value)) || (Number.isNaN(ys[0]) && Number.isNaN(previous.value));
+
+  let values = new Float64Array(Math.min(nPoints, 1 << 16));
+  let count = 0;
+  let tokens = 0;
+  let head = null;
+  let bad = null;
+  let tailX = NaN;
+  let tailPoint = 0;
+  let tailLine = 0;
+  let previousKind = -1; // kind and value of the last Y of the line before
+  let previousValue = NaN;
+  // State of the line being decoded.
+  let lineNumber = 0;
+  let checked = false;
+  let index = 0;
+  let current = NaN;
+  const emit = (kind, value) => {
+    current = kind === DIF ? current + value : value;
+    if (index++ === 0 && checked) {
+      const same = Math.abs(current - previousValue) <= 1e-9 * Math.max(1, Math.abs(previousValue)) || (Number.isNaN(current) && Number.isNaN(previousValue));
       if (!same) {
-        fail(
-          "JCAMP_YCHECK",
-          `${block.where}, line ${line}: the Y check value (${ys[0]}) differs from the last value of the line before (${previous.value}).`,
-          { block: block.title, line },
-        );
+        fail("JCAMP_YCHECK", `${block.where}, line ${lineNumber}: the Y check value (${current}) differs from the last value of the line before (${previousValue}).`, { block: block.title, line: lineNumber });
+      }
+      return;
+    }
+    if (count === values.length) {
+      // At most NPOINTS values: one more cannot match ##NPOINTS=, so stop
+      // (a DUP count of 10^12 must not fill the memory).
+      if (count >= nPoints) fail("JCAMP_NPOINTS", `${block.where}: ##NPOINTS=${nPoints} but the data table holds more values (line ${lineNumber}).`, { block: block.title, line: lineNumber });
+      const larger = new Float64Array(Math.min(nPoints, 2 * values.length));
+      larger.set(values);
+      values = larger;
+    }
+    values[count++] = current;
+  };
+
+  eachLine(text, start, end, firstLine, (line, number) => {
+    if (line === "") return;
+    // Check the line's tokens: separators only between them, an X first,
+    // DUP after a value, whole DUP counts, no DIF first.
+    let n = 0;
+    let after = 0;
+    let x = NaN;
+    let previous = -1;
+    let firstY = -1;
+    let badCount = false;
+    pattern.lastIndex = 0;
+    for (let match = pattern.exec(line); match; match = pattern.exec(line)) {
+      if (!separators(line, after, match.index)) junk(line.slice(after, match.index), where, number);
+      after = match.index + match[0].length;
+      classify(match[0]);
+      if (n === 0) {
+        if (tokenKind !== NUMBER) fail("JCAMP_FORMAT", `${block.where}, line ${number}: every data line must start with an X value.`, { block: block.title, line: number });
+        x = tokenValue;
+      } else {
+        if (tokenKind === DUP && (n === 1 || previous === DUP)) {
+          fail("JCAMP_COMPRESSION", `${block.where}, line ${number}: a DUP character must follow a value on the same line.`, { block: block.title, line: number });
+        }
+        if (tokenKind === DUP && !(Number.isInteger(tokenValue) && tokenValue >= 1)) badCount = true;
+        if (n === 1) firstY = tokenKind;
+        previous = tokenKind;
+      }
+      n++;
+    }
+    if (!separators(line, after, line.length)) junk(line.slice(after), where, number);
+    tokens += n;
+    if (n < 2) return; // nothing, or an X without Y values (as PATworks: passed over)
+    if (badCount) fail("JCAMP_COMPRESSION", `${block.where}, line ${number}: DUP counts must be positive integers.`, { block: block.title, line: number });
+    if (firstY === DIF) fail("JCAMP_COMPRESSION", `${block.where}, line ${number}: a data line cannot start with a DIF value.`, { block: block.title, line: number });
+
+    // Decode: after a line that ends in DIF form, this line's first value
+    // repeats that line's last (the Y check) and is not kept.
+    lineNumber = number;
+    checked = previousKind === DIF;
+    index = 0;
+    current = NaN;
+    const point = count + 1 - (checked ? 1 : 0);
+    let lastKind = -1;
+    let lastValue = NaN;
+    let t = 0;
+    pattern.lastIndex = 0;
+    for (let match = pattern.exec(line); match; match = pattern.exec(line), t++) {
+      if (t === 0) continue;
+      classify(match[0]);
+      if (tokenKind === DUP) {
+        for (let r = 1; r < tokenValue; r++) emit(lastKind, lastValue);
+      } else {
+        lastKind = tokenKind;
+        lastValue = tokenValue;
+        emit(lastKind, lastValue);
       }
     }
-    lines.push({ x, point: values.length + 1 - (checked ? 1 : 0), line });
-    for (let k = checked ? 1 : 0; k < ys.length; k++) values.push(ys[k]);
-    previous = { kind: kinds[kinds.length - 1], value: ys[ys.length - 1] };
-  }
-  if (!tokensSeen) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no values.`, { block: block.title });
-  if (!lines.length) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no Y values.`, { block: block.title });
-  // The last line's values end the table: the last point is the last value.
-  return { values, lines, lastPoint: values.length, encoding };
+    previousKind = lastKind;
+    previousValue = current;
+    const info = { x, point, line: number };
+    head ??= info;
+    tailX = x;
+    tailPoint = point;
+    tailLine = number;
+    if (!bad && !(Math.abs(x * geometry.xFactor - (geometry.firstX + (point - 1) * geometry.deltaX)) <= geometry.tolerance)) bad = info;
+  });
+  if (!tokens) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no values.`, { block: block.title });
+  if (!head) fail("JCAMP_FORMAT", `${block.where}: the ##XYDATA= table holds no Y values.`, { block: block.title });
+  return { values, count, head, tail: { x: tailX, point: tailPoint, line: tailLine }, bad, encoding };
 }
 
-/** ##XYPOINTS=(XY..XY): explicit X,Y pairs. */
-function readXYPoints(block, budget) {
+/** ##XYPOINTS=(XY..XY): explicit X,Y pairs, read into growing Float64Arrays. */
+function readXYPoints(text, block, budget) {
   if (block.form !== "(XY..XY)") fail("JCAMP_UNSUPPORTED", `${block.where}: ##XYPOINTS=${block.form} is not supported; only (XY..XY).`, { block: block.title });
   const xFactor = headerNumber(block, "XFACTOR", 1);
   const yFactor = headerNumber(block, "YFACTOR", 1);
   checkFactors(block, xFactor, yFactor);
-  const tokens = [];
-  for (const { text, line } of block.data) {
-    for (const token of tokenize(text, AFFN_TOKEN, { block: block.where, title: block.title, line })) tokens.push(token);
-    if (tokens.length > 2 * budget) fail("TOO_LARGE", `${block.where}: more than ${LIMITS.cells} points.`, { block: block.title });
-  }
-  if (!tokens.length || tokens.length % 2 !== 0) fail("JCAMP_FORMAT", `${block.where}: ##XYPOINTS= needs complete X,Y pairs.`, { block: block.title });
-  const n = tokens.length / 2;
-  const axis = new Float64Array(n);
-  const y = new Float64Array(n);
+  const where = { where: block.where, title: block.title };
+  let xs = new Float64Array(256);
+  let ys = new Float64Array(256);
+  let tokens = 0;
+  eachLine(text, block.data.start, block.data.end, block.data.line, (line, number) => {
+    if (line === "") return;
+    let after = 0;
+    AFFN_TOKEN.lastIndex = 0;
+    for (let match = AFFN_TOKEN.exec(line); match; match = AFFN_TOKEN.exec(line)) {
+      if (!separators(line, after, match.index)) junk(line.slice(after, match.index), where, number);
+      after = match.index + match[0].length;
+      const k = tokens >> 1;
+      if (k >= budget) fail("TOO_LARGE", `${block.where}: more than ${LIMITS.cells} points.`, { block: block.title });
+      if (k === xs.length) {
+        const larger = (array) => {
+          const out = new Float64Array(2 * array.length);
+          out.set(array);
+          return out;
+        };
+        xs = larger(xs);
+        ys = larger(ys);
+      }
+      const value = match[0] === "?" ? NaN : Number(match[0]);
+      if (tokens % 2 === 0) xs[k] = value;
+      else ys[k] = value;
+      tokens++;
+    }
+    if (!separators(line, after, line.length)) junk(line.slice(after), where, number);
+  });
+  if (!tokens || tokens % 2 !== 0) fail("JCAMP_FORMAT", `${block.where}: ##XYPOINTS= needs complete X,Y pairs.`, { block: block.title });
+  const n = tokens / 2;
+  const axis = xs.length === n ? xs : xs.slice(0, n);
+  const y = ys.length === n ? ys : ys.slice(0, n);
   for (let k = 0; k < n; k++) {
-    axis[k] = Number(tokens[2 * k]) * xFactor;
-    y[k] = Number(tokens[2 * k + 1]) * yFactor;
+    axis[k] *= xFactor;
+    y[k] *= yFactor;
     if (!Number.isFinite(axis[k])) fail("JCAMP_FORMAT", `${block.where}: every X value of ##XYPOINTS= must be finite.`, { block: block.title });
   }
   const nPoints = headerNumber(block, "NPOINTS", n);
@@ -469,7 +594,7 @@ export function readJcamp(text, options = {}) {
     }
     checkVersion(block);
     if (rows < 1) fail("TOO_LARGE", `${prefix}More than ${LIMITS.rows} spectra.`);
-    const read = block.kind === "XYDATA" ? readXYData(block, cells) : { ...readXYPoints(block, cells), encoding: "AFFN" };
+    const read = block.kind === "XYDATA" ? readXYData(text, block, cells) : { ...readXYPoints(text, block, cells), encoding: "AFFN" };
     const units = axisUnits(header(block, "XUNITS"), header(block, "DATATYPE"));
     if (axis === null) {
       axis = read.axis;
