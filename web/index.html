@@ -39,28 +39,67 @@
 
 <main id="app">
   <form class="controls" id="controls" aria-label="Model settings">
-    <fieldset>
+    <fieldset class="prep-card" id="prep-card" aria-describedby="prep-summary">
       <legend>Preprocessing</legend>
-      <div class="control-row">
-      <div class="segmented" role="radiogroup" aria-label="Scatter correction">
-        <input type="radio" name="preprocess" id="preprocess-none" value="none">
-        <label for="preprocess-none">None</label>
-        <input type="radio" name="preprocess" id="preprocess-snv" value="snv" checked>
-        <label for="preprocess-snv">SNV</label>
-        <input type="radio" name="preprocess" id="preprocess-msc" value="msc">
-        <label for="preprocess-msc">MSC</label>
+      <div class="prep-slots">
+        <div class="prep-slot">
+          <label class="prep-name" for="pre-baseline">Baseline</label>
+          <div class="prep-controls">
+            <select id="pre-baseline">
+              <option value="none">None</option>
+              <option value="detrend">Detrend (polynomial)</option>
+              <option value="asls">AsLS</option>
+              <option value="arpls">ArPLS</option>
+              <option value="airpls">AirPLS</option>
+              <option value="rubberband">Rubber band</option>
+            </select>
+            <label class="inline-field" for="pre-detrend-order" hidden>order <select id="pre-detrend-order" aria-label="Detrend polynomial order"></select></label>
+            <label class="inline-field" for="pre-lambda" hidden>λ <select id="pre-lambda" aria-label="Baseline smoothness lambda"></select></label>
+            <label class="inline-field" for="pre-asls-p" hidden>p <select id="pre-asls-p" aria-label="AsLS asymmetry p"></select></label>
+          </div>
+        </div>
+        <div class="prep-slot">
+          <label class="prep-name" for="pre-scatter">Scatter</label>
+          <div class="prep-controls">
+            <select id="pre-scatter">
+              <option value="none">None</option>
+              <option value="snv" selected>SNV</option>
+              <option value="msc">MSC</option>
+              <option value="emsc">EMSC</option>
+              <option value="rnv">RNV</option>
+            </select>
+            <label class="inline-field" for="pre-emsc-order" hidden>order <select id="pre-emsc-order" aria-label="EMSC polynomial order"></select></label>
+            <label class="inline-field" for="pre-rnv-percentile" hidden>percentile <select id="pre-rnv-percentile" aria-label="RNV percentile"></select></label>
+          </div>
+        </div>
+        <div class="prep-slot">
+          <label class="prep-name" for="pre-filter">Smoothing, derivative</label>
+          <div class="prep-controls">
+            <select id="pre-filter">
+              <option value="none">None</option>
+              <option value="sg">Savitzky–Golay</option>
+              <option value="nw">Norris–Williams</option>
+            </select>
+            <label class="inline-field" for="pre-sg-derivative" hidden><select id="pre-sg-derivative" aria-label="Savitzky–Golay derivative"><option value="0">Smoothing</option><option value="1">1st deriv.</option><option value="2">2nd deriv.</option></select></label>
+            <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points" hidden>window <input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-label="Savitzky–Golay window, odd, 5 to 51 points" disabled></label>
+            <label class="inline-field" for="pre-sg-order" hidden>order <select id="pre-sg-order" aria-label="Savitzky–Golay polynomial order"></select></label>
+            <label class="inline-field" for="pre-nw-derivative" hidden><select id="pre-nw-derivative" aria-label="Norris–Williams derivative"><option value="1">1st deriv.</option><option value="2">2nd deriv.</option></select></label>
+            <label class="inline-field" for="pre-nw-segment" hidden>segment <select id="pre-nw-segment" aria-label="Norris–Williams segment (smoothing window)"></select></label>
+            <label class="inline-field" for="pre-nw-gap" hidden>gap <select id="pre-nw-gap" aria-label="Norris–Williams gap"></select></label>
+          </div>
+        </div>
+        <div class="prep-slot">
+          <label class="prep-name" for="pre-scaling">Scaling</label>
+          <div class="prep-controls">
+            <select id="pre-scaling">
+              <option value="none">Mean-centre only</option>
+              <option value="autoscale">Autoscale</option>
+              <option value="pareto">Pareto</option>
+            </select>
+          </div>
+        </div>
       </div>
-      <div class="segmented" role="radiogroup" aria-label="Savitzky-Golay derivative">
-        <input type="radio" name="derivative" id="derivative-0" value="0" checked>
-        <label for="derivative-0">No deriv.</label>
-        <input type="radio" name="derivative" id="derivative-1" value="1">
-        <label for="derivative-1">1st</label>
-        <input type="radio" name="derivative" id="derivative-2" value="2">
-        <label for="derivative-2">2nd</label>
-      </div>
-      <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points">window <input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-describedby="sg-hint"></label>
-      </div>
-      <p class="hint" id="sg-hint">MSC learns its reference from the calibration rows (per fold in CV). Derivatives: Savitzky–Golay, order 2, after the scatter correction. MSC and SNV refuse flat spectra.</p>
+      <p class="hint prep-summary" id="prep-summary" aria-live="polite"></p>
     </fieldset>
 
     <fieldset>
@@ -94,8 +133,14 @@
     </fieldset>
 
     <fieldset>
-      <legend>Latent variables</legend>
-      <select id="lv" aria-label="Number of latent variables"></select>
+      <legend id="lv-legend">Model</legend>
+      <div class="row">
+        <select id="model" aria-label="Regression model">
+          <option value="pls" selected>PLS</option>
+          <option value="pcr">PCR</option>
+        </select>
+        <select id="lv" aria-label="Number of latent variables"></select>
+      </div>
     </fieldset>
 
     <fieldset id="test-set-controls">
@@ -109,7 +154,7 @@
   </form>
 
   <section class="tiles" aria-label="Model summary">
-    <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="tile-lv">–</span><span class="tile-note" id="tile-lv-note"></span></div>
+    <div class="tile"><span class="tile-label" id="tile-lv-label">Latent variables</span><span class="tile-value" id="tile-lv">–</span><span class="tile-note" id="tile-lv-note"></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span></div>
     <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="tile-note" id="tile-rmsecv-note">% Plato</span></div>
     <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span></div>
@@ -188,7 +233,7 @@
   <div class="grid">
     <section class="card">
       <div class="card-head">
-        <div><h2>Choosing the latent variables</h2><p class="hint">Click a point to use that many latent variables.</p></div>
+        <div><h2 id="rmse-title">Choosing the latent variables</h2><p class="hint" id="rmse-hint">Click a point to use that many latent variables.</p></div>
         <div class="legend"><span><i class="key key-1 line"></i>RMSEC</span><span><i class="key key-2 line"></i>RMSECV</span></div>
       </div>
       <canvas id="chart-rmse" class="chart" role="img" aria-label="RMSEC and RMSECV against the number of latent variables"></canvas>
@@ -270,7 +315,7 @@
 
   <section class="tables">
     <details>
-      <summary>Table: errors by number of latent variables</summary>
+      <summary id="table-lv-title">Table: errors by number of latent variables</summary>
       <div class="table-scroll"><table id="table-lv"></table></div>
     </details>
     <details id="test-table-panel">
@@ -294,7 +339,7 @@
     <details id="code-panel">
       <summary>Reproduce this analysis from code</summary>
       <div class="code-body">
-        <p class="hint" id="code-hint">The same analysis written against <code>patworks.js</code>, the page's public module, with the settings above and the number of latent variables fixed. Paste it into the browser console on this page. (<code>examples/beer_snv_pls4.mjs</code> in the repository runs the default 4-LV calculation under Node.) <em>Run it here</em> makes the same calls and compares every prediction with the plots.</p>
+        <p class="hint" id="code-hint">The same analysis written against <code>patworks.js</code>, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (<code>examples/beer_snv_pls4.mjs</code> in the repository runs the default 4-LV calculation under Node.) <em>Run it here</em> makes the same calls and compares every prediction with the plots.</p>
         <div class="row">
           <button type="button" id="code-run">Run it here</button>
           <button type="button" id="code-copy">Copy code</button>
@@ -310,7 +355,7 @@
 
 <footer id="footer">
   <p><strong>Data.</strong> L. Nørgaard, A. Saudland, J. Wagner, J. P. Nielsen, L. Munck and S. B. Engelsen (2000). Interval Partial Least-Squares Regression (iPLS): A Comparative Chemometric Study with an Example from Near-Infrared Spectroscopy. <em>Applied Spectroscopy</em> 54(3), 413–419. <a href="https://doi.org/10.1366/0003702001949500">doi:10.1366/0003702001949500</a>. Spectra: Lars Nørgaard, University of Copenhagen Chemometrics (formerly KVL). Extract reference values: Carlsberg A/S. 40 calibration and 20 test beers, the authors' split.</p>
-  <p><strong>Method.</strong> A port of the PATworks MATLAB toolbox: SNV with the population standard deviation, PLS by Improved Kernel PLS algorithm 1 (mean-centred, unscaled), PCA by singular value decomposition, pooled RMSECV. Centring is learned inside every training fold.</p>
+  <p><strong>Method.</strong> A port of the PATworks MATLAB toolbox: SNV with the population standard deviation, PLS by Improved Kernel PLS algorithm 1 (mean-centred, unscaled) or PCR, PCA by singular value decomposition, pooled RMSECV. Centring, and every preprocessing step that learns from the data (MSC, EMSC, the scalers), is learned inside every training fold.</p>
 </footer>
 
 <div class="tooltip" id="tooltip" role="status" hidden></div>

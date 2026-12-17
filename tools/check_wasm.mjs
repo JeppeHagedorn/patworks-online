@@ -1413,6 +1413,221 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   }
   check("finite options still pass (savgol window 15)", pw.savgol({ window: 15 }).window === 15 ? 0 : 1, 0);
 }
+// The page's preprocessing chain and model choice (analysis.js): the token
+// grammar (every token of the first grammar means what it meant, tokens
+// round-trip, invalid ones are refused), and the page's numbers against
+// patworks.js crossValidate and pipeline fits of the same chain and model.
+{
+  console.log("\npage preprocessing chain and model choice (analysis.js vs patworks.js)");
+  const A = await import("../web/analysis.js");
+  // The first grammar, as the page before the preprocessing card parsed it
+  // (copied from that analysis.js): the reference for old tokens.
+  const firstParse = (token) => {
+    if (typeof token !== "string") return null;
+    if (token === "none") return { scatter: null, sg: null };
+    const parts = token.split(">");
+    if (parts.length > 2) return null;
+    let scatter = null;
+    let sg = null;
+    for (const [k, part] of parts.entries()) {
+      if ((part === "snv" || part === "msc") && k === 0 && !scatter) scatter = part;
+      else {
+        const m = /^sg\((\d+),(\d+),(\d+)\)$/.exec(part);
+        if (!m || sg || k !== parts.length - 1) return null;
+        const [window, order, derivative] = m.slice(1).map(Number);
+        if (!(window % 2 === 1 && window >= 5 && window <= 51 && order === 2 && derivative >= 1 && derivative <= 2)) return null;
+        sg = { window, order, derivative };
+      }
+    }
+    return { scatter, sg };
+  };
+  const firstSteps = (token) => {
+    const parsed = firstParse(token);
+    return [
+      ...(parsed.scatter ? [{ step: parsed.scatter.toUpperCase() }] : []),
+      ...(parsed.sg ? [{ step: "SavGol", Window: parsed.sg.window, PolyOrder: parsed.sg.order, Derivative: parsed.sg.derivative, PaddingMode: "nearest" }] : []),
+    ];
+  };
+  const firstDescribe = (token) => {
+    const parsed = firstParse(token);
+    if (!parsed || (!parsed.scatter && !parsed.sg)) return "no preprocessing";
+    return [...(parsed.scatter ? [parsed.scatter.toUpperCase()] : []), ...(parsed.sg ? [`${parsed.sg.derivative === 1 ? "1st" : "2nd"} derivative (SG ${parsed.sg.window}, order ${parsed.sg.order})`] : [])].join(", ");
+  };
+  const oldTokens = ["none", "sg(015,2,1)", "snv>sg(05,02,2)"];
+  for (const scatter of [null, "snv", "msc"]) {
+    if (scatter) oldTokens.push(scatter);
+    for (let w = 5; w <= 51; w += 2) for (const d of [1, 2]) oldTokens.push(`${scatter ? `${scatter}>` : ""}sg(${w},2,${d})`);
+  }
+  const oldBad = oldTokens.filter((t) => !A.isPreprocessToken(t) || JSON.stringify(A.preprocessSteps(t)) !== JSON.stringify(firstSteps(t)) || A.describePreprocess(t) !== firstDescribe(t) || !A.isFirstGrammarToken(t));
+  check(`grammar: all ${oldTokens.length} first-grammar tokens give the same steps and words`, oldBad.length, 0);
+  if (oldBad.length) console.log("      differ:", oldBad.slice(0, 5));
+
+  // Tokens of the new grammar: every option of every slot with the others
+  // fixed, then pseudo-random chains over all four slots.
+  const C = A.PREPROCESS_CHOICES;
+  const odds = ([low, high]) => Array.from({ length: (high - low) / 2 + 1 }, (_, k) => low + 2 * k);
+  const options = {
+    baseline: [null, ...C.detrendOrders.map((order) => ({ method: "detrend", order })), ...C.lambdaExponents.flatMap((lambda) => [...C.aslsP.map((p) => ({ method: "asls", lambda, p })), { method: "arpls", lambda }, { method: "airpls", lambda }]), { method: "rubberband" }],
+    scatter: [null, { method: "snv" }, { method: "msc" }, ...C.emscOrders.map((order) => ({ method: "emsc", order })), ...C.rnvPercentiles.map((percentile) => ({ method: "rnv", percentile }))],
+    filter: [
+      null,
+      ...odds(C.sgWindow).flatMap((window) => C.sgOrders.flatMap((order) => [0, 1, 2].map((derivative) => ({ method: "sg", window, order, derivative })))),
+      ...odds(C.nwSize).flatMap((segment) => odds(C.nwSize).flatMap((gap) => [1, 2].map((derivative) => ({ method: "nw", segment, gap, derivative })))),
+    ],
+    scaling: [null, { method: "autoscale" }, { method: "pareto" }],
+  };
+  const chains = [];
+  for (const slot of Object.keys(options)) for (const value of options[slot]) chains.push({ baseline: null, scatter: { method: "snv" }, filter: null, scaling: null, [slot]: value });
+  let seed = 20261217;
+  const pick = (list) => list[(seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % list.length];
+  for (let k = 0; k < 3000; k++) chains.push({ baseline: pick(options.baseline), scatter: pick(options.scatter), filter: pick(options.filter), scaling: pick(options.scaling) });
+  const tripBad = chains.filter((chain) => {
+    const token = A.preprocessToken(chain);
+    return !A.isPreprocessToken(token) || A.preprocessToken(A.parsePreprocess(token)) !== token || JSON.stringify(A.parsePreprocess(token)) !== JSON.stringify(chain) || A.isFirstGrammarToken(token) !== (firstParse(token) !== null);
+  });
+  check(`grammar: ${chains.length} chains round-trip (token -> parts -> token); first-grammar exactly when the first parser reads them`, tripBad.length, 0);
+  if (tripBad.length) console.log("      differ:", tripBad.slice(0, 3).map((c) => A.preprocessToken(c)));
+  // Each engine step is accepted by the engine (resolveSteps names any bad option).
+  const resolveBad = chains.slice(0, 400).filter((chain) => {
+    try {
+      wasm.resolveSteps(JSON.stringify(A.preprocessSteps(A.preprocessToken(chain))));
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  check("grammar: the engine accepts every chain's steps (400 chains)", resolveBad.length, 0);
+  const invalid = [
+    "", "None", "SNV", " snv", "snv ", "snv>", ">snv", "snv>>sg(15,2,1)", "none>snv", "snv>none", "snv>msc", "snv>snv", "sg(15,2,1)>snv", "autoscale>snv", "pareto>autoscale",
+    "sg(15,2,1)>sg(15,2,1)", "snv>asls(1e5,0.01)", "constructor", "__proto__", "toString", "hasOwnProperty>sg(15,2,1)", "rubberband()", "msc(1)", "autoscale(1)",
+    "detrend(0)", "detrend(4)", "detrend()", "asls(1e1,0.01)", "asls(1e10,0.01)", "asls(1e5,0.03)", "asls(1e5,.01)", "asls(1e5,0.010)", "asls(100000,0.01)", "asls(1e5)", "arpls(1e5,0.01)", "airpls(1e1)", "airpls(10)",
+    "emsc(4)", "emsc()", "rnv(26)", "rnv(0)", "sg(15,5,1)", "sg(15,1,1)", "sg(14,2,1)", "sg(3,2,1)", "sg(53,2,1)", "sg(15,2,3)", "sg(15,2)", "sg(15,2,-1)",
+    "nw(5,3,0)", "nw(5,3,3)", "nw(4,3,1)", "nw(5,2,1)", "nw(5,1,1)", "nw(33,3,1)", "nw(5,33,2)", "sg(1e1,2,1)", "sg(15.0,2,1)",
+  ];
+  const accepted = invalid.filter((t) => A.isPreprocessToken(t) || A.parsePreprocess(t) !== null);
+  check(`grammar: ${invalid.length} invalid tokens are refused`, accepted.length, 0);
+  if (accepted.length) console.log("      accepted:", accepted);
+  check("grammar: non-strings are refused", [null, undefined, 5, {}, ["snv"]].filter((t) => A.isPreprocessToken(t)).length, 0);
+  let threw = "accepted";
+  try {
+    A.preprocessSteps("snv>msc");
+  } catch (error) {
+    threw = String(error.message);
+  }
+  check("grammar: preprocessSteps refuses an invalid token by name", /Unknown preprocessing "snv>msc"/.test(threw) ? 0 : 1, 0);
+
+  // The page's numbers against patworks.js for the same chain and model.
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  const pipelineOf = (token, ranges, model, components) =>
+    pw.pipeline(...A.preprocessCalls(token, ranges).map(({ fn, options }) => (options ? pw[fn](options) : pw[fn]())), model === "pcr" ? pw.pcr({ components, scale: false }) : pw.pls({ components, scale: false }));
+  const pageSettings = { first: 0, last: 926, cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 6 };
+  const cases = [
+    ["msc", "pls"],
+    ["msc", "pcr"],
+    ["emsc(2)>autoscale", "pls"],
+    ["asls(1e5,0.01)>snv>sg(15,2,1)", "pcr"],
+    ["airpls(1e5)>msc>nw(5,3,1)>pareto", "pls"],
+    ["arpls(1e6)>rnv(25)>sg(11,3,0)>autoscale", "pcr"],
+    ["detrend(2)>emsc(1)>sg(21,4,2)", "pls"],
+    ["rubberband>snv>pareto", "pcr"],
+  ];
+  for (const [token, model] of cases) {
+    const page = A.analyze(wasm, study, { ...pageSettings, preprocess: token, model });
+    const lv = page.pls.numComponents;
+    const template = pipelineOf(token, null, model, page.pls.maxComponents);
+    const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+    const atLv = await pw.crossValidate(pipelineOf(token, null, model, lv), cal, { method: "venetian", folds: 5 });
+    const fitted = await pipelineOf(token, null, model, lv).fit(cal);
+    const predicted = (await fitted.predict(test)).values;
+    const evaluation = await pw.evaluate(test, await fitted.predict(test));
+    check(
+      `${model.toUpperCase()} ${token}: RMSECV curve, ${lv}-component CV and test predictions, RMSEP, coefficients`,
+      Math.max(
+        maxAbs(page.cv.rmsecv, cv.rmsecv),
+        maxAbs(page.cv.rmsec, cv.rmsec),
+        maxAbs(page.cv.outOfFold[lv - 1], atLv.predictions.values),
+        maxAbs(page.pls.predicted[lv - 1], predicted),
+        Math.abs(page.pls.rmsep[lv - 1] - evaluation.rmse),
+        maxAbs(page.pls.coef, fitted.coef),
+        Math.abs(page.pls.intercept - fitted.intercept),
+        cv.bestComponents === page.cv.best ? 0 : 1,
+      ),
+      1e-9,
+    );
+    fitted.dispose();
+  }
+  // Curated: excluded rows and variables (RangeSelector before the scaling).
+  {
+    const token = "snv>sg(15,2,1)>autoscale";
+    const first = nearestIndex(study.axis, 1100);
+    const last = nearestIndex(study.axis, 1800) + 1;
+    const windowAxis = Array.from(study.axis.slice(first, last));
+    const ranges = A.keptRanges(Float64Array.from(windowAxis), [[1300, 1400]]);
+    const excluded = [3, 17];
+    for (const model of ["pls", "pcr"]) {
+      const page = A.analyze(wasm, study, { ...pageSettings, first, last, preprocess: token, model, ranges, excluded });
+      const lv = page.pls.numComponents;
+      const windowed = beer.window(1100, 1800);
+      const calAll = windowed.role("calibration");
+      const outIds = excluded.map((i) => calAll.ids[i]);
+      const curated = calAll.select(calAll.ids.filter((id) => !outIds.includes(id)));
+      const cv = await pw.crossValidate(pipelineOf(token, ranges, model, page.pls.maxComponents), curated, { method: "venetian", folds: 5 });
+      const fitted = await pipelineOf(token, ranges, model, lv).fit(curated);
+      const outPredicted = (await fitted.predict(calAll.select(outIds))).values;
+      check(
+        `${model.toUpperCase()} ${token}, 1100-1800 nm without 1300-1400 nm and C4, C18: curve and excluded predictions`,
+        Math.max(maxAbs(page.cv.rmsecv, cv.rmsecv), maxAbs(excluded.map((i) => page.pls.excludedPredicted[lv - 1][i]), outPredicted), maxAbs(page.pls.predicted[lv - 1], (await fitted.predict(windowed.role("test"))).values)),
+        1e-9,
+      );
+      fitted.dispose();
+    }
+  }
+  // Fitted steps are refitted inside every training fold, as patworks.js
+  // does: the page's curve differs from one that fits MSC once on all rows.
+  {
+    const page = A.analyze(wasm, study, { ...pageSettings, preprocess: "msc", model: "pcr" });
+    const once = wasm.Preprocessor.fit(JSON.stringify([{ step: "MSC" }]), study.cal.X.data, 40, 926, study.axis);
+    const leaky = wasm.crossValidateModel("[]", "pcr", once.transformed, study.cal.y, 40, 926, study.axis, wasm.makeFoldIds(40, "venetian", 5, 1, 0), 10, true, false);
+    once.free();
+    const gap = maxAbs(page.cv.rmsecv, leaky.rmsecv);
+    leaky.free();
+    check("MSC is refitted per fold (the page's curve is not that of MSC fitted once; difference > 1e-6)", gap > 1e-6 ? 0 : 1, 0);
+  }
+  // Autoscaling: the StandardScaler step the page uses and PLS's own Scale
+  // (n - 1) differ only by one factor for all variables, which PLS and PCR
+  // predictions do not see.
+  {
+    const scaler = await pw.crossValidate(pw.pipeline(pw.snv(), pw.standardScale(), pw.pls({ components: 10, scale: false })), cal, { method: "venetian", folds: 5 });
+    const scaled = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 10, scale: true })), cal, { method: "venetian", folds: 5 });
+    check("autoscale: a StandardScaler step equals pls({ scale: true }) (RMSECV curve)", maxAbs(scaler.rmsecv, scaled.rmsecv), 1e-9);
+  }
+  // PCR stops its curve at the numerical rank of a training fold.
+  {
+    const page = A.analyze(wasm, study, { ...pageSettings, first: 0, last: 10, preprocess: "msc", model: "pcr" });
+    const limited = page.pls.rankLimit !== null && page.pls.maxComponents === page.pls.rankLimit && page.cv.rmsecv.length === page.pls.rankLimit;
+    let refused = "";
+    try {
+      await pw.crossValidate(pw.pipeline(pw.msc(), pw.pcr({ components: page.pls.rankLimit + 1 })), beer.window(study.axis[0], study.axis[9]).role("calibration"), { method: "venetian", folds: 5 });
+    } catch (error) {
+      refused = error.code;
+    }
+    check(`PCR on a 10-variable window after MSC: the curve stops at the rank (${page.pls.rankLimit}), which patworks.js refuses to exceed`, limited && refused === "COMPONENTS_UNAVAILABLE" ? 0 : 1, 0);
+  }
+  // The default is PLS, and unknown models are refused.
+  const plain = A.analyze(wasm, study, { ...pageSettings, numComponents: 4, preprocess: "snv" });
+  const named = A.analyze(wasm, study, { ...pageSettings, numComponents: 4, preprocess: "snv", model: "pls" });
+  check("model: left out, the model is PLS (bit-identical), RMSECV 1.1864142820, RMSEP 0.7921665930", JSON.stringify([...plain.cv.rmsecv, ...plain.pls.rmsep]) === JSON.stringify([...named.cv.rmsecv, ...named.pls.rmsep]) && plain.cv.rmsecv[3].toFixed(10) === "1.1864142820" && plain.pls.rmsep[3].toFixed(10) === "0.7921665930" ? 0 : 1, 0);
+  let unknown = "accepted";
+  try {
+    A.analyze(wasm, study, { ...pageSettings, preprocess: "snv", model: "mlr" });
+  } catch (error) {
+    unknown = String(error.message);
+  }
+  check("model: an unknown model is refused", /Unknown model "mlr"/.test(unknown) ? 0 : 1, 0);
+  const pcrPage = A.analyze(wasm, study, { ...pageSettings, preprocess: "snv", model: "pcr" });
+  check("model: PCR has no VIP; its explained y variance sums to its calibration R²", pcrPage.pls.vip === null ? Math.abs(pcrPage.pls.explainedY.reduce((t, v) => t + v, 0) - wasm.regressionMetrics(pcrPage.y, pcrPage.pls.fitted[9])[1]) : 1, 1e-12);
+}
 console.log("");
 
 if (failures) {

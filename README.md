@@ -53,15 +53,16 @@ out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
 warns when it does not. A link can set the analysis:
 https://jeppehagedorn.github.io/patworks-online/?lv=4 opens the 4-LV
-calculation of the handoff (`lv`, `from`, `to`, `pre`,
-`cv=venetian|contiguous|kfold|loo`, `folds`). `pre` is `none`, `snv`, `msc`,
-a Savitzky–Golay derivative `sg(window,order,derivative)` or a scatter
-correction followed by one, joined by `>`: `?pre=msc>sg(21,2,2)&from=1100&to=1600`.
+calculation of the handoff (`lv`, `from`, `to`, `pre`, `model=pls|pcr`,
+`cv=venetian|contiguous|kfold|loo`, `folds`). `pre` is the preprocessing
+chain, one step per slot joined by `>` (see
+[Preprocessing and model in the page](#preprocessing-and-model-in-the-page)):
+`?pre=msc>sg(21,2,2)&from=1100&to=1600`,
+`?pre=asls(1e5,0.01)>snv>sg(15,2,1)>autoscale&model=pcr`.
 
-In the page: choose the preprocessing (none, SNV or MSC, then optionally a
-1st or 2nd Savitzky–Golay derivative with its window), drag across the spectra to select a
+In the page: choose the preprocessing chain and the model (PLS or PCR), drag across the spectra to select a
 wavelength window, pick a cross-validation design, and click a point on the
-RMSECV curve to set the number of latent variables. Tap or click any beer (a
+RMSECV curve to set the number of latent variables (or principal components). Tap or click any beer (a
 point, a spectrum, a row of the error ranking) to select it: it stays marked
 in every plot, and the bar under the tiles gives its id, source row,
 prediction, residual and share of the squared test error. *Which test beers
@@ -70,6 +71,101 @@ preset: RMSECV falls from 1.09 to 0.16 % Plato, the interval result of the
 iPLS paper. A selected calibration beer can be excluded from the calibration,
 and ranges of wavelengths from the model (see *Curation*); every table and
 plot can be exported as CSV (see *Export*).
+
+## Preprocessing and model in the page
+
+The *Preprocessing* card has one row per slot of a chain that is always
+applied in this order, each slot optional: a **baseline** (none, *Detrend*:
+a polynomial of order 1–3 over the spectrum, `PolynomialBaseline`; *AsLS*
+with λ 10²–10⁹ and asymmetry p 0.001–0.1, default λ 10⁵, p 0.01; *ArPLS* and
+*AirPLS* with λ 10²–10⁹, default 10⁵; *Rubber band*), a **scatter
+correction** (none, SNV, MSC, *EMSC* with a polynomial of order 0–3, default
+2, *RNV* at the 10th–50th percentile, default 25), **smoothing or a
+derivative** (none, *Savitzky–Golay* with an odd window of 5–51 points,
+polynomial order 2–4 and derivative 0 (smoothing), 1 or 2, `PaddingMode`
+`"nearest"`; *Norris–Williams* with an odd segment and gap of 3–31 and
+derivative 1 or 2), and the **scaling** of the variables that reach the
+model (*Mean-centre only*, which is what PLS and PCR do anyway; *Autoscale*,
+`StandardScaler`; *Pareto*, `ParetoScaler`). Each row shows only the options
+of its choice; every control is 44 px tall. The line under the card says in
+words what happens to each spectrum and each variable, and what is learned
+from the calibration rows. The default is SNV alone, as before.
+
+Every step is the engine's PATworks port, with PATworks' option names and
+defaults for every option the card does not show (ArPLS's tolerance 0.01,
+100 iterations, the banded solver). The order is fixed: a baseline before
+the scatter correction (so detrend here precedes SNV, unlike Barnes' SNV +
+detrend), the derivative after it, as before, and the scaling last. MSC, EMSC
+and the scalers learn from the calibration rows and are refitted inside every
+training fold of the cross-validation, exactly as `pw.crossValidate` does it
+(the page calls the same engine function); the row-wise steps (the
+baselines, SNV, RNV, the derivatives) are applied once. Variables excluded
+under *Curation* are taken out after the row-wise steps and before the
+scaling, which then learns from the variables that reach the model only (the
+same numbers either way, as scaling is per variable). *Autoscale* is the
+`StandardScaler` step (population standard deviation): its predictions equal
+those of `pls({ scale: true })` (sample standard deviation) to 2e-15 on beer,
+since one factor on every variable changes no PLS or PCR prediction, and the
+*As modelled* spectra, the PCA, the outlier panel and the coefficients all
+see the scaled variables. *As modelled* shows the output of the whole chain,
+the rows the model is fitted on.
+
+The *Model* choice is PLS (the default, PLS1 by IKPLS, centred, as before)
+or PCR (`pw.pcr()`, centred, unscaled: the chain's scaling is the scaling).
+PCR's components are nested, so its RMSECV curve over every component count
+costs one fit per fold, as for PLS; it stops at the numerical rank of the
+smallest training fold when that is lower (after MSC or SNV, a window of 10
+variables has rank 9), and the tile says so. Everything that names
+components (the tile, the selector, the RMSE curve, the tables, the hints and
+tooltips) says *principal components* for PCR. The outlier panel reads a
+PCR as the PCA of the preprocessed spectra it regresses on, as
+`fitted.diagnostics()` does; VIP is a PLS measure, so for PCR the
+coefficient tooltip shows no VIP and the coefficients file leaves the `vip`
+columns empty. The y variance a PCR explains is its calibration R², one
+increment per component. The model is part of the blind-mode identity of a
+model (`PCR with 3 principal components` in the log, `m:pcr` in its key; PLS
+models keep the entries and keys they always had), of the address
+(`model=pcr`), of saved analyses (`settings.model`), the recipe and the
+generated script (`pw.pcr({ components, scale: false, fitIntercept: true })`).
+
+The address, saved analyses and blind-mode entries keep the chain as one
+token: `none`, or steps joined by `>` in slot order, each slot at most once:
+
+| Slot | Token |
+| --- | --- |
+| Baseline | `detrend(1)`–`detrend(3)`, `asls(1eK,p)` with K 2–9 and p one of 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, `arpls(1eK)`, `airpls(1eK)`, `rubberband` |
+| Scatter | `snv`, `msc`, `emsc(0)`–`emsc(3)`, `rnv(P)` with P one of 10, 20, 25, 30, 40, 50 |
+| Smoothing or derivative | `sg(window,order,derivative)`: odd window 5–51, order 2–4, derivative 0–2; `nw(segment,gap,derivative)`: odd segment and gap 3–31, derivative 1 or 2 |
+| Scaling | `autoscale`, `pareto` |
+
+Every token of the first page (`none`, `snv`, `msc`, `sg(w,2,d)` with d 1 or
+2, a scatter correction then a derivative) means the same steps and the same
+numbers, bit for bit. Anything else (a slot twice or out of order, an option
+the card cannot show) is refused: a link with it is ignored and the page
+starts with SNV, a saved file with it lists `preprocess` as ignored. A
+page from before the card and the model choice refuses a saved file that
+uses them (version 3, see *Save and open*) but cannot refuse a link: it
+ignores a token it does not know and `model=pcr`, and starts with SNV and
+PLS without saying so.
+`tools/check_wasm.mjs` holds every first-grammar token to the first parser,
+round-trips 3760 chains, refuses 58 invalid tokens and compares the page's
+numbers with `pw.crossValidate` and fitted pipelines for PLS and PCR with
+fitted steps, baselines, derivatives, scalings, excluded rows and variables
+(largest difference 3e-16 % Plato).
+
+Speed: the slowest chains are the reweighted baselines at their extremes.
+On beer (60 × 926, curves of 10 components), in headless Chromium on one
+core of a shared cloud VM, the worker refits everything (cross-validation,
+model, outliers, PCA) in about 0.2 s with ArPLS at λ 10² (about 3 ms a
+spectrum) followed by MSC or SNV, a derivative and a scaling, for PLS or
+PCR, and in about 0.17 s with AirPLS at λ 10⁹, EMSC, a derivative and
+autoscaling, against 0.03 s for SNV alone (0.04 s for PCR); from a change of
+setting to the new result on screen about 0.3–0.4 s, against 0.15 s for
+SNV. The work runs in the page's worker, so the page stays usable
+meanwhile, and the baseline runs once per spectrum: the cross-validation
+takes the output of the leading row-wise steps (the engine would apply them
+once to all rows itself, so the numbers are the same bit for bit). Not yet
+timed on an iPad.
 
 ## Curation
 
@@ -1829,8 +1925,8 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation. A page that does not know curation refuses a version 2 file instead of fitting another model or dropping the log. This page reads both. |
-| `settings` | `preprocess`, `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not. A page that does not know curation refuses a version 2 file, and a page that does not know the card or PCR a version 3 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log. This page reads all three. |
+| `settings` | `preprocess` (the chain's token), `model` (`pls` or `pcr`; a file without it is PLS), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored`; `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. |
 
@@ -1851,7 +1947,7 @@ numbers are written at full precision as the shortest text that reads back
 as the same double (JavaScript's `String(number)`), a value that does not
 exist is an empty cell, flags are `1` or `0`, and text cells are quoted as RFC
 4180 says. The file name carries the study, the preprocessing, the number of
-latent variables, the window, the validation, `-excluded<n>` and
+latent variables (`-4lv`; for PCR `-pcr-4pc`), the window, the validation, `-excluded<n>` and
 `-variables` when curated, `-blind` and the build. A text cell (an id, a
 reason) that a spreadsheet would read as a formula, because it starts with
 `=`, `+`, `-`, `@`, a tab or a carriage return, is written with a leading
@@ -1869,7 +1965,7 @@ tables of results, for a CSV reader or a spreadsheet; `pw.datasets.fromCSV`
 reads spectra and cannot read them. Number columns are never changed. A flag (`t2_beyond`, `q_beyond`,
 `beyond_limit`) is empty when the value or its limit does not exist, and an
 excluded sample without a prediction says `not predicted`. The model is the one on
-screen (*Latent variables*); T² and Q are the outlier panel's (95 %).
+screen (*Model*: PLS or PCR, and its components); T² and Q are the outlier panel's (95 %).
 `<unit>` is the response unit as a suffix (`_pct_plato` for beer, nothing
 without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 
@@ -1877,7 +1973,7 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 | --- | --- |
 | Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. |
 | Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
-| Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. |
+| Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. VIP is a PLS measure: for PCR both VIP columns are empty. |
 | PCA scores | `id`, `role`, `excluded`, `cohort`, `pc1` … `pc6` (fewer when the calibration set is small), `t2`, `q` (of the PCA, with its components). The PCA is fitted on the preprocessed calibration rows of the model; test and excluded rows are projected. |
 | PCA loadings | `<axis>`, `source_column`, `mean` (the preprocessed calibration mean the scores are centred on), `pc1` … `pc6`. |
 | Recipe (JSON) | The recipe under *Reproduce this analysis from code*: every step resolved (with the `RangeSelector` of excluded variables), the split, `selection.excluded` (ids and reasons) and `input.excludedRanges`, and while the blind-mode log runs, its entries. |

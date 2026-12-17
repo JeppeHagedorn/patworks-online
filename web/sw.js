@@ -22,6 +22,7 @@ const ASSETS = [
   "boot.js",
   "app.js",
   "analysis.js",
+  "prep-card.js",
   "plot.js",
   "patworks.js",
   "csv.js",

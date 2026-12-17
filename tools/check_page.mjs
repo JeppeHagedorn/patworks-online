@@ -109,20 +109,21 @@ const tiles = () =>
 check("SNV, 400-2250 nm, venetian blinds", await tiles(), expected("SNV, 400-2250 nm"));
 await page.click('button.preset[data-from="1100"]');
 check("SNV, 1100-1328 nm, venetian blinds", await tiles(), expected("SNV, 1100-1328 nm"));
-await page.click('label[for="preprocess-none"]');
+await page.selectOption("#pre-scatter", "none");
 await page.click('button.preset[data-from="400"][data-to="2250"]');
 check("raw, 400-2250 nm, venetian blinds", await tiles(), expected("raw, 400-2250 nm"));
 
 // Scatter correction and derivatives, each against the independent
 // reference (tools/make_beer_reference.py fits MSC inside every fold).
-await page.click('label[for="preprocess-msc"]');
+// (The Preprocessing card's selects replace the radio buttons of the first page.)
+await page.selectOption("#pre-scatter", "msc");
 check("MSC, 400-2250 nm, venetian blinds (MSC refitted per fold)", await tiles(), expected("MSC, 400-2250 nm"));
-await page.click('label[for="preprocess-snv"]');
-await page.click('label[for="derivative-1"]');
+await page.selectOption("#pre-scatter", "snv");
+await page.selectOption("#pre-filter", "sg");
 check("SNV + 1st derivative (SG 15, order 2), 400-2250 nm", await tiles(), expected("SNV, 1st derivative (SG 15, order 2), 400-2250 nm"));
 check("the window field is enabled with a derivative", await page.isEnabled("#sg-window"), true);
-await page.click('label[for="preprocess-none"]');
-await page.click('label[for="derivative-0"]');
+await page.selectOption("#pre-scatter", "none");
+await page.selectOption("#pre-filter", "none");
 check("no derivative: the window field is disabled", await page.isEnabled("#sg-window"), false);
 // A link names the chain; the generated code reproduces it.
 await page.goto(`${origin}/?pre=${encodeURIComponent("msc>sg(21,2,2)")}&from=1100&to=1600`);
@@ -130,8 +131,8 @@ await page.waitForFunction(() => document.getElementById("tile-rmsecv").textCont
 check("a link opens MSC + 2nd derivative (SG 21), 1100-1600 nm", await tiles(), expected("MSC, 2nd derivative (SG 21, order 2), 1100-1600 nm"));
 check(
   "its controls show MSC, 2nd derivative, window 21",
-  await page.evaluate(() => [document.getElementById("preprocess-msc").checked, document.getElementById("derivative-2").checked, document.getElementById("sg-window").value]),
-  [true, true, "21"],
+  await page.evaluate(() => ["pre-scatter", "pre-filter", "pre-sg-derivative", "sg-window"].map((id) => document.getElementById(id).value)),
+  ["msc", "sg", "2", "21"],
 );
 await page.locator("#code-panel summary").click();
 check("the code names the steps", /pw\.msc\(\), pw\.savgol\(\{ window: 21, polyOrder: 2, derivative: 2 \}\)/.test(await page.textContent("#code")), true);
@@ -142,7 +143,7 @@ await page.locator("#code-panel summary").click();
 await page.goto(`${origin}/?pre=${encodeURIComponent("msc>sg(14,2,1)")}`);
 await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 check("an invalid chain in a link (even SG window) is ignored", await page.evaluate(() => globalThis.patworksPage.state().preprocess) !== "msc>sg(14,2,1)", true);
-for (const bad of ["constructor", "__proto__", "toString>sg(15,2,1)", "sg(15,4,2)"]) {
+for (const bad of ["constructor", "__proto__", "toString>sg(15,2,1)", "sg(15,5,2)"]) {
   await page.goto(`${origin}/?pre=${encodeURIComponent(bad)}`);
   await page.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 15000 }).catch(() => {});
   check(`a link with ?pre=${bad} is ignored and the page starts`, (await page.evaluate(() => globalThis.patworksPage?.state().preprocess)) !== bad && (await page.textContent("#tile-rmsecv")) !== "–", true);
@@ -454,7 +455,7 @@ check(
 );
 await cell.fill("#script", 'print("saved script")');
 // Save something far from the defaults: no preprocessing, a window, shuffled k-fold with a seed.
-await cell.locator('label[for="preprocess-none"]').tap();
+await cell.selectOption("#pre-scatter", "none");
 await cell.locator('button.preset[data-from="1100"]').tap();
 await cell.selectOption("#cv-method", "kfold");
 await cell.fill("#cv-seed", "123");
@@ -1090,7 +1091,7 @@ await fl.locator("#exclude-id-button").tap();
 await fl.selectOption("#exclude-id", "+SUM(1;2)");
 await fl.fill("#exclude-id-reason", '=HYPERLINK("http://example.invalid/?d="&A2,"Details")');
 await fl.locator("#exclude-id-button").tap();
-await fl.locator('label[for="preprocess-snv"]').tap();
+await fl.selectOption("#pre-scatter", "snv");
 const flatNumbers = await fl.evaluate(() => globalThis.patworksPage.numbers());
 check("review 5: with SNV the flat excluded C3 has no prediction, the other excluded one has", [flatNumbers.excludedIds, Number.isNaN(flatNumbers.excludedPredictions[0]), Number.isFinite(flatNumbers.excludedPredictions[1])], [["C3", "+SUM(1;2)"], true, true]);
 await fl.locator("#code-panel summary").tap();
@@ -2805,7 +2806,9 @@ await race.goto(`${origin}/?blind=1&lv=4`);
 await race.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 await race.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 20000 });
 await race.evaluate(() => {
-  document.getElementById("preprocess-none").click(); // a new fit starts in the worker
+  const scatter = document.getElementById("pre-scatter");
+  scatter.value = "none";
+  scatter.dispatchEvent(new Event("change")); // a new fit starts in the worker
   document.getElementById("reveal").click(); // locked before it returns
 });
 await idle(race);
@@ -3324,7 +3327,15 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     );
   const statistics = 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);';
   // 1. The single-module version saves its copy.
-  const oldWorker = readFileSync(join(root, "tools/fixtures/sw_before_split.js"));
+  // The old worker saves its copy from today's files, so it must also list
+  // the page modules added since (other than the extras files this test is
+  // about), or the page saved in the copy could not start offline.
+  const listedIn = (text) => [...text.matchAll(/^ {2}"([^"]+)",$/gm)].map((m) => m[1]);
+  const oldText = readFileSync(join(root, "tools/fixtures/sw_before_split.js"), "utf8");
+  const addedSince = listedIn(readFileSync(join(web, "sw.js"), "utf8")).filter(
+    (file) => !listedIn(oldText).includes(file) && !["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].includes(file),
+  );
+  const oldWorker = oldText.replace('  "app.js",\n', `  "app.js",\n${addedSince.map((file) => `  "${file}",\n`).join("")}`);
   await context.route("**/patworks-online/sw.js", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: oldWorker }));
   await page.goto(`${origin}/patworks-online/?lv=4`);
   await page.waitForFunction(async () => {
@@ -3449,6 +3460,225 @@ await broken.goto(origin);
 await broken.waitForSelector("#error:not([hidden])", { timeout: 25000 });
 check("a missing module shows a diagnostic", /could not start/.test(await broken.textContent("#error")), true);
 await broken.close();
+
+// ---------------------------------------------------------------- preprocessing card and model choice
+// The Preprocessing card (baseline, scatter, smoothing/derivative, scaling)
+// and PLS or PCR: each control changes the token, the numbers agree with
+// patworks.js, blind mode logs the model with its chain and model, and
+// Save / Open round-trips both (version 3 when a page without them could
+// not fit the file).
+{
+  const prepContext = await browser.newContext({ ...devices["iPad (gen 7)"] });
+  const prep = await prepContext.newPage();
+  prep.on("pageerror", (error) => errors.push(`prep: ${error.message}`));
+  prep.on("console", (message) => message.type() === "error" && errors.push(`prep: ${message.text()}`));
+  const ready = async (url) => {
+    await prep.goto(url);
+    await prep.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+    await idle(prep);
+  };
+  const token = () => prep.evaluate(() => globalThis.patworksPage.state().preprocess);
+  const optionsShown = () => prep.evaluate(() => [...document.querySelectorAll("#prep-card .inline-field")].filter((field) => !field.hidden).map((field) => field.querySelector("select, input").id));
+  const prepTiles = () => prep.evaluate(() => ["tile-lv", "tile-rmsecv", "tile-rmsep"].map((id) => document.getElementById(id).textContent));
+  const runHere = async () => {
+    if (!(await prep.evaluate(() => document.getElementById("code-panel").open))) await prep.locator("#code-panel summary").tap();
+    await prep.locator("#code-run").tap();
+    await prep.waitForFunction(() => /results|failed/.test(document.getElementById("code-status").textContent));
+    return prep.textContent("#code-status");
+  };
+  const saveFile = async () => {
+    const [file] = await Promise.all([prep.waitForEvent("download"), prep.locator("#analysis-save").tap()]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+
+  await ready(`${origin}/?lv=4`);
+  check(
+    "prep: the default is SNV only and PLS, as Appendix A2 (4 LV: RMSECV 1.186, RMSEP 0.792)",
+    [await token(), await prep.inputValue("#model"), await optionsShown(), await prepTiles()],
+    ["snv", "pls", [], ["4", "1.186", "0.792"]],
+  );
+  check("prep: the summary says what happens, in order", await prep.textContent("#prep-summary"), "SNV, then mean-centring, then PLS.");
+  const defaultFile = await saveFile();
+  check("prep: a file of the default model is version 1 and names PLS", [defaultFile.version, defaultFile.settings.model, defaultFile.settings.preprocess], [1, "pls", "snv"]);
+
+  // Every slot, with its options shown only when they apply.
+  const steps = [
+    ["#pre-baseline", "asls", "asls(1e5,0.01)>snv", ["pre-lambda", "pre-asls-p"]],
+    ["#pre-lambda", "7", "asls(1e7,0.01)>snv", ["pre-lambda", "pre-asls-p"]],
+    ["#pre-asls-p", "0.05", "asls(1e7,0.05)>snv", ["pre-lambda", "pre-asls-p"]],
+    ["#pre-baseline", "airpls", "airpls(1e7)>snv", ["pre-lambda"]],
+    ["#pre-baseline", "detrend", "detrend(2)>snv", ["pre-detrend-order"]],
+    ["#pre-detrend-order", "1", "detrend(1)>snv", ["pre-detrend-order"]],
+    ["#pre-baseline", "rubberband", "rubberband>snv", []],
+    ["#pre-baseline", "arpls", "arpls(1e7)>snv", ["pre-lambda"]],
+    ["#pre-scatter", "rnv", "arpls(1e7)>rnv(25)", ["pre-lambda", "pre-rnv-percentile"]],
+    ["#pre-scatter", "emsc", "arpls(1e7)>emsc(2)", ["pre-lambda", "pre-emsc-order"]],
+    ["#pre-filter", "nw", "arpls(1e7)>emsc(2)>nw(5,3,1)", ["pre-lambda", "pre-emsc-order", "pre-nw-derivative", "pre-nw-segment", "pre-nw-gap"]],
+    ["#pre-nw-gap", "7", "arpls(1e7)>emsc(2)>nw(5,7,1)", ["pre-lambda", "pre-emsc-order", "pre-nw-derivative", "pre-nw-segment", "pre-nw-gap"]],
+    ["#pre-filter", "sg", "arpls(1e7)>emsc(2)>sg(15,2,1)", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
+    ["#pre-sg-derivative", "0", "arpls(1e7)>emsc(2)>sg(15,2,0)", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
+    ["#pre-sg-order", "3", "arpls(1e7)>emsc(2)>sg(15,3,0)", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
+    ["#pre-scaling", "pareto", "arpls(1e7)>emsc(2)>sg(15,3,0)>pareto", ["pre-lambda", "pre-emsc-order", "pre-sg-derivative", "sg-window", "pre-sg-order"]],
+  ];
+  const stepResults = [];
+  for (const [select, value, wanted, shown] of steps) {
+    await prep.selectOption(select, value);
+    const [got, options] = [await token(), await optionsShown()];
+    if (got !== wanted || JSON.stringify(options) !== JSON.stringify(shown)) stepResults.push(`${select}=${value}: ${got} ${JSON.stringify(options)}`);
+  }
+  check(`prep: ${steps.length} choices on the card each give their token and show only their options`, stepResults, []);
+  check(
+    "prep: every control of the card is at least 44 px tall on an iPad, with a label",
+    await prep.evaluate(() =>
+      [...document.querySelectorAll("#prep-card select, #prep-card input, #model, #lv")]
+        .filter((control) => control.offsetParent !== null)
+        .filter((control) => control.getBoundingClientRect().height < 44 || !(control.labels?.length || control.getAttribute("aria-label")))
+        .map((control) => control.id),
+    ),
+    [],
+  );
+  check(
+    "prep: the card fits the iPad width (no sideways scrolling)",
+    await prep.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    true,
+  );
+  check(
+    "prep: the summary names the chain and what is learned per fold",
+    await prep.textContent("#prep-summary"),
+    "ArPLS baseline (λ 10⁷), then EMSC (order 2), then smoothing (Savitzky–Golay, 15 points, order 3), then Pareto scaling, then PLS. EMSC and the scaling are refitted in every cross-validation fold.",
+  );
+  await prep.locator("#code-panel summary").tap();
+  check(
+    "prep: the code writes the chain with patworks.js",
+    /pw\.pipeline\(pw\.arpls\(\{ lambda: 1e7 \}\), pw\.emsc\(\{ order: 2 \}\), pw\.savgol\(\{ window: 15, polyOrder: 3, derivative: 0 \}\), pw\.paretoScale\(\), pw\.pls\(\{ components: 4, scale: false \}\)\)/.test(await prep.textContent("#code")),
+    true,
+  );
+  check("prep: Run it here agrees with the page for that chain (PLS)", /^Same results/.test(await runHere()), true);
+  const recipePls = JSON.parse(await prep.textContent("#recipe"));
+  check("prep: the recipe lists the resolved steps in order", JSON.stringify(recipePls).includes('"ArPLS"') && JSON.stringify(recipePls).includes('"ParetoScaler"'), true);
+
+  // PCR: labels, numbers, no VIP.
+  await prep.selectOption("#model", "pcr");
+  const pcrNumbers = await prep.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "prep: PCR names principal components everywhere",
+    await prep.evaluate(() => [
+      document.getElementById("tile-lv-label").textContent,
+      document.getElementById("lv").getAttribute("aria-label"),
+      document.getElementById("rmse-title").textContent,
+      document.querySelector("#table-lv th").textContent,
+      /^\d+-PC PCR model \(read as the PCA of the spectra it regresses on\)/.test(document.getElementById("outliers-hint").textContent.replace(/^The /, "")),
+      /VIP is a PLS measure/.test(document.getElementById("coef-hint").textContent),
+      /, then PCR\./.test(document.getElementById("prep-summary").textContent),
+    ]),
+    ["Principal components", "Number of principal components", "Choosing the principal components", "Principal components", true, true, true],
+  );
+  check("prep: the code fits PCR", /pw\.pcr\(\{ components: \d+, scale: false, fitIntercept: true \}\)/.test(await prep.textContent("#code")), true);
+  check("prep: Run it here agrees with the page for that chain (PCR)", /^Same results/.test(await runHere()), true);
+  // The same numbers computed independently in the page through patworks.js.
+  const apiGap = await prep.evaluate(async (lv) => {
+    const pw = await import("./patworks.js");
+    await pw.load();
+    const beer = await pw.datasets.load("beer");
+    const template = pw.pipeline(pw.arpls({ lambda: 1e7 }), pw.emsc({ order: 2 }), pw.savgol({ window: 15, polyOrder: 3, derivative: 0 }), pw.paretoScale(), pw.pcr({ components: lv }));
+    const cv = await pw.crossValidate(template, beer.role("calibration"), { method: "venetian", folds: 5 });
+    const fitted = await template.fit(beer.role("calibration"));
+    const test = (await fitted.predict(beer.role("test"))).values;
+    fitted.dispose();
+    const page = globalThis.patworksPage.numbers();
+    let worst = Math.abs(cv.rmse - page.rmsecv);
+    cv.predictions.values.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.outOfFold[i]))));
+    test.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.testPredictions[i]))));
+    return worst;
+  }, pcrNumbers.lv);
+  check("prep: PCR's cross-validation and test predictions equal pw.crossValidate and a fitted pw.pcr pipeline (≤ 1e-9)", apiGap <= 1e-9, true);
+  const pcrDetails = await prep.evaluate(() => globalThis.patworksPage.details());
+  await prep.locator("#export-panel summary").tap();
+  const [coefDownload] = await Promise.all([prep.waitForEvent("download"), prep.locator('button[data-export="coefficients"]').tap()]);
+  const coefRows = parseCsv(await readFile(await coefDownload.path(), "utf8"));
+  check(
+    "prep: PCR has no VIP: the coefficients file keeps its columns, VIP cells empty",
+    [pcrDetails.vip, coefRows.header.join(","), coefRows.records.every((r) => r.vip === "" && r.vip_above_1 === "" && r.coefficient !== ""), /-pcr-\d+pc-/.test(coefDownload.suggestedFilename())],
+    [null, "wavelength_nm,source_column,coefficient,vip,vip_above_1,intercept", true, true],
+  );
+  // As modelled: the spectra drawn are the chain's output, the model's own input
+  // (test rows · coefficients + intercept = the test predictions).
+  await prep.locator('label[for="view-model"]').tap();
+  const modelled = await prep.evaluate(() => globalThis.patworksPage.spectra());
+  let asModelledGap = 0;
+  pcrNumbers.testPredictions.forEach((value, i) => {
+    let sum = modelled.intercept;
+    for (let j = 0; j < modelled.cols; j++) sum += modelled.test[i * modelled.cols + j] * modelled.coef[j];
+    asModelledGap = Math.max(asModelledGap, Math.abs(sum - value));
+  });
+  check("prep: As modelled draws the output of the whole chain (its test rows give the test predictions, ≤ 1e-9)", [modelled.view, modelled.cols, asModelledGap <= 1e-9], ["model", 926, true]);
+  await prep.locator('label[for="view-raw"]').tap();
+
+  // Save and open: version 3, every setting back, every prediction the same.
+  const pcrFile = await saveFile();
+  check(
+    "prep: a PCR file is version 3 with its model and chain",
+    [pcrFile.version, pcrFile.settings.model, pcrFile.settings.preprocess],
+    [3, "pcr", "arpls(1e7)>emsc(2)>sg(15,3,0)>pareto"],
+  );
+  const reader = await (await browser.newContext({ ...devices["iPad (gen 7)"] })).newPage();
+  reader.on("pageerror", (error) => errors.push(`prep reader: ${error.message}`));
+  await reader.goto(`${origin}/?lv=7`);
+  await reader.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+  const openIn = async (target, name, json) => {
+    await target.setInputFiles("#analysis-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)) });
+    await target.waitForFunction((n) => document.getElementById("file-status").textContent.includes(n), name);
+    await idle(target);
+    return target.textContent("#file-status");
+  };
+  const opened = await openIn(reader, "pcr-chain.json", pcrFile);
+  check(
+    "prep: opening it restores PCR and the chain, and every prediction matches",
+    [/all 60 saved predictions match/.test(opened), await reader.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.state().preprocess]), await reader.inputValue("#pre-baseline"), await reader.inputValue("#model")],
+    [true, ["pcr", "arpls(1e7)>emsc(2)>sg(15,3,0)>pareto"], "arpls", "pcr"],
+  );
+  const v1 = structuredClone(defaultFile);
+  delete v1.settings.model;
+  const openedV1 = await openIn(reader, "before-model-choice.json", v1);
+  check(
+    "prep: a file without a model (as every file before the model choice) opens as PLS, its predictions matching",
+    [/all 60 saved predictions match/.test(openedV1), await reader.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.state().preprocess])],
+    [true, ["pls", "snv"]],
+  );
+  const badModel = await openIn(reader, "bad-model.json", { ...pcrFile, settings: { ...pcrFile.settings, model: "mlr" } });
+  check("prep: an unknown model in a file is ignored as invalid and named", /Ignored as invalid: model/.test(badModel), true);
+  const future = await openIn(reader, "version-4.json", { ...pcrFile, version: 4 });
+  check("prep: a file of a later version is refused", /not a saved analysis of a version this page reads/.test(future), true);
+  await reader.context().close();
+
+  // The address.
+  await ready(`${origin}/?model=pcr&pre=${encodeURIComponent("asls(1e6,0.02)>msc>autoscale")}&lv=3`);
+  check(
+    "prep: a link opens PCR with its chain",
+    [await token(), await prep.inputValue("#model"), await prep.inputValue("#pre-lambda"), await prep.inputValue("#pre-asls-p"), await prep.inputValue("#pre-scaling"), (await prepTiles())[0]],
+    ["asls(1e6,0.02)>msc>autoscale", "pcr", "6", "0.02", "autoscale", "3"],
+  );
+  await ready(`${origin}/?model=mlr&pre=${encodeURIComponent("asls(1e6,0.03)")}`);
+  check("prep: a link with an unknown model or option is ignored (PLS, SNV)", [await prep.evaluate(() => globalThis.patworksPage.state().model), await token()], ["pls", "snv"]);
+
+  // Blind mode: test results stay hidden; the log names the chain and the model.
+  await ready(`${origin}/?blind=1&model=pcr&pre=${encodeURIComponent("msc>autoscale")}&lv=3`);
+  check("prep blind: PCR with a chain keeps the test results hidden", (await prepTiles())[2], "hidden");
+  await prep.locator("#reveal").tap();
+  await prep.selectOption("#pre-scaling", "none");
+  await prep.selectOption("#model", "pls");
+  const entries = await prep.evaluate(() => globalThis.patworksPage.state().exposures.filter((entry) => !entry.imported).map((entry) => [entry.how, entry.model, entry.key]));
+  check(
+    "prep blind: the lock and each later model are logged with their chain and model (PCR keys end in m:pcr)",
+    entries.map(([how, model, key]) => [how, model, key.endsWith("|m:pcr")]),
+    [
+      ["locked", "MSC, autoscaled, 400–2250 nm, PCR with 3 principal components, venetian blinds (5 folds)", true],
+      ["seen after locking", "MSC, 400–2250 nm, PCR with 3 principal components, venetian blinds (5 folds)", true],
+      ["seen after locking", "MSC, 400–2250 nm, 3 LV, venetian blinds (5 folds)", false],
+    ],
+  );
+  await prepContext.close();
+}
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);

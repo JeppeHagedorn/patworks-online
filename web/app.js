@@ -5,7 +5,8 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, describePreprocess } from "./analysis.js";
+import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind } from "./analysis.js";
+import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
@@ -20,6 +21,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   preprocess: "snv",
+  model: "pls", // the regression model: "pls" or "pcr" (analysis.js MODELS)
   from: 400,
   to: 2250,
   cvMethod: "venetian",
@@ -75,35 +77,39 @@ const axisValue = (value) => (study.info.axisUnit ? `${value} ${study.info.axisU
 const axisRange = (from, to) => `${from}–${to}${study.info.axisUnit ? ` ${study.info.axisUnit}` : ""}`;
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const hasTest = () => study.test.y.length > 0;
-/** The intensity plotted in the model view for a preprocessing token. */
+/** The intensity plotted in the model view for a preprocessing token: what the last step of the chain gives. */
 function processedSignal(token) {
   const parsed = parsePreprocess(token);
-  if (parsed?.sg) return `${parsed.sg.derivative === 1 ? "1st" : "2nd"} derivative`;
-  if (parsed?.scatter === "snv") return "SNV intensity";
-  if (parsed?.scatter === "msc") return "MSC-corrected intensity";
-  return null;
+  if (parsed?.scaling) return parsed.scaling.method === "autoscale" ? "Autoscaled value" : "Pareto-scaled value";
+  const f = parsed?.filter;
+  if (f && (f.method === "nw" || f.derivative)) return `${f.derivative === 1 ? "1st" : "2nd"} derivative`;
+  const base = { snv: "SNV intensity", msc: "MSC-corrected intensity", emsc: "EMSC-corrected intensity", rnv: "RNV intensity" }[parsed?.scatter?.method] ?? (parsed?.baseline ? "Baseline-corrected intensity" : null);
+  if (f) return base ? `Smoothed ${base.charAt(0).toLowerCase()}${base.slice(1)}` : "Smoothed intensity";
+  return base;
 }
-/** Steps of the public API for a preprocessing token (code, recipe, Run it here). */
+/** An option value as the generated code writes it: 1e5 for lambdas, lists in brackets. */
+const codeValue = (value) =>
+  Array.isArray(value) ? `[${value.map(codeValue).join(", ")}]` : typeof value === "number" && value >= 1000 && Number.isInteger(Math.log10(value)) ? `1e${Math.log10(value)}` : JSON.stringify(value);
+/** Steps of the public API for a preprocessing token (code, recipe, Run it here); see analysis.js preprocessCalls. */
 function apiSteps(token, ranges = null) {
-  const parsed = parsePreprocess(token) ?? { scatter: null, sg: null };
-  const rangeList = ranges ? `[${ranges.map(([a, b]) => `[${a}, ${b}]`).join(", ")}]` : "";
-  return [
-    ...(parsed.scatter === "snv" ? [{ code: "pw.snv()", step: () => pw.snv() }] : []),
-    ...(parsed.scatter === "msc" ? [{ code: "pw.msc()", step: () => pw.msc() }] : []),
-    ...(parsed.sg
-      ? [
-          {
-            code: `pw.savgol({ window: ${parsed.sg.window}, polyOrder: ${parsed.sg.order}, derivative: ${parsed.sg.derivative} })`,
-            step: () => pw.savgol({ window: parsed.sg.window, polyOrder: parsed.sg.order, derivative: parsed.sg.derivative }),
-          },
-        ]
-      : []),
-    // Excluded variables: the ranges kept, selected after the preprocessing.
-    ...(ranges ? [{ code: `pw.selectRange({ ranges: ${rangeList} })`, step: () => pw.selectRange({ ranges: ranges.map((r) => r.slice()) }) }] : []),
-  ];
+  return preprocessCalls(isPreprocessToken(token) ? token : "none", ranges).map(({ fn, options }) => ({
+    code: options ? `pw.${fn}({ ${Object.entries(options).map(([key, value]) => `${key}: ${codeValue(value)}`).join(", ")} })` : `pw.${fn}()`,
+    step: () => (options ? pw[fn](structuredClone(options)) : pw[fn]()),
+  }));
 }
-// The SG window offered while no derivative is chosen.
-let sgWindowChoice = 15;
+/** The model step of the public API, as code and as a step. */
+function apiModel(kind, lv) {
+  return kind === "pcr"
+    ? { code: `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })`, step: () => pw.pcr({ components: lv, scale: false, fitIntercept: true }) }
+    : { code: `pw.pls({ components: ${lv}, scale: false })`, step: () => pw.pls({ components: lv, scale: false }) };
+}
+/** The model on screen ("pls" or "pcr"; result.pls holds either) and its words. */
+const modelOf = () => result?.pls?.model ?? state.model;
+const MODEL_NAMES = { pls: "PLS", pcr: "PCR" };
+/** "4 latent variables", "1 principal component". */
+const components = (count, kind = modelOf()) => `${count} ${kind === "pcr" ? "principal component" : "latent variable"}${count === 1 ? "" : "s"}`;
+/** "4 LV", "4 PCs"; with `hyphen`, "4-LV", "4-PC". */
+const short = (count, kind = modelOf(), hyphen = false) => (kind === "pcr" ? `${count}${hyphen ? "-" : " "}PC${hyphen || count === 1 ? "" : "s"}` : `${count}${hyphen ? "-" : " "}LV`);
 
 const slug = (text) => String(text ?? "").replace(/\.[a-z]+$/i, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "study";
 /**
@@ -254,7 +260,9 @@ function modelKey() {
   const { ids, ranges } = shownCuration();
   // Uncurated models keep the key they always had.
   const curation = [...(ids.length ? [`x${ids.length}:${digest32(ids.join("\n"))}`] : []), ...(ranges ? [`r:${digest32(JSON.stringify(ranges))}`] : [])];
-  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents, ...curation].join("|");
+  // PLS models keep the key they always had; PCR adds "m:pcr".
+  const model = (shown.model ?? "pls") === "pls" ? [] : [`m:${shown.model}`];
+  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents, ...curation, ...model].join("|");
 }
 
 /** "C12, C30", or "14 calibration beers (C1, C2, C3, …)" when long. */
@@ -279,7 +287,8 @@ function modelText() {
   const variables = ranges ? ` without ${rangesText(excludedRanges, shown.from, shown.to)}` : "";
   const samples = ids.length ? `, without ${idList(ids)}` : "";
   // Log entries hold at most 300 characters.
-  return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${variables}, ${lv} LV, ${design}${samples}`.slice(0, 300);
+  const model = (shown.model ?? "pls") === "pls" ? `${lv} LV` : `${MODEL_NAMES[shown.model]} with ${components(lv, shown.model)}`;
+  return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, ${design}${samples}`.slice(0, 300);
 }
 
 /** Range of the extract colour scale: calibration only while the test set is blind. */
@@ -2169,6 +2178,7 @@ async function compute() {
     first,
     last,
     preprocess: state.preprocess,
+    model: state.model,
     ranges,
     excluded: excludedIds.map((id) => study.cal.ids.indexOf(id)),
     cv: { method: state.cvMethod, folds: state.folds, blockSize: 1, seed: state.seed },
@@ -2179,6 +2189,7 @@ async function compute() {
   const mine = ++revision;
   const request = {
     preprocess: state.preprocess,
+    model: state.model,
     from: state.from,
     to: state.to,
     cvMethod: state.cvMethod,
@@ -2232,7 +2243,7 @@ function analysisCode({ relative = false } = {}) {
   const lv = result.pls.numComponents;
   const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
   const { ids: excludedIds, ranges } = shownCuration();
-  const steps = [...apiSteps(shown.preprocess, ranges).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`];
+  const steps = [...apiSteps(shown.preprocess, ranges).map((s) => s.code), apiModel(shown.model, lv).code];
   const curated = excludedIds.length > 0;
   const cv =
     shown.cvMethod === "loo"
@@ -2242,8 +2253,8 @@ function analysisCode({ relative = false } = {}) {
         : `{ method: "${shown.cvMethod}", folds: ${result.cv.numFolds}${shown.cvMethod === "venetian" ? ", blockSize: 1" : ""} }`;
   const chosen =
     shown.lv === "auto"
-      ? `// ${lv} latent variables: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
-      : `// ${lv} latent variables, chosen by hand.`;
+      ? `// ${components(lv, shown.model)}: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
+      : `// ${components(lv, shown.model)}, chosen by hand.`;
   const plan = info().plan;
   const source = info().bundled
     ? [`const data = (await pw.datasets.load("beer")).window(${shown.from}, ${shown.to});`]
@@ -2268,7 +2279,7 @@ function analysisCode({ relative = false } = {}) {
     : [`const cal = data.role("calibration");`];
   const results = [...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
   return [
-    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}PLS1, ${axisRange(shown.from, shown.to)}${ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
+    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${axisRange(shown.from, shown.to)}${ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
     ...needs,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
@@ -2336,7 +2347,7 @@ function spectraCode(plan, shown) {
 
 function templateFor(lv) {
   const shown = displayed();
-  const steps = [...apiSteps(shown.preprocess, shownCuration().ranges).map((s) => s.step()), pw.pls({ components: lv, scale: false })];
+  const steps = [...apiSteps(shown.preprocess, shownCuration().ranges).map((s) => s.step()), apiModel(shown.model, lv).step()];
   return pw.pipeline(...steps);
 }
 
@@ -2365,7 +2376,7 @@ function currentRecipe() {
     study: windowed,
     window: [shown.from, shown.to],
     template: templateFor(lv),
-    validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
+    validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} ${shown.model === "pcr" ? "PC" : "LV"}` : "fixed by hand" },
   });
   recipe.study = studyRecord();
   if (ids.length || ranges) {
@@ -2534,14 +2545,20 @@ function analysisFile() {
   // refuse the file.
   const curated =
     ids.length > 0 || ranges !== null || state.curationLog.length > 0 || state.exposures.some((entry) => / after test results were seen$/.test(entry.how));
+  // Version 3 when the model is one a page without the preprocessing card
+  // and the model choice cannot fit (PCR, or a step beyond SNV, MSC and an
+  // order-2 Savitzky-Golay derivative): such a page refuses the file rather
+  // than fitting another model.
+  const beyond = (shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess);
   return {
     schema: ANALYSIS_SCHEMA,
-    version: curated ? 2 : 1,
+    version: beyond ? 3 : curated ? 2 : 1,
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
     settings: {
       preprocess: shown.preprocess,
+      model: shown.model ?? "pls",
       from: shown.from,
       to: shown.to,
       cvMethod: shown.cvMethod,
@@ -2625,8 +2642,9 @@ async function openAnalysis(file) {
     status.textContent = `${file.name} is not a saved analysis (not JSON).`;
     return;
   }
-  // Version 2 adds curation (exclusions); version 1 files open as always.
-  if (saved?.schema !== ANALYSIS_SCHEMA || (saved.version !== 1 && saved.version !== 2)) {
+  // Version 2 adds curation (exclusions), version 3 the preprocessing card's
+  // steps and PCR; version 1 files open as always.
+  if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
   }
@@ -2714,6 +2732,7 @@ async function openAnalysis(file) {
   const isInteger = (low, high) => (v) => Number.isInteger(v) && v >= low && v <= high;
   const rules = {
     preprocess: isPreprocessToken,
+    model: isModelKind,
     from: Number.isFinite,
     to: Number.isFinite,
     cvMethod: (v) => typeof v === "string" && Object.hasOwn(CV_LABELS, v),
@@ -2727,6 +2746,8 @@ async function openAnalysis(file) {
   };
   const ignored = [];
   const previous = structuredClone(state);
+  // A file without a model (every file before the model choice) is PLS.
+  if (!Object.hasOwn(s, "model")) state.model = "pls";
   for (const [key, ok] of Object.entries(rules)) {
     if (!Object.hasOwn(s, key)) continue;
     if (ok(s[key])) state[key] = s[key];
@@ -2950,7 +2971,7 @@ async function openAnalysis(file) {
     notes.push(`Another tab of this browser changed the exclusions since; the page follows its log (now ${state.excluded.length ? idList(excludedIdsOf(state.excluded)) : "none"} excluded) and fits the model again.`);
   }
   let verdict;
-  if (savedLv !== null && savedLv !== lv) verdict = `the saved model had ${savedLv} LV, this one has ${lv}`;
+  if (savedLv !== null && savedLv !== lv) verdict = `the saved model had ${short(savedLv)}, this one has ${short(lv)}`;
   else if (mismatchedShape) verdict = "the saved predictions do not fit this model";
   else if (Array.isArray(r.excludedIds) && r.excludedIds.join("\n") !== excludedAfter.join("\n")) verdict = "its results were saved with other exclusions";
   else if (!compared) verdict = "it holds no predictions to compare";
@@ -3048,7 +3069,8 @@ function coefficientsCsv() {
   const columns = sourceColumns();
   const header = [axisHeader(), "source_column", "coefficient", "vip", "vip_above_1", "intercept"];
   const rows = Array.from({ length: result.p }, (_, j) => [
-    num(result.axis[j]), columns[j], num(result.pls.coef[j]), num(result.pls.vip[j]), flag(result.pls.vip[j] > 1), num(result.pls.intercept),
+    // VIP is a PLS measure: empty for PCR.
+    num(result.axis[j]), columns[j], num(result.pls.coef[j]), result.pls.vip ? num(result.pls.vip[j]) : "", result.pls.vip ? flag(result.pls.vip[j] > 1) : "", num(result.pls.intercept),
   ]);
   return csvText(header, rows);
 }
@@ -3087,7 +3109,7 @@ function exportName(kind, extension = "csv") {
   const design = shown.cvMethod === "loo" ? "loo" : `${shown.cvMethod}${result.cv.numFolds}${shown.cvMethod === "kfold" ? `-seed${shown.seed}` : ""}`;
   const { ids, ranges } = shownCuration();
   return (
-    `patworks-${slug(info().name)}-${slug(shown.preprocess)}-${result.pls.numComponents}lv-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
+    `patworks-${slug(info().name)}-${slug(shown.preprocess)}-${(shown.model ?? "pls") === "pcr" ? `pcr-${result.pls.numComponents}pc` : `${result.pls.numComponents}lv`}-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
     `${ids.length ? `-excluded${ids.length}` : ""}${ranges ? "-variables" : ""}${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}${kind ? `-${kind}` : ""}.${extension}`
   );
 }
@@ -3128,6 +3150,7 @@ function settingsFromAddress() {
   if (number("from") !== undefined) out.from = number("from");
   if (number("to") !== undefined) out.to = number("to");
   if (isPreprocessToken(query.get("pre"))) out.preprocess = query.get("pre");
+  if (isModelKind(query.get("model"))) out.model = query.get("model");
   if (Object.hasOwn(CV_LABELS, query.get("cv") ?? "")) out.cvMethod = query.get("cv");
   if (Number.isInteger(number("folds")) && number("folds") >= 2 && number("folds") <= 20) out.folds = number("folds");
   if (query.get("blind") === "1") {
@@ -3241,7 +3264,10 @@ function update() {
 
   $("tile-lv").textContent = String(lv);
   $("tile-lv-note").textContent =
-    shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : `set by you; lowest RMSECV at ${cv.best}`;
+    (pls.model === "pcr" ? "PCR; " : "") +
+    (shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : `set by you; lowest RMSECV at ${cv.best}`) +
+    (pls.rankLimit ? ` (the numerical rank of a training fold allows ${pls.rankLimit})` : "");
+  showModelLabels();
   $("tile-rmsec").textContent = fixed(cv.rmsec[lv - 1]);
   $("tile-rmsecv").textContent = fixed(cv.rmsecv[lv - 1]);
   const excludedCount = result.n - result.nIncluded;
@@ -3259,7 +3285,7 @@ function update() {
 
   const corrected = shown.preprocess === "none" ? "raw" : "preprocessed";
   $("predicted-hint").textContent =
-    `${lv} latent variable${lv > 1 ? "s" : ""}. Each calibration ${info().noun} is predicted by a model that did not see it.` +
+    `${capital(components(lv))}. Each calibration ${info().noun} is predicted by a model that did not see it.` +
     (excludedCount ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : "");
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
   $("pca-hint").textContent =
@@ -3280,7 +3306,7 @@ function update() {
       ...(finite("q") ? [] : ["Q (the calibration residuals are numerically zero)"]),
     ];
     $("outliers-hint").textContent =
-      `The ${lv}-LV PLS model; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
+      `The ${short(lv, pls.model, true)} ${MODEL_NAMES[pls.model]} model${pls.model === "pcr" ? " (read as the PCA of the spectra it regresses on)" : ""}; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
       (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
       (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
       (excludedCount ? (out.length ? `Excluded, as new samples: ${list(out)}. ` : `No excluded ${info().noun} beyond a limit. `) : "") +
@@ -3288,7 +3314,8 @@ function update() {
       " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
   }
   $("coef-hint").textContent =
-    `${lv} latent variable${lv > 1 ? "s" : ""}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.`;
+    `${capital(components(lv))}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.` +
+    (pls.model === "pcr" ? " VIP is a PLS measure, so PCR shows coefficients only." : "");
   $("spectra-hint").textContent =
     state.dragMode === "exclude"
       ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under Curation.`
@@ -3307,7 +3334,7 @@ function update() {
     const ranked = shares.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
     const top = ranked[0].value + (ranked[1]?.value ?? 0);
     $("share-hint").textContent =
-      `${lv} latent variable${lv > 1 ? "s" : ""}. ${idOf("test", ranked[0].index)}${ranked[1] ? ` and ${idOf("test", ranked[1].index)}` : ""} carr${ranked[1] ? "y" : "ies"} ` +
+      `${capital(components(lv))}. ${idOf("test", ranked[0].index)}${ranked[1] ? ` and ${idOf("test", ranked[1].index)}` : ""} carr${ranked[1] ? "y" : "ies"} ` +
       `${(100 * top).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${withUnit(signed(pls.biasTest[lv - 1]))}. Tap a ${info().noun} to see its spectrum.`;
     const list = $("share-list");
     list.replaceChildren();
@@ -3340,7 +3367,7 @@ function update() {
     }
   }
   $("residual-hint").textContent =
-    `Predicted minus measured, ${lv} latent variable${lv > 1 ? "s" : ""}; calibration ${info().nouns} from the models that did not see them.` +
+    `Predicted minus measured, ${components(lv)}; calibration ${info().nouns} from the models that did not see them.` +
     (hidden && test ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`);
 
   for (const item of document.querySelectorAll(".excluded-key")) item.hidden = !excludedCount;
@@ -3361,14 +3388,23 @@ function update() {
 }
 let invariantSeen = [];
 
+/** Words that name the model's components: latent variables (PLS) or principal components (PCR). */
+function showModelLabels() {
+  const pcr = modelOf() === "pcr";
+  const plural = pcr ? "principal components" : "latent variables";
+  $("tile-lv-label").textContent = pcr ? "Principal components" : "Latent variables";
+  $("rmse-title").textContent = `Choosing the ${plural}`;
+  $("rmse-hint").textContent = `Click a point to use that many ${plural}.`;
+  $("table-lv-title").textContent = `Table: errors by number of ${plural}`;
+  $("chart-rmse").setAttribute("aria-label", `RMSEC and RMSECV against the number of ${plural}`);
+  $("chart-outliers").setAttribute("aria-label", `Q residual against Hotelling T² of the ${pcr ? "PCR" : "PLS"} model, with 95 % limits`);
+  $("chart-coef").setAttribute("aria-label", `${pcr ? "PCR" : "PLS"} regression coefficients against wavelength`);
+}
+
 function syncControls() {
   const { cv, pls } = result;
-  const parsed = parsePreprocess(state.preprocess) ?? { scatter: null, sg: null };
-  $(`preprocess-${parsed.scatter ?? "none"}`).checked = true;
-  $(`derivative-${parsed.sg?.derivative ?? 0}`).checked = true;
-  if (parsed.sg) sgWindowChoice = parsed.sg.window;
-  if (document.activeElement !== $("sg-window")) $("sg-window").value = sgWindowChoice;
-  $("sg-window").disabled = !parsed.sg;
+  showPreprocessing(state.preprocess, state.model);
+  $("model").value = state.model;
   $(`view-${state.view}`).checked = true;
   $(`drag-${state.dragMode}`).checked = true;
   $("show-test").checked = state.showTest;
@@ -3385,6 +3421,7 @@ function syncControls() {
   $("cv-seed-label").hidden = state.cvMethod !== "kfold";
 
   const select = $("lv");
+  select.setAttribute("aria-label", pls.model === "pcr" ? "Number of principal components" : "Number of latent variables");
   select.replaceChildren(new Option(`Lowest RMSECV (${cv.best})`, "auto"));
   for (let k = 1; k <= pls.maxComponents; k++) select.add(new Option(String(k), String(k)));
   select.value = state.lv === "auto" ? "auto" : String(pls.numComponents);
@@ -3445,7 +3482,7 @@ function updateTables() {
   }
   fillTable(
     $("table-lv"),
-    ["Latent variables", "RMSEC", "RMSECV", "R² CV", "Bias CV", "X variance, cumulative %", "y variance, cumulative %"],
+    [pls.model === "pcr" ? "Principal components" : "Latent variables", "RMSEC", "RMSECV", "R² CV", "Bias CV", "X variance, cumulative %", "y variance, cumulative %"],
     rows,
     lv - 1,
   );
@@ -3640,11 +3677,11 @@ function hoverSpectra(position, chart) {
   const source = spectraSource();
   const column = best.column;
   const value = source[best.set][best.index * source.cols + column];
-  const modelled = state.view === "model" && state.preprocess !== "none";
+  const modelled = state.view === "model" && displayed().preprocess !== "none";
   showTip(position, beerName(best.set, best.index), [
     [capital(info().responseName), extractText(best.set, best.index)],
     [capital(info().axisName), axisValue(source.axis[column])],
-    [modelled ? processedSignal(state.preprocess) : info().signal, value.toFixed(4)],
+    [modelled ? processedSignal(displayed().preprocess) ?? info().signal : info().signal, value.toFixed(4)],
     ...excludedRows(best),
   ]);
   setHover({ set: best.set, index: best.index, column });
@@ -3731,7 +3768,7 @@ function hoverRmse(position, chart) {
   if (!position.inside) return clearHover();
   const { cv, pls } = result;
   hoverLv = Math.max(1, Math.min(pls.maxComponents, Math.round(position.x)));
-  showTip(position, `${hoverLv} latent variable${hoverLv > 1 ? "s" : ""}`, [
+  showTip(position, components(hoverLv), [
     ["RMSECV", fixed(cv.rmsecv[hoverLv - 1], 4), chart.theme.series2],
     ["RMSEC", fixed(cv.rmsec[hoverLv - 1], 4), chart.theme.series1],
   ]);
@@ -4023,7 +4060,7 @@ function hoverOutliers(position, chart) {
   const share = (value, limit) => (Number.isFinite(limit) ? `${value.toPrecision(3)} (${(value / limit).toFixed(2)} × limit)` : `${value.toPrecision(3)} (limit undefined)`);
   showTip(position, beerName(best.set, best.index), [
     [capital(info().responseName), extractText(best.set, best.index)],
-    [`Hotelling T² (${o.components} LV)`, share(t2, best.set === "cal" && !isExcluded(best.set, best.index) ? o.limits.t2Calibration : o.limits.t2)],
+    [`Hotelling T² (${short(o.components)})`, share(t2, best.set === "cal" && !isExcluded(best.set, best.index) ? o.limits.t2Calibration : o.limits.t2)],
     ["Q residual", share(q, o.limits.q)],
     ["DModX", share(dmodx, o.limits.dmodx)],
     ...excludedRows(best),
@@ -4068,7 +4105,8 @@ function hoverCoefficients(position, chart) {
   hoverCoef = nearestIndex(result.axis, position.x);
   showTip(position, axisValue(result.axis[hoverCoef]), [
     ["Coefficient", result.pls.coef[hoverCoef].toPrecision(4), chart.theme.series1],
-    ["VIP", result.pls.vip[hoverCoef].toFixed(2)],
+    // VIP is a PLS measure: not for PCR.
+    ...(result.pls.vip ? [["VIP", result.pls.vip[hoverCoef].toFixed(2)]] : []),
   ]);
   chart.paint();
 }
@@ -4146,7 +4184,7 @@ function createCharts() {
   };
   charts.spectra = new Chart($("chart-spectra"), {
     xLabel: axisLabel,
-    yLabel: () => (state.view === "model" && state.preprocess !== "none" ? processedSignal(state.preprocess) : info().signal),
+    yLabel: () => (state.view === "model" && displayed().preprocess !== "none" ? processedSignal(displayed().preprocess) ?? info().signal : info().signal),
     brush: true,
     draw: drawSpectra,
     overlay: overlaySpectra,
@@ -4160,7 +4198,7 @@ function createCharts() {
     onDoubleClick: () => setWindow(study.axis[0], study.axis[study.axis.length - 1]),
   });
   charts.rmse = new Chart($("chart-rmse"), {
-    xLabel: "Latent variables",
+    xLabel: () => (modelOf() === "pcr" ? "Principal components" : "Latent variables"),
     yLabel: () => inUnit("Error"),
     integerX: true,
     margin: { left: 58, right: 66, top: 12, bottom: 42 },
@@ -4202,7 +4240,7 @@ function createCharts() {
     onClick: (position) => selectNearest(scorePoints(), visibleSets(), position, charts.scores),
   });
   charts.outliers = new Chart($("chart-outliers"), {
-    xLabel: () => `Hotelling T² (${result.outliers.components} LV)`,
+    xLabel: () => `Hotelling T² (${short(result.outliers.components)})`,
     yLabel: () => "Q residual",
     draw: drawOutliers,
     overlay: (ctx, chart) => ringMarked(ctx, chart, outlierPoints(), visibleSets()),
@@ -4224,26 +4262,17 @@ function createCharts() {
 
 function bindControls() {
   $("controls").addEventListener("submit", (event) => event.preventDefault());
-  // Scatter correction, derivative and SG window compose one token.
-  const preprocessChanged = () => {
-    const scatter = document.querySelector('input[name="preprocess"]:checked')?.value ?? "none";
-    const derivative = Number(document.querySelector('input[name="derivative"]:checked')?.value ?? 0);
-    const typed = $("sg-window").value.trim();
-    let window = typed === "" ? NaN : Math.round(Number(typed));
-    if (!Number.isFinite(window)) window = sgWindowChoice;
-    window = Math.min(51, Math.max(5, window % 2 ? window : window + 1));
-    sgWindowChoice = window;
-    // Show the window the model uses, even while the field has focus.
-    $("sg-window").value = window;
-    const token = preprocessToken({ scatter: scatter === "none" ? null : scatter, sg: derivative ? { window, order: 2, derivative } : null });
+  // The Preprocessing card composes one token (prep-card.js).
+  attachPreprocessingCard((token) => {
     if (token === state.preprocess) return syncControls();
     state.preprocess = token;
     compute();
-  };
-  for (const radio of document.querySelectorAll('input[name="preprocess"], input[name="derivative"]')) {
-    radio.addEventListener("change", preprocessChanged);
-  }
-  $("sg-window").addEventListener("change", preprocessChanged);
+  });
+  $("model").addEventListener("change", (event) => {
+    if (!isModelKind(event.target.value) || event.target.value === state.model) return;
+    state.model = event.target.value;
+    compute();
+  });
   const windowChanged = () => {
     const from = Number($("window-from").value);
     const to = Number($("window-to").value);
@@ -4617,8 +4646,8 @@ function setStudyText() {
   label("chart-scores", `PCA score plot, coloured by ${i.responseName}`);
   label("chart-coef", `PLS regression coefficients against ${i.axisName}`);
   $("code-hint").textContent = i.bundled
-    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of latent variables fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here makes the same calls and compares every prediction with the plots."
-    : `The same analysis written against patworks.js, with the settings above and the number of latent variables fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here makes the same calls and compares every prediction with the plots.`;
+    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here makes the same calls and compares every prediction with the plots."
+    : `The same analysis written against patworks.js, with the settings above and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here makes the same calls and compares every prediction with the plots.`;
   $("window-legend").textContent = i.bundled ? "Wavelength window (nm)" : i.axisUnit ? `Window (${i.axisUnit})` : "Window";
   for (const item of document.querySelectorAll(".test-only")) item.hidden = !nTest;
   $("test-set-controls").hidden = !nTest;
@@ -4996,7 +5025,7 @@ async function start(saved) {
   // A snapshot taken while another study was on screen: keep only the
   // general settings (beer is what starts).
   if (saved?.studyKey && saved.studyKey !== "beer") {
-    const keep = ["preprocess", "cvMethod", "folds", "seed", "pcX", "pcY", "view", "showTest"];
+    const keep = ["preprocess", "model", "cvMethod", "folds", "seed", "pcX", "pcY", "view", "showTest"];
     saved = Object.fromEntries(Object.entries(saved).filter(([key]) => keep.includes(key)));
   }
   // The address wins over a saved session: a link opens what it names.
@@ -5005,6 +5034,7 @@ async function start(saved) {
     if (["selected", "exposures", "script", "excluded", "excludedRanges", "curationLog"].includes(key)) continue;
     if (key === "dragMode" && saved?.dragMode !== "window" && saved?.dragMode !== "exclude") continue;
     if (key === "preprocess" && saved && !isPreprocessToken(saved.preprocess)) continue;
+    if (key === "model" && saved && !isModelKind(saved.model)) continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
   }
@@ -5040,8 +5070,9 @@ async function start(saved) {
     startEngine();
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
     if (!result) {
-      // Saved or linked settings that cannot be fitted: start from the default preprocessing.
+      // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
       state.preprocess = "snv";
+      state.model = "pls";
       await setWindow(state.from, state.to);
     }
     let storedScript = null;
@@ -5103,6 +5134,12 @@ async function start(saved) {
     state: () => structuredClone(state),
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
     outliers: () => result?.outliers ?? null,
+    // What the Spectra plot draws in its current view (Raw or As modelled), and the model's coefficients.
+    spectra: () => {
+      if (!result) return null;
+      const source = spectraSource();
+      return { view: state.view, cols: source.cols, axis: Array.from(source.axis), cal: Array.from(source.cal), test: Array.from(source.test), coef: Array.from(result.pls.coef), intercept: result.pls.intercept, model: result.pls.model };
+    },
     // The numbers on screen at full precision, and the study they belong to.
     numbers: () => {
       if (!result) return null;
@@ -5128,7 +5165,7 @@ async function start(saved) {
         sourceColumns: sourceColumns(),
         coef: Array.from(result.pls.coef),
         intercept: result.pls.intercept,
-        vip: Array.from(result.pls.vip),
+        vip: result.pls.vip ? Array.from(result.pls.vip) : null,
         y: Array.from(result.y),
         yTest: Array.from(result.yTest),
         excluded: Array.from(result.excluded),

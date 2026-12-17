@@ -1,4 +1,4 @@
-// The analysis pipeline: window -> SNV -> cross-validated PLS -> PCA.
+// The analysis pipeline: window -> preprocessing -> cross-validated PLS or PCR -> PCA.
 // Every numerical step runs in the WebAssembly module (Rust, patworks-core);
 // this file only slices arrays, calls the module and times it. It has no DOM
 // dependency, so tools/check_wasm.mjs runs the same code under Node.
@@ -79,66 +79,257 @@ const rows = (flat, count, width) =>
 // ------------------------------------------------------------ preprocessing
 //
 // The page's preprocessing is one string, kept in the address, saved
-// analyses and blind records: "none", or up to one scatter correction and one
-// Savitzky-Golay derivative joined by ">", applied in that order:
-//   "snv", "msc", "sg(15,2,1)", "snv>sg(15,2,1)", "msc>sg(21,2,2)"
-// sg(window, polynomial order, derivative): odd window 5-51, order 2 (the
-// order the controls use), derivative 1 or 2.
+// analyses and blind records: "none", or up to one step from each of four
+// slots joined by ">", always in this order:
+//
+//   baseline   detrend(order)              PolynomialBaseline, order 1-3
+//              asls(1eK,p)                 AsLS, lambda 10^K (K 2-9), asymmetry p
+//              arpls(1eK)  airpls(1eK)     ArPLS, AirPLS, lambda 10^K (K 2-9)
+//              rubberband                  RubberbandBaseline
+//   scatter    snv  msc                    SNV, MSC (MSC learns its reference)
+//              emsc(order)                 EMSC, polynomial order 0-3 (learns its reference)
+//              rnv(percentile)             RNV
+//   filter     sg(window,order,derivative) Savitzky-Golay: odd window 5-51,
+//                                          polynomial order 2-4, derivative 0-2
+//              nw(segment,gap,derivative)  Norris-Williams: odd segment and
+//                                          gap 3-31, derivative 1 or 2
+//   scaling    autoscale  pareto           StandardScaler, ParetoScaler (learn
+//                                          from the calibration rows)
+//
+// e.g. "snv", "msc>sg(21,2,2)", "asls(1e5,0.01)>snv>sg(15,2,1)>autoscale".
+// Every token of the first grammar ("none", "snv", "msc", "sg(w,2,d)" with
+// d 1-2, a scatter correction then a derivative) means what it always meant.
+// A step without its slot's options, a slot twice, slots out of order or an
+// option the page's controls cannot show is refused (null): a link or file
+// with one would otherwise change silently on the next click.
 
-const SCATTER = { snv: { step: "SNV" }, msc: { step: "MSC" } };
-const SG = /^sg\((\d+),(\d+),(\d+)\)$/;
+/** The choices the page offers, which the grammar accepts exactly. */
+export const PREPROCESS_CHOICES = Object.freeze({
+  lambdaExponents: [2, 3, 4, 5, 6, 7, 8, 9],
+  aslsP: [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1],
+  detrendOrders: [1, 2, 3],
+  emscOrders: [0, 1, 2, 3],
+  rnvPercentiles: [10, 20, 25, 30, 40, 50],
+  sgOrders: [2, 3, 4],
+  sgWindow: [5, 51],
+  nwSize: [3, 31],
+});
+const C = PREPROCESS_CHOICES;
+const SLOTS = ["baseline", "scatter", "filter", "scaling"];
+const odd = (v, [low, high]) => Number.isInteger(v) && v % 2 === 1 && v >= low && v <= high;
+const whole = (text) => (/^\d+$/.test(text) ? Number(text) : NaN);
 
-/** The token's parts: { scatter: "snv" | "msc" | null, sg: { window, order, derivative } | null }, or null if invalid. */
+/** One part of a token: [slot, parsed step] or null. */
+function parsePart(part) {
+  let m;
+  if (part === "snv" || part === "msc") return ["scatter", { method: part }];
+  if (part === "rubberband") return ["baseline", { method: "rubberband" }];
+  if (part === "autoscale" || part === "pareto") return ["scaling", { method: part }];
+  if ((m = /^detrend\((\d+)\)$/.exec(part))) {
+    const order = whole(m[1]);
+    return C.detrendOrders.includes(order) ? ["baseline", { method: "detrend", order }] : null;
+  }
+  if ((m = /^asls\(1e(\d+),([0-9.]+)\)$/.exec(part))) {
+    const lambda = whole(m[1]);
+    const p = Number(m[2]);
+    return C.lambdaExponents.includes(lambda) && C.aslsP.includes(p) && String(p) === m[2] ? ["baseline", { method: "asls", lambda, p }] : null;
+  }
+  if ((m = /^(arpls|airpls)\(1e(\d+)\)$/.exec(part))) {
+    const lambda = whole(m[2]);
+    return C.lambdaExponents.includes(lambda) ? ["baseline", { method: m[1], lambda }] : null;
+  }
+  if ((m = /^emsc\((\d+)\)$/.exec(part))) {
+    const order = whole(m[1]);
+    return C.emscOrders.includes(order) ? ["scatter", { method: "emsc", order }] : null;
+  }
+  if ((m = /^rnv\((\d+)\)$/.exec(part))) {
+    const percentile = whole(m[1]);
+    return C.rnvPercentiles.includes(percentile) ? ["scatter", { method: "rnv", percentile }] : null;
+  }
+  if ((m = /^sg\((\d+),(\d+),(\d+)\)$/.exec(part))) {
+    const [window, order, derivative] = m.slice(1).map(whole);
+    const valid = odd(window, C.sgWindow) && C.sgOrders.includes(order) && order < window && derivative >= 0 && derivative <= 2;
+    return valid ? ["filter", { method: "sg", window, order, derivative }] : null;
+  }
+  if ((m = /^nw\((\d+),(\d+),(\d+)\)$/.exec(part))) {
+    const [segment, gap, derivative] = m.slice(1).map(whole);
+    const valid = odd(segment, C.nwSize) && odd(gap, C.nwSize) && (derivative === 1 || derivative === 2);
+    return valid ? ["filter", { method: "nw", segment, gap, derivative }] : null;
+  }
+  return null;
+}
+
+/**
+ * The token's parts, { baseline, scatter, filter, scaling }, each null or
+ * { method, ...options }; null if the token is invalid.
+ */
 export function parsePreprocess(token) {
   if (typeof token !== "string") return null;
-  if (token === "none") return { scatter: null, sg: null };
-  const parts = token.split(">");
-  if (parts.length > 2) return null;
-  let scatter = null;
-  let sg = null;
-  for (const [k, part] of parts.entries()) {
-    if (Object.hasOwn(SCATTER, part) && k === 0 && !scatter) scatter = part;
-    else {
-      const m = SG.exec(part);
-      if (!m || sg || k !== parts.length - 1) return null;
-      const [window, order, derivative] = m.slice(1).map(Number);
-      // Order 2 only: the page's controls cannot show another order, so a
-      // link or file with one would change silently on the next click.
-      const valid = window % 2 === 1 && window >= 5 && window <= 51 && order === 2 && derivative >= 1 && derivative <= 2;
-      if (!valid) return null;
-      sg = { window, order, derivative };
-    }
+  const chain = { baseline: null, scatter: null, filter: null, scaling: null };
+  if (token === "none") return chain;
+  let previous = -1;
+  for (const part of token.split(">")) {
+    const parsed = parsePart(part);
+    if (!parsed) return null;
+    const slot = SLOTS.indexOf(parsed[0]);
+    // In slot order, each slot at most once.
+    if (slot <= previous) return null;
+    previous = slot;
+    chain[parsed[0]] = parsed[1];
   }
-  return { scatter, sg };
+  return chain;
 }
 
 export const isPreprocessToken = (token) => parsePreprocess(token) !== null;
 
+/** One slot's step as token text. */
+function partText(step) {
+  switch (step.method) {
+    case "detrend":
+      return `detrend(${step.order})`;
+    case "asls":
+      return `asls(1e${step.lambda},${step.p})`;
+    case "arpls":
+    case "airpls":
+      return `${step.method}(1e${step.lambda})`;
+    case "emsc":
+      return `emsc(${step.order})`;
+    case "rnv":
+      return `rnv(${step.percentile})`;
+    case "sg":
+      return `sg(${step.window},${step.order},${step.derivative})`;
+    case "nw":
+      return `nw(${step.segment},${step.gap},${step.derivative})`;
+    default:
+      return step.method; // snv, msc, rubberband, autoscale, pareto
+  }
+}
+
 /** The token built from its parts (the inverse of parsePreprocess). */
-export function preprocessToken({ scatter = null, sg = null }) {
-  const parts = [...(scatter ? [scatter] : []), ...(sg ? [`sg(${sg.window},${sg.order},${sg.derivative})`] : [])];
+export function preprocessToken(chain) {
+  const parts = SLOTS.flatMap((slot) => (chain?.[slot] ? [partText(chain[slot])] : []));
   return parts.length ? parts.join(">") : "none";
 }
 
-/** Engine step specifications (see crates/patworks-core/src/preprocess.rs). */
-export function preprocessSteps(token) {
-  const parsed = parsePreprocess(token);
-  if (!parsed) throw new Error(`Unknown preprocessing "${token}".`);
-  return [
-    ...(parsed.scatter ? [SCATTER[parsed.scatter]] : []),
-    ...(parsed.sg ? [{ step: "SavGol", Window: parsed.sg.window, PolyOrder: parsed.sg.order, Derivative: parsed.sg.derivative, PaddingMode: "nearest" }] : []),
-  ];
+/**
+ * The chain as public-API calls: [{ fn, options }] in order, where fn names a
+ * function of patworks.js (pw[fn](options)); with `ranges` (keptRanges), the
+ * RangeSelector that keeps them goes after the row-wise steps and before the
+ * scaling, which then learns from the variables that reach the model only
+ * (the same numbers either way: scaling is per variable).
+ */
+export function preprocessCalls(token, ranges = null) {
+  const chain = parsePreprocess(token);
+  if (!chain) throw new Error(`Unknown preprocessing "${token}".`);
+  const calls = [];
+  const b = chain.baseline;
+  if (b?.method === "detrend") calls.push({ fn: "detrend", options: { order: b.order } });
+  if (b?.method === "asls") calls.push({ fn: "asls", options: { lambda: 10 ** b.lambda, asymmetry: b.p } });
+  if (b?.method === "arpls") calls.push({ fn: "arpls", options: { lambda: 10 ** b.lambda } });
+  if (b?.method === "airpls") calls.push({ fn: "airpls", options: { lambda: 10 ** b.lambda } });
+  if (b?.method === "rubberband") calls.push({ fn: "rubberband", options: null });
+  const s = chain.scatter;
+  if (s?.method === "snv") calls.push({ fn: "snv", options: null });
+  if (s?.method === "msc") calls.push({ fn: "msc", options: null });
+  if (s?.method === "emsc") calls.push({ fn: "emsc", options: { order: s.order } });
+  if (s?.method === "rnv") calls.push({ fn: "rnv", options: { percentile: s.percentile } });
+  const f = chain.filter;
+  if (f?.method === "sg") calls.push({ fn: "savgol", options: { window: f.window, polyOrder: f.order, derivative: f.derivative } });
+  if (f?.method === "nw") calls.push({ fn: "norrisWilliams", options: { window: f.segment, gapSize: f.gap, derivative: f.derivative } });
+  if (ranges?.length) calls.push({ fn: "selectRange", options: { ranges: ranges.map((r) => r.slice()) } });
+  if (chain.scaling?.method === "autoscale") calls.push({ fn: "standardScale", options: null });
+  if (chain.scaling?.method === "pareto") calls.push({ fn: "paretoScale", options: null });
+  return calls;
+}
+
+// The engine's step names and option names (crates/patworks-core/src/preprocess.rs).
+const ENGINE = {
+  detrend: (o) => ({ step: "PolynomialBaseline", Order: o.order }),
+  asls: (o) => ({ step: "AsLS", Lambda: o.lambda, Asymmetry: o.asymmetry }),
+  arpls: (o) => ({ step: "ArPLS", Lambda: o.lambda }),
+  airpls: (o) => ({ step: "AirPLS", Lambda: o.lambda }),
+  rubberband: () => ({ step: "RubberbandBaseline" }),
+  snv: () => ({ step: "SNV" }),
+  msc: () => ({ step: "MSC" }),
+  emsc: (o) => ({ step: "EMSC", Order: o.order }),
+  rnv: (o) => ({ step: "RNV", Percentile: o.percentile }),
+  savgol: (o) => ({ step: "SavGol", Window: o.window, PolyOrder: o.polyOrder, Derivative: o.derivative, PaddingMode: "nearest" }),
+  norrisWilliams: (o) => ({ step: "NorrisWilliamsDerivative", Window: o.window, GapSize: o.gapSize, Derivative: o.derivative }),
+  selectRange: (o) => ({ step: "RangeSelector", Ranges: o.ranges }),
+  standardScale: () => ({ step: "StandardScaler" }),
+  paretoScale: () => ({ step: "ParetoScaler" }),
+};
+
+/** Engine step specifications of the chain (and of `ranges`, see preprocessCalls). */
+export function preprocessSteps(token, ranges = null) {
+  return preprocessCalls(token, ranges).map(({ fn, options }) => ENGINE[fn](options ?? {}));
+}
+
+const ORDINAL = ["", "1st", "2nd"];
+const SUPERSCRIPT = (k) => String(k).replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]);
+
+/** Words for one slot's step. */
+function stepWords(step) {
+  switch (step.method) {
+    case "detrend":
+      return `detrend (order ${step.order})`;
+    case "asls":
+      return `AsLS baseline (λ 10${SUPERSCRIPT(step.lambda)}, p ${step.p})`;
+    case "arpls":
+      return `ArPLS baseline (λ 10${SUPERSCRIPT(step.lambda)})`;
+    case "airpls":
+      return `AirPLS baseline (λ 10${SUPERSCRIPT(step.lambda)})`;
+    case "rubberband":
+      return "rubber-band baseline";
+    case "emsc":
+      return `EMSC (order ${step.order})`;
+    case "rnv":
+      return `RNV (${step.percentile}th percentile)`;
+    case "sg":
+      return step.derivative
+        ? `${ORDINAL[step.derivative]} derivative (SG ${step.window}, order ${step.order})`
+        : `smoothing (SG ${step.window}, order ${step.order})`;
+    case "nw":
+      return `${ORDINAL[step.derivative]} derivative (Norris–Williams, segment ${step.segment}, gap ${step.gap})`;
+    case "autoscale":
+      return "autoscaled";
+    case "pareto":
+      return "Pareto-scaled";
+    default:
+      return step.method.toUpperCase(); // SNV, MSC
+  }
 }
 
 /** Words for the token, e.g. "SNV, 1st derivative (SG 15, order 2)". */
 export function describePreprocess(token) {
-  const parsed = parsePreprocess(token);
-  if (!parsed || (!parsed.scatter && !parsed.sg)) return "no preprocessing";
-  return [
-    ...(parsed.scatter ? [parsed.scatter.toUpperCase()] : []),
-    ...(parsed.sg ? [`${parsed.sg.derivative === 1 ? "1st" : "2nd"} derivative (SG ${parsed.sg.window}, order ${parsed.sg.order})`] : []),
-  ].join(", ");
+  const chain = parsePreprocess(token);
+  const steps = chain ? SLOTS.flatMap((slot) => (chain[slot] ? [chain[slot]] : [])) : [];
+  if (!steps.length) return "no preprocessing";
+  return steps.map(stepWords).join(", ");
 }
+
+/** Whether the token is one the first grammar (before the preprocessing card) reads: a page from then can open it. */
+export function isFirstGrammarToken(token) {
+  const chain = parsePreprocess(token);
+  if (!chain || chain.baseline || chain.scaling) return false;
+  if (chain.scatter && chain.scatter.method !== "snv" && chain.scatter.method !== "msc") return false;
+  const f = chain.filter;
+  return !f || (f.method === "sg" && f.order === 2 && f.derivative >= 1);
+}
+
+/** The page's regression models: PLS1 (the default) and PCR, as patworks.js names them for crossValidateModel. */
+export const MODELS = Object.freeze(["pls", "pcr"]);
+export const isModelKind = (value) => MODELS.includes(value);
+const modelKind = (value) => {
+  if (value === undefined || value === null) return "pls";
+  if (!isModelKind(value)) throw new Error(`Unknown model "${value}".`);
+  return value;
+};
+/** The rank an engine TooManyComponents error names, or null. */
+const rankIn = (error) => {
+  const m = /numerical rank \((\d+)\)/.exec(String(error?.message ?? error));
+  return m ? Number(m[1]) : null;
+};
 
 /** Confidence of the outlier limits shown in the page. */
 export const OUTLIER_CONFIDENCE = 0.95;
@@ -177,6 +368,7 @@ export function keptRanges(axis, excluded) {
  * Run the whole analysis.
  *
  * settings: {
+ *   model              "pls" (default) or "pcr": the regression model
  *   first, last        column window, half-open, 0-based
  *   preprocess         a preprocessing token (see parsePreprocess)
  *   ranges             null, or the axis values kept inside the window as
@@ -186,7 +378,8 @@ export function keptRanges(axis, excluded) {
  *                      of the cross-validation; they are predicted, scored
  *                      and projected as new samples
  *   cv                 { method: "venetian"|"contiguous"|"kfold"|"loo", folds, blockSize, seed }
- *   maxComponents      largest PLS model tried
+ *   maxComponents      largest model tried (PLS latent variables or PCR
+ *                      principal components)
  *   numComponents      "auto" (lowest RMSECV) or a number
  *   pcaComponents      PCA components kept
  *   pcaSolver          PCA's Solver: "auto" (default) or "full" (the exact
@@ -237,7 +430,8 @@ export function analyze(wasm, study, settings) {
   // there) and applied to the test rows. Cross-validation refits it per fold.
   // Excluded variable ranges: a RangeSelector after the preprocessing, so
   // derivatives and scatter corrections still see whole spectra.
-  const steps = [...preprocessSteps(settings.preprocess), ...(settings.ranges?.length ? [{ step: "RangeSelector", Ranges: settings.ranges }] : [])];
+  // The RangeSelector goes before any scaling (see preprocessCalls).
+  const steps = preprocessSteps(settings.preprocess, settings.ranges);
   const stepsJson = JSON.stringify(steps);
   // Engine errors name a row of the block they came from; name the sample.
   const named = (block, ids, prefix) => (error) => {
@@ -251,17 +445,37 @@ export function analyze(wasm, study, settings) {
   let outOk = excludedRows.map((_, k) => k);
   let XOut = rawOut;
   const outNotes = [];
-  if (steps.length) {
+  // Two stages: the leading row-wise steps (each output row depends on its
+  // own spectrum alone: the baselines, SNV, RNV, the derivatives, the
+  // RangeSelector), then the rest (steps that learn from the calibration
+  // rows, and whatever follows them). The cross-validation below takes the
+  // output of the first stage with the steps of the second: the engine
+  // applies leading row-wise steps once to all rows anyway, so the numbers
+  // are the same bit for bit, and a slow baseline runs once, not twice.
+  const rowwise = steps.length ? wasm.rowwiseSteps(stepsJson) : new Uint8Array(0);
+  let lead = 0;
+  while (lead < steps.length && rowwise[lead]) lead++;
+  const stages = [steps.slice(0, lead), steps.slice(lead)].filter((stage) => stage.length);
+  let cvInput = { stepsJson, X: raw, cols: width, axis: windowAxis };
+  let stageAxis = windowAxis;
+  // Excluded rows still in the chain, as row-major spectra of the current stage.
+  let outRows = excludedRows.map((_, k) => rawOut.subarray(k * width, (k + 1) * width));
+  for (const [s, stage] of stages.entries()) {
+    const json = JSON.stringify(stage);
     let pre;
     try {
-      pre = wasm.Preprocessor.fit(stepsJson, raw, n, width, windowAxis);
+      pre = wasm.Preprocessor.fit(json, X, n, p, stageAxis);
     } catch (error) {
       throw named("calibration", curated ? calIds(included) : study.cal.ids, "C")(error);
     }
     try {
+      const cols = pre.outputColumns;
+      if (cols !== p) {
+        const stageKept = pre.kept;
+        kept = Int32Array.from(stageKept, (j) => (kept ? kept[j] : j));
+      }
       X = pre.transformed;
-      p = pre.outputColumns;
-      if (p !== width) kept = Int32Array.from(pre.kept);
+      stageAxis = Float64Array.from(pre.axis);
       if (nTest) {
         try {
           XTest = pre.transform(XTest, nTest);
@@ -272,23 +486,30 @@ export function analyze(wasm, study, settings) {
       if (nOut) {
         // One at a time, so that one excluded spectrum the chain cannot take
         // (such as a flat one before SNV) does not stop the others.
-        const rowsOut = [];
-        outOk = [];
-        excludedRows.forEach((row, k) => {
+        const okNow = [];
+        const rowsNow = [];
+        outOk.forEach((k, j) => {
           try {
-            rowsOut.push(pre.transform(rawOut.subarray(k * width, (k + 1) * width), 1));
-            outOk.push(k);
+            rowsNow.push(pre.transform(outRows[j], 1));
+            okNow.push(k);
           } catch (error) {
-            const id = calIds([row])[0];
+            const id = calIds([excludedRows[k]])[0];
             outNotes.push({ id, message: String(error?.message ?? error).replace(/row \d+ \(0-based\)/, `excluded sample ${id}`) });
           }
         });
-        XOut = new Float64Array(outOk.length * p);
-        rowsOut.forEach((values, k) => XOut.set(values, k * p));
+        outOk = okNow;
+        outRows = rowsNow;
       }
+      p = cols;
+      // The first stage done, cross-validation starts from its output.
+      if (s === 0 && lead > 0) cvInput = { stepsJson: JSON.stringify(steps.slice(lead)), X, cols: p, axis: stageAxis };
     } finally {
       pre.free();
     }
+  }
+  if (stages.length && nOut) {
+    XOut = new Float64Array(outOk.length * p);
+    outRows.forEach((values, k) => XOut.set(values, k * p));
   }
   const axis = kept ? Float64Array.from(kept, (j) => windowAxis[j]) : windowAxis;
   const nOk = outOk.length;
@@ -308,9 +529,27 @@ export function analyze(wasm, study, settings) {
   const { method, folds, blockSize, seed } = settings.cv;
   const foldIds = wasm.makeFoldIds(n, method, folds, blockSize, seed);
   const limit = componentLimit(foldIds, p);
-  const maxComponents = Math.min(settings.maxComponents, limit);
+  let maxComponents = Math.min(settings.maxComponents, limit);
+  const kind = modelKind(settings.model);
 
-  const cvOut = wasm.crossValidatePipeline(stepsJson, raw, y, n, width, windowAxis, foldIds, maxComponents, false);
+  // The engine's fold loop, as patworks.js crossValidate calls it: steps
+  // that learn from the data (MSC, EMSC, the scalers) and the model's
+  // centring are fitted inside every training fold. PCR refuses more
+  // components than the numerical rank of a training fold (after SNV, for
+  // example, a narrow window has rank one below its variable count): the
+  // curve then stops at that rank, which the engine names.
+  let rankLimit = null;
+  const crossValidate = (count) => wasm.crossValidateModel(cvInput.stepsJson, kind, cvInput.X, y, n, cvInput.cols, cvInput.axis, foldIds, count, true, false);
+  let cvOut;
+  try {
+    cvOut = crossValidate(maxComponents);
+  } catch (error) {
+    const rank = kind === "pcr" ? rankIn(error) : null;
+    if (!rank || rank >= maxComponents) throw error;
+    rankLimit = rank;
+    maxComponents = rank;
+    cvOut = crossValidate(maxComponents);
+  }
   const outOfFold = rows(cvOut.outOfFoldPredictions, maxComponents, n);
   const cv = {
     foldIds: curated ? (() => {
@@ -331,7 +570,8 @@ export function analyze(wasm, study, settings) {
 
   const numComponents =
     settings.numComponents === "auto" ? cv.best : Math.max(1, Math.min(settings.numComponents, maxComponents));
-  const model = wasm.PlsModel.fit(X, y, n, p, maxComponents, false);
+  const fitModel = (count) => (kind === "pcr" ? wasm.PcrModel.fit(X, y, n, p, count, true, false) : wasm.PlsModel.fit(X, y, n, p, count, false));
+  const model = fitModel(maxComponents);
   const fitted = rows(model.predictAll(X, n), maxComponents, n);
   // Without test rows there is nothing to predict: empty rows, NaN metrics.
   const predicted = nTest ? rows(model.predictAll(XTest, nTest), maxComponents, nTest) : rows(new Float64Array(0), maxComponents, 0);
@@ -343,10 +583,16 @@ export function analyze(wasm, study, settings) {
     if (outPredicted) outOk.forEach((k, j) => (all[excludedRows[k]] = outPredicted[a][j]));
     return all;
   });
+  // PCR: the share of the y variance its calibration fit explains is its
+  // calibration R² (as PLS's explainedY), one increment per component.
+  const r2Cal = kind === "pcr" ? fitted.map((row) => wasm.regressionMetrics(y, row)[1]) : null;
+  // `pls` holds the regression model on screen, PLS or PCR (`model`).
   const pls = {
+    model: kind,
+    rankLimit,
     maxComponents,
     numComponents,
-    maxStableComponents: model.maxStableComponents,
+    maxStableComponents: kind === "pls" ? model.maxStableComponents : null,
     fitted,
     predicted,
     excludedPredicted,
@@ -355,16 +601,17 @@ export function analyze(wasm, study, settings) {
     biasTest: Float64Array.from(testMetrics, (m) => m[2]),
     coef: model.coef(numComponents),
     intercept: model.intercept(numComponents),
-    explainedX: model.explainedX,
-    explainedY: model.explainedY,
+    explainedX: kind === "pcr" ? Float64Array.from(model.explainedVarianceRatio) : model.explainedX,
+    explainedY: kind === "pcr" ? Float64Array.from(r2Cal, (r2, a) => r2 - (a ? r2Cal[a - 1] : 0)) : model.explainedY,
   };
   model.free();
   lap("pls");
 
   // Outlier statistics of the chosen model (PATworks sampleDiagnostics'
   // T², Q and DModX): calibration rows as the model's own rows, test rows
-  // and excluded rows as new samples; limits at 95 %. VIP of the same model.
-  const chosen = wasm.PlsModel.fit(X, y, n, p, numComponents, false);
+  // and excluded rows as new samples; limits at 95 %. A PCR's are those of
+  // the PCA of the spectra it regresses on. VIP of the same model (PLS only).
+  const chosen = fitModel(numComponents);
   const other = new Float64Array((nTest + nOk) * p);
   if (nTest) other.set(XTest);
   if (nOk) other.set(XOut, nTest * p);
@@ -386,9 +633,13 @@ export function analyze(wasm, study, settings) {
     limits: { t2: t2Limit, t2Calibration: t2CalibrationLimit, q: qLimit, qChiSquare: qChiSquareLimit, qPercentile: qPercentileLimit, dmodx: dmodxLimit },
   };
   diagnostics.free();
-  const vipOut = chosen.vip(1);
-  pls.vip = Float64Array.from(vipOut.scores);
-  vipOut.free();
+  if (kind === "pls") {
+    const vipOut = chosen.vip(1);
+    pls.vip = Float64Array.from(vipOut.scores);
+    vipOut.free();
+  } else {
+    pls.vip = null;
+  }
   chosen.free();
   lap("outliers");
 
