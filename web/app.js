@@ -6,7 +6,7 @@
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { analyze, prepareStudy, nearestIndex } from "./analysis.js";
-import { Chart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
+import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
 
 const MAX_COMPONENTS = 10;
@@ -59,6 +59,12 @@ const idOf = (set, index) => `${set === "cal" ? "C" : "T"}${index + 1}`;
 const beerName = (set, index) => `${setName(set)} beer ${idOf(set, index)}`;
 const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
 const testHidden = () => state.blind && !state.revealed;
+/**
+ * The settings of the model on screen. While a newer fit is pending, `state`
+ * already holds the new settings; everything that describes, saves or
+ * reproduces the displayed numbers reads these instead.
+ */
+const displayed = () => result?.request ?? state;
 // Sets whose reference values (outcomes) may be shown.
 const outcomeSets = () => (testHidden() ? ["cal"] : ["cal", "test"]);
 const extractOf = (set, index) => (set === "cal" ? study.cal.y[index] : testHidden() ? NaN : study.test.y[index]);
@@ -156,13 +162,15 @@ function select(item) {
 // ---------------------------------------------------------------- blind mode
 
 function modelKey() {
-  return [state.preprocess, state.from, state.to, state.cvMethod, result.cv.numFolds, state.cvMethod === "kfold" ? state.seed : "", result.pls.numComponents].join("|");
+  const shown = displayed();
+  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents].join("|");
 }
 
 function modelText() {
+  const shown = displayed();
   const lv = result.pls.numComponents;
-  const design = state.cvMethod === "loo" ? "leave-one-out" : `${CV_LABELS[state.cvMethod]} (${result.cv.numFolds} folds)`;
-  return `${state.preprocess === "snv" ? "SNV" : "no preprocessing"}, ${state.from}–${state.to} nm, ${lv} LV, ${design}`;
+  const design = shown.cvMethod === "loo" ? "leave-one-out" : `${CV_LABELS[shown.cvMethod]} (${result.cv.numFolds} folds)`;
+  return `${shown.preprocess === "snv" ? "SNV" : "no preprocessing"}, ${shown.from}–${shown.to} nm, ${lv} LV, ${design}`;
 }
 
 /** Range of the extract colour scale: calibration only while the test set is blind. */
@@ -233,18 +241,20 @@ function saveExposures() {
 }
 
 function logExposure(how) {
+  if (!result) return; // nothing has been shown yet
   state.exposures.push({ at: new Date().toISOString(), how, model: modelText(), key: modelKey() });
   saveExposures();
 }
 
 /** Once a blind session has begun, log every model whose test results are shown. */
-let exposureReason = null; // set while a saved analysis is being opened
+const exposureReasons = new Map(); // revision -> why its result was shown
 
 function recordExposure() {
   if (!state.audit || testHidden()) return;
   const last = state.exposures[state.exposures.length - 1];
   if (last && last.key === modelKey()) return;
-  logExposure(exposureReason ?? (state.exposures.some((entry) => entry.how === "locked") ? "seen after locking" : "seen without locking"));
+  const reason = exposureReasons.get(result.request?.revision);
+  logExposure(reason ?? (state.exposures.some((entry) => entry.how === "locked") ? "seen after locking" : "seen without locking"));
 }
 
 function lockAndReveal() {
@@ -360,25 +370,168 @@ function updateSelection() {
 
 // ---------------------------------------------------------------- compute
 
-function compute() {
+// The numerical work runs in a dedicated worker (engine-worker.js), so the
+// page stays responsive; if a worker cannot start, the same code runs here.
+// One request is in the worker at a time: newer requests wait, and requests
+// overtaken by a newer one are dropped before they are computed.
+const engine = { worker: null, busy: false, waiting: new Map(), posted: 0, timer: null };
+let drawnResults = 0;
+const WATCHDOG_MS = 120000;
+let revision = 0;
+let staleTimer = null;
+
+class Superseded extends Error {}
+
+function startEngine() {
+  return new Promise((resolve) => {
+    let worker;
+    try {
+      worker = new Worker(new URL("engine-worker.js", import.meta.url), { type: "module" });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const fail = () => {
+      clearTimeout(timer);
+      worker.terminate();
+      resolve(false);
+    };
+    const timer = setTimeout(fail, 15000);
+    worker.onerror = (event) => {
+      event.preventDefault?.();
+      fail();
+    };
+    worker.onmessage = ({ data }) => {
+      if (data?.type !== "ready") return fail();
+      clearTimeout(timer);
+      engine.worker = worker;
+      worker.onmessage = onEngineMessage;
+      worker.onerror = (event) => {
+        event.preventDefault?.();
+        abandonWorker();
+      };
+      resolve(true);
+    };
+    worker.postMessage({ type: "study", study: { axis: study.axis, cal: study.cal, test: study.test } });
+  });
+}
+
+/**
+ * The worker died or stopped answering (for example out of memory): compute on
+ * this page from now on, starting with the latest waiting request.
+ */
+function abandonWorker() {
+  clearTimeout(engine.timer);
+  engine.worker?.terminate();
+  engine.worker = null;
+  engine.busy = false;
+  if (!engine.waiting.size) return;
+  const latest = Math.max(...engine.waiting.keys());
+  for (const [key, waiting] of engine.waiting) {
+    if (key === latest) {
+      try {
+        waiting.resolve({ ...analyze(wasm, study, waiting.settings), where: "page" });
+      } catch (error) {
+        waiting.reject(error);
+      }
+    } else waiting.reject(new Superseded());
+  }
+  engine.waiting.clear();
+}
+
+function dispatchLatest() {
+  if (engine.busy || !engine.worker || !engine.waiting.size) return;
+  const latest = Math.max(...engine.waiting.keys());
+  for (const [key, waiting] of engine.waiting) {
+    if (key < latest) {
+      waiting.reject(new Superseded());
+      engine.waiting.delete(key);
+    }
+  }
+  engine.busy = true;
+  engine.posted++;
+  engine.worker.postMessage({ type: "analyze", revision: latest, settings: engine.waiting.get(latest).settings });
+  clearTimeout(engine.timer);
+  engine.timer = setTimeout(abandonWorker, WATCHDOG_MS);
+}
+
+function onEngineMessage({ data }) {
+  clearTimeout(engine.timer);
+  engine.busy = false;
+  const waiting = engine.waiting.get(data?.revision);
+  if (waiting) {
+    engine.waiting.delete(data.revision);
+    if (data.type === "result") waiting.resolve(data.result);
+    else waiting.reject(new Error(data?.message ?? "The computation failed."));
+  }
+  dispatchLatest();
+}
+
+function runAnalysis(settings, mine) {
+  if (!engine.worker) return Promise.resolve().then(() => ({ ...analyze(wasm, study, settings), where: "page" }));
+  return new Promise((resolve, reject) => {
+    engine.waiting.set(mine, { resolve, reject, settings });
+    dispatchLatest();
+  });
+}
+
+/** Busy: flagged at once (for automated checks), shown as stale after 150 ms. */
+function setBusy(on) {
+  clearTimeout(staleTimer);
+  if (on) {
+    document.body.dataset.busy = "1";
+    staleTimer = setTimeout(() => $("app").classList.add("stale"), 150);
+  } else {
+    delete document.body.dataset.busy;
+    $("app").classList.remove("stale");
+  }
+}
+
+/**
+ * Fit the model for the current settings. Resolves true when its result is on
+ * screen, false when it could not be fitted, "superseded" when newer
+ * settings overtook it.
+ */
+async function compute() {
   const first = nearestIndex(study.axis, state.from);
   const last = nearestIndex(study.axis, state.to) + 1;
+  const settings = {
+    first,
+    last,
+    preprocess: state.preprocess,
+    cv: { method: state.cvMethod, folds: state.folds, blockSize: 1, seed: state.seed },
+    maxComponents: MAX_COMPONENTS,
+    numComponents: state.lv,
+    pcaComponents: PCA_COMPONENTS,
+  };
+  const mine = ++revision;
+  const request = {
+    preprocess: state.preprocess,
+    from: state.from,
+    to: state.to,
+    cvMethod: state.cvMethod,
+    folds: state.folds,
+    seed: state.seed,
+    lv: state.lv,
+    revision: mine,
+  };
+  setBusy(true);
+  let next;
   try {
-    result = analyze(wasm, study, {
-      first,
-      last,
-      preprocess: state.preprocess,
-      cv: { method: state.cvMethod, folds: state.folds, blockSize: 1, seed: state.seed },
-      maxComponents: MAX_COMPONENTS,
-      numComponents: state.lv,
-      pcaComponents: PCA_COMPONENTS,
-    });
-    showError(null);
+    next = await runAnalysis(settings, mine);
   } catch (error) {
+    if (mine !== revision || error instanceof Superseded) return "superseded";
+    setBusy(false);
     showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
     return false;
   }
+  if (mine !== revision) return "superseded";
+  result = next;
+  result.request = request;
+  drawnResults++;
+  showError(null);
   update();
+  setBusy(false);
   window.claude?.hot?.snapshot?.(() => ({ ...state }));
   return true;
 }
@@ -392,24 +545,25 @@ function compute() {
  * sits next to it); otherwise the absolute address (for a browser console).
  */
 function analysisCode({ relative = false } = {}) {
+  const shown = displayed();
   const lv = result.pls.numComponents;
   const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
-  const steps = [...(state.preprocess === "snv" ? ["pw.snv()"] : []), `pw.pls({ components: ${lv}, scale: false })`];
+  const steps = [...(shown.preprocess === "snv" ? ["pw.snv()"] : []), `pw.pls({ components: ${lv}, scale: false })`];
   const cv =
-    state.cvMethod === "loo"
+    shown.cvMethod === "loo"
       ? `{ method: "loo" }`
-      : state.cvMethod === "kfold"
-        ? `{ method: "kfold", folds: ${result.cv.numFolds}, seed: ${state.seed} }`
-        : `{ method: "${state.cvMethod}", folds: ${result.cv.numFolds}${state.cvMethod === "venetian" ? ", blockSize: 1" : ""} }`;
+      : shown.cvMethod === "kfold"
+        ? `{ method: "kfold", folds: ${result.cv.numFolds}, seed: ${shown.seed} }`
+        : `{ method: "${shown.cvMethod}", folds: ${result.cv.numFolds}${shown.cvMethod === "venetian" ? ", blockSize: 1" : ""} }`;
   const chosen =
-    state.lv === "auto"
+    shown.lv === "auto"
       ? `// ${lv} latent variables: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
       : `// ${lv} latent variables, chosen by hand.`;
   return [
-    `// PATworks: ${state.preprocess === "snv" ? "SNV, " : ""}PLS1, ${state.from}-${state.to} nm, ${CV_LABELS[state.cvMethod]} cross-validation.`,
+    `// PATworks: ${shown.preprocess === "snv" ? "SNV, " : ""}PLS1, ${shown.from}-${shown.to} nm, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
-    `const beer = (await pw.datasets.load("beer")).window(${state.from}, ${state.to});`,
+    `const beer = (await pw.datasets.load("beer")).window(${shown.from}, ${shown.to});`,
     `const cal = beer.role("calibration");`,
     `const test = beer.role("test");`,
     ``,
@@ -427,25 +581,28 @@ function analysisCode({ relative = false } = {}) {
 }
 
 function templateFor(lv) {
-  const steps = [...(state.preprocess === "snv" ? [pw.snv()] : []), pw.pls({ components: lv, scale: false })];
+  const shown = displayed();
+  const steps = [...(shown.preprocess === "snv" ? [pw.snv()] : []), pw.pls({ components: lv, scale: false })];
   return pw.pipeline(...steps);
 }
 
 function cvOptions() {
-  if (state.cvMethod === "loo") return { method: "loo" };
-  if (state.cvMethod === "kfold") return { method: "kfold", folds: result.cv.numFolds, seed: state.seed };
-  return { method: state.cvMethod, folds: result.cv.numFolds, blockSize: 1 };
+  const shown = displayed();
+  if (shown.cvMethod === "loo") return { method: "loo" };
+  if (shown.cvMethod === "kfold") return { method: "kfold", folds: result.cv.numFolds, seed: shown.seed };
+  return { method: shown.cvMethod, folds: result.cv.numFolds, blockSize: 1 };
 }
 
 function updateCode() {
+  const shown = displayed();
   $("code").textContent = analysisCode();
-  const beer = studyDataset.window(state.from, state.to);
+  const beer = studyDataset.window(shown.from, shown.to);
   const lv = result.pls.numComponents;
   const recipe = pw.recipe({
     study: beer,
-    window: [state.from, state.to],
+    window: [shown.from, shown.to],
     template: templateFor(lv),
-    validation: { ...cvOptions(), selection: state.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
+    validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
   });
   if (state.audit) {
     recipe.confirmation = {
@@ -491,6 +648,7 @@ const ANALYSIS_SCHEMA = "patworks.analysis";
 
 /** Everything needed to rebuild the analysis on screen, and its results. */
 function analysisFile() {
+  const shown = displayed();
   const lv = result.pls.numComponents;
   const hidden = testHidden();
   return {
@@ -500,13 +658,13 @@ function analysisFile() {
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: { name: studyDataset.name, sha256: studyDataset.source.sha256 },
     settings: {
-      preprocess: state.preprocess,
-      from: state.from,
-      to: state.to,
-      cvMethod: state.cvMethod,
-      folds: state.folds,
-      seed: state.seed,
-      lv: state.lv,
+      preprocess: shown.preprocess,
+      from: shown.from,
+      to: shown.to,
+      cvMethod: shown.cvMethod,
+      folds: shown.folds,
+      seed: shown.seed,
+      lv: shown.lv,
       numComponents: lv,
       pcX: state.pcX,
       pcY: state.pcY,
@@ -541,6 +699,10 @@ function download(name, text, type) {
 }
 
 function saveAnalysis() {
+  if (!result) {
+    $("file-status").textContent = "Still computing; try again in a moment.";
+    return;
+  }
   const now = new Date();
   const two = (value) => String(value).padStart(2, "0");
   const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
@@ -615,17 +777,21 @@ async function openAnalysis(file) {
   if (typeof saved.script === "string" && saved.script.length <= 200000) setScript(saved.script);
   else if (saved.script != null) ignored.push("script");
 
-  exposureReason = "shown by opening a saved analysis";
-  let fitted;
-  try {
-    fitted = setWindow(state.from, state.to);
-  } finally {
-    exposureReason = null;
+  // Blind bookkeeping first: it must hold even if the fit is overtaken.
+  if (testHidden()) concealOutputs();
+  saveExposures();
+  updateBlind();
+  const fitting = setWindow(state.from, state.to);
+  exposureReasons.set(revision, "shown by opening a saved analysis");
+  const fitted = await fitting;
+  if (fitted === "superseded") {
+    status.textContent = `Opened ${file.name}, but the settings were changed before it was fitted; nothing was compared.`;
+    return;
   }
   if (!fitted) {
     // The saved settings could not be fitted: go back to what was on screen.
     Object.assign(state, previous);
-    setWindow(state.from, state.to);
+    await setWindow(state.from, state.to);
     status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
     return;
   }
@@ -684,9 +850,11 @@ function predictionsCsv() {
 }
 
 function downloadCsv() {
-  const design = state.cvMethod === "loo" ? "loo" : `${state.cvMethod}${result.cv.numFolds}${state.cvMethod === "kfold" ? `-seed${state.seed}` : ""}`;
+  if (!result) return;
+  const shown = displayed();
+  const design = shown.cvMethod === "loo" ? "loo" : `${shown.cvMethod}${result.cv.numFolds}${shown.cvMethod === "kfold" ? `-seed${shown.seed}` : ""}`;
   download(
-    `patworks-beer-${state.preprocess}-${result.pls.numComponents}lv-${state.from}-${state.to}nm-${design}` +
+    `patworks-beer-${shown.preprocess}-${result.pls.numComponents}lv-${shown.from}-${shown.to}nm-${design}` +
       `${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}.csv`,
     predictionsCsv(),
     "text/csv",
@@ -720,12 +888,17 @@ function settingsFromAddress() {
 async function runCode() {
   const status = $("code-status");
   status.className = "code-status";
+  if (!result) {
+    status.textContent = "Still computing; try again in a moment.";
+    return;
+  }
   status.textContent = "Running…";
+  const model = displayed();
   const lv = result.pls.numComponents;
   const shown = result;
   try {
     const start = performance.now();
-    const beer = (await pw.datasets.load("beer")).window(state.from, state.to);
+    const beer = (await pw.datasets.load("beer")).window(model.from, model.to);
     const cal = beer.role("calibration");
     const test = beer.role("test");
     const template = templateFor(lv);
@@ -771,20 +944,22 @@ function setWindow(from, to) {
 // ---------------------------------------------------------------- update
 
 function update() {
+  const shown = displayed();
+  if (!result) return;
   const { cv, pls, pca, timings } = result;
   const lv = pls.numComponents;
   const t = (key) => timings[key].toFixed(1);
   $("engine").textContent =
-    `Computed in ${t("total")} ms: CV ${t("crossValidation")}, PLS ${t("pls")}, PCA ${t("pca")} · patworks-wasm ${wasm.version()}` +
+    `Computed in ${t("total")} ms ${result.where === "worker" ? "in a worker" : "on the page"}: CV ${t("crossValidation")}, PLS ${t("pls")}, PCA ${t("pca")} · patworks-wasm ${wasm.version()}` +
     (buildId ? ` · build ${buildId}` : "");
 
   $("tile-lv").textContent = String(lv);
   $("tile-lv-note").textContent =
-    state.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : `set by you; lowest RMSECV at ${cv.best}`;
+    shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : `set by you; lowest RMSECV at ${cv.best}`;
   $("tile-rmsec").textContent = fixed(cv.rmsec[lv - 1]);
   $("tile-rmsecv").textContent = fixed(cv.rmsecv[lv - 1]);
   $("tile-rmsecv-note").textContent =
-    state.cvMethod === "loo" ? "% Plato, leave-one-out" : `% Plato, ${cv.numFolds} ${CV_LABELS[state.cvMethod]}`;
+    shown.cvMethod === "loo" ? "% Plato, leave-one-out" : `% Plato, ${cv.numFolds} ${CV_LABELS[shown.cvMethod]}`;
   recordExposure();
   extractRange = outcomeRange();
   const hidden = testHidden();
@@ -793,18 +968,18 @@ function update() {
   $("tile-bias").textContent = hidden ? "blind: lock the model to see" : `bias ${signed(pls.biasTest[lv - 1])} % Plato`;
   updateBlind();
 
-  const corrected = state.preprocess === "snv" ? "SNV-corrected" : "raw";
+  const corrected = shown.preprocess === "snv" ? "SNV-corrected" : "raw";
   $("predicted-hint").textContent =
     `${lv} latent variable${lv > 1 ? "s" : ""}. Each calibration beer is predicted by a model that did not see it.`;
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
   $("pca-hint").textContent =
     `Coloured by original extract. These two components hold ${share.toFixed(1)} % of the variance of the ${corrected} spectra.`;
   $("coef-hint").textContent =
-    `${lv} latent variable${lv > 1 ? "s" : ""}, applied to the ${corrected} spectra, ${state.from}–${state.to} nm.`;
+    `${lv} latent variable${lv > 1 ? "s" : ""}, applied to the ${corrected} spectra, ${shown.from}–${shown.to} nm.`;
   $("spectra-hint").textContent =
     state.view === "raw"
       ? "Drag across the plot to choose the wavelength window. Double-click for the full range. Above about 1330 nm water absorbs nearly all the light."
-      : `What the model sees: ${result.p} variables, ${state.from}–${state.to} nm, ${corrected}. Drag to narrow the window; double-click for the full range.`;
+      : `What the model sees: ${result.p} variables, ${shown.from}–${shown.to} nm, ${corrected}. Drag to narrow the window; double-click for the full range.`;
 
   if (hidden) {
     $("share-hint").textContent = "Blind: which test beers drive the error is hidden until you lock the model.";
@@ -1459,6 +1634,19 @@ function renderAll() {
 
 function createCharts() {
   const unit = "% Plato";
+  // Charts can paint before the worker's first result: draw nothing until then.
+  const Chart = class extends BaseChart {
+    constructor(canvas, options) {
+      const guarded = { ...options };
+      for (const key of ["draw", "overlay", "onMove", "onClick"]) {
+        if (typeof options[key] === "function") guarded[key] = (...args) => (result ? options[key](...args) : undefined);
+      }
+      for (const key of ["xLabel", "yLabel"]) {
+        if (typeof options[key] === "function") guarded[key] = () => (result ? options[key]() : "");
+      }
+      super(canvas, guarded);
+    }
+  };
   charts.spectra = new Chart($("chart-spectra"), {
     xLabel: "Wavelength (nm)",
     yLabel: () => (state.view === "model" && state.preprocess === "snv" ? "SNV intensity" : "Absorbance"),
@@ -1673,7 +1861,10 @@ async function start(saved) {
   try {
     createCharts();
     bindControls();
-    setWindow(state.from, state.to); // snaps the window to the axis, then fits
+    // The worker starts in the background; the first fit runs here, so the
+    // page shows results without waiting for it.
+    startEngine();
+    await setWindow(state.from, state.to); // snaps the window to the axis, then fits
     let storedScript = null;
     try {
       storedScript = localStorage.getItem(SCRIPT_STORE);
@@ -1709,6 +1900,7 @@ async function start(saved) {
   // beer is drawn in a chart, and what is on screen.
   globalThis.patworksPage = {
     state: () => structuredClone(state),
+    engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null }),
     point(chartName, set, index) {
       const chart = charts[chartName];
       const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints }[chartName]?.();

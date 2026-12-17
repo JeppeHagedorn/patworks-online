@@ -167,6 +167,8 @@ th { color: var(--ink-2); font-weight: 500; border-bottom: 1px solid var(--grid)
 th:first-child, td:first-child { text-align: left; }
 tr.selected td { font-weight: 600; color: var(--accent); }
 
+/* Results being recomputed: shown, but visibly out of date. */
+main.stale .tiles, main.stale canvas, main.stale .share-list { opacity: 0.55; transition: opacity 0.15s; }
 .blind-status { padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--ink-2); }
 .blind-status.active { border-color: var(--accent); }
 .blind-status strong { color: var(--ink); font-weight: 600; }

@@ -1,0 +1,30 @@
+// The page's numerical worker: runs analysis.js and the WebAssembly engine
+// away from the page thread, so the page stays responsive while it computes.
+// The page sends the study once, then one request per change of settings,
+// each with a revision number; the worker answers every request in order and
+// the page drops answers that a newer request has overtaken.
+
+import init, * as wasm from "./pkg/patworks_wasm.js";
+import { analyze } from "./analysis.js";
+
+let study = null;
+const ready = init();
+
+self.onmessage = async ({ data }) => {
+  try {
+    await ready;
+    if (data.type === "study") {
+      study = data.study;
+      self.postMessage({ type: "ready", engine: wasm.version() });
+      return;
+    }
+    if (data.type === "analyze") {
+      if (!study) throw new Error("The study has not been sent to the worker.");
+      const result = analyze(wasm, study, data.settings);
+      result.where = "worker";
+      self.postMessage({ type: "result", revision: data.revision, result });
+    }
+  } catch (error) {
+    self.postMessage({ type: "error", revision: data?.revision ?? null, message: error?.message ?? String(error) });
+  }
+};

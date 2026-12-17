@@ -21,7 +21,7 @@ interactive plots.
 | A larger real study? | Glucose (786 × 2729, five runs held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus run-weighted RMSE reversal of Appendix A3 is reproduced. About 0.5 s in WebAssembly under Node. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
 | How big is it? | 88 kB of WebAssembly (34 kB gzipped) and 37 kB of generated bindings. No runtime dependencies. |
-| Where does it stop scaling? | PCA. The full Jacobi SVD takes 0.9 s at 200 × 2000 and 7.6 s at 500 × 2000. PLS cross-validation stays under 0.4 s at 1000 × 2000. |
+| Where does it stop scaling? | PCA. With the QR-preconditioned Jacobi SVD, PCA takes 4 ms on beer, 0.14 s at 200 × 2000, 2.9 s at 500 × 2000 and 23 s at 1000 × 2000 in WebAssembly (it was 11 ms, 0.9 s, 7.6 s and 41 s). PLS cross-validation stays under 0.4 s at 1000 × 2000. The page computes in a dedicated worker, so it stays usable while it waits. |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
 reference fixtures (the oracles its own test suite uses) and on reading the
@@ -123,11 +123,28 @@ NaN); a disposed model refuses to predict (`STALE_HANDLE`). `resolveSplit`
 fills every split default, and `crossValidate` and the recipe record the
 resolved values. `fitted.coef` and `fitted.intercept` apply to the
 preprocessed spectra.
-Calls return promises so the engine can move into a Web Worker without
-changing scripts; today they run on the calling thread. On the page,
+Calls return promises; they run on the thread that calls them (the script
+cell's worker, a page, or Node). On the page,
 *Reproduce this analysis from code* shows the script and a versioned recipe
 for the current settings, and *Run it here* makes the same calls and reports
 the largest difference from the plots.
+
+The page itself fits through `web/analysis.js`, which computes every number
+of latent variables at once for the plots; `patworks.js` fits one model at a
+time. Both are thin layers over the same WebAssembly engine, and the checks
+hold them to the same numbers (*Run it here*, `check_wasm`, `check_page`), but
+they are two layers, not one.
+
+## Where the work happens
+
+The page's analysis runs in a dedicated Web Worker (`web/engine-worker.js`),
+off the page thread: the page keeps scrolling and responding while a model is
+fitted. Each change of settings is a request with a revision number; while
+one is computing, newer requests wait and only the latest is computed next,
+and an answer overtaken by newer settings is dropped. Results that are being
+recomputed are dimmed. The line under the title says whether the work ran "in
+a worker" or, where a worker cannot start, "on the page", which gives the same
+numbers. Nothing leaves the device either way.
 
 ## Script cell
 
@@ -253,7 +270,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page: `patworks.js` (public API), `analysis.js` (the page's pipeline), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
+| `web/` | The page: `patworks.js` (public API), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `pkg/` (built module), `data/beer.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

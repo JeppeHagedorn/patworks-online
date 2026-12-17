@@ -48,6 +48,35 @@ const check = (what, actual, wanted) => {
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+
+// The page computes in a worker, so a result arrives a little after the
+// action that asked for it. After every action, wait until the page is idle
+// (it flags itself with data-busy while a computation is outstanding).
+let idleTimeouts = 0;
+const idle = (target) =>
+  target.waitForFunction(() => !document.body?.dataset.busy, null, { timeout: 30000 }).catch((error) => {
+    // A closed page or a navigation is fine; a page that stays busy is a failure.
+    if (/Timeout/.test(String(error))) idleTimeouts++;
+  });
+const settleAfter = (proto, names, pageOf) => {
+  for (const name of names) {
+    const original = proto[name];
+    proto[name] = async function (...args) {
+      const value = await original.apply(this, args);
+      await idle(pageOf(this));
+      return value;
+    };
+  }
+};
+const actions = ["click", "tap", "check", "uncheck", "fill", "press", "selectOption", "setInputFiles", "dispatchEvent"];
+settleAfter(Object.getPrototypeOf(page.locator("body")), actions, (locator) => locator.page());
+settleAfter(Object.getPrototypeOf(page), ["click", "selectOption", "setInputFiles", "reload"], (p) => p);
+settleAfter(Object.getPrototypeOf(page.mouse), ["up"], function (mouse) {
+  return mouse._page ?? page;
+});
+settleAfter(Object.getPrototypeOf(page.touchscreen), ["tap"], function (touchscreen) {
+  return touchscreen._page ?? page;
+});
 const errors = [];
 const foreign = [];
 page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
@@ -98,6 +127,36 @@ const opened = Date.now();
 await ipad.goto(origin);
 await ipad.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 console.log(`     (iPad emulation: first result ${Date.now() - opened} ms after navigation; ${await ipad.textContent("#engine")})`);
+// The first fit runs on the page while the worker starts; later fits run in it.
+await ipad.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 20000 });
+await ipad.selectOption("#lv", "3");
+check(
+  "iPad: once started, the worker computes what is shown",
+  [(await ipad.evaluate(() => globalThis.patworksPage.engine())).where, /in a worker/.test(await ipad.textContent("#engine"))],
+  ["worker", true],
+);
+// A burst of changes without waiting: the worker computes the first and the
+// last only, and only the last is drawn.
+const before = await ipad.evaluate(() => globalThis.patworksPage.engine());
+await ipad.evaluate(() => {
+  const select = document.getElementById("lv");
+  for (const value of ["1", "2", "9", "5", "8", "6"]) {
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+  }
+});
+await idle(ipad);
+const after = await ipad.evaluate(() => globalThis.patworksPage.engine());
+check(
+  "iPad: a burst of six changes is computed twice and drawn once, ending on the last",
+  [after.posted - before.posted, after.drawn - before.drawn, await ipad.textContent("#tile-lv"), await ipad.inputValue("#lv")],
+  [2, 1, "6", "6"],
+);
+check(
+  "iPad: afterwards nothing is left busy or dimmed",
+  await ipad.evaluate(() => [Boolean(document.body.dataset.busy), document.getElementById("app").classList.contains("stale")]),
+  [false, false],
+);
 await ipad.selectOption("#lv", "4");
 check(
   "iPad: SNV, full range, 4 LV: RMSECV, RMSEP, R², bias",
@@ -379,6 +438,40 @@ check(
 await guardContext.close();
 await scriptContext.close();
 
+// Locking while a newer fit is pending logs the model whose results were on
+// screen at the lock, then the new one when it arrives.
+const raceContext = await browser.newContext();
+const race = await raceContext.newPage();
+race.on("pageerror", (error) => errors.push(`race: ${error.message}`));
+await race.goto(`${origin}/?blind=1&lv=4`);
+await race.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+await race.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 20000 });
+await race.evaluate(() => {
+  document.getElementById("preprocess-none").click(); // a new fit starts in the worker
+  document.getElementById("reveal").click(); // locked before it returns
+});
+await idle(race);
+const raceLog = await race.$$eval("#blind-status li", (items) => items.map((item) => item.textContent));
+check(
+  "blind: a lock during a pending fit logs the model on screen, then the new one",
+  [raceLog.length, /^SNV, 400–2250 nm, 4 LV.*: locked/.test(raceLog[0] ?? ""), /^no preprocessing, 400–2250 nm, 4 LV.*: seen after locking/.test(raceLog[1] ?? "")],
+  [2, true, true],
+);
+await raceContext.close();
+
+// Without a worker (blocked here), the page computes the same numbers itself.
+const noWorker = await browser.newPage();
+noWorker.on("pageerror", (error) => errors.push(`no worker: ${error.message}`));
+await noWorker.route("**/engine-worker.js", (route) => route.fulfill({ status: 404, body: "" }));
+await noWorker.goto(`${origin}/?lv=4`);
+await noWorker.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
+check(
+  "without a worker the page computes on its own thread, with the same result",
+  [/on the page/.test(await noWorker.textContent("#engine")), await noWorker.textContent("#tile-rmsep")],
+  [true, "0.792"],
+);
+await noWorker.close();
+
 // A file that fails to load must not leave a page stuck at "Starting".
 const broken = await browser.newPage();
 await broken.route("**/pkg/patworks_wasm.js", (route) => route.fulfill({ status: 404, body: "" }));
@@ -387,6 +480,7 @@ await broken.waitForSelector("#error:not([hidden])", { timeout: 25000 });
 check("a missing module shows a diagnostic", /could not start/.test(await broken.textContent("#error")), true);
 await broken.close();
 
+check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);
 await browser.close();
