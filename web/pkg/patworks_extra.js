@@ -753,6 +753,10 @@ function getArrayU8FromWasm0(ptr, len) {
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
 }
 
+function isLikeNone(x) {
+    return x === undefined || x === null;
+}
+
 function getArrayJsValueFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     const mem = getDataViewMemory0();
@@ -2175,18 +2179,24 @@ export class PcaModel {
     }
     /**
      * Fit `num_components` principal components to the rows of `x`.
+     * `solver` is PATworks' `Solver` option: `"full"` (the exact SVD only,
+     * for certified results) or `"auto"` (the default, also when left out:
+     * the fastest route whose error bound holds).
      * @param {Float64Array} x
      * @param {number} rows
      * @param {number} cols
      * @param {number} num_components
+     * @param {string | null} [solver]
      * @returns {PcaModel}
      */
-    static fit(x, rows, cols, num_components) {
+    static fit(x, rows, cols, num_components, solver) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
             const len0 = WASM_VECTOR_LEN;
-            wasm.pcamodel_fit(retptr, ptr0, len0, rows, cols, num_components);
+            var ptr1 = isLikeNone(solver) ? 0 : passStringToWasm0(solver, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            var len1 = WASM_VECTOR_LEN;
+            wasm.pcamodel_fit(retptr, ptr0, len0, rows, cols, num_components, ptr1, len1);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

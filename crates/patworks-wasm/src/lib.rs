@@ -238,10 +238,23 @@ pub struct PcaModel(core::Pca);
 #[wasm_bindgen]
 impl PcaModel {
     /// Fit `num_components` principal components to the rows of `x`.
-    pub fn fit(x: &[f64], rows: f64, cols: f64, num_components: f64) -> Result<PcaModel, JsError> {
+    /// `solver` is PATworks' `Solver` option: `"full"` (the exact SVD only,
+    /// for certified results) or `"auto"` (the default, also when left out:
+    /// the fastest route whose error bound holds).
+    pub fn fit(
+        x: &[f64],
+        rows: f64,
+        cols: f64,
+        num_components: f64,
+        solver: Option<String>,
+    ) -> Result<PcaModel, JsError> {
         let x = matrix_of(x, rows, cols)?;
         let count = whole("num_components", num_components, 1)?;
-        core::Pca::fit(&x, Some(count))
+        let solver = match solver {
+            Some(name) => core::PcaSolver::parse(&name).map_err(js_error)?,
+            None => core::PcaSolver::Auto,
+        };
+        core::Pca::fit_with(&x, Some(count), solver)
             .map(PcaModel)
             .map_err(js_error)
     }

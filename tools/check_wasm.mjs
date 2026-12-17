@@ -1350,6 +1350,49 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   check("…and the module still fits SNV-PLS afterwards", after.coef.length === cal.cols ? 0 : 1, 0);
   after.dispose();
 }
+// PCA's Solver option: "full" is the exact SVD only (PATworks' Solver), the
+// default "auto" may take the faster routes; left out it is "auto".
+{
+  console.log("\nPCA Solver option");
+  const [n, p] = [240, 700];
+  let state = 7;
+  const next = () => ((state = (state * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+  const factors = Array.from({ length: n * 4 }, next);
+  const loadings = Array.from({ length: 4 * p }, next);
+  const X = new Float64Array(n * p);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < p; j++) {
+      let v = 1e-3 * next();
+      for (let c = 0; c < 4; c++) v += (4 - c) * factors[i * 4 + c] * loadings[c * p + j];
+      X[i * p + j] = v;
+    }
+  }
+  const fit = (solver) => {
+    const model = solver === undefined ? wasm.PcaModel.fit(X, n, p, 3) : wasm.PcaModel.fit(X, n, p, 3, solver);
+    const out = { s: [...model.explainedVariance], scores: [...model.scores] };
+    model.free();
+    return out;
+  };
+  const [none, auto, full] = [fit(undefined), fit("auto"), fit("full")];
+  check("left out, the solver is \"auto\" (bit-identical)", JSON.stringify(none) === JSON.stringify(auto) ? 0 : 1, 0);
+  const scale = Math.max(...full.scores.map(Math.abs));
+  check("\"full\" and \"auto\" agree (scores / max |score|)", maxAbs(auto.scores.map(Math.abs), full.scores.map(Math.abs)) / scale, 1e-10);
+  let refused = "accepted";
+  try {
+    wasm.PcaModel.fit(X, n, p, 3, "randomized");
+  } catch (error) {
+    refused = String(error.message ?? error);
+  }
+  check("an unknown solver is refused", refused.includes("Solver must be") ? 0 : 1, 0);
+  const beerSettings = { first: 0, last: study.axis.length, preprocess: reference.cases[0].preprocess, cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 6 };
+  const [beerAuto, beerFull] = [analyze(wasm, study, beerSettings), analyze(wasm, study, { ...beerSettings, pcaSolver: "full" })];
+  check("beer analysis: pcaSolver \"full\" bit-identical to the default (exact either way)", JSON.stringify([...beerAuto.pca.scores]) === JSON.stringify([...beerFull.pca.scores]) ? 0 : 1, 0);
+  const viaScores = await pw.selectSamples(cal, { count: 5, on: "scores", components: 3, solver: "full" });
+  const viaDefault = await pw.selectSamples(cal, { count: 5, on: "scores", components: 3 });
+  check("selectSamples on scores with solver \"full\" picks the same rows here", JSON.stringify(viaScores.ids) === JSON.stringify(viaDefault.ids) ? 0 : 1, 0);
+  typed("selectSamples: solver on x is INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(cal, { count: 5, solver: "full" })));
+  typed("selectSamples: solver \"randomized\" is INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(cal, { count: 5, on: "scores", components: 3, solver: "randomized" })));
+}
 // Step options travel as JSON, where NaN and Infinity become null (= the
 // default): pw.step refuses them instead.
 {
