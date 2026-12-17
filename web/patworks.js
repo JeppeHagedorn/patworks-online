@@ -2359,3 +2359,272 @@ export function recipe({ study, window, template, validation = {}, evaluation = 
     evaluation,
   };
 }
+
+// ------------------------------------------- OPUS, MRSpectra and tidy tables
+// pw.datasets.fromOPUS, fromMRSpectra and fromTable: the readers of
+// web/opus.js, web/mrspectra.js and web/table.js (PATworks' readOPUS,
+// readMRSpectra and readTable), on the conventions of fromJCAMP and fromSPC.
+
+import { readOpus, LIMITS as OPUS_LIMITS } from "./opus.js";
+import { readMrSpectra, LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
+import { readTidyTable } from "./table.js";
+
+const OPUS_OPTIONS = [...IMPORT_OPTIONS, "block", "singleChannel"];
+const MRSPECTRA_OPTIONS = [...IMPORT_OPTIONS, "missingVariables"];
+const TABLE_OPTIONS = ["name", "spectra", "sampleId", "response", "responseUnit", "metadata", "role", "group", "axisName", "axisUnit", "delimiter"];
+
+/** Refuse options that are not an object, unknown keys, and values of the wrong type. */
+function checkReaderOptions(method, options, allowed) {
+  if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
+  for (const key of Object.keys(options)) {
+    if (!allowed.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${method}; the options are ${allowed.join(", ")}.`);
+  }
+  checkImportOptions(options);
+}
+
+/**
+ * A reader's own error as a PatworksError (its code kept). Anything else is
+ * a fault of the reader, not of the file: INTERNAL, which the checks count
+ * as a failure (they would not notice a crash given a file's error code).
+ */
+function readerError(error, method) {
+  if (error instanceof PatworksError) return error;
+  if (error?.code) return new PatworksError(error.code, error.message, error.details);
+  return new PatworksError("INTERNAL", `${method} failed on this input (an error of the reader, please report it): ${error?.message ?? String(error)}`);
+}
+
+/** The number of UTF-8 bytes of a string (lone surrogates as U+FFFD, three bytes). */
+function utf8Length(text) {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) bytes += 1;
+    else if (c < 0x800) bytes += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+/**
+ * [{ name, label, data, sidecar }] from what a binary reader was given; the
+ * total size is checked before any file is decoded. With `sidecars`, every
+ * item is { name, bytes, json } and json is text or UTF-8 bytes.
+ */
+function binaryInputs(method, input, options, limit, sidecars = false) {
+  const shape = sidecars ? "{ name, bytes, json }" : "the bytes of a file (ArrayBuffer or Uint8Array), { name, bytes }";
+  const refuse = (given) => {
+    const what = given === undefined ? "undefined (is the file attached, under that exact name?)" : given === null ? "null" : Array.isArray(given) ? "an empty array" : typeof given === "string" ? "text" : typeof given;
+    return new PatworksError("NO_BYTES", `${method} needs ${shape} or an array of these; it was given ${what}.`);
+  };
+  const list = Array.isArray(input) ? input : [input];
+  if (!list.length) throw refuse(input);
+  const files = list.map((item) => {
+    let name = Array.isArray(input) ? null : (options.name ?? null);
+    let data = item;
+    let sidecar = null;
+    if (isPlainObject(item)) {
+      if (item.name !== undefined && (typeof item.name !== "string" || item.name.trim() === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
+      name = item.name ?? name;
+      data = item.bytes;
+      if (sidecars) {
+        sidecar = item.json;
+        if (typeof sidecar !== "string") {
+          const view = sidecar !== undefined && sidecar !== null ? viewOf(sidecar) : null;
+          if (!view) {
+            throw new PatworksError("NO_METADATA", `${name ?? "A file"}: ${method} needs the JSON sidecar of each binary, as text or bytes ({ name, bytes, json }); it was given ${sidecar === undefined ? "none" : sidecar === null ? "null" : typeof sidecar}.`);
+          }
+          sidecar = view;
+        }
+      }
+    } else if (sidecars) {
+      if (data === undefined || data === null || typeof data === "string" || !viewOf(data)) throw refuse(data);
+      throw new PatworksError("NO_METADATA", `${method} needs the JSON sidecar of each binary: give { name, bytes, json }.`);
+    }
+    if (typeof data === "string") {
+      throw new PatworksError("NO_BYTES", `${name ?? "The file"} was given as text; ${method} needs its bytes (a Uint8Array; under Node, readFileSync without an encoding). The script cell hands a binary file over as text only when its bytes happen to be valid UTF-8.`);
+    }
+    const view = data !== undefined && data !== null ? viewOf(data) : null;
+    if (!view) throw refuse(data);
+    return { name, data: view, sidecar };
+  });
+  const total = files.reduce((sum, file) => sum + file.data.byteLength, 0);
+  if (total > limit) throw new PatworksError("TOO_LARGE", `The file${files.length > 1 ? "s hold" : " holds"} ${total} bytes${files.length > 1 ? " in all" : ""}; the limit is ${limit}.`);
+  if (sidecars) {
+    const metadata = files.reduce((sum, file) => sum + (typeof file.sidecar === "string" ? file.sidecar.length : file.sidecar.byteLength), 0);
+    if (metadata > limit) throw new PatworksError("TOO_LARGE", `The JSON sidecars hold ${metadata} characters or bytes in all; the limit is ${limit}.`);
+  }
+  files.forEach((file, f) => (file.label = file.name ?? `file${f + 1}`));
+  return files;
+}
+
+const sameUnitAxis = (a, b) => sameAxis(a.axis, b.axis) && a.axisUnit === b.axisUnit;
+
+/** AXIS_MISMATCH for a file whose axis differs from the first's. */
+const axisMismatch = (part, first) =>
+  new PatworksError(
+    "AXIS_MISMATCH",
+    `${part.label} has a different axis (${describeAxis(part.axis, part.axisUnit)}) from ${first.label} (${describeAxis(first.axis, first.axisUnit)}). Spectra are not resampled: open files measured on one axis together, and the others on their own.`,
+    { file: part.label },
+  );
+
+Object.assign(datasets, {
+  /**
+   * Spectra from Bruker OPUS files (.0, .1, ..., .opus): one data block of
+   * each file becomes a row. `input` is the bytes of one file, { name,
+   * bytes }, or an array of these. options.block names the block ("a"
+   * absorbance, "t", "r", "ph", "scsm", "scrf", "igsm", "igrf", "a_2" for
+   * the second, ...); by default PATworks' priority picks it (processed
+   * spectra first, the last of a family), and it must pick the same name in
+   * every file (BLOCK_MISMATCH). options.singleChannel ("any", "sample",
+   * "reference") limits the single-channel and interferogram blocks. Ids are
+   * the file names. The blocks of each file, its parameters and the
+   * acquisition time are in source (files, spectra). See opus.js.
+   * options: { name, block, singleChannel, ids, y, responseName,
+   *            responseUnit, roles, groups, groupName, axisName, axisUnit }
+   */
+  fromOPUS(input, options = {}) {
+    checkReaderOptions("fromOPUS", options, OPUS_OPTIONS);
+    if (options.block !== undefined && typeof options.block !== "string") throw new PatworksError("INVALID_OPTION", 'block must be a block name such as "a", or "" for the automatic choice.');
+    if (options.singleChannel !== undefined && !["any", "sample", "reference"].includes(options.singleChannel)) throw new PatworksError("INVALID_OPTION", 'singleChannel must be "any", "sample" or "reference".');
+    try {
+      const files = binaryInputs("fromOPUS", input, options, OPUS_LIMITS.bytes);
+      let cells = OPUS_LIMITS.cells;
+      if (files.length > OPUS_LIMITS.rows) throw new PatworksError("TOO_LARGE", `${files.length} files; the limit is ${OPUS_LIMITS.rows} spectra.`);
+      const parts = [];
+      for (const file of files) {
+        const read = readOpus(file.data, { file: file.name, block: options.block ?? "", singleChannel: options.singleChannel ?? "any", cells });
+        cells -= read.axis.length;
+        const { axis, axisLabel, axisUnit, y, header, ...meta } = read;
+        const part = { label: file.label, axis, axisLabel, axisUnit, spectra: [{ y, title: "", meta }], meta: { name: file.name, bytes: file.data.byteLength, ...header } };
+        // In PATworks' order: each file against the first, as it is read.
+        if (parts.length) {
+          if (!sameUnitAxis(part, parts[0])) throw axisMismatch(part, parts[0]);
+          if (meta.block !== parts[0].spectra[0].meta.block) {
+            throw new PatworksError("BLOCK_MISMATCH", `The automatic choice took the block "${meta.block}" of ${part.label} and "${parts[0].spectra[0].meta.block}" of ${parts[0].label}; name the block to read with { block: "..." }.`, { file: part.label });
+          }
+        }
+        parts.push(part);
+      }
+      return spectraDataset("opus", parts, { ...options, name: options.name ?? (parts.length > 1 ? `${parts.length} OPUS files` : undefined) });
+    } catch (error) {
+      throw readerError(error, "fromOPUS");
+    }
+  },
+  /**
+   * Spectra from MRSpectra Raman exports: a float32 binary (.mrspectra) and
+   * its JSON sidecar, given as { name, bytes, json } (json as text or bytes),
+   * or an array of these. Every spectrum of every file becomes a row; its
+   * coordinates along the leading dimensions (channel, repetition, ...) are
+   * in its source record. Variables that are not finite in some spectrum
+   * are dropped (missingVariables "exclude", as PATworks), or refused
+   * ("error", NON_FINITE_VARIABLES), or kept ("keep"). See mrspectra.js.
+   * options: { name, missingVariables, ids, y, responseName, responseUnit,
+   *            roles, groups, groupName, axisName, axisUnit }
+   */
+  fromMRSpectra(input, options = {}) {
+    checkReaderOptions("fromMRSpectra", options, MRSPECTRA_OPTIONS);
+    const missing = options.missingVariables ?? "exclude";
+    if (!["exclude", "error", "keep"].includes(missing)) throw new PatworksError("INVALID_OPTION", 'missingVariables must be "exclude", "error" or "keep".');
+    try {
+      const files = binaryInputs("fromMRSpectra", input, options, MRSPECTRA_LIMITS.bytes, true);
+      let cells = MRSPECTRA_LIMITS.cells;
+      let rows = MRSPECTRA_LIMITS.rows;
+      const parts = [];
+      for (const file of files) {
+        const json = typeof file.sidecar === "string" ? file.sidecar : new TextDecoder("utf-8").decode(file.sidecar);
+        const metadataBytes = typeof file.sidecar === "string" ? (file.sidecar.length > MRSPECTRA_LIMITS.metadata ? file.sidecar.length : utf8Length(file.sidecar)) : file.sidecar.byteLength;
+        const read = readMrSpectra(file.data, json, { file: file.name, metadataBytes, cells, rows });
+        cells -= read.rows.length * read.axis.length;
+        rows -= read.rows.length;
+        const stem = file.name === null ? file.label : fileStem(file.name);
+        const part = {
+          label: file.label,
+          axis: read.axis,
+          axisLabel: read.axisLabel,
+          axisUnit: read.axisUnit,
+          spectra: read.rows.map((y, i) => ({
+            y,
+            title: "",
+            meta: {
+              rowInFile: i + 1,
+              coordinates: read.coordinates[i],
+              label: stem + read.dimensions.map((dimension, k) => `_${dimension.label}${matlabNumberLabel(read.coordinates[i][k])}`).join(""),
+            },
+          })),
+          meta: { name: file.name, bytes: file.data.byteLength, metadataBytes, shape: read.shape, dimensions: read.dimensions, axisProvided: read.axisProvided, metadata: read.metadata },
+        };
+        if (parts.length && !sameUnitAxis(part, parts[0])) throw axisMismatch(part, parts[0]);
+        parts.push(part);
+      }
+      // Variables not finite in some spectrum of some file: PATworks' MissingVariables.
+      const p = parts[0].axis.length;
+      const bad = new Uint8Array(p);
+      for (const part of parts) for (const { y } of part.spectra) for (let k = 0; k < p; k++) if (!Number.isFinite(y[k])) bad[k] = 1;
+      const excluded = [];
+      bad.forEach((b, k) => b && excluded.push(k));
+      if (excluded.length && missing === "error") {
+        throw new PatworksError("NON_FINITE_VARIABLES", `${excluded.length} variable${excluded.length > 1 ? "s are" : " is"} not finite in some spectrum (the first at ${parts[0].axis[excluded[0]]}); read with { missingVariables: "exclude" } to drop ${excluded.length > 1 ? "them" : "it"}, or "keep".`, { variables: excluded });
+      }
+      if (missing === "exclude" && excluded.length) {
+        const keep = [];
+        bad.forEach((b, k) => !b && keep.push(k));
+        if (!keep.length) throw new PatworksError("NO_VARIABLES", "No variable is finite in every spectrum.");
+        const pick = (values) => Float64Array.from(keep, (k) => values[k]);
+        for (const part of parts) {
+          part.axis = pick(part.axis);
+          for (const spectrum of part.spectra) spectrum.y = pick(spectrum.y);
+        }
+      }
+      const dataset = spectraDataset("mrspectra", parts, { ...options, name: options.name ?? (parts.length > 1 ? `${parts.length} MRSpectra files` : undefined) });
+      return new Dataset({ ...dataset, source: { ...dataset.source, missingVariables: missing, excludedVariables: missing === "exclude" ? excluded : [] } });
+    } catch (error) {
+      throw readerError(error, "fromMRSpectra");
+    }
+  },
+  /**
+   * Spectra and sample columns from a tidy table (CSV, TSV or TXT text):
+   * one row per sample, the spectrum in the columns whose names are numbers
+   * (their axis values, anywhere in the row) or in the columns
+   * options.spectra lists (axis 1..p when those names are not all numbers).
+   * Ids from the "SampleID" column (options.sampleId names another, "" for
+   * none: "1", "2", ...); the response only from the column
+   * options.response names; roles from a "Role" column when there is one
+   * (options.role names another, null for none); groups from the column
+   * options.group names. Every other column (options.metadata lists them)
+   * is kept per row in source.spectra[r].samples, as numbers when the whole
+   * column is numeric. PATworks' readTable; see table.js.
+   * options: { name, spectra, sampleId, response, responseUnit, metadata,
+   *            role, group, axisName, axisUnit, delimiter }
+   */
+  fromTable(text, options = {}) {
+    if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
+    for (const key of Object.keys(options)) {
+      if (!TABLE_OPTIONS.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of fromTable; the options are ${TABLE_OPTIONS.join(", ")}.`);
+    }
+    checkImportOptions({ name: options.name, axisName: options.axisName, axisUnit: options.axisUnit, responseUnit: options.responseUnit });
+    if (options.sampleId !== undefined && typeof options.sampleId !== "string") throw new PatworksError("INVALID_OPTION", 'sampleId must be a column name, or "" for none.');
+    for (const key of ["role", "group"]) {
+      if (options[key] !== undefined && options[key] !== null && (typeof options[key] !== "string" || (key === "group" && options[key] === ""))) throw new PatworksError("INVALID_OPTION", `${key} must be a column name${key === "role" ? ", or null for none" : ""}.`);
+    }
+    if (options.delimiter !== undefined && ![",", ";", "\t"].includes(options.delimiter)) throw new PatworksError("INVALID_OPTION", 'delimiter must be ",", ";" or "\\t".');
+    if (typeof text !== "string") {
+      throw new PatworksError("NO_TEXT", `fromTable needs the text of a table; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : text === null ? "null" : ArrayBuffer.isView(text) || text instanceof ArrayBuffer ? "bytes (an Excel workbook? Save it as CSV)" : typeof text}.`);
+    }
+    try {
+      const fields = readTidyTable(text, { ...options, group: options.group ?? null });
+      if (fields.axis.length < 2) throw new PatworksError("NO_AXIS", `The spectrum has ${fields.axis.length} column; at least two are needed.`);
+      const step = Math.sign(fields.axis[1] - fields.axis[0]);
+      for (let k = 1; k < fields.axis.length; k++) {
+        if (step === 0 || Math.sign(fields.axis[k] - fields.axis[k - 1]) !== step) {
+          throw new PatworksError("AXIS_NOT_MONOTONIC", `The axis must be strictly increasing or decreasing; it is not at column "${fields.source.spectraColumns[k]}" (${fields.axis[k - 1]}, ${fields.axis[k]}).`);
+        }
+      }
+      return new Dataset(fields);
+    } catch (error) {
+      throw readerError(error, "fromTable");
+    }
+  },
+});

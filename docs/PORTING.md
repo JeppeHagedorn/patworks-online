@@ -286,9 +286,9 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
 | `FeatureSchema` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
 | `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX and SPC (`fromCSV`, `fromJCAMP`, `fromSPC`, `stack`, `withReferences` for a reference table); the page opens all three |
-| `readMRSpectra` | planned, JS track | medium | easy |  |
-| `readOPUS` | planned, JS track | high | easy |  |
-| `readTable` | planned, JS track | core | easy |  |
+| `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; from code (not yet opened by the page) |
+| `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; from code (not yet opened by the page) |
+| `readTable` | partly ported | core | easy | `pw.datasets.fromTable` (`web/table.js`): CSV/TSV/TXT text, SpectraColumns, SampleIDColumn, one response, MetadataColumns (per-row `samples`), Role and group columns; no Excel workbooks or MATLAB tables, one response per dataset |
 
 ## detection
 

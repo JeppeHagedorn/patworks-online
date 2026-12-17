@@ -716,6 +716,111 @@ catch-all they could be greyed out. Files of other kinds can therefore be
 picked, and are refused by name. `node tools/page_fixtures.mjs <folder>`
 writes the synthetic sets `tools/check_page.mjs` opens, to try on a device.
 
+## Your own spectra (OPUS, MRSpectra and tidy tables)
+
+Three more readers, from code (the page does not open these files yet).
+The script cell hands an OPUS file to a script as a `Uint8Array` (its
+signature is never valid UTF-8); a `.mrspectra` binary reaches a script as
+bytes too unless its contents happen to be valid UTF-8, and `fromMRSpectra`
+refuses such text (`NO_BYTES`) rather than misread it:
+
+```js
+// Bruker OPUS (.0, .1, ..., .opus): one block of each file is one row.
+const ab = pw.datasets.fromOPUS(["s1.0", "s2.0"].map((name) => ({ name, bytes: files[name] })));
+const sc = pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "scsm" });
+ab.source.files[0].availableBlocks;            // e.g. ["scsm", "scrf", "a"]
+
+// MRSpectra Raman exports: the float32 binary and its JSON sidecar.
+const raman = pw.datasets.fromMRSpectra({ name: "run1.mrspectra", bytes: files["run1.mrspectra"], json: files["run1.json"] });
+
+// A tidy table: one row per sample, spectrum columns named by axis values,
+// SampleID, reference and sample columns (PATworks' readTable).
+const cal = pw.datasets.fromTable(files["calibration.csv"], { response: "Moisture", responseUnit: "%", axisName: "Wavelength", axisUnit: "nm" });
+cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
+```
+
+- **OPUS** (`fromOPUS`, `web/opus.js`, PATworks' `readOPUS`): the header,
+  the block directory, the data-status parameters of each data block and
+  the general parameter sections are decoded; float32 (`DPF=1`) and int32
+  (`DPF=2`) points times `CSF`, the axis `linspace(FXV, LXV, NPT)` as MATLAB
+  computes it, values stored after `NPT` ignored (`trailingPointCount`).
+  Block names as PATworks gives them: `a`, `t`, `r`, `ph`, `ra`, `e`, `km`,
+  `tr`, `pw`, `logr`, `atr`, `pas`, `arit`, `aria`, `match`, `gcsc`, `gcig`,
+  `scsm`/`scrf`/`igsm`/`igrf` (sample and reference single channels and
+  interferograms, `sc`/`ig` without a role), and `_2`, `_3`, ... for repeats
+  (original blocks before processed ones). `{ block: "a" }` picks one (any
+  case); without it PATworks' priority does (`gcsc`, `ra`, `pas`, `aria`,
+  `a`, `logr`, `atr`, `r`, `e`, `arit`, `t`, `km`, `tr`, `pw`, `gcig`, `ig`,
+  `ph`, `sc`, `match`; the last block of the family, so a processed `a_2`
+  over `a`), and it must pick the same name in every file
+  (`BLOCK_MISMATCH`). `{ singleChannel: "sample" | "reference" }` limits the
+  single channels and interferograms (`OPUS_CHANNEL` when `block` conflicts).
+  `DXU` gives the unit (`WN` cm^-1, `WL` um, `PNT`, `F`, `MIN`, `LOGWN`;
+  others as written). The acquisition time comes from `DAT`/`TIM` of the
+  block's status parameters, else of the parameter sections of its role,
+  day/month/year or ISO dates, as an unzoned wall clock (`timestamp`, with
+  `dateRaw` and `timeRaw` verbatim). Each row's record (`source.spectra`)
+  has the block, its parameters, directory and status entry numbers and the
+  time; `source.files` has the header, every block (`blocks`,
+  `availableBlocks`), the blocks not read (`unsupportedBlocks`: complex,
+  derivative, multichannel, auxiliary) and the parameter sections. Refused
+  as PATworks refuses them, each with its code: series (`OPUS_SERIES`) and
+  compact (`OPUS_COMPACT`) data, other point formats (`OPUS_DATA_FORMAT`),
+  a bad signature, header, directory or parameter record (`OPUS_SIGNATURE`,
+  `OPUS_HEADER`, `OPUS_DIRECTORY`, `OPUS_PARAMETER`, `TRUNCATED`), a data
+  block without its status block or with an `NPT` that does not fit
+  (`OPUS_DATA_STATUS`, `OPUS_POINT_COUNT`), a file of only unsupported
+  blocks (`OPUS_DATA_TYPE`) or none (`OPUS_NO_DATA`), an unknown block
+  (`OPUS_BLOCK`, listing the file's blocks).
+- **MRSpectra** (`fromMRSpectra`, `web/mrspectra.js`, PATworks'
+  `readMRSpectra`): `{ name, bytes, json }` per file, the sidecar as text
+  or bytes. Its `spectraDimensions` (or `peakDimensions`, or `Dimensions`)
+  give the `Shape`; the binary must hold exactly that many float32 values
+  (`SIZE_MISMATCH`: nothing is padded or cut off); the last dimension is the
+  spectrum, its `AxesCoords` the axis (otherwise the variable index 1..p,
+  "Variable index"), its `Labels` and `Units` the axis name and unit.
+  Leading dimensions are flattened in C order, one row per spectrum; each
+  row's record keeps its coordinate along each (`coordinates`: the given
+  `AxesCoords`, else 1..n, or 0..n-1 for a dimension whose label starts with
+  "channel") and PATworks' label (`run1_Repetition2`). As in PATworks,
+  variables that are not finite in some spectrum of some file are dropped
+  (`{ missingVariables: "exclude" }`, the default; `source.excludedVariables`
+  lists their 0-based positions), refused (`"error"`, `NON_FINITE_VARIABLES`)
+  or kept (`"keep"`). A sidecar over 16 MiB is `METADATA_SIZE`, one that
+  does not describe the data `INVALID_METADATA`, a missing one
+  `NO_METADATA`.
+- **Tidy tables** (`fromTable`, `web/table.js`, PATworks' `readTable`):
+  what it adds to `fromCSV` is that nothing but the spectrum is guessed.
+  The spectrum is every column whose name is a number, wherever it is (or
+  the columns `{ spectra: [...] }` lists, axis 1..p unless all their names
+  are numbers); a name with a decimal comma (`1100,5`) is read as PATworks
+  reads it (a one-comma name such as `1,100` is a thousands separator unless
+  some name of the header can only be a decimal comma). Ids come from the
+  `SampleID` column (`{ sampleId: "Code" }` names another, `""` numbers the
+  rows 1, 2, ...); the response only from `{ response }` (with
+  `{ responseUnit }`); roles from a `Role` column if there is one
+  (`{ role: null }` to ignore it; values as in a spectra CSV); groups from
+  `{ group }`. Every other column (`{ metadata: [...] }` to choose) is kept
+  per row in `source.spectra[r].samples`, as numbers when the whole column
+  is numeric, else as text. Errors follow PATworks' order and names:
+  `TABLE_NO_SPECTRA`, `TABLE_COLUMN` (a named column that is not there),
+  `TABLE_COLUMNS` (a column in two roles, or a repeated name),
+  `TABLE_SPECTRA` and `TABLE_RESPONSES` (text in a numeric column, naming
+  it and the line). Delimiters, quoting, decimal marks and missing values
+  as `fromCSV`.
+
+Limits, checked before decoding: OPUS and MRSpectra files up to 64 MB in
+all (sidecars up to 16 MiB each, 64 MB in all), tables up to 64 million
+characters, at most 50 million values and 200,000 spectra; an OPUS file at
+most 65,536 directory entries and 100,000 parameters, and its parameter
+blocks may not hold more bytes in all than the file (only overlapping
+blocks do), so that no file makes the reader decode one region again and
+again. `node tools/check_readers.mjs` reads the fixtures
+`tools/make_reader_fixtures.py` writes from public descriptions of the
+formats and PATworks' documentation, compares every value and every
+per-row detail, and tries every truncated prefix and thousands of mutated
+copies.
+
 ## Batches: grouped validation and scoring
 
 In process data the independent unit is usually the batch or run, not the
@@ -906,6 +1011,10 @@ node tools/check_io.mjs
 ```
 
 ```bash
+node tools/check_readers.mjs
+```
+
+```bash
 python3 tools/convert_glucose.py /path/to/patworks
 ```
 
@@ -930,6 +1039,13 @@ node tools/check_glucose.mjs
   hundreds of mutated copies (a dataset or a typed error, never a hang);
   then `pw.datasets.stack` and `withReferences` (matching by id and by file
   name, delimiters, decimal commas, every table error).
+- `tools/check_readers.mjs` reads the OPUS, MRSpectra and tidy-table
+  fixtures in `tools/fixtures/readers` (written by
+  `python3 -I tools/make_reader_fixtures.py`, byte by byte from public
+  descriptions of the formats and PATworks' documentation, independently
+  of the readers) and compares every value, block choice, timestamp,
+  coordinate and sample column and every error code; then the limits, every
+  truncated prefix of several files and thousands of mutated copies.
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
@@ -1038,6 +1154,39 @@ identifiers. Indices and fold numbers are 0-based.
   the table is then read as SQZ, which is the only reading that uses every
   character. A table that both readings use in full (such as `1E5`) is read
   as AFFN, as PATworks does.
+- **OPUS, MRSpectra and tidy-table readers** (`opus.js`, `mrspectra.js`,
+  `table.js`) follow `readOPUS`, `readMRSpectra` and `readTable`, with
+  `patworks:io:OPUSParameter` as `OPUS_PARAMETER`, `TableColumn` as
+  `TABLE_COLUMN`, `InvalidMetadata` as `INVALID_METADATA`, `BlockMismatch`
+  as `BLOCK_MISMATCH` and so on. As the JCAMP-DX and SPC readers, they have
+  fixed size limits instead of `MaxBytes`, ids from file names
+  (`run1.mrspectra#2`) instead of full paths, no SHA-256 in the record,
+  refuse a non-monotonic or one-point axis, and keep per-row details in
+  `source.spectra` instead of a `SampleMetadata` table. OPUS: an OPUS file
+  with more than 65,536 directory entries or 100,000 parameters, or whose
+  parameter blocks overlap so that they hold more bytes than the file, is
+  refused (`TOO_LARGE`) where PATworks would read it, and a `DAT`, `TIM`
+  or `DXU` stored as a number is turned into text as JavaScript writes
+  numbers, not as MATLAB's `string`. MRSpectra:
+  the JSON is read by `JSON.parse`, not MATLAB's `jsondecode`, with its
+  rules where they matter (a number list is a vector, `null` in it is NaN,
+  a flat `AxesCoords` list is one coordinate per dimension); a list of
+  dimension descriptions, a top-level list or nested coordinate lists
+  (`[[1, 2]]` for one dimension) are refused where `jsondecode` may give a
+  usable struct or matrix, and `Labels`/`Units` must be texts (numbers are
+  ignored, MATLAB converts them). Tidy tables: text only (CSV, TSV, TXT; no
+  Excel workbooks, no MATLAB `table` input), one response (`response` with
+  several names is `INVALID_OPTION`: read the table once per response),
+  unique non-empty ids (PATworks allows repeated `SampleID`s; here
+  `DUPLICATE_ID`), a `Role` column becomes the dataset's roles
+  (calibration/test, `UNKNOWN_ROLE` otherwise, `{ role: null }` to keep it
+  as a sample column only), columns with an empty header are ignored
+  (MATLAB names them `Var3`), a repeated column name is `TABLE_COLUMNS`
+  (MATLAB renames it), cells are read as `fromCSV` reads them (`NA` is
+  missing, decimal commas with semicolons or tabs; MATLAB's `readtable`
+  makes such a column text), column names as strict numbers (`1d3`,
+  `1+0i` are not), and SampleIDs are kept as written (`007`, where MATLAB
+  reads the number 7).
 - **Autoscaling treats a constant column as constant only if its computed
   standard deviation is at most eps** (`Pls2`, `scale = true`), as PATworks'
   `preparePLSBlocks` does; this is PATworks behaviour, kept for parity. A
