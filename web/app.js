@@ -634,6 +634,7 @@ function updateCode() {
     template: templateFor(lv),
     validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} LV` : "fixed by hand" },
   });
+  recipe.study = { name: info().name, sha256: info().digest };
   if (state.audit) {
     recipe.confirmation = {
       blind: state.blind,
@@ -926,7 +927,7 @@ function predictionsCsv() {
   // First line is the header, so any CSV reader parses it; the settings are
   // in the file name.
   // Beer keeps the header it always had (measured_pct_plato, ...).
-  const unitTag = U() ? `_${slug(U().replace(/%/g, "pct "))}` : "";
+  const unitTag = U() ? `_${slug(U().replace(/%/g, "pct ")).replace(/-/g, "_")}` : "";
   const lines = [`id,role,source_row,fold,measured${unitTag},predicted${unitTag},prediction,residual${unitTag},share_of_test_sse`];
   for (let i = 0; i < result.n; i++) {
     lines.push([csvCell(idOf("cal", i)), "calibration", i + 1, result.cv.foldIds[i] + 1, result.y[i], oof[i], "cross-validation", oof[i] - result.y[i], ""].join(","));
@@ -1078,7 +1079,7 @@ function update() {
     `${lv} latent variable${lv > 1 ? "s" : ""}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.`;
   $("spectra-hint").textContent =
     state.view === "raw"
-      ? `Drag across the plot to choose the window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}`
+      ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}`
       : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
 
   $("share-card").hidden = !test;
@@ -1140,16 +1141,16 @@ function syncControls() {
   $(`preprocess-${state.preprocess}`).checked = true;
   $(`view-${state.view}`).checked = true;
   $("show-test").checked = state.showTest;
-  $("window-from").value = state.from;
-  $("window-to").value = state.to;
+  // Never overwrite a field being typed in (a refit can finish meanwhile).
+  for (const [id, value] of [["window-from", state.from], ["window-to", state.to], ["cv-folds", state.folds], ["cv-seed", state.seed]]) {
+    if (document.activeElement !== $(id)) $(id).value = value;
+  }
   for (const button of document.querySelectorAll("button.preset")) {
     const active = Number(button.dataset.from) === state.from && Number(button.dataset.to) === state.to;
     button.setAttribute("aria-pressed", String(active));
   }
   $("cv-method").value = state.cvMethod;
-  $("cv-folds").value = state.folds;
   $("cv-folds").disabled = state.cvMethod === "loo";
-  $("cv-seed").value = state.seed;
   $("cv-seed-label").hidden = state.cvMethod !== "kfold";
 
   const select = $("lv");
@@ -1229,7 +1230,7 @@ function updateTables() {
   const hidden = testHidden();
   fillTable(
     $("table-test"),
-    [`Test ${info().noun}`, inUnit("Measured"), inUnit("Predicted"), "Residual", "Share of squared error"],
+    [`Test ${info().noun}`, U() ? `Measured, ${U()}` : "Measured", U() ? `Predicted, ${U()}` : "Predicted", "Residual", "Share of squared error"],
     Array.from(result.yTest, (y, i) =>
       hidden
         ? [idButton(i), "hidden", predicted[i].toFixed(3), "hidden", "hidden"]
@@ -1888,6 +1889,12 @@ function bindControls() {
   });
   $("code-run").addEventListener("click", runCode);
   $("download-csv").addEventListener("click", downloadCsv);
+  // A field left alone during a refit shows the value in use once it loses focus.
+  for (const [id, key] of [["window-from", "from"], ["window-to", "to"], ["cv-folds", "folds"], ["cv-seed", "seed"]]) {
+    $(id).addEventListener("blur", () => {
+      $(id).value = state[key];
+    });
+  }
   $("analysis-save").addEventListener("click", saveAnalysis);
   $("spectra-open").addEventListener("change", (event) => {
     const file = event.target.files?.[0];
@@ -1979,6 +1986,64 @@ async function sha256Hex(bytes) {
 }
 
 let beer = null; // the bundled study, to go back to: { study, dataset }
+// Each study's blind state and log, also in memory: a round trip through
+// another file must not lose it where storage is missing or not yet written.
+const studyRecords = new Map();
+
+function readStoreFor(key) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`patworks-online:${key}:exposures`) ?? "null");
+    return stored && typeof stored === "object" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberStudy() {
+  if (!study?.info) return;
+  studyRecords.set(info().key, { blind: state.blind, revealed: state.revealed, audit: state.audit, exposures: state.exposures.slice() });
+  saveExposures();
+}
+
+/** Is beer's test set hidden, whichever study is on screen? */
+function beerHidden() {
+  if (info().bundled) return testHidden();
+  const record = studyRecords.get("beer") ?? readStoreFor("beer");
+  return Boolean(record?.blind && !record?.revealed);
+}
+
+/** Log against beer while another study is on screen (a script can read beer). */
+function logToBeer(how) {
+  const entry = { at: new Date().toISOString(), how, model: "beer, not on screen", key: "beer:offscreen" };
+  const record = studyRecords.get("beer") ?? { ...(readStoreFor("beer") ?? {}), exposures: readStoreFor("beer")?.exposures ?? [] };
+  record.exposures = mergeLogs(record.exposures, [entry]);
+  record.audit = true;
+  studyRecords.set("beer", record);
+  try {
+    const stored = readStoreFor("beer");
+    localStorage.setItem(
+      "patworks-online:beer:exposures",
+      JSON.stringify({ audit: true, blind: record.blind ?? stored?.blind ?? false, revealed: record.revealed ?? stored?.revealed ?? false, exposures: mergeLogs(stored?.exposures, record.exposures) }),
+    );
+  } catch {
+    // kept in memory
+  }
+}
+
+/** Placeholders while a new study is fitted: nothing of the previous one stays. */
+function clearDisplay() {
+  for (const id of ["tile-lv", "tile-rmsec", "tile-rmsecv", "tile-rmsep", "tile-r2"]) $(id).textContent = "–";
+  $("tile-bias").textContent = "";
+  $("share-list").replaceChildren();
+  $("share-hint").textContent = "";
+  $("table-test").replaceChildren();
+  $("table-lv").replaceChildren();
+  $("code").textContent = "";
+  $("recipe").textContent = "";
+  $("code-status").textContent = "";
+  updateSelection();
+  for (const chart of Object.values(charts)) chart.render();
+}
 let ledeHtml = "";
 
 function beerInfo(dataset) {
@@ -2019,12 +2084,23 @@ function setStudyText() {
   const full = $("preset-full");
   full.dataset.from = String(study.axis[0]);
   full.dataset.to = String(study.axis[study.axis.length - 1]);
-  for (const id of ["window-from", "window-to"]) {
+  for (const [id, end] of [["window-from", "start"], ["window-to", "end"]]) {
     const input = $(id);
     input.min = String(Math.min(study.axis[0], study.axis[study.axis.length - 1]));
     input.max = String(Math.max(study.axis[0], study.axis[study.axis.length - 1]));
-    input.step = "any";
+    input.step = i.bundled ? "2" : "any";
+    input.setAttribute("aria-label", `Window ${end}${i.axisUnit ? ` in ${i.axisUnit}` : ""}`);
   }
+  document.title = i.bundled ? "PATworks Online beer calibration" : `PATworks Online: ${i.name}`;
+  const label = (id, text) => $(id).setAttribute("aria-label", text);
+  label("chart-spectra", `Spectra of the calibration${nTest ? " and test" : ""} ${i.nouns}, coloured by ${i.responseName}`);
+  label("chart-predicted", `Predicted against measured ${i.responseName}`);
+  label("chart-residuals", `Residuals, predicted minus measured ${i.responseName}, against measured ${i.responseName}`);
+  label("chart-scores", `PCA score plot, coloured by ${i.responseName}`);
+  label("chart-coef", `PLS regression coefficients against ${i.axisName}`);
+  $("code-hint").textContent = i.bundled
+    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of latent variables fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here makes the same calls and compares every prediction with the plots."
+    : `The same analysis written against patworks.js, with the settings above and the number of latent variables fixed. It reads ${i.fileName} from the script cell, where Open spectra… attached it: paste it there. Run it here makes the same calls and compares every prediction with the plots.`;
   $("window-legend").textContent = i.bundled ? "Wavelength window (nm)" : i.axisUnit ? `Window (${i.axisUnit})` : "Window";
   for (const item of document.querySelectorAll(".test-only")) item.hidden = !nTest;
   $("test-set-controls").hidden = !nTest;
@@ -2035,6 +2111,7 @@ function setStudyText() {
 
 /** Show another study: reset the settings, restore its stored state, refit. */
 async function switchStudy(next, dataset, nextInfo) {
+  rememberStudy();
   study = next;
   study.info = nextInfo;
   studyDataset = dataset;
@@ -2051,11 +2128,15 @@ async function switchStudy(next, dataset, nextInfo) {
     showTest: true,
   });
   const stored = readStore();
-  state.exposures = mergeLogs(stored?.exposures);
-  state.audit = Boolean(stored?.audit) || state.exposures.length > 0;
-  state.blind = hasTest() && stored?.blind === true;
-  state.revealed = state.blind && stored?.revealed === true;
+  const record = studyRecords.get(nextInfo.key);
+  state.exposures = mergeLogs(record?.exposures, stored?.exposures);
+  state.audit = Boolean(record?.audit || stored?.audit) || state.exposures.length > 0;
+  state.blind = hasTest() && (record ? record.blind : stored?.blind === true);
+  state.revealed = state.blind && (record ? record.revealed : stored?.revealed === true);
+  // Settings carried over must fit the new study: no more folds than rows.
+  if (state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, study.cal.y.length));
   scriptCell?.clear("");
+  clearDisplay();
   engine.worker?.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
   setStudyText();
   const fitted = await setWindow(state.from, state.to);
@@ -2065,7 +2146,14 @@ async function switchStudy(next, dataset, nextInfo) {
   } catch {
     storedScript = null;
   }
-  if (result) setScript(storedScript?.trim() ? storedScript : analysisCode({ relative: true }));
+  setScript(
+    storedScript?.trim()
+      ? storedScript
+      : result
+        ? analysisCode({ relative: true })
+        : `// ${info().name}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
+  );
+  saveExposures();
   return fitted;
 }
 
@@ -2126,7 +2214,7 @@ async function openSpectra(file) {
   });
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
-    `${dataset.groups ? `, ${dataset.groupNames().length} ${dataset.groupName ?? "group"}s` : ""}. It stays on this device.${note ? ` ${note}` : ""}`;
+    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}. It stays on this device.${note ? ` ${note}` : ""}`;
 }
 
 // ---------------------------------------------------------------- offline
@@ -2192,6 +2280,12 @@ async function start(saved) {
     );
     return;
   }
+  // A snapshot taken while another study was on screen: keep only the
+  // general settings (beer is what starts).
+  if (saved?.studyKey && saved.studyKey !== "beer") {
+    const keep = ["preprocess", "cvMethod", "folds", "seed", "pcX", "pcY", "view", "showTest"];
+    saved = Object.fromEntries(Object.entries(saved).filter(([key]) => keep.includes(key)));
+  }
   // The address wins over a saved session: a link opens what it names.
   saved = { ...saved, ...settingsFromAddress() };
   for (const key of Object.keys(state)) {
@@ -2210,6 +2304,7 @@ async function start(saved) {
     state.revealed = state.blind && stored.revealed === true;
   }
   if (state.blind) state.audit = true;
+  if (new URLSearchParams(location.search).get("blind") === "1") saveExposures();
   const pick = saved?.selected;
   const size = { cal: study.cal.y.length, test: study.test.y.length };
   if (pick && size[pick.set] && Number.isInteger(pick.index) && pick.index >= 0 && pick.index < size[pick.set]) {
@@ -2245,6 +2340,7 @@ async function start(saved) {
           logExposure("script run while blind (a script can read test results)");
           updateBlind();
         }
+        if (!info().bundled && beerHidden()) logToBeer("script run while blind (a script can read test results)");
       },
     });
     scriptCell.setText(state.script);
@@ -2257,7 +2353,7 @@ async function start(saved) {
     $("script-example").addEventListener("click", () => {
       // While blind, the example leaves the test references empty.
       const beerSet = beer.dataset;
-      const hideTests = info().bundled && testHidden();
+      const hideTests = beerHidden();
       const example = hideTests ? new pw.Dataset({ ...beerSet, y: beerSet.y.map((v, i) => (beerSet.roles[i] === "test" ? NaN : v)) }) : beerSet;
       download(hideTests ? "beer-blind.csv" : "beer.csv", pw.datasets.toCSV(example), "text/csv");
     });

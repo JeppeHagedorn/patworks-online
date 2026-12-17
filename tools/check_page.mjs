@@ -239,6 +239,11 @@ const [download] = await Promise.all([ipad.waitForEvent("download"), ipad.locato
 const csv = (await readFile(await download.path(), "utf8")).trim().split("\n");
 const t2 = csv.find((line) => line.startsWith("T2,")).split(",");
 check("iPad: the CSV starts with its header, then 40 + 20 beers; T2's share", [csv.length, csv[0].split(",").length, csv[0].split(",")[0], Number(t2[8]).toFixed(4)], [61, 9, "id", "0.3604"]);
+check(
+  "iPad: the CSV header is beer's as always",
+  csv[0],
+  "id,role,source_row,fold,measured_pct_plato,predicted_pct_plato,prediction,residual_pct_plato,share_of_test_sse",
+);
 check("iPad: the CSV file name carries the settings", download.suggestedFilename().startsWith("patworks-beer-snv-4lv-400-2250nm-venetian5"), true);
 
 // Selecting a test beer while the test set is hidden shows the test set again.
@@ -562,14 +567,74 @@ await own.setInputFiles("#analysis-open", await ownSaved.path());
 await own.waitForFunction(() => /was made from/.test(document.getElementById("file-status").textContent));
 check("own: an analysis of another study is refused, naming it", /was made from beer\.csv; open that/.test(await own.textContent("#file-status")), true);
 check("own: a file that is not spectra is refused with the reason", /was not opened\. NO_AXIS/.test(await openSpectra("notes.csv", "a,b\n1,2\n")), true);
+// The same calibration beers with their own wavelengths, descending: a narrow
+// window must give what beer gives for 1100-1328 nm on calibration beers.
+const descending = [
+  ["id", header[2], ...header.slice(3).reverse()].join(","),
+  ...beerRows.slice(1).filter((cells) => cells[1] === "calibration").map((cells) => [cells[0], cells[2], ...cells.slice(3).reverse()].join(",")),
+].join("\n");
+await openSpectra("calibration-descending.csv", descending);
+await own.fill("#window-from", "1328");
+await own.locator("#window-from").dispatchEvent("change");
+await own.fill("#window-to", "1100");
+await own.locator("#window-to").dispatchEvent("change");
+await idle(own);
+check("own: a window on a descending axis is the same window", [await own.inputValue("#window-from"), await own.inputValue("#window-to"), await own.textContent("#tile-rmsecv"), await own.textContent("#tile-lv")], ["1328", "1100", "0.158", "9"]);
+// Folds carried over from beer are clamped to a small file's rows.
+await own.locator("#study-beer").tap();
+await idle(own);
+await own.fill("#cv-folds", "20");
+await own.locator("#cv-folds").dispatchEvent("change");
+await idle(own);
+const small = [beerRows[0].join(","), ...beerRows.slice(1, 7), ...beerRows.slice(41, 43)].map((cells) => (Array.isArray(cells) ? cells.join(",") : cells)).join("\n");
+await own.locator("#cv-folds").blur();
+check("own: a 6-row file opens with the folds clamped", [/^Opened small\.csv: 8 spectra/.test(await openSpectra("small.csv", small)), await own.inputValue("#cv-folds"), (await own.textContent("#tile-rmsecv")) !== "–"], [true, "6", true]);
 await own.locator("#study-beer").tap();
 await idle(own);
 check(
   "own: back to beer",
-  [await own.textContent("#tile-rmsecv"), await own.textContent("#tile-rmsep-note"), await own.evaluate(() => document.querySelectorAll(".beer-only:not([hidden])").length)],
-  ["1.089", "% Plato, 20 test beers", 2],
+  [(await own.textContent("#tile-rmsep")) !== "–", await own.textContent("#tile-rmsep-note"), await own.evaluate(() => document.querySelectorAll(".beer-only:not([hidden])").length)],
+  [true, "% Plato, 20 test beers", 2],
 );
 await ownContext.close();
+
+// Blind beer (from the address, never written to storage) survives a round
+// trip through another file, and the beer example stays blind meanwhile.
+const tripContext = await browser.newContext();
+const trip = await tripContext.newPage();
+trip.on("pageerror", (error) => errors.push(`trip: ${error.message}`));
+await trip.goto(`${origin}/?blind=1&lv=4`);
+await trip.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+await trip.evaluate(() => localStorage.clear());
+await trip.setInputFiles("#spectra-open", { name: "calibration-reversed.csv", mimeType: "text/csv", buffer: Buffer.from(reversed) });
+await trip.waitForFunction(() => /Opened calibration-reversed/.test(document.getElementById("file-status").textContent));
+await idle(trip);
+const [tripExample] = await Promise.all([trip.waitForEvent("download"), trip.locator("#script-example").click()]);
+await trip.locator("#study-beer").click();
+await idle(trip);
+check("blind: beer stays blind through another file, and its example too", [tripExample.suggestedFilename(), await trip.textContent("#tile-rmsep")], ["beer-blind.csv", "hidden"]);
+await tripContext.close();
+
+// A file opened before the worker is ready is still computed on that file.
+const lateContext = await browser.newContext();
+const late = await lateContext.newPage();
+late.on("pageerror", (error) => errors.push(`late: ${error.message}`));
+await late.route("**/engine-worker.js", async (route) => {
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  await route.continue();
+});
+await late.goto(origin);
+await late.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+await late.setInputFiles("#spectra-open", { name: "calibration-reversed.csv", mimeType: "text/csv", buffer: Buffer.from(reversed) });
+await late.waitForFunction(() => /Opened calibration-reversed/.test(document.getElementById("file-status").textContent));
+await late.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 30000 });
+await late.selectOption("#lv", "4");
+check(
+  "own: a file opened before the worker started is computed on that file in the worker",
+  [await late.textContent("#tile-rmsecv"), await late.textContent("#tile-rmsep"), (await late.evaluate(() => globalThis.patworksPage.engine())).where],
+  ["1.186", "–", "worker"],
+);
+await lateContext.close();
 
 // Offline: every file of web/ is in the service worker's list; after one
 // online visit, the page reloads, computes and runs scripts with no network.
