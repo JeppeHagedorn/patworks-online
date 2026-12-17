@@ -40,6 +40,9 @@ PREPROCESSING_CLASSES = [
     "VectorNormalizer", "RangeNormalizer", "StandardScaler", "ParetoScaler", "MeanCenter",
     "NonNegativeClip", "MeanFilter", "MedianFilter", "IntensityConverter", "IndexSelector",
     "RangeSelector",
+    # Batch 5, baselines and Raman preprocessing (HampelFilter has no case).
+    "AsLS", "ArPLS", "AirPLS", "WhittakerFilter", "EMSC", "RNV", "RubberbandBaseline",
+    "HampelFilter", "BandNormalizer", "PeakNormalizer",
 ]
 CASE_FIELDS = ["name", "matlabClass", "options", "Xtrain", "Xtest", "absoluteTolerance",
                "expectedTrain", "expectedTest"]

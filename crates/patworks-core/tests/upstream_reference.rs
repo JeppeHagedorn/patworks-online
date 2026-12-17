@@ -13,6 +13,16 @@
 //!   index (ReferenceTest's `chemotoolsPositions`).
 //! - The three Norris-Williams second-derivative cases PATworks rejects
 //!   (`knownDeparture`) must raise patworks:preprocessing:InvalidGapSize.
+//! - BandNormalizer and PeakNormalizer positions get ReferenceTest's
+//!   `chemotoolsPositions` too: with an Axis, the nearest variable's index;
+//!   without, the 1-based index shifted down; PositionUnits "index" either
+//!   way (the Axis stays, for areas).
+//! - The AsLS, ArPLS and AirPLS cases (`airpls_`, `arpls_`, `asls_`) are
+//!   checked as ReferenceTest checks them: chemotools warm-starts every
+//!   spectrum from the first calibration spectrum's weights, PATworks (since
+//!   1.0) starts each from unit weights, so the pinned numbers do not apply.
+//!   Each transformed row must equal the row transformed alone, and a refit
+//!   on the rows in reverse order must give the same output (AbsTol 1e-12).
 
 use patworks_core::json::Value;
 use patworks_core::preprocess::Step;
@@ -58,14 +68,23 @@ fn specification(class: &str, options: &Value) -> Value {
                 None => shift_down(value),
             },
             ("RangeSelector", "Axis") => continue,
+            ("BandNormalizer", "Start" | "End") | ("PeakNormalizer", "Point") => match &axis {
+                Some(a) => Value::Number(nearest(a, value.as_f64().unwrap()) as f64),
+                None => shift_down(value),
+            },
             _ => value.clone(),
         };
         members.push((key.clone(), value));
     }
-    if class == "RangeSelector" {
+    if matches!(class, "RangeSelector" | "BandNormalizer" | "PeakNormalizer") {
         members.push(("PositionUnits".into(), Value::String("index".into())));
     }
     Value::Object(members)
+}
+
+thread_local! {
+    /// Largest |actual - expected| of the compared numbers.
+    static WORST: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 fn close(actual: &Mat, expected: &Mat, tolerance: f64) -> Result<(), String> {
@@ -76,6 +95,9 @@ fn close(actual: &Mat, expected: &Mat, tolerance: f64) -> Result<(), String> {
         ));
     }
     for (k, (a, e)) in actual.data.iter().zip(&expected.data).enumerate() {
+        if a.is_finite() && e.is_finite() {
+            WORST.with(|w| w.set(w.get().max((a - e).abs())));
+        }
         let ok = (a.is_nan() && e.is_nan())
             || a == e
             || (a - e).abs() <= tolerance
@@ -84,6 +106,39 @@ fn close(actual: &Mat, expected: &Mat, tolerance: f64) -> Result<(), String> {
             return Err(format!("entry {k}: {a} != {e}"));
         }
     }
+    Ok(())
+}
+
+/// ReferenceTest's check of the reweighted Whittaker baselines: every row
+/// on its own, whatever the fit.
+fn row_independent(step: &Step, train: &Mat, test: &Mat) -> Result<(), String> {
+    // These comparisons are of the port with itself, not of pinned numbers.
+    let worst = WORST.with(|w| w.get());
+    let result = row_independent_check(step, train, test);
+    WORST.with(|w| w.set(worst));
+    result
+}
+
+fn row_independent_check(step: &Step, train: &Mat, test: &Mat) -> Result<(), String> {
+    let fitted = step.fit(train, None).map_err(|e| e.to_string())?;
+    let batch = fitted.transform(test).map_err(|e| e.to_string())?;
+    let mut alone = Vec::new();
+    for i in 0..test.rows {
+        alone.extend(
+            fitted
+                .transform(&test.select_rows(&[i]))
+                .map_err(|e| e.to_string())?
+                .data,
+        );
+    }
+    let reversed: Vec<usize> = (0..test.rows).rev().collect();
+    let refitted = step
+        .fit(&test.select_rows(&reversed), None)
+        .and_then(|f| f.transform(test))
+        .map_err(|e| e.to_string())?;
+    let alone = Mat::new(test.rows, test.cols, alone).unwrap();
+    close(&batch, &alone, 1e-12).map_err(|e| format!("row by row: {e}"))?;
+    close(&refitted, &batch, 1e-12).map_err(|e| format!("refitted: {e}"))?;
     Ok(())
 }
 
@@ -127,6 +182,20 @@ fn ported_preprocessing_matches_every_upstream_case() {
                 continue;
             }
         };
+        if ["airpls_", "arpls_", "asls_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            match row_independent(
+                &step,
+                &matrix(case.get_ci("Xtrain").unwrap()),
+                &matrix(case.get_ci("Xtest").unwrap()),
+            ) {
+                Ok(()) => passed += 1,
+                Err(e) => failures.push(format!("{name}: {e}")),
+            }
+            continue;
+        }
         let tolerance = case
             .get_ci("absoluteTolerance")
             .and_then(Value::as_f64)
@@ -164,7 +233,12 @@ fn ported_preprocessing_matches_every_upstream_case() {
         .get_ci("totalCases")
         .and_then(Value::as_f64)
         .unwrap();
-    println!("upstream preprocessing: {passed} of {} ported cases pass ({total} cases in PATworks' fixture)", cases.len());
+    println!(
+        "upstream preprocessing: {passed} of {} ported cases pass ({total} cases in PATworks' fixture); \
+         largest |difference| of the pinned numbers {:.1e}",
+        cases.len(),
+        WORST.with(|w| w.get())
+    );
     assert!(
         failures.is_empty(),
         "{} failures:\n{}",

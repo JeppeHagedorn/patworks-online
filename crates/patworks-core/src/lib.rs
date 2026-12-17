@@ -17,12 +17,16 @@
 //! | [`pcr`]   | `+patworks/+regression/PCR.m` (one response)                |
 //! | [`mlr`]   | `+patworks/+regression/MLR.m`, `+internal/linearSolve.m`    |
 //! | [`linear`]| `+patworks/+regression/+internal/LinearRegressor.m`         |
-//! | [`preprocess`]| `+patworks/+preprocessing` (17 steps)                   |
+//! | [`preprocess`]| `+patworks/+preprocessing` (27 steps)                   |
+//! | [`baselines`]| AsLS, ArPLS, AirPLS, Whittaker, EMSC, RNV, rubber band, Hampel kernels |
+//! | [`banded`]| banded Cholesky (`solveWhittaker`, `bandedSelectedInverse`) |
 //! | [`pipeline`]| the transformer part of `patworks.Pipeline`               |
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
 
+pub mod banded;
+pub mod baselines;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;

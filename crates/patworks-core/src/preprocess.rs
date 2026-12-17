@@ -4,16 +4,30 @@
 //! step whose `transform` applies to any rows of the same width.
 //!
 //! A step is *row-wise* when each output row depends on that input row
-//! alone (SNV, derivatives, smoothing, row normalisation, fixed baselines,
-//! selection). Row-wise steps learn nothing from other samples, so a
-//! cross-validation may apply them to all rows once; the others (MSC,
-//! column scaling) must be refitted inside every training fold.
+//! alone (SNV, derivatives, smoothing, row normalisation, fixed and
+//! reweighted baselines, selection). Row-wise steps learn nothing from other
+//! samples, so a cross-validation may apply them to all rows once; the
+//! others (MSC, EMSC, column scaling, a Whittaker lambda chosen on the
+//! calibration rows) must be refitted inside every training fold.
+//!
+//! The baseline and Raman steps (AsLS, ArPLS, AirPLS, WhittakerFilter, EMSC,
+//! RNV, RubberbandBaseline, HampelFilter, BandNormalizer, PeakNormalizer)
+//! refuse NaN and infinite input (`MATLAB:validators:mustBeFinite`), as
+//! PATworks does; their kernels are in [`crate::baselines`] and the banded
+//! Cholesky of the Whittaker system in [`crate::banded`]. `NJobs` is
+//! checked as PATworks checks it and ignored (one thread), and `Solver`
+//! "sparse" is recorded but solved with the same banded Cholesky.
 //!
 //! Indices are 0-based. A step is specified in JSON as
 //! `{"step": "SavGol", "Window": 15, "PolyOrder": 2, "Derivative": 1}`, with
 //! PATworks' class and option names (case is ignored, so `polyOrder` works
 //! too).
 
+use crate::banded::SymBand;
+use crate::baselines::{
+    hampel, interferent_loadings, reweighted_baseline, rnv, rubberband, search_lambda, EmscModel,
+    Reweighting, WhittakerSmoother,
+};
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::lstsq::Qr;
@@ -77,6 +91,38 @@ pub enum PositionUnits {
     Auto,
     Index,
     Axis,
+}
+
+/// PATworks' `Solver` option of the Whittaker steps. Both solve the same
+/// system; the port factors it with the banded Cholesky either way
+/// (PATworks' "sparse" is an LU of the same matrix, equal up to rounding).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Solver {
+    Banded,
+    Sparse,
+}
+
+/// Options shared by the reweighted Whittaker baselines (AsLS, ArPLS,
+/// AirPLS).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reweight {
+    /// Baseline stiffness, at least 0.
+    pub lambda: f64,
+    /// Reweighting iterations per spectrum, at least 1.
+    pub max_iterations: usize,
+    /// Accepted and ignored, as in PATworks since 1.0 (no warm start).
+    pub max_iterations_after_warm_start: usize,
+    pub solver: Solver,
+}
+
+/// The Whittaker smoother's lambda: a number, or chosen from a grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SmoothingLambda {
+    Fixed(f64),
+    /// Generalised cross-validation.
+    Gcv,
+    /// Leave-one-out cross-validation from the hat-matrix diagonal.
+    Cv,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,6 +204,114 @@ pub enum Step {
         ranges: Vec<[f64; 2]>,
         axis: Option<Vec<f64>>,
     },
+    /// Asymmetric least squares baseline (Eilers and Boelens 2005): each
+    /// spectrum minus a Whittaker baseline fitted from unit weights,
+    /// reweighted `Asymmetry` where the residual is at least 0 and
+    /// `1 - Asymmetry` where it is negative, until the weights repeat or
+    /// `MaxIterations`. PATworks departs from the paper's
+    /// `p (y > z) + (1 - p) (y < z)` only at an exact tie `y == z` (weight `p`,
+    /// not 0). Lambda acts on variable position.
+    AsLS {
+        asymmetry: f64,
+        reweight: Reweight,
+    },
+    /// Asymmetrically reweighted penalised least squares (Baek et al.
+    /// 2015): logistic weights `1 / (1 + exp(2 (d - (2 s - m)) / s))` from the
+    /// mean `m` and population standard deviation `s` of the negative
+    /// residuals, until `|w - w_new| < Tolerance |w|`. As in PATworks, the
+    /// exponent is clamped to +-709, and a spectrum with no negative residual
+    /// (or a zero spread) stops with the current baseline.
+    ArPLS {
+        tolerance: f64,
+        reweight: Reweight,
+    },
+    /// Adaptive iteratively reweighted penalised least squares (Zhang et
+    /// al. 2010): weight 0 at or above the baseline, `exp(t |d| / sum|d_neg|)`
+    /// below it and at both ends the largest of these; stop when
+    /// `sum|d_neg| < 0.001 sum|x|`. Departure from the paper, kept from
+    /// PATworks (and chemotools): `t` counts from 0, so the first
+    /// reweighting gives every point below the baseline weight 1.
+    AirPLS {
+        reweight: Reweight,
+    },
+    /// Whittaker smoother (Eilers 2003): `(W + lambda D'D) z = W x` with
+    /// second differences; Lambda "gcv" or "cv" picks it from `grid` by
+    /// generalised or leave-one-out cross-validation, with the hat-matrix
+    /// diagonal from the banded inverse (PATworks `searchSmoothingLambda`;
+    /// ties go to the smaller lambda).
+    WhittakerFilter {
+        lambda: SmoothingLambda,
+        /// Ascending candidate lambdas for "gcv" and "cv".
+        grid: Vec<f64>,
+        /// "gcv"/"cv": one lambda from all calibration rows (learns from
+        /// the data), instead of one per transformed spectrum.
+        calibration_scope: bool,
+        weights: Option<Vec<f64>>,
+        solver: Solver,
+    },
+    /// Extended multiplicative scatter correction (Martens and Stark 1991):
+    /// each spectrum regressed on `[1, t, ..., t^Order, reference,
+    /// interferents]` over `t = linspace(-1, 1, p)` by the pseudo-inverse of
+    /// the weighted design (NumPy lstsq's rank cutoff, so a rank-deficient
+    /// design gets the minimum-norm fit), then baseline and interferents
+    /// removed and the result divided by the reference coefficient. The
+    /// reference is the calibration mean or median unless given, so EMSC
+    /// learns from the data (not row-wise).
+    Emsc {
+        median: bool,
+        order: usize,
+        reference: Option<Vec<f64>>,
+        /// Known interferent spectra, one per row.
+        interferences: Vec<Vec<f64>>,
+        weights: Option<Vec<f64>>,
+        /// "Bad" spectra whose leading right singular vectors are removed.
+        interferent_samples: Vec<Vec<f64>>,
+        num_interferent_components: usize,
+    },
+    /// Robust normal variate (Guo et al. 1999), PATworks' definition: each
+    /// spectrum minus its `Percentile` (linear interpolation between sorted
+    /// values, numpy's default; not MATLAB's `prctile`), divided by the
+    /// population standard deviation of the values at or below it plus
+    /// `Epsilon` (always added; PATworks warns on a zero spread, the port
+    /// does not).
+    Rnv {
+        percentile: f64,
+        epsilon: f64,
+    },
+    /// Each spectrum minus its lower convex hull over variable position,
+    /// interpolated linearly.
+    RubberbandBaseline,
+    /// Hampel identifier (Hampel 1974; Pearson 2002): a value more than
+    /// `max(MinDeviation, Threshold * 1.4826 * MAD)` from its window median
+    /// is replaced by that median; windows shrink at the ends (`movmedian`,
+    /// `movmad` with `Endpoints="shrink"`). `MinDeviation` is a PATworks
+    /// addition.
+    HampelFilter {
+        window: usize,
+        threshold: f64,
+        min_deviation: f64,
+    },
+    /// Each spectrum divided by its mean (or trapezoidal area) over a band,
+    /// optionally after removing the straight line between the band's ends.
+    /// Axis positions select the inclusive interval; index positions are
+    /// 0-based, `end` exclusive (-1 stops before the last variable). A
+    /// factor zero up to round-off leaves the spectrum unscaled.
+    BandNormalizer {
+        start: Option<f64>,
+        end: Option<f64>,
+        units: PositionUnits,
+        axis: Option<Vec<f64>>,
+        /// Trapezoidal area instead of the mean.
+        area: bool,
+        baseline_correction: bool,
+    },
+    /// Each spectrum divided by its value at one point (the nearest variable
+    /// to an axis value, or a 0-based index; default the first variable).
+    PeakNormalizer {
+        point: Option<f64>,
+        units: PositionUnits,
+        axis: Option<Vec<f64>>,
+    },
 }
 
 fn option_error(message: impl Into<String>) -> Error {
@@ -235,6 +389,142 @@ impl Options<'_> {
         }
     }
 
+    /// A number in `[low, high]`.
+    fn bounded(&self, key: &str, default: f64, low: f64, high: f64) -> Result<f64> {
+        let value = self.number(key, default)?;
+        if !(low..=high).contains(&value) {
+            return Err(option_error(format!(
+                "{}: {key} must lie between {low} and {high}; got {value}.",
+                self.step
+            )));
+        }
+        Ok(value)
+    }
+
+    /// A non-negative number (`positive`: greater than 0).
+    fn nonnegative(&self, key: &str, default: f64, positive: bool) -> Result<f64> {
+        let value = self.number(key, default)?;
+        if value < 0.0 || (positive && value == 0.0) {
+            return Err(option_error(format!(
+                "{}: {key} must be {}; got {value}.",
+                self.step,
+                if positive { "positive" } else { "at least 0" }
+            )));
+        }
+        Ok(value)
+    }
+
+    /// An optional scalar number.
+    fn optional(&self, key: &str) -> Result<Option<f64>> {
+        self.get(key).map(|_| self.number(key, 0.0)).transpose()
+    }
+
+    /// A list of rows (a flat list is one row); empty means none.
+    fn rows(&self, key: &str) -> Result<Vec<Vec<f64>>> {
+        let Some(v) = self.get(key) else {
+            return Ok(Vec::new());
+        };
+        let flat = v
+            .as_array()
+            .is_some_and(|items| items.iter().all(|x| matches!(x, Value::Number(_))));
+        let parsed = match v {
+            Value::Number(x) => Some(vec![vec![*x]]),
+            _ if flat => v
+                .as_f64_vec()
+                .map(|r| if r.is_empty() { vec![] } else { vec![r] }),
+            _ => v
+                .as_rows()
+                .map(|(r, c, data)| (0..r).map(|i| data[i * c..(i + 1) * c].to_vec()).collect()),
+        };
+        let rows: Vec<Vec<f64>> = parsed.ok_or_else(|| {
+            option_error(format!(
+                "{}: {key} must be a list of spectra (rows of equal length).",
+                self.step
+            ))
+        })?;
+        if rows.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(option_error(format!(
+                "{}: {key} must be finite.",
+                self.step
+            )));
+        }
+        Ok(rows)
+    }
+
+    /// PATworks' `Solver`: "banded" or "sparse".
+    fn solver(&self) -> Result<Solver> {
+        match self.text("Solver", "banded")?.to_ascii_lowercase().as_str() {
+            "banded" => Ok(Solver::Banded),
+            "sparse" => Ok(Solver::Sparse),
+            other => Err(option_error(format!(
+                "{}: Solver must be \"banded\" or \"sparse\"; got \"{other}\".",
+                self.step
+            ))),
+        }
+    }
+
+    /// PATworks' `NJobs` (`mustBeParallelJobs`): "auto" or a nonzero whole
+    /// number. Checked and ignored: the port runs on one thread.
+    fn njobs(&self) -> Result<()> {
+        let ok = match self.get("NJobs") {
+            None => true,
+            Some(Value::String(s)) => s == "auto",
+            Some(Value::Number(v)) => v.is_finite() && *v != 0.0 && v.fract() == 0.0,
+            Some(Value::Array(items)) => items.is_empty(),
+            Some(_) => false,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(Error::new(
+                "patworks:parallel:InvalidNJobs",
+                "NJobs must be auto, empty numeric input, or a finite nonzero real integer.",
+            ))
+        }
+    }
+
+    /// `Lambda`, `MaxIterations`, `MaxIterationsAfterWarmStart`, `Solver`
+    /// and `NJobs` of the reweighted Whittaker baselines.
+    fn reweight(&self) -> Result<Reweight> {
+        self.njobs()?;
+        Ok(Reweight {
+            lambda: self.nonnegative("Lambda", 1e4, false)?,
+            max_iterations: self.whole("MaxIterations", 100, 1)?,
+            max_iterations_after_warm_start: self.whole("MaxIterationsAfterWarmStart", 20, 1)?,
+            solver: self.solver()?,
+        })
+    }
+
+    fn position_units(&self) -> Result<PositionUnits> {
+        match self
+            .text("PositionUnits", "auto")?
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "auto" => Ok(PositionUnits::Auto),
+            "index" => Ok(PositionUnits::Index),
+            "axis" => Ok(PositionUnits::Axis),
+            other => Err(option_error(format!(
+                "{}: unknown PositionUnits \"{other}\".",
+                self.step
+            ))),
+        }
+    }
+
+    /// `Axis`, or its deprecated alias `XAxis` (PATworks
+    /// `deprecatedOption`: both given and different is an error).
+    fn axis_option(&self) -> Result<Option<Vec<f64>>> {
+        let axis = self.vector("Axis")?;
+        match (self.vector("XAxis")?, &axis) {
+            (Some(old), Some(new)) if &old != new => Err(Error::new(
+                "patworks:arguments:AliasConflict",
+                format!("{}: give Axis or its old name XAxis, not both.", self.step),
+            )),
+            (Some(old), None) => Ok(Some(old)),
+            _ => Ok(axis),
+        }
+    }
+
     /// Reject keys the step does not take, so a typo is not silently ignored.
     fn only(&self, keys: &[&str]) -> Result<()> {
         for (key, _) in self.value.members() {
@@ -292,6 +582,16 @@ pub const STEP_NAMES: &[&str] = &[
     "IntensityConverter",
     "IndexSelector",
     "RangeSelector",
+    "AsLS",
+    "ArPLS",
+    "AirPLS",
+    "WhittakerFilter",
+    "EMSC",
+    "RNV",
+    "RubberbandBaseline",
+    "HampelFilter",
+    "BandNormalizer",
+    "PeakNormalizer",
 ];
 
 impl Step {
@@ -312,6 +612,9 @@ impl Step {
                 "savitzkygolay" | "sg" => Some("SavGol"),
                 "norriswilliams" => Some("NorrisWilliamsDerivative"),
                 "detrend" => Some("PolynomialBaseline"),
+                "whittaker" => Some("WhittakerFilter"),
+                "rubberband" => Some("RubberbandBaseline"),
+                "hampel" => Some("HampelFilter"),
                 _ => None,
             })
             .ok_or_else(|| {
@@ -574,20 +877,7 @@ impl Step {
             }
             "RangeSelector" => {
                 o.only(&["Start", "End", "PositionUnits", "Ranges", "Axis"])?;
-                let units = match o
-                    .text("PositionUnits", "auto")?
-                    .to_ascii_lowercase()
-                    .as_str()
-                {
-                    "auto" => PositionUnits::Auto,
-                    "index" => PositionUnits::Index,
-                    "axis" => PositionUnits::Axis,
-                    other => {
-                        return Err(option_error(format!(
-                            "RangeSelector: unknown PositionUnits \"{other}\"."
-                        )))
-                    }
-                };
+                let units = o.position_units()?;
                 let mut ranges = Vec::new();
                 if let Some(v) = o.get("Ranges") {
                     // [[lo, hi], ...] or one flat pair [lo, hi] (or flat pairs).
@@ -637,6 +927,190 @@ impl Step {
                     axis: o.vector("Axis")?,
                 }
             }
+            "AsLS" => {
+                o.only(&[
+                    "Lambda",
+                    "Asymmetry",
+                    "MaxIterations",
+                    "MaxIterationsAfterWarmStart",
+                    "Solver",
+                    "NJobs",
+                ])?;
+                Step::AsLS {
+                    asymmetry: o.bounded("Asymmetry", 0.01, 0.0, 1.0)?,
+                    reweight: o.reweight()?,
+                }
+            }
+            "ArPLS" => {
+                o.only(&[
+                    "Lambda",
+                    "Tolerance",
+                    "MaxIterations",
+                    "MaxIterationsAfterWarmStart",
+                    "Solver",
+                    "NJobs",
+                ])?;
+                Step::ArPLS {
+                    tolerance: o.bounded("Tolerance", 0.01, 0.0, 1.0)?,
+                    reweight: o.reweight()?,
+                }
+            }
+            "AirPLS" => {
+                o.only(&[
+                    "Lambda",
+                    "MaxIterations",
+                    "MaxIterationsAfterWarmStart",
+                    "Solver",
+                    "NJobs",
+                ])?;
+                Step::AirPLS {
+                    reweight: o.reweight()?,
+                }
+            }
+            "WhittakerFilter" => {
+                o.only(&[
+                    "Lambda",
+                    "LambdaGrid",
+                    "LambdaScope",
+                    "Weights",
+                    "Solver",
+                    "NJobs",
+                ])?;
+                o.njobs()?;
+                // mustBeSmoothingLambda, then the constructor's Lambda > 0.
+                let invalid = |message: &str| {
+                    Error::new("patworks:preprocessing:InvalidLambda", message.to_string())
+                };
+                let general = "Lambda must be a finite non-negative number, \"gcv\" or \"cv\".";
+                let lambda = match o.get("Lambda") {
+                    None => SmoothingLambda::Fixed(1e4),
+                    Some(Value::Number(v)) if !v.is_finite() || *v < 0.0 => {
+                        return Err(invalid(general))
+                    }
+                    Some(Value::Number(v)) if *v == 0.0 => {
+                        return Err(invalid("Lambda must be positive, \"gcv\" or \"cv\"."))
+                    }
+                    Some(Value::Number(v)) => SmoothingLambda::Fixed(*v),
+                    Some(Value::String(s)) if s.eq_ignore_ascii_case("gcv") => SmoothingLambda::Gcv,
+                    Some(Value::String(s)) if s.eq_ignore_ascii_case("cv") => SmoothingLambda::Cv,
+                    Some(_) => return Err(invalid(general)),
+                };
+                let mut grid = o.vector("LambdaGrid")?.unwrap_or_else(|| {
+                    (0..=40)
+                        .map(|k| 10f64.powf(-2.0 + 0.25 * k as f64))
+                        .collect()
+                });
+                if grid.iter().any(|v| *v <= 0.0) {
+                    return Err(option_error(
+                        "WhittakerFilter: LambdaGrid must hold positive numbers.",
+                    ));
+                }
+                grid.sort_by(|a, b| a.total_cmp(b));
+                let scope = o.text("LambdaScope", "spectrum")?.to_ascii_lowercase();
+                if scope != "spectrum" && scope != "calibration" {
+                    return Err(option_error(
+                        "WhittakerFilter: LambdaScope must be \"spectrum\" or \"calibration\".",
+                    ));
+                }
+                let weights = o.vector("Weights")?;
+                if weights.iter().flatten().any(|w| *w < 0.0) {
+                    return Err(option_error(
+                        "WhittakerFilter: Weights must be non-negative.",
+                    ));
+                }
+                Step::WhittakerFilter {
+                    lambda,
+                    grid,
+                    calibration_scope: scope == "calibration",
+                    weights,
+                    solver: o.solver()?,
+                }
+            }
+            "EMSC" => {
+                o.only(&[
+                    "Method",
+                    "Order",
+                    "Reference",
+                    "Interferences",
+                    "Weights",
+                    "InterferentSamples",
+                    "NumInterferentComponents",
+                ])?;
+                let method = o.text("Method", "mean")?.to_ascii_lowercase();
+                if method != "mean" && method != "median" {
+                    return Err(option_error("EMSC: Method must be \"mean\" or \"median\"."));
+                }
+                Step::Emsc {
+                    median: method == "median",
+                    order: o.whole("Order", 2, 0)?,
+                    reference: o.vector("Reference")?,
+                    interferences: o.rows("Interferences")?,
+                    weights: o.vector("Weights")?,
+                    interferent_samples: o.rows("InterferentSamples")?,
+                    num_interferent_components: o.whole("NumInterferentComponents", 1, 1)?,
+                }
+            }
+            "RNV" => {
+                o.only(&["Percentile", "Epsilon", "NJobs"])?;
+                o.njobs()?;
+                Step::Rnv {
+                    percentile: o.bounded("Percentile", 25.0, 0.0, 100.0)?,
+                    epsilon: o.nonnegative("Epsilon", 1e-10, false)?,
+                }
+            }
+            "RubberbandBaseline" => {
+                o.only(&["NJobs"])?;
+                o.njobs()?;
+                Step::RubberbandBaseline
+            }
+            "HampelFilter" => {
+                o.only(&["Window", "Threshold", "MinDeviation"])?;
+                let window = o.whole("Window", 7, 3)?;
+                if window % 2 == 0 {
+                    return Err(Error::new(
+                        "patworks:preprocessing:HampelWindow",
+                        "Window must be odd.",
+                    ));
+                }
+                Step::HampelFilter {
+                    window,
+                    threshold: o.nonnegative("Threshold", 3.0, true)?,
+                    min_deviation: o.nonnegative("MinDeviation", 0.0, false)?,
+                }
+            }
+            "BandNormalizer" => {
+                o.only(&[
+                    "Start",
+                    "End",
+                    "PositionUnits",
+                    "Axis",
+                    "XAxis",
+                    "Aggregation",
+                    "BaselineCorrection",
+                ])?;
+                let aggregation = o.text("Aggregation", "mean")?.to_ascii_lowercase();
+                if aggregation != "mean" && aggregation != "area" {
+                    return Err(option_error(
+                        "BandNormalizer: Aggregation must be \"mean\" or \"area\".",
+                    ));
+                }
+                Step::BandNormalizer {
+                    start: o.optional("Start")?,
+                    end: o.optional("End")?,
+                    units: o.position_units()?,
+                    axis: o.axis_option()?,
+                    area: aggregation == "area",
+                    baseline_correction: o.flag("BaselineCorrection", false)?,
+                }
+            }
+            "PeakNormalizer" => {
+                o.only(&["Point", "PositionUnits", "Axis", "XAxis"])?;
+                Step::PeakNormalizer {
+                    point: o.optional("Point")?,
+                    units: o.position_units()?,
+                    axis: o.axis_option()?,
+                }
+            }
             _ => unreachable!(),
         };
         Ok(step)
@@ -672,6 +1146,27 @@ impl Step {
                 IntensityUnit::KubelkaMunk => "kubelka_munk",
                 IntensityUnit::Pseudoabsorbance => "pseudoabsorbance",
             })
+        }
+        fn position_units(units: PositionUnits) -> Value {
+            text(match units {
+                PositionUnits::Auto => "auto",
+                PositionUnits::Index => "index",
+                PositionUnits::Axis => "axis",
+            })
+        }
+        fn solver(s: Solver) -> Value {
+            text(match s {
+                Solver::Banded => "banded",
+                Solver::Sparse => "sparse",
+            })
+        }
+        fn reweighting(r: &Reweight, put: &mut impl FnMut(&str, Value)) {
+            put("MaxIterations", num(r.max_iterations as f64));
+            put(
+                "MaxIterationsAfterWarmStart",
+                num(r.max_iterations_after_warm_start as f64),
+            );
+            put("Solver", solver(r.solver));
         }
         let optional = |v: &Option<Vec<f64>>| v.as_deref().map_or(Value::Null, list);
         let mut members: Vec<(String, Value)> = vec![("step".into(), text(self.name()))];
@@ -774,18 +1269,116 @@ impl Step {
             } => {
                 put("Start", start.map_or(Value::Null, num));
                 put("End", end.map_or(Value::Null, num));
-                put(
-                    "PositionUnits",
-                    text(match units {
-                        PositionUnits::Auto => "auto",
-                        PositionUnits::Index => "index",
-                        PositionUnits::Axis => "axis",
-                    }),
-                );
+                put("PositionUnits", position_units(*units));
                 put(
                     "Ranges",
                     Value::Array(ranges.iter().map(|r| list(r)).collect()),
                 );
+                put("Axis", optional(axis));
+            }
+            Step::AsLS {
+                asymmetry,
+                reweight,
+            } => {
+                put("Lambda", num(reweight.lambda));
+                put("Asymmetry", num(*asymmetry));
+                reweighting(reweight, &mut put);
+            }
+            Step::ArPLS {
+                tolerance,
+                reweight,
+            } => {
+                put("Lambda", num(reweight.lambda));
+                put("Tolerance", num(*tolerance));
+                reweighting(reweight, &mut put);
+            }
+            Step::AirPLS { reweight } => {
+                put("Lambda", num(reweight.lambda));
+                reweighting(reweight, &mut put);
+            }
+            Step::WhittakerFilter {
+                lambda,
+                grid,
+                calibration_scope,
+                weights,
+                solver: s,
+            } => {
+                put(
+                    "Lambda",
+                    match lambda {
+                        SmoothingLambda::Fixed(v) => num(*v),
+                        SmoothingLambda::Gcv => text("gcv"),
+                        SmoothingLambda::Cv => text("cv"),
+                    },
+                );
+                put("LambdaGrid", list(grid));
+                put(
+                    "LambdaScope",
+                    text(if *calibration_scope {
+                        "calibration"
+                    } else {
+                        "spectrum"
+                    }),
+                );
+                put("Weights", optional(weights));
+                put("Solver", solver(*s));
+            }
+            Step::Emsc {
+                median,
+                order,
+                reference,
+                interferences,
+                weights,
+                interferent_samples,
+                num_interferent_components,
+            } => {
+                let rows = |r: &Vec<Vec<f64>>| Value::Array(r.iter().map(|v| list(v)).collect());
+                put("Method", text(if *median { "median" } else { "mean" }));
+                put("Order", num(*order as f64));
+                put("Reference", optional(reference));
+                put("Interferences", rows(interferences));
+                put("Weights", optional(weights));
+                put("InterferentSamples", rows(interferent_samples));
+                put(
+                    "NumInterferentComponents",
+                    num(*num_interferent_components as f64),
+                );
+            }
+            Step::Rnv {
+                percentile,
+                epsilon,
+            } => {
+                put("Percentile", num(*percentile));
+                put("Epsilon", num(*epsilon));
+            }
+            Step::RubberbandBaseline => {}
+            Step::HampelFilter {
+                window,
+                threshold,
+                min_deviation,
+            } => {
+                put("Window", num(*window as f64));
+                put("Threshold", num(*threshold));
+                put("MinDeviation", num(*min_deviation));
+            }
+            Step::BandNormalizer {
+                start,
+                end,
+                units,
+                axis,
+                area,
+                baseline_correction,
+            } => {
+                put("Start", start.map_or(Value::Null, num));
+                put("End", end.map_or(Value::Null, num));
+                put("PositionUnits", position_units(*units));
+                put("Axis", optional(axis));
+                put("Aggregation", text(if *area { "area" } else { "mean" }));
+                put("BaselineCorrection", Value::Bool(*baseline_correction));
+            }
+            Step::PeakNormalizer { point, units, axis } => {
+                put("Point", point.map_or(Value::Null, num));
+                put("PositionUnits", position_units(*units));
                 put("Axis", optional(axis));
             }
         }
@@ -812,7 +1405,34 @@ impl Step {
             Step::IntensityConverter { .. } => "IntensityConverter",
             Step::IndexSelector { .. } => "IndexSelector",
             Step::RangeSelector { .. } => "RangeSelector",
+            Step::AsLS { .. } => "AsLS",
+            Step::ArPLS { .. } => "ArPLS",
+            Step::AirPLS { .. } => "AirPLS",
+            Step::WhittakerFilter { .. } => "WhittakerFilter",
+            Step::Emsc { .. } => "EMSC",
+            Step::Rnv { .. } => "RNV",
+            Step::RubberbandBaseline => "RubberbandBaseline",
+            Step::HampelFilter { .. } => "HampelFilter",
+            Step::BandNormalizer { .. } => "BandNormalizer",
+            Step::PeakNormalizer { .. } => "PeakNormalizer",
         }
+    }
+
+    /// A step of porting batch 5 (baselines and Raman preprocessing).
+    fn is_batch5(&self) -> bool {
+        matches!(
+            self,
+            Step::AsLS { .. }
+                | Step::ArPLS { .. }
+                | Step::AirPLS { .. }
+                | Step::WhittakerFilter { .. }
+                | Step::Emsc { .. }
+                | Step::Rnv { .. }
+                | Step::RubberbandBaseline
+                | Step::HampelFilter { .. }
+                | Step::BandNormalizer { .. }
+                | Step::PeakNormalizer { .. }
+        )
     }
 
     /// True when every output row depends on its own input row alone, so the
@@ -821,6 +1441,12 @@ impl Step {
         !matches!(
             self,
             Step::Msc { .. }
+                | Step::Emsc { .. }
+                | Step::WhittakerFilter {
+                    lambda: SmoothingLambda::Gcv | SmoothingLambda::Cv,
+                    calibration_scope: true,
+                    ..
+                }
                 | Step::StandardScaler { .. }
                 | Step::ParetoScaler { .. }
                 | Step::MeanCenter
@@ -840,6 +1466,9 @@ impl Step {
                 "patworks:estimator:EmptyInput",
                 "No data to fit.",
             ));
+        }
+        if self.is_batch5() {
+            require_finite(x)?;
         }
         let state = match self {
             Step::Snv => {
@@ -1208,6 +1837,164 @@ impl Step {
                 }
                 State::Select(selected(&mask))
             }
+            Step::WhittakerFilter {
+                lambda,
+                grid,
+                calibration_scope,
+                weights,
+                ..
+            } => {
+                let weights = match weights {
+                    None => vec![1.0; p],
+                    Some(w) if w.len() != p => {
+                        return Err(Error::new(
+                            "patworks:preprocessing:InvalidWeights",
+                            "Weights must contain one value per feature.",
+                        ))
+                    }
+                    Some(w) => w.clone(),
+                };
+                let fitted = match lambda {
+                    SmoothingLambda::Fixed(v) => Some(*v),
+                    _ if *calibration_scope => {
+                        let gcv = *lambda == SmoothingLambda::Gcv;
+                        let (_, chosen, _) = search_lambda(x, grid, gcv, true, &weights)?;
+                        Some(grid[chosen[0]])
+                    }
+                    _ => None,
+                };
+                let smoother = fitted
+                    .map(|l| WhittakerSmoother::new(l, &weights))
+                    .transpose()?;
+                State::Whittaker {
+                    lambda: fitted,
+                    smoother,
+                    weights,
+                }
+            }
+            Step::Emsc {
+                median,
+                order,
+                reference,
+                interferences,
+                weights,
+                interferent_samples,
+                num_interferent_components,
+            } => {
+                let reference = match reference {
+                    Some(r) if r.len() != p => {
+                        return Err(Error::new(
+                            "patworks:preprocessing:ReferenceSize",
+                            "Reference must contain one value per spectral variable.",
+                        ))
+                    }
+                    Some(r) => r.clone(),
+                    None if *median => column_medians(x),
+                    None => x.column_means(),
+                };
+                let weights = match weights {
+                    Some(w) if w.len() != p => {
+                        return Err(Error::new(
+                            "patworks:preprocessing:WeightsSize",
+                            "Weights must contain one value per spectral variable.",
+                        ))
+                    }
+                    Some(w) => w.clone(),
+                    None => vec![1.0; p],
+                };
+                if interferences.iter().any(|r| r.len() != p) {
+                    return Err(Error::new(
+                        "patworks:preprocessing:InterferenceSize",
+                        "Interference spectra must match the spectral width.",
+                    ));
+                }
+                let mut extra = interferences.clone();
+                if !interferent_samples.is_empty() {
+                    if interferent_samples[0].len() != p {
+                        return Err(Error::new(
+                            "patworks:preprocessing:InterferenceSize",
+                            "InterferentSamples must match the spectral width.",
+                        ));
+                    }
+                    let samples =
+                        Mat::new(interferent_samples.len(), p, interferent_samples.concat())?;
+                    extra.extend(interferent_loadings(&samples, *num_interferent_components));
+                }
+                State::Emsc(EmscModel::new(*order, reference, &extra, weights))
+            }
+            Step::HampelFilter { window, .. } => {
+                if p < *window {
+                    return Err(Error::new(
+                        "patworks:preprocessing:HampelWindow",
+                        "Window exceeds the number of channels.",
+                    ));
+                }
+                State::None
+            }
+            Step::BandNormalizer {
+                start,
+                end,
+                units,
+                axis: own_axis,
+                area,
+                ..
+            } => {
+                let positions: Vec<f64> = start.iter().chain(end).copied().collect();
+                let (coordinates, use_axis) = position_axis(
+                    *units,
+                    own_axis.as_deref(),
+                    axis,
+                    p,
+                    "patworks:preprocessing:AxisSize",
+                    &positions,
+                )?;
+                if *area && coordinates.is_none() {
+                    return Err(Error::new(
+                        "patworks:preprocessing:AreaRequiresAxis",
+                        "Area aggregation needs an axis: give Axis or fit with an axis.",
+                    ));
+                }
+                let indices = if use_axis {
+                    axis_interval(
+                        coordinates.unwrap(),
+                        *start,
+                        *end,
+                        "patworks:preprocessing:InvalidBand",
+                    )?
+                } else {
+                    band_indices(*start, *end, p)?
+                };
+                State::Band {
+                    coordinates: coordinates.map(|c| indices.iter().map(|j| c[*j]).collect()),
+                    indices,
+                }
+            }
+            Step::PeakNormalizer {
+                point,
+                units,
+                axis: own_axis,
+            } => {
+                let (coordinates, use_axis) = position_axis(
+                    *units,
+                    own_axis.as_deref(),
+                    axis,
+                    p,
+                    "patworks:preprocessing:AxisSize",
+                    &point.iter().copied().collect::<Vec<f64>>(),
+                )?;
+                let index = match point {
+                    None => 0,
+                    Some(v) if use_axis => axis_point(coordinates.unwrap(), *v, "Point")?,
+                    Some(v) if *v < 0.0 || v.fract() != 0.0 || *v >= p as f64 => {
+                        return Err(Error::new(
+                            "patworks:preprocessing:PointOutOfRange",
+                            "Point must be a zero-based index within the spectral width.",
+                        ))
+                    }
+                    Some(v) => *v as usize,
+                };
+                State::Peak(index)
+            }
             _ => State::None,
         };
         Ok(Fitted {
@@ -1238,6 +2025,19 @@ enum State {
         scale: Vec<f64>,
     },
     Select(Vec<usize>),
+    Whittaker {
+        /// The fitted lambda; `None` when chosen per spectrum.
+        lambda: Option<f64>,
+        smoother: Option<WhittakerSmoother>,
+        weights: Vec<f64>,
+    },
+    Emsc(EmscModel),
+    Band {
+        indices: Vec<usize>,
+        /// Axis values of the band, when the step has an axis.
+        coordinates: Option<Vec<f64>>,
+    },
+    Peak(usize),
 }
 
 /// A fitted step.
@@ -1277,9 +2077,234 @@ impl Fitted {
     pub fn reference(&self) -> Option<&[f64]> {
         match &self.state {
             State::Msc { reference, .. } => Some(reference),
+            State::Emsc(model) => Some(&model.reference),
             State::Affine { center, .. } => Some(center),
             _ => None,
         }
+    }
+
+    /// The lambda a WhittakerFilter uses: its Lambda, the calibration
+    /// choice ("gcv"/"cv" with LambdaScope "calibration"), or `None` when
+    /// chosen per spectrum (PATworks `FittedLambda`, NaN there).
+    pub fn fitted_lambda(&self) -> Option<f64> {
+        match &self.state {
+            State::Whittaker { lambda, .. } => *lambda,
+            _ => None,
+        }
+    }
+
+    /// PATworks `WhittakerFilter.selectLambda`: the lambda for each row of
+    /// `x` and the criterion of every row at every LambdaGrid value (rows x
+    /// grid). A numeric Lambda is repeated, with no criteria; "gcv" and "cv"
+    /// pick per row, whatever the LambdaScope. `None` for other steps.
+    pub fn select_lambda(&self, x: &Mat) -> Result<Option<(Vec<f64>, Mat)>> {
+        let (Step::WhittakerFilter { lambda, grid, .. }, State::Whittaker { weights, .. }) =
+            (&self.step, &self.state)
+        else {
+            return Ok(None);
+        };
+        if x.cols != self.columns {
+            return Err(Error::new(
+                "patworks:estimator:FeatureMismatch",
+                format!("Expected {} variables, received {}.", self.columns, x.cols),
+            ));
+        }
+        require_finite(x)?;
+        Ok(Some(match lambda {
+            SmoothingLambda::Fixed(v) => (vec![*v; x.rows], Mat::zeros(x.rows, 0)),
+            _ => {
+                let gcv = *lambda == SmoothingLambda::Gcv;
+                let (_, chosen, criteria) = search_lambda(x, grid, gcv, false, weights)?;
+                (chosen.iter().map(|k| grid[*k]).collect(), criteria)
+            }
+        }))
+    }
+
+    /// The variables a BandNormalizer averages or a PeakNormalizer divides
+    /// by (0-based; PATworks `Indices`, `PointIndex`).
+    pub fn normalization_indices(&self) -> Option<Vec<usize>> {
+        match &self.state {
+            State::Band { indices, .. } => Some(indices.clone()),
+            State::Peak(index) => Some(vec![*index]),
+            _ => None,
+        }
+    }
+
+    /// Steps of porting batch 5 (input already checked to be finite).
+    fn transform_batch5(&self, x: &Mat) -> Result<Mat> {
+        let (n, p) = (x.rows, x.cols);
+        let mut out = Mat::zeros(n, p);
+        let reweighted = |reweight: &Reweight, rule: Reweighting, out: &mut Mat| -> Result<()> {
+            let penalty = SymBand::second_difference_penalty(p);
+            for i in 0..n {
+                let corrected = reweighted_baseline(
+                    x.row(i),
+                    &penalty,
+                    reweight.lambda,
+                    reweight.max_iterations,
+                    rule,
+                )?;
+                out.row_mut(i).copy_from_slice(&corrected);
+            }
+            Ok(())
+        };
+        match (&self.step, &self.state) {
+            (
+                Step::AsLS {
+                    asymmetry,
+                    reweight,
+                },
+                _,
+            ) => reweighted(
+                reweight,
+                Reweighting::AsLS {
+                    asymmetry: *asymmetry,
+                },
+                &mut out,
+            )?,
+            (
+                Step::ArPLS {
+                    tolerance,
+                    reweight,
+                },
+                _,
+            ) => reweighted(
+                reweight,
+                Reweighting::ArPLS {
+                    tolerance: *tolerance,
+                },
+                &mut out,
+            )?,
+            (Step::AirPLS { reweight }, _) => reweighted(reweight, Reweighting::AirPLS, &mut out)?,
+            (
+                Step::WhittakerFilter { lambda, grid, .. },
+                State::Whittaker {
+                    smoother, weights, ..
+                },
+            ) => match smoother {
+                Some(smoother) => {
+                    for i in 0..n {
+                        smoother.smooth(x.row(i), out.row_mut(i));
+                    }
+                }
+                None => {
+                    let gcv = *lambda == SmoothingLambda::Gcv;
+                    out = search_lambda(x, grid, gcv, false, weights)?.0;
+                }
+            },
+            (Step::Emsc { .. }, State::Emsc(model)) => {
+                for i in 0..n {
+                    model.correct(x.row(i), out.row_mut(i));
+                }
+            }
+            (
+                Step::Rnv {
+                    percentile,
+                    epsilon,
+                },
+                _,
+            ) => {
+                for i in 0..n {
+                    rnv(x.row(i), *percentile, *epsilon, out.row_mut(i));
+                }
+            }
+            (Step::RubberbandBaseline, _) => {
+                for i in 0..n {
+                    let baseline = rubberband(x.row(i));
+                    for ((o, v), b) in out.row_mut(i).iter_mut().zip(x.row(i)).zip(&baseline) {
+                        *o = v - b;
+                    }
+                }
+            }
+            (
+                Step::HampelFilter {
+                    window,
+                    threshold,
+                    min_deviation,
+                },
+                _,
+            ) => {
+                for i in 0..n {
+                    hampel(
+                        x.row(i),
+                        *window,
+                        *threshold,
+                        *min_deviation,
+                        out.row_mut(i),
+                    );
+                }
+            }
+            (
+                Step::BandNormalizer {
+                    area,
+                    baseline_correction,
+                    ..
+                },
+                State::Band {
+                    indices,
+                    coordinates,
+                },
+            ) => {
+                let k = indices.len();
+                let fraction: Vec<f64> = match coordinates {
+                    Some(c) if c[k - 1] != c[0] => {
+                        c.iter().map(|v| (v - c[0]) / (c[k - 1] - c[0])).collect()
+                    }
+                    _ => linspace(0.0, 1.0, k),
+                };
+                let mut band = vec![0.0; k];
+                for i in 0..n {
+                    let row = x.row(i);
+                    for (b, j) in band.iter_mut().zip(indices) {
+                        *b = row[*j];
+                    }
+                    if *baseline_correction {
+                        let (first, last) = (band[0], band[k - 1]);
+                        for (b, f) in band.iter_mut().zip(&fraction) {
+                            *b -= first + (last - first) * f;
+                        }
+                    }
+                    let (factor, span) = if !*area {
+                        (band.iter().sum::<f64>() / k as f64, 1.0)
+                    } else {
+                        let c = coordinates.as_ref().unwrap();
+                        let integral: f64 = (1..k)
+                            .map(|t| (c[t] - c[t - 1]) * (band[t - 1] + band[t]) / 2.0)
+                            .sum();
+                        if k > 1 {
+                            // A descending axis integrates over increasing values.
+                            let span = c[k - 1] - c[0];
+                            (integral * span.signum() * f64::from(span != 0.0), span)
+                        } else {
+                            (integral, 1.0)
+                        }
+                    };
+                    let factor = if near_zero(factor, row, span) {
+                        1.0
+                    } else {
+                        factor
+                    };
+                    for (o, v) in out.row_mut(i).iter_mut().zip(row) {
+                        *o = v / factor;
+                    }
+                }
+            }
+            (Step::PeakNormalizer { .. }, State::Peak(index)) => {
+                for i in 0..n {
+                    let row = x.row(i);
+                    let factor = if near_zero(row[*index], row, 1.0) {
+                        1.0
+                    } else {
+                        row[*index]
+                    };
+                    for (o, v) in out.row_mut(i).iter_mut().zip(row) {
+                        *o = v / factor;
+                    }
+                }
+            }
+            _ => unreachable!("step and fitted state disagree"),
+        }
+        Ok(out)
     }
 
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
@@ -1310,6 +2335,10 @@ impl Fitted {
                     "Window cannot exceed the feature count in interp mode.",
                 ));
             }
+        }
+        if self.step.is_batch5() {
+            require_finite(x)?;
+            return self.transform_batch5(x);
         }
         let mut out = match &self.state {
             State::Select(columns) => {
@@ -1504,6 +2533,149 @@ fn affine(center: Vec<f64>, scale: Vec<f64>) -> Result<State> {
         ));
     }
     Ok(State::Affine { center, scale })
+}
+
+/// The steps of porting batch 5 refuse NaN and infinite input, as every
+/// PATworks transformer does (`patworks.internal.matrix`).
+fn require_finite(x: &Mat) -> Result<()> {
+    if x.is_finite() {
+        Ok(())
+    } else {
+        Err(Error::new(
+            "MATLAB:validators:mustBeFinite",
+            "Value must be finite.",
+        ))
+    }
+}
+
+/// PATworks `resolvePositionAxis` for steps that take positions (Start,
+/// End, Point): the axis they read and whether the positions are axis
+/// values. `own` is the step's Axis option, `data` the data's axis. With
+/// "auto" and no axis, a position past the end (`> p`, 0-based) is an axis
+/// value without an axis (`NoAxis`); an index axis `0..p` read from the data
+/// keeps index rules, as PATworks does for its `1:p`.
+fn position_axis<'a>(
+    units: PositionUnits,
+    own: Option<&'a [f64]>,
+    data: Option<&'a [f64]>,
+    p: usize,
+    mismatch_id: &'static str,
+    positions: &[f64],
+) -> Result<(Option<&'a [f64]>, bool)> {
+    let coordinates = match own {
+        Some(a) if a.len() != p => {
+            return Err(Error::new(
+                mismatch_id,
+                format!("Axis must contain one value per spectral variable ({p})."),
+            ))
+        }
+        Some(a) => Some(a),
+        None if units == PositionUnits::Index => None,
+        None => data.filter(|a| a.len() == p && a.iter().all(|v| v.is_finite())),
+    };
+    let no_axis = |message: String| Error::new("patworks:preprocessing:NoAxis", message);
+    match units {
+        PositionUnits::Index => Ok((coordinates, false)),
+        PositionUnits::Axis => match coordinates {
+            None => Err(no_axis(format!(
+                "PositionUnits=\"axis\" needs an axis with one value per variable ({p})."
+            ))),
+            some => Ok((some, true)),
+        },
+        PositionUnits::Auto => match coordinates {
+            None => {
+                if let Some(v) = positions.iter().find(|v| **v > p as f64) {
+                    return Err(no_axis(format!(
+                        "Position {v} exceeds the {p} variables, so it looks like an axis value, \
+                         but the data has no axis. Give Axis, or set PositionUnits=\"index\"."
+                    )));
+                }
+                Ok((None, false))
+            }
+            Some(a) if own.is_none() && a.iter().enumerate().all(|(j, v)| *v == j as f64) => {
+                Ok((None, false))
+            }
+            some => Ok((some, true)),
+        },
+    }
+}
+
+/// PATworks `axisInterval`: the ascending indices of the variables whose
+/// axis value lies in `[min(start, end), max(start, end)]` (either order,
+/// either axis direction); an omitted limit is the first or last variable's
+/// value. Limits off the axis raise `OutsideAxis`, an empty interval `empty_id`.
+fn axis_interval(
+    coordinates: &[f64],
+    start: Option<f64>,
+    end: Option<f64>,
+    empty_id: &'static str,
+) -> Result<Vec<usize>> {
+    let low = match start {
+        Some(v) => {
+            axis_point(coordinates, v, "Start")?;
+            v
+        }
+        None => coordinates[0],
+    };
+    let high = match end {
+        Some(v) => {
+            axis_point(coordinates, v, "End")?;
+            v
+        }
+        None => coordinates[coordinates.len() - 1],
+    };
+    let (bottom, top) = (low.min(high), low.max(high));
+    let slack = 4.0 * ulp(bottom.abs().max(top.abs()));
+    let indices: Vec<usize> = (0..coordinates.len())
+        .filter(|j| coordinates[*j] >= bottom - slack && coordinates[*j] <= top + slack)
+        .collect();
+    if indices.is_empty() {
+        return Err(Error::new(
+            empty_id,
+            format!("No axis value lies between {bottom} and {top}; widen Start and End."),
+        ));
+    }
+    Ok(indices)
+}
+
+/// BandNormalizer's index band (`resolveBandBounds`), 0-based: `start`
+/// inclusive (default 0), `end` exclusive (default `p`; -1 stops before the
+/// last variable; past the end means the end).
+fn band_indices(start: Option<f64>, end: Option<f64>, p: usize) -> Result<Vec<usize>> {
+    let invalid = |message: String| Error::new("patworks:preprocessing:InvalidBand", message);
+    let whole = |v: f64| v >= 0.0 && v.fract() == 0.0;
+    let first = match start {
+        None => 0.0,
+        Some(v) if !whole(v) => return Err(invalid("Use whole indices from 0, or End=-1.".into())),
+        Some(v) => v,
+    };
+    let last = match end {
+        None => p as f64,
+        Some(-1.0) => p as f64 - 1.0,
+        Some(v) if !whole(v) => return Err(invalid("Use whole indices from 0, or End=-1.".into())),
+        Some(v) => {
+            if first >= v {
+                return Err(invalid(
+                    "Start must precede the exclusive End boundary.".into(),
+                ));
+            }
+            v
+        }
+    };
+    let stop = last.min(p as f64);
+    if first >= stop {
+        return Err(invalid(format!(
+            "The band (Start={first}) holds no variable of a {p}-variable spectrum."
+        )));
+    }
+    Ok((first as usize..stop as usize).collect())
+}
+
+/// PATworks `nearZeroFactor`: a divisor at round-off level relative to its
+/// spectrum, `|f| <= p * eps(max|x|) * |span|`.
+fn near_zero(factor: f64, row: &[f64], span: f64) -> bool {
+    let scale = row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    factor.abs() <= row.len() as f64 * ulp(scale) * span.abs()
 }
 
 fn selected(mask: &[bool]) -> Vec<usize> {
@@ -1840,6 +3012,11 @@ mod tests {
                 "RangeSelector" => r#","Ranges":[[1000,1100],[1200,1300]]"#,
                 "IndexSelector" => r#","Features":[0,-1]"#,
                 "MSC" => r#","Weights":[1,0.5]"#,
+                "EMSC" => r#","Interferences":[[1,2],[3,4]],"InterferentSamples":[1,2]"#,
+                "WhittakerFilter" => r#","Lambda":"gcv","LambdaGrid":[10,1],"Weights":[1,0]"#,
+                "BandNormalizer" => r#","Start":1,"End":-1,"Aggregation":"area","XAxis":[1,2]"#,
+                "PeakNormalizer" => r#","Point":2,"PositionUnits":"index""#,
+                "AsLS" => r#","Solver":"sparse","NJobs":2"#,
                 _ => "",
             };
             let original = step(&format!(r#"{{"step":"{name}"{extra}}}"#));
@@ -1859,5 +3036,24 @@ mod tests {
         assert!(!step(r#"{"step":"MSC"}"#).is_rowwise());
         assert!(!step(r#"{"step":"SavGol","Dimension":1}"#).is_rowwise());
         assert!(step(r#"{"step":"RangeSelector","Start":2,"End":5}"#).is_rowwise());
+        for rowwise in [
+            "AsLS",
+            "ArPLS",
+            "AirPLS",
+            "WhittakerFilter",
+            "RNV",
+            "RubberbandBaseline",
+            "HampelFilter",
+            "BandNormalizer",
+            "PeakNormalizer",
+        ] {
+            assert!(step(&format!(r#"{{"step":"{rowwise}"}}"#)).is_rowwise());
+        }
+        assert!(step(r#"{"step":"WhittakerFilter","Lambda":"cv"}"#).is_rowwise());
+        assert!(
+            !step(r#"{"step":"WhittakerFilter","Lambda":"cv","LambdaScope":"calibration"}"#)
+                .is_rowwise()
+        );
+        assert!(!step(r#"{"step":"EMSC","Reference":[1,2,3]}"#).is_rowwise());
     }
 }

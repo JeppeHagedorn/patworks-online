@@ -32,13 +32,14 @@ pub struct FittedPreprocessing {
     pub axis: Option<Vec<f64>>,
 }
 
-/// SNV and MSC of a flat spectrum are undefined; rounding can hide that (a
-/// constant row of 0.1 need not give NaN), so the input is checked first.
+/// SNV, MSC and EMSC of a flat spectrum are undefined; rounding can hide
+/// that (a constant row of 0.1 need not give NaN), so the input is checked
+/// first.
 fn check_input(x: &Mat, step: &Step) -> Result<()> {
     // MSC of a flat spectrum divides by a slope that rounding leaves at
     // 1e-17 or so: NaN for some constants, a silent arbitrary number for
     // others. Refused like SNV.
-    if matches!(step, Step::Snv | Step::Msc { .. }) {
+    if matches!(step, Step::Snv | Step::Msc { .. } | Step::Emsc { .. }) {
         if let Some(i) = crate::snv::flat_rows(x).first() {
             return Err(Error::new(
                 "patworks:preprocessing:FlatSpectrum",
