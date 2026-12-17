@@ -42,9 +42,13 @@ self.onmessage = async ({ data }) => {
       if (study?.key !== data.key) {
         throw new Error(studyError?.key === data.key ? `The study could not be read: ${studyError.message}` : "The study has not been sent to the diagnostics worker.");
       }
-      // For tools/check_page.mjs only: a slow computation (the worker is busy meanwhile).
-      const until = Date.now() + (data.request.testDelayMs ?? 0);
-      while (Date.now() < until);
+      // TEST ONLY (tools/check_page.mjs, through the card's
+      // __patworksTestOnlyDiagnosticsDelayMs): a slow computation, the worker
+      // busy meanwhile. Absent in every request the page makes by itself.
+      if (data.request.testDelayMs > 0) {
+        const until = Date.now() + data.request.testDelayMs;
+        while (Date.now() < until);
+      }
       const out = await computeSampleDiagnostics(pw, study.dataset, data.request);
       self.postMessage({ type: "result", seq: data.seq, out });
     }

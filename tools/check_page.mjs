@@ -3686,9 +3686,65 @@ await offlineContext.close();
   await idle(dg);
   await ready();
   check("diagnostics: …and Restore in the card brings it back (four entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length], [[], 4]);
+  // While an exclusion is being recorded (the log's lock held back 1.5 s), a second tap is refused with a word, and a reason typed
+  // meanwhile for another selected sample is kept: the first exclusion clears nothing and says nothing once it is done.
+  await dg.locator('#table-diagnostics tr[data-id="C1"] td').nth(2).tap();
+  const slowWrite = (setup) =>
+    dg.evaluate(async (setup) => {
+      const request = navigator.locks.request.bind(navigator.locks);
+      navigator.locks.request = (...args) => new Promise((resolve) => setTimeout(resolve, 1500)).then(() => request(...args));
+      const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const type = (id, text) => {
+        const field = document.getElementById(id);
+        field.value = text;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const row = (id) => document.querySelector(`#table-diagnostics tr[data-id="${id}"] td:nth-child(3)`);
+      try {
+        type(setup.field, `reason for ${setup.first}`);
+        document.getElementById(setup.button).click();
+        await pause(50);
+        document.getElementById(setup.button).click();
+        await pause(50);
+        const second = (setup.button === "diagnostics-exclude" ? document.getElementById("diagnostics-action-status") : document.getElementById("curation-status")).textContent;
+        row("C40").click();
+        type(setup.field, "typed for C40 meanwhile");
+        await pause(2500);
+        while (document.body.dataset.busy) await pause(50);
+        return { second, field: document.getElementById(setup.field).value, action: document.getElementById("diagnostics-action-status").textContent };
+      } finally {
+        navigator.locks.request = request;
+      }
+    }, setup);
+  let raced = await slowWrite({ first: "C1", field: "diagnostics-reason", button: "diagnostics-exclude" });
+  await idle(dg);
+  await ready();
+  let lines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: card, slow log write: the second tap says it is still recording C1; C40's reason survives C1's exclusion, which logs once with its own reason",
+    [raced.second, raced.field, raced.action, await dg.evaluate(() => globalThis.patworksPage.state().selected), /^C1 excluded \(“reason for C1”\)/.test(lines.at(-1)), lines.length],
+    ["Still recording C1's exclusion…", "typed for C40 meanwhile", "", { set: "cal", index: 39 }, true, 5],
+  );
+  await dg.locator('#table-diagnostics tr[data-id="C21"] td').nth(2).tap();
+  raced = await slowWrite({ first: "C21", field: "exclude-reason", button: "exclude-sample" });
+  await idle(dg);
+  await ready();
+  lines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: the page's own button, slow log write: the same (still recording C21; C40's reason kept; one entry)",
+    [raced.second, raced.field, /^C21 excluded \(“reason for C21”\)/.test(lines.at(-1)), lines.length],
+    ["Still recording C21's exclusion…", "typed for C40 meanwhile", true, 6],
+  );
+  for (const id of ["C1", "C21"]) {
+    await dg.locator(`#table-diagnostics tr[data-id="${id}"] td`).nth(2).tap();
+    await dg.locator("#diagnostics-restore").tap();
+    await idle(dg);
+    await ready();
+  }
+  check("diagnostics: …both restored (eight entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length], [[], 8]);
   // Overtaken requests in a slow worker (a hook of the card for this check): the worker is restarted, and only the last answer is drawn.
   const drawnBefore = (await card()).drawnSeqs.length;
-  await dg.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 2500));
+  await dg.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 2500));
   await dg.selectOption("#lv", "3");
   await dg.selectOption("#lv", "6");
   await dg.selectOption("#lv", "5");
@@ -3700,7 +3756,7 @@ await offlineContext.close();
     [true, 5, true, [d.requests], "worker"],
   );
   // A study switch while the worker computes: the old study's numbers are cleared at once and never drawn.
-  await dg.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 6000));
+  await dg.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 6000));
   await dg.selectOption("#lv", "4");
   const switchSeqs = (await card()).drawnSeqs.length;
   {
@@ -3719,7 +3775,7 @@ await offlineContext.close();
       [d.fresh, d.rows[0].id, d.drawnSeqs.length - switchSeqs, d.drawnSeqs.at(-1) === d.requests],
       [true, "S1", 1, true],
     );
-    await dg.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 0));
+    await dg.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 0));
     await dg.locator("#study-beer").tap();
     await idle(dg);
     await dg.selectOption("#lv", "4");
@@ -3811,7 +3867,7 @@ await offlineContext.close();
   check("diagnostics: when its worker cannot start, the card computes on the page", [onPage.where, onPage.plotted.length, onPage.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2)], ["page", 40, "5.43"]);
   // On the page a running computation cannot be stopped: overtaken, the newest request waits for it (never two at once).
   const pageDrawn = onPage.drawnSeqs.length;
-  await noWorker.evaluate(() => (globalThis.patworksDiagnosticsTestDelay = 2500));
+  await noWorker.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 2500));
   for (const lv of ["3", "6", "5"]) await noWorker.selectOption("#lv", lv);
   await noWorker.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh && !document.body.dataset.diagnosticsBusy, null, { timeout: 30000 });
   const slowPage = await noWorker.evaluate(() => globalThis.patworksPage.diagnostics());

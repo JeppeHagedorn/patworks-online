@@ -1716,27 +1716,32 @@ function focusLater(target) {
   if (element && !element.hidden) element.focus({ preventScroll: false });
 }
 
-// Samples whose exclusion or restore is being recorded: a second request for
-// the same sample meanwhile (a double tap, or two buttons) does nothing, so
-// that one decision gives one log entry.
-const curationPending = new Set();
-async function once(id, decide) {
-  if (curationPending.has(id)) return false;
-  curationPending.add(id);
+// Samples (study key and id) whose exclusion or restore is being recorded,
+// with which: a second request for the same sample meanwhile (a double tap,
+// or two buttons) is refused with a word, so that one decision gives one log
+// entry.
+const curationPending = new Map();
+async function once(id, what, decide) {
+  const key = `${info().key}\n${id}`;
+  if (curationPending.has(key)) {
+    curationStatus(`Still recording ${id}'s ${curationPending.get(key)}…`);
+    return false;
+  }
+  curationPending.set(key, what);
   try {
     return await decide();
   } finally {
-    curationPending.delete(id);
+    curationPending.delete(key);
   }
 }
 
 function excludeSample(index, reasonText, options) {
   const id = study.cal.ids[index];
-  return id === undefined ? Promise.resolve(false) : once(id, () => excludeSampleNow(index, reasonText, options));
+  return id === undefined ? Promise.resolve(false) : once(id, "exclusion", () => excludeSampleNow(index, reasonText, options));
 }
 
 function restoreSample(id, options) {
-  return once(id, () => restoreSampleNow(id, options));
+  return once(id, "restore", () => restoreSampleNow(id, options));
 }
 
 async function excludeSampleNow(index, reasonText, { focus = "restore-sample" } = {}) {
@@ -4327,7 +4332,10 @@ function bindControls() {
   // Curation: exclude or restore the selected calibration sample; a drag
   // across the spectra chooses the window or excludes variables.
   $("exclude-sample").addEventListener("click", async () => {
-    if (state.selected?.set === "cal" && (await excludeSample(state.selected.index, $("exclude-reason").value))) $("exclude-reason").value = "";
+    if (state.selected?.set !== "cal") return;
+    const typedFor = reasonFor;
+    // The field is cleared only if it still holds the reason of the sample just excluded (not one typed for another meanwhile).
+    if ((await excludeSample(state.selected.index, $("exclude-reason").value)) && reasonFor === typedFor) $("exclude-reason").value = "";
   });
   $("exclude-reason").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {

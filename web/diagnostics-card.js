@@ -153,8 +153,11 @@ export function attachDiagnosticsCard(host) {
     // While blind the test references are withheld (the study sent has none, and the rows are named here too).
     request.blankIds = hidden ? request.testIds.slice() : [];
     request.confidence = CONFIDENCE;
-    // For tools/check_page.mjs only: make the worker slow, to exercise overtaken requests.
-    if (globalThis.patworksDiagnosticsTestDelay > 0) request.testDelayMs = globalThis.patworksDiagnosticsTestDelay;
+    // TEST ONLY (tools/check_page.mjs): a slow computation, to exercise overtaken
+    // requests. Nothing in the page sets this global; only the browser console
+    // (or a test) can. Unset, the request carries nothing and nothing waits.
+    const testDelay = globalThis.__patworksTestOnlyDiagnosticsDelayMs;
+    if (typeof testDelay === "number" && testDelay > 0) request.testDelayMs = testDelay;
     wanted = { result, hidden, seq: ++seq, request };
     failure = null;
     refreshBusy();
@@ -195,8 +198,9 @@ export function attachDiagnosticsCard(host) {
     onPage++;
     mostOnPage = Math.max(mostOnPage, onPage);
     const dataset = studyFor(job.hidden);
-    // For tools/check_page.mjs only: a slow computation (without blocking the page).
-    new Promise((resolve) => setTimeout(resolve, job.request.testDelayMs ?? 0))
+    // TEST ONLY: the delay of __patworksTestOnlyDiagnosticsDelayMs (see want()), without blocking the page.
+    const delayed = job.request.testDelayMs ? new Promise((resolve) => setTimeout(resolve, job.request.testDelayMs)) : Promise.resolve();
+    delayed
       .then(() => computeSampleDiagnostics(pw, dataset, job.request))
       .then(
         (out) => ({ type: "result", seq: job.seq, out }),
@@ -604,9 +608,12 @@ export function attachDiagnosticsCard(host) {
     if (selected?.set !== "cal") return;
     if (selectedKey() !== actionsFor) return actionStatus("The selection changed; type the reason again for this sample.");
     // The page's own exclusion: the same checks, reason, curation log and blind-mode entry as Exclude from calibration.
+    const typedFor = selectedKey();
     const done = await host.excludeSample(selected.index, $("diagnostics-reason").value);
+    // Only for the sample still selected: another selected meanwhile keeps the reason typed for it.
+    if (selectedKey() !== typedFor) return;
     if (done) $("diagnostics-reason").value = "";
-    // What the curation said (done, or why not), here too.
+    // What the curation said (done, why not, or that it is still recording), here too.
     actionStatus(host.curationStatus());
   });
   $("diagnostics-reason").addEventListener("keydown", (event) => {
@@ -618,8 +625,9 @@ export function attachDiagnosticsCard(host) {
   $("diagnostics-restore").addEventListener("click", async () => {
     const selected = host.selected();
     if (selected?.set !== "cal") return;
+    const restoredFor = selectedKey();
     await host.restoreSample(host.ids().cal[selected.index]);
-    actionStatus(host.curationStatus());
+    if (selectedKey() === restoredFor) actionStatus(host.curationStatus());
   });
 
   // ---------------------------------------------------------------- export

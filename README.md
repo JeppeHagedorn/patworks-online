@@ -697,8 +697,9 @@ same calls made from the API (identical) and T², Q and DModX with the
   and restore: the same checks, curation log and blind-mode entry as under
   *Selected beer*. A reason belongs to the sample it was typed for: it is
   cleared when the selection changes (in the card and under *Selected
-  beer*), and a second tap while a decision is being recorded does nothing,
-  so one decision gives one log entry.
+  beer*), and is cleared after an exclusion only if that sample is still
+  selected; a second tap while a decision is being recorded is refused
+  ("Still recording C7's exclusion…"), so one decision gives one log entry.
 - **Blind mode**: while the test set is hidden, the test references are not
   even sent to the computation: the study the card hands its worker (or
   computes with on the page) has NaN, a missing reference, for every test
