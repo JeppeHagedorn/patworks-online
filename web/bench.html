@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PATworks Online benchmarks</title>
+<link rel="stylesheet" href="style.css">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<style>
+  .bench { max-width: 1100px; margin: 0 auto; padding: 20px 16px 48px; }
+  .bench h1 { font-size: 1.5rem; margin: 0 0 6px; }
+  .bench p { color: var(--ink-2); line-height: 1.45; margin: 6px 0; max-width: 72ch; }
+  .bench .row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 16px 0; }
+  .bench table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .bench th, .bench td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  .bench th:first-child, .bench td:first-child, .bench th:nth-child(2), .bench td:nth-child(2) { text-align: left; }
+  .bench thead th { color: var(--ink-2); font-weight: 600; font-size: 0.85rem; }
+  .bench td.here { font-weight: 600; color: var(--ink); }
+  .bench td.pending { color: var(--ink-2); }
+  .bench .scroll { overflow-x: auto; }
+  .bench #status { font-family: var(--mono); font-size: 0.85rem; color: var(--ink-2); }
+  .bench details { margin-top: 18px; }
+  .bench pre { white-space: pre-wrap; word-break: break-all; font-size: 0.8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; max-height: 260px; overflow: auto; }
+</style>
+</head>
+<body>
+<main class="bench">
+  <h1>Benchmarks</h1>
+  <p>Times the WebAssembly engine on this device, on the same problems as the reference runs beside it: native Rust, the same WebAssembly under Node, and NumPy/scikit-learn (ikpls for PLS), all on one core of the build machine. Medians per call, in milliseconds. Nothing leaves the device.</p>
+  <p><a href="./">Back to the workbench</a></p>
+  <div class="row">
+    <button type="button" id="run">Run benchmarks</button>
+    <label><input type="checkbox" id="large"> include 2000 × 2000 (minutes)</label>
+    <button type="button" id="copy" disabled>Copy results (JSON)</button>
+    <span id="status" aria-live="polite">Not run yet.</span>
+  </div>
+  <div class="scroll"><table id="table" aria-label="Median time per call, milliseconds">
+    <thead><tr><th>Workload</th><th>Operation</th><th>This device</th><th id="ref-wasm">WASM, Node</th><th id="ref-native">Native Rust</th><th id="ref-numpy">NumPy</th><th>This device ÷ native</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <p id="reference-note"></p>
+  <details><summary>Results as JSON</summary><pre id="json"></pre></details>
+</main>
+<script type="module" src="bench.js"></script>
+</body>
+</html>
