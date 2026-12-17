@@ -1414,8 +1414,8 @@ class Pipeline {
     }
     checkModelStep(steps[steps.length - 1]);
     for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isModel(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr() or mlr()); the others must be preprocessing steps.");
+      if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step)) {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr(), mlr() or plsda()); the others must be preprocessing steps.");
       }
     }
     this.steps = Object.freeze(steps.slice());

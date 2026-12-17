@@ -338,7 +338,11 @@ def prefix(name, Xtrain):
 
 def path_search(X, labels, candidates, components, folds, scale=False, scoring="balancedAccuracy",
                 aggregation="pooled", weights=None, tolerance=None):
-    """plsdaPathSearch with fold ids, from its documentation."""
+    """plsdaPathSearch with fold ids, from its documentation: every
+    candidate's preprocessing fitted on each training fold, a PLS-DA model
+    per count, scores pooled over all held-out rows or averaged over folds,
+    the highest score (first on ties) or, with a tolerance, the fewest
+    components within it (then the best candidate at that count)."""
     labels = list(labels)
     n = len(labels)
     rows = []
@@ -350,9 +354,11 @@ def path_search(X, labels, candidates, components, folds, scale=False, scoring="
             train = [i for i in range(n) if folds[i] != fold]
             apply = prefix(name, X[train])
             Xtr, Xte = apply(X[train]), apply(X[test])
-            model = PLSDA(Xtr, [labels[i] for i in train], max(components), scale)
             for c in components:
-                predicted = model.predict(Xte, c)
+                # An independent fit per count (the port reads the smaller
+                # counts from one fit with the most components).
+                model = PLSDA(Xtr, [labels[i] for i in train], c, scale)
+                predicted = model.predict(Xte)
                 for i, p in zip(test, predicted):
                     oof[c][i] = p
                 w = None if weights is None else weights[test]

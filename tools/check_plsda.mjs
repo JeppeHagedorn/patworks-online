@@ -255,7 +255,7 @@ for (const c of python.metrics) {
   const options = { ...(c.weights ? { weights: c.weights } : {}), ...(c.classOrder ? { classOrder: c.classOrder } : {}) };
   for (const metric of ["accuracy", "balancedAccuracy", "mcc"]) {
     const s = pw.classificationScore(c.truth, c.predicted, { ...options, metric });
-    let d = Math.max(gap([s.value], [c[metric]]), gap(s.classRecall, c.classRecall), gap(s.classMcc, c.classMcc), gap(s.confusionMatrix, c.confusion) / 1e2);
+    let d = Math.max(gap([s.value], [c[metric]]), gap(s.classRecall, c.classRecall), gap(s.classMcc, c.classMcc), gap(s.confusionMatrix, c.confusion) / Math.max(1, ...c.confusion.flat()));
     if (!same(s.classOrder, c.classOrder)) d = Infinity;
     worstMetrics = Math.max(worstMetrics, d);
   }
@@ -375,6 +375,10 @@ console.log("\nAPI rules");
   check("plsda() algorithm 3: INVALID_OPTION", outcome === true, outcome);
   outcome = throws(() => pw.plsda({ components: 2, numComponents: 2 }), "INVALID_OPTION");
   check("plsda() unknown option: INVALID_OPTION", outcome === true, outcome);
+  outcome = throws(() => pw.pipeline(pw.plsda({ components: 2 }), pw.pls({ components: 2 })), "UNSUPPORTED_PIPELINE");
+  check("plsda() before another model: UNSUPPORTED_PIPELINE", outcome === true, outcome);
+  outcome = throws(() => pw.pipeline(pw.plsda({ components: 2 }), pw.snv(), pw.plsda({ components: 2 })), "UNSUPPORTED_PIPELINE");
+  check("plsda() before a step: UNSUPPORTED_PIPELINE", outcome === true, outcome);
   outcome = throws(() => pw.datasets.withClasses(cal, cal.classes.slice(1)), "SHAPE_MISMATCH");
   check("withClasses with one label too few: SHAPE_MISMATCH", outcome === true, outcome);
   outcome = throws(() => pw.datasets.withClasses(cal, cal.classes.map((c, i) => (i ? c : ""))), "INVALID_LABELS");

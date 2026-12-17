@@ -133,8 +133,9 @@ const template = pw.pipeline(
 // pw.step("SavGol", { ... }) by PATworks class name.
 ```
 
-A pipeline ends with one of three models, all fitted, predicted and
-cross-validated the same way:
+A pipeline ends with one of three regression models, all fitted, predicted
+and cross-validated the same way (or with the classifier `pw.plsda()`, see
+[Classification](#classification-pls-da)):
 
 ```js
 pw.pls({ components: 4, scale: false })     // PLS1 (IKPLS algorithm 1)
