@@ -80,9 +80,10 @@ def civil(days):
 
 
 def iso_ms(ms):
-    """The readers' timestamp text of ms since 1970 (UTC clock), rounded half up to the ms:
+    """The readers' timestamp text of ms since 1970 (UTC clock), whole ms with the rest cut off
+    (toward the earlier time, never rounded up, as MATLAB's datetime display does):
     yyyy-mm-ddThh:mm:ss.sss, a year outside 0000-9999 as ISO 8601's expanded +yyyyyy / -yyyyyy."""
-    whole = math.floor(ms + 0.5)
+    whole = math.floor(ms)
     days, rest = divmod(whole, 86400000)
     year, month, day = civil(days)
     y = f"{year:04d}" if 0 <= year <= 9999 else f"{'+' if year > 0 else '-'}{abs(year):06d}"

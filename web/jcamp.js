@@ -223,13 +223,16 @@ export function calendarTime(year, month, day, hour, minute, second) {
 }
 
 /**
- * "yyyy-mm-ddThh:mm:ss.sss" (no zone) of a time in ms; a year outside
- * 0000-9999 in ISO 8601's expanded form ("+014702-..." or "-001143-...",
- * as Date.toISOString writes it); null outside what a Date can hold.
+ * "yyyy-mm-ddThh:mm:ss.sss" (no zone) of a time in ms, whole milliseconds
+ * with the rest cut off (toward the earlier time, never rounded up, so
+ * 23:59:59.9996 stays on its day: as the OPUS reader and MATLAB's datetime
+ * display do); a year outside 0000-9999 in ISO 8601's expanded form
+ * ("+014702-..." or "-001143-...", as Date.toISOString writes it); null
+ * outside what a Date can hold.
  */
 export function isoTime(ms) {
   if (ms === null || !Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
-  return new Date(Math.round(ms)).toISOString().slice(0, -1);
+  return new Date(Math.floor(ms)).toISOString().slice(0, -1);
 }
 
 /** ##LONG DATE= (yyyy/mm/dd [hh:mm:ss]) as an ISO time without zone, or null. */

@@ -90,6 +90,8 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps chromium
           node tools/check_page.mjs
+      - name: Script-cell recipes run in the page and print their expected numbers
+        run: node tools/check_recipes.mjs
       - uses: actions/upload-artifact@v7
         with:
           name: wasm-build

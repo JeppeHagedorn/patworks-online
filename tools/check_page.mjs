@@ -3070,7 +3070,7 @@ const refusals = [
   [
     "no reference table: the table's format, and the script cell",
     jcampOnly,
-    /^12 JCAMP-DX files were not opened: the page needs reference values: open the spectra together with one reference table \(\.csv, \.tsv or \.txt\) whose header names an id column \(id, sample, name, file or spectrum; each row's id is a spectrum's title or file name\), one column of reference values headed by their name, such as "moisture \(%\)", and optionally role \(calibration or test\) and group \(group, batch, run or lot\) columns\. Spectra alone can be explored in the script cell: Attach files…, then pw\.datasets\.fromJCAMP or fromSPC\.$/,
+    /^12 JCAMP-DX files were not opened: the page needs reference values: open the spectra together with one reference table \(\.csv, \.tsv or \.txt\) whose header names an id column \(id, sample, name, file or spectrum; each row's id is a spectrum's title or file name\), one column of reference values headed by their name, such as "moisture \(%\)", and optionally role \(calibration or test\) and group \(group, batch, run or lot\) columns\. Spectra alone can be explored in the script cell: Attach files…, then pw\.datasets\.fromJCAMP, fromSPC, fromOPUS or fromMRSpectra\.$/,
   ],
   [
     "spectra without a row: up to five named",
@@ -3078,7 +3078,7 @@ const refusals = [
     /^12 JCAMP-DX files and few\.csv were not opened: 7 spectra have no row in few\.csv \(Sample 06, Sample 07, Sample 08, Sample 09, Sample 10, …\)\. A row's id must be the spectrum's id: its title, or its file name \(with #k for the k-th spectrum of a file\); a file with one spectrum may also be named without its extension\.$/,
   ],
   ["two tables", [...jcampOnly, ...fixtures.spc.filter((f) => f.name.endsWith(".csv")), fixtures.jcamp.find((f) => f.name === "refs.csv")], /^12 JCAMP-DX files, fat\.csv and refs\.csv were not opened: there are 2 tables; open the spectra with exactly one reference table\.$/],
-  ["a file of another kind", [...fixtures.jcamp, { name: "notes.pdf", buffer: Buffer.from("%PDF-1.4") }], /^12 JCAMP-DX files, refs\.csv and notes\.pdf were not opened: notes\.pdf is not JCAMP-DX \(\.jdx, \.dx, \.jcamp\), SPC \(\.spc\) or a reference table \(\.csv, \.tsv, \.txt\)\.$/],
+  ["a file of another kind", [...fixtures.jcamp, { name: "notes.pdf", buffer: Buffer.from("%PDF-1.4") }], /^12 JCAMP-DX files, refs\.csv and notes\.pdf were not opened: notes\.pdf is not JCAMP-DX \(\.jdx, \.dx, \.jcamp\), SPC \(\.spc\), OPUS \(\.0, \.1, … or \.opus\), MRSpectra \(\.mrspectra, with its \.json sidecar\) or a reference table \(\.csv, \.tsv, \.txt\)\.$/],
   [
     "JCAMP-DX and SPC on two axes: the reader's message",
     fixtures.mixedAxes,
@@ -3094,7 +3094,7 @@ const refusals = [
   ["a missing reference value", [...jcampOnly, { name: "gap.csv", buffer: Buffer.from(["id,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i === 2 ? "NA" : i}`)].join("\n")) }], /were not opened: 1 row has missing or infinite values \(Sample 03\)\.$/],
   ["a file over 32 MB, before it is read", [{ name: "big.spc", buffer: Buffer.alloc(33e6) }, fixtures.spc[2]], /^big\.spc and fat\.csv were not opened: big\.spc is 33\.0 MB; files may be up to 32 MB\.$/],
   ["two files of one name", [fixtures.jcamp[0], fixtures.jcamp[0], fixtures.jcamp[12]], /were not opened: two of the files are called s01\.jdx\.$/],
-  ["only tables", [fixtures.jcamp[12], fixtures.spc[2]], /^fat\.csv and refs\.csv were not opened: open one CSV file of spectra at a time, or JCAMP-DX or SPC files together with one reference table\.$/],
+  ["only tables", [fixtures.jcamp[12], fixtures.spc[2]], /^fat\.csv and refs\.csv were not opened: open one CSV file of spectra at a time, or instrument files \(JCAMP-DX, SPC, OPUS or MRSpectra\) together with one reference table\.$/],
 ];
 for (const [what, files, pattern] of refusals) {
   const message = await openSet(files);
@@ -3113,7 +3113,7 @@ const refusals2 = [
   ["a reference column that counts the rows", [...jcampOnly, { name: "count.csv", buffer: Buffer.from(["Sample,Nr", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i + 1}`)].join("\n")) }], /were not opened: AMBIGUOUS_RESPONSE: count\.csv: The column "Nr" counts the rows \(1, 2, 3, \.\.\.\): is it a sample number\?/],
   ["two group columns, in the page's words", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: in grp\.csv, several columns could define the groups \("Batch", "Run"\); keep one of them in the table, or rename the others\.$/],
   ["two response columns, in the page's words", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: in wide\.csv, several columns could be the reference values \("a", "b"\); keep only one besides id, role and group \(a column with an empty header is ignored\)\.$/],
-  ["a spectra CSV picked as the table, briefly", [fixtures.jcamp[0], { name: "beer.csv", buffer: Buffer.from(beerText) }], /^s01\.jdx and beer\.csv were not opened: beer\.csv holds spectra \(926 columns headed by numbers\), not reference values\. Open a spectra CSV file on its own; with JCAMP-DX or SPC files, pick a reference table: an id column and one column of reference values\.$/],
+  ["a spectra CSV picked as the table, briefly", [fixtures.jcamp[0], { name: "beer.csv", buffer: Buffer.from(beerText) }], /^s01\.jdx and beer\.csv were not opened: beer\.csv holds spectra \(926 columns headed by numbers\), not reference values\. Open a spectra CSV file on its own; with instrument files, pick a reference table: an id column and one column of reference values\.$/],
 ];
 for (const [what, files, pattern] of refusals2) {
   const message = await openSet(files);
@@ -3190,6 +3190,329 @@ check(
   ["true true string café", "run1.spc#1 run1.spc#2 run1.spc#3 run1.spc#4 run1.spc#5 run1.spc#6 run1.spc#7 run1.spc#8", "Sample 01", "a16.csv string ENCODING", "ctl.csv string NO_AXIS"],
 );
 await instrumentContext.close();
+
+// ------------------------------------------------------------------
+// OPUS and MRSpectra in the page: Open spectra… takes them with a
+// reference table, alone or mixed with JCAMP-DX (synthetic sets from
+// tools/page_fixtures.mjs). The page's dataset equals what the readers give
+// under Node for the same bytes; its numbers equal those of its generated
+// script, run in the script cell and under Node (readers + pipeline, the
+// engine loaded there); saved analyses round-trip; each refusal says why;
+// every binary format reaches a script as a Uint8Array. (Each of these
+// failed before: the page took no OPUS or MRSpectra file.)
+{
+  const { pageFixtures: readerFixtures, opusFile, mrspectraFiles, jcampFile, synthetic } = await import(join(root, "tools/page_fixtures.mjs"));
+  const readerSets = readerFixtures();
+  const nodePw = await import(join(root, "web/patworks.js"));
+  await nodePw.load({ module: readFileSync(join(root, "web/pkg/patworks_wasm_bg.wasm")), prefetch: false });
+  const rdContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const rd = await rdContext.newPage();
+  rd.on("console", (message) => message.type() === "error" && errors.push(`readers: ${message.text()}`));
+  rd.on("pageerror", (error) => errors.push(`readers: ${error.message}`));
+  rd.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  await rd.goto(origin);
+  await rd.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+  const asPicked = (files) => files.map(({ name, buffer }) => ({ name, mimeType: "application/octet-stream", buffer }));
+  const openReaders = async (files) => {
+    await rd.evaluate(() => (document.getElementById("file-status").textContent = ""));
+    await rd.setInputFiles("#spectra-open", asPicked(files));
+    await rd.waitForFunction(() => /^(Opened|.* not opened)/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(rd);
+    return rd.textContent("#file-status");
+  };
+  // As the script cell hands them over (these fixtures are UTF-8 text, or binary by name).
+  const asScriptFiles = (files) =>
+    Object.fromEntries(files.map(({ name, buffer }) => [name, /\.(csv|tsv|txt|json|jdx|dx|jcamp)$/i.test(name) ? buffer.toString("utf8") : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)]));
+  /** The generated script, with a line that prints every prediction, run in the script cell and under Node; both compared with the page. */
+  const readersAgree = async (what, files) => {
+    const shown = await rd.evaluate(() => globalThis.patworksPage.numbers());
+    await rd.locator("#script-insert").tap();
+    const generated = await rd.inputValue("#script");
+    const test = shown.testPredictions.length > 0;
+    const tail = `\nprint(JSON.stringify({ rmsecv: cv.rmse, rmsep: ${test ? "evaluation.rmse" : "null"}, oof: Array.from(cv.predictions.values), test: ${test ? "evaluation.rows.map((row) => row.predicted)" : "[]"} }));`;
+    await rd.fill("#script", generated + tail);
+    await rd.locator("#script-run").tap();
+    await rd.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 30000 });
+    const status = await rd.textContent("#script-status");
+    const outputs = await rd.locator("#script-output pre").allTextContents();
+    if (!/^Done/.test(status)) return check(`${what}: the generated script runs in the script cell`, [status, outputs.slice(-1)], ["Done", []]);
+    const inCell = JSON.parse(outputs[outputs.length - 1]);
+    // Under Node: the same code, Node's readers and engine.
+    const printed = [];
+    const print = (...items) => printed.push(items.map(String).join(" "));
+    const body = generated.replace(/await import\("\.\/patworks\.js"\)/, "nodePw") + tail;
+    let inNode = null;
+    try {
+      const AsyncFunction = (async () => {}).constructor;
+      await new AsyncFunction("files", "print", "console", "nodePw", body)(asScriptFiles(files), print, { log: print, table: () => {} }, nodePw);
+      inNode = JSON.parse(printed[printed.length - 1]);
+    } catch (error) {
+      return check(`${what}: the generated script runs under Node`, `${error.code ?? ""} ${error.message}`, "");
+    }
+    let worst = 0;
+    for (const run of [inCell, inNode]) {
+      worst = Math.max(worst, Math.abs(run.rmsecv - shown.rmsecv));
+      if (test) worst = Math.max(worst, Math.abs(run.rmsep - shown.rmsep));
+      run.oof.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - shown.outOfFold[i]))));
+      run.test.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - shown.testPredictions[i]))));
+    }
+    check(
+      `${what}: the generated script, in the script cell and under Node, reproduces the page (RMSECV ${shown.rmsecv.toFixed(10)}${test ? `, RMSEP ${shown.rmsep.toFixed(10)}` : ""}, largest difference ${worst.toExponential(1)})`,
+      [inCell.oof.length, inCell.test.length, inNode.oof.length, inNode.test.length, worst <= 1e-12],
+      [shown.outOfFold.length, shown.testPredictions.length, shown.outOfFold.length, shown.testPredictions.length, true],
+    );
+    return generated;
+  };
+  /** The page's dataset (ids, axis, reference values) against the readers under Node for the same bytes. */
+  const sameAsNode = async (what, dataset) => {
+    const details = await rd.evaluate(() => globalThis.patworksPage.details());
+    const ids = await rd.evaluate(() => globalThis.patworksPage.numbers().ids);
+    const cal = dataset.role("calibration");
+    const test = dataset.role("test");
+    const actual = [ids, details.axis, details.y, details.yTest];
+    const wanted = [[...cal.ids, ...test.ids], Array.from(dataset.axis), Array.from(cal.y), Array.from(test.y)];
+    check(
+      `${what}: the page holds the dataset the readers give under Node (ids, axis, reference values: ${ids.length} rows, ${details.axis.length} points)`,
+      JSON.stringify(actual) === JSON.stringify(wanted) ? true : actual,
+      true,
+    );
+  };
+  const saveAndReopen = async (what, count) => {
+    const [saved] = await Promise.all([rd.waitForEvent("download"), rd.locator("#analysis-save").tap()]);
+    await rd.evaluate(() => (document.getElementById("file-status").textContent = ""));
+    await rd.setInputFiles("#analysis-open", await saved.path());
+    await rd.waitForFunction(() => document.getElementById("file-status").textContent !== "", null, { timeout: 30000 });
+    await idle(rd);
+    check(`${what}: a saved analysis opens again, every prediction matching`, new RegExp(`: all ${count} saved predictions match`).test(await rd.textContent("#file-status")), true);
+  };
+  const bytesOf = (file) => new Uint8Array(file.buffer.buffer, file.buffer.byteOffset, file.buffer.byteLength);
+  const textOf = (sets, name) => sets.find((f) => f.name === name).buffer.toString("utf8");
+
+  // OPUS alone: .0, .1 and .opus files, a table with a lot column.
+  const opusSpectra = readerSets.opus.filter((f) => f.name !== "protein.csv");
+  check(
+    "readers: twelve OPUS files with their table open, naming the block read",
+    await openReaders(readerSets.opus),
+    "Opened 12 OPUS files and protein.csv: 12 spectra of 101 points (9000–7000 cm^-1), 9 calibration, 3 test, 2 groups (Lot). 3 matched their rows by file name. " +
+      'OPUS block read: "a" (PATworks\' automatic choice). They stay on this device.',
+  );
+  check("readers: …the axis and the response from the files", [await rd.textContent("#window-legend"), await rd.textContent("#tile-rmsep-note")], ["Window (cm^-1)", "%, 3 test samples"]);
+  check("readers: …every file is attached to the script cell, OPUS files as bytes", (await rd.textContent("#script-files")).match(/\.(0|1|opus) \(\d+ kB, bytes\)/g)?.length, 12);
+  await sameAsNode(
+    "readers: OPUS",
+    nodePw.datasets.withReferences(nodePw.datasets.fromOPUS(opusSpectra.map((f) => ({ name: f.name, bytes: bytesOf(f) }))), textOf(readerSets.opus, "protein.csv"), { name: "protein.csv" }),
+  );
+  const opusScript = await readersAgree("readers: OPUS", readerSets.opus);
+  check("readers: …the script reads the files with fromOPUS", /const spectra = pw\.datasets\.fromOPUS\(\["t01\.0", "t02\.0", [^\]]*"t10\.opus"\]\.map\(\(name\) => \(\{ name, bytes: files\[name\] \}\)\)\);/.test(opusScript ?? ""), true);
+  await rd.locator("#code-panel summary").tap();
+  await rd.locator("#code-run").tap();
+  await rd.waitForFunction(() => /results/.test(document.getElementById("code-status").textContent));
+  check("readers: OPUS, Run it here agrees with the plots", /^Same results/.test(await rd.textContent("#code-status")), true);
+  await saveAndReopen("readers: OPUS", 12);
+  // A file of another name that starts with the OPUS signature is OPUS.
+  const renamed = readerSets.opus.map((f) => (f.name === "t10.opus" ? { name: "t10", buffer: f.buffer } : f));
+  check("readers: a file without an OPUS extension is known by its signature", /^Opened 12 OPUS files and protein\.csv: 12 spectra/.test(await openReaders(renamed)), true);
+
+  // MRSpectra alone: two runs with their sidecars; a variable that is not finite is left out.
+  check(
+    "readers: two MRSpectra runs with their sidecars open, leaving out a point that is not finite",
+    await openReaders(readerSets.mrspectra),
+    "Opened 2 MRSpectra files and ethanol.csv: 9 spectra of 100 points (400–1435 cm^-1), 7 calibration, 2 test. " +
+      "1 point not finite in some MRSpectra spectrum was left out, as PATworks does. They stay on this device.",
+  );
+  const mrFiles = asScriptFiles(readerSets.mrspectra);
+  await sameAsNode(
+    "readers: MRSpectra",
+    nodePw.datasets.withReferences(
+      nodePw.datasets.fromMRSpectra(["run1", "run2"].map((stem) => ({ name: `${stem}.mrspectra`, bytes: mrFiles[`${stem}.mrspectra`], json: mrFiles[`${stem}.json`] }))),
+      mrFiles["ethanol.csv"],
+      { name: "ethanol.csv" },
+    ),
+  );
+  const mrScript = await readersAgree("readers: MRSpectra", readerSets.mrspectra);
+  check(
+    "readers: …the script reads each binary with its sidecar",
+    (mrScript ?? "").includes('const spectra = pw.datasets.fromMRSpectra([["run1.mrspectra", "run1.json"], ["run2.mrspectra", "run2.json"]].map(([name, json]) => ({ name, bytes: files[name], json: files[json] })));'),
+    true,
+  );
+  await saveAndReopen("readers: MRSpectra", 9);
+
+  // JCAMP-DX and OPUS on one axis, stacked.
+  check(
+    "readers: JCAMP-DX and OPUS files on one axis open together",
+    await openReaders(readerSets.mixedOpus),
+    "Opened 5 JCAMP-DX files, 5 OPUS files and api.csv: 10 spectra of 101 points (9000–7000 cm^-1), 8 calibration, 2 test. 5 matched their rows by file name. " +
+      'OPUS block read: "a" (PATworks\' automatic choice). They stay on this device.',
+  );
+  const moFiles = asScriptFiles(readerSets.mixedOpus);
+  await sameAsNode(
+    "readers: JCAMP-DX and OPUS",
+    nodePw.datasets.withReferences(
+      nodePw.datasets.stack([
+        nodePw.datasets.fromJCAMP(["j1.dx", "j2.dx", "j3.dx", "j4.dx", "j5.dx"].map((name) => ({ name, text: moFiles[name] }))),
+        nodePw.datasets.fromOPUS(["k1.0", "k2.0", "k3.0", "k4.0", "k5.0"].map((name) => ({ name, bytes: moFiles[name] }))),
+      ]),
+      moFiles["api.csv"],
+      { name: "api.csv" },
+    ),
+  );
+  const moScript = await readersAgree("readers: JCAMP-DX and OPUS", readerSets.mixedOpus);
+  check("readers: …the script stacks fromJCAMP and fromOPUS", /pw\.datasets\.stack\(\[\n  pw\.datasets\.fromJCAMP\([\s\S]*\n  pw\.datasets\.fromOPUS\(/.test(moScript ?? ""), true);
+  await saveAndReopen("readers: JCAMP-DX and OPUS", 10);
+
+  // Refusals: the study on screen stays.
+  const keyBefore = await rd.evaluate(() => globalThis.patworksPage.numbers().key);
+  const moJcamp = readerSets.mixedOpus.filter((f) => f.name.endsWith(".dx"));
+  const moTable = readerSets.mixedOpus.find((f) => f.name === "api.csv");
+  const otherAxis = synthetic({ count: 5, axis: Array.from({ length: 102 }, (_, k) => 9000 - 20 * k), seed: 5 });
+  const otherOpus = otherAxis.rows.map((values, i) => ({ name: `k${i + 1}.0`, buffer: opusFile({ first: 9000, last: 6980, values }) }));
+  const opusTable = readerSets.opus.find((f) => f.name === "protein.csv");
+  const withTable = (text) => [...opusSpectra, { name: "protein.csv", buffer: Buffer.from(text) }];
+  const flat = Array.from({ length: 101 }, (_, k) => 0.5 + 0.001 * k);
+  const transmittance = opusSpectra.map((f, i) => (i === 2 ? { name: f.name, buffer: opusFile({ first: 9000, last: 7000, values: flat, kind: 5 }) } : f));
+  const jcampText = (title) => jcampFile({ title, first: 9000, last: 7000, values: flat, units: "1/CM" });
+  const zeros = mrspectraFiles({ axis: [1, 2, 3, 4], rows: [[0, 0, 0, 0]] });
+  const refusals = [
+    [
+      "JCAMP-DX and OPUS on two axes: which formats, and the reader's message",
+      [...moJcamp, ...otherOpus, moTable],
+      /^5 JCAMP-DX files, 5 OPUS files and api\.csv were not opened: the JCAMP-DX and OPUS spectra are not on one axis, and spectra are never resampled\. The spectra of 5 OPUS files have a different axis \(102 points, 9000 to 6980 cm\^-1\) from those of 5 JCAMP-DX files \(101 points, 9000 to 7000 cm\^-1\)\./,
+    ],
+    [
+      "an OPUS spectrum without a row in the table",
+      withTable(textOf(readerSets.opus, "protein.csv").replace(/^t02\.0,.*\n/m, "")),
+      /^12 OPUS files and protein\.csv were not opened: 1 spectrum has no row in protein\.csv \(t02\.0\)\. A row's id must be the spectrum's id: its title, or its file name/,
+    ],
+    [
+      "a JCAMP-DX spectrum titled as an OPUS file: two spectra of one id",
+      [{ name: "export.dx", buffer: jcampText("k1.0") }, ...readerSets.mixedOpus.filter((f) => f.name.endsWith(".0")), moTable],
+      /^export\.dx, 5 OPUS files and api\.csv were not opened: two spectra have the id "k1\.0" \(a JCAMP-DX and an OPUS spectrum\), and each spectrum needs its own\. A spectrum's id is its title, or its file name when titles are missing or repeat/,
+    ],
+    ["a table that names a spectrum twice", withTable(opusTable.buffer.toString() + "t01,calibration,L1,9.5\n"), /^12 OPUS files and protein\.csv were not opened: DUPLICATE_ID: protein\.csv: The id "t01" appears on line 2 and line 14\.$/],
+    [
+      "a .0 file that is JCAMP-DX text",
+      [...opusSpectra.slice(1), { name: "t01.0", buffer: jcampText("t01") }, opusTable],
+      /^12 OPUS files and protein\.csv were not opened: t01\.0 is not an OPUS file: it does not start with the OPUS signature \(0A 0A FE FE\); it looks like JCAMP-DX text\.$/,
+    ],
+    ["an .spc file that is OPUS", [{ name: "run.spc", buffer: opusSpectra[0].buffer }, opusTable], /^run\.spc and protein\.csv were not opened: run\.spc is not an SPC file: its second byte is not an SPC version \(4B, 4C or 4D\); it looks like an OPUS file\.$/],
+    [
+      "a .jdx file that is OPUS",
+      [{ name: "t01.jdx", buffer: opusSpectra[0].buffer }, opusTable],
+      /^t01\.jdx and protein\.csv were not opened: t01\.jdx is not a JCAMP-DX file: JCAMP-DX is text of ##-labelled lines \(##TITLE=, ##XYDATA=, …\), and it has none; it looks like an OPUS file\.$/,
+    ],
+    [
+      "an .mrspectra file that is text",
+      [{ name: "run1.mrspectra", buffer: Buffer.from("id,y\nrun1,1\n") }, readerSets.mrspectra[1], readerSets.mrspectra[4]],
+      /^run1\.mrspectra and ethanol\.csv were not opened: run1\.mrspectra is not an MRSpectra binary, which holds float32 values only: it looks like text\.$/,
+    ],
+    [
+      "an MRSpectra binary without its sidecar",
+      [readerSets.mrspectra[0], readerSets.mrspectra[2], readerSets.mrspectra[3], readerSets.mrspectra[4]],
+      /^2 MRSpectra files and ethanol\.csv were not opened: run1\.mrspectra is without its sidecar \(run1\.json\): an MRSpectra binary is read with the JSON file of its name, which gives its shape and axis\. Pick both\.$/,
+    ],
+    ["a JSON file alone", [readerSets.mrspectra[1]], /^run1\.json was not opened: run1\.json is not the sidecar of an MRSpectra file picked with it \(run1\.json goes with run1\.mrspectra\)\. A saved analysis opens with Open analysis…\.$/],
+    [
+      "OPUS files holding different kinds of spectra",
+      [...transmittance, opusTable],
+      /^12 OPUS files and protein\.csv were not opened: the OPUS files do not hold the same kind of spectrum \(the automatic choice took the block "t" of t03\.0 and "a" of t01\.0\)\. Open files of one kind together; to choose the block, read them in the script cell with pw\.datasets\.fromOPUS\(…, \{ block: "a" \}\)\.$/,
+    ],
+    ["OPUS files without a table: the table's format, and the script cell", opusSpectra, /^12 OPUS files were not opened: the page needs reference values: .* then pw\.datasets\.fromJCAMP, fromSPC, fromOPUS or fromMRSpectra\.$/],
+    ["a damaged OPUS file: the reader's code", [{ name: "t01.0", buffer: opusSpectra[0].buffer.subarray(0, 200) }, ...opusSpectra.slice(1), opusTable], /^12 OPUS files and protein\.csv were not opened: [A-Z_]+: t01\.0: /],
+  ];
+  // Review findings: MRSpectra points left out put it off the others'
+  // axis (said, with the reason); sidecars pair in any case, and two of
+  // one name are refused; JCAMP-DX with NUL characters gets the reader's
+  // ENCODING message.
+  const evenAxis = Array.from({ length: 101 }, (_, k) => 1100 + 2 * k);
+  const gapRows = synthetic({ count: 4, axis: evenAxis, seed: 7 }).rows;
+  gapRows[1][50] = NaN;
+  const gappy = mrspectraFiles({ axis: evenAxis, rows: gapRows, axisLabel: "Wavelength", axisUnit: "nm" });
+  const otherUnits = mrspectraFiles({ axis: evenAxis, rows: gapRows, axisLabel: "Wavelength", axisUnit: "nanometers" });
+  const [mr1, mr1json, mr2, mr2json, mrTable] = readerSets.mrspectra;
+  const utf16 = readerSets.jcamp.map((f) => (f.name === "s01.jdx" ? { name: f.name, buffer: Buffer.from(f.buffer.toString("utf8"), "utf16le") } : f));
+  refusals.push(
+    [
+      "JCAMP-DX with MRSpectra whose left-out point is the only axis difference: said",
+      [...readerSets.jcamp.slice(0, 3), { name: "gap.mrspectra", buffer: gappy.binary }, { name: "gap.json", buffer: gappy.sidecar }, readerSets.jcamp[12]],
+      /^3 JCAMP-DX files, gap\.mrspectra and refs\.csv were not opened: the JCAMP-DX and MRSpectra spectra are not on one axis, and spectra are never resampled\. 1 point \(at 1200 nm\) is not finite in some MRSpectra spectrum, so the MRSpectra reader left it out of the MRSpectra spectra \(as PATworks does\) and not out of the JCAMP-DX ones; with them, the axes would be the same\. Open the MRSpectra files on their own, or read the files in the script cell \(fromMRSpectra with \{ missingVariables: "keep" \}\)\. The spectra of gap\.mrspectra have a different axis \(100 points/,
+    ],
+    [
+      "two sidecars of one name in different cases, naming both",
+      [mr1, mr1json, { name: "RUN1.JSON", buffer: mr1json.buffer }, mr2, mr2json, mrTable],
+      /^2 MRSpectra files and ethanol\.csv were not opened: RUN1\.JSON and run1\.json are two sidecars of one name in different cases \(the binary is paired by name, whatever the case or accent form\), so it is not clear which one to read\. Pick one of them\.$/,
+    ],
+    [
+      "two sidecars whose names differ only in accent form, said so",
+      [{ name: "caf\u00e9.mrspectra", buffer: mr1.buffer }, { name: "caf\u00e9.json", buffer: mr1json.buffer }, { name: "cafe\u0301.json", buffer: mr1json.buffer }, mrTable],
+      /were not opened: cafe\u0301\.json and caf\u00e9\.json are two sidecars spelled with different Unicode accent forms \(NFC and NFD\), which look the same \(the binary is paired by name, whatever the case or accent form\), so it is not clear which one to read\. Pick one of them\.$/,
+    ],
+    [
+      // Second review: the gap is not the only difference (units), so it is a note, without the remedy.
+      "JCAMP-DX with MRSpectra in other units and a left-out point: no claim the gap is why",
+      [...readerSets.jcamp.slice(0, 3), { name: "gap.mrspectra", buffer: otherUnits.binary }, { name: "gap.json", buffer: otherUnits.sidecar }, readerSets.jcamp[12]],
+      /^3 JCAMP-DX files, gap\.mrspectra and refs\.csv were not opened: the JCAMP-DX and MRSpectra spectra are not on one axis, and spectra are never resampled\. The spectra of gap\.mrspectra have a different axis [^]* Besides, 1 point \(at 1200 nanometers\) not finite in some MRSpectra spectrum was left out of the MRSpectra spectra, as PATworks does\.$/,
+    ],
+    [
+      // Second review: the stack fails on another file (an SPC file on 102 points): nothing about MRSpectra.
+      "JCAMP-DX, SPC on another axis and MRSpectra with a left-out point: the SPC file is named, MRSpectra not blamed",
+      [...readerSets.jcamp.slice(0, 3), readerSets.mixedAxes.find((f) => f.name === "d.spc"), { name: "gap.mrspectra", buffer: gappy.binary }, { name: "gap.json", buffer: gappy.sidecar }, readerSets.jcamp[12]],
+      /^3 JCAMP-DX files, d\.spc, gap\.mrspectra and refs\.csv were not opened: the JCAMP-DX, SPC and MRSpectra spectra are not on one axis, and spectra are never resampled\. The spectra of d\.spc have a different axis \(102 points, 1100 to 1302 nm\) from those of 3 JCAMP-DX files \(101 points, 1100 to 1300 nm\)\. Spectra are not resampled: open files measured on one axis together, and the others on their own\.$/,
+    ],
+    ["an OPUS file named .json, alone: OPUS by its signature (so it needs a table)", [{ name: "t01.json", buffer: opusSpectra[0].buffer }], /^t01\.json was not opened: the page needs reference values: /],
+    ["a JCAMP-DX file in UTF-16 without a byte-order mark: the reader's ENCODING", utf16, /^12 JCAMP-DX files and refs\.csv were not opened: ENCODING: s01\.jdx: The file contains NUL characters: it is not a JCAMP-DX text file \(or it is UTF-16; JCAMP-DX is ASCII\)\.$/],
+  );
+  for (const [what, files, pattern] of refusals) {
+    const message = await openReaders(files);
+    check(`readers: refused, ${what}`, pattern.test(message) ? true : message, true);
+  }
+  check("readers: after the refusals the study on screen is unchanged", await rd.evaluate(() => globalThis.patworksPage.numbers().key), keyBefore);
+  check(
+    "readers: an MRSpectra binary pairs with its sidecar in any case (RUN1.JSON)",
+    /^Opened 2 MRSpectra files and ethanol\.csv: 9 spectra/.test(await openReaders([mr1, { name: "RUN1.JSON", buffer: mr1json.buffer }, mr2, mr2json, mrTable])),
+    true,
+  );
+  check(
+    "readers: an OPUS file named .csv is known by its signature, not taken for the table",
+    /^Opened 12 OPUS files and protein\.csv: 12 spectra/.test(await openReaders(readerSets.opus.map((f) => (f.name === "t01.0" ? { name: "t01.csv", buffer: f.buffer } : f)))),
+    true,
+  );
+  // A numbered name is not OPUS by itself: a CSV file named beer.1, picked alone, opens as a CSV file.
+  check("readers: a spectra CSV named beer.1 opens alone, as before", /^Opened beer\.1: 40 spectra/.test(await openReaders([{ name: "beer.1", buffer: Buffer.from(reversed) }])), true);
+
+  // Script cell attachments: every binary format as bytes (an MRSpectra
+  // binary even when its bytes are valid UTF-8, an OPUS file by its
+  // signature whatever its name), text formats and sidecars as text.
+  await rd.locator("#script-files").locator("button").tap();
+  await rd.setInputFiles("#script-files-input", [
+    ...asPicked([opusSpectra[0], opusSpectra[11]]),
+    { name: "t11", mimeType: "application/octet-stream", buffer: opusSpectra[1].buffer },
+    { name: "zeros.mrspectra", mimeType: "application/octet-stream", buffer: zeros.binary },
+    { name: "zeros.json", mimeType: "application/json", buffer: zeros.sidecar },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text\n") },
+    { name: "notes.1", mimeType: "application/octet-stream", buffer: Buffer.from("numbered text\n") },
+  ]);
+  await rd.waitForFunction(() => /notes\.1/.test(document.getElementById("script-files").textContent));
+  check(
+    "readers attach: OPUS and MRSpectra files are listed as bytes, sidecars and text as text",
+    /t01\.0 \(\d+ kB, bytes\), t10\.opus \(\d+ kB, bytes\), t11 \(\d+ kB, bytes\), zeros\.mrspectra \(1 kB, bytes\), zeros\.json \(1 kB\), notes\.txt \(1 kB\), notes\.1 \(1 kB\)/.test(await rd.textContent("#script-files")),
+    true,
+  );
+  await rd.fill(
+    "#script",
+    'const pw = await import("./patworks.js");\n' +
+      'print(["t01.0", "t10.opus", "t11", "zeros.mrspectra"].map((name) => files[name] instanceof Uint8Array).join(" "), typeof files["zeros.json"], typeof files["notes.txt"], typeof files["notes.1"]);\n' +
+      'print(pw.datasets.fromOPUS(["t01.0", "t10.opus", "t11"].map((name) => ({ name, bytes: files[name] }))).ids.join(" "));\n' +
+      'print(pw.datasets.fromMRSpectra({ name: "zeros.mrspectra", bytes: files["zeros.mrspectra"], json: files["zeros.json"] }).X.join(" "));',
+  );
+  await rd.locator("#script-run").tap();
+  await rd.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 30000 });
+  check(
+    "readers attach: OPUS and MRSpectra files are Uint8Array, the readers take them",
+    await rd.locator("#script-output pre").allTextContents(),
+    ["true true true true string string string", "t01.0 t10.opus t11", "0 0 0 0"],
+  );
+  await rdContext.close();
+}
 
 // Blind beer (from the address, never written to storage) survives a round
 // trip through another file, and the beer example stays blind meanwhile.
@@ -3272,6 +3595,21 @@ const swSource = readFileSync(join(web, "sw.js"), "utf8");
 const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/,\s*\]/, "]"));
 const served = listFiles(web).filter((file) => file !== "sw.js").sort();
 check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
+// A page asks only a worker of its own protocol to refresh, so a change to the
+// file list needs a new protocol (an older worker, still active during the
+// upgrade, would save a copy without the new files): sw.js PROTOCOL, app.js
+// OFFLINE_PROTOCOL and tools/fixtures/sw_protocols.json move together.
+{
+  const protocols = JSON.parse(readFileSync(join(root, "tools/fixtures/sw_protocols.json"), "utf8"));
+  const protocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
+  const pageProtocol = Number(readFileSync(join(web, "app.js"), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)[1]);
+  const recorded = Object.keys(protocols).filter((k) => /^\d+$/.test(k)).map(Number);
+  check(
+    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page asks for that protocol",
+    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol],
+    [true, true, true],
+  );
+}
 // A refresh that gets the engine's two modules from different builds (a
 // deploy in progress, a cache serving files of mixed age) is refused: the
 // files must match pkg/build.json, and no copy is marked complete.
@@ -3329,9 +3667,14 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     );
   const statistics = 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);';
   // 1. The single-module version saves its copy.
-  // The old worker saves its copy from today's files, so it must also list
-  // the page modules added since (other than the extras files this test is
-  // about), or the page saved in the copy could not start offline.
+  // The old worker saves its copy from today's files (today's app.js and
+  // index.html), so it must also list the modules today's page imports at
+  // start that came after it, such as prep-card.js (a static import of
+  // app.js): without them the page saved in the copy could not start
+  // offline, which a real old copy (with its own, older app.js) never meets.
+  // Files loaded only on demand (the cards' modules) are listed too, which
+  // changes nothing here. The extras files are left out: they are what this
+  // test is about.
   const listedIn = (text) => [...text.matchAll(/^ {2}"([^"]+)",$/gm)].map((m) => m[1]);
   const oldText = readFileSync(join(root, "tools/fixtures/sw_before_split.js"), "utf8");
   const addedSince = listedIn(readFileSync(join(web, "sw.js"), "utf8")).filter(
@@ -3365,14 +3708,15 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     if (attempt % 3 === 2) await page.reload();
   }
   let status = null;
-  for (let k = 0; k < 60 && !(status?.protocol >= 2); k++) {
+  const currentProtocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
+  for (let k = 0; k < 60 && !(status?.protocol >= currentProtocol); k++) {
     await page.waitForTimeout(500);
     status = await workerStatus();
   }
   check(
     "upgrade: the new worker takes over and sees that the old copy lacks the extras files",
     { protocol: status?.protocol, missing: ["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].filter((file) => !status?.missing?.includes(file)) },
-    { protocol: 2, missing: [] },
+    { protocol: currentProtocol, missing: [] },
   );
   // 3. Offline: the page and patworks.js say what is missing.
   await context.setOffline(true);
@@ -3454,6 +3798,457 @@ const outage = await offline
 serverDown = false;
 check("offline: when the server answers 503, the page starts from the copy", outage, "started");
 await offlineContext.close();
+
+// ------------------------------------------------------------------
+// Sample diagnostics card (diagnostics-card.js): the influence plot and the
+// per-sample table of the model on screen, computed through patworks.js in
+// a worker only while the card is open; every number equals the public
+// API's for the same pipeline (and T², Q, DModX the outlier panel's); taps
+// select through select(); Exclude goes through the page's own exclusion
+// (curation log); blind mode withholds the test references from the
+// computation itself; the CSV export; stale requests are dropped.
+{
+  const dgContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const dg = await dgContext.newPage();
+  dg.on("console", (message) => message.type() === "error" && errors.push(`diagnostics: ${message.text()}`));
+  dg.on("pageerror", (error) => errors.push(`diagnostics: ${error.message}`));
+  dg.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  // What the page hands the card's worker: per study message, how many test rows carry a finite reference.
+  await dg.addInitScript(() => {
+    globalThis.__studiesPosted = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message?.type === "study" && message.fields?.roles) {
+        const { roles, y } = message.fields;
+        globalThis.__studiesPosted.push({ test: roles.filter((r) => r === "test").length, finiteTest: roles.filter((r, i) => r === "test" && Number.isFinite(y[i])).length });
+      }
+      return post.call(this, message, ...rest);
+    };
+  });
+  const lastStudyPosted = () => dg.evaluate(() => globalThis.__studiesPosted.at(-1) ?? null);
+  await dg.goto(`${origin}/?lv=4`);
+  await dg.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
+  const card = () => dg.evaluate(() => globalThis.patworksPage.diagnostics?.() ?? null);
+  // The card's module loads on its own after the page starts.
+  await dg.waitForFunction(() => globalThis.patworksPage.diagnostics?.(), null, { timeout: 15000 }).catch(() => {});
+  const ready = () =>
+    dg.waitForFunction(() => {
+      const d = globalThis.patworksPage.diagnostics?.();
+      return Boolean(d && (d.fresh || d.failure) && !document.body.dataset.busy && !document.body.dataset.diagnosticsBusy);
+    }, null, { timeout: 30000 }).catch(() => {});
+  check("diagnostics: the page has a Sample diagnostics card, closed, that computed nothing yet", [await dg.locator("#diagnostics-panel").count(), (await card())?.open, (await card())?.requests], [1, false, 0]);
+  // A page without the card fails the check above; the rest needs the card.
+  if (await card()) {
+  await dg.selectOption("#lv", "5");
+  await dg.selectOption("#lv", "4");
+  check("diagnostics: …and computes nothing while closed, whatever the model does", (await card()).requests, 0);
+  await dg.locator("#diagnostics-panel summary").tap();
+  await ready();
+  let d = await card();
+  check(
+    "diagnostics: opened, it shows the 4-LV model of the 40 calibration beers (computed in its worker), 40 points, 60 table rows",
+    [d.fresh, d.where, d.limits.components, d.limits.numTraining, d.plotted.length, await dg.locator("#table-diagnostics tbody tr[data-id]").count(), d.blanked],
+    [true, "worker", 4, 40, 40, 60, 0],
+  );
+  // The same pipeline through the public API, on the page (the card's numbers come from its worker).
+  const api = (excluded, blind = false) =>
+    dg.evaluate(
+      async ({ excluded, blind }) => {
+        const pw = await import(new URL("patworks.js", location.href).href);
+        await pw.load();
+        const data = (await pw.datasets.load("beer")).window(400, 2250);
+        const role = (name) => data.ids.filter((_, i) => data.roles[i] === name);
+        const modelIds = role("calibration").filter((id) => !excluded.includes(id));
+        const others = [...excluded, ...role("test")];
+        const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(data.select(modelIds));
+        const table = await fitted.sampleDiagnostics(data.select([...modelIds, ...others]), { trainingRows: modelIds });
+        const own = await fitted.diagnostics();
+        const fresh = await fitted.diagnostics(data.select(others));
+        fitted.dispose();
+        const dmodx = new Map([...own.rows, ...fresh.rows].map((r) => [r.id, r.dmodx]));
+        return {
+          limits: { ...table.limits, dmodx: own.limits.dmodx },
+          rows: table.rows.map((r) => ({ id: r.id, leverage: r.leverage, studentizedResidual: blind && r.cohort === "test" ? null : r.studentizedResidual, cooksDistance: r.cooksDistance, t2: r.t2, q: r.q, dmodx: dmodx.get(r.id), archetype: blind && r.cohort === "test" ? null : r.archetype })),
+        };
+      },
+      { excluded, blind },
+    );
+  const KEYS = ["leverage", "studentizedResidual", "cooksDistance", "t2", "q", "dmodx"];
+  const versusApi = (shown, reference) => {
+    const byId = new Map(reference.rows.map((r) => [r.id, r]));
+    let worst = 0;
+    let same = shown.rows.length === reference.rows.length;
+    for (const row of shown.rows) {
+      const r = byId.get(row.id);
+      if (!r || row.archetype !== r.archetype) same = false;
+      for (const key of KEYS) {
+        const [a, b] = [row[key], r?.[key]];
+        if (a === null || b === null || Number.isNaN(a) || Number.isNaN(b)) {
+          if (!(a === b || (Number.isNaN(a) && Number.isNaN(b)))) same = false;
+        } else worst = Math.max(worst, Math.abs(a - b) / Math.max(1e-300, Math.abs(b)));
+      }
+    }
+    for (const key of ["t2Calibration", "t2Prediction", "q", "dmodx", "cooksDistance", "studentized", "numTraining"]) {
+      worst = Math.max(worst, Math.abs(shown.limits[key] - reference.limits[key]) / Math.abs(reference.limits[key]));
+    }
+    return { same, worst };
+  };
+  let cmp = versusApi(d, await api([]));
+  check(`diagnostics: every number and limit equals pw.pipeline(snv, pls 4).fit(cal) + sampleDiagnostics() + diagnostics() (largest relative difference ${cmp.worst.toExponential(1)})`, [cmp.same, cmp.worst <= 1e-12], [true, true]);
+  check("diagnostics: T6, the test beer the README names, has studentized residual 5.43 and is an influential assay suspect", [d.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2), d.rows.find((r) => r.id === "T6").archetype], ["5.43", "influential-assay-suspect"]);
+  // T², Q and DModX are the outlier panel's (analysis.js, another code path to the same engine).
+  const panelVersus = async (shown) => {
+    const o = (await dg.evaluate(() => globalThis.patworksPage.details())).outliers;
+    const ids = await dg.evaluate(() => globalThis.patworksPage.numbers().ids);
+    const nCal = o.t2.length;
+    const pick = (key, i) => (i < nCal ? o[key][i] : o[`${key}Test`][i - nCal]);
+    let worst = 0;
+    for (const row of shown.rows) {
+      const i = ids.indexOf(row.id);
+      for (const key of ["t2", "q", "dmodx"]) worst = Math.max(worst, Math.abs(row[key] - pick(key, i)) / Math.abs(pick(key, i)));
+    }
+    for (const [mine, theirs] of [["t2Calibration", "t2Calibration"], ["t2Prediction", "t2"], ["q", "q"], ["dmodx", "dmodx"]]) {
+      worst = Math.max(worst, Math.abs(shown.limits[mine] - o.limits[theirs]) / Math.abs(o.limits[theirs]));
+    }
+    return worst;
+  };
+  const panelWorst = await panelVersus(d);
+  check(`diagnostics: T², Q, DModX and their limits equal the Outliers panel's (largest relative difference ${panelWorst.toExponential(1)})`, panelWorst <= 1e-9, true);
+  check(
+    "diagnostics: the vertical line is the calibration-row T² limit as leverage (1/N + T²/(N − 1)), labelled",
+    [d.lines.length, d.lines[0]?.label, Math.abs(d.lines[0]?.value - (1 / 40 + d.limits.t2Calibration / 39)) < 1e-15],
+    [1, "T² limit, calibration", true],
+  );
+  // Sorting: by Cook's distance, largest first, then smallest first; also from the keyboard.
+  const cookOrder = async () => {
+    const shown = await card();
+    const byId = new Map(shown.rows.map((r) => [r.id, r.cooksDistance]));
+    const values = shown.tableOrder.map((id) => byId.get(id));
+    const finite = values.filter(Number.isFinite);
+    return { sort: shown.sort, sortedDown: finite.every((v, i) => i === 0 || finite[i - 1] >= v), sortedUp: finite.every((v, i) => i === 0 || finite[i - 1] <= v), nanLast: values.slice(finite.length).every(Number.isNaN), first: shown.tableOrder[0] };
+  };
+  await dg.locator('#table-diagnostics th[data-key="cooksDistance"] button').tap();
+  let order = await cookOrder();
+  check(
+    "diagnostics: tapping the Cook's distance header sorts largest first (test rows, which have none, last) and says so (aria-sort)",
+    [order.sort, order.sortedDown, order.nanLast, order.first, await dg.getAttribute('#table-diagnostics th[data-key="cooksDistance"]', "aria-sort")],
+    [{ key: "cooksDistance", direction: "descending" }, true, true, "C7", "descending"],
+  );
+  await dg.locator('#table-diagnostics th[data-key="cooksDistance"] button').focus();
+  await dg.keyboard.press("Enter");
+  order = await cookOrder();
+  check("diagnostics: Enter on the focused header sorts smallest first", [order.sort.direction, order.sortedUp, order.nanLast], ["ascending", true, true]);
+  // Taps select the sample everywhere.
+  await dg.locator("#chart-diagnostics").scrollIntoViewIfNeeded();
+  const c7 = await dg.evaluate(() => globalThis.patworksPage.diagnostics().point("C7"));
+  await dg.touchscreen.tap(c7.x, c7.y);
+  check(
+    "diagnostics: tapping C7 in the influence plot selects it in every plot and the table, and offers Exclude",
+    [await dg.evaluate(() => globalThis.patworksPage.state().selected), await dg.locator('#table-diagnostics tr.selected').getAttribute("data-id"), /C7/.test(await dg.textContent("#selection-text")), await dg.isVisible("#diagnostics-exclude")],
+    [{ set: "cal", index: 6 }, "C7", true, true],
+  );
+  await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(3).tap();
+  check("diagnostics: tapping the row of T6 selects that test beer (no Exclude for a test beer)", [await dg.evaluate(() => globalThis.patworksPage.state().selected), await dg.isVisible("#diagnostics-exclude")], [{ set: "test", index: 5 }, false]);
+  await dg.locator('#table-diagnostics tr[data-id="C7"] button.row-id').focus();
+  await dg.keyboard.press("Enter");
+  check("diagnostics: the id button of a row selects it from the keyboard", await dg.evaluate(() => globalThis.patworksPage.state().selected), { set: "cal", index: 6 });
+  const small = await dg.evaluate(() =>
+    [...document.querySelectorAll("#diagnostics-panel summary, #diagnostics-panel button, #diagnostics-panel input")]
+      .filter((el) => el.offsetParent)
+      .map((el) => [el.id || el.textContent.trim().slice(0, 20), Math.round(el.getBoundingClientRect().height)])
+      .filter(([, h]) => h < 44),
+  );
+  check("diagnostics: every control of the card is at least 44 px tall on an iPad", small, []);
+  // A reason belongs to the sample it was typed for: selecting another clears it, in the card and under Selected.
+  await dg.locator("#diagnostics-reason").fill("C7 reference typo");
+  await dg.locator("#exclude-reason").fill("typed for C7");
+  await dg.locator('#table-diagnostics tr[data-id="C21"] td').nth(2).tap();
+  check(
+    "diagnostics: selecting C21 clears the reasons typed for C7, in the card and in the page's own field",
+    [await dg.evaluate(() => globalThis.patworksPage.state().selected), await dg.inputValue("#diagnostics-reason"), await dg.inputValue("#exclude-reason")],
+    [{ set: "cal", index: 20 }, "", ""],
+  );
+  await dg.locator('#table-diagnostics tr[data-id="C7"] td').nth(2).tap();
+  // Exclude C7 from the card, with a double tap: the page's exclusion, once, with its reason in the curation log.
+  await dg.locator("#diagnostics-reason").fill("high leverage, Cook above 4/N");
+  await dg.locator("#exclude-reason").fill("page text");
+  await dg.evaluate(() => {
+    const button = document.getElementById("diagnostics-exclude");
+    button.click();
+    button.click();
+  });
+  await idle(dg);
+  await ready();
+  check("diagnostics: the card's Exclude leaves the page's own reason field alone", await dg.inputValue("#exclude-reason"), "page text");
+  d = await card();
+  const curationLines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: a double tap on Exclude in the card excludes C7 once, through the page's curation (model, one log entry with the reason, curation list)",
+    [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, curationLines.length, /^C7 excluded \(“high leverage, Cook above 4\/N”\)/.test(curationLines[0] ?? ""), /C7.*high leverage/.test(await dg.textContent("#curation-list")), await dg.isVisible("#diagnostics-restore"), await dg.textContent("#diagnostics-action-status")],
+    [["C7"], 1, true, true, true, "C7 excluded from calibration; it is now predicted as a new sample."],
+  );
+  check(
+    "diagnostics: …and the card follows: 39 in the model, C7 drawn hollow as a new sample, two T² lines",
+    [d.fresh, d.limits.numTraining, d.plotted.length, d.rows.find((r) => r.id === "C7").role, Number.isNaN(d.rows.find((r) => r.id === "C7").cooksDistance), d.lines.map((l) => l.label)],
+    [true, 39, 40, "excluded", true, ["T² limit, calibration", "T² limit, new"]],
+  );
+  cmp = versusApi(d, await api(["C7"]));
+  check(`diagnostics: with C7 excluded every number equals the API's for the pipeline fitted without it (largest relative difference ${cmp.worst.toExponential(1)})`, [cmp.same, cmp.worst <= 1e-12], [true, true]);
+  check("diagnostics: …and T², Q, DModX the Outliers panel's", (await panelVersus(d)) <= 1e-9, true);
+  // The export: one row per beer, as the other exports.
+  const [file] = await Promise.all([dg.waitForEvent("download"), dg.locator("#diagnostics-download").tap()]);
+  const sheet = parseCsv(await readFile(await file.path(), "utf8"));
+  const c7row = sheet.records.find((r) => r.id === "C7");
+  const c1row = sheet.records.find((r) => r.id === "C1");
+  const t6row = sheet.records.find((r) => r.id === "T6");
+  check(
+    "diagnostics: the CSV export has its columns, 60 rows, the cohort of the Outlier statistics export and the card's numbers at full precision",
+    [
+      /^patworks-beer-snv-4lv-400-2250nm-venetian5-excluded1(-build\w+)?-sample-diagnostics\.csv$/.test(file.suggestedFilename()),
+      sheet.header.join(","),
+      sheet.rows.length,
+      [c7row.role, c7row.excluded, c7row.cohort, c7row.cooks_distance, c1row.cohort, t6row.cohort],
+      Number(c1row.leverage) === d.rows.find((r) => r.id === "C1").leverage && Number(t6row.studentized_residual) === d.rows.find((r) => r.id === "T6").studentizedResidual,
+      shortest(sheet, ["leverage", "studentized_residual", "cooks_distance", "t2", "q", "dmodx", "t2_limit", "q_limit", "dmodx_limit"]),
+    ],
+    [
+      true,
+      "id,role,excluded,cohort,components,leverage,studentized_residual,studentized_limit,studentized_beyond,cooks_distance,cooks_limit,cooks_beyond,t2,t2_limit,t2_beyond,q,q_limit,q_beyond,dmodx,dmodx_limit,dmodx_beyond,triage",
+      60,
+      ["calibration", "1", "new", "", "calibration", "new"],
+      true,
+      true,
+    ],
+  );
+  await dg.locator("#diagnostics-restore").tap();
+  await ready();
+  check("diagnostics: Restore in the card restores C7 through the page (two log entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length, (await card()).limits.numTraining], [[], 2, 40]);
+  // The page's own Exclude, double-tapped: one entry, with the reason typed for that sample, and its field cleared.
+  await dg.locator('#table-diagnostics tr[data-id="C21"] td').nth(2).tap();
+  await dg.locator("#exclude-reason").fill("typed for C21");
+  await dg.evaluate(() => {
+    const button = document.getElementById("exclude-sample");
+    button.click();
+    button.click();
+  });
+  await idle(dg);
+  await ready();
+  const pageLines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: a double tap on the page's Exclude from calibration logs C21 once, with its own reason, and clears that field",
+    [pageLines.length, /^C21 excluded \(“typed for C21”\)/.test(pageLines.at(-1)), await dg.inputValue("#exclude-reason")],
+    [3, true, ""],
+  );
+  await dg.locator("#diagnostics-restore").tap();
+  await idle(dg);
+  await ready();
+  check("diagnostics: …and Restore in the card brings it back (four entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length], [[], 4]);
+  // While an exclusion is being recorded (the log's lock held back 1.5 s), a second tap is refused with a word, and a reason typed
+  // meanwhile for another selected sample is kept: the first exclusion clears nothing and says nothing once it is done.
+  await dg.locator('#table-diagnostics tr[data-id="C1"] td').nth(2).tap();
+  const slowWrite = (setup) =>
+    dg.evaluate(async (setup) => {
+      const request = navigator.locks.request.bind(navigator.locks);
+      navigator.locks.request = (...args) => new Promise((resolve) => setTimeout(resolve, 1500)).then(() => request(...args));
+      const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const type = (id, text) => {
+        const field = document.getElementById(id);
+        field.value = text;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const row = (id) => document.querySelector(`#table-diagnostics tr[data-id="${id}"] td:nth-child(3)`);
+      try {
+        type(setup.field, `reason for ${setup.first}`);
+        document.getElementById(setup.button).click();
+        await pause(50);
+        document.getElementById(setup.button).click();
+        await pause(50);
+        const second = (setup.button === "diagnostics-exclude" ? document.getElementById("diagnostics-action-status") : document.getElementById("curation-status")).textContent;
+        row("C40").click();
+        type(setup.field, "typed for C40 meanwhile");
+        await pause(2500);
+        while (document.body.dataset.busy) await pause(50);
+        return { second, field: document.getElementById(setup.field).value, action: document.getElementById("diagnostics-action-status").textContent };
+      } finally {
+        navigator.locks.request = request;
+      }
+    }, setup);
+  let raced = await slowWrite({ first: "C1", field: "diagnostics-reason", button: "diagnostics-exclude" });
+  await idle(dg);
+  await ready();
+  let lines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: card, slow log write: the second tap says it is still recording C1; C40's reason survives C1's exclusion, which logs once with its own reason",
+    [raced.second, raced.field, raced.action, await dg.evaluate(() => globalThis.patworksPage.state().selected), /^C1 excluded \(“reason for C1”\)/.test(lines.at(-1)), lines.length],
+    ["Still recording C1's exclusion…", "typed for C40 meanwhile", "", { set: "cal", index: 39 }, true, 5],
+  );
+  await dg.locator('#table-diagnostics tr[data-id="C21"] td').nth(2).tap();
+  raced = await slowWrite({ first: "C21", field: "exclude-reason", button: "exclude-sample" });
+  await idle(dg);
+  await ready();
+  lines = await dg.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check(
+    "diagnostics: the page's own button, slow log write: the same (still recording C21; C40's reason kept; one entry)",
+    [raced.second, raced.field, /^C21 excluded \(“reason for C21”\)/.test(lines.at(-1)), lines.length],
+    ["Still recording C21's exclusion…", "typed for C40 meanwhile", true, 6],
+  );
+  for (const id of ["C1", "C21"]) {
+    await dg.locator(`#table-diagnostics tr[data-id="${id}"] td`).nth(2).tap();
+    await dg.locator("#diagnostics-restore").tap();
+    await idle(dg);
+    await ready();
+  }
+  check("diagnostics: …both restored (eight entries)", [(await dg.evaluate(() => globalThis.patworksPage.numbers())).excludedIds, (await dg.evaluate(() => globalThis.patworksPage.logLines("curation"))).length], [[], 8]);
+  // Overtaken requests in a slow worker (a hook of the card for this check): the worker is restarted, and only the last answer is drawn.
+  const drawnBefore = (await card()).drawnSeqs.length;
+  await dg.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 2500));
+  await dg.selectOption("#lv", "3");
+  await dg.selectOption("#lv", "6");
+  await dg.selectOption("#lv", "5");
+  await ready();
+  d = await card();
+  check(
+    "diagnostics: with a slow worker, three LV changes restart it and draw only the last model's answer (5 LV)",
+    [d.fresh, d.limits.components, d.restarts >= 1, d.drawnSeqs.slice(drawnBefore), d.where],
+    [true, 5, true, [d.requests], "worker"],
+  );
+  // A study switch while the worker computes: the old study's numbers are cleared at once and never drawn.
+  await dg.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 6000));
+  await dg.selectOption("#lv", "4");
+  const switchSeqs = (await card()).drawnSeqs.length;
+  {
+    const [example] = await Promise.all([dg.waitForEvent("download"), dg.locator("#script-example").tap()]);
+    const rows = (await readFile(await example.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+    rows.slice(1).forEach((cells, i) => (cells[0] = `S${i + 1}`));
+    await dg.setInputFiles("#spectra-open", { name: "renamed.csv", mimeType: "text/csv", buffer: Buffer.from(rows.map((cells) => cells.join(",")).join("\n")) });
+    await dg.waitForFunction(() => /^Opened renamed\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(dg);
+    const during = await card();
+    check("diagnostics: right after switching studies mid-computation, nothing of beer is plotted or listed", [during.plotted.length, during.tableOrder.length, during.fresh], [0, 0, false]);
+    await ready();
+    d = await card();
+    check(
+      "diagnostics: …then the new study's numbers alone are drawn (the beer request's answer was dropped)",
+      [d.fresh, d.rows[0].id, d.drawnSeqs.length - switchSeqs, d.drawnSeqs.at(-1) === d.requests],
+      [true, "S1", 1, true],
+    );
+    await dg.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 0));
+    await dg.locator("#study-beer").tap();
+    await idle(dg);
+    await dg.selectOption("#lv", "4");
+    await ready();
+  }
+  // Quick changes: only the last model's diagnostics are drawn.
+  await dg.evaluate(() => {
+    const lv = document.getElementById("lv");
+    for (const value of ["2", "6", "3", "5"]) {
+      lv.value = value;
+      lv.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await idle(dg);
+  await ready();
+  d = await card();
+  check("diagnostics: after four quick LV changes the card shows the last one (5 LV), fresh", [d.fresh, d.limits.components, await dg.textContent("#tile-lv")], [true, 5, "5"]);
+  await dg.selectOption("#lv", "4");
+  await ready();
+  // Blind mode: the test references never reach the computation, and nothing is shown or exported.
+  const blindBefore = (await dg.evaluate(() => globalThis.patworksPage.logLines("blind"))).length;
+  await dg.locator("#blind").check();
+  await ready();
+  d = await card();
+  const testRows = d.rows.filter((r) => r.role === "test");
+  check(
+    "diagnostics: blind, the test references are withheld from the computation (20 blanked) and the test residuals and triage hidden in the card",
+    [d.fresh, d.blanked, testRows.length, testRows.every((r) => r.studentizedResidual === null && r.archetype === null && !r.flags.includes("|r| > 2"))],
+    [true, 20, 20, true],
+  );
+  check(
+    "diagnostics: blind, the study posted to the worker has no finite test reference, and the worker's answer no finite test residual",
+    [await lastStudyPosted(), d.rawFiniteTestResiduals],
+    [{ test: 20, finiteTest: 0 }, 0],
+  );
+  check(
+    "diagnostics: …the table says hidden, and leverage, T², Q, DModX of the test beers (no reference needed) stay",
+    [await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(3).textContent(), await dg.locator('#table-diagnostics tr[data-id="T6"] td').nth(9).textContent(), Number.isFinite(testRows[5].leverage) && Number.isFinite(testRows[5].t2)],
+    ["hidden", "hidden", true],
+  );
+  cmp = versusApi(d, await api([], true));
+  check(`diagnostics: blind, the calibration numbers still equal the API's (largest relative difference ${cmp.worst.toExponential(1)})`, [cmp.same, cmp.worst <= 1e-12], [true, true]);
+  const [blindFile] = await Promise.all([dg.waitForEvent("download"), dg.locator("#diagnostics-download").tap()]);
+  const blindSheet = parseCsv(await readFile(await blindFile.path(), "utf8"));
+  check(
+    "diagnostics: the blind export leaves the test studentized residuals, flags and triage empty and is named -blind",
+    [/-blind-/.test(blindFile.suggestedFilename()), blindSheet.records.filter((r) => r.role === "test").every((r) => r.studentized_residual === "" && r.studentized_beyond === "" && r.triage === "" && r.leverage !== ""), blindSheet.records.filter((r) => r.role === "calibration").every((r) => r.studentized_residual !== "")],
+    [true, true, true],
+  );
+  check("diagnostics: opening the card and exporting while blind logs nothing", (await dg.evaluate(() => globalThis.patworksPage.logLines("blind"))).length, blindBefore);
+  await dg.locator("#reveal").tap();
+  await ready();
+  d = await card();
+  check(
+    "diagnostics: Lock and show test results brings the test residuals back, computed with the references (sent again)",
+    [d.blanked, d.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2), await lastStudyPosted(), d.rawFiniteTestResiduals],
+    [0, "5.43", { test: 20, finiteTest: 20 }, 20],
+  );
+  check("diagnostics: the blind-mode log has the lock entry only (the card adds none)", (await dg.evaluate(() => globalThis.patworksPage.logLines("blind"))).length, blindBefore + 1);
+  // From the export list too.
+  await dg.locator("#export-panel summary").tap();
+  const [listed] = await Promise.all([dg.waitForEvent("download"), dg.locator("#export-sample-diagnostics").tap()]);
+  check("diagnostics: Export lists Sample diagnostics", /-sample-diagnostics\.csv$/.test(listed.suggestedFilename()), true);
+  // Another study: ids that look like formulas are escaped as in every export, and the card follows the study.
+  const [example] = await Promise.all([dg.waitForEvent("download"), dg.locator("#script-example").tap()]);
+  const odd = (await readFile(await example.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+  odd[1][0] = "=cmd";
+  odd[2][0] = "-1+2";
+  odd[3][0] = "-3";
+  await dg.setInputFiles("#spectra-open", { name: "odd-ids.csv", mimeType: "text/csv", buffer: Buffer.from(odd.map((cells) => cells.join(",")).join("\n")) });
+  await dg.waitForFunction(() => /^Opened odd-ids\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(dg);
+  await ready();
+  d = await card();
+  check("diagnostics: opening another study, the card shows its samples", [d.fresh, d.rows.slice(0, 3).map((r) => r.id)], [true, ["=cmd", "-1+2", "-3"]]);
+  const [oddFile] = await Promise.all([dg.waitForEvent("download"), dg.locator("#diagnostics-download").tap()]);
+  check("diagnostics: its export escapes formula-like ids (=cmd, -1+2) and keeps signed numbers (-3)", parseCsv(await readFile(await oddFile.path(), "utf8")).records.slice(0, 3).map((r) => r.id), ["'=cmd", "'-1+2", "-3"]);
+  // Without a worker (it cannot start), the same numbers are computed on the page.
+  // (A context of its own without the offline copy, which would answer for the worker's file.)
+  const noWorkerContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const noWorker = await noWorkerContext.newPage();
+  noWorker.on("pageerror", (error) => errors.push(`diagnostics, no worker: ${error.message}`));
+  await noWorker.route("**/diagnostics-worker.js", (route) => route.fulfill({ status: 404, body: "" }));
+  await noWorker.goto(`${origin}/?lv=4`);
+  await noWorker.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–" && globalThis.patworksPage.diagnostics());
+  await noWorker.locator("#diagnostics-panel summary").tap();
+  await noWorker.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh, null, { timeout: 30000 });
+  const onPage = await noWorker.evaluate(() => globalThis.patworksPage.diagnostics());
+  check("diagnostics: when its worker cannot start, the card computes on the page", [onPage.where, onPage.plotted.length, onPage.rows.find((r) => r.id === "T6").studentizedResidual.toFixed(2)], ["page", 40, "5.43"]);
+  // On the page a running computation cannot be stopped: overtaken, the newest request waits for it (never two at once).
+  const pageDrawn = onPage.drawnSeqs.length;
+  await noWorker.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 2500));
+  for (const lv of ["3", "6", "5"]) await noWorker.selectOption("#lv", lv);
+  await noWorker.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh && !document.body.dataset.diagnosticsBusy, null, { timeout: 30000 });
+  const slowPage = await noWorker.evaluate(() => globalThis.patworksPage.diagnostics());
+  check(
+    "diagnostics: on the page, three quick LV changes run one computation at a time and draw only the last (5 LV)",
+    [slowPage.limits.components, slowPage.mostOnPage, slowPage.drawnSeqs.slice(pageDrawn), slowPage.restarts],
+    [5, 1, [slowPage.requests], 0],
+  );
+  // A worker that starts but cannot load the engine says so, and the card computes on the page.
+  const failing = await noWorkerContext.newPage();
+  failing.on("pageerror", (error) => errors.push(`diagnostics, failing worker: ${error.message}`));
+  await failing.route("**/diagnostics-worker.js", (route) =>
+    route.fulfill({ status: 200, contentType: "text/javascript", body: 'self.postMessage({ type: "load-failed", message: "no engine here (a check)" });' }),
+  );
+  await failing.goto(`${origin}/?lv=4`);
+  await failing.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–" && globalThis.patworksPage.diagnostics());
+  await failing.locator("#diagnostics-panel summary").tap();
+  await failing.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh, null, { timeout: 30000 });
+  const fellBack = await failing.evaluate(() => globalThis.patworksPage.diagnostics());
+  check("diagnostics: a worker that reports it could not load the engine is given up, and the card computes on the page", [fellBack.where, fellBack.plotted.length], ["page", 40]);
+  await noWorkerContext.close();
+  }
+  await dgContext.close();
+}
 
 // A file that fails to load must not leave a page stuck at "Starting".
 const broken = await browser.newPage();
@@ -3742,6 +4537,38 @@ await broken.close();
   );
   await vContext.close();
 }
+// The Sample diagnostics card with PCR and a scaled chain: the same numbers
+// as patworks.js's sampleDiagnostics() of that pipeline, and T² and Q as the
+// Outliers panel (both read the PCR as the PCA of the scaled spectra).
+{
+  const dContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const d = await dContext.newPage();
+  d.on("pageerror", (error) => errors.push(`prep diagnostics: ${error.message}`));
+  await d.goto(`${origin}/?lv=4&model=pcr&pre=${encodeURIComponent("msc>autoscale")}`);
+  await d.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–" && globalThis.patworksPage.diagnostics());
+  await d.locator("#diagnostics-panel summary").tap();
+  await d.waitForFunction(() => globalThis.patworksPage.diagnostics().fresh, null, { timeout: 30000 });
+  const gap = await d.evaluate(async () => {
+    const card = globalThis.patworksPage.diagnostics();
+    const outliers = globalThis.patworksPage.outliers();
+    const pw = await import("./patworks.js");
+    await pw.load();
+    const cal = (await pw.datasets.load("beer")).role("calibration");
+    const fitted = await pw.pipeline(pw.msc(), pw.standardScale(), pw.pcr({ components: 4, scale: false })).fit(cal);
+    const api = await fitted.sampleDiagnostics(cal, { trainingRows: cal.ids, confidence: 0.95 });
+    fitted.dispose();
+    const rel = (a, b) => Math.abs(a - b) / Math.max(1e-300, Math.abs(b));
+    let worst = 0;
+    cal.ids.forEach((id, i) => {
+      const row = card.rows.find((r) => r.id === id);
+      const ref = api.rows[i];
+      worst = Math.max(worst, rel(row.leverage, ref.leverage), rel(row.studentizedResidual, ref.studentizedResidual), rel(row.t2, ref.t2), rel(row.q, ref.q), rel(row.t2, outliers.t2[i]), rel(row.q, outliers.q[i]));
+    });
+    return [card.failure, card.rows.length, card.limits.components, worst];
+  });
+  check("prep diagnostics: the Sample diagnostics card works for PCR after MSC and autoscaling, as pw sampleDiagnostics and the Outliers panel (relative ≤ 1e-9)", [gap[0], gap[1], gap[2], gap[3] <= 1e-9], [null, 60, 4, true]);
+  await dContext.close();
+}
 // A request the worker does not finish in time is stopped and refused:
 // never computed again on the page (which would freeze it), the previous
 // result and its controls stay, and later requests run in a fresh worker.
@@ -3807,6 +4634,473 @@ await broken.close();
     [["C3"], false, true, true],
   );
   await slowContext.close();
+}
+// ------------------------------------------------------------------
+// Model checks card (web/model-checks.js): permutation test, interval PLS
+// and the preprocessing comparison of the model on screen, run in a worker
+// on its calibration rows only; each number against the same patworks.js
+// call made here, in the page's own module. (Each of these failed before
+// the card existed.)
+{
+  const mcContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const mc = await mcContext.newPage();
+  mc.on("console", (message) => message.type() === "error" && errors.push(`checks: ${message.text()}`));
+  mc.on("pageerror", (error) => errors.push(`checks: ${error.message}`));
+  mc.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  const checksDone = (target) => target.waitForFunction(() => !document.body.dataset.checks && !globalThis.patworksModelChecks.running(), null, { timeout: 120000 });
+  const runCheck = async (target, button) => {
+    await target.locator(button).tap();
+    await checksDone(target);
+  };
+  const checks = (target) => target.evaluate(() => globalThis.patworksModelChecks.results());
+  // Long lists compared exactly, reported in one word.
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // The same call in the page's patworks.js: `fn` gets pw and the calibration rows (window, exclusions).
+  const api = (target, body, arg) =>
+    target.evaluate(
+      async ([code, a]) => {
+        const pw = await import(new URL("patworks.js", location.href).href);
+        await pw.load();
+        const s = globalThis.patworksPage.state();
+        const data = (await pw.datasets.load("beer")).window(s.from, s.to);
+        const calibration = data.role("calibration");
+        const out = new Set(s.excluded.map((e) => e.id));
+        const cal = calibration.select(calibration.ids.filter((id) => !out.has(id)));
+        return new Function("pw", "cal", "data", "arg", `return (async () => { ${code} })();`)(pw, cal, data, a);
+      },
+      [body, arg],
+    );
+  await ready(mc, `${origin}/?lv=4`);
+  check("checks: the card's module loads only when the card is first opened", await mc.evaluate(() => Boolean(globalThis.patworksModelChecks)), false);
+  await mc.locator("#checks-panel > summary").tap();
+  await mc.waitForFunction(() => globalThis.patworksModelChecks);
+  check("checks: the card names the model it checks", await mc.textContent("#checks-model"), "Checks the model on screen: SNV, 400–2250 nm, 4 LV, venetian blinds (5 folds); 40 calibration beers.");
+  const small = await mc.evaluate(() =>
+    [...document.querySelectorAll("#checks-card button, #checks-card select, #checks-card summary")]
+      .filter((e) => e.offsetParent)
+      .map((e) => [e.id || e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)])
+      .filter(([, h]) => h < 44),
+  );
+  check("checks: every control of the card is at least 44 px tall on an iPad", small, []);
+
+  // 1. Permutation test: the library's numbers, the observed RMSECV is the page's.
+  const t0 = Date.now();
+  await runCheck(mc, "#perm-run");
+  const permMs = Date.now() - t0;
+  const perm = (await checks(mc)).permutation;
+  const permApi = await api(
+    mc,
+    `const r = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), cal, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 199, seed: 2300 });
+     return { pValue: r.pValue, observedStatistic: r.observedStatistic, nullStatistics: Array.from(r.nullStatistics), extremeCount: r.extremeCount };`,
+  );
+  const shown = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "checks: permutation test = pw.permutationTest (199 shuffles, seed 2300): p-value, RMSECV, every shuffled RMSECV",
+    [perm.data.pValue, perm.data.observedStatistic, same(perm.data.nullStatistics, permApi.nullStatistics), perm.data.nullStatistics.length, perm.data.extremeCount],
+    [permApi.pValue, permApi.observedStatistic, true, 199, permApi.extremeCount],
+  );
+  check("checks: the permutation test's real RMSECV is the page's (A2: 1.1864142820)", [Math.abs(perm.data.observedStatistic - shown.rmsecv) < 1e-9, perm.data.observedStatistic.toFixed(10)], [true, "1.1864142820"]);
+  check(
+    "checks: the permutation result is labelled calibration-only and gives p",
+    [/^Calibration cross-validation only\./.test(await mc.textContent("#perm-text")), /p = \(1 \+ 0\) \/ \(1 \+ 199\) = 0\.00500/.test(await mc.textContent("#perm-text"))],
+    [true, true],
+  );
+  check("checks: the permutation code makes the same call", /pw\.permutationTest\(template, cal, \{ cv: \{ method: "venetian", folds: 5, blockSize: 1 \}, numPermutations: 199, seed: 2300 \}\)/.test(await mc.textContent("#perm-code")), true);
+  console.log(`     (checks: 199 shuffles on beer took ${perm.ms.toFixed(0)} ms in the worker, ${permMs} ms from tap to result)`);
+
+  // Stop: a long run ends at once, the page stays usable, and the next run works.
+  await mc.selectOption("#perm-count", "999");
+  await mc.locator("#perm-run").tap();
+  await mc.waitForFunction(() => globalThis.patworksModelChecks.running() === "permutation");
+  await mc.waitForFunction(() => /Running… \d+ of 999 shuffles/.test(document.getElementById("perm-progress").textContent), null, { timeout: 20000 });
+  check(
+    "checks: the start of a run is announced once; the running count is not in a live region",
+    [await mc.textContent("#perm-status"), await mc.getAttribute("#perm-status", "aria-live"), await mc.getAttribute("#perm-progress", "aria-live")],
+    ["Running the permutation test…", "polite", null],
+  );
+  await mc.selectOption("#lv", "5"); // the page keeps fitting while a check runs
+  const tileWhileRunning = await mc.textContent("#tile-lv");
+  await mc.locator("#perm-stop").tap();
+  await checksDone(mc);
+  check(
+    "checks: Stop ends a 999-shuffle run; the page refits meanwhile; the earlier result is kept, now stale",
+    [tileWhileRunning, /^Stopped after/.test(await mc.textContent("#perm-status")), (await checks(mc)).permutation.data.numPermutations, (await checks(mc)).permutation.stale, await mc.isVisible("#check-perm-stale")],
+    ["5", true, 199, true, true],
+  );
+  await mc.selectOption("#lv", "4");
+  check("checks: back to the model it was run on, the result is current again", (await checks(mc)).permutation.stale, false);
+  await mc.selectOption("#perm-count", "99");
+  await runCheck(mc, "#perm-run");
+  check("checks: after Stop, a new run works (99 shuffles)", [(await checks(mc)).permutation.data.numPermutations, (await checks(mc)).permutation.data.pValue], [99, 0.01]);
+
+  // 2. Interval PLS: the library's intervals and scores; Use this window sets the window.
+  await runCheck(mc, "#ipls-run");
+  const ipls = (await checks(mc)).intervals.data;
+  const iplsApi = await api(
+    mc,
+    `const r = await pw.intervalPLSSearch(cal, { width: Math.ceil(cal.cols / 10), components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], steps: [pw.snv()], method: "venetian", folds: 5, blockSize: 1, refit: false });
+     return { axes: r.intervals.map((w) => w.axis), rmsecv: r.rmsecv.map((s) => Array.from(s)), bestInterval: r.bestInterval, bestComponents: r.bestComponents, bestScore: r.bestScore };`,
+  );
+  check(
+    "checks: interval PLS = pw.intervalPLSSearch (10 intervals, 1-10 LV): every interval's RMSECV, the best interval",
+    [same(ipls.windows.map((w) => w.axis), iplsApi.axes), same(ipls.windows.map((w) => w.rmsecv), iplsApi.rmsecv), ipls.windows.length, ipls.bestInterval, ipls.bestComponents, ipls.bestScore],
+    [true, true, 10, iplsApi.bestInterval, iplsApi.bestComponents, iplsApi.bestScore],
+  );
+  check("checks: beer's best interval is 1144-1328 nm (the iPLS paper's region), 6 LV", [ipls.windows[ipls.bestInterval].axis, ipls.bestComponents], [[1144, 1328], 6]);
+  check("checks: the interval table lists every interval, the chosen one marked", [await mc.locator("#ipls-table tbody tr").count(), await mc.locator("#ipls-table tbody tr.selected td").first().textContent()], [10, "5"]);
+  await mc.locator("#ipls-use").tap();
+  const after = await mc.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to, globalThis.patworksPage.numbers().rmsecv]);
+  const cvApi = await api(mc, `return (await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), cal, { method: "venetian", folds: 5 })).rmse;`);
+  check(
+    "checks: Use this window sets the page's window; the tiles show the refitted model (= pw.crossValidate on 1144-1328 nm)",
+    [after[0], after[1], await mc.inputValue("#window-from"), await mc.inputValue("#window-to"), await mc.textContent("#tile-rmsecv"), Math.abs(after[2] - cvApi) < 1e-9],
+    [1144, 1328, "1144", "1328", cvApi.toFixed(3), true],
+  );
+  check(
+    "checks: the window change made every result stale, and Use this window is disabled",
+    [(await checks(mc)).intervals.stale, (await checks(mc)).permutation.stale, await mc.isDisabled("#ipls-use"), /^Stale: computed for SNV, 400–2250 nm, 4 LV/.test(await mc.textContent("#check-ipls-stale"))],
+    [true, true, true, true],
+  );
+  check("checks: the recipe follows the new window", JSON.parse(await mc.textContent("#recipe")).input.window, { from: 1144, to: 1328 });
+
+  // Disjoint intervals: SNV + 1st derivative, 20 intervals, forward: the hull or the best single interval.
+  await mc.locator("#preset-full").tap();
+  await mc.selectOption("#pre-filter", "sg1");
+  await mc.selectOption("#ipls-count", "20");
+  await mc.selectOption("#ipls-mode", "forward");
+  await runCheck(mc, "#ipls-run");
+  const forward = (await checks(mc)).intervals.data;
+  const forwardApi = await api(
+    mc,
+    `const r = await pw.multiIntervalPLSSearch(cal, { width: Math.ceil(cal.cols / 20), components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], steps: [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], method: "venetian", folds: 5, blockSize: 1, strategy: "forward", maxIntervals: 3, refit: false });
+     return { selectedIntervals: r.selectedIntervals, bestScore: r.bestScore, bestComponents: r.bestComponents };`,
+  );
+  check(
+    "checks: forward combination = pw.multiIntervalPLSSearch (disjoint intervals 7, 9, 10)",
+    [forward.multi.selectedIntervals, forward.multi.bestScore, forward.multi.bestComponents],
+    [forwardApi.selectedIntervals, forwardApi.bestScore, forwardApi.bestComponents],
+  );
+  const w = forward.windows;
+  const best = w[forward.bestInterval].axis;
+  check(
+    "checks: disjoint intervals offer the hull and the best single interval, labelled, with the reason",
+    [await mc.locator("#ipls-actions button").allTextContents(), /the page's window is one range/.test(await mc.textContent("#ipls-note"))],
+    [[`Use the hull (${w[6].axis[0]}–${w[9].axis[1]} nm)`, `Use the best single interval (${best[0]}–${best[1]} nm)`], true],
+  );
+  await mc.locator("#ipls-use-best").tap();
+  check("checks: Use the best single interval sets that window", await mc.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to]), best);
+
+  // 3. Preprocessing compared: pw.gridSearch's scores; Apply sets the preprocessing.
+  await mc.locator("#preset-full").tap();
+  await mc.selectOption("#pre-filter", "none");
+  await mc.selectOption("#lv", "auto");
+  await runCheck(mc, "#grid-run");
+  const grid = (await checks(mc)).grid.data;
+  const gridApi = await api(
+    mc,
+    `const recipes = [[], [pw.snv()], [pw.msc()], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })], [pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.emsc({ order: 2 })], [pw.snv(), pw.standardScale()]];
+     const s = await pw.gridSearch(({ recipe, components }) => pw.pipeline(...recipes[recipe], pw.pls({ components, scale: false })), pw.parameterGrid({ components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], recipe: [0, 1, 2, 3, 4, 5, 6, 7] }), cal, { method: "venetian", folds: 5, blockSize: 1, refit: false });
+     return s.results.map((r) => [r.parameters.recipe, r.parameters.components, r.score]);`,
+  );
+  check("checks: the preprocessing comparison = pw.gridSearch (8 chains x 1-10 LV)", [same(grid.results.map((r) => [r.recipe, r.components, r.score]), gridApi), grid.results.length], [true, 80]);
+  const lowestOf = (recipe) => gridApi.filter((r) => r[0] === recipe).reduce((a, b) => (b[2] < a[2] ? b : a));
+  const d1 = lowestOf(3);
+  const row = mc.locator('#grid-table tr[data-token="snv>sg(15,2,1)"]');
+  check("checks: each chain shows its lowest RMSECV and that count", [await row.locator("td").nth(1).textContent(), await row.locator("td").nth(2).textContent()], [String(d1[1]), d1[2].toFixed(4)]);
+  await row.locator("button").tap();
+  check(
+    "checks: Apply sets the preprocessing; the page then picks the same count and RMSECV",
+    [(await mc.evaluate(() => globalThis.patworksPage.state())).preprocess, (await mc.inputValue("#pre-filter")) === "sg1", await mc.textContent("#tile-lv"), await mc.textContent("#tile-rmsecv")],
+    ["snv>sg(15,2,1)", true, String(d1[1]), d1[2].toFixed(3)],
+  );
+  check(
+    "checks: the comparison stays current after Apply (it does not depend on the preprocessing in use); the in-use row moved",
+    [(await checks(mc)).grid.stale, await row.locator("td").first().textContent(), await row.locator("button").isDisabled(), await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled()],
+    [false, "SNV, 1st derivative (SG 15, order 2) (in use) · lowest", true, false],
+  );
+  // While a newer fit is pending, nothing may be applied; an LV-only change leaves the comparison current.
+  const pendingButtons = await mc.evaluate(() => {
+    const lv = document.getElementById("lv");
+    lv.value = "5";
+    lv.dispatchEvent(new Event("change"));
+    return [...document.querySelectorAll("#grid-table button")].map((b) => b.disabled);
+  });
+  await idle(mc);
+  check(
+    "checks: Apply is disabled while the page refits newer settings, and back once the LV-only change is drawn",
+    [pendingButtons, await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled(), (await checks(mc)).grid.stale],
+    [[true, true, true, true, true], false, false],
+  );
+  await mc.selectOption("#lv", "auto");
+
+  // Exclusions: the checks use the curated calibration rows and keep excluded variables out.
+  await mc.selectOption("#pre-filter", "none");
+  await mc.selectOption("#lv", "4");
+  if (!(await mc.evaluate(() => document.getElementById("curation-form-panel").open))) await mc.locator("#curation-form-panel summary").tap();
+  await mc.selectOption("#exclude-id", "C3");
+  await mc.locator("#exclude-id-button").tap();
+  await mc.fill("#range-from", "1400");
+  await mc.fill("#range-to", "1600");
+  await mc.locator("#exclude-range-button").tap();
+  await mc.selectOption("#perm-count", "99");
+  await runCheck(mc, "#perm-run");
+  await runCheck(mc, "#ipls-run");
+  const curated = await checks(mc);
+  const curatedApi = await api(
+    mc,
+    `const ranges = globalThis.patworksPage.state().excludedRanges;
+     const kept = []; let start = -1;
+     for (let j = 0; j <= cal.cols; j++) { const keep = j < cal.cols && !ranges.some(([a, b]) => cal.axis[j] >= a && cal.axis[j] <= b); if (keep && start < 0) start = j; if (!keep && start >= 0) { kept.push([cal.axis[start], cal.axis[j - 1]]); start = -1; } }
+     const perm = await pw.permutationTest(pw.pipeline(pw.snv(), pw.selectRange({ ranges: kept }), pw.pls({ components: 4, scale: false })), cal, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 99, seed: 2300 });
+     const excludedFeatures = [...cal.axis.keys()].filter((j) => !kept.some(([lo, hi]) => cal.axis[j] >= lo && cal.axis[j] <= hi));
+     const multi = await pw.multiIntervalPLSSearch(cal, { width: Math.ceil(cal.cols / 20), components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], steps: [pw.snv()], method: "venetian", folds: 5, blockSize: 1, excludedFeatures, strategy: "forward", maxIntervals: 3, refit: false });
+     return { rows: cal.rows, pValue: perm.pValue, observed: perm.observedStatistic, nulls: Array.from(perm.nullStatistics), selected: multi.selectedIntervals, score: multi.bestScore, excluded: excludedFeatures.length };`,
+  );
+  const curatedShown = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "checks: with C3 and 1400-1600 nm excluded, the permutation test = the API on the curated rows, its RMSECV the page's",
+    [curated.permutation.data.rows, curated.permutation.data.pValue, same(curated.permutation.data.nullStatistics, curatedApi.nulls), Math.abs(curated.permutation.data.observedStatistic - curatedShown.rmsecv) < 1e-9],
+    [39, curatedApi.pValue, true, true],
+  );
+  check("checks: with excluded variables, interval PLS = the API with excludedFeatures", [curated.intervals.data.multi.selectedIntervals, curated.intervals.data.multi.bestScore, curatedApi.excluded > 0], [curatedApi.selected, curatedApi.score, true]);
+  // 1434-1526 nm lies inside the excluded range: that interval has no variable left, and says so.
+  check(
+    "checks: an interval whose variables are all excluded is listed with no score",
+    [...(await mc.locator("#ipls-table tbody tr").nth(11).locator("td").allTextContents())].slice(1),
+    ["1434–1526 nm", "0", "–", "–", ""],
+  );
+  check("checks: the code reproduces the exclusions", [/const excluded = \[/.test(await mc.textContent("#perm-code")), /pw\.selectRange/.test(await mc.textContent("#perm-code")), /excludedFeatures/.test(await mc.textContent("#ipls-code"))], [true, true, true]);
+  // The code of a check, run in the page's own module, gives its numbers.
+  const codeRun = await mc.evaluate(async (code) => {
+    const lines = [];
+    const log = console.log;
+    console.log = (value) => lines.push(value);
+    try {
+      await new Function(`return (async () => { ${code} })();`)();
+    } finally {
+      console.log = log;
+    }
+    return lines[0];
+  }, await mc.textContent("#perm-code"));
+  check("checks: the permutation code, run, gives the card's numbers", [codeRun.pValue, codeRun.rmsecv], [curated.permutation.data.pValue, curated.permutation.data.observedStatistic]);
+  // Review fixes (each of these failed on 1ea1d6e).
+  // 2: with "Lowest RMSECV", every shuffle chooses the count again (the API with a gridSearch workflow);
+  // the real responses' statistic is the page's RMSECV.
+  // (C3 and 1400-1600 nm are still excluded from above: the API call below excludes them too.)
+  await mc.selectOption("#lv", "auto");
+  await mc.selectOption("#perm-count", "99");
+  check("checks: with Lowest RMSECV the shuffles must choose the count again (box on and fixed)", [await mc.isChecked("#perm-rechoose"), await mc.isDisabled("#perm-rechoose")], [true, true]);
+  await runCheck(mc, "#perm-run");
+  const rechosen = (await checks(mc)).permutation.data;
+  const rechooseApi = async (comps) =>
+    api(
+      mc,
+      `const s = globalThis.patworksPage.state();
+       const kept = []; let start = -1;
+       for (let j = 0; j <= cal.cols; j++) { const keep = j < cal.cols && !s.excludedRanges.some(([a, b]) => cal.axis[j] >= a && cal.axis[j] <= b); if (keep && start < 0) start = j; if (!keep && start >= 0) { kept.push([cal.axis[start], cal.axis[j - 1]]); start = -1; } }
+       const sel = s.excludedRanges.length ? [pw.selectRange({ ranges: kept })] : [];
+       const lowest = async (d) => { const g = await pw.gridSearch(({ components }) => pw.pipeline(pw.snv(), ...sel, pw.pls({ components, scale: false })), pw.parameterGrid({ components: arg }), d, { method: "venetian", folds: 5, blockSize: 1, refit: false }); return { score: g.bestScore, scoring: g.scoring }; };
+       const r = await pw.permutationTest(lowest, cal, { numPermutations: 99, seed: 2300 });
+       return { pValue: r.pValue, observed: r.observedStatistic, nulls: Array.from(r.nullStatistics) };`,
+      comps,
+    );
+  const autoApi = await rechooseApi([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const autoShown = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "checks: re-choosing permutation test = pw.permutationTest with the lowest-RMSECV gridSearch workflow; its statistic is the page's RMSECV and LV",
+    [rechosen.rechoose, rechosen.pValue, same(rechosen.nullStatistics, autoApi.nulls), rechosen.observedStatistic === autoApi.observed, Math.abs(rechosen.observedStatistic - autoShown.rmsecv) < 1e-9, rechosen.observedComponents],
+    [true, autoApi.pValue, true, true, true, autoShown.lv],
+  );
+  check("checks: the re-choosing code makes the same calls", /pw\.permutationTest\(lowestRmsecv, cal, \{ numPermutations: 99, seed: 2300 \}\)/.test(await mc.textContent("#perm-code")), true);
+  // A count set by hand: the box is offered (off), and on it gives the same test.
+  await mc.selectOption("#lv", "3");
+  check("checks: with a count set by hand the box is offered, off", [await mc.isChecked("#perm-rechoose"), await mc.isDisabled("#perm-rechoose")], [false, false]);
+  await mc.locator("#perm-rechoose").check();
+  await runCheck(mc, "#perm-run");
+  const byHand = (await checks(mc)).permutation.data;
+  check("checks: by hand with the box on, the shuffles choose again too (= the API)", [byHand.rechoose, byHand.pValue, same(byHand.nullStatistics, autoApi.nulls)], [true, autoApi.pValue, true]);
+  check("checks: the text says the model shown uses 3 LV", /the model shown uses 3 LV/.test(await mc.textContent("#perm-text")), true);
+
+  // 1: the preprocessing comparison keeps the excluded variables out; its in-use row is the page's model.
+  await mc.selectOption("#lv", "auto");
+  await runCheck(mc, "#grid-run");
+  const excludedNow = (await mc.evaluate(() => globalThis.patworksPage.state())).excludedRanges.length;
+  const pageNow = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  const inUse = mc.locator('#grid-table tr[data-token="snv"]');
+  check(
+    "checks: with excluded variables, the comparison's in-use row is the page's LV and RMSECV",
+    [excludedNow > 0, await inUse.locator("td").nth(1).textContent(), await inUse.locator("td").nth(2).textContent(), /pw\.selectRange/.test(await mc.textContent("#grid-code"))],
+    [true, String(pageNow.lv), pageNow.rmsecv.toFixed(4), true],
+  );
+  const mscRow = mc.locator('#grid-table tr[data-token="msc"]');
+  const promised = [await mscRow.locator("td").nth(1).textContent(), await mscRow.locator("td").nth(2).textContent()];
+  await mscRow.locator("button").tap();
+  const applied = await mc.evaluate(() => globalThis.patworksPage.numbers());
+  check("checks: Apply with excluded variables gives the LV and RMSECV the table promised", [String(applied.lv), applied.rmsecv.toFixed(4)], promised);
+  await mcContext.close();
+
+  // 3: a worker that cannot load gives an error every time, and never hangs.
+  const brokenContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  await brokenContext.route("**/model-checks-worker.js", (route) => route.fulfill({ status: 404, body: "" }));
+  const bk = await brokenContext.newPage();
+  await ready(bk, `${origin}/?lv=4`);
+  await bk.locator("#checks-panel > summary").tap();
+  await bk.waitForFunction(() => globalThis.patworksModelChecks);
+  const brokenRuns = [];
+  for (const button of ["#perm-run", "#ipls-run"]) {
+    await bk.locator(button).tap();
+    await bk.waitForFunction(() => !globalThis.patworksModelChecks.running(), null, { timeout: 15000 }).catch(() => {});
+    brokenRuns.push([await bk.evaluate(() => globalThis.patworksModelChecks.running()), /^The check failed/.test(await bk.textContent(button === "#perm-run" ? "#perm-status" : "#ipls-status"))]);
+  }
+  check("checks: with the worker missing, two runs give two errors and nothing hangs", brokenRuns, [[null, true], [null, true]]);
+  await brokenContext.close();
+
+  // 4: a window button names the window the page will set (at least 10 variables) and is off for the window in use.
+  const nw = await (await browser.newContext({ ...devices["iPad (gen 7) landscape"] })).newPage();
+  nw.on("pageerror", (error) => errors.push(`checks narrow: ${error.message}`));
+  await ready(nw, `${origin}/?lv=auto&from=1100&to=1118&pre=none`);
+  await nw.locator("#checks-panel > summary").tap();
+  await nw.waitForFunction(() => globalThis.patworksModelChecks);
+  await nw.selectOption("#ipls-count", "20");
+  await nw.selectOption("#ipls-mode", "forward");
+  await runCheck(nw, "#ipls-run");
+  const narrow = (await checks(nw)).intervals.data;
+  const buttons = await nw.locator("#ipls-actions button").evaluateAll((list) => list.map((b) => [b.id, b.textContent, b.disabled]));
+  const hull = buttons.find(([id]) => id === "ipls-use-hull");
+  const bestButton = buttons.find(([id]) => id === "ipls-use-best");
+  const single = narrow.windows[narrow.bestInterval].span;
+  const labelled = /\((\d+)–(\d+) nm\)/.exec(bestButton?.[1] ?? "");
+  check(
+    "checks: one-variable intervals: the hull is the window in use (disabled); the best interval's button names the widened window",
+    [hull?.[1], hull?.[2], single[0] === single[1], Number(labelled?.[2]) - Number(labelled?.[1]), bestButton?.[2]],
+    ["Use the hull (1100–1118 nm): in use", true, true, 18, false],
+  );
+  await nw.locator("#ipls-use-best").tap();
+  check("checks: that button sets exactly the window it names", await nw.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to]), [Number(labelled[1]), Number(labelled[2])]);
+
+  // 9: opening another study ends a running check.
+  await nw.selectOption("#perm-count", "999");
+  await nw.locator("#perm-run").tap();
+  await nw.waitForFunction(() => globalThis.patworksModelChecks.running() === "permutation");
+  await nw.setInputFiles("#spectra-open", fixtures.jcamp.map(({ name, buffer }) => ({ name, mimeType: "application/octet-stream", buffer })));
+  await nw.waitForFunction(() => /^Opened/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(nw);
+  check(
+    "checks: opening another study stops a running check and says why",
+    [await nw.evaluate(() => globalThis.patworksModelChecks.running()), /^Stopped after .* \(another study was opened\)/.test(await nw.textContent("#perm-status"))],
+    [null, true],
+  );
+  await nw.context().close();
+
+  // 7: a study with groups of equal size: from 7 groups on, whole groups are shuffled (pw.permutationTest's
+  // groups: true); with fewer (k groups have only k! orders) rows are shuffled one by one, and the card says
+  // why. The library's advice is put in the page's terms.
+  const beerJson = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
+  for (const [count, size] of [[8, 5], [2, 20]]) {
+    const lines = [["id", "role", "batch", "extract (% Plato)", ...beerJson.axis].join(",")];
+    beerJson.calibration.X.forEach((x, i) => lines.push([`C${i + 1}`, "calibration", `B${Math.floor(i / size)}`, beerJson.calibration.y[i], ...x].join(",")));
+    beerJson.test.X.forEach((x, i) => lines.push([`T${i + 1}`, "test", `B${count + Math.floor(i / size)}`, beerJson.test.y[i], ...x].join(",")));
+    const gp = await (await browser.newContext({ ...devices["iPad (gen 7) landscape"] })).newPage();
+    gp.on("pageerror", (error) => errors.push(`checks groups: ${error.message}`));
+    await ready(gp, `${origin}/?lv=4`);
+    await gp.setInputFiles("#spectra-open", { name: "beer-batches.csv", mimeType: "text/csv", buffer: Buffer.from(lines.join("\n")) });
+    await gp.waitForFunction(() => /^Opened beer-batches/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(gp);
+    await gp.selectOption("#lv", "4");
+    await gp.locator("#checks-panel > summary").tap();
+    await gp.waitForFunction(() => globalThis.patworksModelChecks);
+    await gp.selectOption("#perm-count", "99");
+    await runCheck(gp, "#perm-run");
+    const grouped = (await checks(gp)).permutation.data;
+    const groupedApi = await gp.evaluate(
+      async ([size, whole]) => {
+        const pw = await import(new URL("patworks.js", location.href).href);
+        await pw.load();
+        const cal = (await pw.datasets.load("beer")).role("calibration");
+        const data = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `B${Math.floor(i / size)}`), groupName: "batch" });
+        const r = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), data, { cv: { method: "venetian", folds: 5, blockSize: 1 }, numPermutations: 99, seed: 2300, ...(whole ? { groups: true } : {}) });
+        return { pValue: r.pValue, nulls: Array.from(r.nullStatistics), units: r.numPermutationUnits };
+      },
+      [size, count >= 7],
+    );
+    const text = await gp.textContent("#perm-text");
+    if (count >= 7) {
+      check(
+        "checks groups: 8 batches of 5 are shuffled whole (= pw.permutationTest with groups: true), and said so in the page's terms",
+        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /do not keep a group together/.test(text), /method: "groups"/.test(text)],
+        [true, groupedApi.pValue, true, 8, true, true, false],
+      );
+    } else {
+      check(
+        "checks groups: 2 batches of 20 (2 orders only) are not shuffled whole: rows one by one (= the API without groups), the reason and the caveat said",
+        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), /only 2 groups \(batch\): 2 groups have 2 orders, so a test that keeps them together cannot give p below about 1\/2/.test(text), /replicates within a group make this p optimistic/.test(text), /does not clearly beat chance/.test(text)],
+        [false, groupedApi.pValue, true, true, true, false],
+      );
+    }
+    await gp.context().close();
+  }
+
+  // N1: a fit that fails (too few variables left) does not leave the card waiting: Use this window stays
+  // available, and it recovers.
+  {
+    const fp = await (await browser.newContext({ ...devices["iPad (gen 7) landscape"] })).newPage();
+    fp.on("pageerror", (error) => errors.push(`checks failed fit: ${error.message}`));
+    await ready(fp, `${origin}/?lv=4&from=1100&to=2250`);
+    await fp.locator("#checks-panel > summary").tap();
+    await fp.waitForFunction(() => globalThis.patworksModelChecks);
+    await fp.locator("#curation-form-panel summary").tap();
+    await fp.fill("#range-from", "1110");
+    await fp.fill("#range-to", "1300");
+    await fp.locator("#exclude-range-button").tap();
+    await runCheck(fp, "#ipls-run");
+    await runCheck(fp, "#grid-run");
+    const offered = await fp.textContent("#ipls-use");
+    await fp.fill("#window-to", "1300");
+    await fp.locator("#window-to").press("Tab");
+    check(
+      "checks: after a fit that fails, nothing waits for it: no refit note, Use this window and Apply stay available",
+      [await fp.isVisible("#error"), await fp.textContent("#check-ipls-stale"), await fp.isEnabled("#ipls-use"), await fp.locator('#grid-table tr[data-token="msc"] button').isEnabled()],
+      [true, "", true, true],
+    );
+    await fp.locator("#ipls-use").tap();
+    const [, from, to] = /\((\d+)–(\d+) nm\)/.exec(offered);
+    check(
+      "checks: Use this window then recovers the page",
+      [await fp.isVisible("#error"), await fp.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to]), (await checks(fp)).intervals.stale],
+      [false, [Number(from), Number(to)], true],
+    );
+    await fp.context().close();
+  }
+
+  // Blind mode: the checks run, receive calibration rows only, log nothing and show no test number.
+  const blindContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const bl = await blindContext.newPage();
+  bl.on("pageerror", (error) => errors.push(`checks blind: ${error.message}`));
+  await ready(bl, `${origin}/?blind=1&lv=4`);
+  await bl.locator("#checks-panel > summary").tap();
+  await bl.waitForFunction(() => globalThis.patworksModelChecks);
+  const exposuresBefore = (await bl.evaluate(() => globalThis.patworksPage.state())).exposures.length;
+  await runCheck(bl, "#perm-run");
+  await runCheck(bl, "#ipls-run");
+  await runCheck(bl, "#grid-run");
+  const sent = await bl.evaluate(() => globalThis.patworksModelChecks.lastSent());
+  const blindResults = await checks(bl);
+  const cardText = await bl.textContent("#checks-card");
+  check(
+    "checks blind: all three run; the worker gets the 40 calibration rows only; no exposure is logged; RMSEP stays hidden",
+    [
+      Boolean(blindResults.permutation && blindResults.intervals && blindResults.grid),
+      sent.ids.length,
+      sent.roles.every((role) => role === "calibration"),
+      sent.ids.every((id) => id.startsWith("C")),
+      (await bl.evaluate(() => globalThis.patworksPage.state())).exposures.length - exposuresBefore,
+      await bl.textContent("#tile-rmsep"),
+    ],
+    [true, 40, true, true, 0, "hidden"],
+  );
+  check("checks blind: the card shows no test number (A2's RMSEP 0.792 appears nowhere; no RMSEP or test beer)", [/0\.792|RMSEP|T\d+\b/.test(cardText)], [false]);
+  check("checks blind: the permutation result is the same as when not blind", blindResults.permutation.data.pValue, 0.005);
+  await blindContext.close();
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);

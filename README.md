@@ -443,6 +443,8 @@ hides them again and clears earlier script output, but the log stays. Blind mode
 merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
+The *Sample diagnostics* card withholds the test references from its
+computation while they are hidden (see *Outliers*).
 
 This is a record, not a lock: the data, the script cell and the browser
 console can still be used to compute test results. The log lives in the
@@ -778,6 +780,65 @@ every call is instantaneous except `"refit"`, which fits the preprocessing
 and the model once per calibration row (or per `refitRows` id), on the
 calling thread and without a progress report: on a glucose-sized study
 that takes minutes, so refit a few rows at a time with `refitRows`.
+
+### In the page: the Sample diagnostics card
+
+*Sample diagnostics* (under the plots; closed until you open it) shows
+these statistics for the model on screen: the same preprocessing, window,
+excluded samples and variables, model and number of components. It fits
+`pw.pipeline(<the page's steps>, pw.pls({ components, scale: false }))` (or
+`pw.pcr(...)` when the page's model is PCR, whose diagnostics read it as the
+PCA of the preprocessed spectra, scaled when the chain scales) on
+the calibration rows of the model and calls `fitted.sampleDiagnostics()`
+(the calibration rows as `trainingRows`, every other row as a new sample)
+and `fitted.diagnostics()` (DModX), at 95 % (`web/sample-diagnostics.js`).
+It computes only while it is open, again when the model or blind mode
+changes, in a worker of its own (`web/diagnostics-worker.js`), which first
+loads the engine with its extras module and says it is ready; where a worker
+cannot start, does not load the engine within 20 s or fails to, the card
+computes on the page. An answer overtaken by newer settings is dropped; in
+the worker, a request overtaken while still running after 1.5 s is stopped
+by restarting it (on the page the newest request waits for the running one).
+Closing the card stops its worker; another study's numbers are cleared at
+once, and numbers of an earlier model are dimmed and cannot be tapped. The page check compares every number with the
+same calls made from the API (identical) and T², Q and DModX with the
+*Outliers* panel.
+
+- The **influence plot** draws the studentized residual (measured − fitted,
+  over its expected spread, as PATworks defines it; the residual plot, the
+  bar under the tiles and the Predictions export use predicted − measured,
+  the opposite sign) against the leverage of each calibration sample
+  of the model; excluded samples are hollow (scored as new samples). The
+  horizontal lines are sampleDiagnostics' |studentized| = 2; samples whose
+  Cook's distance is above 4/N are red, larger and named (both screening
+  lines, not confidence limits). The vertical dashed line is the
+  calibration-row T² limit (and, with exclusions, the new-row one)
+  expressed as leverage: for these models h = 1/N + T²/(N − 1) exactly, and
+  the line is drawn only when every point satisfies that to rounding.
+  Tap a point to select the sample in every plot.
+- The **table** has one row per sample: the model's calibration rows, then
+  excluded and test rows as new samples, with leverage, studentized residual,
+  Cook's distance (calibration rows only), T², Q, DModX, the limits each
+  exceeds (T² against the calibration-row or the new-row limit) and
+  PATworks' triage archetype. Tap a column header (or press Enter on it) to
+  sort, again to reverse; values that do not exist sort last. Tap a row to
+  select the sample.
+- With a calibration sample selected, *Exclude from calibration* (with an
+  optional reason) and *Restore* in the card are the page's own exclusion
+  and restore: the same checks, curation log and blind-mode entry as under
+  *Selected beer*. A reason belongs to the sample it was typed for: it is
+  cleared when the selection changes (in the card and under *Selected
+  beer*), and is cleared after an exclusion only if that sample is still
+  selected; a second tap while a decision is being recorded is refused
+  ("Still recording C7's exclusion…"), so one decision gives one log entry.
+- **Blind mode**: while the test set is hidden, the test references are not
+  even sent to the computation: the study the card hands its worker (or
+  computes with on the page) has NaN, a missing reference, for every test
+  row, and is sent again when blind mode changes, so the
+  test rows' studentized residuals and triage are absent and the card shows
+  "hidden"; their leverage, T², Q and DModX need no reference and stay.
+  Opening the card logs nothing; after *Lock and show test results* it is
+  recomputed with the references, for the model the page has logged.
 
 ## Blend monitoring: moving-block SD
 
@@ -1150,7 +1211,9 @@ one is computing, newer requests wait and only the latest is computed next,
 and an answer overtaken by newer settings is dropped. Results that are being
 recomputed are dimmed. The line under the title says whether the work ran "in
 a worker" or, where a worker cannot start, "on the page", which gives the same
-numbers. Nothing leaves the device either way.
+numbers. Nothing leaves the device either way. The *Sample diagnostics*
+card has a worker of its own (`web/diagnostics-worker.js`) and works the
+same way.
 
 ## Offline and on the Home Screen
 
@@ -1178,6 +1241,13 @@ seven-day deletion.
 
 ## Script cell
 
+[docs/SCRIPT_RECIPES.md](docs/SCRIPT_RECIPES.md) has ready-to-paste scripts for
+what the page has no buttons for yet (preprocessing chains, PCR/MLR,
+selection inside the folds, interval PLS, grid and nested search, permutation
+tests, sample diagnostics, PLS-DA, calibration transfer, monitoring, readers),
+each printing its expected numbers; `tools/check_recipes.mjs` runs them all in
+the page.
+
 The *Script* card runs JavaScript on the device, so an analysis can be changed
 from code on an iPad without a browser console. It starts with the script
 for the current settings (*Use the settings above* writes it again). A run
@@ -1191,8 +1261,11 @@ script, and nothing carries over between runs. Inside a script:
   `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
 - `select("T2")` selects a beer on the page;
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
-  spectra…*): text as a string, SPC and other binary files as a
-  `Uint8Array`.
+  spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON
+  sidecars); SPC (`.spc`), OPUS (any file that starts with the OPUS
+  signature, whatever its name), MRSpectra (`.mrspectra`) and other binary
+  files as a `Uint8Array`, which is what `fromSPC`, `fromOPUS` and
+  `fromMRSpectra` take.
 
 Runtime errors show the line (syntax errors cannot, as the browser reports
 them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
@@ -1245,10 +1318,15 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   is not a file (`NO_TEXT`).
 - Files in the script cell are read as UTF-8, as UTF-16 when they start with
   a byte-order mark (Excel's "Unicode Text"), and otherwise as Windows-1252,
-  which the cell then says (once, naming the files). SPC files (`.spc`)
-  reach a script as bytes, a `Uint8Array`, and so does any other file that
-  is neither valid UTF-8 nor UTF-16 with a byte-order mark and holds a NUL
-  byte; such files are listed with "bytes". Control characters alone do not
+  which the cell then says (once, naming the files). SPC (`.spc`) and
+  MRSpectra (`.mrspectra`) files reach a script as bytes, a `Uint8Array`,
+  whatever their contents (a `.mrspectra` binary can happen to be valid
+  UTF-8); so does a file of any name that starts with the OPUS signature
+  (`0A 0A FE FE`, never valid UTF-8: every OPUS file, `.0`, `.1`, … or
+  `.opus`), and any other file that is neither valid UTF-8 nor UTF-16 with
+  a byte-order mark and holds a NUL byte; such files are listed with
+  "bytes". A text file with a numbered name (`notes.1`) is text, as any
+  other. Control characters alone do not
   make a file binary: valid UTF-8 is text. Files may be up to 32 MB, 64 MB
   in all.
 
@@ -1272,8 +1350,8 @@ console.log(cv.rmse);
 ### In the page
 
 *Open spectra…* (at the top) opens such a file in the page itself, from Files
-on an iPad (JCAMP-DX and SPC files open there too, with a reference table:
-see below): every chart, tile, the selection, blind mode, the CSV export, the
+on an iPad (JCAMP-DX, SPC, OPUS and MRSpectra files open there too, with a
+reference table: see below): every chart, tile, the selection, blind mode, the CSV export, the
 code panel and *Save analysis* then work on it, with its own ids, response
 name and unit. The axis may run either way (wavenumbers high to low are drawn
 that way); the window presets are beer's, so only *Full* is offered. A file
@@ -1391,7 +1469,8 @@ const data = pw.datasets.withReferences(spectra, files["refs.csv"], { name: "ref
   `dataset.source` (`files`, `spectra`). Times are `yyyy-mm-ddThh:mm:ss.sss`
   without a zone (the file's clock): JCAMP-DX `##LONG DATE=`, the SPC file
   date, and per SPC subfile the file date plus its Z offset when Z is a
-  time (`zOffsetSeconds`), to the millisecond; `null` when there is none or
+  time (`zOffsetSeconds`), to the millisecond (further digits cut off,
+  never rounded up, as for OPUS); `null` when there is none or
   it is not a real date. A year outside 0000-9999 (a Z offset of centuries)
   is written in ISO 8601's expanded form, sign and six digits
   (`+014702-05-15T22:27:08.000`, `-001143-12-31T00:24:28.000`), as PATworks
@@ -1461,13 +1540,47 @@ file names).
 ### In the page
 
 *Open spectra…* takes several files at once (on an iPad: *Select* in the
-Files picker, then the files). One CSV file alone opens as always (above).
-Otherwise pick JCAMP-DX (`.jdx`, `.dx`, `.jcamp`) and SPC (`.spc`) files
-together with exactly one reference table (`.csv`, `.tsv`, `.txt`); the
-kind of each file is decided by its extension. JCAMP-DX and SPC files may be
-mixed when their axes are identical. The page then works on them as on a
-CSV file: its own ids, the response and unit from the table's header, the
-axis and its unit from the files (*Window (nm)*), groups from the table.
+Files picker, then the files). One CSV file alone opens as always (above),
+and so does any one file that is not an instrument file by its name or
+signature (a CSV file named `beer.1` included).
+Otherwise pick instrument files together with exactly one reference table
+(`.csv`, `.tsv`, `.txt`): JCAMP-DX (`.jdx`, `.dx`, `.jcamp`), SPC
+(`.spc`), Bruker OPUS (`.0`, `.1`, … or `.opus`) and MRSpectra (each
+binary with its sidecar: `run1.mrspectra` with `run1.json`; see below).
+The kind of each file is decided by its extension, and a file named as a
+table, a JSON file or of an unknown kind that starts with the OPUS
+signature is OPUS (a JCAMP-DX, SPC or MRSpectra name holding an OPUS file
+is refused, saying so). A file named `.0`, `.1`,
+… without that signature is opened as a CSV file when picked alone;
+picked with others, or named `.opus`, it is refused, saying what it looks
+like. An
+MRSpectra binary and its sidecar pair by name whatever the case or Unicode
+accent form (`RUN1.JSON` with `run1.mrspectra`); two sidecars (or binaries)
+whose names differ only in case or accent form are refused, naming both. The contents of each
+file are checked against its kind before any reader runs: an OPUS file starts with the OPUS
+signature, an SPC file has an SPC version byte, a JCAMP-DX file is text of
+`##`-labelled lines, and an MRSpectra binary (float32 values, no signature)
+looks like neither text nor another format. Files of different formats may
+be mixed when their axes are identical, value for value and in unit (JCAMP-DX
+in `1/CM` with OPUS in `WN`, say): each format is read by its reader and the
+results stacked, in the order JCAMP-DX, SPC, OPUS, MRSpectra. The page then
+works on them as on a CSV file: its own ids, the response and unit from the
+table's header, the axis and its unit from the files (*Window (nm)*,
+*Window (cm^-1)*), groups from the table.
+
+The page takes no reader options. OPUS files are read as `fromOPUS` reads
+them without options: the block PATworks' priority picks (absorbance over
+single channels, a processed block over the original), which must be the
+same in every file; the line under the buttons names it. MRSpectra files are
+read as `fromMRSpectra` reads them: a point that is not finite in some
+spectrum is left out of every spectrum, and the line says how many were.
+The other readers keep every point, so with a JCAMP-DX, SPC or OPUS file
+such a gap puts the MRSpectra spectra off the others' axis. When the gap is
+the only difference (with those points, the MRSpectra axis equals every
+other format's in every value and in unit), the refusal says so and what to
+do (open the MRSpectra files on their own, or read the files in the script
+cell with `fromMRSpectra(…, { missingVariables: "keep" })`); when the axes
+differ otherwise as well, it only notes the points left out.
 
 The line under the buttons says what was opened, how many spectra matched by
 file name, and how many rows of the table had no spectrum (they are ignored,
@@ -1476,10 +1589,26 @@ up to five named). It refuses, changing nothing:
 - spectra without a reference table, explaining the table's format and that
   spectra alone can be explored in the script cell;
 - spectra without a row in the table, naming up to five;
-- files on different axes, with the reader's message (for JCAMP-DX with SPC:
-  "the JCAMP-DX and SPC spectra are not on one axis, and spectra are never
-  resampled. The spectra of d.spc have a different axis (102 points, 1100 to
-  1302 nm) from those of 6 JCAMP-DX files (101 points, 1100 to 1300 nm). …");
+- files on different axes, with the reader's message (for files of two
+  formats, which ones: "the JCAMP-DX and SPC spectra are not on one axis,
+  and spectra are never resampled. The spectra of d.spc have a different
+  axis (102 points, 1100 to 1302 nm) from those of 6 JCAMP-DX files (101
+  points, 1100 to 1300 nm). …");
+- two spectra with one id, saying of which formats (a JCAMP-DX file
+  exported from OPUS often keeps the OPUS file's name as its title: "two
+  spectra have the id "k1.0" (a JCAMP-DX and an OPUS spectrum), and each
+  spectrum needs its own. …"), and a table that names a spectrum twice
+  (`DUPLICATE_ID: protein.csv: The id "t01" appears on line 2 and line
+  14.`);
+- a file that is not what its extension says ("t01.0 is not an OPUS file: it
+  does not start with the OPUS signature (0A 0A FE FE); it looks like
+  JCAMP-DX text.");
+- an MRSpectra binary without its sidecar, or a JSON file that is not the
+  sidecar of a binary picked with it (a saved analysis opens with *Open
+  analysis…*);
+- OPUS files whose automatic choice differs (an absorbance and a
+  transmittance file), pointing to `fromOPUS(…, { block })` in the script
+  cell;
 - more than one table, a file of another kind or two files of one name;
 - a file a reader refuses, or a table that breaks the format, with the
   error code and message (`AMBIGUOUS_RESPONSE: refs.csv: Several columns
@@ -1487,12 +1616,14 @@ up to five named). It refuses, changing nothing:
 - as for CSV: missing values, fewer than 6 calibration rows, fewer than 10
   points per spectrum;
 - files over 32 MB, more than 64 MB in all, or more than a reader takes
-  (64 MB of JCAMP-DX, 64 MB of SPC), checked before any file is read.
+  (64 MB each of JCAMP-DX, SPC, OPUS and MRSpectra; an MRSpectra sidecar
+  16.8 MB), checked before any file is read.
 
 Every file is attached to the script cell as a script sees it (text, or
-bytes for SPC), and the page builds its dataset from exactly those values
-with the calls its generated script makes (`fromJCAMP`, `fromSPC`, `stack`
-if both, `withReferences`), so *Use the settings above* followed by *Run*
+bytes for SPC, OPUS and MRSpectra binaries), and the page builds its
+dataset from exactly those values with the calls its generated script makes
+(`fromJCAMP`, `fromSPC`, `fromOPUS`, `fromMRSpectra`, `stack` if more than
+one, `withReferences`), so *Use the settings above* followed by *Run*
 reproduces the page's numbers. JCAMP-DX files are therefore decoded as the
 script cell decodes text (UTF-8, else Windows-1252; bytes, and so the
 reader's ISO-8859-1 rule, only for a file that is not UTF-8 and holds a NUL
@@ -1510,18 +1641,21 @@ to continue).
 
 *Open spectra…* lists the extensions and MIME types it expects, and
 `application/octet-stream` as well: iPadOS filters the Files picker by type
-identifiers, and `.jdx` and `.spc` have no registered ones, so without that
-catch-all they could be greyed out. Files of other kinds can therefore be
-picked, and are refused by name. `node tools/page_fixtures.mjs <folder>`
+identifiers, and `.jdx`, `.spc`, `.0`–`.9`, `.opus` and `.mrspectra` have
+no registered ones, so without that catch-all they could be greyed out (and
+an OPUS file numbered `.10` or beyond is not listed at all). Files of other
+kinds can therefore be picked, and are refused by name, unless they start
+with the OPUS signature. `node tools/page_fixtures.mjs <folder>`
 writes the synthetic sets `tools/check_page.mjs` opens, to try on a device.
 
 ## Your own spectra (OPUS, MRSpectra and tidy tables)
 
-Three more readers, from code (the page does not open these files yet).
-The script cell hands an OPUS file to a script as a `Uint8Array` (its
-signature is never valid UTF-8); a `.mrspectra` binary reaches a script as
-bytes too unless its contents happen to be valid UTF-8, and `fromMRSpectra`
-refuses such text (`NO_BYTES`) rather than misread it:
+Three more readers. *Open spectra…* opens OPUS and MRSpectra files with a
+reference table, alone or mixed with JCAMP-DX and SPC (see *In the page*
+above); tidy tables are read from code. The script cell hands OPUS and
+MRSpectra files to a script as a `Uint8Array` (OPUS by its signature,
+MRSpectra by the name `.mrspectra`), and the JSON sidecars as text; `fromMRSpectra` refuses a binary given as text (`NO_BYTES`) rather
+than misread it:
 
 ```js
 // Bruker OPUS (.0, .1, ..., .opus): one block of each file is one row.
@@ -1806,9 +1940,11 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `modelSelection.permutationTest`: a pipeline template is cross-validated
   with `cv` (split, `scoring`, `aggregation`, `weights`), or a function
   `(dataset) => number | { score, scoring }` does everything that learns
-  itself (a gridSearch or nestedValidate result can be returned as it is;
-  its fitted pipelines are disposed once its score is read, so memory stays
-  flat over the shuffles). The responses are shuffled `numPermutations`
+  itself (a nestedValidate result can be returned as it is; a gridSearch
+  result has `bestScore`, not `score`, so return `{ score: search.bestScore,
+  scoring: search.scoring }`, as PATworks reads only `Score`; fitted
+  pipelines of a returned result are disposed once its score is read, so
+  memory stays flat over the shuffles). The responses are shuffled `numPermutations`
   times (199; at most 100000, `pw.MAX_PERMUTATIONS`, which also bounds
   supplied orders) on MATLAB's `mt19937ar` stream from `seed` (2300),
   within `exchangeabilityBlocks` and moving whole `groups` (`true`: the
@@ -1845,6 +1981,111 @@ rank, choice and p-value equal, predictions to 5·10⁻¹⁴ % Plato and scores 
 2·10⁻¹³ relative, natively and in WebAssembly (`tools/check_workflows.mjs`,
 `tests/workflows_reference.rs`). The best candidate of a grid gives exactly
 `pw.crossValidate`'s predictions of its pipeline.
+
+### In the page: Model checks
+
+The *Model checks* card (below the plots, closed until tapped; its module
+loads then) runs three of these tools on the model on screen, without
+writing code:
+
+- **Permutation test** (99, 199 or 999 shuffles, seed 2300 fixed): the
+  reference values are shuffled among the calibration rows and the model is
+  cross-validated again with the page's folds, preprocessing and excluded
+  variables. With *Lowest RMSECV* the page chose the number of latent
+  variables, so every shuffle chooses it again by the same rule: the
+  workflow is `pw.gridSearch` over 1 to the page's largest count (ties to
+  fewer), scored by its lowest RMSECV, and the real responses' statistic is
+  the page's RMSECV. Keeping the chosen count fixed in the shuffles instead
+  makes p far too small (see below). With a count set by hand the same
+  choice is offered as a box, off by default (*off*: the shuffles use that
+  count, which tests that one model, `pw.permutationTest` of the page's
+  template; *on*, recommended if the count was picked from the RMSECV
+  curve: the shuffles choose again). Choosing again costs about 2–3 times
+  the fixed count on beer. The card shows the shuffled statistics as a
+  histogram with the real one marked, p = (1 + shuffles at least as good) /
+  (1 + shuffles), and one sentence reading it. Rows are shuffled one by one;
+  in a study with groups (a batch column) of equal size, whole groups are
+  shuffled (`groups: true`), so replicates stay together, but only from 7
+  groups on: k groups have only k! orders, so a test that keeps them
+  together cannot give p below about 1/k! (2 groups: 1/2; 6 groups: 1/720),
+  and 7! = 5040 is the first that resolves 1/1000. With fewer groups, or
+  groups of different sizes (which cannot be exchanged whole), rows are
+  shuffled one by one and the card says why and that replicates within a
+  group make p optimistic.
+- **Interval PLS** (5, 10 or 20 intervals of the window; best single interval,
+  or forward combination of up to 3): `pw.intervalPLSSearch` /
+  `pw.multiIntervalPLSSearch` with the page's preprocessing (applied to the
+  whole window inside every training fold, before an interval is cut), the
+  excluded variables as `excludedFeatures`, 1 to the page's largest count
+  of latent variables, and the page's folds. Bars over the axis show each
+  interval's lowest RMSECV (its count above the bar), the chosen intervals
+  highlighted, the whole window's RMSECV dashed, with a table of every
+  interval. *Use this window* sets the window as typing it would (the model,
+  tiles, recipe, code and logs follow); the button names the window the
+  page will set (a window of fewer than 10 variables is widened about its
+  centre, as everywhere on the page) and is off when that window is already
+  in use. The refitted model preprocesses that window alone, so its RMSECV
+  differs from the bar's. When forward combination chooses intervals that
+  are not adjacent, the page's window (one range) is offered as the hull
+  (every variable between them too) or as the best single interval, each
+  labelled. Interval PLS is PLS by definition: when the page's model is
+  PCR, the bars are PLS models and the dashed line is the page's PCR model,
+  and the card says so.
+- **Compare preprocessing**: `pw.gridSearch` over none, SNV, MSC, SNV with
+  a 1st or 2nd Savitzky–Golay derivative (window 15), MSC with a 1st
+  derivative, EMSC (order 2) and SNV with autoscaling, each without the
+  excluded variables (as the page applies them), with the page's model
+  (PLS, or PCR when that is chosen) and 1 to the largest count of
+  components, on the same folds. Each chain shows its lowest
+  RMSECV and that count (as *Lowest RMSECV* would choose; the chain in use
+  shows the page's model when the count is chosen that way); *Apply* sets
+  the preprocessing controls. The chains are one list in `app.js`
+  (`CHECK_CANDIDATES`, preprocessing tokens of the page). The comparison
+  stays current when only the preprocessing or the count changes.
+
+Every number is a cross-validation statistic of the **calibration rows
+only** (without the excluded ones) and says so: the page posts those rows,
+and no other, to the card's worker (`model-checks-worker.js`), so the checks
+read no test reference and run in blind mode without logging anything.
+They run one at a time in that worker, which keeps the page usable; the
+start and end of a run are announced, the running count and the time left
+are shown, and *Stop* ends a run (the worker is terminated, as it is when
+another study is opened; a worker that fails is replaced on the next run).
+A result stays tied to the model it was run on and keeps only what it
+shows: when a setting it depends on changes it is marked stale, and what it
+offers to apply is disabled until it is run again, and also while the page
+is still refitting newer settings. The page's cross-validation designs
+cannot hold out whole groups; for a study with groups, the library's
+warning that groups span folds is shown in those terms. Under each check,
+*Code* shows the `pw.*` calls that reproduce the result shown (with *Copy
+code*; the model step is the page's, `pw.pls` or `pw.pcr`); they read the study and the calibration rows as the code panel's
+script does.
+
+On beer (40 calibration rows, SNV, 400–2250 nm, 4 LV set by hand, five
+venetian folds) the permutation test gives RMSECV 1.1864142820 against
+shuffled RMSECVs of 2.27–4.70 % Plato, p = 1/200 = 0.005; 199 shuffles take
+about 0.5 s in the worker in headless Chromium (999 about 2.5 s), and about
+1.2 s when the count is chosen again. Ten intervals put the best at
+1144–1328 nm (6 LV, RMSECV 0.157 % Plato); the comparison puts SNV with a
+1st derivative lowest (4 LV, 0.882). A shuffle costs one cross-validation
+(one search over the counts when choosing again): at the glucose study's
+shape (786 × 2729) about 0.25 s under Node with a fixed count, so 199
+shuffles take close to a minute there.
+
+Why choose again: with pure-noise responses on beer's 40 calibration
+spectra (SNV, five venetian folds, 99 shuffles, 1200 simulated response
+sets), a test that keeps the count chosen as the lowest RMSECV of 1–10 LV
+fixed in the shuffles gave p ≤ 0.05 in 14.4 % of the sets and p ≤ 0.10 in
+27.0 %; choosing the count again in every shuffle gave 4.9 % and 9.9 %, the
+nominal rates.
+
+`tools/check_page.mjs` checks the card against the same API calls made in
+the page (p-values with and without choosing again and with whole groups,
+every shuffled RMSECV, every interval's scores, the forward choice, every
+grid score), with excluded rows and variables, with 8 and 2 groups, in blind
+mode, Stop, a worker that cannot load, a study opened during a run, the
+stale and pending marking (also after a fit that fails), the window buttons' labels, and that *Use this window* and *Apply*
+give the model and tiles the card promised.
 
 ## Classification: PLS-DA
 
@@ -1971,8 +2212,8 @@ cut to one line of at most 200 characters.
 
 ## Export
 
-*Export: predictions, outliers, coefficients, PCA (CSV)* (under the plots)
-makes each file on the device and offers it as a download through a Blob URL
+*Export: predictions, outliers, coefficients, PCA (CSV)* (under the plots;
+*Sample diagnostics* also from its card) makes each file on the device and offers it as a download through a Blob URL
 (`<a download>`, which Safari on iPadOS 13 and later saves to Files after
 asking); nothing is uploaded. Every CSV file has one header line, then one
 row per sample (calibration in study order, then test) or per variable;
@@ -2006,6 +2247,7 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 | --- | --- |
 | Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. |
 | Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
+| Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`, `not-assessed`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
 | Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. VIP is a PLS measure: for PCR both VIP columns are empty. |
 | PCA scores | `id`, `role`, `excluded`, `cohort`, `pc1` … `pc6` (fewer when the calibration set is small), `t2`, `q` (of the PCA, with its components). The PCA is fitted on the preprocessed calibration rows of the model; test and excluded rows are projected. |
 | PCA loadings | `<axis>`, `source_column`, `mean` (the preprocessed calibration mean the scores are centred on), `pc1` … `pc6`. |
@@ -2051,6 +2293,10 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
 10. Tap *Open spectra…* and pick `beer.csv` (or a CSV of your own): the page
     now shows that file. With `beer.csv` and 4 latent variables, expect
     RMSEP 0.792 again. *Back to beer* returns.
+11. Open *Sample diagnostics* (4 latent variables): C7, C21, C1, C40, C29
+    and C31 are red (Cook's distance above 4/N); tap C7, then sort the table
+    by tapping *Cook's distance*: C7 comes first and is highlighted. T6's
+    studentized residual is +5.43.
 
 Record the device, iPadOS version, Safari or home-screen mode, the build id
 and anything that differs.
@@ -2155,8 +2401,18 @@ node tools/check_glucose.mjs
   (`tools/page_fixtures.mjs` writes them, deterministically): the page's
   numbers against its generated script run in the script cell, Save/Open,
   the study key across a reload and a different file order, every refusal,
-  and binary attachments reaching scripts as `Uint8Array`. This is
-  Chromium emulating an iPad, not Safari on one.
+  and binary attachments reaching scripts as `Uint8Array`; the Sample
+  diagnostics card (nothing computed while closed; every number equal to the
+  API's at default settings, with an exclusion and blind; T², Q, DModX equal
+  to the Outliers panel's; sorting by tap and keyboard; selecting by tapping a
+  point or a row; a reason cleared when the selection changes, in the card
+  and under *Selected beer*; Exclude and Restore through the page's curation
+  and its log, a double tap on either Exclude giving one entry; blind mode
+  posting no test reference to the worker, its answer having no test
+  residual, and logging nothing; a slow worker restarted on quick LV changes
+  with only the last answer drawn, and on the page one computation at a
+  time; a study switch mid-computation; the CSV and its escaping; the page
+  fallback when the worker cannot start or cannot load the engine). This is Chromium emulating an iPad, not Safari on one.
 - `tools/check_transfer.mjs` runs calibration transfer, axis resampling and
   the reference helpers through the public API against both transfer
   fixtures (below), beer with a simulated second instrument, and the API's
@@ -2199,7 +2455,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

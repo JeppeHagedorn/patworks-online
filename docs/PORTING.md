@@ -285,9 +285,9 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `readJCAMP` | ported | high | easy | `pw.datasets.fromJCAMP` (`web/jcamp.js`); the page opens JCAMP-DX files with a reference table |
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
 | `FeatureSchema` | later | high | easy | checks axis, order and units and never aligns: not needed for transfer, and the API already refuses any other axis exactly |
-| `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX and SPC (`fromCSV`, `fromJCAMP`, `fromSPC`, `stack`, `withReferences` for a reference table); the page opens all three |
-| `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; from code (not yet opened by the page) |
-| `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; from code (not yet opened by the page) |
+| `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX, SPC, OPUS and MRSpectra (`fromCSV`, `fromJCAMP`, `fromSPC`, `fromOPUS`, `fromMRSpectra`, `stack`, `withReferences` for a reference table); the page opens all five (the instrument formats with a reference table, mixed when on one axis), choosing the reader by extension and checking the contents; no single dispatching function, and tidy tables (`fromTable`) from code only |
+| `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; opened by the page with its sidecar and a reference table |
+| `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; opened by the page (the automatic block) with a reference table, handed to scripts as bytes |
 | `readTable` | partly ported | core | easy | `pw.datasets.fromTable` (`web/table.js`): CSV/TSV/TXT text, SpectraColumns, SampleIDColumn, one response, MetadataColumns (per-row `samples`), Role and group columns; no Excel workbooks or MATLAB tables, one response per dataset |
 
 ## detection

@@ -22,14 +22,14 @@
   <div class="masthead-side">
     <p class="engine" id="engine" aria-live="polite">Starting WebAssembly…</p>
     <div class="file-actions">
-      <input type="file" id="spectra-open" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/octet-stream" aria-describedby="spectra-open-hint">
-      <label class="button" for="spectra-open" title="One CSV file of spectra, or JCAMP-DX and SPC files with one reference table">Open spectra…</label>
+      <input type="file" id="spectra-open" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream" aria-describedby="spectra-open-hint">
+      <label class="button" for="spectra-open" title="One CSV file of spectra, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table">Open spectra…</label>
       <button type="button" id="study-beer" hidden>Back to beer</button>
       <button type="button" id="analysis-save">Save analysis</button>
       <label class="button" for="analysis-open">Open analysis…</label>
       <input type="file" id="analysis-open" class="visually-hidden" accept=".json,application/json">
     </div>
-    <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp) and SPC (.spc) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
+    <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc), OPUS (.0, .1, … or .opus) and MRSpectra (.mrspectra with its .json sidecar) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
     <p class="code-status" id="file-status" aria-live="polite"></p>
     <p class="code-status" id="offline-status" aria-live="polite"></p>
   </div>
@@ -293,6 +293,109 @@
     </section>
   </div>
 
+  <section class="card wide diagnostics-card" aria-labelledby="diagnostics-title">
+    <details id="diagnostics-panel">
+      <summary><h2 id="diagnostics-title">Sample diagnostics: leverage, studentized residuals, Cook's distance</h2></summary>
+      <div class="diagnostics-body">
+        <p class="hint" id="diagnostics-hint">How to read it: leverage (across) is how far a sample's spectrum lies from the centre of the model's scores; the studentized residual (up) is its reference error, measured minus fitted, in units of its expected spread. A sample with both high leverage and a large residual is influential: it pulls the model toward itself, and Cook's distance (red above 4/N) measures by how much. High leverage alone widens the model's range; a large residual alone may be an error in the reference value. 4/N and ±2 are screening lines, not confidence limits; at 95 % about 1 in 20 samples is beyond a limit by chance. Tap a point or a row to select that sample in every plot.</p>
+        <p class="code-status" id="diagnostics-status" aria-live="polite"></p>
+        <div class="legend"><span><i class="key key-1 dot"></i>Calibration (in the model)</span><span><i class="key dot critical"></i>Cook's distance above 4/N</span><span id="diagnostics-excluded-key" hidden><i class="key dot hollow"></i>Excluded (new sample)</span><span><i class="key dash ink"></i>Studentized ±2</span><span id="diagnostics-line-key" hidden><i class="key dash ink vertical"></i>T² limit (95 %) as leverage</span></div>
+        <canvas id="chart-diagnostics" class="chart" role="img" aria-label="Influence plot: studentized residual against leverage of each calibration sample of the PLS model, with Cook's distance marked and the reference lines of PATworks' sample diagnostics"></canvas>
+        <div class="selection diagnostics-actions" id="diagnostics-actions" hidden>
+          <p id="diagnostics-selected"></p>
+          <div class="selection-actions">
+            <input type="text" id="diagnostics-reason" maxlength="200" placeholder="Reason (optional)" aria-label="Reason for excluding the selected sample (optional)" autocomplete="off">
+            <button type="button" id="diagnostics-exclude">Exclude from calibration</button>
+            <button type="button" id="diagnostics-restore" hidden>Restore to calibration</button>
+            <span class="hint" id="diagnostics-test-note" hidden>Test samples never enter the model.</span>
+          </div>
+          <p class="code-status" id="diagnostics-action-status" aria-live="polite"></p>
+        </div>
+        <div class="table-scroll diagnostics-table"><table id="table-diagnostics"></table></div>
+        <p class="hint">One row per sample: the calibration rows of the model, then excluded and test rows scored as new samples (leverage and studentized residual by the new-sample formulas; Cook's distance exists for calibration rows only). Beyond: T² (against the calibration-row or the new-row 95 % limit), Q and DModX (95 %), Cook (above 4/N), |r| &gt; 2. Triage is PATworks' archetype. Tap a column header to sort.</p>
+        <p class="row export"><button type="button" id="diagnostics-download" disabled>Download sample diagnostics (CSV)</button></p>
+      </div>
+    </details>
+  </section>
+
+  <section class="card wide checks-card" id="checks-card" aria-labelledby="checks-title">
+    <details id="checks-panel">
+      <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing compared</span></summary>
+      <div class="checks-body">
+        <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds above: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
+        <p class="checks-model" id="checks-model" aria-live="polite"></p>
+
+        <section class="mcheck" id="check-perm" aria-labelledby="perm-title">
+          <h3 id="perm-title">Permutation test: does the model beat chance?</h3>
+          <p class="hint">The reference values are shuffled among the calibration rows and the model (same preprocessing, latent variables and folds) is cross-validated again for every shuffle. A real RMSECV below nearly all the shuffled ones means the model found more than chance correlation. When the number of latent variables was chosen from the RMSECV, every shuffle must choose it again by the same rule, or p comes out too small. p = (1 + shuffles at least as good) / (1 + shuffles).</p>
+          <div class="row check-controls">
+            <label class="inline" for="perm-count">Shuffles
+              <select id="perm-count"><option value="99">99</option><option value="199" selected>199</option><option value="999">999</option></select>
+            </label>
+            <span class="inline">Seed 2300 (fixed)</span>
+            <button type="button" id="perm-run" class="primary">Run permutation test</button>
+            <button type="button" id="perm-stop" disabled>Stop</button>
+          </div>
+          <label class="check check-option" for="perm-rechoose"><input type="checkbox" id="perm-rechoose" aria-describedby="perm-rechoose-note"> Choose the number of latent variables again in every shuffle</label>
+          <p class="hint" id="perm-rechoose-note"></p>
+          <p class="code-status" id="perm-status" aria-live="polite"></p>
+          <p class="code-status" id="perm-progress"></p>
+          <p class="check-stale" id="check-perm-stale" role="status" hidden></p>
+          <div id="perm-result" hidden>
+            <canvas id="chart-perm" class="chart short" role="img" aria-label="Histogram of the RMSECV of models fitted to shuffled reference values"></canvas>
+            <p class="check-text" id="perm-text" aria-live="polite"></p>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="perm-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="perm-code"></code></pre></details>
+        </section>
+
+        <section class="mcheck" id="check-ipls" aria-labelledby="ipls-title">
+          <h3 id="ipls-title">Interval PLS: which part of the window predicts best?</h3>
+          <p class="hint">The window is cut into intervals of equal width and a PLS model with 1 to the page's largest number of latent variables is cross-validated on each (Nørgaard et al. 2000), after preprocessing the whole window inside every training fold. Forward combination adds intervals while the RMSECV improves.</p>
+          <div class="row check-controls">
+            <label class="inline" for="ipls-count">Intervals
+              <select id="ipls-count"><option value="5">5</option><option value="10" selected>10</option><option value="20">20</option></select>
+            </label>
+            <label class="inline" for="ipls-mode">Search
+              <select id="ipls-mode"><option value="single" selected>Best single interval</option><option value="forward">Forward combination (up to 3)</option></select>
+            </label>
+            <button type="button" id="ipls-run" class="primary">Run interval PLS</button>
+            <button type="button" id="ipls-stop" disabled>Stop</button>
+          </div>
+          <p class="code-status" id="ipls-status" aria-live="polite"></p>
+          <p class="code-status" id="ipls-progress"></p>
+          <p class="check-stale" id="check-ipls-stale" role="status" hidden></p>
+          <div id="ipls-result" hidden>
+            <canvas id="chart-ipls" class="chart short" role="img" aria-label="RMSECV of each interval"></canvas>
+            <p class="legend"><span><i class="key key-1"></i>Chosen</span><span><i class="key ink"></i>Other intervals</span><span><i class="key dash ink"></i>The whole window</span></p>
+            <p class="code-status" id="ipls-detail" aria-live="polite"></p>
+            <p class="check-text" id="ipls-text" aria-live="polite"></p>
+            <div class="row check-actions" id="ipls-actions"></div>
+            <p class="hint" id="ipls-note"></p>
+            <details><summary>Table: every interval</summary><div class="table-scroll"><table id="ipls-table"></table></div></details>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="ipls-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="ipls-code"></code></pre></details>
+        </section>
+
+        <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
+          <h3 id="grid-title">Compare preprocessing</h3>
+          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
+          <div class="row check-controls">
+            <button type="button" id="grid-run" class="primary">Compare preprocessing</button>
+            <button type="button" id="grid-stop" disabled>Stop</button>
+          </div>
+          <p class="code-status" id="grid-status" aria-live="polite"></p>
+          <p class="code-status" id="grid-progress"></p>
+          <p class="check-stale" id="check-grid-stale" role="status" hidden></p>
+          <div id="grid-result" hidden>
+            <div class="table-scroll"><table id="grid-table"></table></div>
+            <p class="check-text" id="grid-text"></p>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="grid-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="grid-code"></code></pre></details>
+        </section>
+      </div>
+    </details>
+  </section>
+
   <section class="card wide script-card" aria-labelledby="script-title">
     <div class="card-head">
       <div>
@@ -303,7 +406,7 @@
         <button type="button" id="script-run" class="primary">Run</button>
         <button type="button" id="script-stop" disabled>Stop</button>
         <button type="button" id="script-insert">Use the settings above</button>
-        <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/octet-stream">
+        <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
         <label class="button" for="script-files-input">Attach files…</label>
         <button type="button" id="script-example">Example CSV</button>
       </div>
@@ -330,6 +433,7 @@
       <ul class="export-list">
         <li><button type="button" data-export="predictions">Predictions</button><span class="hint">Every sample: measured, predicted (in cross-validation, as a new sample when excluded, or as a test sample), residual, share of the squared test error, T² and Q with their limits.</span></li>
         <li><button type="button" data-export="outliers">Outlier statistics</button><span class="hint">The outlier panel as a table: T², Q and DModX of every sample, each with its 95 % limit and ratio to it.</span></li>
+        <li><button type="button" id="export-sample-diagnostics">Sample diagnostics</button><span class="hint">The Sample diagnostics card as a table: leverage, studentized residual, Cook's distance, T², Q and DModX of every sample with their limits (computed when first asked for: tap again once it is ready).</span></li>
         <li><button type="button" data-export="coefficients">Coefficients and VIP</button><span class="hint">Per variable of the model: the regression coefficient (on the preprocessed spectra), the intercept, and VIP.</span></li>
         <li><button type="button" data-export="pca-scores">PCA scores</button><span class="hint">Every sample's scores, with its Hotelling T² and Q residual.</span></li>
         <li><button type="button" data-export="pca-loadings">PCA loadings</button><span class="hint">Per variable: the loadings and the mean the scores are centred on.</span></li>

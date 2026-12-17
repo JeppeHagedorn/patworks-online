@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Small synthetic JCAMP-DX and SPC sets, with reference tables, for the
-// page's "Open spectra…" checks (tools/check_page.mjs). Deterministic: the
+// Small synthetic JCAMP-DX, SPC, OPUS and MRSpectra sets, with reference
+// tables, for the page's "Open spectra…" checks (tools/check_page.mjs). Deterministic: the
 // same bytes on every run, from a fixed-seed generator, so nothing binary is
 // committed. Every set has enough calibration spectra (at least 6) and
 // points (at least 10) for the page.
@@ -116,6 +116,90 @@ export function spcFile({ first, last, rows }) {
   return buffer;
 }
 
+/**
+ * A Bruker OPUS file, laid out as tools/make_reader_fixtures.py writes one
+ * from the public description of the format: the header, a directory (an
+ * entry for itself, then one per block), one data block of float32 values
+ * and its data-status parameters (NPT, DPF, FXV, LXV, CSF, DXU, DAT, TIM),
+ * and a sample parameter section. `kind` is the data type (4 absorbance,
+ * 5 transmittance); the axis is linspace(first, last, n) in `dxu` units.
+ */
+export function opusFile({ first, last, values, dxu = "WN", kind = 4, sample = "synthetic", date = "15/11/2026", time = "09:37:42.000 (GMT+1)" }) {
+  const typeWord = (component, role, klass, dataType) => (component | (role << 2) | (klass << 4) | (dataType << 10) | (1 << 30)) >>> 0;
+  const record = (name, type, value) => {
+    let data;
+    if (type === 0) {
+      data = Buffer.alloc(4);
+      data.writeInt32LE(value);
+    } else if (type === 1) {
+      data = Buffer.alloc(8);
+      data.writeDoubleLE(value);
+    } else {
+      const text = Buffer.from(`${value}\0`, "latin1");
+      data = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4)]);
+    }
+    const head = Buffer.alloc(8);
+    head.write(name, 0, "latin1");
+    head.writeUInt16LE(type, 4);
+    head.writeUInt16LE(data.length / 2, 6);
+    return Buffer.concat([head, data]);
+  };
+  const end = Buffer.from([0x45, 0x4e, 0x44, 0, 0, 0, 0, 0]);
+  const parameters = (records) => Buffer.concat([...records, end]);
+  const points = Buffer.alloc(4 * values.length);
+  values.forEach((v, k) => points.writeFloatLE(v, 4 * k));
+  const status = parameters([
+    record("NPT", 0, values.length),
+    record("DPF", 0, 1),
+    record("FXV", 1, first),
+    record("LXV", 1, last),
+    record("CSF", 1, 1),
+    record("DXU", 2, dxu),
+    record("DAT", 2, date),
+    record("TIM", 2, time),
+  ]);
+  const section = parameters([record("SNM", 2, sample)]);
+  const blocks = [
+    [typeWord(0, 0, 10, 0), section],
+    [typeWord(3, 3, 0, kind), points],
+    [typeWord(3, 3, 1, kind), status],
+  ];
+  const entries = blocks.length + 1;
+  const directoryBytes = 12 * entries;
+  const header = Buffer.alloc(24);
+  header.set([0x0a, 0x0a, 0xfe, 0xfe]);
+  header.writeDoubleLE(920622.0, 4);
+  header.writeUInt32LE(24, 12);
+  header.writeUInt32LE(entries, 16);
+  header.writeUInt32LE(entries, 20);
+  const directory = Buffer.alloc(directoryBytes);
+  directory.writeUInt32LE(typeWord(0, 0, 0, 13), 0);
+  directory.writeUInt32LE(directoryBytes / 4, 4);
+  directory.writeUInt32LE(24, 8);
+  let at = 24 + directoryBytes;
+  blocks.forEach(([type, data], k) => {
+    directory.writeUInt32LE(type, 12 * (k + 1));
+    directory.writeUInt32LE(data.length / 4, 12 * (k + 1) + 4);
+    directory.writeUInt32LE(at, 12 * (k + 1) + 8);
+    at += data.length;
+  });
+  return Buffer.concat([header, directory, ...blocks.map(([, data]) => data)]);
+}
+
+/**
+ * An MRSpectra export: { binary, sidecar }. The binary holds the rows'
+ * float32 values one after the other (C order, Shape [rows, points]); the
+ * sidecar's spectraDimensions give the shape, labels, units and the axis.
+ */
+export function mrspectraFiles({ axis, rows, axisLabel = "Raman shift", axisUnit = "cm^-1" }) {
+  const binary = Buffer.alloc(4 * rows.length * axis.length);
+  rows.flat().forEach((v, k) => binary.writeFloatLE(v, 4 * k));
+  const sidecar = JSON.stringify({
+    spectraDimensions: { Shape: [rows.length, axis.length], Labels: ["Repetition", axisLabel], Units: ["index", axisUnit], AxesCoords: [[], axis] },
+  });
+  return { binary, sidecar: Buffer.from(sidecar, "utf8") };
+}
+
 const csvLine = (cells, delimiter = ",") => cells.join(delimiter);
 
 /**
@@ -165,6 +249,41 @@ export function pageFixtures() {
     ...short.rows.map((values, i) => file(`p${i + 1}.jdx`, jcampFile({ title: `P${i + 1}`, first: 1100, last: 1114, values }))),
     file("short.csv", ["id,y", ...short.y.map((v, i) => `P${i + 1},${v}`)].join("\n") + "\n"),
   ];
+
+  // OPUS: twelve absorbance files on a wavenumber axis (9000 to 7000 cm^-1),
+  // most named .0, repeats .1, one .opus; a table with a lot column naming
+  // some by file name without extension.
+  const wn = { first: 9000, last: 7000, n: 101 };
+  const wnAxis = axisOf(wn.first, wn.last, wn.n);
+  const op = synthetic({ count: 12, axis: wnAxis, seed: 71 });
+  const opNames = ["t01.0", "t02.0", "t03.0", "t03.1", "t04.0", "t05.0", "t06.0", "t06.1", "t07.0", "t08.0", "t09.0", "t10.opus"];
+  const opIds = ["t01", "t02.0", "t03.0", "t03.1", "t04.0", "t05", "t06.0", "t06.1", "t07.0", "t08.0", "t09.0", "t10"];
+  const opFiles = op.rows.map((values, i) => file(opNames[i], opusFile({ first: wn.first, last: wn.last, values, sample: opNames[i] })));
+  const opTable =
+    [csvLine(["Spectrum", "Role", "Lot", "Protein (%)"]), ...op.y.map((v, i) => csvLine([opIds[i], i % 4 === 3 ? "test" : "calibration", i < 6 ? "L1" : "L2", v]))].join("\n") + "\n";
+  sets.opus = [...opFiles, file("protein.csv", opTable)];
+
+  // MRSpectra: two Raman runs (5 and 4 repetitions) on one measured shift
+  // axis, each with its sidecar; one point of run2 is not finite, so that
+  // variable is left out of both (as PATworks does).
+  const shift = Array.from({ length: 101 }, (_, k) => Math.fround(400 + 10.25 * k + 1e-3 * k * k));
+  const mr = synthetic({ count: 9, axis: shift, seed: 83 });
+  const run1 = mrspectraFiles({ axis: shift, rows: mr.rows.slice(0, 5) });
+  const run2Rows = mr.rows.slice(5).map((row) => row.slice());
+  run2Rows[2][50] = NaN;
+  const run2 = mrspectraFiles({ axis: shift, rows: run2Rows });
+  const mrIds = [...Array.from({ length: 5 }, (_, k) => `run1.mrspectra#${k + 1}`), ...Array.from({ length: 4 }, (_, k) => `run2.mrspectra#${k + 1}`)];
+  const mrTable = [csvLine(["id", "role", "ethanol [% v/v]"]), ...mr.y.map((v, i) => csvLine([mrIds[i], i === 4 || i === 8 ? "test" : "cal", v]))].join("\n") + "\n";
+  sets.mrspectra = [file("run1.mrspectra", run1.binary), file("run1.json", run1.sidecar), file("run2.mrspectra", run2.binary), file("run2.json", run2.sidecar), file("ethanol.csv", mrTable)];
+
+  // JCAMP-DX (in 1/CM) and OPUS on one wavenumber axis; ids are titles and
+  // file names.
+  const mo = synthetic({ count: 10, axis: wnAxis, seed: 97 });
+  const moJcamp = mo.rows.slice(0, 5).map((values, i) => file(`j${i + 1}.dx`, jcampFile({ title: `Tablet J${i + 1}`, first: wn.first, last: wn.last, values, units: "1/CM" })));
+  const moOpus = mo.rows.slice(5).map((values, i) => file(`k${i + 1}.0`, opusFile({ first: wn.first, last: wn.last, values })));
+  const moIds = [...Array.from({ length: 5 }, (_, i) => `Tablet J${i + 1}`), ...Array.from({ length: 5 }, (_, i) => `k${i + 1}`)];
+  const moTable = [csvLine(["sample", "role", "API (mg)"], ";"), ...mo.y.map((v, i) => csvLine([moIds[i], i === 1 || i === 7 ? "test" : "calibration", v], ";"))].join("\n") + "\n";
+  sets.mixedOpus = [...moJcamp, ...moOpus, file("api.csv", moTable)];
   return sets;
 }
 
