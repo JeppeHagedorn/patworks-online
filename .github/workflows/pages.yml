@@ -58,7 +58,7 @@ jobs:
           command -v wasm-bindgen >/dev/null || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
           cp -r web/pkg "$RUNNER_TEMP/committed-pkg"
           ./tools/build.sh
-          for file in patworks_wasm_bg.wasm patworks_wasm.js; do
+          for file in patworks_wasm_bg.wasm patworks_wasm.js patworks_extra_bg.wasm patworks_extra.js build.json; do
             if ! cmp -s "web/pkg/$file" "$RUNNER_TEMP/committed-pkg/$file"; then
               echo "::warning file=web/pkg/$file::The committed web/pkg/$file differs from this build of the source (Rust $RUST_VERSION, wasm-bindgen $WASM_BINDGEN_VERSION). The tested build is the one deployed; rebuild with tools/build.sh and commit web/pkg."
             fi
@@ -67,6 +67,22 @@ jobs:
         run: node tools/check_wasm.mjs
       - name: JCAMP-DX and SPC readers against their fixtures
         run: node tools/check_io.mjs
+      - name: OPUS, MRSpectra and table readers against their fixtures
+        run: node tools/check_readers.mjs
+      - name: Calibration transfer against its references
+        run: node tools/check_transfer.mjs
+      - name: Model-selection workflows against their references
+        run: node tools/check_workflows.mjs
+      - name: PLS-DA and classification metrics against their references
+        run: node tools/check_plsda.mjs
+      - name: Influence and sample diagnostics against their references
+        run: node tools/check_diagnostics.mjs
+      - name: PLS family against its references
+        run: node tools/check_plsfam.mjs
+      - name: Process monitoring against its references
+        run: node tools/check_monitoring.mjs
+      - name: The engine's start and extras modules behave as one
+        run: node tools/check_split.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
       - name: Page in Chromium, desktop and emulated iPad

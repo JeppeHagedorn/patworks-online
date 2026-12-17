@@ -1,0 +1,302 @@
+//! Variable selection by a PLS model fitted on the data it selects from.
+//! Port of `+patworks/+featureSelection/FoldPLSSelector.m` and
+//! `+internal/scoreSupportMask.m`, for one response.
+//!
+//! Unlike [`crate::feature_selection`]'s `VipSelector` and `SrSelector`,
+//! which score a model fitted beforehand, [`FoldPlsSelector::fit`] fits a
+//! fresh supporting PLS1 model (default 2 latent variables, no scaling, as
+//! `patworks.regression.PLS()`) on the rows it is given and scores every
+//! variable with it: VIP, selectivity ratio (with centring, `SRSelector`'s
+//! default) or the coefficient times the variable's standard deviation over
+//! the response's (`|b_j| sd(x_j) / sd(y)`, sample standard deviations, a
+//! zero response SD read as 1). The variables strictly above `threshold`,
+//! or the `top_k` best, are kept. In a pipeline that is cross-validated it is
+//! refitted on every training fold (see [`crate::supervised_pipeline`]), so
+//! the selection never sees the held-out rows.
+//!
+//! Not ported: several responses, PLS-DA, RobustPLS and HuberPLS supporting
+//! models, and `ModelFactory` (a function handle); the supporting model is
+//! given by its component count and `Scale`, as `SupportModel`.
+
+use crate::error::{Error, Result};
+use crate::feature_selection::{selectivity_ratios, vip_scores};
+use crate::matrix::Mat;
+use crate::pls::Pls;
+
+/// `Method` of FoldPLSSelector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoldPlsMethod {
+    Vip,
+    Sr,
+    Coefficient,
+}
+
+impl FoldPlsMethod {
+    pub fn parse(text: &str) -> Result<Self> {
+        match text {
+            "vip" => Ok(FoldPlsMethod::Vip),
+            "sr" => Ok(FoldPlsMethod::Sr),
+            "coefficient" => Ok(FoldPlsMethod::Coefficient),
+            _ => Err(Error::new(
+                "MATLAB:validators:mustBeMember",
+                format!("Method must be \"vip\", \"sr\" or \"coefficient\"; got \"{text}\"."),
+            )),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FoldPlsMethod::Vip => "vip",
+            FoldPlsMethod::Sr => "sr",
+            FoldPlsMethod::Coefficient => "coefficient",
+        }
+    }
+}
+
+/// An unfitted FoldPLSSelector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoldPlsSelector {
+    pub method: FoldPlsMethod,
+    /// Keep scores strictly above it (1 unless given).
+    pub threshold: f64,
+    /// Keep the `k` best instead.
+    pub top_k: Option<usize>,
+    /// Latent variables of the supporting PLS model (2).
+    pub components: usize,
+    /// `Scale` of the supporting PLS model (false).
+    pub scale: bool,
+}
+
+impl FoldPlsSelector {
+    /// The constructor's checks: `threshold` (None for "not given") and
+    /// `top_k` exclusive; "sr" and "coefficient" need one of them.
+    pub fn new(
+        method: FoldPlsMethod,
+        threshold: Option<f64>,
+        top_k: Option<usize>,
+        components: usize,
+        scale: bool,
+    ) -> Result<Self> {
+        if let Some(t) = threshold {
+            if t.is_nan() {
+                return Err(Error::new(
+                    "patworks:featureSelection:InvalidThreshold",
+                    "Threshold must be nonnegative.",
+                ));
+            }
+            if t < 0.0 {
+                return Err(Error::new(
+                    "MATLAB:validators:mustBeNonnegative",
+                    "Threshold must be nonnegative.",
+                ));
+            }
+        }
+        if top_k == Some(0) {
+            return Err(Error::new(
+                "MATLAB:validators:mustBePositive",
+                "TopK must be a positive whole number.",
+            ));
+        }
+        if top_k.is_some() && threshold.is_some() {
+            return Err(Error::new(
+                "patworks:featureSelection:InvalidTopK",
+                "Choose one TopK value or one threshold.",
+            ));
+        }
+        if method != FoldPlsMethod::Vip && threshold.is_none() && top_k.is_none() {
+            return Err(Error::new(
+                "patworks:featureSelection:ThresholdRequired",
+                format!(
+                    "Method=\"{}\" has no standard cut-off: give Threshold (e.g. an F-test limit for selectivity ratios) or TopK.",
+                    method.name()
+                ),
+            ));
+        }
+        if components < 1 {
+            return Err(Error::new(
+                "patworks:featureSelection:InvalidSupportingModel",
+                "SupportModel must be an unfitted PLS model (for example patworks.regression.PLS(NumComponents=3)).",
+            ));
+        }
+        Ok(FoldPlsSelector {
+            method,
+            threshold: threshold.unwrap_or(1.0),
+            top_k,
+            components,
+            scale,
+        })
+    }
+
+    /// Fit the supporting model on `x`, `y` and select.
+    pub fn fit(&self, x: &Mat, y: &[f64]) -> Result<FittedFoldPls> {
+        if y.is_empty() {
+            return Err(Error::new(
+                "patworks:featureSelection:MissingResponse",
+                "Supply training responses or class labels to fit.",
+            ));
+        }
+        let model = Pls::fit(x, y, self.components, self.scale)?;
+        let scores = match self.method {
+            FoldPlsMethod::Vip => vip_scores(&model),
+            FoldPlsMethod::Sr => selectivity_ratios(&model, x, true)?,
+            FoldPlsMethod::Coefficient => {
+                let mut response_sd = sample_sd(y);
+                if response_sd == 0.0 {
+                    response_sd = 1.0;
+                }
+                (0..x.cols)
+                    .map(|j| (model.coef[j] * sample_sd(&x.column(j)) / response_sd).abs())
+                    .collect()
+            }
+        };
+        let mask = score_support_mask(&scores, self.threshold, self.top_k)?;
+        Ok(FittedFoldPls {
+            scores,
+            mask,
+            model,
+        })
+    }
+}
+
+/// A fitted FoldPLSSelector.
+#[derive(Clone, Debug)]
+pub struct FittedFoldPls {
+    /// `FeatureScores`, one per variable.
+    pub scores: Vec<f64>,
+    /// `SupportMask`.
+    pub mask: Vec<bool>,
+    /// The supporting model fitted on the selector's rows.
+    pub model: Pls,
+}
+
+/// Sample standard deviation (n - 1), MATLAB `std(v, 0)`; 0 for one value.
+fn sample_sd(v: &[f64]) -> f64 {
+    let n = v.len();
+    if n < 2 {
+        return 0.0;
+    }
+    let mean = v.iter().sum::<f64>() / n as f64;
+    (v.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (n - 1) as f64).sqrt()
+}
+
+/// Port of `scoreSupportMask`: scores strictly above `threshold` (NaN never),
+/// or with `top_k` the `k` highest. Scores within `1e-10` of the largest
+/// finite magnitude of each other are ties and keep column order.
+pub fn score_support_mask(
+    scores: &[f64],
+    threshold: f64,
+    top_k: Option<usize>,
+) -> Result<Vec<bool>> {
+    let eligible: Vec<usize> = (0..scores.len()).filter(|&j| !scores[j].is_nan()).collect();
+    let Some(k) = top_k else {
+        return Ok(scores.iter().map(|s| *s > threshold).collect());
+    };
+    if eligible.len() < k {
+        return Err(Error::new(
+            "patworks:featureSelection:InvalidTopK",
+            "TopK exceeds the number of eligible variables with defined scores.",
+        ));
+    }
+    let largest = eligible
+        .iter()
+        .map(|&j| scores[j])
+        .filter(|v| v.is_finite())
+        .fold(0.0f64, |m, v| m.max(v.abs()));
+    let tolerance = 1e-10 * largest;
+    // sort(values, 'descend'): stable, equal values keep column order.
+    let mut by_value: Vec<usize> = eligible.clone();
+    let negated: Vec<f64> = scores.iter().map(|v| -v).collect();
+    crate::sort::sort_by_f64_keys(&mut by_value, &negated);
+    // A gap within the tolerance (or Inf - Inf) continues a run of ties;
+    // ties keep column order.
+    let mut order: Vec<usize> = Vec::with_capacity(by_value.len());
+    let mut run_start = 0;
+    for k2 in 1..=by_value.len() {
+        let ends = k2 == by_value.len() || {
+            let gap = scores[by_value[k2 - 1]] - scores[by_value[k2]];
+            !gap.is_nan() && gap > tolerance
+        };
+        if ends {
+            let mut run = by_value[run_start..k2].to_vec();
+            crate::sort::sort_usize(&mut run);
+            order.extend(run);
+            run_start = k2;
+        }
+    }
+    let mut mask = vec![false; scores.len()];
+    for &j in order.iter().take(k) {
+        mask[j] = true;
+    }
+    Ok(mask)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constructor_rules() {
+        let id = |r: Result<FoldPlsSelector>| r.unwrap_err().id;
+        assert_eq!(
+            id(FoldPlsSelector::new(
+                FoldPlsMethod::Sr,
+                None,
+                None,
+                2,
+                false
+            )),
+            "patworks:featureSelection:ThresholdRequired"
+        );
+        assert_eq!(
+            id(FoldPlsSelector::new(
+                FoldPlsMethod::Coefficient,
+                None,
+                None,
+                2,
+                false
+            )),
+            "patworks:featureSelection:ThresholdRequired"
+        );
+        assert_eq!(
+            id(FoldPlsSelector::new(
+                FoldPlsMethod::Vip,
+                Some(1.0),
+                Some(2),
+                2,
+                false
+            )),
+            "patworks:featureSelection:InvalidTopK"
+        );
+        assert_eq!(
+            id(FoldPlsSelector::new(
+                FoldPlsMethod::Vip,
+                Some(f64::NAN),
+                None,
+                2,
+                false
+            )),
+            "patworks:featureSelection:InvalidThreshold"
+        );
+        let vip = FoldPlsSelector::new(FoldPlsMethod::Vip, None, None, 2, false).unwrap();
+        assert_eq!(vip.threshold, 1.0);
+        let sr = FoldPlsSelector::new(FoldPlsMethod::Sr, None, Some(3), 2, false).unwrap();
+        assert_eq!(sr.top_k, Some(3));
+    }
+
+    #[test]
+    fn top_k_ties_keep_column_order() {
+        let mask =
+            score_support_mask(&[1.0, 3.0, 3.0 + 1e-13, 2.0, f64::NAN], 1.0, Some(2)).unwrap();
+        assert_eq!(mask, vec![false, true, true, false, false]);
+        let mask = score_support_mask(&[5.0, 5.0, 5.0], 1.0, Some(2)).unwrap();
+        assert_eq!(mask, vec![true, true, false]);
+        assert_eq!(
+            score_support_mask(&[1.0, f64::NAN], 0.0, Some(2))
+                .unwrap_err()
+                .id,
+            "patworks:featureSelection:InvalidTopK"
+        );
+        let mask = score_support_mask(&[1.0, f64::NAN, 2.0], 1.0, None).unwrap();
+        assert_eq!(mask, vec![false, false, true]);
+    }
+}

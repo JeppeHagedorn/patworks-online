@@ -1,0 +1,4 @@
+Role,400,SampleID,"Lab, site",410,Fat,420
+cal,1e-3,s1,"Aarhus, DK",2,10.5,3
+Test,4,s2,Kolding,,11,-Inf
+validation,7,s3,Vejle,NA,NaN,9

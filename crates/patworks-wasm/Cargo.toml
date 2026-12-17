@@ -9,6 +9,12 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# See src/lib.rs: tools/build.sh builds `start` and `extra` as two modules.
+default = ["start", "extra"]
+start = []
+extra = []
+
 [dependencies]
 patworks-core = { path = "../patworks-core" }
 # Must match the installed wasm-bindgen CLI exactly (see tools/build.sh).

@@ -189,6 +189,8 @@ export function keptRanges(axis, excluded) {
  *   maxComponents      largest PLS model tried
  *   numComponents      "auto" (lowest RMSECV) or a number
  *   pcaComponents      PCA components kept
+ *   pcaSolver          PCA's Solver: "auto" (default) or "full" (the exact
+ *                      SVD only, for certified results)
  * }
  *
  * Arrays over the calibration rows (y, X, cv.outOfFold, cv.foldIds,
@@ -391,7 +393,7 @@ export function analyze(wasm, study, settings) {
   lap("outliers");
 
   const pcaComponents = Math.max(2, Math.min(settings.pcaComponents, n - 1, p));
-  const pcaModel = wasm.PcaModel.fit(X, n, p, pcaComponents);
+  const pcaModel = wasm.PcaModel.fit(X, n, p, pcaComponents, settings.pcaSolver ?? "auto");
   const calDiagnostics = pcaModel.diagnostics(X, n);
   const testDiagnostics = nTest ? pcaModel.diagnostics(XTest, nTest) : new Float64Array(0);
   const outDiagnostics = nOk ? pcaModel.diagnostics(XOut, nOk) : new Float64Array(0);

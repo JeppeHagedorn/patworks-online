@@ -197,3 +197,136 @@ every session are stated here; the device you use is measured by `bench.html`.
 Caveats: one machine, one thread, a shared VM, medians of batched runs (the
 JSON keeps min and max per operation). The NumPy reference is a reference,
 not a ceiling.
+
+## Module size
+
+The WebAssembly module is the page's largest download and is compiled at
+every start, so `tools/build.sh` builds it with the `wasm` profile
+(`Cargo.toml`): `release` with `opt-level = "s"`. Native builds keep
+`release` (opt-level 3), so the native column above is unaffected. Measured
+after the merge of calibration transfer, workflows, PLS-DA, diagnostics, the
+PLS family and monitoring (bytes; gzip level 6, brotli quality 11):
+
+| Build | raw | gzip | brotli |
+|---|--:|--:|--:|
+| opt-level 3 (main before this change) | 1,245,002 | 472,148 | 362,709 |
+| opt-level 3, one shared copy of each sort (`patworks_core::sort`) | 1,216,982 | 464,563 | 357,207 |
+| **opt-level "s", shared sorts (shipped)** | **1,056,373** | **376,571** | **301,478** |
+| opt-level "z", shared sorts | 919,400 | 329,291 | 268,303 |
+
+On the tree before that merge (623,370 bytes at opt-level 3) the other
+levers measured: opt-level 2 −4 %; per-package opt-levels (core "s",
+bindings 3: −11 %; core 3, bindings "s": −3 %); Binaryen `wasm-opt`
+(version 133) −4 to −6 % raw but nothing of the gzipped size, and after "s"
+or "z" a gzipped module 6–8 % *larger*, so it is not used (the browser
+downloads the compressed bytes).
+
+- **Results:** bit for bit those of the opt-level 3 module. Every value the
+  engine returned through `check_wasm`, `check_transfer`, `check_workflows`,
+  `check_plsda`, `check_diagnostics`, `check_plsfam`, `check_monitoring`,
+  `check_glucose`, `check_io` and the beer example (51,077 calls), hashed
+  through a wrapper around the bindings, is the same. WebAssembly fixes the
+  order and rounding of floating-point operations and LLVM does not
+  reassociate them; the one difference found came from the math library:
+  at opt-level 3 LLVM folded `10f64.powf(…)` for WhittakerFilter's default
+  LambdaGrid at compile time with the build machine's `pow` (correctly
+  rounded), at "s" the module's own `pow` ran and was 1 ulp off for three of
+  the 41 values. The grid is now written out as literals.
+- **Speed** (`web/bench-core.js` workloads in Node, builds interleaved, 3–5
+  rounds, medians of per-round ratios to opt-level 3): "s" is 0.7–1.3× on
+  every operation from beer to 786 × 2729 (the outlier statistics on beer
+  1.27×, the largest). The heavy operations of the merged features, through
+  `patworks.js` on beer and on 300 × 1001 synthetic spectra: interval PLS
+  search, multi-interval search, `gridSearch` (15 candidates),
+  `permutationTest`, `regressionInfluence` with deletion refits,
+  `sampleDiagnostics`, `batchMonitor` fit and compare, all 0.65–1.25×. No
+  factor-level change. "z" makes PLS prediction about 2–3× slower and the
+  outlier statistics 2.6× slower, so it is not used.
+- **Startup:** V8 compiles WebAssembly lazily, so compiling the module takes
+  a few milliseconds whatever its size (median over fresh Chromium
+  browsers: 4.3 ms at opt-level 3, 4.0 ms at "s"; Node with lazy compilation
+  off, as a stand-in for an engine that compiles everything up front: 26 ms
+  either way). What size buys is download time. The page's first result
+  (fresh Chromium, files gzipped, 40 ms round trip, no offline copy yet):
+  at 10 Mbit/s 1,105 ms at opt-level 3, 1,032 ms at "s"; at 3 Mbit/s
+  2,740 ms and 2,472 ms.
+- **Where the bytes go** (`twiggy top` on an unstripped build): JSON
+  reading and writing, the preprocessing steps, data (messages, panic
+  locations, float tables) and the bindings are the largest single parts,
+  then each feature's own code. Standard-library sorts were 38 kB of the
+  623 kB module (33 monomorphised functions), and the merged features had
+  brought their own; all now go through `patworks_core::sort` (one copy for
+  `f64` values, one stable merge sort by `f64` keys, one stable sort of
+  indices: 12 kB), and `tests/one_sort.rs` keeps it so. Other repeated
+  generics (`collect` 37 copies, 16 kB; drop glue 10 kB) are small one by
+  one.
+
+### Start module and extras module
+
+The page needs only part of the engine at start, so `tools/build.sh` builds
+the bindings crate twice: with the `start` feature (`pkg/patworks_wasm`,
+loaded by `pw.load()`: preprocessing, PLS, PCR, MLR, PCA, cross-validation,
+outliers, VIP/SR, the metrics, and the option checks behind the API's
+synchronous functions) and with `extra` (`pkg/patworks_extra`, compiled on
+first use: diagnostics, workflows, PLS-DA, the interval searches and bias
+correction, transfer, the monitoring models, sample selection, regression
+statistics, PLS2). Each module carries its own copy of the runtime, the
+JSON code and the preprocessing the extras also need. After the merge of
+the Krylov PCA route:
+
+| Module | raw | gzip | brotli | bindings (JS) |
+|---|--:|--:|--:|--:|
+| one module, opt-level 3 (main) | 1,270,705 | 481,321 | 370,028 | 244,246 |
+| **start ("s", shared sorts)** | **562,013** | **211,010** | **174,273** | **111,995** |
+| extras ("s", shared sorts) | 975,080 | 350,309 | 282,021 | 200,551 |
+
+Before that merge, an extras module without the monitoring models measured
+871,622 bytes against 945,458: a third module for monitoring would save its
+users 74 kB but cost another copy of the shared code (about 300 kB), so
+there is one extras module.
+
+First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
+yet; medians of 4 interleaved loads; ms):
+
+| | main (one module, opt-level 3) | split |
+|---|--:|--:|
+| the page's first result, 3 Mbit/s | 2,831 | **2,073** |
+| the page's first result, 10 Mbit/s | 1,162 | **913** |
+| a script's first `regressionStatistics()` after `pw.load()`, 3 Mbit/s | **1,901** | 2,166 |
+| the same, 10 Mbit/s | **766** | 833 |
+| the same, unthrottled | 65 | 72 |
+
+A script whose first call needs the extras downloads more than the single
+module (the two modules repeat the shared code), so it waits 9–14 % longer.
+`pw.load()` starts the extras download alongside the start module for that
+reason (without it: 2,208 and 907 ms); the page does not
+(`pw.load({ prefetch: false })`), as sharing the connection made its first
+result 29 % later at 3 Mbit/s (2,661 ms).
+
+Compiling the start module takes 2.5 ms in Chromium (4.3 ms for the single
+opt-level 3 module); with lazy compilation off in Node, 14 ms against 26 ms.
+The extras module compiles in about 3 ms (20 ms eagerly). The offline copy
+stores both (installing it downloads 561 kB gzipped instead of 481 kB), and
+sw.js stores a copy only when every engine file matches `pkg/build.json`, so
+a refresh during a deploy never saves modules of two builds. The page asks only a worker of this
+version to refresh (an older worker, still active during the upgrade, would
+save a copy without the extras); the new worker refreshes a copy that lacks
+any of its files when it activates, and until that succeeds the page and
+`patworks.js` say offline which functions are unavailable.
+
+The diagnostics run in the extras module on the fitted model rebuilt there
+from its state (`state()` in the start module, `fromState()` in the extras;
+every field copied, no refit), so a first diagnostic costs what it did with
+one module, apart from instantiating the extras module (about 80 ms the
+first time on 786 × 2729). Each module keeps its own high-water memory, so
+diagnostics on 786 × 2729 leave 152 MiB of WebAssembly memory against 116
+MiB with one module. Speed is unchanged (the benchmark operations and the
+heavy API operations above are 0.67–1.27× of opt-level 3 with the split),
+and every engine result through every check is the same bit for bit as the
+single module's.
+
+To repeat: build with `cargo build -p patworks-wasm --target
+wasm32-unknown-unknown --profile wasm --config 'profile.wasm.opt-level=3'`
+(or `"z"`, or `profile.wasm.strip=false` for `twiggy`), run `wasm-bindgen` as
+`tools/build.sh` does, and time the copy in `web/pkg` with
+`tools/bench_wasm.mjs` (alternate builds and repeat: this VM is shared).

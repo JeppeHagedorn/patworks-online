@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as wasm from "../web/pkg/patworks_wasm.js";
 import { analyze, prepareStudy, nearestIndex } from "../web/analysis.js";
+import { extra } from "./wasm_modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const bytes = readFileSync(root + "web/pkg/patworks_wasm_bg.wasm");
@@ -453,7 +454,7 @@ check(
   // PLS2 (three responses) through the raw binding, algorithms 1 and 2.
   const Y = Float64Array.from(ref.responses.flat());
   for (const expected of ref.pls2) {
-    const model = wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, expected.components, false, expected.algorithm);
+    const model = extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, expected.components, false, expected.algorithm);
     const label = `PLS2 algorithm ${expected.algorithm}, 3 responses`;
     const scale = Math.max(...ref.responses.flat().map(Math.abs));
     check(`${label}: test predictions, 4 LV / max |y|`, maxAbs(model.predict(test.X, test.rows, 4), expected.testPredictions.flat()) / scale, 1e-12);
@@ -479,14 +480,14 @@ check(
       return error.message;
     }
   };
-  const one = wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 4, false, 1);
+  const one = extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 4, false, 1);
   const single = wasm.PlsModel.fit(cal.X, cal.y, cal.rows, cal.cols, 4, false);
   check("PLS2 with one response predicts as PLS1", maxAbs(one.predict(test.X, test.rows, 4), single.predict(test.X, test.rows, 4)), 1e-12);
   one.free();
   single.free();
-  const badAlgorithm = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2, false, 3));
-  const wrapped = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2 ** 32 + 2, false, 1));
-  const tooMany = rawError(() => wasm.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 41, false, 1));
+  const badAlgorithm = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2, false, 3));
+  const wrapped = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2 ** 32 + 2, false, 1));
+  const tooMany = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 41, false, 1));
   check(
     "raw PLS2 refuses algorithm 3, 2^32 + 2 components (no wrap) and 41 components",
     /InvalidAlgorithm/.test(badAlgorithm) && /TooManyComponents/.test(wrapped) && /TooManyComponents/.test(tooMany) ? 0 : 1,
@@ -578,9 +579,9 @@ check(
       return error.message;
     }
   };
-  const wrappedResponses = rawMessage(() => wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 2 ** 32 + 1, 2, false, 1));
+  const wrappedResponses = rawMessage(() => extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 2 ** 32 + 1, 2, false, 1));
   const wrappedRows = rawMessage(() => wasm.PcrModel.fit(cal.X, cal.y, 2 ** 32 + 40, cal.cols, 2, true, false));
-  const algorithmText = rawMessage(() => wasm.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 2, false, 3));
+  const algorithmText = rawMessage(() => extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 2, false, 3));
   check("raw Pls2Model: 2^32 + 1 responses refused (no wrap to 1)", wrappedResponses === "no error" ? 1 : 0, 0);
   check("raw PcrModel: 2^32 + 40 rows refused (no wrap to 40)", wrappedRows === "no error" ? 1 : 0, 0);
   check("raw Pls2Model: algorithm 3 says 1 or 2, no strings", /algorithm must be 1 or 2/.test(algorithmText) && !/ikpls/.test(algorithmText) ? 0 : 1, 0);
@@ -767,9 +768,9 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
     }
   };
   const none32 = new Uint32Array(0);
-  const rawCount = rawError(() => wasm.selectSamples(Float64Array.from([0, 1, 4, 8, 13, 20]), 6, 1, 2 ** 32 + 1, "kennard-stone", Uint32Array.from([0, 0, 1, 1, 2, 2]), none32, false));
-  const rawFraction = rawError(() => wasm.selectSamples(Float64Array.from([0, 1, 4]), 3, 1, 1.5, "kennard-stone", none32, none32, false));
-  const rawHuge = rawError(() => wasm.selectSamples(new Float64Array(0), 65536, 65536, 1, "kennard-stone", none32, none32, false));
+  const rawCount = rawError(() => extra.selectSamples(Float64Array.from([0, 1, 4, 8, 13, 20]), 6, 1, 2 ** 32 + 1, "kennard-stone", Uint32Array.from([0, 0, 1, 1, 2, 2]), none32, false));
+  const rawFraction = rawError(() => extra.selectSamples(Float64Array.from([0, 1, 4]), 3, 1, 1.5, "kennard-stone", none32, none32, false));
+  const rawHuge = rawError(() => extra.selectSamples(new Float64Array(0), 65536, 65536, 1, "kennard-stone", none32, none32, false));
   check(
     "raw binding: count 2^32 + 1 and 1.5 refused, 65536 x 65536 with an empty buffer a JsError (not a trap)",
     /SelectionCount/.test(rawCount) && /mustBeInteger/.test(rawFraction) && /patworks:arguments:Size/.test(rawHuge) ? 0 : 1,
@@ -832,7 +833,7 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
       if (!same(got, [ids(c.order), ids(c.indices), ids(c.test)])) mismatches.push(`${c.data} ${c.method} ${c.count}`);
     } else {
       const rows = reference.datasets[c.data];
-      const out = wasm.selectSamples(Float64Array.from(rows.flat()), rows.length, rows[0].length, c.count, c.method, new Uint32Array(0), new Uint32Array(0), c.scale);
+      const out = extra.selectSamples(Float64Array.from(rows.flat()), rows.length, rows[0].length, c.count, c.method, new Uint32Array(0), new Uint32Array(0), c.scale);
       got = [Array.from(out.selectionOrder), Array.from(out.indices), Array.from(out.testIndices)];
       out.free();
       if (!same(got, [c.order, c.indices, c.test])) mismatches.push(`${c.data} ${c.method} ${c.count}`);
@@ -1219,6 +1220,198 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     `      beer SNV-PLS4 test set: RMSEP ${plain.rmse.toFixed(4)}, bias ${plain.bias.toFixed(4)}, SEP ${plain.sep.toFixed(4)}, slope ${plain.slope.toFixed(4)}, ` +
       `intercept ${beerStats.summary[0].intercept.toFixed(4)}, Syx ${plain.syx.toFixed(4)} % Plato`,
   );
+}
+// Baselines and Raman preprocessing (porting batch 5) through the module,
+// against the independent NumPy/SciPy reimplementation
+// (tools/make_baseline_reference.py), with that fixture's tolerances.
+{
+  console.log("\nbaselines and Raman preprocessing vs NumPy/SciPy (tools/make_baseline_reference.py)");
+  const ref = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/baseline_reference.json", "utf8"));
+  const rowsOf = (m) => Float64Array.from(m.flat());
+  const scaleOf = (m) => Math.max(...m.flat().map(Math.abs));
+  const picks = [
+    "asls_raman_l1e+07_p0.001",
+    "arpls_raman_l100000_r0.01",
+    "airpls_raman_l100000",
+    "whittaker_raman_gcv",
+    "whittaker_raman_gcv_calibration",
+    "emsc_raman_interferent_samples",
+    "rnv_raman_p25_e1e-10",
+    "rubberband_raman",
+    "hampel_raman_w7_t3_m0",
+    "band_raman_area_baseline",
+    "peak_raman_axis",
+  ];
+  for (const name of picks) {
+    const c = ref.cases.find((entry) => entry.name === name);
+    const d = ref.datasets[c.data];
+    const [rows, cols] = [d.Xtrain.length, d.Xtrain[0].length];
+    const axis = c.withAxis ? Float64Array.from(d.axis) : new Float64Array(0);
+    const handle = wasm.Preprocessor.fit(JSON.stringify([c.step]), rowsOf(d.Xtrain), rows, cols, axis);
+    let error = maxAbs(handle.transform(rowsOf(d.Xtest), d.Xtest.length), c.expectedTest.flat()) / scaleOf(c.expectedTest);
+    if (c.expectedTrain) error = Math.max(error, maxAbs(handle.transformed, c.expectedTrain.flat()) / scaleOf(c.expectedTrain));
+    handle.free();
+    check(`${name}, relative`, error, c.tolerance);
+  }
+  // Every named constructor reaches its PATworks class, with every option resolved.
+  const constructors = { asls: "AsLS", arpls: "ArPLS", airpls: "AirPLS", whittaker: "WhittakerFilter", emsc: "EMSC", rnv: "RNV", rubberband: "RubberbandBaseline", hampel: "HampelFilter", bandNormalize: "BandNormalizer", peakNormalize: "PeakNormalizer" };
+  const resolved = pw.resolveSteps(Object.keys(constructors).map((k) => pw[k]()));
+  check("pw.asls ... pw.peakNormalize resolve to their PATworks classes", resolved.map((r) => r.op).join() === Object.values(constructors).join() ? 0 : 1, 0);
+  check("pw.step(\"ArPLS\") and pw.arpls() are the same step", JSON.stringify(pw.resolveSteps([pw.step("ArPLS", { lambda: 1e5 })])) === JSON.stringify(pw.resolveSteps([pw.arpls({ lambda: 1e5 })])) ? 0 : 1, 0);
+  const flags = Array.from(wasm.rowwiseSteps(JSON.stringify(ref.crossValidation.steps)));
+  check("Whittaker is row-wise, EMSC is refitted in every fold", flags.join(",") === "1,0" ? 0 : 1, 0);
+
+  // Whittaker then EMSC then PLS, venetian 5-fold CV: EMSC's reference is
+  // learned from every fold's training rows (the NumPy loop does the same).
+  const cv = ref.crossValidation;
+  const template = pw.pipeline(pw.whittaker({ lambda: 10 }), pw.emsc({ order: 2 }), pw.pls({ components: 4 }));
+  const viaApi = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+  check("CV fold ids", maxAbs(viaApi.foldIds, cv.foldIds), 0);
+  check("CV out-of-fold predictions, 4 LV (% Plato)", maxAbs(viaApi.predictions.values, cv.outOfFoldPredictions[3]), 1e-9);
+  check("CV RMSECV, 4 LV", Math.abs(viaApi.rmse - cv.rmsecv[3]), 1e-10);
+  const all = wasm.crossValidatePipeline(JSON.stringify(cv.steps), cal.X, cal.y, cal.rows, cal.cols, Float64Array.from(cal.axis), Uint32Array.from(cv.foldIds), cv.maxComponents, false);
+  check("CV out-of-fold predictions, 1-6 LV (% Plato)", maxAbs(all.outOfFoldPredictions, cv.outOfFoldPredictions.flat()), 1e-9);
+  check("…and fitting EMSC on all rows first would differ", maxAbs(all.outOfFoldPredictions, cv.leakyOutOfFoldPredictions.flat()) > 1e-6 ? 0 : 1, 0);
+  all.free();
+  // A flat spectrum before EMSC is refused, naming it.
+  const flatCal = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X).fill(1, 0, cal.cols) });
+  typed("EMSC refuses a flat spectrum: FLAT_SPECTRUM", await expectError("FLAT_SPECTRUM", () => pw.pipeline(pw.emsc(), pw.pls({ components: 2 })).fit(flatCal)));
+}
+// No option value may trap the module: every numeric option of the
+// baseline and Raman steps at extreme values gives numbers or a
+// patworks:/MATLAB: error, and the module keeps working afterwards.
+{
+  console.log("\nbaseline and Raman steps: extreme option values never trap the module");
+  const d = beer.role("calibration").take([0, 1, 2]).window(1100, 1218);
+  const [rows, cols] = [d.rows, d.cols];
+  const X = Float64Array.from(d.X);
+  const axis = Float64Array.from(d.axis);
+  const extremes = [0, -1, 0.5, 3, 1e9, 1e15, 1e300, -1e300, 5e-324];
+  const numeric = {
+    AsLS: ["Lambda", "Asymmetry", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    ArPLS: ["Lambda", "Tolerance", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    AirPLS: ["Lambda", "MaxIterations", "MaxIterationsAfterWarmStart", "NJobs"],
+    WhittakerFilter: ["Lambda", "LambdaGrid", "Weights", "NJobs"],
+    EMSC: ["Order", "NumInterferentComponents", "Reference", "Weights", "Interferences", "InterferentSamples"],
+    RNV: ["Percentile", "Epsilon", "NJobs"],
+    RubberbandBaseline: ["NJobs"],
+    HampelFilter: ["Window", "Threshold", "MinDeviation"],
+    BandNormalizer: ["Start", "End", "Axis"],
+    PeakNormalizer: ["Point", "Axis"],
+  };
+  const vectors = new Set(["Reference", "Weights", "Axis", "Interferences", "InterferentSamples"]);
+  let calls = 0;
+  const traps = [];
+  for (const [name, keys] of Object.entries(numeric)) {
+    for (const key of keys) {
+      for (const value of extremes) {
+        const option = key === "LambdaGrid" ? [value] : vectors.has(key) ? Array.from({ length: cols }, () => value) : value;
+        const extra = name === "WhittakerFilter" && key === "LambdaGrid" ? { Lambda: "gcv" } : {};
+        calls++;
+        try {
+          wasm.Preprocessor.fit(JSON.stringify([{ step: name, ...extra, [key]: option }]), X, rows, cols, axis).free();
+        } catch (error) {
+          if (!/(patworks|MATLAB):[A-Za-z]+:[A-Za-z]+/.test(error?.message ?? "")) traps.push(`${name} ${key}=${value}: ${error?.constructor?.name} ${error?.message}`);
+        }
+        try {
+          wasm.snv(Float64Array.from([1, 2, 4]), 1, 3);
+        } catch (error) {
+          traps.push(`module unusable after ${name} ${key}=${value}: ${error?.message}`);
+          break;
+        }
+      }
+    }
+  }
+  check(`${calls} extreme option values: every outcome numbers or a PATworks error`, traps.length, 0);
+  if (traps.length) console.log(`      ${traps.slice(0, 5).join("\n      ")}`);
+  // A huge EMSC Order (it used to exhaust the module's memory and leave it
+  // unusable) is refused at once, and the engine keeps working.
+  const start = performance.now();
+  const huge = await expectError("INVALID_STEP", () => pw.pipeline(pw.emsc({ order: 1e9 }), pw.pls({ components: 2 })).fit(cal));
+  let message = "";
+  try {
+    await pw.pipeline(pw.emsc({ order: 100000 }), pw.pls({ components: 2 })).fit(cal);
+  } catch (error) {
+    message = error.message;
+  }
+  const elapsed = performance.now() - start;
+  typed("EMSC Order 1e9: INVALID_STEP", huge);
+  check("EMSC Order 1e5 refused with patworks:preprocessing:TooManyTerms within a second", /TooManyTerms/.test(message) && elapsed < 1000 ? 0 : 1, 0);
+  // A grid of 700000 lambdas used to allocate rows x grid criteria up front.
+  let gridError = "";
+  const gridStart = performance.now();
+  try {
+    await pw.pipeline(pw.whittaker({ lambda: "gcv", lambdaGrid: Array.from({ length: 700000 }, (_, k) => 1 + k) }), pw.pls({ components: 2 })).fit(cal);
+  } catch (error) {
+    gridError = error.message;
+  }
+  check("a 700000-value LambdaGrid refused at once (LambdaGridTooLong)", /LambdaGridTooLong/.test(gridError) && performance.now() - gridStart < 2000 ? 0 : 1, 0);
+  const after = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  check("…and the module still fits SNV-PLS afterwards", after.coef.length === cal.cols ? 0 : 1, 0);
+  after.dispose();
+}
+// PCA's Solver option: "full" is the exact SVD only (PATworks' Solver), the
+// default "auto" may take the faster routes; left out it is "auto".
+{
+  console.log("\nPCA Solver option");
+  const [n, p] = [240, 700];
+  let state = 7;
+  const next = () => ((state = (state * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+  const factors = Array.from({ length: n * 4 }, next);
+  const loadings = Array.from({ length: 4 * p }, next);
+  const X = new Float64Array(n * p);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < p; j++) {
+      let v = 1e-3 * next();
+      for (let c = 0; c < 4; c++) v += (4 - c) * factors[i * 4 + c] * loadings[c * p + j];
+      X[i * p + j] = v;
+    }
+  }
+  const fit = (solver) => {
+    const model = solver === undefined ? wasm.PcaModel.fit(X, n, p, 3) : wasm.PcaModel.fit(X, n, p, 3, solver);
+    const out = { s: [...model.explainedVariance], scores: [...model.scores] };
+    model.free();
+    return out;
+  };
+  const [none, auto, full] = [fit(undefined), fit("auto"), fit("full")];
+  check("left out, the solver is \"auto\" (bit-identical)", JSON.stringify(none) === JSON.stringify(auto) ? 0 : 1, 0);
+  const scale = Math.max(...full.scores.map(Math.abs));
+  check("\"full\" and \"auto\" agree (scores / max |score|)", maxAbs(auto.scores.map(Math.abs), full.scores.map(Math.abs)) / scale, 1e-10);
+  let refused = "accepted";
+  try {
+    wasm.PcaModel.fit(X, n, p, 3, "randomized");
+  } catch (error) {
+    refused = String(error.message ?? error);
+  }
+  check("an unknown solver is refused", refused.includes("Solver must be") ? 0 : 1, 0);
+  const beerSettings = { first: 0, last: study.axis.length, preprocess: reference.cases[0].preprocess, cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 6 };
+  const [beerAuto, beerFull] = [analyze(wasm, study, beerSettings), analyze(wasm, study, { ...beerSettings, pcaSolver: "full" })];
+  check("beer analysis: pcaSolver \"full\" bit-identical to the default (exact either way)", JSON.stringify([...beerAuto.pca.scores]) === JSON.stringify([...beerFull.pca.scores]) ? 0 : 1, 0);
+  const viaScores = await pw.selectSamples(cal, { count: 5, on: "scores", components: 3, solver: "full" });
+  const viaDefault = await pw.selectSamples(cal, { count: 5, on: "scores", components: 3 });
+  check("selectSamples on scores with solver \"full\" picks the same rows here", JSON.stringify(viaScores.ids) === JSON.stringify(viaDefault.ids) ? 0 : 1, 0);
+  typed("selectSamples: solver on x is INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(cal, { count: 5, solver: "full" })));
+  typed("selectSamples: solver \"randomized\" is INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.selectSamples(cal, { count: 5, on: "scores", components: 3, solver: "randomized" })));
+}
+// Step options travel as JSON, where NaN and Infinity become null (= the
+// default): pw.step refuses them instead.
+{
+  console.log("\nnon-finite step options");
+  for (const [label, make] of [
+    ["savgol window Infinity", () => pw.savgol({ window: Infinity })],
+    ["msc weights with NaN", () => pw.msc({ weights: [1, NaN] })],
+    ["selectRange start -Infinity", () => pw.selectRange({ start: -Infinity, end: 5 })],
+    ["step() nested object", () => pw.step("SNV", { extra: { a: NaN } })],
+  ]) {
+    let code = "accepted";
+    try {
+      make();
+    } catch (error) {
+      code = error.code;
+    }
+    check(`pw.step refuses ${label}: INVALID_OPTION`, code === "INVALID_OPTION" ? 0 : 1, 0);
+  }
+  check("finite options still pass (savgol window 15)", pw.savgol({ window: 15 }).window === 15 ? 0 : 1, 0);
 }
 console.log("");
 

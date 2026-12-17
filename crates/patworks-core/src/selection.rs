@@ -317,7 +317,7 @@ fn selection_units(groups: Option<&[usize]>, eligible: &[usize], x: &Mat) -> Res
     }
     // unique(groups, 'stable'): codes in order of first appearance.
     let mut distinct = groups.to_vec();
-    distinct.sort_unstable();
+    crate::sort::sort_usize(&mut distinct);
     distinct.dedup();
     let mut code_of = vec![usize::MAX; distinct.len()];
     let mut labels: Vec<usize> = Vec::new();

@@ -1,0 +1,3749 @@
+{
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "987286cd818391c054dcce38a0b74b59a87ae216",
+ "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null; row positions 0-based.",
+ "randomizationTest": [
+  {
+   "name": "enumeratesEverySignPatternForFewUnits",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "enumeratesEverySignPatternForFewUnits",
+    "lines": [
+     18,
+     22,
+     23,
+     25,
+     26,
+     28,
+     29,
+     30
+    ],
+    "matlab": [
+     "predictionB = sqrt([1; 2; 3; 4]);",
+     "testCase.verifyTrue(R.Exact);",
+     "testCase.verifyEqual(R.NumUnits, 4);",
+     "testCase.verifyEqual(R.NumPermutations, 16);",
+     "testCase.verifyEqual(R.Difference, 2.5, AbsTol=1e-12);",
+     "testCase.verifyEqual(R.ScoreB, sqrt(2.5), AbsTol=1e-12);",
+     "testCase.verifyEqual(R.PValue, 2/16, AbsTol=1e-12);",
+     "expectedNull = repelem(-10:2:10, [1 1 1 2 2 2 2 2 1 1 1]).' / 4;"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1.0,
+    1.4142135623730951,
+    1.7320508075688772,
+    2.0
+   ],
+   "options": {},
+   "expect": {
+    "exact": true,
+    "numUnits": 4,
+    "numSamples": 4,
+    "numPermutations": 16,
+    "difference": 2.5,
+    "scoreA": 0.0,
+    "scoreB": 1.5811388300841898,
+    "pValue": 0.125,
+    "sortedNull": [
+     -2.5,
+     -2.0,
+     -1.5,
+     -1.0,
+     -1.0,
+     -0.5,
+     -0.5,
+     0.0,
+     0.0,
+     0.5,
+     0.5,
+     1.0,
+     1.0,
+     1.5,
+     2.0,
+     2.5
+    ]
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "tailsRight",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "tailsCountOneSideOnly",
+    "lines": [
+     39,
+     40,
+     41,
+     43,
+     44,
+     45,
+     46
+    ],
+    "matlab": [
+     "worse = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"right\");",
+     "better = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"left\");",
+     "swapped = patworks.metrics.randomizationTest(y, predictionB, predictionA, Tail=\"left\");",
+     "testCase.verifyEqual(worse.PValue, 1/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(better.PValue, 1, AbsTol=1e-12);",
+     "testCase.verifyEqual(swapped.PValue, 1/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(swapped.Difference, -2.5, AbsTol=1e-12);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1.0,
+    1.4142135623730951,
+    1.7320508075688772,
+    2.0
+   ],
+   "options": {
+    "tail": "right"
+   },
+   "expect": {
+    "pValue": 0.0625
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "tailsLeft",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "tailsCountOneSideOnly",
+    "lines": [
+     39,
+     40,
+     41,
+     43,
+     44,
+     45,
+     46
+    ],
+    "matlab": [
+     "worse = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"right\");",
+     "better = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"left\");",
+     "swapped = patworks.metrics.randomizationTest(y, predictionB, predictionA, Tail=\"left\");",
+     "testCase.verifyEqual(worse.PValue, 1/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(better.PValue, 1, AbsTol=1e-12);",
+     "testCase.verifyEqual(swapped.PValue, 1/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(swapped.Difference, -2.5, AbsTol=1e-12);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1.0,
+    1.4142135623730951,
+    1.7320508075688772,
+    2.0
+   ],
+   "options": {
+    "tail": "left"
+   },
+   "expect": {
+    "pValue": 1.0
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "tailsSwapped",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "tailsCountOneSideOnly",
+    "lines": [
+     39,
+     40,
+     41,
+     43,
+     44,
+     45,
+     46
+    ],
+    "matlab": [
+     "worse = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"right\");",
+     "better = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"left\");",
+     "swapped = patworks.metrics.randomizationTest(y, predictionB, predictionA, Tail=\"left\");",
+     "testCase.verifyEqual(worse.PValue, 1/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(better.PValue, 1, AbsTol=1e-12);",
+     "testCase.verifyEqual(swapped.PValue, 1/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(swapped.Difference, -2.5, AbsTol=1e-12);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    1.0,
+    1.4142135623730951,
+    1.7320508075688772,
+    2.0
+   ],
+   "b": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "options": {
+    "tail": "left"
+   },
+   "expect": {
+    "pValue": 0.0625,
+    "difference": -2.5
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "absoluteLossComparesMeanAbsoluteErrors",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "absoluteLossComparesMeanAbsoluteErrors",
+    "lines": [
+     51,
+     53,
+     54,
+     55
+    ],
+    "matlab": [
+     "R = patworks.metrics.randomizationTest(y, zeros(4, 1), [1; -2; 3; -4], Loss=\"absolute\");",
+     "testCase.verifyEqual(R.ScoreB, 2.5, AbsTol=1e-12);",
+     "testCase.verifyEqual(R.Difference, 2.5, AbsTol=1e-12);",
+     "testCase.verifyEqual(R.PValue, 2/16, AbsTol=1e-12);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1,
+    -2,
+    3,
+    -4
+   ],
+   "options": {
+    "loss": "absolute"
+   },
+   "expect": {
+    "scoreB": 2.5,
+    "difference": 2.5,
+    "pValue": 0.125
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "groupsIndependent",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "groupsFlipReplicatesTogether",
+    "lines": [
+     64,
+     65,
+     69,
+     71,
+     72,
+     73,
+     74,
+     75
+    ],
+    "matlab": [
+     "predictionB = sqrt([1; 1; 2; 2; 3; 3]);",
+     "specimen = [\"a\"; \"a\"; \"b\"; \"b\"; \"c\"; \"c\"];",
+     "numeric = patworks.metrics.randomizationTest(y, predictionA, predictionB, Groups=[7 7 2 2 5 5]);",
+     "testCase.verifyEqual(independent.PValue, 2/64, AbsTol=1e-12);",
+     "testCase.verifyEqual(grouped.NumUnits, 3);",
+     "testCase.verifyEqual(grouped.PValue, 2/8, AbsTol=1e-12);",
+     "testCase.verifyEqual(grouped.Difference, 2, AbsTol=1e-12);",
+     "testCase.verifyEqual(numeric.PValue, 2/8, AbsTol=1e-12);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1.0,
+    1.0,
+    1.4142135623730951,
+    1.4142135623730951,
+    1.7320508075688772,
+    1.7320508075688772
+   ],
+   "options": {},
+   "expect": {
+    "pValue": 0.03125
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "groupsSpecimens",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "groupsFlipReplicatesTogether",
+    "lines": [
+     64,
+     65,
+     69,
+     71,
+     72,
+     73,
+     74,
+     75
+    ],
+    "matlab": [
+     "predictionB = sqrt([1; 1; 2; 2; 3; 3]);",
+     "specimen = [\"a\"; \"a\"; \"b\"; \"b\"; \"c\"; \"c\"];",
+     "numeric = patworks.metrics.randomizationTest(y, predictionA, predictionB, Groups=[7 7 2 2 5 5]);",
+     "testCase.verifyEqual(independent.PValue, 2/64, AbsTol=1e-12);",
+     "testCase.verifyEqual(grouped.NumUnits, 3);",
+     "testCase.verifyEqual(grouped.PValue, 2/8, AbsTol=1e-12);",
+     "testCase.verifyEqual(grouped.Difference, 2, AbsTol=1e-12);",
+     "testCase.verifyEqual(numeric.PValue, 2/8, AbsTol=1e-12);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1.0,
+    1.0,
+    1.4142135623730951,
+    1.4142135623730951,
+    1.7320508075688772,
+    1.7320508075688772
+   ],
+   "options": {
+    "groups": [
+     "a",
+     "a",
+     "b",
+     "b",
+     "c",
+     "c"
+    ]
+   },
+   "expect": {
+    "numUnits": 3,
+    "pValue": 0.25,
+    "difference": 2.0
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "groupsNumeric",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "groupsFlipReplicatesTogether",
+    "lines": [
+     64,
+     65,
+     69,
+     71,
+     72,
+     73,
+     74,
+     75
+    ],
+    "matlab": [
+     "predictionB = sqrt([1; 1; 2; 2; 3; 3]);",
+     "specimen = [\"a\"; \"a\"; \"b\"; \"b\"; \"c\"; \"c\"];",
+     "numeric = patworks.metrics.randomizationTest(y, predictionA, predictionB, Groups=[7 7 2 2 5 5]);",
+     "testCase.verifyEqual(independent.PValue, 2/64, AbsTol=1e-12);",
+     "testCase.verifyEqual(grouped.NumUnits, 3);",
+     "testCase.verifyEqual(grouped.PValue, 2/8, AbsTol=1e-12);",
+     "testCase.verifyEqual(grouped.Difference, 2, AbsTol=1e-12);",
+     "testCase.verifyEqual(numeric.PValue, 2/8, AbsTol=1e-12);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1.0,
+    1.0,
+    1.4142135623730951,
+    1.4142135623730951,
+    1.7320508075688772,
+    1.7320508075688772
+   ],
+   "options": {
+    "groups": [
+     7,
+     7,
+     2,
+     2,
+     5,
+     5
+    ]
+   },
+   "expect": {
+    "pValue": 0.25
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "identicalPredictions_both",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "identicalPredictionsGiveNoEvidence",
+    "lines": [
+     80,
+     81,
+     83,
+     84
+    ],
+    "matlab": [
+     "prediction = y + [0.1; -0.2; 0.3; 0; -0.1];",
+     "for tail = [\"both\", \"left\", \"right\"]",
+     "testCase.verifyEqual(R.PValue, 1);",
+     "testCase.verifyEqual(R.Difference, 0);"
+    ]
+   },
+   "y": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+   ],
+   "a": [
+    1.1,
+    1.8,
+    3.3,
+    4.0,
+    4.9
+   ],
+   "b": [
+    1.1,
+    1.8,
+    3.3,
+    4.0,
+    4.9
+   ],
+   "options": {
+    "tail": "both"
+   },
+   "expect": {
+    "pValue": 1.0,
+    "difference": 0.0
+   },
+   "absTol": 0.0
+  },
+  {
+   "name": "identicalPredictions_left",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "identicalPredictionsGiveNoEvidence",
+    "lines": [
+     80,
+     81,
+     83,
+     84
+    ],
+    "matlab": [
+     "prediction = y + [0.1; -0.2; 0.3; 0; -0.1];",
+     "for tail = [\"both\", \"left\", \"right\"]",
+     "testCase.verifyEqual(R.PValue, 1);",
+     "testCase.verifyEqual(R.Difference, 0);"
+    ]
+   },
+   "y": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+   ],
+   "a": [
+    1.1,
+    1.8,
+    3.3,
+    4.0,
+    4.9
+   ],
+   "b": [
+    1.1,
+    1.8,
+    3.3,
+    4.0,
+    4.9
+   ],
+   "options": {
+    "tail": "left"
+   },
+   "expect": {
+    "pValue": 1.0,
+    "difference": 0.0
+   },
+   "absTol": 0.0
+  },
+  {
+   "name": "identicalPredictions_right",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "identicalPredictionsGiveNoEvidence",
+    "lines": [
+     80,
+     81,
+     83,
+     84
+    ],
+    "matlab": [
+     "prediction = y + [0.1; -0.2; 0.3; 0; -0.1];",
+     "for tail = [\"both\", \"left\", \"right\"]",
+     "testCase.verifyEqual(R.PValue, 1);",
+     "testCase.verifyEqual(R.Difference, 0);"
+    ]
+   },
+   "y": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+   ],
+   "a": [
+    1.1,
+    1.8,
+    3.3,
+    4.0,
+    4.9
+   ],
+   "b": [
+    1.1,
+    1.8,
+    3.3,
+    4.0,
+    4.9
+   ],
+   "options": {
+    "tail": "right"
+   },
+   "expect": {
+    "pValue": 1.0,
+    "difference": 0.0
+   },
+   "absTol": 0.0
+  },
+  {
+   "name": "testsEachResponseColumn",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "testsEachResponseColumn",
+    "lines": [
+     91,
+     94,
+     96,
+     97,
+     98,
+     99
+    ],
+    "matlab": [
+     "predictionB = [sqrt([1; 2; 3; 4]), zeros(4, 1)];",
+     "asRows = patworks.metrics.randomizationTest(zeros(1, 4), zeros(1, 4), sqrt(1:4));",
+     "testCase.verifyEqual(R.PValue, [2/16, 1], AbsTol=1e-12);",
+     "testCase.verifySize(R.Null, [16 2]);",
+     "testCase.verifyEqual(asRows.PValue, 2/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(asRows.NumSamples, 4);"
+    ]
+   },
+   "y": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ]
+   ],
+   "a": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ]
+   ],
+   "b": [
+    [
+     1.0,
+     0.0
+    ],
+    [
+     1.4142135623730951,
+     0.0
+    ],
+    [
+     1.7320508075688772,
+     0.0
+    ],
+    [
+     2.0,
+     0.0
+    ]
+   ],
+   "options": {},
+   "expect": {
+    "pValue": [
+     0.125,
+     1.0
+    ],
+    "nullSize": [
+     16,
+     2
+    ]
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "rowVectorsAreColumns",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "testsEachResponseColumn",
+    "lines": [
+     91,
+     94,
+     96,
+     97,
+     98,
+     99
+    ],
+    "matlab": [
+     "predictionB = [sqrt([1; 2; 3; 4]), zeros(4, 1)];",
+     "asRows = patworks.metrics.randomizationTest(zeros(1, 4), zeros(1, 4), sqrt(1:4));",
+     "testCase.verifyEqual(R.PValue, [2/16, 1], AbsTol=1e-12);",
+     "testCase.verifySize(R.Null, [16 2]);",
+     "testCase.verifyEqual(asRows.PValue, 2/16, AbsTol=1e-12);",
+     "testCase.verifyEqual(asRows.NumSamples, 4);"
+    ]
+   },
+   "y": [
+    [
+     0,
+     0,
+     0,
+     0
+    ]
+   ],
+   "a": [
+    [
+     0,
+     0,
+     0,
+     0
+    ]
+   ],
+   "b": [
+    [
+     1.0,
+     1.4142135623730951,
+     1.7320508075688772,
+     2.0
+    ]
+   ],
+   "options": {},
+   "expect": {
+    "pValue": 0.125,
+    "numSamples": 4
+   },
+   "absTol": 1e-12
+  },
+  {
+   "name": "randomPatternsForManyUnits",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "randomPatternsForManyUnits",
+    "lines": [
+     108,
+     111,
+     114,
+     115,
+     116,
+     117,
+     118,
+     119,
+     122,
+     123
+    ],
+    "matlab": [
+     "R = patworks.metrics.randomizationTest(y, zeros(30, 1), ones(30, 1));",
+     "Seed=7, NumPermutations=499);",
+     "testCase.verifyFalse(R.Exact);",
+     "testCase.verifyEqual(R.NumPermutations, 1999);",
+     "testCase.verifySize(R.Null, [1999 1]);",
+     "testCase.verifyEqual(R.PValue, 1/2000, AbsTol=1e-15);",
+     "testCase.verifyEqual(again.Null, R.Null);",
+     "testCase.verifyEqual(other.PValue, 1/500, AbsTol=1e-15);",
+     "testCase.verifyEqual(mean(R.Null), 0, AbsTol=0.02);",
+     "testCase.verifyEqual(var(R.Null), 1/30, RelTol=0.15);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {},
+   "expect": {
+    "exact": false,
+    "numPermutations": 1999,
+    "nullSize": [
+     1999,
+     1
+    ],
+    "pValue": 0.0005,
+    "nullMean": [
+     0.0,
+     0.02
+    ],
+    "nullVarRel": [
+     0.03333333333333333,
+     0.15
+    ],
+    "repeatable": true
+   },
+   "absTol": 1e-15
+  },
+  {
+   "name": "randomPatternsSeed7",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "randomPatternsForManyUnits",
+    "lines": [
+     108,
+     111,
+     114,
+     115,
+     116,
+     117,
+     118,
+     119,
+     122,
+     123
+    ],
+    "matlab": [
+     "R = patworks.metrics.randomizationTest(y, zeros(30, 1), ones(30, 1));",
+     "Seed=7, NumPermutations=499);",
+     "testCase.verifyFalse(R.Exact);",
+     "testCase.verifyEqual(R.NumPermutations, 1999);",
+     "testCase.verifySize(R.Null, [1999 1]);",
+     "testCase.verifyEqual(R.PValue, 1/2000, AbsTol=1e-15);",
+     "testCase.verifyEqual(again.Null, R.Null);",
+     "testCase.verifyEqual(other.PValue, 1/500, AbsTol=1e-15);",
+     "testCase.verifyEqual(mean(R.Null), 0, AbsTol=0.02);",
+     "testCase.verifyEqual(var(R.Null), 1/30, RelTol=0.15);"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "seed": 7,
+    "numPermutations": 499
+   },
+   "expect": {
+    "pValue": 0.002
+   },
+   "absTol": 1e-15
+  },
+  {
+   "name": "rejectsSize",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "rejectsInconsistentInputs",
+    "lines": [
+     128,
+     130,
+     134,
+     136,
+     129,
+     131,
+     137
+    ],
+    "matlab": [
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 2 3]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 NaN 2 2]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=ones(4, 1)), ...",
+     "'patworks:metrics:RandomizationSize');",
+     "'patworks:metrics:RandomizationGroups');",
+     "'patworks:metrics:RandomizationUnits');"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    0,
+    0,
+    0
+   ],
+   "options": {},
+   "error": "patworks:metrics:RandomizationSize"
+  },
+  {
+   "name": "rejectsGroupCount",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "rejectsInconsistentInputs",
+    "lines": [
+     128,
+     130,
+     134,
+     136,
+     129,
+     131,
+     137
+    ],
+    "matlab": [
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 2 3]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 NaN 2 2]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=ones(4, 1)), ...",
+     "'patworks:metrics:RandomizationSize');",
+     "'patworks:metrics:RandomizationGroups');",
+     "'patworks:metrics:RandomizationUnits');"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "options": {
+    "groups": [
+     1,
+     2,
+     3
+    ]
+   },
+   "error": "patworks:metrics:RandomizationGroups"
+  },
+  {
+   "name": "rejectsMissingGroup",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "rejectsInconsistentInputs",
+    "lines": [
+     128,
+     130,
+     134,
+     136,
+     129,
+     131,
+     137
+    ],
+    "matlab": [
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 2 3]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 NaN 2 2]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=ones(4, 1)), ...",
+     "'patworks:metrics:RandomizationSize');",
+     "'patworks:metrics:RandomizationGroups');",
+     "'patworks:metrics:RandomizationUnits');"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "options": {
+    "groups": [
+     1,
+     null,
+     2,
+     2
+    ]
+   },
+   "error": "patworks:metrics:RandomizationGroups"
+  },
+  {
+   "name": "rejectsOneUnit",
+   "source": {
+    "file": "tests/RandomizationTestTest.m",
+    "test": "rejectsInconsistentInputs",
+    "lines": [
+     128,
+     130,
+     134,
+     136,
+     129,
+     131,
+     137
+    ],
+    "matlab": [
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 2 3]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=[1 NaN 2 2]), ...",
+     "testCase.verifyError(@() patworks.metrics.randomizationTest(y, y, y, Groups=ones(4, 1)), ...",
+     "'patworks:metrics:RandomizationSize');",
+     "'patworks:metrics:RandomizationGroups');",
+     "'patworks:metrics:RandomizationUnits');"
+    ]
+   },
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "a": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "b": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "options": {
+    "groups": [
+     1,
+     1,
+     1,
+     1
+    ]
+   },
+   "error": "patworks:metrics:RandomizationUnits"
+  }
+ ],
+ "permutationTest": [
+  {
+   "name": "empiricalPValueIncludesObservedStatistic",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "empiricalPValueIncludesObservedStatistic",
+    "lines": [
+     12,
+     13,
+     14,
+     15
+    ],
+    "matlab": [
+     "Permutations=[2 3;1 2;3 1],Direction=\"maximize\");",
+     "testCase.verifyEqual(result.ObservedStatistic,14);",
+     "testCase.verifyEqual(result.NullStatistics,[13;10]);",
+     "testCase.verifyEqual(result.PValue,1/3,AbsTol=1e-15);"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3
+   ],
+   "y": [
+    1,
+    2,
+    3
+   ],
+   "permutations": [
+    [
+     1,
+     0,
+     2
+    ],
+    [
+     2,
+     1,
+     0
+    ]
+   ],
+   "options": {
+    "direction": "maximize"
+   },
+   "expect": {
+    "observed": 14.0,
+    "null": [
+     13.0,
+     10.0
+    ],
+    "pValue": 0.3333333333333333
+   }
+  },
+  {
+   "name": "tiesCountAsAtLeastAsExtreme",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "tiesCountAsAtLeastAsExtreme",
+    "lines": [
+     19,
+     20
+    ],
+    "matlab": [
+     "Permutations=[1 2 3;2 1 2;3 3 1],Direction=\"maximize\");",
+     "testCase.verifyEqual(result.PValue,.5,AbsTol=1e-15);"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3
+   ],
+   "y": [
+    1,
+    2,
+    3
+   ],
+   "permutations": [
+    [
+     0,
+     1,
+     2
+    ],
+    [
+     1,
+     0,
+     2
+    ],
+    [
+     2,
+     1,
+     0
+    ]
+   ],
+   "options": {
+    "direction": "maximize"
+   },
+   "expect": {
+    "pValue": 0.5
+   }
+  },
+  {
+   "name": "smallerLossIsTheCorrectTail",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "smallerLossIsTheCorrectTail",
+    "lines": [
+     24,
+     25,
+     26
+    ],
+    "matlab": [
+     "@(X,y) sum((X-y).^2),(1:3).',(1:3).', ...",
+     "Permutations=[2 3;1 2;3 1],Direction=\"minimize\");",
+     "testCase.verifyEqual(result.PValue,1/3,AbsTol=1e-15);"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "sse",
+   "x": [
+    1,
+    2,
+    3
+   ],
+   "y": [
+    1,
+    2,
+    3
+   ],
+   "permutations": [
+    [
+     1,
+     0,
+     2
+    ],
+    [
+     2,
+     1,
+     0
+    ]
+   ],
+   "options": {
+    "direction": "minimize"
+   },
+   "expect": {
+    "pValue": 0.3333333333333333
+   }
+  },
+  {
+   "name": "blocksKeepRowsInTheirSet",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "blockedPermutationsCannotCrossExchangeabilitySets",
+    "lines": [
+     35,
+     37,
+     39,
+     41,
+     42
+    ],
+    "matlab": [
+     "blocks = [1;1;2;2];",
+     "ExchangeabilityBlocks=blocks,Permutations=[2;1;4;3],ReturnPermutations=true, ...",
+     "testCase.verifyEqual(blocks(result.Permutations),blocks);",
+     "@dotScore,(1:4).',(1:4).',ExchangeabilityBlocks=blocks, ...",
+     "Permutations=[3;2;1;4]),'patworks:modelSelection:PermutationExchangeability');"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "permutations": [
+    [
+     1,
+     0,
+     3,
+     2
+    ]
+   ],
+   "options": {
+    "direction": "maximize",
+    "exchangeabilityBlocks": [
+     1,
+     1,
+     2,
+     2
+    ],
+    "returnPermutations": true
+   },
+   "expect": {
+    "permutations": [
+     [
+      1,
+      0,
+      3,
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "name": "blocksRefuseACrossingOrder",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "blockedPermutationsCannotCrossExchangeabilitySets",
+    "lines": [
+     35,
+     37,
+     39,
+     41,
+     42
+    ],
+    "matlab": [
+     "blocks = [1;1;2;2];",
+     "ExchangeabilityBlocks=blocks,Permutations=[2;1;4;3],ReturnPermutations=true, ...",
+     "testCase.verifyEqual(blocks(result.Permutations),blocks);",
+     "@dotScore,(1:4).',(1:4).',ExchangeabilityBlocks=blocks, ...",
+     "Permutations=[3;2;1;4]),'patworks:modelSelection:PermutationExchangeability');"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "permutations": [
+    [
+     2,
+     1,
+     0,
+     3
+    ]
+   ],
+   "options": {
+    "direction": "maximize",
+    "exchangeabilityBlocks": [
+     1,
+     1,
+     2,
+     2
+    ]
+   },
+   "error": "patworks:modelSelection:PermutationExchangeability"
+  },
+  {
+   "name": "groupsMoveWhole",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "wholeGroupsMoveWithoutBreakingTheirRowOrder",
+    "lines": [
+     46,
+     48,
+     51
+    ],
+    "matlab": [
+     "Groups=[1;1;2;2],Permutations=[3;4;1;2],ReturnPermutations=true, ...",
+     "testCase.verifyEqual(result.Permutations,[3;4;1;2]);",
+     "Permutations=[3;2;1;4]),'patworks:modelSelection:PermutationExchangeability');"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "permutations": [
+    [
+     2,
+     3,
+     0,
+     1
+    ]
+   ],
+   "options": {
+    "direction": "maximize",
+    "groups": [
+     1,
+     1,
+     2,
+     2
+    ],
+    "returnPermutations": true
+   },
+   "expect": {
+    "permutations": [
+     [
+      2,
+      3,
+      0,
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "name": "groupsRefuseABrokenGroup",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "wholeGroupsMoveWithoutBreakingTheirRowOrder",
+    "lines": [
+     46,
+     48,
+     51
+    ],
+    "matlab": [
+     "Groups=[1;1;2;2],Permutations=[3;4;1;2],ReturnPermutations=true, ...",
+     "testCase.verifyEqual(result.Permutations,[3;4;1;2]);",
+     "Permutations=[3;2;1;4]),'patworks:modelSelection:PermutationExchangeability');"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "permutations": [
+    [
+     2,
+     1,
+     0,
+     3
+    ]
+   ],
+   "options": {
+    "direction": "maximize",
+    "groups": [
+     1,
+     1,
+     2,
+     2
+    ]
+   },
+   "error": "patworks:modelSelection:PermutationExchangeability"
+  },
+  {
+   "name": "rerunsTheCompleteWorkflowForEveryPermutation",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "rerunsTheCompleteWorkflowForEveryPermutation",
+    "lines": [
+     56,
+     57,
+     58
+    ],
+    "matlab": [
+     "NumPermutations=4,Seed=17,NJobs=1,Direction=\"maximize\");",
+     "testCase.verifyEqual(calls(),5);",
+     "testCase.verifyEqual(result.NumEvaluations,5);"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "permutations": null,
+   "options": {
+    "direction": "maximize",
+    "numPermutations": 4,
+    "seed": 17
+   },
+   "expect": {
+    "numEvaluations": 5,
+    "calls": 5
+   }
+  },
+  {
+   "name": "repeatedSeedGivesTheSameNull",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "repeatedSeedAndCallerStreamArePreserved",
+    "lines": [
+     63,
+     66
+    ],
+    "matlab": [
+     "(1:7).',(1:7).',NumPermutations=5,Seed=19,Direction=\"maximize\");",
+     "testCase.verifyEqual(second.NullStatistics,first.NullStatistics);"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "permutations": null,
+   "options": {
+    "direction": "maximize",
+    "numPermutations": 5,
+    "seed": 19
+   },
+   "expect": {
+    "repeatable": true
+   }
+  },
+  {
+   "name": "autoDirectionFromRmse",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "autoDirectionFollowsTheReturnedScoring",
+    "lines": [
+     72,
+     73,
+     74,
+     76,
+     77,
+     78,
+     79,
+     80,
+     81
+    ],
+    "matlab": [
+     "loss = @(X,y) struct('Score',sum((X-y).^2),'Scoring',\"rmse\");",
+     "gain = @(X,y) struct('Score',dotScore(X,y),'Scoring',\"r2\");",
+     "low = patworks.modelSelection.permutationTest(loss,X,X,Permutations=[2;1;4;3]);",
+     "testCase.verifyEqual(low.Direction,\"minimize\");",
+     "testCase.verifyEqual(low.Scoring,\"rmse\");",
+     "testCase.verifyEqual(low.ObservedStatistic,0);",
+     "testCase.verifyEqual(low.PValue,.5,AbsTol=1e-15);",
+     "testCase.verifyEqual(high.Direction,\"maximize\");",
+     "testCase.verifyEqual(high.PValue,.5,AbsTol=1e-15);"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "sseAsRmse",
+   "x": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "permutations": [
+    [
+     1,
+     0,
+     3,
+     2
+    ]
+   ],
+   "options": {},
+   "expect": {
+    "direction": "minimize",
+    "scoring": "rmse",
+    "observed": 0.0,
+    "pValue": 0.5
+   }
+  },
+  {
+   "name": "autoDirectionFromR2",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "autoDirectionFollowsTheReturnedScoring",
+    "lines": [
+     72,
+     73,
+     74,
+     76,
+     77,
+     78,
+     79,
+     80,
+     81
+    ],
+    "matlab": [
+     "loss = @(X,y) struct('Score',sum((X-y).^2),'Scoring',\"rmse\");",
+     "gain = @(X,y) struct('Score',dotScore(X,y),'Scoring',\"r2\");",
+     "low = patworks.modelSelection.permutationTest(loss,X,X,Permutations=[2;1;4;3]);",
+     "testCase.verifyEqual(low.Direction,\"minimize\");",
+     "testCase.verifyEqual(low.Scoring,\"rmse\");",
+     "testCase.verifyEqual(low.ObservedStatistic,0);",
+     "testCase.verifyEqual(low.PValue,.5,AbsTol=1e-15);",
+     "testCase.verifyEqual(high.Direction,\"maximize\");",
+     "testCase.verifyEqual(high.PValue,.5,AbsTol=1e-15);"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dotAsR2",
+   "x": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "permutations": [
+    [
+     1,
+     0,
+     3,
+     2
+    ]
+   ],
+   "options": {},
+   "expect": {
+    "direction": "maximize",
+    "pValue": 0.5
+   }
+  },
+  {
+   "name": "autoDirectionNeedsANamedMetric",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "autoDirectionNeedsANamedMetric",
+    "lines": [
+     85,
+     86,
+     89
+    ],
+    "matlab": [
+     "@dotScore,(1:3).',(1:3).',Permutations=[2;1;3]), ...",
+     "'patworks:modelSelection:MissingDirection');",
+     "testCase.verifyEqual(explicit.Scoring,\"\");"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3
+   ],
+   "y": [
+    1,
+    2,
+    3
+   ],
+   "permutations": [
+    [
+     1,
+     0,
+     2
+    ]
+   ],
+   "options": {},
+   "error": "patworks:modelSelection:MissingDirection"
+  },
+  {
+   "name": "explicitDirectionReportsNoScoring",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "autoDirectionNeedsANamedMetric",
+    "lines": [
+     85,
+     86,
+     89
+    ],
+    "matlab": [
+     "@dotScore,(1:3).',(1:3).',Permutations=[2;1;3]), ...",
+     "'patworks:modelSelection:MissingDirection');",
+     "testCase.verifyEqual(explicit.Scoring,\"\");"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3
+   ],
+   "y": [
+    1,
+    2,
+    3
+   ],
+   "permutations": [
+    [
+     1,
+     0,
+     2
+    ],
+    [
+     2,
+     1,
+     0
+    ]
+   ],
+   "options": {
+    "direction": "maximize"
+   },
+   "expect": {
+    "scoring": ""
+   }
+  },
+  {
+   "name": "rejectsARepeatedRow",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "rejectsMalformedPermutationsAndUnequalGroups",
+    "lines": [
+     106,
+     107,
+     109,
+     110
+    ],
+    "matlab": [
+     "@dotScore,(1:3).',(1:3).',Permutations=[1;1;3]), ...",
+     "'patworks:modelSelection:PermutationIndices');",
+     "@dotScore,(1:3).',(1:3).',Groups=[1;1;2],NumPermutations=2), ...",
+     "'patworks:modelSelection:PermutationExchangeability');"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3
+   ],
+   "y": [
+    1,
+    2,
+    3
+   ],
+   "permutations": [
+    [
+     0,
+     0,
+     2
+    ]
+   ],
+   "options": {
+    "direction": "maximize"
+   },
+   "error": "patworks:modelSelection:PermutationIndices"
+  },
+  {
+   "name": "rejectsUnequalGroups",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "rejectsMalformedPermutationsAndUnequalGroups",
+    "lines": [
+     106,
+     107,
+     109,
+     110
+    ],
+    "matlab": [
+     "@dotScore,(1:3).',(1:3).',Permutations=[1;1;3]), ...",
+     "'patworks:modelSelection:PermutationIndices');",
+     "@dotScore,(1:3).',(1:3).',Groups=[1;1;2],NumPermutations=2), ...",
+     "'patworks:modelSelection:PermutationExchangeability');"
+    ]
+   },
+   "helper": {
+    "file": "tests/PermutationExpansionTest.m",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "value = X(:,1).'*y(:,1);"
+    ]
+   },
+   "statistic": "dot",
+   "x": [
+    1,
+    2,
+    3
+   ],
+   "y": [
+    1,
+    2,
+    3
+   ],
+   "permutations": null,
+   "options": {
+    "direction": "maximize",
+    "groups": [
+     1,
+     1,
+     2
+    ],
+    "numPermutations": 2
+   },
+   "error": "patworks:modelSelection:PermutationExchangeability"
+  },
+  {
+   "name": "crossValidateResultGivesRmsecvDirection",
+   "source": {
+    "file": "tests/PermutationExpansionTest.m",
+    "test": "crossValidateResultGivesRmsecvDirection",
+    "lines": [
+     92,
+     93,
+     94,
+     96,
+     98,
+     99,
+     100
+    ],
+    "matlab": [
+     "X = [(1:12).',sin(1:12).'];",
+     "y = X(:,1)+0.1*cos(1:12).';",
+     "folds = mod((0:11).',3)+1;",
+     "patworks.regression.PLS(NumComponents=1),X,y,FoldIDs=folds,NJobs=1);",
+     "NumPermutations=4,Seed=3,NJobs=1);",
+     "testCase.verifyEqual(result.Direction,\"minimize\");",
+     "testCase.verifyEqual(result.Scoring,\"rmse\");"
+    ]
+   },
+   "statistic": "crossValidatePls",
+   "X": [
+    [
+     1.0,
+     0.8414709848078965
+    ],
+    [
+     2.0,
+     0.9092974268256817
+    ],
+    [
+     3.0,
+     0.1411200080598672
+    ],
+    [
+     4.0,
+     -0.7568024953079282
+    ],
+    [
+     5.0,
+     -0.9589242746631385
+    ],
+    [
+     6.0,
+     -0.27941549819892586
+    ],
+    [
+     7.0,
+     0.6569865987187891
+    ],
+    [
+     8.0,
+     0.9893582466233818
+    ],
+    [
+     9.0,
+     0.4121184852417566
+    ],
+    [
+     10.0,
+     -0.5440211108893698
+    ],
+    [
+     11.0,
+     -0.9999902065507035
+    ],
+    [
+     12.0,
+     -0.5365729180004349
+    ]
+   ],
+   "y": [
+    1.0540302305868139,
+    1.9583853163452858,
+    2.9010007503399553,
+    3.934635637913639,
+    5.0283662185463225,
+    6.096017028665036,
+    7.07539022543433,
+    7.985449996619138,
+    8.908886973811532,
+    9.916092847092354,
+    11.000442569798805,
+    12.08438539587325
+   ],
+   "foldIds": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "components": 1,
+   "permutations": null,
+   "options": {
+    "numPermutations": 4,
+    "seed": 3
+   },
+   "expect": {
+    "direction": "minimize",
+    "scoring": "rmse",
+    "pValueFormula": true
+   }
+  }
+ ],
+ "gridSearch": {
+  "regressionData": {
+   "source": {
+    "file": "tests/PipelineSearchTest.m",
+    "lines": [
+     235,
+     236,
+     237,
+     238,
+     243,
+     245
+    ],
+    "matlab": [
+     "x = (-5.5:5.5).';",
+     "X = [x sin((1:12).')];",
+     "y = 2*X(:,1)+4*X(:,2)+3;",
+     "folds = repmat((1:3).',4,1);",
+     "patworks.preprocessing.StandardScaler(WithStd=false), ...",
+     "NumComponents=settings.Components,Scale=false)});"
+    ]
+   },
+   "X": [
+    [
+     -5.5,
+     0.8414709848078965
+    ],
+    [
+     -4.5,
+     0.9092974268256817
+    ],
+    [
+     -3.5,
+     0.1411200080598672
+    ],
+    [
+     -2.5,
+     -0.7568024953079282
+    ],
+    [
+     -1.5,
+     -0.9589242746631385
+    ],
+    [
+     -0.5,
+     -0.27941549819892586
+    ],
+    [
+     0.5,
+     0.6569865987187891
+    ],
+    [
+     1.5,
+     0.9893582466233818
+    ],
+    [
+     2.5,
+     0.4121184852417566
+    ],
+    [
+     3.5,
+     -0.5440211108893698
+    ],
+    [
+     4.5,
+     -0.9999902065507035
+    ],
+    [
+     5.5,
+     -0.5365729180004349
+    ]
+   ],
+   "y": [
+    -4.634116060768414,
+    -2.362810292697273,
+    -3.4355199677605315,
+    -5.027209981231714,
+    -3.8356970986525543,
+    0.8823380072042966,
+    6.627946394875156,
+    9.957432986493528,
+    9.648473940967026,
+    7.823915556442521,
+    8.000039173797186,
+    11.85370832799826
+   ],
+   "foldIds": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "pipeline": "StandardScaler(WithStd=false), PLS(Scale=false)"
+  },
+  "cases": [
+   {
+    "name": "gridFindsRecoverableModelAndRefitsOnAllCalibrationRows",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "gridFindsRecoverableModelAndRefitsOnAllCalibrationRows",
+     "lines": [
+      14,
+      18,
+      20,
+      21,
+      22,
+      27
+     ],
+     "matlab": [
+      "candidates = struct('Components',{1,2});",
+      "testCase.verifyEqual(result.BestIndex,2);",
+      "testCase.verifyLessThan(result.BestScore,1e-10);",
+      "testCase.verifyEqual(result.Direction,\"minimize\");",
+      "testCase.verifyGreaterThan(result.Results.MeanScore(1), ...",
+      "testCase.verifyEqual(result.BestEstimator.predict(X),y,AbsTol=1e-10);"
+     ]
+    },
+    "components": [
+     1,
+     2
+    ],
+    "options": {},
+    "expect": {
+     "bestIndex": 1,
+     "bestScoreBelow": 1e-10,
+     "direction": "minimize",
+     "meanScoreDecreases": true,
+     "refitPredictsWithin": 1e-10
+    }
+   },
+   {
+    "name": "tiedCandidatesKeepInputOrder",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "tiedCandidatesKeepInputOrderAndConstructFreshValues",
+     "lines": [
+      33,
+      37,
+      38,
+      40
+     ],
+     "matlab": [
+      "candidates = struct('Components',{2,2});",
+      "testCase.verifyEqual(result.BestIndex,1);",
+      "testCase.verifyEqual(result.Results.Rank,[1;2]);",
+      "result.Results.MeanScore(2),AbsTol=0);"
+     ]
+    },
+    "components": [
+     2,
+     2
+    ],
+    "options": {},
+    "expect": {
+     "bestIndex": 0,
+     "ranks": [
+      1,
+      2
+     ],
+     "equalMeanScores": true
+    }
+   },
+   {
+    "name": "noRefitLeavesBestEstimatorEmpty",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "noRefitLeavesBestEstimatorEmpty",
+     "lines": [
+      48,
+      50
+     ],
+     "matlab": [
+      "factory,struct('Components',2),X,y,FoldIDs=folds,Refit=false,NJobs=1);",
+      "testCase.verifyEmpty(result.BestEstimator);"
+     ]
+    },
+    "components": [
+     2
+    ],
+    "options": {
+     "refit": false
+    },
+    "expect": {
+     "noEstimator": true
+    }
+   },
+   {
+    "name": "recordsCandidateErrorsWithoutHidingSuccessfulResults",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "recordsCandidateErrorsWithoutHidingSuccessfulResults",
+     "lines": [
+      57,
+      61,
+      62,
+      65,
+      66,
+      67
+     ],
+     "matlab": [
+      "candidates = struct('Components',{-1,2});",
+      "testCase.verifyEqual(result.BestIndex,2);",
+      "testCase.verifyEqual(result.Results.Status,[\"failed\";\"passed\"]);",
+      "testCase.verifyTrue(isnan(result.Results.MeanScore(1)));",
+      "testCase.verifyTrue(isinf(result.Results.Rank(1)));",
+      "testCase.verifyEqual(result.Results.Rank(2),1);"
+     ]
+    },
+    "components": [
+     -1,
+     2
+    ],
+    "options": {},
+    "expect": {
+     "bestIndex": 1,
+     "status": [
+      "failed",
+      "passed"
+     ],
+     "failedMeanScoreNaN": true,
+     "ranks": [
+      null,
+      1
+     ]
+    }
+   },
+   {
+    "name": "strictCandidateErrorsStopImmediately",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "strictCandidateErrorsStopImmediately",
+     "lines": [
+      74,
+      75,
+      78
+     ],
+     "matlab": [
+      "FoldIDs=folds,ErrorAction='error'), ...",
+      "'patworks:test:CandidateFailure');",
+      "'patworks:modelSelection:NoSuccessfulCandidates');"
+     ]
+    },
+    "components": [
+     -1
+    ],
+    "options": {
+     "errorAction": "error"
+    },
+    "error": "candidateFailure",
+    "errorRecorded": "patworks:modelSelection:NoSuccessfulCandidates"
+   },
+   {
+    "name": "callbacksRequireExplicitDirectionBeforeConstruction",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "callbacksRequireExplicitDirectionBeforeConstruction",
+     "lines": [
+      95,
+      96,
+      97
+     ],
+     "matlab": [
+      "Scoring=@(truth,prediction) sum(abs(truth-prediction))), ...",
+      "'patworks:modelSelection:MissingDirection');",
+      "testCase.verifyEqual(countCalls(),0);"
+     ]
+    },
+    "components": [
+     2
+    ],
+    "options": {
+     "scoring": "sumAbs"
+    },
+    "error": "patworks:modelSelection:MissingDirection",
+    "factoryCalls": 0
+   },
+   {
+    "name": "customCallbackRanksByMeanAbsoluteError",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "customCallbackAndNamedR2UseSpecifiedRanking",
+     "lines": [
+      105,
+      106,
+      111
+     ],
+     "matlab": [
+      "Scoring=@(truth,prediction) mean(abs(truth-prediction)), ...",
+      "Direction='minimize',Refit=false);",
+      "testCase.verifyEqual(callback.BestIndex,2);"
+     ]
+    },
+    "components": [
+     1,
+     2
+    ],
+    "options": {
+     "scoring": "meanAbs",
+     "direction": "minimize",
+     "refit": false
+    },
+    "expect": {
+     "bestIndex": 1
+    }
+   },
+   {
+    "name": "namedR2Maximizes",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "customCallbackAndNamedR2UseSpecifiedRanking",
+     "lines": [
+      109,
+      112,
+      113,
+      114
+     ],
+     "matlab": [
+      "Scoring='r2',Refit=false);",
+      "testCase.verifyEqual(r2.BestIndex,2);",
+      "testCase.verifyEqual(r2.Direction,\"maximize\");",
+      "testCase.verifyEqual(r2.BestScore,1,AbsTol=1e-12);"
+     ]
+    },
+    "components": [
+     1,
+     2
+    ],
+    "options": {
+     "scoring": "r2",
+     "refit": false
+    },
+    "expect": {
+     "bestIndex": 1,
+     "direction": "maximize",
+     "bestScore": [
+      1.0,
+      1e-12
+     ]
+    }
+   },
+   {
+    "name": "weightedFoldScoresMatchTheCallback",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "namedWeightsAndThreeArgumentCallbackMatchExplicitSplits",
+     "lines": [
+      119,
+      120,
+      130,
+      131
+     ],
+     "matlab": [
+      "weights = (1:size(X,1)).';",
+      "scorer = @(truth,prediction,w) sqrt(sum(w.*(truth-prediction).^2)/sum(w));",
+      "testCase.verifyEqual(named.FoldScores,callback.FoldScores,AbsTol=1e-12);",
+      "testCase.verifyEqual(named.FoldScores(1),manual,AbsTol=1e-12);"
+     ]
+    },
+    "components": [
+     1
+    ],
+    "options": {
+     "scoring": "rmse",
+     "weights": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ]
+    },
+    "expect": {
+     "foldScoresEqualCallback": "weightedRmse",
+     "absTol": 1e-12
+    }
+   }
+  ],
+  "leaveOneOut": {
+   "name": "pooledLOOR2AndGridSearchUseAllPredictions",
+   "source": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "pooledLOOR2AndGridSearchUseAllPredictions",
+    "lines": [
+     50,
+     51,
+     54,
+     55,
+     56,
+     60,
+     61
+    ],
+    "matlab": [
+     "x = (1:8)'; y = 3*x+2;",
+     "s = patworks.modelSelection.makeSplits(8,Method=\"loo\");",
+     "Scoring=\"r2\",Aggregation=\"pooled\",NJobs=1);",
+     "tc.verifyTrue(all(isnan(cv.FoldScores)));",
+     "tc.verifyEqual(cv.Score,1,AbsTol=1e-12);",
+     "tc.verifyTrue(isnan(grid.Results.MeanScore));",
+     "tc.verifyEqual(grid.BestScore,cv.Score);"
+    ]
+   },
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ],
+    [
+     6
+    ],
+    [
+     7
+    ],
+    [
+     8
+    ]
+   ],
+   "y": [
+    5,
+    8,
+    11,
+    14,
+    17,
+    20,
+    23,
+    26
+   ],
+   "foldIds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "components": 1,
+   "options": {
+    "scoring": "r2",
+    "aggregation": "pooled"
+   },
+   "expect": {
+    "foldScoresNaN": true,
+    "score": [
+     1.0,
+     1e-12
+    ],
+    "meanScoreNaN": true
+   }
+  },
+  "parameterGrid": [
+   {
+    "name": "mixedValues",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "parameterGridEnumeratesMixedValueCombinations",
+     "lines": [
+      223,
+      225,
+      226,
+      227,
+      229
+     ],
+     "matlab": [
+      "struct('Components',[1 2],'Method',[\"SNV\" \"EMSC\"]));",
+      "testCase.verifyEqual([candidates.Components],[1 2 1 2]);",
+      "testCase.verifyEqual([candidates.Method],[\"SNV\" \"SNV\" \"EMSC\" \"EMSC\"]);",
+      "testCase.verifyEqual(patworks.modelSelection.parameterGrid(struct()),struct());",
+      "struct('Components',[])),'patworks:modelSelection:InvalidGrid');"
+     ]
+    },
+    "grid": {
+     "Components": [
+      1,
+      2
+     ],
+     "Method": [
+      "SNV",
+      "EMSC"
+     ]
+    },
+    "expect": [
+     {
+      "Components": 1,
+      "Method": "SNV"
+     },
+     {
+      "Components": 2,
+      "Method": "SNV"
+     },
+     {
+      "Components": 1,
+      "Method": "EMSC"
+     },
+     {
+      "Components": 2,
+      "Method": "EMSC"
+     }
+    ]
+   },
+   {
+    "name": "emptyGridIsOneCandidate",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "parameterGridEnumeratesMixedValueCombinations",
+     "lines": [
+      223,
+      225,
+      226,
+      227,
+      229
+     ],
+     "matlab": [
+      "struct('Components',[1 2],'Method',[\"SNV\" \"EMSC\"]));",
+      "testCase.verifyEqual([candidates.Components],[1 2 1 2]);",
+      "testCase.verifyEqual([candidates.Method],[\"SNV\" \"SNV\" \"EMSC\" \"EMSC\"]);",
+      "testCase.verifyEqual(patworks.modelSelection.parameterGrid(struct()),struct());",
+      "struct('Components',[])),'patworks:modelSelection:InvalidGrid');"
+     ]
+    },
+    "grid": {},
+    "expect": [
+     {}
+    ]
+   },
+   {
+    "name": "emptyFieldIsRefused",
+    "source": {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "parameterGridEnumeratesMixedValueCombinations",
+     "lines": [
+      223,
+      225,
+      226,
+      227,
+      229
+     ],
+     "matlab": [
+      "struct('Components',[1 2],'Method',[\"SNV\" \"EMSC\"]));",
+      "testCase.verifyEqual([candidates.Components],[1 2 1 2]);",
+      "testCase.verifyEqual([candidates.Method],[\"SNV\" \"SNV\" \"EMSC\" \"EMSC\"]);",
+      "testCase.verifyEqual(patworks.modelSelection.parameterGrid(struct()),struct());",
+      "struct('Components',[])),'patworks:modelSelection:InvalidGrid');"
+     ]
+    },
+    "grid": {
+     "Components": []
+    },
+    "error": "patworks:modelSelection:InvalidGrid"
+   }
+  ]
+ },
+ "stepGrid": [
+  {
+   "name": "prunesInvalidCombinations",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridPrunesInvalidSavGolCombosAndSupportsFilter",
+    "lines": [
+     30,
+     39,
+     50,
+     51,
+     52,
+     53
+    ],
+    "matlab": [
+     "Window=1:2:9, PolyOrder=1:3, Derivative=0:3);",
+     "testCase.verifyEqual(numel(steps), 22);",
+     "Window=[5, 7], PolyOrder=[2, 3], Derivative=[1, 2], ...",
+     "Filter=@(p) p.Window > 5);",
+     "testCase.verifyEqual(numel(filtered), 3);   % (P=3,D=2) duplicates (P=2,D=2)",
+     "testCase.verifyTrue(all(cellfun(@(s) s.Window == 7, filtered)));"
+    ]
+   },
+   "grid": {
+    "Window": [
+     1,
+     3,
+     5,
+     7,
+     9
+    ],
+    "PolyOrder": [
+     1,
+     2,
+     3
+    ],
+    "Derivative": [
+     0,
+     1,
+     2,
+     3
+    ]
+   },
+   "expect": {
+    "count": 22
+   }
+  },
+  {
+   "name": "filterKeepsWindowAbove5",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridPrunesInvalidSavGolCombosAndSupportsFilter",
+    "lines": [
+     30,
+     39,
+     50,
+     51,
+     52,
+     53
+    ],
+    "matlab": [
+     "Window=1:2:9, PolyOrder=1:3, Derivative=0:3);",
+     "testCase.verifyEqual(numel(steps), 22);",
+     "Window=[5, 7], PolyOrder=[2, 3], Derivative=[1, 2], ...",
+     "Filter=@(p) p.Window > 5);",
+     "testCase.verifyEqual(numel(filtered), 3);   % (P=3,D=2) duplicates (P=2,D=2)",
+     "testCase.verifyTrue(all(cellfun(@(s) s.Window == 7, filtered)));"
+    ]
+   },
+   "filter": "windowAbove5",
+   "grid": {
+    "Window": [
+     5,
+     7
+    ],
+    "PolyOrder": [
+     2,
+     3
+    ],
+    "Derivative": [
+     1,
+     2
+    ]
+   },
+   "expect": {
+    "count": 3,
+    "windows": [
+     7
+    ]
+   }
+  },
+  {
+   "name": "identicalPair_d0",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridDropsOnlyIdenticalSavGolFilters",
+    "lines": [
+     60,
+     62,
+     63,
+     64,
+     71,
+     72,
+     75,
+     76,
+     79,
+     80
+    ],
+    "matlab": [
+     "lowerOrder = max(d, 1) + mod(max(d, 1) - d, 2);   % smallest P >= max(d,1) with P - d even",
+     "Window=9, PolyOrder=[lowerOrder, lowerOrder + 1], Derivative=d);",
+     "testCase.verifyEqual(numel(pair), 1);",
+     "testCase.verifyEqual(pair{1}.PolyOrder, lowerOrder);",
+     "Window=9, PolyOrder=[2, 3], Derivative=1);",
+     "testCase.verifyEqual(numel(kept), 2);",
+     "Window=9, PolyOrder=3, Derivative=2);",
+     "testCase.verifyEqual(numel(alone), 1);",
+     "Window=9, PolyOrder=[2, 3], Derivative=2, PaddingMode=\"interp\");",
+     "testCase.verifyEqual(numel(interp), 2);"
+    ]
+   },
+   "grid": {
+    "Window": 9,
+    "PolyOrder": [
+     2,
+     3
+    ],
+    "Derivative": 0
+   },
+   "expect": {
+    "count": 1,
+    "polyOrders": [
+     2
+    ]
+   }
+  },
+  {
+   "name": "identicalPair_d1",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridDropsOnlyIdenticalSavGolFilters",
+    "lines": [
+     60,
+     62,
+     63,
+     64,
+     71,
+     72,
+     75,
+     76,
+     79,
+     80
+    ],
+    "matlab": [
+     "lowerOrder = max(d, 1) + mod(max(d, 1) - d, 2);   % smallest P >= max(d,1) with P - d even",
+     "Window=9, PolyOrder=[lowerOrder, lowerOrder + 1], Derivative=d);",
+     "testCase.verifyEqual(numel(pair), 1);",
+     "testCase.verifyEqual(pair{1}.PolyOrder, lowerOrder);",
+     "Window=9, PolyOrder=[2, 3], Derivative=1);",
+     "testCase.verifyEqual(numel(kept), 2);",
+     "Window=9, PolyOrder=3, Derivative=2);",
+     "testCase.verifyEqual(numel(alone), 1);",
+     "Window=9, PolyOrder=[2, 3], Derivative=2, PaddingMode=\"interp\");",
+     "testCase.verifyEqual(numel(interp), 2);"
+    ]
+   },
+   "grid": {
+    "Window": 9,
+    "PolyOrder": [
+     1,
+     2
+    ],
+    "Derivative": 1
+   },
+   "expect": {
+    "count": 1,
+    "polyOrders": [
+     1
+    ]
+   }
+  },
+  {
+   "name": "identicalPair_d2",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridDropsOnlyIdenticalSavGolFilters",
+    "lines": [
+     60,
+     62,
+     63,
+     64,
+     71,
+     72,
+     75,
+     76,
+     79,
+     80
+    ],
+    "matlab": [
+     "lowerOrder = max(d, 1) + mod(max(d, 1) - d, 2);   % smallest P >= max(d,1) with P - d even",
+     "Window=9, PolyOrder=[lowerOrder, lowerOrder + 1], Derivative=d);",
+     "testCase.verifyEqual(numel(pair), 1);",
+     "testCase.verifyEqual(pair{1}.PolyOrder, lowerOrder);",
+     "Window=9, PolyOrder=[2, 3], Derivative=1);",
+     "testCase.verifyEqual(numel(kept), 2);",
+     "Window=9, PolyOrder=3, Derivative=2);",
+     "testCase.verifyEqual(numel(alone), 1);",
+     "Window=9, PolyOrder=[2, 3], Derivative=2, PaddingMode=\"interp\");",
+     "testCase.verifyEqual(numel(interp), 2);"
+    ]
+   },
+   "grid": {
+    "Window": 9,
+    "PolyOrder": [
+     2,
+     3
+    ],
+    "Derivative": 2
+   },
+   "expect": {
+    "count": 1,
+    "polyOrders": [
+     2
+    ]
+   }
+  },
+  {
+   "name": "differentFiltersKept",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridDropsOnlyIdenticalSavGolFilters",
+    "lines": [
+     60,
+     62,
+     63,
+     64,
+     71,
+     72,
+     75,
+     76,
+     79,
+     80
+    ],
+    "matlab": [
+     "lowerOrder = max(d, 1) + mod(max(d, 1) - d, 2);   % smallest P >= max(d,1) with P - d even",
+     "Window=9, PolyOrder=[lowerOrder, lowerOrder + 1], Derivative=d);",
+     "testCase.verifyEqual(numel(pair), 1);",
+     "testCase.verifyEqual(pair{1}.PolyOrder, lowerOrder);",
+     "Window=9, PolyOrder=[2, 3], Derivative=1);",
+     "testCase.verifyEqual(numel(kept), 2);",
+     "Window=9, PolyOrder=3, Derivative=2);",
+     "testCase.verifyEqual(numel(alone), 1);",
+     "Window=9, PolyOrder=[2, 3], Derivative=2, PaddingMode=\"interp\");",
+     "testCase.verifyEqual(numel(interp), 2);"
+    ]
+   },
+   "grid": {
+    "Window": 9,
+    "PolyOrder": [
+     2,
+     3
+    ],
+    "Derivative": 1
+   },
+   "expect": {
+    "count": 2
+   }
+  },
+  {
+   "name": "higherDegreeAlone",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridDropsOnlyIdenticalSavGolFilters",
+    "lines": [
+     60,
+     62,
+     63,
+     64,
+     71,
+     72,
+     75,
+     76,
+     79,
+     80
+    ],
+    "matlab": [
+     "lowerOrder = max(d, 1) + mod(max(d, 1) - d, 2);   % smallest P >= max(d,1) with P - d even",
+     "Window=9, PolyOrder=[lowerOrder, lowerOrder + 1], Derivative=d);",
+     "testCase.verifyEqual(numel(pair), 1);",
+     "testCase.verifyEqual(pair{1}.PolyOrder, lowerOrder);",
+     "Window=9, PolyOrder=[2, 3], Derivative=1);",
+     "testCase.verifyEqual(numel(kept), 2);",
+     "Window=9, PolyOrder=3, Derivative=2);",
+     "testCase.verifyEqual(numel(alone), 1);",
+     "Window=9, PolyOrder=[2, 3], Derivative=2, PaddingMode=\"interp\");",
+     "testCase.verifyEqual(numel(interp), 2);"
+    ]
+   },
+   "grid": {
+    "Window": 9,
+    "PolyOrder": 3,
+    "Derivative": 2
+   },
+   "expect": {
+    "count": 1
+   }
+  },
+  {
+   "name": "interpKeepsBoth",
+   "source": {
+    "file": "tests/PipelineScreeningTest.m",
+    "test": "stepGridDropsOnlyIdenticalSavGolFilters",
+    "lines": [
+     60,
+     62,
+     63,
+     64,
+     71,
+     72,
+     75,
+     76,
+     79,
+     80
+    ],
+    "matlab": [
+     "lowerOrder = max(d, 1) + mod(max(d, 1) - d, 2);   % smallest P >= max(d,1) with P - d even",
+     "Window=9, PolyOrder=[lowerOrder, lowerOrder + 1], Derivative=d);",
+     "testCase.verifyEqual(numel(pair), 1);",
+     "testCase.verifyEqual(pair{1}.PolyOrder, lowerOrder);",
+     "Window=9, PolyOrder=[2, 3], Derivative=1);",
+     "testCase.verifyEqual(numel(kept), 2);",
+     "Window=9, PolyOrder=3, Derivative=2);",
+     "testCase.verifyEqual(numel(alone), 1);",
+     "Window=9, PolyOrder=[2, 3], Derivative=2, PaddingMode=\"interp\");",
+     "testCase.verifyEqual(numel(interp), 2);"
+    ]
+   },
+   "grid": {
+    "Window": 9,
+    "PolyOrder": [
+     2,
+     3
+    ],
+    "Derivative": 2,
+    "PaddingMode": "interp"
+   },
+   "expect": {
+    "count": 2
+   }
+  }
+ ],
+ "nestedValidate": {
+  "data": {
+   "source": {
+    "file": "tests/NestedSelectionExpansionTest.m",
+    "lines": [
+     99,
+     100,
+     101,
+     102,
+     83,
+     85,
+     86
+    ],
+    "matlab": [
+     "t = (1:36).';",
+     "X = cos(pi*(t-.5)*(1:6)/36);",
+     "y = 1.5*X(:,1)-.3*X(:,2)+.01*X(:,6);",
+     "fold = mod(t-1,3)+1;",
+     "patworks.preprocessing.StandardScaler(WithStd=false), ...",
+     "result = patworks.modelSelection.gridSearch(factory,struct('K',{1,2,3}),X,y, ...",
+     "Splits=splits,Scoring=\"rmse\");"
+    ]
+   },
+   "X": [
+    [
+     0.9990482215818578,
+     0.9961946980917455,
+     0.9914448613738104,
+     0.984807753012208,
+     0.9762960071199334,
+     0.9659258262890683
+    ],
+    [
+     0.9914448613738104,
+     0.9659258262890683,
+     0.9238795325112867,
+     0.8660254037844387,
+     0.7933533402912353,
+     0.7071067811865476
+    ],
+    [
+     0.9762960071199334,
+     0.9063077870366499,
+     0.7933533402912353,
+     0.6427876096865394,
+     0.46174861323503386,
+     0.25881904510252096
+    ],
+    [
+     0.9537169507482269,
+     0.8191520442889918,
+     0.6087614290087207,
+     0.3420201433256688,
+     0.04361938736533601,
+     -0.25881904510252085
+    ],
+    [
+     0.9238795325112867,
+     0.7071067811865476,
+     0.38268343236508984,
+     6.123233995736766e-17,
+     -0.3826834323650897,
+     -0.7071067811865475
+    ],
+    [
+     0.8870108331782217,
+     0.5735764363510462,
+     0.1305261922200515,
+     -0.3420201433256685,
+     -0.737277336810124,
+     -0.9659258262890683
+    ],
+    [
+     0.8433914458128857,
+     0.42261826174069944,
+     -0.13052619222005138,
+     -0.6427876096865394,
+     -0.9537169507482268,
+     -0.9659258262890684
+    ],
+    [
+     0.7933533402912353,
+     0.25881904510252096,
+     -0.3826834323650897,
+     -0.8660254037844385,
+     -0.9914448613738105,
+     -0.7071067811865477
+    ],
+    [
+     0.737277336810124,
+     0.08715574274765814,
+     -0.6087614290087207,
+     -0.984807753012208,
+     -0.8433914458128856,
+     -0.25881904510252063
+    ],
+    [
+     0.6755902076156604,
+     -0.08715574274765801,
+     -0.793353340291235,
+     -0.9848077530122081,
+     -0.5372996083468242,
+     0.2588190451025203
+    ],
+    [
+     0.6087614290087207,
+     -0.25881904510252085,
+     -0.9238795325112867,
+     -0.8660254037844386,
+     -0.13052619222005163,
+     0.7071067811865474
+    ],
+    [
+     0.5372996083468239,
+     -0.42261826174069933,
+     -0.9914448613738104,
+     -0.6427876096865395,
+     0.30070579950427345,
+     0.9659258262890683
+    ],
+    [
+     0.46174861323503386,
+     -0.5735764363510462,
+     -0.9914448613738105,
+     -0.34202014332566855,
+     0.6755902076156601,
+     0.9659258262890684
+    ],
+    [
+     0.38268343236508984,
+     -0.7071067811865475,
+     -0.9238795325112868,
+     -1.8369701987210297e-16,
+     0.9238795325112865,
+     0.7071067811865477
+    ],
+    [
+     0.30070579950427306,
+     -0.8191520442889919,
+     -0.7933533402912354,
+     0.342020143325669,
+     0.9990482215818578,
+     0.2588190451025216
+    ],
+    [
+     0.2164396139381029,
+     -0.9063077870366499,
+     -0.6087614290087209,
+     0.6427876096865393,
+     0.8870108331782217,
+     -0.2588190451025202
+    ],
+    [
+     0.1305261922200515,
+     -0.9659258262890683,
+     -0.3826834323650895,
+     0.8660254037844388,
+     0.6087614290087217,
+     -0.7071067811865479
+    ],
+    [
+     0.04361938736533601,
+     -0.9961946980917455,
+     -0.13052619222005163,
+     0.984807753012208,
+     0.2164396139381038,
+     -0.9659258262890683
+    ],
+    [
+     -0.04361938736533589,
+     -0.9961946980917455,
+     0.13052619222005127,
+     0.9848077530122081,
+     -0.21643961393810146,
+     -0.9659258262890684
+    ],
+    [
+     -0.13052619222005138,
+     -0.9659258262890684,
+     0.38268343236509,
+     0.866025403784439,
+     -0.6087614290087205,
+     -0.7071067811865471
+    ],
+    [
+     -0.21643961393810257,
+     -0.9063077870366503,
+     0.6087614290087205,
+     0.6427876096865403,
+     -0.8870108331782214,
+     -0.2588190451025209
+    ],
+    [
+     -0.30070579950427295,
+     -0.819152044288992,
+     0.7933533402912349,
+     0.3420201433256695,
+     -0.9990482215818577,
+     0.2588190451025201
+    ],
+    [
+     -0.3826834323650897,
+     -0.7071067811865477,
+     0.9238795325112865,
+     3.061616997868383e-16,
+     -0.9238795325112867,
+     0.7071067811865466
+    ],
+    [
+     -0.4617486132350342,
+     -0.5735764363510457,
+     0.9914448613738103,
+     -0.3420201433256697,
+     -0.6755902076156606,
+     0.9659258262890678
+    ],
+    [
+     -0.5372996083468236,
+     -0.42261826174069994,
+     0.9914448613738104,
+     -0.6427876096865385,
+     -0.30070579950427406,
+     0.965925826289068
+    ],
+    [
+     -0.6087614290087207,
+     -0.25881904510252063,
+     0.9238795325112867,
+     -0.8660254037844388,
+     0.1305261922200519,
+     0.7071067811865472
+    ],
+    [
+     -0.6755902076156602,
+     -0.08715574274765825,
+     0.7933533402912353,
+     -0.984807753012208,
+     0.5372996083468237,
+     0.258819045102521
+    ],
+    [
+     -0.737277336810124,
+     0.08715574274765789,
+     0.6087614290087217,
+     -0.9848077530122081,
+     0.8433914458128853,
+     -0.25881904510251824
+    ],
+    [
+     -0.793353340291235,
+     0.2588190451025203,
+     0.38268343236509045,
+     -0.8660254037844392,
+     0.9914448613738105,
+     -0.7071067811865465
+    ],
+    [
+     -0.8433914458128855,
+     0.42261826174069883,
+     0.13052619222005085,
+     -0.6427876096865404,
+     0.9537169507482269,
+     -0.9659258262890686
+    ],
+    [
+     -0.8870108331782217,
+     0.573576436351046,
+     -0.13052619222005113,
+     -0.34202014332566877,
+     0.7372773368101243,
+     -0.9659258262890685
+    ],
+    [
+     -0.9238795325112867,
+     0.7071067811865474,
+     -0.3826834323650899,
+     -4.286263797015736e-16,
+     0.38268343236508906,
+     -0.7071067811865474
+    ],
+    [
+     -0.9537169507482268,
+     0.8191520442889916,
+     -0.6087614290087205,
+     0.34202014332566794,
+     -0.04361938736533451,
+     -0.25881904510252113
+    ],
+    [
+     -0.9762960071199333,
+     0.9063077870366497,
+     -0.7933533402912348,
+     0.6427876096865384,
+     -0.46174861323503213,
+     0.2588190451025198
+    ],
+    [
+     -0.9914448613738104,
+     0.9659258262890683,
+     -0.9238795325112864,
+     0.8660254037844387,
+     -0.7933533402912358,
+     0.7071067811865464
+    ],
+    [
+     -0.9990482215818578,
+     0.9961946980917455,
+     -0.9914448613738103,
+     0.984807753012208,
+     -0.9762960071199331,
+     0.9659258262890678
+    ]
+   ],
+   "y": [
+    1.2093731812081536,
+    1.2044606119858605,
+    1.1951398650199303,
+    1.1822416223846177,
+    1.1666161965991002,
+    1.148784060599128,
+    1.128642431934228,
+    1.1053132290942311,
+    1.0771810919398632,
+    1.042120224698813,
+    0.9978589248557027,
+    0.9423941493053363,
+    0.8743551090207553,
+    0.7932282507154644,
+    0.6993925029941324,
+    0.5939635665671241,
+    0.47849596840493225,
+    0.354628232212637,
+    0.22377007011662917,
+    0.08691739174477794,
+    -0.05535527524718398,
+    -0.2027248955186866,
+    -0.3548220463798049,
+    -0.5108907306843469,
+    -0.6695046757351346,
+    -0.8284253621704593,
+    -0.9846503981481676,
+    -1.1346509184905085,
+    -1.2747467917794741,
+    -1.4015319055044284,
+    -1.512248438935537,
+    -1.6050224009347598,
+    -1.678909229860063,
+    -1.7337481563398696,
+    -1.7698739721355705,
+    -1.7877714835374197
+   ],
+   "outerFoldIds": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "components": [
+    1,
+    2,
+    3
+   ],
+   "scoring": "rmse"
+  },
+  "cases": [
+   {
+    "name": "outerPredictionsComeFromTheirOwnSelectedFoldModels",
+    "source": {
+     "file": "tests/NestedSelectionExpansionTest.m",
+     "test": "outerPredictionsComeFromTheirOwnSelectedFoldModels",
+     "lines": [
+      13,
+      15,
+      16,
+      19
+     ],
+     "matlab": [
+      "Splits=outer,NumInnerFolds=3);",
+      "testCase.verifyEqual(actual.SplitPredictions{1},expected,AbsTol=1e-12);",
+      "testCase.verifyEqual(actual.TestCounts,ones(size(X,1),1));",
+      "y,actual.OutOfFoldPredictions),AbsTol=1e-12);"
+     ]
+    },
+    "expect": {
+     "ownModels": 1e-12,
+     "pooledIsRmse": 1e-12
+    }
+   },
+   {
+    "name": "perturbingOnlyOuterTestResponsesCannotChangeInnerChoice",
+    "source": {
+     "file": "tests/NestedSelectionExpansionTest.m",
+     "test": "perturbingOnlyOuterTestResponsesCannotChangeInnerChoice",
+     "lines": [
+      25,
+      28,
+      29,
+      30
+     ],
+     "matlab": [
+      "altered(holdout.TestIndices) = 1e7+altered(holdout.TestIndices);",
+      "testCase.verifyEqual(second.Searches{1}.BestParameters,first.Searches{1}.BestParameters);",
+      "testCase.verifyEqual(second.SplitPredictions{1},first.SplitPredictions{1},AbsTol=1e-12);",
+      "testCase.verifyNotEqual(second.PooledScore,first.PooledScore);"
+     ]
+    },
+    "expect": {
+     "perturbBy": 10000000.0,
+     "absTol": 1e-12
+    }
+   },
+   {
+    "name": "mapsInnerRowsBackToOriginalSamples",
+    "source": {
+     "file": "tests/NestedSelectionExpansionTest.m",
+     "test": "mapsInnerRowsBackToOriginalSamples",
+     "lines": [
+      36,
+      39
+     ],
+     "matlab": [
+      "testCase.verifyEmpty(intersect(inner(1).TrainIndices,outer(1).TestIndices));",
+      "sort(outer(1).TrainIndices));"
+     ]
+    },
+    "expect": {
+     "innerWithinTraining": true
+    }
+   },
+   {
+    "name": "groupedOuterLeakageIsRejected",
+    "source": {
+     "file": "tests/NestedSelectionExpansionTest.m",
+     "test": "groupedOuterLeakageIsRejected",
+     "lines": [
+      52,
+      55
+     ],
+     "matlab": [
+      "groups = repelem((1:12).',3);",
+      "'patworks:modelSelection:NestedGroupLeakage');"
+     ]
+    },
+    "groups": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     5,
+     5,
+     5,
+     6,
+     6,
+     6,
+     7,
+     7,
+     7,
+     8,
+     8,
+     8,
+     9,
+     9,
+     9,
+     10,
+     10,
+     10,
+     11,
+     11,
+     11,
+     12,
+     12,
+     12
+    ],
+    "error": "patworks:modelSelection:NestedGroupLeakage"
+   },
+   {
+    "name": "defaultInnerFoldsRespectGroups",
+    "source": {
+     "file": "tests/NestedSelectionExpansionTest.m",
+     "test": "defaultInnerFoldsRespectGroups",
+     "lines": [
+      60,
+      64
+     ],
+     "matlab": [
+      "outer = patworks.modelSelection.makeSplits(36,Method=\"group\",Groups=groups,NumFolds=3);",
+      "testCase.verifyEmpty(intersect(groups(inner(1).TrainIndices),groups(inner(1).TestIndices)));"
+     ]
+    },
+    "groups": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     5,
+     5,
+     5,
+     6,
+     6,
+     6,
+     7,
+     7,
+     7,
+     8,
+     8,
+     8,
+     9,
+     9,
+     9,
+     10,
+     10,
+     10,
+     11,
+     11,
+     11,
+     12,
+     12,
+     12
+    ],
+    "expect": {
+     "innerKeepsGroups": true
+    }
+   },
+   {
+    "name": "requiresRefittedSearchResults",
+    "source": {
+     "file": "tests/NestedSelectionExpansionTest.m",
+     "test": "requiresRefittedSearchResults",
+     "lines": [
+      69,
+      70
+     ],
+     "matlab": [
+      "@unrefittedSearch,X,y,Splits=outer(1)), ...",
+      "'patworks:modelSelection:NestedSearchResult');"
+     ]
+    },
+    "error": "patworks:modelSelection:NestedSearchResult"
+   },
+   {
+    "name": "contextContainsOnlyOuterTrainingRows",
+    "source": {
+     "file": "tests/NestedSelectionExpansionTest.m",
+     "test": "contextContainsOnlyOuterTrainingMetadata",
+     "lines": [
+      76
+     ],
+     "matlab": [
+      "testCase.verifyEqual(actual.Searches{1}.SeenIDs,(100+outer(1).TrainIndices));"
+     ]
+    },
+    "expect": {
+     "contextTrainRows": true
+    }
+   }
+  ]
+ }
+}

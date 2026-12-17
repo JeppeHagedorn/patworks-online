@@ -19,16 +19,51 @@
 //! | [`pcr`]   | `+patworks/+regression/PCR.m` (one response)                |
 //! | [`mlr`]   | `+patworks/+regression/MLR.m`, `+internal/linearSolve.m`    |
 //! | [`linear`]| `+patworks/+regression/+internal/LinearRegressor.m`         |
-//! | [`preprocess`]| `+patworks/+preprocessing` (17 steps)                   |
+//! | [`preprocess`]| `+patworks/+preprocessing` (27 steps)                   |
+//! | [`baselines`]| AsLS, ArPLS, AirPLS, Whittaker, EMSC, RNV, rubber band, Hampel kernels |
+//! | [`banded`]| Whittaker system: banded `L D L'` and pivoted LU (`solveWhittaker`, `bandedSelectedInverse`) |
 //! | [`pipeline`]| the transformer part of `patworks.Pipeline`               |
 //! | [`outliers`]| `patworks.outliers.{HotellingT2,QResiduals,DModX,Leverage}` |
+//! | [`influence`]| `patworks.diagnostics.regressionInfluence`, `outliers.CooksDistance` |
+//! | [`sample_diagnostics`]| `diagnostics.sampleDiagnostics`, `outliers.StudentizedResiduals` |
+//! | [`latent_diagnostics`]| `diagnostics.latentDiagnostics`, `outliers.scoreEllipse` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
+//! | [`transfer`]| `patworks.adaptation.{DirectStandardization,PiecewiseDirectStandardization,SpectralSpaceTransform}` |
+//! | [`interpolate`]| `patworks.adaptation.XAxisInterpolator`                |
+//! | [`search`]| `gridSearch`'s cross-validations, `crossValidate` scoring    |
+//! | [`permutation`]| `permutationTest` row orders, `metrics.randomizationTest` |
+//! | [`plsda`] | `+patworks/+classification/PLSDA.m`                         |
+//! | [`plsda_search`] | `+patworks/+modelSelection/plsdaPathSearch.m`        |
+//! | [`class_metrics`] | `+patworks/+metrics` classification metrics and report |
+//! | [`bias_correction`] | `+regression/{BiasCorrectedRegressor,correctBias}.m` |
+//! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
+//! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
+//! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps |
+//! | [`batch_monitor`] | `patworks.monitoring.BatchMonitor`                  |
+//! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
+//! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
+//! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
+//! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 
+pub mod align;
+pub mod banded;
+pub mod baselines;
+pub mod batch_monitor;
+pub mod bias_correction;
+pub mod class_metrics;
+pub mod control_chart;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
+pub mod fold_pls_selector;
+pub mod influence;
+pub mod interpolate;
+pub mod interval_pls;
 pub mod json;
+pub mod kalman;
+pub mod krylov;
+pub mod latent_diagnostics;
 pub mod linear;
 pub mod lstsq;
 pub mod matrix;
@@ -39,17 +74,25 @@ pub mod mt19937;
 pub mod outliers;
 pub mod pca;
 pub mod pcr;
+pub mod permutation;
 pub mod pipeline;
 pub mod pls;
 pub mod pls2;
+pub mod plsda;
+pub mod plsda_search;
 pub mod preprocess;
 pub mod regression_statistics;
+pub mod sample_diagnostics;
+pub mod search;
 pub mod selection;
 pub mod snv;
+pub mod sort;
 pub mod specfun;
 pub mod splits;
+pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
+pub mod transfer;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
@@ -57,7 +100,7 @@ pub use feature_selection::{FeatureSelection, SrSelector, VipSelector};
 pub use linear::RegressionOptions;
 pub use matrix::Mat;
 pub use mlr::Mlr;
-pub use pca::Pca;
+pub use pca::{Pca, Solver as PcaSolver};
 pub use pcr::Pcr;
 pub use pls::Pls;
 pub use pls2::{Pls2, Pls2Options};

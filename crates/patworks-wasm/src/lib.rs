@@ -4,6 +4,30 @@
 //! their row and column counts (samples in rows, as in PATworks). Every call
 //! copies its inputs into WASM memory and its outputs back out; fitted models
 //! stay in WASM memory behind a handle that JS must `free()`.
+//!
+//! The page loads two modules built from this crate (tools/build.sh): the
+//! `start` feature exports what the page and the synchronous parts of the
+//! public API need (preprocessing, PLS, PCR, MLR, PCA, cross-validation,
+//! outliers, VIP and SR, the metrics, the option checks of the monitoring
+//! factories); the `extra` feature exports the rest (diagnostics, workflows,
+//! PLS-DA, the PLS family's searches, transfer, monitoring models, sample
+//! selection, regression statistics, PLS2), loaded on first use. Model
+//! classes the diagnostics extend are in both. The default enables both:
+//! one module with everything, as native tests and tools use it.
+#![cfg_attr(
+    not(all(feature = "start", feature = "extra")),
+    allow(dead_code, unused_imports)
+)]
+
+mod classification;
+#[cfg(feature = "extra")]
+mod diagnostics;
+mod monitoring;
+mod plsfam;
+mod state;
+mod transfer;
+#[cfg(feature = "extra")]
+mod workflows;
 
 use patworks_core as core;
 use patworks_core::Mat;
@@ -60,18 +84,27 @@ fn regression_options(fit_intercept: bool, scale: bool) -> core::RegressionOptio
     }
 }
 
+/// A hash of the sources this module was built from (build.rs): the start
+/// and extras modules of one build carry the same id.
+#[wasm_bindgen(js_name = sourceId)]
+pub fn source_id() -> String {
+    env!("PATWORKS_SOURCE_ID").to_string()
+}
+
 /// Crate version, to check that the page and the module match.
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+#[cfg(feature = "start")]
 /// Standard normal variate of every row. Port of `patworks.preprocessing.SNV`.
 #[wasm_bindgen]
 pub fn snv(x: &[f64], rows: usize, cols: usize) -> Result<Vec<f64>, JsError> {
     Ok(core::snv(&matrix(x, rows, cols)?).map_err(js_error)?.data)
 }
 
+#[cfg(feature = "start")]
 /// Fold id (0-based) per row. `method` is "venetian", "contiguous", "loo" or
 /// "kfold". Port of `patworks.modelSelection.makeSplits`.
 /// Rows (0-based) whose spread is numerically zero, so that SNV is undefined
@@ -84,6 +117,7 @@ pub fn flat_rows(x: &[f64], rows: usize, cols: usize) -> Result<Vec<u32>, JsErro
         .collect())
 }
 
+#[cfg(feature = "start")]
 #[wasm_bindgen(js_name = makeFoldIds)]
 pub fn make_fold_ids(
     n: usize,
@@ -105,6 +139,7 @@ pub fn make_fold_ids(
     Ok(ids.into_iter().map(|id| id as u32).collect())
 }
 
+#[cfg(feature = "start")]
 /// `[RMSE, R2, bias]` of predictions against reference values. Ports of
 /// `patworks.metrics.rmse` and `r2`; bias is `mean(prediction - y)`.
 #[wasm_bindgen(js_name = regressionMetrics)]
@@ -121,6 +156,7 @@ pub fn regression_metrics(y: &[f64], prediction: &[f64]) -> Result<Vec<f64>, JsE
     ])
 }
 
+#[cfg(feature = "start")]
 /// Every regression metric of `patworks.metrics.evaluate` for one response:
 /// `[mse, rmse, mae, r2, sep, slope, syx, bias, sampleCount,
 /// positiveWeightCount, totalWeight]`. `weights` holds one nonnegative
@@ -156,6 +192,7 @@ pub fn regression_scores(
     ])
 }
 
+#[cfg(feature = "start")]
 /// `patworks.metrics.definition(name)` as JSON: `{"name", "task", "direction"}`.
 #[wasm_bindgen(js_name = metricDefinition)]
 pub fn metric_definition(name: &str) -> Result<String, JsError> {
@@ -169,6 +206,7 @@ pub fn metric_definition(name: &str) -> Result<String, JsError> {
     .to_json())
 }
 
+#[cfg(feature = "extra")]
 /// `patworks.metrics.regressionStatistics` of `observed` and `predicted`
 /// (rows x cols, row-major; NaN marks a missing value). `options_json` is a
 /// JSON object with `cohorts`, `batches`, `specimenIds`, `scanIds`,
@@ -201,13 +239,23 @@ pub struct PcaModel(core::Pca);
 #[wasm_bindgen]
 impl PcaModel {
     /// Fit `num_components` principal components to the rows of `x`.
+    /// `solver` is PATworks' `Solver` option: `"full"` (the exact SVD only,
+    /// for certified results) or `"auto"` (the default, also when left out:
+    /// the fastest route whose error bound holds).
     pub fn fit(
         x: &[f64],
-        rows: usize,
-        cols: usize,
-        num_components: usize,
+        rows: f64,
+        cols: f64,
+        num_components: f64,
+        solver: Option<String>,
     ) -> Result<PcaModel, JsError> {
-        core::Pca::fit(&matrix(x, rows, cols)?, Some(num_components))
+        let x = matrix_of(x, rows, cols)?;
+        let count = whole("num_components", num_components, 1)?;
+        let solver = match solver {
+            Some(name) => core::PcaSolver::parse(&name).map_err(js_error)?,
+            None => core::PcaSolver::Auto,
+        };
+        core::Pca::fit_with(&x, Some(count), solver)
             .map(PcaModel)
             .map_err(js_error)
     }
@@ -245,21 +293,21 @@ impl PcaModel {
     }
 
     /// Scores of new samples, rows x A row-major.
-    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.mean.len();
+    pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.mean.len() as f64;
         Ok(self
             .0
-            .transform(&matrix(x, rows, cols)?)
+            .transform(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?
             .data)
     }
 
     /// Hotelling T2 then Q residuals of the samples: `[t2 (rows), q (rows)]`.
-    pub fn diagnostics(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.mean.len();
+    pub fn diagnostics(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.mean.len() as f64;
         let d = self
             .0
-            .diagnostics(&matrix(x, rows, cols)?)
+            .diagnostics(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?;
         let mut out = d.hotelling_t2;
         out.extend(d.q_residuals);
@@ -277,14 +325,25 @@ impl PlsModel {
     pub fn fit(
         x: &[f64],
         y: &[f64],
-        rows: usize,
-        cols: usize,
-        num_components: usize,
+        rows: f64,
+        cols: f64,
+        num_components: f64,
         scale: bool,
     ) -> Result<PlsModel, JsError> {
-        core::Pls::fit(&matrix(x, rows, cols)?, y, num_components, scale)
+        let x = matrix_of(x, rows, cols)?;
+        let count = whole("num_components", num_components, 1)?;
+        core::Pls::fit(&x, y, count, scale)
             .map(PlsModel)
             .map_err(js_error)
+    }
+
+    /// A component count of this model, 1 to A.
+    fn count(&self, components: f64) -> Result<usize, JsError> {
+        let count = whole("components", components, 1)?;
+        if count > self.0.num_components {
+            return Err(JsError::new("Component count outside the fitted range."));
+        }
+        Ok(count)
     }
 
     #[wasm_bindgen(getter, js_name = numComponents)]
@@ -327,20 +386,14 @@ impl PlsModel {
     }
 
     /// Regression coefficients in original units using `components` LVs.
-    pub fn coef(&self, components: usize) -> Result<Vec<f64>, JsError> {
-        if components < 1 || components > self.0.num_components {
-            return Err(JsError::new("Component count outside the fitted range."));
-        }
-        Ok(self.0.coef_with(components))
+    pub fn coef(&self, components: f64) -> Result<Vec<f64>, JsError> {
+        Ok(self.0.coef_with(self.count(components)?))
     }
 
     /// Intercept in original units using `components` LVs, so that
     /// `prediction = x . coef(components) + intercept(components)`.
-    pub fn intercept(&self, components: usize) -> Result<f64, JsError> {
-        if components < 1 || components > self.0.num_components {
-            return Err(JsError::new("Component count outside the fitted range."));
-        }
-        let coef = self.0.coef_with(components);
+    pub fn intercept(&self, components: f64) -> Result<f64, JsError> {
+        let coef = self.0.coef_with(self.count(components)?);
         Ok(self.0.y_mean
             - self
                 .0
@@ -358,30 +411,31 @@ impl PlsModel {
     }
 
     /// Predictions of `rows` samples using `components` LVs.
-    pub fn predict(&self, x: &[f64], rows: usize, components: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.x_mean.len();
+    pub fn predict(&self, x: &[f64], rows: f64, components: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.x_mean.len() as f64;
+        let components = whole("components", components, 1)?;
         self.0
-            .predict_with(&matrix(x, rows, cols)?, components)
+            .predict_with(&matrix_of(x, rows, cols)?, components)
             .map_err(js_error)
     }
 
     /// A x rows predictions, row `a` using `a + 1` LVs, row-major.
     #[wasm_bindgen(js_name = predictAll)]
-    pub fn predict_all(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.x_mean.len();
+    pub fn predict_all(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.x_mean.len() as f64;
         Ok(self
             .0
-            .predict_all_components(&matrix(x, rows, cols)?)
+            .predict_all_components(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?
             .data)
     }
 
     /// Scores of new samples, rows x A row-major.
-    pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let cols = self.0.x_mean.len();
+    pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let cols = self.0.x_mean.len() as f64;
         Ok(self
             .0
-            .transform(&matrix(x, rows, cols)?)
+            .transform(&matrix_of(x, rows, cols)?)
             .map_err(js_error)?
             .data)
     }
@@ -442,6 +496,7 @@ impl CvOutput {
     }
 }
 
+#[cfg(feature = "start")]
 /// Cross-validate PLS with 1..`max_components` latent variables; `fold_ids`
 /// holds the 0-based fold of every row.
 #[wasm_bindgen(js_name = crossValidatePls)]
@@ -465,6 +520,7 @@ fn parse_steps(steps_json: &str) -> Result<core::pipeline::Preprocessing, JsErro
     core::pipeline::Preprocessing::from_json(&value).map_err(js_error)
 }
 
+#[cfg(feature = "start")]
 /// The steps of `steps_json` (a JSON list of step objects) with every option
 /// resolved, as JSON: what a recipe records. Errors name the step and option.
 #[wasm_bindgen(js_name = resolveSteps)]
@@ -473,6 +529,7 @@ pub fn resolve_steps(steps_json: &str) -> Result<String, JsError> {
     Ok(core::json::Value::Array(steps.steps.iter().map(|s| s.to_json()).collect()).to_json())
 }
 
+#[cfg(feature = "start")]
 /// Whether each step of `steps_json` is row-wise (each output row depends
 /// on its own input row alone).
 #[wasm_bindgen(js_name = rowwiseSteps)]
@@ -484,6 +541,7 @@ pub fn rowwise_steps(steps_json: &str) -> Result<Vec<u8>, JsError> {
         .collect())
 }
 
+#[cfg(feature = "start")]
 /// A preprocessing chain fitted on calibration rows. Port of the transformer
 /// steps of `patworks.Pipeline`.
 #[wasm_bindgen]
@@ -492,6 +550,7 @@ pub struct Preprocessor {
     transformed: Vec<f64>,
 }
 
+#[cfg(feature = "start")]
 #[wasm_bindgen]
 impl Preprocessor {
     /// Fit the steps of `steps_json` on the rows of `x` (axis: one value per
@@ -544,6 +603,7 @@ impl Preprocessor {
     }
 }
 
+#[cfg(feature = "start")]
 /// Cross-validate the preprocessing chain `steps_json` followed by PLS with
 /// 1..`max_components` latent variables. Leading row-wise steps are applied
 /// to all rows once; later steps are fitted inside every training fold.
@@ -576,6 +636,7 @@ pub fn cross_validate_pipeline(
     .map_err(js_error)
 }
 
+#[cfg(feature = "start")]
 /// Cross-validate the preprocessing chain `steps_json` followed by `model`:
 /// "pls" (1..`max_components` latent variables; `fit_intercept` must be
 /// true), "pcr" (1..`max_components` principal components) or "mlr" (no
@@ -667,12 +728,14 @@ fn mbsd_options(
     })
 }
 
+#[cfg(feature = "extra")]
 /// Moving-block SD of a run of scans. Port of
 /// `patworks.monitoring.movingBlockSD`; NaN `threshold` or `maxGap` means
 /// none, an empty `time` means scan indices.
 #[wasm_bindgen]
 pub struct MbsdOutput(core::mbsd::MbsdResult);
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl MbsdOutput {
     #[wasm_bindgen(getter)]
@@ -714,6 +777,7 @@ impl MbsdOutput {
     }
 }
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen(js_name = movingBlockSD)]
 #[allow(clippy::too_many_arguments)]
 pub fn moving_block_sd(
@@ -742,10 +806,12 @@ pub fn moving_block_sd(
         .map_err(js_error)
 }
 
+#[cfg(feature = "start")]
 /// Incremental moving-block SD: push scans as they arrive.
 #[wasm_bindgen]
 pub struct MbsdStream(core::mbsd::MbsdStream);
 
+#[cfg(feature = "start")]
 #[wasm_bindgen]
 impl MbsdStream {
     #[wasm_bindgen(constructor)]
@@ -796,6 +862,7 @@ impl MbsdStream {
     }
 }
 
+#[cfg(feature = "extra")]
 /// Kennard-Stone or DUPLEX selection. Port of
 /// `patworks.modelSelection.selectSamples`; every index is 0-based.
 #[wasm_bindgen]
@@ -805,6 +872,7 @@ fn indices_u32(values: &[usize]) -> Vec<u32> {
     values.iter().map(|v| *v as u32).collect()
 }
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl SelectionOutput {
     /// Selected rows, ascending.
@@ -856,6 +924,7 @@ impl SelectionOutput {
     }
 }
 
+#[cfg(feature = "extra")]
 /// Pick `count` rows (or groups) of `x` that cover it evenly (`count` a
 /// whole number, taken as f64 so that it cannot wrap). `method` is
 /// "kennard-stone" or "duplex"; `groups` holds one integer code per row, or
@@ -1008,16 +1077,16 @@ impl PlsModel {
     pub fn outliers(
         &self,
         x: &[f64],
-        rows: usize,
+        rows: f64,
         other: &[f64],
-        other_rows: usize,
+        other_rows: f64,
         confidence: f64,
     ) -> Result<OutlierOutput, JsError> {
-        let cols = self.0.x_mean.len();
+        let cols = self.0.x_mean.len() as f64;
         outliers_of(
             core::outliers::Latent::Pls(&self.0),
-            &matrix(x, rows, cols)?,
-            &matrix(other, other_rows, cols)?,
+            &matrix_of(x, rows, cols)?,
+            &matrix_of(other, other_rows, cols)?,
             confidence,
         )
     }
@@ -1029,16 +1098,16 @@ impl PcaModel {
     pub fn outliers(
         &self,
         x: &[f64],
-        rows: usize,
+        rows: f64,
         other: &[f64],
-        other_rows: usize,
+        other_rows: f64,
         confidence: f64,
     ) -> Result<OutlierOutput, JsError> {
-        let cols = self.0.mean.len();
+        let cols = self.0.mean.len() as f64;
         outliers_of(
             core::outliers::Latent::Pca(&self.0),
-            &matrix(x, rows, cols)?,
-            &matrix(other, other_rows, cols)?,
+            &matrix_of(x, rows, cols)?,
+            &matrix_of(other, other_rows, cols)?,
             confidence,
         )
     }
@@ -1293,12 +1362,14 @@ impl MlrModel {
     }
 }
 
+#[cfg(feature = "extra")]
 /// Fitted PLS of one or more responses (IKPLS algorithm 1 or 2). Port of
 /// `patworks.regression.PLS` for q >= 1 responses. Responses cross as a
 /// row-major rows x q matrix.
 #[wasm_bindgen]
 pub struct Pls2Model(core::Pls2);
 
+#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl Pls2Model {
     /// Fit `num_components` latent variables of the rows x `responses`

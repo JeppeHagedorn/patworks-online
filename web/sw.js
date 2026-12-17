@@ -8,6 +8,10 @@
 // own files is stored: imported data and analyses never are.
 
 const PREFIX = "patworks-online:copy:";
+// 2: the engine is two modules, checked against pkg/build.json; a page asks
+// only a worker of this protocol to refresh (an older worker, still active
+// during an upgrade, would save a copy without the extras module).
+const PROTOCOL = 2;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -23,11 +27,17 @@ const ASSETS = [
   "csv.js",
   "jcamp.js",
   "spc.js",
+  "opus.js",
+  "mrspectra.js",
+  "table.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",
   "pkg/patworks_wasm.js",
   "pkg/patworks_wasm_bg.wasm",
+  "pkg/patworks_extra.js",
+  "pkg/patworks_extra_bg.wasm",
+  "pkg/build.json",
   "data/beer.json",
   "data/bench-reference.json",
   "bench.html",
@@ -53,6 +63,25 @@ async function currentCopy() {
 
 let refreshing = null;
 
+/**
+ * The engine's files must all come from one build (the start module and the
+ * extras module are loaded separately and must match): pkg/build.json, written
+ * by tools/build.sh, lists the SHA-256 of each. A refresh that fetched files
+ * of two builds (a deploy in progress, a cache serving files of mixed age) is
+ * refused, and the previous copy is kept.
+ */
+async function checkBuild(bodies) {
+  const body = (path) => bodies.find(([p]) => p === path)?.[2];
+  const manifest = body("pkg/build.json");
+  if (!manifest) return;
+  const { files } = JSON.parse(new TextDecoder().decode(manifest));
+  for (const [name, sha256] of Object.entries(files)) {
+    const bytes = body(`pkg/${name}`);
+    const digest = bytes && Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+    if (digest !== sha256) throw new Error(`pkg/${name} is not from the build pkg/build.json describes (an update is under way; try again later)`);
+  }
+}
+
 /** Fetch every file in full, store them in a new cache, then mark it complete. */
 function refreshAll() {
   refreshing ??= (async () => {
@@ -62,9 +91,10 @@ function refreshAll() {
         if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
         // The whole body before anything is stored.
         const body = await response.arrayBuffer();
-        return [path, new Response(body, { status: 200, headers: response.headers })];
+        return [path, new Response(body, { status: 200, headers: response.headers }), body];
       }),
     );
+    await checkBuild(bodies);
     const name = `${PREFIX}${new Date().toISOString()}`;
     const cache = await caches.open(name);
     try {
@@ -90,8 +120,27 @@ self.addEventListener("install", (event) => {
   event.waitUntil(refreshAll().catch(() => {}).then(() => self.skipWaiting()));
 });
 
+/** The files of this version that a copy lacks (a copy saved by an older worker). */
+async function missingFiles(copy) {
+  const missing = [];
+  for (const path of ASSETS) if (!(await copy.cache.match(path))) missing.push(path);
+  return missing;
+}
+
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  // A copy saved by an older version (or none, if the install's refresh
+  // failed) is refreshed now; the pages are told.
+  event.waitUntil(
+    self.clients.claim().then(async () => {
+      const copy = await currentCopy();
+      if (copy && !(await missingFiles(copy)).length) return;
+      const message = await refreshAll().then(
+        (done) => ({ type: "refreshed", ...done }),
+        (error) => ({ type: "refresh-failed", message: error.message }),
+      );
+      for (const client of await self.clients.matchAll()) client.postMessage(message);
+    }),
+  );
 });
 
 self.addEventListener("message", (event) => {
@@ -106,7 +155,12 @@ self.addEventListener("message", (event) => {
   } else if (event.data?.type === "status") {
     event.waitUntil(
       currentCopy().then(async (copy) =>
-        reply({ type: "status", at: copy ? await (await copy.cache.match(COMPLETE)).text() : null }),
+        reply({
+          type: "status",
+          protocol: PROTOCOL,
+          at: copy ? await (await copy.cache.match(COMPLETE)).text() : null,
+          missing: copy ? await missingFiles(copy) : [],
+        }),
       ),
     );
   }

@@ -20,7 +20,8 @@ Skipped, with the reason recorded in the output:
   * PLS-DA (kind "classification"): multiclass_strings_alg1/alg2,
     binary_numeric, multiclass_centered, one_class. They run
     patworks.classification.PLSDA (class encoding, centroids,
-    probabilities), which is not ported.
+    probabilities); tools/extract_plsda_fixtures.py copies them for
+    tests/plsda_patworks.rs.
 """
 import json
 import pathlib
@@ -60,7 +61,7 @@ def main() -> None:
     for case in models["cases"]:
         if case["kind"] != "regression":
             skipped.append({"name": case["name"],
-                            "reason": "PLS-DA (patworks.classification.PLSDA) is not ported"})
+                            "reason": "PLS-DA (patworks.classification.PLSDA): see plsda_patworks.json"})
             continue
         settings = json.loads(case["optionsJson"])
         entry = {

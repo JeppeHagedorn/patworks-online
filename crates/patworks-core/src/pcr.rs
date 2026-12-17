@@ -55,7 +55,8 @@ pub struct Pcr {
     pub y_mean: f64,
     /// p x A unit loadings (right singular vectors of the scaled block).
     pub x_loadings: Mat,
-    /// n x A calibration scores, `U .* s'`.
+    /// n x A calibration scores, `Z * P`: the centred (scaled) calibration
+    /// rows projected on the loadings (= `U .* s'` to rounding).
     pub x_scores: Mat,
     /// A singular values of the scaled block.
     pub singular_values: Vec<f64>,
@@ -108,7 +109,6 @@ impl Pcr {
             return Err(rank_error(count, rank, options, "calibration predictors"));
         }
         let mut x_loadings = Mat::zeros(p, count);
-        let mut x_scores = Mat::zeros(n, count);
         let mut score_coefficients = Vec::with_capacity(count);
         let mut component_coefficients = Mat::zeros(count, p);
         let mut b = vec![0.0; p];
@@ -129,13 +129,24 @@ impl Pcr {
                 x_loadings.data[j * count + a] = sign * value;
                 b[j] += sign * value * g;
             }
-            for (i, u) in left.iter().enumerate() {
-                x_scores.data[i * count + a] = u * s;
-            }
             component_coefficients
                 .row_mut(a)
                 .copy_from_slice(&linear::original_units(&b, &calibration.x_scale));
             score_coefficients.push(g);
+        }
+        // The scores are the projection Z * P of the centred (scaled)
+        // calibration rows on the fitted loadings, the same arithmetic as
+        // `transform`, so transform(Xcal) reproduces them exactly. PATworks
+        // stores U .* s from LAPACK, which equals Z * P to rounding; the
+        // leading-triplet route's U .* s does not, to the 128 eps n that
+        // regressionInfluence checks (see `influence`).
+        let loadings: Vec<Vec<f64>> = (0..count).map(|a| x_loadings.column(a)).collect();
+        let mut x_scores = Mat::zeros(n, count);
+        for i in 0..n {
+            let row = calibration.z.row(i);
+            for (a, loading) in loadings.iter().enumerate() {
+                x_scores.data[i * count + a] = dot(row, loading);
+            }
         }
         let coef = component_coefficients.row(count - 1).to_vec();
         let intercept = linear::intercept(calibration.y_mean, &calibration.x_mean, &coef);

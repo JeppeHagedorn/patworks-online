@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 later, 29 ported, 11 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -15,6 +15,12 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
+| `AirPLS` | ported | medium | easy |  |
+| `ArPLS` | ported | high | easy |  |
+| `AsLS` | ported | high | easy |  |
+| `BandNormalizer` | ported | medium | easy |  |
+| `EMSC` | ported | high | easy | more design terms than variables refused (TooManyTerms) |
+| `HampelFilter` | ported | medium | easy | transform; despike details not returned |
 | `IndexSelector` | ported | core | easy |  |
 | `IntensityConverter` | ported | medium | easy |  |
 | `LinearBaseline` | ported | low | easy |  |
@@ -25,25 +31,24 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `NonNegativeClip` | ported | low | easy |  |
 | `NorrisWilliamsDerivative` | ported | high | easy |  |
 | `ParetoScaler` | ported | medium | easy |  |
+| `PeakNormalizer` | ported | medium | easy |  |
 | `PolynomialBaseline` | ported | high | easy |  |
 | `RangeNormalizer` | ported | low | easy |  |
 | `RangeSelector` | ported | core | easy |  |
+| `RNV` | ported | medium | easy |  |
+| `RubberbandBaseline` | ported | medium | easy |  |
 | `SavGol` | ported | core | easy |  |
 | `SNV` | ported | core | easy |  |
 | `StandardScaler` | ported | core | easy |  |
 | `VectorNormalizer` | ported | medium | easy |  |
-| `AirPLS` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
-| `ArPLS` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
-| `AsLS` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
+| `WhittakerFilter` | ported | medium | easy | with selectLambda |
 | `BackgroundFit` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `BandNormalizer` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `BEADS` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `BlockScaler` | not yet scheduled | medium | easy |  |
 | `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
 | `ConstantBaseline` | later | low | easy |  |
 | `DirectOrthogonalization` | later | medium | moderate |  |
 | `EISC` | not yet scheduled | low | moderate |  |
-| `EMSC` | planned, batch 5 | high | easy | Baselines and Raman preprocessing |
 | `EPO` | later | high | moderate |  |
 | `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `FeatureModeScaler` | not yet scheduled | low | easy |  |
@@ -51,7 +56,6 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `GaussianSmoother` | not yet scheduled | low | easy |  |
 | `GLSW` | later | high | moderate | external parameter orthogonalisation family, with EPO |
 | `GroupCenter` | not yet scheduled | medium | easy |  |
-| `HampelFilter` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `IModPolyBaseline` | not yet scheduled | medium | easy |  |
 | `LOWESSSmoother` | not yet scheduled | low | easy |  |
 | `MinMaxScaler` | later | low | easy |  |
@@ -60,14 +64,11 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `OPLEC` | not yet scheduled | medium | moderate |  |
 | `OPLSFilter` | later | medium | easy |  |
 | `OSC` | later | medium | moderate |  |
-| `PeakNormalizer` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `PoissonScaler` | not yet scheduled | medium | easy |  |
 | `PQN` | not yet scheduled | medium | easy |  |
 | `PSplineSmoother` | not yet scheduled | low | easy |  |
 | `ReferenceBaseline` | later | medium | easy |  |
 | `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `RNV` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
-| `RubberbandBaseline` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 | `SIMCADerivative` | not yet scheduled | medium | easy |  |
 | `SNIPBaseline` | not yet scheduled | medium | easy |  |
 | `SpectralBandFeatures` | not yet scheduled | medium | easy |  |
@@ -77,7 +78,6 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `VastScaler` | not yet scheduled | low | easy |  |
 | `VSN` | not planned for the browser | medium | hard | bit parity needs MATLAB mrg32k3a randi/randperm. Port the transform-from-fitted-weights only if asked. |
 | `WaveletDenoiser` | not yet scheduled | low | easy |  |
-| `WhittakerFilter` | planned, batch 5 | medium | easy | Baselines and Raman preprocessing |
 
 ## decomposition
 
@@ -104,11 +104,11 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `MLR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `mlr()` in pipelines and crossValidate; no diagnostics (refused), NJobs, score |
 | `PCR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `pcr()` in pipelines, crossValidate with the RMSECV per component, diagnostics as the PCA of X |
 | `bayesianCLS` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
-| `BiasCorrectedRegressor` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `BiasCorrectedRegressor` | ported | high | easy | one response in JS (`pw.biasCorrected`, wrapping any fitted pipeline or correction), q responses in Rust; least-squares and robust, `Input="predictions"`; statistics; `score` (R²); no `diagnostics()` (use `pw.evaluate`) |
 | `CLS` | planned, batch 7 | high | moderate | Identification and mixture analysis |
 | `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `ConsistencyRegressor` | not planned for the browser | low | moderate | optimiser- or MCMC-heavy research methods with no parity. |
-| `correctBias` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `correctBias` | ported | high | easy | `pw.correctBias(model, dataset, options)` |
 | `DomainInvariantPLS` | not yet scheduled | medium | moderate |  |
 | `GaussianProcess` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
@@ -139,7 +139,7 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `KNN` | planned, batch 7 | low | easy | Identification and mixture analysis |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `PLSDA` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
+| `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath, score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; no MissingX, single precision, diagnostics |
 | `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `SIMCA` | planned, batch 7 | high | moderate | Identification and mixture analysis |
 | `SVMDA` | not planned for the browser | medium | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
@@ -148,23 +148,23 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `crossValidate` | partly ported | core | easy | PLS1, PCR or MLR after a preprocessing chain, pooled and per-group scoring |
+| `crossValidate` | partly ported | core | easy | PLS1, PCR or MLR after a preprocessing chain, pooled and per-group scoring; PLS-DA with pooled accuracy, balanced accuracy and MCC per component count |
 | `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); not stratified, holdout, time |
 | `plsPathSearch` | partly ported | core | easy | one recipe, pooled RMSECV, lowest RMSECV; the same component path for PCR |
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
 | `bootstrapPCA` | not yet scheduled | medium | moderate |  |
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
-| `gridSearch` | planned, batch 4 | high | easy | model-selection workflows |
+| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
 | `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
 | `intervalSteps` | not yet scheduled | medium | easy |  |
 | `multiIntervalPLSSearch` | planned, batch 4 | high | moderate | Model-selection workflows |
-| `nestedValidate` | planned, batch 4 | high | easy | Model-selection workflows |
+| `nestedValidate` | partly ported | high | easy | JS `pw.nestedValidate` with any search callback; outer folds from split options; groups kept at both levels (default inner: leave one group out); no `InnerSplitsFcn`, inner `Labels`/`FoldIDs`; inner k-fold on the port's stream |
 | `nextReferenceSample` | not yet scheduled | medium | easy |  |
-| `parameterGrid` | planned, JS track | medium | easy |  |
-| `permutationTest` | planned, batch 4 | high | moderate | Model-selection workflows |
+| `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
+| `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
 | `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
-| `plsdaPathSearch` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `plsdaPathSearch` | partly ported | medium | easy | candidates x counts over fold ids, preprocessing refitted per fold, pooled or mean-fold, weights, ScoreTolerance, ErrorAction, refit; JS `pw.plsdaPathSearch`; no scoring callbacks, stratified or partial splits, Groups check, metadata |
 | `plsSelectionWorkflow` | not yet scheduled | low | easy |  |
 | `randomSearch` | not yet scheduled | low | easy |  |
 | `reconstructScreenedPipeline` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
@@ -174,7 +174,7 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `screenPLSDA` | not yet scheduled | medium | moderate |  |
 | `selectAssayBatch` | not yet scheduled | low | moderate |  |
 | `selectionStability` | not yet scheduled | medium | easy |  |
-| `stepGrid` | not yet scheduled | medium | easy |  |
+| `stepGrid` | ported | medium | easy | JS `pw.stepGrid` (factory or step name, `filter`), equivalent Savitzky-Golay filters dropped |
 
 ## validation
 
@@ -191,15 +191,15 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `accuracy / balancedAccuracy / confusionMatrix` | not yet scheduled | medium | easy |  |
-| `classificationReport` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `accuracy / balancedAccuracy / confusionMatrix` | ported | medium | easy | SampleWeights, ClassOrder, numeric or text labels; JS `pw.accuracy`, `pw.balancedAccuracy`, `pw.confusionMatrix`, `pw.classificationScore` |
+| `classificationReport` | ported | medium | easy | labels (not assigned included) and membership matrices; JS `pw.classificationReport` |
 | `detectionPerformance` | not yet scheduled | low | easy |  |
-| `evaluate / definition` | partly ported | core | easy | every regression metric with SampleWeights, scoring by group (pooled, equal-group, mean-group); definition complete. Classification metrics (accuracy, balancedAccuracy, mcc) not computed: they come with those functions |
+| `evaluate / definition` | ported | core | easy | every regression metric with SampleWeights, scoring by group (pooled, equal-group, mean-group); the classification metrics with SampleWeights and ClassOrder (JS `pw.evaluate` of class predictions, `pw.classificationScore`); definition complete |
 | `limitOfDetection` | later | medium | easy |  |
-| `matthewsCorrelation` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `matthewsCorrelation` | ported | medium | easy | Gorodkin's R_K, NaN when undefined, ClassMCC; JS `pw.matthewsCorrelation`, `pw.classificationScore` |
 | `pairedClassifierComparison` | not yet scheduled | low | easy |  |
 | `pairedModelComparison` | later | high | easy |  |
-| `randomizationTest` | planned, batch 4 | high | easy | Model-selection workflows |
+| `randomizationTest` | ported | high | easy | exact and random sign patterns on MATLAB's `mt19937ar`, groups, loss, tail; several responses in Rust, one in JS `pw.randomizationTest` |
 | `regressionStatistics` | ported | core | easy | all outputs, bootstrap on MATLAB's mt19937ar stream |
 | `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; one response in JavaScript, matrices in Rust |
 | `spectralDistance` | not yet scheduled | medium | easy |  |
@@ -213,8 +213,8 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `VIPSelector` | partly ported | high | easy | PLS1; JS `fitted.vip()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
 | `CARSSelector` | later | high | moderate |  |
 | `CovSelSelector` | not yet scheduled | medium | easy |  |
-| `FoldPLSSelector` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
-| `IntervalPLSSelector` | planned, batch 4 | high | easy | with intervalPLSSearch |
+| `FoldPLSSelector` | partly ported | high | easy | pipeline step `pw.foldPLSSelector`, refitted in every fold; vip, sr, coefficient, Threshold/TopK; PLS1 supporting model given as `supportModel: pls()`; no PLS-DA, RobustPLS/HuberPLS, `ModelFactory` |
+| `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold; `ModelOptions` takes `Scale` only; `components` as `Components` (a number is that count alone) |
 | `MCUVESelector` | later | medium | moderate |  |
 | `RecursivePLSSelector` | not yet scheduled | medium | easy |  |
 | `SPASelector` | not yet scheduled | medium | easy |  |
@@ -227,21 +227,21 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | `HotellingT2` | ported | core | easy | prediction and calibration limits; PCA, PLS, PLS2, PCR (with intercept); page outlier panel |
 | `Leverage` | ported | medium | easy | PCA, PLS, PLS2, PCR (with intercept) |
 | `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; page outlier panel |
-| `CooksDistance` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | later | high | moderate |  |
 | `OneClassSVM` | not planned for the browser | low | hard | a large SMO port for low PAT value. T2/Q covers novelty detection. |
-| `scoreEllipse` | planned, batch 2 | medium | easy | Outlier diagnostics and limits |
-| `StudentizedResiduals` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `scoreEllipse` | ported | medium | easy | one or two components, points; JS `pw.scoreEllipse()`; curve may start at another point (eigenvector signs) |
+| `StudentizedResiduals` | ported | high | easy | PLS, one or more responses; JS `fitted.studentizedResiduals()` |
 
 ## diagnostics
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `latentDiagnostics` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
+| `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (robust models not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics` |
 | `modelContributions` | later | high | easy |  |
 | `plsInnerRelations` | later | medium | easy |  |
-| `regressionInfluence` | planned, batch 2 | high | easy | Outlier diagnostics and limits |
-| `sampleDiagnostics` | planned, batch 2 | core | easy | Outlier diagnostics and limits |
+| `regressionInfluence` | ported | high | easy | conditional and refit with RefitRows; MLR, PCR, PLS; no NJobs or metadata; JS `fitted.regressionInfluence()` |
+| `sampleDiagnostics` | partly ported | core | easy | PLS and PCR (PLS-DA, RobustPLS, KernelPLS not ported); ids instead of SampleID/Occurrence, no Unavailable tables; JS `fitted.sampleDiagnostics()` |
 | `sampleDiagnosticsSupport` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `summarizeWorkflow` | not yet scheduled | medium | easy |  |
 
@@ -250,13 +250,13 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `movingBlockSD` | ported | high | easy |  |
-| `alignMeasurements` | planned, batch 6 | high | easy | process data alignment, with the monitoring batch |
-| `BatchMonitor` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
-| `kalmanFilter` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
-| `kalmanModel` | planned, batch 6 | medium | easy | Calibration transfer and process monitoring |
+| `alignMeasurements` | ported | high | easy | JS `pw.alignMeasurements`; numbers or Dates as times, no durations |
+| `BatchMonitor` | ported | high | easy | JS `pw.batchMonitor`, with a spectrum-by-spectrum stream; axis checked by equality (no FeatureSchema units) |
+| `kalmanFilter` | ported | medium | easy | JS `pw.kalmanFilter`, `pw.kalmanStream`; F(dt), Q(dt) as JavaScript functions |
+| `kalmanModel` | ported | medium | easy | JS `pw.kalmanModel` |
 | `kernelTwoSampleTest` | not yet scheduled | medium | easy |  |
 | `replayReferenceRun` | not yet scheduled | medium | easy |  |
-| `ResidualControlChart` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `ResidualControlChart` | ported | high | easy | JS `pw.residualControlChart`, with a check-by-check stream |
 | `traceRunPrediction` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `variogram` | not yet scheduled | medium | easy |  |
 
@@ -266,17 +266,17 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 |---|---|---|---|---|
 | `CanonicalCorrelationTransfer` | not yet scheduled | medium | easy |  |
 | `checkMetadataFunction` | not yet scheduled | low | easy |  |
-| `DirectStandardization` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `DirectStandardization` | ported | high | easy | `BackgroundCorrection`; JS `pw.directStandardization().fit({ primary, secondary })`; refuses a fit without the primary standards (PATworks: identity) |
 | `DynamicOrthogonalProjection` | not yet scheduled | medium | easy |  |
 | `LoadingSpaceStandardization` | not yet scheduled | medium | easy |  |
 | `MetadataFunctionTransformer` | not yet scheduled | medium | easy |  |
-| `PiecewiseDirectStandardization` | planned, batch 6 | core | easy | Calibration transfer and process monitoring |
+| `PiecewiseDirectStandardization` | ported | core | easy | every option, double-window pooling, through-origin maps, the unstable-window warning; coefficients always in band form (`Storage` recorded only) |
 | `PiecewiseSpectralRegistration` | not yet scheduled | medium | easy |  |
 | `SpectralRegistration` | not yet scheduled | medium | easy |  |
-| `SpectralSpaceTransform` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
-| `subtractReference / divideByReference / scaleByFactor / addOffset` | not yet scheduled | medium | easy |  |
+| `SpectralSpaceTransform` | ported | high | easy | `WithMean`, `WithStd`; JS `pw.spectralSpaceTransform()` |
+| `subtractReference / divideByReference / scaleByFactor / addOffset` | ported | medium | easy | JavaScript (`pw.subtractReference` and the like) on datasets; not through `MetadataFunctionTransformer` |
 | `TransferOrthogonalProjection` | not yet scheduled | medium | easy |  |
-| `XAxisInterpolator` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `XAxisInterpolator` | ported | high | easy | linear, cubic (not-a-knot), pchip, fills, descending and per-row axes; JS `pw.interpolateAxis`; no `NJobs` |
 
 ## io
 
@@ -284,11 +284,11 @@ Summary: 76 not yet scheduled, 54 planned, 48 not planned for the browser, 25 la
 |---|---|---|---|---|
 | `readJCAMP` | ported | high | easy | `pw.datasets.fromJCAMP` (`web/jcamp.js`); the page opens JCAMP-DX files with a reference table |
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
-| `FeatureSchema` | planned, batch 6 | high | easy | Calibration transfer and process monitoring |
+| `FeatureSchema` | later | high | easy | checks axis, order and units and never aligns: not needed for transfer, and the API already refuses any other axis exactly |
 | `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX and SPC (`fromCSV`, `fromJCAMP`, `fromSPC`, `stack`, `withReferences` for a reference table); the page opens all three |
-| `readMRSpectra` | planned, JS track | medium | easy |  |
-| `readOPUS` | planned, JS track | high | easy |  |
-| `readTable` | planned, JS track | core | easy |  |
+| `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; from code (not yet opened by the page) |
+| `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; from code (not yet opened by the page) |
+| `readTable` | partly ported | core | easy | `pw.datasets.fromTable` (`web/table.js`): CSV/TSV/TXT text, SpectraColumns, SampleIDColumn, one response, MetadataColumns (per-row `samples`), Role and group columns; no Excel workbooks or MATLAB tables, one response per dataset |
 
 ## detection
 

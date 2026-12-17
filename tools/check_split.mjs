@@ -1,0 +1,259 @@
+#!/usr/bin/env node
+// The engine's two modules (start, and extras loaded on first use) behave as
+// one module did:
+//
+// 1. Diagnostics describe the fitted model, whatever the caller changes
+//    afterwards (the steps it fitted from, fitted.calibration.X): the
+//    extras module rebuilds the model from its state, it does not refit.
+// 2. An API call reads its arguments when it is made: a fitted pipeline
+//    disposed right after a diagnostics call, or data the caller overwrites
+//    right after any call, do not change its result, also while the extras
+//    module is still loading.
+// 3. Extras from another build are refused with a message that says what
+//    to do.
+//
+// Every case runs on a fresh copy of patworks.js (its own extras state), so
+// the first call of each finds the extras module not yet loaded.
+//
+//   node tools/check_split.mjs
+
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+
+const root = new URL("..", import.meta.url);
+const startBytes = readFileSync(new URL("web/pkg/patworks_wasm_bg.wasm", root));
+const extraBytes = readFileSync(new URL("web/pkg/patworks_extra_bg.wasm", root));
+let failures = 0;
+let instances = 0;
+const check = (name, ok, detail = "") => {
+  if (!ok) failures++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `  (${detail})` : ""}`);
+};
+
+/** A fresh patworks.js (its own extras state), loaded. */
+async function fresh(options = {}) {
+  const pw = await import(new URL(`web/patworks.js?split-check=${instances++}`, root));
+  await pw.load({ module: startBytes, ...options });
+  return pw;
+}
+
+const json = JSON.parse(readFileSync(new URL("web/data/beer.json", root), "utf8"));
+const hash = (value) =>
+  createHash("sha256")
+    .update(JSON.stringify(value, (key, x) => (ArrayBuffer.isView(x) ? Array.from(x, (v) => (Object.is(v, -0) ? "-0" : Number.isNaN(v) ? "NaN" : v)) : typeof x === "number" && !Number.isFinite(x) ? String(x) : x)))
+    .digest("hex")
+    .slice(0, 16);
+/** A result without engine handles, for hashing. */
+const plain = (r) => {
+  if (r === null || typeof r !== "object" || ArrayBuffer.isView(r)) return r;
+  if (Array.isArray(r)) return r.map(plain);
+  const out = {};
+  for (const [k, v] of Object.entries(r)) {
+    if (["model", "preprocessor", "handle", "bestEstimator", "estimator"].includes(k) || typeof v === "function") continue;
+    out[k] = plain(v);
+  }
+  return out;
+};
+
+// ---------------------------------------------------------------- 1
+console.log("Diagnostics describe the fitted model:");
+{
+  const pw = await fresh();
+  const beer = pw.datasets.fromJSON(json);
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  const diagnose = async (f) => ({
+    influence: hash(await f.regressionInfluence(cal)),
+    studentized: f.modelType === "pls1" ? hash(await f.studentizedResiduals(cal, { dataset: test })) : null,
+    latent: f.modelType === "mlr" ? null : hash(await f.latentDiagnostics(undefined, { test })),
+    samples: f.modelType === "mlr" ? null : hash(await f.sampleDiagnostics(beer)),
+  });
+  for (const model of [pw.pls({ components: 4 }), pw.pcr({ components: 4 }), pw.mlr()]) {
+    const select = model.op === "mlr" ? [pw.selectFeatures({ features: [10, 200, 400, 600, 800] })] : [];
+    // Steps as a recipe gives them: plain objects the caller may reuse.
+    const steps = JSON.parse(JSON.stringify([pw.snv(), ...select, model]));
+    const fitted = await pw.pipeline(...steps).fit(cal);
+    const twin = await pw.pipeline(...JSON.parse(JSON.stringify(steps))).fit(cal);
+    const reference = await diagnose(twin);
+    // The caller tries another variant with the same objects.
+    if (model.op !== "mlr") steps[steps.length - 1].components = 2;
+    steps[steps.length - 1].scale = true;
+    const after = await diagnose(fitted);
+    check(`${model.op}: diagnostics after the caller changed the steps equal those of the model as fitted`, JSON.stringify(after) === JSON.stringify(reference), JSON.stringify(after));
+    // fitted.calibration.X is the pipeline's public copy of its preprocessed
+    // rows (latentDiagnostics() of its own rows and outliers() read it); the
+    // model's diagnostics of given rows do not.
+    fitted.calibration.X.fill(0.5, 0, 50);
+    const written = { ...(await diagnose(fitted)), latent: reference.latent };
+    check(`${model.op}: regressionInfluence, studentizedResiduals and sampleDiagnostics after a write into calibration.X are unchanged`, JSON.stringify(written) === JSON.stringify(reference), JSON.stringify(written));
+  }
+}
+
+// ---------------------------------------------------------------- 2
+console.log("\nCalls read their arguments when made:");
+{
+  // a. dispose() right after a diagnostics call (the try/finally pattern).
+  for (const [name, call] of [
+    ["regressionInfluence", (f, cal) => f.regressionInfluence(cal)],
+    ["cooksDistance", (f, cal) => f.cooksDistance(cal)],
+    ["studentizedResiduals", (f, cal) => f.studentizedResiduals(cal)],
+    ["latentDiagnostics", (f) => f.latentDiagnostics()],
+    ["sampleDiagnostics", (f, cal) => f.sampleDiagnostics(cal)],
+  ]) {
+    const pw = await fresh();
+    const cal = pw.datasets.fromJSON(json).role("calibration");
+    const reference = hash(await call(await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal), cal));
+    const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+    let outcome;
+    try {
+      const pending = (() => {
+        try {
+          return call(fitted, cal);
+        } finally {
+          fitted.dispose();
+        }
+      })();
+      outcome = hash(await pending);
+    } catch (error) {
+      outcome = `${error.code}: ${error.message}`;
+    }
+    check(`${name}, then dispose() at once: the result of the model as it was`, outcome === reference, outcome);
+  }
+
+  // b. The caller overwrites its data right after the call.
+  const cases = [
+    ["Pipeline.fit with a FoldPLS selector", (pw, ds) => pw.pipeline(pw.snv(), pw.foldPLSSelector({ supportModel: pw.pls({ components: 3 }) }), pw.pls({ components: 2 })).fit(ds)],
+    ["crossValidate with a FoldPLS selector", (pw, ds) => pw.crossValidate(pw.pipeline(pw.snv(), pw.foldPLSSelector({ supportModel: pw.pls({ components: 3 }) }), pw.pls({ components: 2 })), ds, { method: "venetian", folds: 5 })],
+    ["selectSamples", (pw, ds) => pw.selectSamples(ds, { count: 10 })],
+    ["regressionStatistics", (pw, ds) => pw.regressionStatistics(ds.y, ds.X.subarray(0, ds.rows))],
+    ["gridSearch", (pw, ds) => pw.gridSearch((p) => pw.pipeline(pw.snv(), pw.pls({ components: p.components })), { components: [2, 3] }, ds, { method: "venetian", folds: 4 })],
+    ["permutationTest", (pw, ds) => pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 2 })), ds, { numPermutations: 5, cv: { method: "venetian", folds: 4 } })],
+    ["randomizationTest", (pw, ds) => pw.randomizationTest(ds.y, ds.X.subarray(0, ds.rows), ds.X.subarray(ds.rows, 2 * ds.rows), { numPermutations: 99 })],
+    ["intervalPLSSearch", (pw, ds) => pw.intervalPLSSearch(ds, { width: 200, components: [1, 2, 3], steps: [pw.snv()], folds: 4 })],
+    ["scoreEllipse", (pw, ds) => pw.scoreEllipse({ X: ds.X.subarray(0, 2 * ds.rows), rows: ds.rows, cols: 2 })],
+    ["movingBlockSD", (pw, ds) => pw.movingBlockSD({ X: ds.X, rows: ds.rows, cols: ds.cols }, { blockSize: 5, threshold: 0.002, consecutive: 3 })],
+    ["batchMonitor fit", (pw, ds) => pw.batchMonitor({ numComponents: 2, confidence: 0.99, preprocessing: [pw.msc()] }).fit(ds)],
+    ["directStandardization fit", (pw, ds, other) => pw.directStandardization().fit({ primary: ds, secondary: other })],
+    ["plsda fit", (pw, ds) => pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(new pw.Dataset({ ...ds, classes: Array.from(ds.y, (v) => (v > 12 ? "high" : "low")) }))],
+  ];
+  for (const [name, call] of cases) {
+    const outcome = async (overwrite) => {
+      const pw = await fresh();
+      const cal = pw.datasets.fromJSON(json).role("calibration");
+      const ds = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X), y: Float64Array.from(cal.y) });
+      const other = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => v * 1.01 + 1e-3 * (k % 7)), y: Float64Array.from(cal.y) });
+      const pending = call(pw, ds, other);
+      if (overwrite) {
+        for (const d of [ds, other]) {
+          d.X.reverse();
+          d.y.reverse();
+        }
+      }
+      try {
+        return hash(plain(await pending));
+      } catch (error) {
+        return `${error.code}: ${error.message}`;
+      }
+    };
+    const [calm, overwritten] = [await outcome(false), await outcome(true)];
+    check(`${name}: the same result when the caller overwrites its data right after the call`, calm === overwritten && !calm.includes(":"), `${calm} / ${overwritten}`);
+  }
+
+  // c. The caller changes the steps a pipeline was built from, or the
+  //    predictions it passed, right after the call.
+  const later = [
+    [
+      "Pipeline.fit with a FoldPLS selector, steps changed after the call",
+      (pw, cal) => {
+        const steps = JSON.parse(JSON.stringify([pw.snv(), pw.foldPLSSelector({ topK: 50 }), pw.pls({ components: 3 })]));
+        const pending = pw.pipeline(...steps).fit(cal);
+        return [pending, () => ((steps[1].topK = 10), (steps[2].components = 1))];
+      },
+      (f) => ({ components: f.components, coef: f.coef }),
+    ],
+    [
+      "plsda fit, steps changed after the call",
+      (pw, cal) => {
+        const steps = JSON.parse(JSON.stringify([pw.snv(), pw.plsda({ components: 3 })]));
+        const pending = pw.pipeline(...steps).fit(new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v > 12 ? "high" : "low")) }));
+        return [pending, () => (steps[1].components = 1)];
+      },
+      (f) => ({ components: f.components }),
+    ],
+    [
+      "regressionStatistics of predictions overwritten after the call",
+      async (pw, cal, test) => {
+        const predicted = await (await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal)).predict(test);
+        return [pw.regressionStatistics(test, predicted), () => predicted.values.fill(0)];
+      },
+      (r) => r,
+    ],
+    [
+      "randomizationTest of predictions overwritten after the call",
+      async (pw, cal, test) => {
+        const a = await (await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal)).predict(test);
+        const b = await (await pw.pipeline(pw.msc(), pw.pls({ components: 2 })).fit(cal)).predict(test);
+        return [pw.randomizationTest(test, a, b, { numPermutations: 99 }), () => a.values.reverse()];
+      },
+      (r) => r,
+    ],
+  ];
+  for (const [name, start, read] of later) {
+    const outcome = async (change) => {
+      const pw = await fresh();
+      const beer = pw.datasets.fromJSON(json);
+      const [pending, mutate] = await start(pw, beer.role("calibration"), beer.role("test"));
+      if (change) mutate();
+      try {
+        return hash(plain(read(await pending)));
+      } catch (error) {
+        return `${error.code}: ${error.message}`;
+      }
+    };
+    const [calm, changed] = [await outcome(false), await outcome(true)];
+    check(`${name}: the same result`, calm === changed && !calm.includes(":"), `${calm} / ${changed}`);
+  }
+  {
+    // Variants of one recipe, fitted concurrently while the extras load.
+    const pw = await fresh();
+    const cal = pw.datasets.fromJSON(json).role("calibration");
+    const steps = JSON.parse(JSON.stringify([pw.snv(), pw.foldPLSSelector({ topK: 50 }), pw.pls({ components: 1 })]));
+    const fits = [];
+    for (const components of [1, 2, 3]) {
+      steps[2].components = components;
+      fits.push(pw.pipeline(...steps).fit(cal));
+    }
+    const fitted = (await Promise.all(fits)).map((f) => f.components).join(",");
+    check("three variants of one recipe fitted concurrently keep their component counts", fitted === "1,2,3", fitted);
+  }
+}
+
+// ---------------------------------------------------------------- 3
+console.log("\nModules of two builds:");
+{
+  // The extras module with another source id: the id is a 16-digit literal
+  // in its data, replaced here by another.
+  const sourceId = (await import(new URL("web/pkg/patworks_wasm.js", root))).sourceId();
+  const other = Buffer.from(extraBytes);
+  const at = other.indexOf(Buffer.from(sourceId));
+  check("the extras module carries the start module's source id", at >= 0);
+  other.write("0123456789abcdef".split("").reverse().join(""), at, "latin1");
+  // The bindings of a module load once per process, so the mixed pair is
+  // checked in a child process.
+  const { execFileSync } = await import("node:child_process");
+  const { writeFileSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(`${tmpdir()}/patworks-split-`);
+  writeFileSync(`${dir}/extra.wasm`, other);
+  const probe = `const pw = await import(${JSON.stringify(new URL("web/patworks.js", root).href)});
+const { readFileSync } = await import("node:fs");
+await pw.load({ module: readFileSync(${JSON.stringify(new URL("web/pkg/patworks_wasm_bg.wasm", root).pathname)}), extra: readFileSync(${JSON.stringify(`${dir}/extra.wasm`)}) });
+try { await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6]); console.log("no error"); } catch (e) { console.log(e.code + " " + e.message); }
+console.log(pw.metricDefinition("rmse").direction);`;
+  const out = execFileSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" }).trim().split("\n");
+  check("an extras module of another build is refused, saying it is another build and to reload while online", /^ENGINE_FAILED .*another build.*Reload the page while online/.test(out[0]), out[0]);
+  check("…and the start module keeps working", out[1] === "minimize", out[1]);
+}
+
+console.log(failures ? `\n${failures} check(s) failed.` : "\nSplit checks passed.");
+process.exit(failures ? 1 : 0);

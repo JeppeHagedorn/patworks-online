@@ -2773,6 +2773,118 @@ const swSource = readFileSync(join(web, "sw.js"), "utf8");
 const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/,\s*\]/, "]"));
 const served = listFiles(web).filter((file) => file !== "sw.js").sort();
 check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
+// A refresh that gets the engine's two modules from different builds (a
+// deploy in progress, a cache serving files of mixed age) is refused: the
+// files must match pkg/build.json, and no copy is marked complete.
+{
+  const mixedContext = await browser.newContext();
+  const mixed = await mixedContext.newPage();
+  const extra = readFileSync(join(web, "pkg/patworks_extra_bg.wasm"));
+  await mixedContext.route("**/pkg/patworks_extra_bg.wasm", (route) =>
+    route.fulfill({ status: 200, contentType: "application/wasm", body: Buffer.concat([extra, Buffer.from([0])]) }),
+  );
+  await mixed.goto(`${origin}/patworks-online/?lv=4`);
+  await mixed.waitForFunction(() => /could not be updated/.test(document.getElementById("offline-status").textContent), null, { timeout: 30000 });
+  check(
+    "offline: a refresh with engine files of two builds is refused, and no copy is saved",
+    [
+      /patworks_extra_bg\.wasm is not from the build/.test(await mixed.textContent("#offline-status")),
+      await mixed.evaluate(async () => {
+        for (const name of await caches.keys()) if (await (await caches.open(name)).match("__complete__")) return "complete copy saved";
+        return "no complete copy";
+      }),
+    ],
+    [true, "no complete copy"],
+  );
+  await mixedContext.close();
+}
+// The upgrade from the single-module version, whose worker (its sw.js is
+// tools/fixtures/sw_before_split.js) holds the offline copy: on the first
+// visit of this version the extras module fails to download once. The old
+// worker, still active, must not be asked to refresh (it would save a copy
+// without the extras); the new worker sees that the copy lacks files; the
+// page and patworks.js say so offline; the next online visit completes it.
+{
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(`upgrade: ${error.message}`));
+  const runScript = async (code) => {
+    await page.fill("#script", code);
+    await page.click("#script-run");
+    await page.waitForFunction(() => /^(Done|Stopped|Error|Failed)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+    return page.textContent("#script-output");
+  };
+  const workerStatus = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const listen = ({ data }) => {
+            if (data?.type !== "status") return;
+            navigator.serviceWorker.removeEventListener("message", listen);
+            resolve(data);
+          };
+          navigator.serviceWorker.addEventListener("message", listen);
+          navigator.serviceWorker.controller?.postMessage({ type: "status" });
+          setTimeout(() => resolve(null), 3000);
+        }),
+    );
+  const statistics = 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);';
+  // 1. The single-module version saves its copy.
+  const oldWorker = readFileSync(join(root, "tools/fixtures/sw_before_split.js"));
+  await context.route("**/patworks-online/sw.js", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: oldWorker }));
+  await page.goto(`${origin}/patworks-online/?lv=4`);
+  await page.waitForFunction(async () => {
+    for (const name of await caches.keys()) if (await (await caches.open(name)).match("__complete__")) return true;
+    return false;
+  }, null, { timeout: 30000, polling: 250 });
+  // 2. This version deploys; its extras module fails to download once.
+  await context.unroute("**/patworks-online/sw.js");
+  await context.route("**/pkg/patworks_extra_bg.wasm", (route) => route.fulfill({ status: 503, body: "" }));
+  await page.reload();
+  // The browser checks sw.js for an update (as it does on navigation). In
+  // CI's Chromium the first update() right after the route change can fail
+  // ("Not found"); retry a few times, as a browser re-checks on later loads.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const outcome = await page.evaluate(async () => {
+      try {
+        await (await navigator.serviceWorker.getRegistration())?.update();
+        return "ok";
+      } catch (error) {
+        return String(error?.message ?? error);
+      }
+    });
+    if (outcome === "ok") break;
+    await page.waitForTimeout(500);
+    if (attempt % 3 === 2) await page.reload();
+  }
+  let status = null;
+  for (let k = 0; k < 60 && !(status?.protocol >= 2); k++) {
+    await page.waitForTimeout(500);
+    status = await workerStatus();
+  }
+  check(
+    "upgrade: the new worker takes over and sees that the old copy lacks the extras files",
+    { protocol: status?.protocol, missing: ["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].filter((file) => !status?.missing?.includes(file)) },
+    { protocol: 2, missing: [] },
+  );
+  // 3. Offline: the page and patworks.js say what is missing.
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
+  await page.waitForFunction(() => /lacks \d+ files/.test(document.getElementById("offline-status").textContent), null, { timeout: 15000 });
+  check("upgrade: offline, the page says the copy lacks files and which functions are unavailable", /extras module.*unavailable/.test(await page.textContent("#offline-status")), true);
+  check("upgrade: offline, a script needing the extras says they are not in the offline copy", /not available offline here/.test(await runScript(statistics)), true);
+  // 4. The next online visit completes the copy; offline, the extras work.
+  await context.setOffline(false);
+  await context.unroute("**/pkg/patworks_extra_bg.wasm");
+  await page.reload();
+  await page.waitForFunction(() => /Offline copy of this build saved/.test(document.getElementById("offline-status").textContent), null, { timeout: 30000 });
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
+  check("upgrade: after one online visit the copy is complete and the extras work offline", (await runScript(statistics)).trim(), "1");
+  await context.close();
+}
 const offlineContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
 const offline = await offlineContext.newPage();
 offline.on("pageerror", (error) => errors.push(`offline: ${error.message}`));
@@ -2819,6 +2931,12 @@ await offline.fill("#script", 'const pw = await import("./patworks.js"); await p
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
 check("offline: a script runs and reads the study with no network", await offline.locator("#script-output pre").first().textContent(), "60");
+// regressionStatistics is in the engine's extras module, loaded on first use:
+// from the offline copy here.
+await offline.fill("#script", 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);');
+await offline.locator("#script-run").tap();
+await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check("offline: a script loads the engine's extras module from the copy", await offline.locator("#script-output pre").first().textContent(), "1");
 // Online, but the server answers 503 (an outage): the copy answers instead.
 await offlineContext.setOffline(false);
 serverDown = true;
