@@ -158,6 +158,74 @@ console.log("\nCalls read their arguments when made:");
     const [calm, overwritten] = [await outcome(false), await outcome(true)];
     check(`${name}: the same result when the caller overwrites its data right after the call`, calm === overwritten && !calm.includes(":"), `${calm} / ${overwritten}`);
   }
+
+  // c. The caller changes the steps a pipeline was built from, or the
+  //    predictions it passed, right after the call.
+  const later = [
+    [
+      "Pipeline.fit with a FoldPLS selector, steps changed after the call",
+      (pw, cal) => {
+        const steps = JSON.parse(JSON.stringify([pw.snv(), pw.foldPLSSelector({ topK: 50 }), pw.pls({ components: 3 })]));
+        const pending = pw.pipeline(...steps).fit(cal);
+        return [pending, () => ((steps[1].topK = 10), (steps[2].components = 1))];
+      },
+      (f) => ({ components: f.components, coef: f.coef }),
+    ],
+    [
+      "plsda fit, steps changed after the call",
+      (pw, cal) => {
+        const steps = JSON.parse(JSON.stringify([pw.snv(), pw.plsda({ components: 3 })]));
+        const pending = pw.pipeline(...steps).fit(new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v > 12 ? "high" : "low")) }));
+        return [pending, () => (steps[1].components = 1)];
+      },
+      (f) => ({ components: f.components }),
+    ],
+    [
+      "regressionStatistics of predictions overwritten after the call",
+      async (pw, cal, test) => {
+        const predicted = await (await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal)).predict(test);
+        return [pw.regressionStatistics(test, predicted), () => predicted.values.fill(0)];
+      },
+      (r) => r,
+    ],
+    [
+      "randomizationTest of predictions overwritten after the call",
+      async (pw, cal, test) => {
+        const a = await (await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal)).predict(test);
+        const b = await (await pw.pipeline(pw.msc(), pw.pls({ components: 2 })).fit(cal)).predict(test);
+        return [pw.randomizationTest(test, a, b, { numPermutations: 99 }), () => a.values.reverse()];
+      },
+      (r) => r,
+    ],
+  ];
+  for (const [name, start, read] of later) {
+    const outcome = async (change) => {
+      const pw = await fresh();
+      const beer = pw.datasets.fromJSON(json);
+      const [pending, mutate] = await start(pw, beer.role("calibration"), beer.role("test"));
+      if (change) mutate();
+      try {
+        return hash(plain(read(await pending)));
+      } catch (error) {
+        return `${error.code}: ${error.message}`;
+      }
+    };
+    const [calm, changed] = [await outcome(false), await outcome(true)];
+    check(`${name}: the same result`, calm === changed && !calm.includes(":"), `${calm} / ${changed}`);
+  }
+  {
+    // Variants of one recipe, fitted concurrently while the extras load.
+    const pw = await fresh();
+    const cal = pw.datasets.fromJSON(json).role("calibration");
+    const steps = JSON.parse(JSON.stringify([pw.snv(), pw.foldPLSSelector({ topK: 50 }), pw.pls({ components: 1 })]));
+    const fits = [];
+    for (const components of [1, 2, 3]) {
+      steps[2].components = components;
+      fits.push(pw.pipeline(...steps).fit(cal));
+    }
+    const fitted = (await Promise.all(fits)).map((f) => f.components).join(",");
+    check("three variants of one recipe fitted concurrently keep their component counts", fitted === "1,2,3", fitted);
+  }
 }
 
 // ---------------------------------------------------------------- 3

@@ -2656,23 +2656,33 @@ async function registerOffline() {
   const time = (iso) => new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
   const standalone = window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
   const where = standalone ? "this Home Screen app" : "this browser";
-  navigator.serviceWorker.addEventListener("message", ({ data }) => {
+  let refreshAsked = false;
+  navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
     if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
     else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
-      status.textContent = data.at
-        ? `Offline copy in ${where} from ${time(data.at)}.`
-        : navigator.onLine
-          ? "Saving an offline copy…"
-          : `No offline copy in ${where} yet: open it once with a network.`;
+      status.textContent = data.missing?.length
+        ? `The offline copy in ${where} is from an earlier version and lacks ${data.missing.length} files of this one: offline, the functions in the engine's extras module (diagnostics, workflows, PLS-DA, interval searches, transfer, monitoring models, sample selection, regression statistics) are unavailable until it is updated with a network.`
+        : data.at
+          ? `Offline copy in ${where} from ${time(data.at)}.`
+          : navigator.onLine
+            ? "Saving an offline copy…"
+            : `No offline copy in ${where} yet: open it once with a network.`;
+      // Only a worker of this version refreshes: an older one, still active
+      // while this version installs, would save a copy of the wrong files.
+      if (data.protocol >= 2 && navigator.onLine && !refreshAsked) {
+        refreshAsked = true;
+        source?.postMessage({ type: "refresh" });
+      }
     }
   });
+  // The new worker takes over once installed: ask it.
+  navigator.serviceWorker.addEventListener("controllerchange", () => navigator.serviceWorker.controller?.postMessage({ type: "status" }));
   try {
     const registration = await navigator.serviceWorker.register("sw.js");
     await navigator.serviceWorker.ready;
     const worker = registration.active ?? navigator.serviceWorker.controller;
     worker?.postMessage({ type: "status" });
-    if (navigator.onLine) worker?.postMessage({ type: "refresh" });
   } catch {
     status.textContent = "";
   }

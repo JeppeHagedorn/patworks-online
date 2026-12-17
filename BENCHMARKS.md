@@ -308,7 +308,11 @@ opt-level 3 module); with lazy compilation off in Node, 14 ms against 26 ms.
 The extras module compiles in about 3 ms (20 ms eagerly). The offline copy
 stores both (installing it downloads 561 kB gzipped instead of 481 kB), and
 sw.js stores a copy only when every engine file matches `pkg/build.json`, so
-a refresh during a deploy never saves modules of two builds.
+a refresh during a deploy never saves modules of two builds. The page asks only a worker of this
+version to refresh (an older worker, still active during the upgrade, would
+save a copy without the extras); the new worker refreshes a copy that lacks
+any of its files when it activates, and until that succeeds the page and
+`patworks.js` say offline which functions are unavailable.
 
 The diagnostics run in the extras module on the fitted model rebuilt there
 from its state (`state()` in the start module, `fromState()` in the extras;

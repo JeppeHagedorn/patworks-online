@@ -132,7 +132,14 @@ function extras() {
   })().catch((error) => {
     extraLoading = null;
     extraDownload = null;
-    throw error instanceof PatworksError ? error : new PatworksError("ENGINE_FAILED", `The engine's extras module did not load (${error?.message ?? error}).`);
+    if (error instanceof PatworksError) throw error;
+    if (globalThis.navigator?.onLine === false) {
+      throw new PatworksError(
+        "ENGINE_FAILED",
+        `The engine's extras module is not available offline here: this browser's offline copy does not hold it (a copy saved by an earlier version of the page). Open the page once with a network to update the copy; until then diagnostics, workflows, PLS-DA, interval searches, bias correction, transfer, the monitoring models, sample selection and regression statistics do not work offline (${error?.message ?? error}).`,
+      );
+    }
+    throw new PatworksError("ENGINE_FAILED", `The engine's extras module did not load (${error?.message ?? error}).`);
   });
   return extraLoading;
 }
@@ -145,8 +152,10 @@ function extras() {
  */
 function viaExtras(run, self, args) {
   if (extraModule) return run.apply(self, args);
+  // `self` too: a pipeline's fit() reads its own steps.
   const copies = args.map((value) => stable(value));
-  return extras().then(() => run.apply(self, copies));
+  const owner = stable(self);
+  return extras().then(() => run.apply(owner, copies));
 }
 
 /** crossValidate() needs the extras module for PLS-DA and selector steps. */
@@ -160,9 +169,9 @@ function crossValidateUsesExtras(template) {
 
 /**
  * A copy of an argument with everything a caller could still change copied:
- * datasets (their arrays), pipelines (their steps), typed arrays, arrays,
- * plain objects and dates. Functions, fitted models and other objects are
- * kept as they are.
+ * datasets (their arrays), pipelines (their steps), predictions and transfer
+ * templates, typed arrays, arrays, plain objects and dates. Functions,
+ * fitted models (engine handles) and other objects are kept as they are.
  */
 function stable(value, seen = new Map()) {
   if (value === null || typeof value !== "object") return value;
@@ -189,7 +198,14 @@ function stable(value, seen = new Map()) {
     } catch {
       copy = value;
     }
-  } else if (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null) {
+  } else if (
+    Object.getPrototypeOf(value) === Object.prototype ||
+    Object.getPrototypeOf(value) === null ||
+    value instanceof Predictions ||
+    value instanceof ClassPredictions ||
+    value instanceof TransferTemplate
+  ) {
+    // Plain data (the three classes hold no engine handle).
     copy = Object.create(Object.getPrototypeOf(value));
     seen.set(value, copy);
     for (const key of Reflect.ownKeys(value)) {
@@ -1630,7 +1646,7 @@ class Pipeline {
 
   /** Fit on the rows of `dataset` alone and return a new fitted pipeline. */
   fit(...args) {
-    const run = async (dataset) => {
+    const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       requireFinite(dataset, { response: true });
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
@@ -1653,7 +1669,7 @@ class Pipeline {
       }
       return new FittedPipeline(this.steps, model, dataset, prepared);
     };
-    return hasSelectorSteps(this.steps.slice(0, -1)) ? viaExtras(run, this, args) : run(...args);
+    return hasSelectorSteps(this.steps.slice(0, -1)) ? viaExtras(run, this, args) : run.apply(this, args);
   }
 
   /** The steps with every parameter resolved, for a recipe. */
@@ -1815,7 +1831,7 @@ export function crossValidate(...args) {
       out.free();
     }
   };
-  return crossValidateUsesExtras(args[0]) ? viaExtras(run, this, args) : run(...args);
+  return crossValidateUsesExtras(args[0]) ? viaExtras(run, this, args) : run.apply(this, args);
 }
 
 // ------------------------------------------------------------------ metrics
@@ -2747,7 +2763,7 @@ class TransferTemplate {
    * rows and the same axis (resample one with pw.interpolateAxis first).
    */
   fit(...args) {
-    const run = async (standards) => {
+    const run = async function (standards) {
       if (!standards || typeof standards !== "object" || !("primary" in standards) || !("secondary" in standards)) {
         throw new PatworksError(
           "INVALID_OPTION",
@@ -4318,7 +4334,7 @@ class ClassifierPipeline {
 
   /** Fit on the rows of `dataset` (its spectra and class labels). */
   fit(...args) {
-    const run = async (dataset) => {
+    const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       const classes = requireClasses(dataset, "plsda()");
       requireFinite(dataset);
@@ -5971,7 +5987,7 @@ export function batchMonitor(options = {}) {
   return Object.freeze({
     options: settings,
     fit(...args) {
-      const run = async (calibration) => {
+      const run = async function (calibration) {
         const data = spectraInput(calibration, "The calibration spectra");
         monitorFiniteSpectra(data, "The calibration spectra");
         const model = monitoringCall(() =>

@@ -8,6 +8,10 @@
 // own files is stored: imported data and analyses never are.
 
 const PREFIX = "patworks-online:copy:";
+// 2: the engine is two modules, checked against pkg/build.json; a page asks
+// only a worker of this protocol to refresh (an older worker, still active
+// during an upgrade, would save a copy without the extras module).
+const PROTOCOL = 2;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -116,8 +120,27 @@ self.addEventListener("install", (event) => {
   event.waitUntil(refreshAll().catch(() => {}).then(() => self.skipWaiting()));
 });
 
+/** The files of this version that a copy lacks (a copy saved by an older worker). */
+async function missingFiles(copy) {
+  const missing = [];
+  for (const path of ASSETS) if (!(await copy.cache.match(path))) missing.push(path);
+  return missing;
+}
+
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  // A copy saved by an older version (or none, if the install's refresh
+  // failed) is refreshed now; the pages are told.
+  event.waitUntil(
+    self.clients.claim().then(async () => {
+      const copy = await currentCopy();
+      if (copy && !(await missingFiles(copy)).length) return;
+      const message = await refreshAll().then(
+        (done) => ({ type: "refreshed", ...done }),
+        (error) => ({ type: "refresh-failed", message: error.message }),
+      );
+      for (const client of await self.clients.matchAll()) client.postMessage(message);
+    }),
+  );
 });
 
 self.addEventListener("message", (event) => {
@@ -132,7 +155,12 @@ self.addEventListener("message", (event) => {
   } else if (event.data?.type === "status") {
     event.waitUntil(
       currentCopy().then(async (copy) =>
-        reply({ type: "status", at: copy ? await (await copy.cache.match(COMPLETE)).text() : null }),
+        reply({
+          type: "status",
+          protocol: PROTOCOL,
+          at: copy ? await (await copy.cache.match(COMPLETE)).text() : null,
+          missing: copy ? await missingFiles(copy) : [],
+        }),
       ),
     );
   }
