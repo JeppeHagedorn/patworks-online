@@ -1851,6 +1851,107 @@ rank, choice and p-value equal, predictions to 5·10⁻¹⁴ % Plato and scores 
 `tests/workflows_reference.rs`). The best candidate of a grid gives exactly
 `pw.crossValidate`'s predictions of its pipeline.
 
+### In the page: Model checks
+
+The *Model checks* card (below the plots, closed until tapped; its module
+loads then) runs three of these tools on the model on screen, without
+writing code:
+
+- **Permutation test** (99, 199 or 999 shuffles, seed 2300 fixed): the
+  reference values are shuffled among the calibration rows and the model is
+  cross-validated again with the page's folds, preprocessing and excluded
+  variables. With *Lowest RMSECV* the page chose the number of latent
+  variables, so every shuffle chooses it again by the same rule: the
+  workflow is `pw.gridSearch` over 1 to the page's largest count (ties to
+  fewer), scored by its lowest RMSECV, and the real responses' statistic is
+  the page's RMSECV. Keeping the chosen count fixed in the shuffles instead
+  makes p far too small (see below). With a count set by hand the same
+  choice is offered as a box, off by default (*off*: the shuffles use that
+  count, which tests that one model, `pw.permutationTest` of the page's
+  template; *on*, recommended if the count was picked from the RMSECV
+  curve: the shuffles choose again). Choosing again costs about 2–3 times
+  the fixed count on beer. The card shows the shuffled statistics as a
+  histogram with the real one marked, p = (1 + shuffles at least as good) /
+  (1 + shuffles), and one sentence reading it. Rows are shuffled one by one;
+  in a study with groups (a batch column) of equal size, whole groups are
+  shuffled (`groups: true`), so replicates stay together, but only from 7
+  groups on: k groups have only k! orders, so a test that keeps them
+  together cannot give p below about 1/k! (2 groups: 1/2; 6 groups: 1/720),
+  and 7! = 5040 is the first that resolves 1/1000. With fewer groups, or
+  groups of different sizes (which cannot be exchanged whole), rows are
+  shuffled one by one and the card says why and that replicates within a
+  group make p optimistic.
+- **Interval PLS** (5, 10 or 20 intervals of the window; best single interval,
+  or forward combination of up to 3): `pw.intervalPLSSearch` /
+  `pw.multiIntervalPLSSearch` with the page's preprocessing (applied to the
+  whole window inside every training fold, before an interval is cut), the
+  excluded variables as `excludedFeatures`, 1 to the page's largest count
+  of latent variables, and the page's folds. Bars over the axis show each
+  interval's lowest RMSECV (its count above the bar), the chosen intervals
+  highlighted, the whole window's RMSECV dashed, with a table of every
+  interval. *Use this window* sets the window as typing it would (the model,
+  tiles, recipe, code and logs follow); the button names the window the
+  page will set (a window of fewer than 10 variables is widened about its
+  centre, as everywhere on the page) and is off when that window is already
+  in use. The refitted model preprocesses that window alone, so its RMSECV
+  differs from the bar's. When forward combination chooses intervals that
+  are not adjacent, the page's window (one range) is offered as the hull
+  (every variable between them too) or as the best single interval, each
+  labelled.
+- **Compare preprocessing**: `pw.gridSearch` over none, SNV, MSC, and SNV with
+  a 1st or 2nd Savitzky–Golay derivative (window 15), each without the
+  excluded variables (as the page applies them) and with 1 to the largest
+  count of latent variables, on the same folds. Each chain shows its lowest
+  RMSECV and that count (as *Lowest RMSECV* would choose; the chain in use
+  shows the page's model when the count is chosen that way); *Apply* sets
+  the preprocessing controls. The chains are one list in `app.js`
+  (`CHECK_CANDIDATES`, preprocessing tokens of the page). The comparison
+  stays current when only the preprocessing or the count changes.
+
+Every number is a cross-validation statistic of the **calibration rows
+only** (without the excluded ones) and says so: the page posts those rows,
+and no other, to the card's worker (`model-checks-worker.js`), so the checks
+read no test reference and run in blind mode without logging anything.
+They run one at a time in that worker, which keeps the page usable; the
+start and end of a run are announced, the running count and the time left
+are shown, and *Stop* ends a run (the worker is terminated, as it is when
+another study is opened; a worker that fails is replaced on the next run).
+A result stays tied to the model it was run on and keeps only what it
+shows: when a setting it depends on changes it is marked stale, and what it
+offers to apply is disabled until it is run again, and also while the page
+is still refitting newer settings. The page's cross-validation designs
+cannot hold out whole groups; for a study with groups, the library's
+warning that groups span folds is shown in those terms. Under each check,
+*Code* shows the `pw.*` calls that reproduce the result shown (with *Copy
+code*); they read the study and the calibration rows as the code panel's
+script does.
+
+On beer (40 calibration rows, SNV, 400–2250 nm, 4 LV set by hand, five
+venetian folds) the permutation test gives RMSECV 1.1864142820 against
+shuffled RMSECVs of 2.27–4.70 % Plato, p = 1/200 = 0.005; 199 shuffles take
+about 0.5 s in the worker in headless Chromium (999 about 2.5 s), and about
+1.2 s when the count is chosen again. Ten intervals put the best at
+1144–1328 nm (6 LV, RMSECV 0.157 % Plato); the comparison puts SNV with a
+1st derivative lowest (4 LV, 0.882). A shuffle costs one cross-validation
+(one search over the counts when choosing again): at the glucose study's
+shape (786 × 2729) about 0.25 s under Node with a fixed count, so 199
+shuffles take close to a minute there.
+
+Why choose again: with pure-noise responses on beer's 40 calibration
+spectra (SNV, five venetian folds, 99 shuffles, 1200 simulated response
+sets), a test that keeps the count chosen as the lowest RMSECV of 1–10 LV
+fixed in the shuffles gave p ≤ 0.05 in 14.4 % of the sets and p ≤ 0.10 in
+27.0 %; choosing the count again in every shuffle gave 4.9 % and 9.9 %, the
+nominal rates.
+
+`tools/check_page.mjs` checks the card against the same API calls made in
+the page (p-values with and without choosing again and with whole groups,
+every shuffled RMSECV, every interval's scores, the forward choice, every
+grid score), with excluded rows and variables, with 8 and 2 groups, in blind
+mode, Stop, a worker that cannot load, a study opened during a run, the
+stale and pending marking (also after a fit that fails), the window buttons' labels, and that *Use this window* and *Apply*
+give the model and tiles the card promised.
+
 ## Classification: PLS-DA
 
 `pw.plsda({ components, scale, algorithm })` ports
@@ -2219,7 +2320,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

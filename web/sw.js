@@ -14,7 +14,8 @@ const PREFIX = "patworks-online:copy:";
 // tools/fixtures/sw_protocols.json records each protocol's list
 // (tools/check_page.mjs holds the two together). 2: the engine is two
 // modules, checked against pkg/build.json. 3: the Sample diagnostics card.
-const PROTOCOL = 3;
+// 4: the Model checks card.
+const PROTOCOL = 4;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -39,6 +40,8 @@ const ASSETS = [
   "diagnostics-card.js",
   "diagnostics-worker.js",
   "sample-diagnostics.js",
+  "model-checks.js",
+  "model-checks-worker.js",
   "pkg/patworks_wasm.js",
   "pkg/patworks_wasm_bg.wasm",
   "pkg/patworks_extra.js",

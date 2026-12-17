@@ -272,6 +272,84 @@
     </details>
   </section>
 
+  <section class="card wide checks-card" id="checks-card" aria-labelledby="checks-title">
+    <details id="checks-panel">
+      <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing compared</span></summary>
+      <div class="checks-body">
+        <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds above: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
+        <p class="checks-model" id="checks-model" aria-live="polite"></p>
+
+        <section class="mcheck" id="check-perm" aria-labelledby="perm-title">
+          <h3 id="perm-title">Permutation test: does the model beat chance?</h3>
+          <p class="hint">The reference values are shuffled among the calibration rows and the model (same preprocessing, latent variables and folds) is cross-validated again for every shuffle. A real RMSECV below nearly all the shuffled ones means the model found more than chance correlation. When the number of latent variables was chosen from the RMSECV, every shuffle must choose it again by the same rule, or p comes out too small. p = (1 + shuffles at least as good) / (1 + shuffles).</p>
+          <div class="row check-controls">
+            <label class="inline" for="perm-count">Shuffles
+              <select id="perm-count"><option value="99">99</option><option value="199" selected>199</option><option value="999">999</option></select>
+            </label>
+            <span class="inline">Seed 2300 (fixed)</span>
+            <button type="button" id="perm-run" class="primary">Run permutation test</button>
+            <button type="button" id="perm-stop" disabled>Stop</button>
+          </div>
+          <label class="check check-option" for="perm-rechoose"><input type="checkbox" id="perm-rechoose" aria-describedby="perm-rechoose-note"> Choose the number of latent variables again in every shuffle</label>
+          <p class="hint" id="perm-rechoose-note"></p>
+          <p class="code-status" id="perm-status" aria-live="polite"></p>
+          <p class="code-status" id="perm-progress"></p>
+          <p class="check-stale" id="check-perm-stale" role="status" hidden></p>
+          <div id="perm-result" hidden>
+            <canvas id="chart-perm" class="chart short" role="img" aria-label="Histogram of the RMSECV of models fitted to shuffled reference values"></canvas>
+            <p class="check-text" id="perm-text" aria-live="polite"></p>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="perm-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="perm-code"></code></pre></details>
+        </section>
+
+        <section class="mcheck" id="check-ipls" aria-labelledby="ipls-title">
+          <h3 id="ipls-title">Interval PLS: which part of the window predicts best?</h3>
+          <p class="hint">The window is cut into intervals of equal width and a PLS model with 1 to the page's largest number of latent variables is cross-validated on each (Nørgaard et al. 2000), after preprocessing the whole window inside every training fold. Forward combination adds intervals while the RMSECV improves.</p>
+          <div class="row check-controls">
+            <label class="inline" for="ipls-count">Intervals
+              <select id="ipls-count"><option value="5">5</option><option value="10" selected>10</option><option value="20">20</option></select>
+            </label>
+            <label class="inline" for="ipls-mode">Search
+              <select id="ipls-mode"><option value="single" selected>Best single interval</option><option value="forward">Forward combination (up to 3)</option></select>
+            </label>
+            <button type="button" id="ipls-run" class="primary">Run interval PLS</button>
+            <button type="button" id="ipls-stop" disabled>Stop</button>
+          </div>
+          <p class="code-status" id="ipls-status" aria-live="polite"></p>
+          <p class="code-status" id="ipls-progress"></p>
+          <p class="check-stale" id="check-ipls-stale" role="status" hidden></p>
+          <div id="ipls-result" hidden>
+            <canvas id="chart-ipls" class="chart short" role="img" aria-label="RMSECV of each interval"></canvas>
+            <p class="legend"><span><i class="key key-1"></i>Chosen</span><span><i class="key ink"></i>Other intervals</span><span><i class="key dash ink"></i>The whole window</span></p>
+            <p class="code-status" id="ipls-detail" aria-live="polite"></p>
+            <p class="check-text" id="ipls-text" aria-live="polite"></p>
+            <div class="row check-actions" id="ipls-actions"></div>
+            <p class="hint" id="ipls-note"></p>
+            <details><summary>Table: every interval</summary><div class="table-scroll"><table id="ipls-table"></table></div></details>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="ipls-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="ipls-code"></code></pre></details>
+        </section>
+
+        <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
+          <h3 id="grid-title">Compare preprocessing</h3>
+          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
+          <div class="row check-controls">
+            <button type="button" id="grid-run" class="primary">Compare preprocessing</button>
+            <button type="button" id="grid-stop" disabled>Stop</button>
+          </div>
+          <p class="code-status" id="grid-status" aria-live="polite"></p>
+          <p class="code-status" id="grid-progress"></p>
+          <p class="check-stale" id="check-grid-stale" role="status" hidden></p>
+          <div id="grid-result" hidden>
+            <div class="table-scroll"><table id="grid-table"></table></div>
+            <p class="check-text" id="grid-text"></p>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="grid-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="grid-code"></code></pre></details>
+        </section>
+      </div>
+    </details>
+  </section>
+
   <section class="card wide script-card" aria-labelledby="script-title">
     <div class="card-head">
       <div>

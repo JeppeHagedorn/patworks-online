@@ -2217,6 +2217,8 @@ async function compute() {
     pcaComponents: PCA_COMPONENTS,
   };
   const mine = ++revision;
+  fitting = mine;
+  modelChecks?.refresh(); // the settings now differ from the model shown
   const request = {
     preprocess: state.preprocess,
     from: state.from,
@@ -2234,6 +2236,7 @@ async function compute() {
     const left = study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length;
     if (left < MIN_WINDOW_COLUMNS) {
       setBusy(false);
+      fitFailed(mine);
       showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
       return false;
     }
@@ -2245,12 +2248,14 @@ async function compute() {
   } catch (error) {
     if (mine !== revision || error instanceof Superseded) return "superseded";
     setBusy(false);
+    fitFailed(mine);
     showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
     return false;
   }
   if (mine !== revision) return "superseded";
   result = next;
   result.request = request;
+  if (fitting === mine) fitting = 0;
   drawnResults++;
   showError(null);
   update();
@@ -2261,36 +2266,30 @@ async function compute() {
 
 // ---------------------------------------------------------------- reproduce from code
 
-/** The analysis on screen as a script against the public API. */
-/**
- * The analysis on screen as a script against the public API. With
- * `relative`, it imports "./patworks.js" (for the script cell, whose worker
- * sits next to it); otherwise the absolute address (for a browser console).
- */
-function analysisCode({ relative = false } = {}) {
-  const shown = displayed();
-  const lv = result.pls.numComponents;
-  const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
-  const { ids: excludedIds, ranges } = shownCuration();
-  const steps = [...apiSteps(shown.preprocess, ranges).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`];
-  const curated = excludedIds.length > 0;
-  const cv =
+/** The folds of the model on screen as code (the options cvOptions() gives). */
+function cvCode(shown = displayed()) {
+  return (
     shown.cvMethod === "loo"
       ? `{ method: "loo" }`
       : shown.cvMethod === "kfold"
         ? `{ method: "kfold", folds: ${result.cv.numFolds}, seed: ${shown.seed} }`
-        : `{ method: "${shown.cvMethod}", folds: ${result.cv.numFolds}${shown.cvMethod === "venetian" ? ", blockSize: 1" : ""} }`;
-  const chosen =
-    shown.lv === "auto"
-      ? `// ${lv} latent variables: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
-      : `// ${lv} latent variables, chosen by hand.`;
+        : `{ method: "${shown.cvMethod}", folds: ${result.cv.numFolds}${shown.cvMethod === "venetian" ? ", blockSize: 1" : ""} }`
+  );
+}
+
+/**
+ * Code that reads the study on screen into `data` (its window) and its
+ * calibration rows, without the excluded ones, into `cal`: what the code
+ * panel and the Model checks card write.
+ */
+function dataCode(shown, excludedIds) {
+  const curated = excludedIds.length > 0;
   const plan = info().plan;
   const source = info().bundled
     ? [`const data = (await pw.datasets.load("beer")).window(${shown.from}, ${shown.to});`]
     : plan
       ? spectraCode(plan, shown)
       : [`const data = pw.datasets.fromCSV(files[${JSON.stringify(info().fileName)}]).window(${shown.from}, ${shown.to});`];
-  const test = hasTest();
   const needs = info().bundled
     ? []
     : plan
@@ -2306,6 +2305,29 @@ function analysisCode({ relative = false } = {}) {
         `const cal = calibration.select(calibration.ids.filter((id) => !excluded.some((entry) => entry.id === id)));`,
       ]
     : [`const cal = data.role("calibration");`];
+  return { needs, source, calibration };
+}
+
+/** The analysis on screen as a script against the public API. */
+/**
+ * The analysis on screen as a script against the public API. With
+ * `relative`, it imports "./patworks.js" (for the script cell, whose worker
+ * sits next to it); otherwise the absolute address (for a browser console).
+ */
+function analysisCode({ relative = false } = {}) {
+  const shown = displayed();
+  const lv = result.pls.numComponents;
+  const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
+  const { ids: excludedIds, ranges } = shownCuration();
+  const steps = [...apiSteps(shown.preprocess, ranges).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`];
+  const curated = excludedIds.length > 0;
+  const cv = cvCode(shown);
+  const chosen =
+    shown.lv === "auto"
+      ? `// ${lv} latent variables: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
+      : `// ${lv} latent variables, chosen by hand.`;
+  const test = hasTest();
+  const { needs, source, calibration } = dataCode(shown, excludedIds);
   const results = [...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
   return [
     `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}PLS1, ${axisRange(shown.from, shown.to)}${ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
@@ -2389,6 +2411,130 @@ function cvOptions() {
   if (shown.cvMethod === "loo") return { method: "loo" };
   if (shown.cvMethod === "kfold") return { method: "kfold", folds: result.cv.numFolds, seed: shown.seed };
   return { method: shown.cvMethod, folds: result.cv.numFolds, blockSize: 1 };
+}
+
+// ---------------------------------------------------------------- model checks (model-checks.js)
+
+/**
+ * The model on screen for the Model checks card, as public-API pieces: its
+ * calibration rows only (the window, without the excluded rows; never a
+ * test row), its pipeline template, the preprocessing alone (without the
+ * excluded-variable step, given instead as excludedFeatures, columns of the
+ * window), the folds, and the code that builds `cal`. null before the first
+ * fit.
+ */
+function checkedModel() {
+  if (!result || !studyDataset) return null;
+  const shown = displayed();
+  const lv = result.pls.numComponents;
+  const { ids, ranges } = shownCuration();
+  // The rows are copied only when a check runs (this is called on every redraw).
+  let calibration = null;
+  const rows = () => (calibration ??= curatedDataset(studyDataset.window(shown.from, shown.to).role("calibration")));
+  const pre = apiSteps(shown.preprocess, null);
+  const { needs, source, calibration: calCode } = dataCode(shown, ids);
+  const template = templateFor(lv);
+  const { components, ...modelStep } = template.steps[template.steps.length - 1];
+  return {
+    studyKey: info().key,
+    key: `${info().key}|${modelKey()}`,
+    // What the preprocessing comparison depends on: everything but the preprocessing and the count.
+    gridKey: JSON.stringify([info().key, shown.from, shown.to, cvOptions(), ids, ranges, modelStep]),
+    // A fit of newer settings is under way (not one that failed: the model shown then stays).
+    pending: fitting !== 0,
+    // The window the page's window controls would set, and the one asked for now.
+    windowFor,
+    requestedWindow: [state.from, state.to],
+    text: modelText(),
+    noun: info().noun,
+    nouns: info().nouns,
+    unit: U(),
+    axisUnit: study.info.axisUnit ?? "",
+    from: shown.from,
+    to: shown.to,
+    preprocess: shown.preprocess,
+    lv,
+    lvAuto: shown.lv === "auto",
+    rows: result.nIncluded,
+    maxComponents: result.pls.maxComponents,
+    rmsecv: result.cv.rmsecv[lv - 1],
+    get calibration() {
+      return rows();
+    },
+    get excludedFeatures() {
+      const axis = rows().axis;
+      return ranges ? [...axis.keys()].filter((j) => !ranges.some(([lo, hi]) => axis[j] >= lo && axis[j] <= hi)) : [];
+    },
+    template,
+    templateCode: `pw.pipeline(${[...apiSteps(shown.preprocess, ranges).map((s) => s.code), `pw.pls({ components: ${lv}, scale: false })`].join(", ")})`,
+    pre: pre.map((s) => s.step()),
+    preCode: pre.map((s) => s.code),
+    // The template's steps before the model (with the excluded variables), and its model step without the count.
+    modelPre: template.steps.slice(0, -1),
+    modelPreCode: apiSteps(shown.preprocess, ranges).map((s) => s.code),
+    modelStep,
+    keptRanges: ranges,
+    axisLabel: info().axisUnit ? `${capital(info().axisName)} (${info().axisUnit})` : capital(info().axisName),
+    cv: cvOptions(),
+    cvCode: cvCode(shown),
+    prelude: [...needs, `const pw = await import(${JSON.stringify(new URL("patworks.js", location.href).href)});`, `await pw.load();`, ...source, ...calCode],
+  };
+}
+
+/** The preprocessing chains the Model checks card compares: tokens of the page's grammar (extend here). */
+const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)"];
+
+/**
+ * Each candidate the page can represent, with its public-API steps (and the
+ * excluded variables of the model shown, as the page would apply them) and
+ * its name.
+ */
+function checkCandidates() {
+  const { ranges } = shownCuration();
+  return CHECK_CANDIDATES.filter(isPreprocessToken).map((token) => {
+    const steps = apiSteps(token, ranges);
+    return { token, label: capital(describePreprocess(token)), steps: steps.map((s) => s.step()), code: steps.map((s) => s.code) };
+  });
+}
+
+let modelChecks = null;
+let modelChecksLoading = null;
+// The revision of the fit under way (0: none). A fit that fails clears it, so
+// the Model checks card does not wait for a model that will not come.
+let fitting = 0;
+function fitFailed(mine) {
+  if (fitting === mine) fitting = 0;
+  modelChecks?.refresh();
+}
+
+/**
+ * The Model checks card loads its module (model-checks.js) when first
+ * opened, so the page starts without it (and an offline copy without it
+ * still starts); from then on every redraw tells it the model on screen.
+ */
+function bindModelChecks() {
+  const panel = $("checks-panel");
+  panel.addEventListener("toggle", () => {
+    if (!panel.open || modelChecks || modelChecksLoading) return;
+    $("checks-model").textContent = "Loading the checks…";
+    modelChecksLoading = import("./model-checks.js")
+      .then(({ attachModelChecks }) => {
+        modelChecks = attachModelChecks({ current: checkedModel, setWindow, usePreprocess, candidates: checkCandidates });
+      })
+      .catch((error) => {
+        $("checks-model").textContent = `The checks could not load (${error?.message ?? error}). Reload the page while online.`;
+      })
+      .finally(() => {
+        modelChecksLoading = null;
+      });
+  });
+}
+
+/** Use a preprocessing chain (the grid's Apply), as the preprocessing controls do. */
+function usePreprocess(token) {
+  if (!isPreprocessToken(token) || token === state.preprocess) return Promise.resolve(false);
+  state.preprocess = token;
+  return compute();
 }
 
 /** The calibration rows of the dataset that the model on screen was fitted on: without the excluded ones. */
@@ -3265,7 +3411,11 @@ async function runCode() {
   }
 }
 
-function setWindow(from, to) {
+/**
+ * The window setWindow(from, to) sets: the nearest axis points, widened
+ * around their centre to at least MIN_WINDOW_COLUMNS variables.
+ */
+function windowFor(from, to) {
   // In index order, so that a descending axis (wavenumbers) works too.
   const a = nearestIndex(study.axis, from);
   const b = nearestIndex(study.axis, to);
@@ -3276,8 +3426,11 @@ function setWindow(from, to) {
     first = Math.max(0, Math.min(study.axis.length - MIN_WINDOW_COLUMNS, centre - MIN_WINDOW_COLUMNS / 2));
     last = first + MIN_WINDOW_COLUMNS - 1;
   }
-  state.from = study.axis[first];
-  state.to = study.axis[last];
+  return { from: study.axis[first], to: study.axis[last] };
+}
+
+function setWindow(from, to) {
+  ({ from: state.from, to: state.to } = windowFor(from, to));
   return compute();
 }
 
@@ -3406,6 +3559,7 @@ function update() {
   updateCode();
   renderAll();
   diagnosticsCard?.update();
+  modelChecks?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -5196,7 +5350,7 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 3;
+const OFFLINE_PROTOCOL = 4;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -5382,6 +5536,7 @@ async function start(saved) {
     createCharts();
     attachDiagnostics();
     bindControls();
+    bindModelChecks();
     // The worker starts in the background; the first fit runs here, so the
     // page shows results without waiting for it.
     startEngine();
