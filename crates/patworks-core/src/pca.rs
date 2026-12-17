@@ -10,6 +10,24 @@
 //! - Hotelling T2 sums `score^2 / variance` over components above the
 //!   numerical rank (`sqrt(variance) > 1e-12 * max`).
 //!
+//! Solvers. `Solver::Full` (PATworks' `Solver="full"`, its default) is the
+//! exact one-sided Jacobi SVD. `Solver::Auto`, this port's default, takes a
+//! faster route for few components of a large matrix: block Lanczos
+//! (`krylov`), else the cross-product route (`topsvd`), each only when its
+//! error bound holds, else the exact SVD.
+//!
+//! Threat model of `Auto`. The Krylov route's start vectors, and the probe of
+//! its check (power steps on the residual matrix), are drawn from a stream
+//! keyed by a 64-bit non-cryptographic digest of the data. For data not
+//! constructed against this implementation it misses a leading singular
+//! value only if the start block's overlap with that singular vector is below
+//! about 1e-15, a probability of about 1e-28 per matrix. Data deliberately
+//! built against it (choosing the digest, then a matrix orthogonal to the
+//! start block and the probe it implies) can make `Auto` return a wrong
+//! leading singular value with a small reported error bound
+//! (tests/fixtures/krylov_attack_128x200.bin). Use `Solver::Full` where
+//! results must be certified (validation, regulated work).
+//!
 //! Not ported: the `covariance_eigh` and `randomized` solvers, whitening, a
 //! variance-fraction component count and missing-value handling.
 
@@ -25,7 +43,7 @@ use crate::topsvd::svd_top;
 pub enum Route {
     /// For few components of a large matrix: the Krylov route when it
     /// converges within its allowance, meets its error bound and passes its
-    /// independent check, else the cross-product route (`topsvd`) when the
+    /// check, else the cross-product route (`topsvd`) when the
     /// gap at the cut allows it, else exact. Exact for everything else.
     Auto,
     /// The full Jacobi SVD (`svd::svd_partial`).
@@ -53,7 +71,7 @@ pub struct Decomposition {
     /// it was not run or did not converge).
     pub krylov_bound: f64,
     /// The Krylov route's check: a lower bound on the norm of the residual
-    /// matrix from an independent start (NaN when it did not run).
+    /// matrix from a second stream (NaN when it did not run).
     pub krylov_check: f64,
     /// Each kept component's share of the total variance.
     pub variance_ratio: Vec<f64>,
@@ -174,7 +192,8 @@ fn decompose_scaled(centered: &Mat, count: usize, route: Route) -> Decomposition
                     && bound <= KRYLOV_MAX_BOUND
                     && largest <= KRYLOV_MAX_RESIDUAL * found.s[0];
                 if route == Route::Krylov || accurate {
-                    // A check from a second, independent stream: power steps
+                    // A check from a second stream (the same digest, another
+                    // domain; not independent of the start): power steps
                     // on the deflated matrix A - U S V' (whose norm is the next
                     // singular value unless the Krylov spaces missed one above
                     // it), fused with the residual pass.
@@ -363,9 +382,49 @@ pub struct PcaDiagnostics {
     pub hotelling_t2: Vec<f64>,
 }
 
+/// PCA's `Solver` option.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Solver {
+    /// The fastest route whose error bound holds (this port's default; see
+    /// the module documentation for its threat model).
+    #[default]
+    Auto,
+    /// The exact SVD only: PATworks' `Solver="full"`.
+    Full,
+}
+
+impl Solver {
+    /// From PATworks' option text: `"full"`, or `"auto"` (this port's).
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "auto" => Ok(Solver::Auto),
+            "full" => Ok(Solver::Full),
+            _ => Err(Error::new(
+                "MATLAB:validators:mustBeMember",
+                format!("Solver must be \"auto\" or \"full\"; got \"{name}\"."),
+            )),
+        }
+    }
+
+    /// The option text.
+    pub fn name(self) -> &'static str {
+        match self {
+            Solver::Auto => "auto",
+            Solver::Full => "full",
+        }
+    }
+}
+
 impl Pca {
-    /// Fit `num_components` components (`None` keeps all `min(n, p)`).
+    /// Fit `num_components` components (`None` keeps all `min(n, p)`) with
+    /// the default solver, `Solver::Auto`.
     pub fn fit(x: &Mat, num_components: Option<usize>) -> Result<Self> {
+        Self::fit_with(x, num_components, Solver::Auto)
+    }
+
+    /// Fit with a chosen solver. `Solver::Full` gives exactly the exact
+    /// route's model.
+    pub fn fit_with(x: &Mat, num_components: Option<usize>, solver: Solver) -> Result<Self> {
         let (n, p) = (x.rows, x.cols);
         if n < 2 {
             return Err(Error::new(
@@ -395,7 +454,11 @@ impl Pca {
                 *c = v - m;
             }
         }
-        let svd = decompose(&centered, count, Route::Auto);
+        let route = match solver {
+            Solver::Auto => Route::Auto,
+            Solver::Full => Route::Exact,
+        };
+        let svd = decompose(&centered, count, route);
         let variances: Vec<f64> = svd.s.iter().map(|s| s * s / (n - 1) as f64).collect();
 
         let mut components = Mat::zeros(count, p);
@@ -1087,5 +1150,26 @@ mod tests {
             Some(probe),
         );
         assert!(estimate <= full.s[2] * (1.0 + 1e-12), "{estimate}");
+    }
+    #[test]
+    fn the_full_solver_is_the_exact_route() {
+        let mut values: Vec<f64> = (0..8).map(|i| 0.5f64.powi(i)).collect();
+        values.extend((0..60).map(|i| 1e-3 * 0.98f64.powi(i)));
+        let x = with_spectrum(300, 800, &values, 11);
+        let c = centred(&x);
+        assert_eq!(decompose(&c, 6, Route::Auto).route, Route::Krylov);
+        let exact = decompose(&c, 6, Route::Exact);
+        let full = Pca::fit_with(&x, Some(6), Solver::Full).unwrap();
+        assert_eq!(full.singular_values, exact.s);
+        let auto = Pca::fit_with(&x, Some(6), Solver::Auto).unwrap();
+        let default = Pca::fit(&x, Some(6)).unwrap();
+        assert_eq!(auto.singular_values, default.singular_values);
+        assert_eq!(Solver::parse("full").unwrap(), Solver::Full);
+        assert_eq!(Solver::parse("auto").unwrap(), Solver::Auto);
+        assert_eq!(Solver::default(), Solver::Auto);
+        assert_eq!(
+            Solver::parse("randomized").unwrap_err().id,
+            "MATLAB:validators:mustBeMember"
+        );
     }
 }

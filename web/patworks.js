@@ -2126,7 +2126,7 @@ export async function regressionStatistics(reference, predicted, options = {}) {
 
 const SELECTION_METHODS = ["kennard-stone", "duplex"];
 const SELECTION_SPACES = ["x", "scores", "y"];
-const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "scale", "by", "included"];
+const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "solver", "scale", "by", "included"];
 
 /**
  * Pick `count` rows of `dataset` that cover it evenly. Port of
@@ -2145,6 +2145,9 @@ const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "scal
  *               "y": the reference values
  *   steps       preprocessing before the distances, e.g. [pw.snv()]
  *   components  PCA components for on: "scores"
+ *   solver      PCA's Solver for on: "scores": "auto" (default, the fastest
+ *               route whose error bound holds) or "full" (the exact SVD only,
+ *               PATworks' default, for certified results)
  *   scale       divide each variable by its standard deviation (default false)
  *   by          "group": select whole groups (dataset.groups) by their mean
  *   included    ids of the candidate rows (default every row); a group must
@@ -2170,13 +2173,16 @@ export async function selectSamples(dataset, options = {}) {
       throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of selectSamples (${SELECTION_OPTIONS.join(", ")}).`);
     }
   }
-  const { count, method = "kennard-stone", on = "x", steps = [], components, scale = false, by, included } = options;
+  const { count, method = "kennard-stone", on = "x", steps = [], components, solver, scale = false, by, included } = options;
   if (!SELECTION_METHODS.includes(method)) throw new PatworksError("INVALID_OPTION", `method must be "kennard-stone" or "duplex"; got "${method}".`);
   if (!SELECTION_SPACES.includes(on)) throw new PatworksError("INVALID_OPTION", `on must be "x", "scores" or "y"; got "${on}".`);
   if (!Number.isInteger(count) || count < 0) throw new PatworksError("INVALID_OPTION", `count must be a whole number of at least 0; got ${count}.`);
   if (typeof scale !== "boolean") throw new PatworksError("INVALID_OPTION", `scale must be true or false; got ${scale}.`);
   if (on === "scores" ? !Number.isInteger(components) || components < 1 : components !== undefined) {
     throw new PatworksError("INVALID_OPTION", on === "scores" ? `on: "scores" needs a whole number of components, at least 1; got ${components}.` : `components applies to on: "scores" only.`);
+  }
+  if (solver !== undefined && (on !== "scores" || !["auto", "full"].includes(solver))) {
+    throw new PatworksError("INVALID_OPTION", on === "scores" ? `solver must be "auto" or "full"; got "${solver}".` : `solver applies to on: "scores" only.`);
   }
   if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s))) {
     throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
@@ -2241,7 +2247,7 @@ export async function selectSamples(dataset, options = {}) {
       if (components > limit) {
         throw new PatworksError("COMPONENTS_UNAVAILABLE", `components (${components}) exceeds min(candidate rows, variables) = ${limit}.`);
       }
-      const pca = engineCall("COMPONENTS_UNAVAILABLE", () => engine.PcaModel.fit(Xc, fitRows.rows, cols, components));
+      const pca = engineCall("COMPONENTS_UNAVAILABLE", () => engine.PcaModel.fit(Xc, fitRows.rows, cols, components, solver ?? "auto"));
       try {
         Xc = pca.scores;
         cols = components;

@@ -238,7 +238,8 @@ split.ids;        // the 40 selected, in dataset order; split.order: in pick ord
 split.testIds;    // the other 20 (DUPLEX's test set)
 const designed = beer.assignRoles(split);   // selected -> calibration, rest -> test
 const cal = designed.role("calibration");
-// Also: { on: "scores", components: 5 } (PCA scores), { on: "y" } (the
+// Also: { on: "scores", components: 5 } (PCA scores; add solver: "full"
+// for the exact SVD, see Differences from PATworks), { on: "y" } (the
 // reference values), { scale: true }, { by: "group" } (whole batches, by
 // their mean spectra), { included: ids } (the candidate rows).
 ```
@@ -1811,19 +1812,36 @@ identifiers. Indices and fold numbers are 0-based.
   returns an arbitrary orthonormal vector. PATworks already excludes such
   components from T².
 - **PCA of few components on large data takes a different route** from
-  LAPACK's full SVD: the leading triplets only, with a Rayleigh–Ritz step on
-  the data. First a block Lanczos route (`krylov.rs`, products with the data
-  only, from a start block drawn from a non-linear stream keyed by a digest
-  of the data), used when it converges within an allowance of the work below,
-  its error bound (the residuals of the kept triplets over the gap between
-  the last kept and the first discarded singular value, Wedin's theorem) is
-  below 10⁻¹⁰, and two power steps on the residual matrix from an
-  independent start find nothing above the gap; then the cross-product route (`topsvd.rs`), used when its bound,
-  ε·s₁²/(s_k² − s_{k+1}²), is below 10⁻⁸; else the exact SVD. Both agree
-  with the exact SVD to about 10⁻¹³ on singular values; on loadings, in the
-  measured cases, the Lanczos route to 10⁻¹³ and the cross-product route to
-  2·10⁻¹¹ (`examples/pca_routes.rs`). On these routes the noise variance is
-  the summed squared residual of the kept components.
+  LAPACK's full SVD by default (`Solver` "auto", this port's default; PATworks'
+  default and only ported solver is "full", the exact SVD, available as
+  `Pca::fit_with(x, count, PcaSolver::Full)`, `PcaModel.fit(..., "full")`, the
+  `pcaSolver` setting of the analysis and `selectSamples({ on: "scores",
+  solver: "full" })`). It takes the leading triplets only, with a
+  Rayleigh–Ritz step on the data. First a block Lanczos route (`krylov.rs`,
+  products with the data only), used when it converges within an allowance of
+  the work below, its error bound (the residuals of the kept triplets over the
+  gap between the last kept and the first discarded singular value, Wedin's
+  theorem) is below 10⁻¹⁰, and two power steps on the residual matrix find
+  nothing above the gap; then the cross-product route (`topsvd.rs`), used when
+  its bound, ε·s₁²/(s_k² − s_{k+1}²), is below 10⁻⁸; else the exact SVD. Both
+  agree with the exact SVD to about 10⁻¹³ on singular values; on loadings, in
+  the measured cases (`examples/pca_routes.rs`), the Lanczos route to
+  6.4·10⁻¹³ and the cross-product route to 2·10⁻¹¹ (10⁻¹⁰ on tall data). On
+  these routes the noise variance is the summed squared residual of the kept
+  components.
+
+  **Threat model.** The Lanczos route's start vectors, and the probe of its
+  check, are drawn from a stream keyed by a 64-bit non-cryptographic digest
+  of the data. For data not constructed against this implementation, a miss
+  needs the start block's overlap with a leading singular vector to fall
+  below about 10⁻¹⁵, a probability of about 10⁻²⁸ per matrix. Data
+  deliberately built against it (choose the digest, find a vector orthogonal
+  to the start block and the probe it implies, then set one tiny entry so
+  that the data has that digest) can make "auto" miss the leading singular
+  value with a small reported error bound
+  (`crates/patworks-core/tests/fixtures/krylov_attack_128x200.bin`). Use
+  `Solver` "full" where results must be certified (validation, regulated
+  work).
 - **Preprocessing indices are 0-based** (`Indices`, `Features`, index
   `Start`/`End`, `BandNormalizer`'s index band and `PeakNormalizer`'s
   `Point`); negative values count from the end in both (BandNormalizer

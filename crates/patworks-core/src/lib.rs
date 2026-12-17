@@ -98,7 +98,7 @@ pub use feature_selection::{FeatureSelection, SrSelector, VipSelector};
 pub use linear::RegressionOptions;
 pub use matrix::Mat;
 pub use mlr::Mlr;
-pub use pca::Pca;
+pub use pca::{Pca, Solver as PcaSolver};
 pub use pcr::Pcr;
 pub use pls::Pls;
 pub use pls2::{Pls2, Pls2Options};

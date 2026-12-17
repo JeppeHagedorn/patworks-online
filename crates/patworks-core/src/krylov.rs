@@ -13,10 +13,9 @@
 //!    transpose agree only to rounding);
 //! 2. starts from a pseudo-random orthonormal block `P_1` of `b` columns,
 //!    drawn from a counter-based non-linear stream keyed by a digest of the
-//!    data (so that no fixed construction, and no lattice relation of a
-//!    linear generator, can hide a leading singular vector from it), `b`
-//!    above the number of components
-//!    so that a singular value of multiplicity up to `b` is found with all its
+//!    data (so that no fixed matrix, and no lattice relation of a linear
+//!    generator, can hide a leading singular vector from it; see the threat
+//!    model below), `b` above the number of components so that a singular value of multiplicity up to `b` is found with all its
 //!    vectors, and alternates `A P_j` and `A' Q_j`, each block made orthogonal
 //!    to all earlier ones on its side (classical Gram-Schmidt twice, column by
 //!    column: full reorthogonalisation). The product with `A` and `A'`
@@ -41,6 +40,16 @@
 //!
 //! Deterministic: the start block depends only on the data's bits, and the
 //! arithmetic is sequential.
+//!
+//! Threat model. A Krylov space never finds a singular triplet its start
+//! block misses. The block (and the probe of the caller's check) come from a
+//! 64-bit non-cryptographic digest of the data, so for data not constructed
+//! against this implementation a miss needs an overlap below about 1e-15
+//! (probability about 1e-28 per matrix). The digest is invertible, though:
+//! data deliberately built against it can choose the digest, and so the start
+//! block and probe, and hide its leading singular vector from both, with a
+//! small reported error bound (tests/fixtures/krylov_attack_128x200.bin).
+//! `pca::Solver::Full` is the route for certified results.
 
 use crate::matrix::{dot, Mat};
 
@@ -61,8 +70,8 @@ pub struct KrylovSvd {
     pub converged: bool,
     /// Columns of the right Krylov basis used.
     pub dimension: usize,
-    /// The digest of the data that keyed the start block (for a check from
-    /// an independent stream, see `pca::decompose`).
+    /// The digest of the data that keyed the start block (it keys the
+    /// caller's check too, in another domain; see `pca::decompose`).
     pub key: u64,
 }
 
@@ -153,9 +162,9 @@ fn transpose(a: &Mat) -> Mat {
 
 /// A 64-bit digest of every value's bits (four interleaved lanes of a
 /// multiply-xorshift mix), which keys the start block: the start then
-/// depends on the data, so that no fixed construction of a matrix can make
-/// its leading singular vectors orthogonal to it (a Krylov space never finds
-/// a singular triplet its start block misses).
+/// depends on the data, so that no fixed matrix has its leading singular
+/// vectors orthogonal to it. Not cryptographic, and invertible: see the
+/// module's threat model.
 pub(crate) fn digest(values: &[f64]) -> u64 {
     let mix = |h: u64, x: f64| {
         let h = (h ^ x.to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
