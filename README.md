@@ -199,9 +199,10 @@ earlier build that finds a newer one, or hears from a newer build's tab
 keys (`…:logs:v3`, `…:exposures`, `…:exposures:v2`, `…:curation:v2`,
 `…:curation`) are read to move their logs over and never written; entries a
 tab of an earlier build left open adds there are taken as this browser's
-own, once each, except those a summary already covers. (Tabs of builds
-before this one cannot be told to stop: they keep writing their own key,
-which this page only reads.)
+own, once each, except those a summary already covers. The deployed page
+before curation wrote only `…:exposures`; the other keys come from test
+builds of curation that were never deployed, so only such test tabs, which
+cannot be told to stop, keep writing a key this page merely reads.
 
 *Save analysis, then summarise* (offered when storage is full and it frees
 room) saves the analysis with both logs in full, then replaces this study's
