@@ -11,7 +11,7 @@
 //! | [`pca`]   | `+patworks/+decomposition/PCA.m` (Solver="full")            |
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
 //! | [`selection`]| `+patworks/+modelSelection/selectSamples.m`              |
-//! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"`                 |
+//! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"` (PLS1, PCR, MLR) |
 //! | [`metrics`]| `+patworks/+metrics/{rmse,r2}.m`                           |
 //! | [`feature_selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` (PLS1) |
 //! | [`pcr`]   | `+patworks/+regression/PCR.m` (one response)                |
@@ -47,7 +47,7 @@ pub mod splits;
 pub mod svd;
 pub mod topsvd;
 
-pub use cv::{cross_validate_pls, CvResult};
+pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
 pub use feature_selection::{FeatureSelection, SrSelector, VipSelector};
 pub use linear::RegressionOptions;

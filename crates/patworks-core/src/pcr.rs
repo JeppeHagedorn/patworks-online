@@ -13,7 +13,8 @@
 //!   `ExplainedVarianceRatio = s.^2 / sum(all singular values.^2)`;
 //! - `NumComponents` above the numerical rank of `Z`
 //!   (`s > max(n, p) * eps(s_1)`) is refused with
-//!   `patworks:regression:TooManyComponents`.
+//!   `patworks:regression:TooManyComponents`; the message gives the count
+//!   asked for and the rank (PATworks' says only that the rank is exceeded).
 //!
 //! The SVD is the one [`crate::pca`] uses (`pca::decompose`, automatic
 //! route): exact one-sided Jacobi, or the leading triplets for few components
@@ -33,7 +34,9 @@
 //!   exactly the first `a` terms of this one, as a refit with
 //!   `NumComponents = a` would give.
 //!
-//! Not ported: several responses, `NJobs`, `diagnostics` and `score`.
+//! Not ported: several responses, `NJobs`, `diagnostics` and `score`. The
+//! outlier detectors read a PCR as the PCA of its X instead
+//! ([`crate::outliers::Latent::Pcr`], an addition).
 
 use crate::error::{Error, Result};
 use crate::linear::{self, RegressionOptions};
@@ -88,21 +91,22 @@ impl Pcr {
         let calibration = linear::prepare(x, y, options)?;
         let (n, p) = (x.rows, x.cols);
         let count = num_components;
-        let too_many = || {
-            Error::new(
-                "patworks:regression:TooManyComponents",
-                "NumComponents exceeds numerical predictor rank.",
-            )
-        };
         if count > n.min(p) {
-            return Err(too_many());
+            // Refused before any decomposition: a full one only to name
+            // the rank would cost seconds on large data.
+            return Err(Error::new(
+                "patworks:regression:TooManyComponents",
+                format!(
+                    "NumComponents ({count}) exceeds min(samples, features) = {}.",
+                    n.min(p)
+                ),
+            ));
         }
         let svd = decompose(&calibration.z, count, Route::Auto);
-        let tolerance = n.max(p) as f64 * linear::spacing(svd.s[0]);
-        if svd.s[count - 1].is_nan() || svd.s[count - 1] <= tolerance {
-            return Err(too_many());
+        let rank = leading_rank_of(&svd.s[..count], n, p);
+        if rank < count {
+            return Err(rank_error(count, rank, options, "calibration predictors"));
         }
-
         let mut x_loadings = Mat::zeros(p, count);
         let mut x_scores = Mat::zeros(n, count);
         let mut score_coefficients = Vec::with_capacity(count);
@@ -248,6 +252,49 @@ impl Pcr {
     }
 }
 
+/// Singular values above PATworks' tolerance `max(n, p) * eps(s_1)`,
+/// counted from the largest (NaN counts as below).
+fn leading_rank_of(s: &[f64], n: usize, p: usize) -> usize {
+    let tolerance = n.max(p) as f64 * linear::spacing(s[0]);
+    s.iter().take_while(|v| **v > tolerance).count()
+}
+
+/// The numerical rank of the centred (scaled) block of `x`, counted among
+/// its leading `count` singular values, so at most `count`: what
+/// [`Pcr::fit`] with `count` components checks, at the same cost.
+pub fn leading_rank(x: &Mat, y: &[f64], options: RegressionOptions, count: usize) -> Result<usize> {
+    let calibration = linear::prepare(x, y, options)?;
+    let (n, p) = (x.rows, x.cols);
+    let count = count.min(n.min(p));
+    if count == 0 {
+        return Ok(0);
+    }
+    let svd = decompose(&calibration.z, count, Route::Auto);
+    Ok(leading_rank_of(&svd.s[..count], n, p))
+}
+
+/// `TooManyComponents` naming the count asked for and the rank of `what`.
+pub(crate) fn rank_error(
+    count: usize,
+    rank: usize,
+    options: RegressionOptions,
+    what: &str,
+) -> Error {
+    let block = match (options.fit_intercept, options.scale) {
+        (true, false) => "centred ",
+        (true, true) => "autoscaled ",
+        (false, true) => "scaled ",
+        (false, false) => "",
+    };
+    Error::new(
+        "patworks:regression:TooManyComponents",
+        format!(
+            "NumComponents ({count}) exceeds the numerical rank ({rank}) of the {block}{what}: \
+             choose at most {rank} components."
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,10 +402,24 @@ mod tests {
         }
         let wide = Mat::new(12, 7, wide).unwrap();
         assert!(Pcr::fit(&wide, &y, 6, options).is_ok());
-        assert_eq!(
-            Pcr::fit(&wide, &y, 7, options).unwrap_err().id,
-            "patworks:regression:TooManyComponents"
+        let error = Pcr::fit(&wide, &y, 7, options).unwrap_err();
+        assert_eq!(error.id, "patworks:regression:TooManyComponents");
+        assert!(
+            error.message.contains("(7)") && error.message.contains("rank (6)"),
+            "{}",
+            error.message
         );
+        // Above min(n, p): refused before any decomposition.
+        let error = Pcr::fit(&x.select_rows(&[0, 1, 2, 3]), &y[..4], 5, options).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("(5) exceeds min(samples, features) = 4"),
+            "{}",
+            error.message
+        );
+        assert_eq!(leading_rank(&wide, &y, options, 7).unwrap(), 6);
+        assert_eq!(leading_rank(&wide, &y, options, 3).unwrap(), 3);
         assert_eq!(
             Pcr::fit(&x, &y, 0, options).unwrap_err().id,
             "MATLAB:validators:mustBePositive"

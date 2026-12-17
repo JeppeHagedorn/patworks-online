@@ -173,6 +173,13 @@ impl VipSelector {
         check_width(x, model.x_mean.len())?;
         Ok(FeatureSelection::new(vip_scores(model), self.threshold))
     }
+
+    /// The same from the model alone: VIP reads no data, so this skips the
+    /// checks of `x` (an addition, for callers that do not hold the data).
+    pub fn select(&self, model: &Pls) -> Result<FeatureSelection> {
+        check_threshold(self.threshold)?;
+        Ok(FeatureSelection::new(vip_scores(model), self.threshold))
+    }
 }
 
 /// `patworks.featureSelection.SRSelector`: keep variables with a selectivity

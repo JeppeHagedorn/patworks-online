@@ -1,5 +1,6 @@
 //! Preprocessing chains (the transformer part of `patworks.Pipeline`) and
-//! cross-validation of a chain followed by PLS.
+//! cross-validation of a chain followed by a regression model (PLS, PCR or
+//! MLR, see [`CvModel`]).
 //!
 //! In a cross-validation, the leading row-wise steps (see
 //! `Step::is_rowwise`) are fitted once on all rows: they learn nothing from
@@ -8,7 +9,7 @@
 //! data (MSC, column scaling) onwards is fitted on each fold's training rows
 //! alone and only applied to its held-out rows.
 
-use crate::cv::{check_folds, run_folds, CvResult};
+use crate::cv::{check_folds, run_folds, CvModel, CvResult};
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
@@ -199,6 +200,30 @@ pub fn cross_validate_pipeline_pls(
     max_components: usize,
     scale: bool,
 ) -> Result<CvResult> {
+    cross_validate_pipeline(
+        x,
+        y,
+        axis,
+        preprocessing,
+        fold_ids,
+        &CvModel::Pls { scale },
+        max_components,
+    )
+}
+
+/// Cross-validate `preprocessing` followed by `model` with
+/// 1..`max_components` components (1 for MLR). Steps that learn from the
+/// data are fitted inside each fold.
+pub fn cross_validate_pipeline(
+    x: &Mat,
+    y: &[f64],
+    axis: Option<&[f64]>,
+    preprocessing: &Preprocessing,
+    fold_ids: &[usize],
+    model: &CvModel,
+    max_components: usize,
+) -> Result<CvResult> {
+    model.check_components(max_components)?;
     let split = preprocessing.rowwise_prefix();
     let prefix = Preprocessing::new(preprocessing.steps[..split].to_vec());
     let rest = Preprocessing::new(preprocessing.steps[split..].to_vec());
@@ -212,7 +237,7 @@ pub fn cross_validate_pipeline_pls(
         fold_ids,
         num_folds,
         max_components,
-        scale,
+        model,
         &mut |train, test| {
             let train_rows = x_prefixed.select_rows(train);
             let test_rows = x_prefixed.select_rows(test);
@@ -321,6 +346,29 @@ mod tests {
             leaky.out_of_fold_predictions.data,
             cv.out_of_fold_predictions.data
         );
+    }
+
+    #[test]
+    fn pcr_after_msc_is_refitted_inside_each_fold() {
+        use crate::linear::RegressionOptions;
+        use crate::pcr::Pcr;
+        let (x, y) = spectra(30, 50);
+        let folds = make_fold_ids(30, SplitMethod::Venetian { block_size: 1 }, 5).unwrap();
+        let chain = steps(r#"[{"step":"MSC"}]"#);
+        let model = CvModel::Pcr(RegressionOptions::default());
+        let cv = cross_validate_pipeline(&x, &y, None, &chain, &folds, &model, 4).unwrap();
+        let train: Vec<usize> = (0..30).filter(|i| folds[*i] != 3).collect();
+        let test: Vec<usize> = (0..30).filter(|i| folds[*i] == 3).collect();
+        let (fitted, x_train) = chain.fit_transform(&x.select_rows(&train), None).unwrap();
+        let x_test = fitted.transform(&x.select_rows(&test)).unwrap();
+        let y_train: Vec<f64> = train.iter().map(|i| y[*i]).collect();
+        let pcr = Pcr::fit(&x_train, &y_train, 4, RegressionOptions::default()).unwrap();
+        let expected = pcr.predict_all_components(&x_test).unwrap();
+        for a in 0..4 {
+            for (k, i) in test.iter().enumerate() {
+                assert_eq!(cv.out_of_fold_predictions.get(a, *i), expected.get(a, k));
+            }
+        }
     }
 
     #[test]

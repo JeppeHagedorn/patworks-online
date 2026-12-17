@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 later, 20 ported, 11 in progress, 8 partly ported (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 later, 20 ported, 12 partly ported, 7 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -100,9 +100,9 @@ Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `PLS` | partly ported | core | easy | PLS1, IKPLS algorithm 1, Scale; PLS2 and algorithm 2 in progress |
-| `MLR` | in progress | medium | easy | agent branch |
-| `PCR` | in progress | medium | easy | agent branch |
+| `PLS` | partly ported | core | easy | IKPLS algorithms 1 and 2, Scale, one or more responses; JS `pls()` is PLS1, several responses are the raw `Pls2Model` binding; no SIMPLS/DSPLS, missing values |
+| `MLR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `mlr()` in pipelines and crossValidate; no diagnostics (refused), NJobs, score |
+| `PCR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `pcr()` in pipelines, crossValidate with the RMSECV per component, diagnostics as the PCA of X |
 | `bayesianCLS` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `BiasCorrectedRegressor` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |
 | `CLS` | planned, batch 7 | high | moderate | Identification and mixture analysis |
@@ -148,9 +148,9 @@ Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `crossValidate` | partly ported | core | easy | PLS1 with a preprocessing chain, pooled and per-group scoring |
+| `crossValidate` | partly ported | core | easy | PLS1, PCR or MLR after a preprocessing chain, pooled and per-group scoring |
 | `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); not stratified, holdout, time |
-| `plsPathSearch` | partly ported | core | easy | one recipe, pooled RMSECV, lowest RMSECV |
+| `plsPathSearch` | partly ported | core | easy | one recipe, pooled RMSECV, lowest RMSECV; the same component path for PCR |
 | `selectSamples` | in progress | high | easy | agent branch |
 | `bootstrapPCA` | not yet scheduled | medium | moderate |  |
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
@@ -209,8 +209,8 @@ Summary: 76 not yet scheduled, 55 planned, 48 not planned for the browser, 25 la
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `SRSelector` | in progress | medium | easy | agent branch |
-| `VIPSelector` | in progress | high | easy | agent branch |
+| `SRSelector` | partly ported | medium | easy | PLS1; JS `fitted.selectivityRatio()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
+| `VIPSelector` | partly ported | high | easy | PLS1; JS `fitted.vip()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
 | `CARSSelector` | later | high | moderate |  |
 | `CovSelSelector` | not yet scheduled | medium | easy |  |
 | `FoldPLSSelector` | planned, batch 3 | high | easy | PLS family completion + PLS-DA + VIP/SR |

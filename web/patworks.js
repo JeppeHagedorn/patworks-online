@@ -11,6 +11,11 @@
 //   const fitted = await template.fit(cal);
 //   const evaluation = await pw.evaluate(test, await fitted.predict(test));
 //
+// A pipeline ends with one model: pls() (PLS1), pcr() (principal component
+// regression) or mlr() (multiple linear regression); all three fit, predict
+// and cross-validate the same way. A fitted PLS pipeline also gives VIP and
+// selectivity ratios (fitted.vip(), fitted.selectivityRatio()).
+//
 // Conventions: rows are observations; matrices are Float64Array, row-major.
 // Every row has a stable id ("C1".."C40", "T1".."T20" for beer: role letter
 // and one-based source row, since the source file carries no sample names).
@@ -324,11 +329,128 @@ export function snv() {
 }
 
 /** PLS1 by Improved Kernel PLS, algorithm 1; mean-centred, scaling optional. */
-export function pls({ components, scale = false } = {}) {
+export function pls(options = {}) {
+  // center: true is accepted (it is what pls() records), so that a step
+  // from describe() or a recipe round-trips through pls().
+  onlyOptions("pls()", options, ["components", "scale", "center"], ["scale", "center"]);
+  const { components, scale = false, center = true } = options;
+  if (center !== true) throw new PatworksError("INVALID_OPTION", "PLS is always mean-centred: center must be true.");
   if (!Number.isInteger(components) || components < 1) {
     throw new PatworksError("INVALID_OPTION", "pls() needs a whole number of components, at least 1.");
   }
-  return Object.freeze({ op: "pls1", version: 1, components, center: true, scale: Boolean(scale) });
+  return Object.freeze({ op: "pls1", version: 1, components, center: true, scale });
+}
+
+/** A value as an error message shows it: strings quoted, so "1" is not 1. */
+const shown = (value) => (typeof value === "string" ? JSON.stringify(value) : String(value));
+
+/**
+ * Refuse options other than `allowed` (a misspelt option is an error, not
+ * a silent default) and non-boolean values of the `booleans` among them.
+ */
+function onlyOptions(name, options, allowed, booleans = []) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `Options of ${name} must be an object.`);
+  }
+  for (const key of Object.keys(options)) {
+    if (!allowed.includes(key)) {
+      const hint =
+        name === "mlr()" && key === "components"
+          ? " MLR has no components; use pcr() or pls() for a component model."
+          : name === "pls()" && key === "fitIntercept"
+            ? " PLS is always mean-centred."
+            : "";
+      throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${name} (${allowed.join(", ")}).${hint}`);
+    }
+  }
+  for (const key of booleans) {
+    if (options[key] !== undefined && typeof options[key] !== "boolean") {
+      throw new PatworksError("INVALID_OPTION", `${key} of ${name} must be true or false; got ${shown(options[key])}.`);
+    }
+  }
+}
+
+/**
+ * Principal component regression (patworks.regression.PCR, one response):
+ * the leading `components` principal components of the calibration spectra
+ * (centred, and with `scale` also divided by each variable's standard
+ * deviation), then least squares of the response on their scores.
+ * `fitIntercept: false` neither centres X nor y (a model through the origin).
+ * More components than the numerical rank of the calibration rows are
+ * refused (COMPONENTS_UNAVAILABLE). Components are nested, so
+ * crossValidate gives the RMSECV of 1..components from one fit per fold.
+ */
+export function pcr(options = {}) {
+  onlyOptions("pcr()", options, ["components", "scale", "fitIntercept"], ["scale", "fitIntercept"]);
+  const { components, scale = false, fitIntercept = true } = options;
+  if (!Number.isInteger(components) || components < 1) {
+    throw new PatworksError("INVALID_OPTION", "pcr() needs a whole number of components, at least 1.");
+  }
+  return Object.freeze({ op: "pcr", version: 1, components, fitIntercept, scale });
+}
+
+/**
+ * Multiple linear regression (patworks.regression.MLR, one response):
+ * least squares on every variable that reaches it, the minimum-norm solution
+ * on the numerical rank of the centred (optionally autoscaled) calibration
+ * rows. With more variables than calibration rows it fits them exactly (a
+ * warning says so): select a few variables first, e.g. with
+ * selectFeatures(). No components, no diagnostics(), no VIP.
+ */
+export function mlr(options = {}) {
+  onlyOptions("mlr()", options, ["scale", "fitIntercept"], ["scale", "fitIntercept"]);
+  const { scale = false, fitIntercept = true } = options;
+  return Object.freeze({ op: "mlr", version: 1, fitIntercept, scale });
+}
+
+/**
+ * Check a model step however it was made (by pls(), pcr(), mlr(), or rebuilt
+ * from a recipe's JSON): the same rules as the factories, so a step without
+ * its component count is an error, not a one-component model.
+ */
+function checkModelStep(step) {
+  const { op, version, ...options } = step;
+  if (version !== undefined && version !== 1) {
+    throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
+  }
+  if (op === "pls1") {
+    pls(options);
+  } else if (op === "pcr") {
+    pcr(options);
+  } else {
+    mlr(options);
+  }
+}
+
+/**
+ * The models a pipeline can end with: how each is fitted and named, and
+ * the engine name crossValidateModel takes.
+ */
+const MODELS = {
+  pls1: {
+    name: "pls()",
+    engine: "pls",
+    fit: (m, X, y, rows, cols) => engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale),
+  },
+  pcr: {
+    name: "pcr()",
+    engine: "pcr",
+    fit: (m, X, y, rows, cols) => engine.PcrModel.fit(X, y, rows, cols, m.components, m.fitIntercept, m.scale),
+  },
+  mlr: {
+    name: "mlr()",
+    engine: "mlr",
+    fit: (m, X, y, rows, cols) => engine.MlrModel.fit(X, y, rows, cols, m.fitIntercept, m.scale),
+  },
+};
+const isModel = (step) => Object.hasOwn(MODELS, step?.op ?? "");
+
+/** An engine error from fitting a model or cross-validating it, typed. */
+function modelError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  if (/patworks:regression:TooManyComponents/.test(message)) return new PatworksError("COMPONENTS_UNAVAILABLE", message);
+  return new PatworksError(fallback, message);
 }
 
 /**
@@ -383,7 +505,7 @@ export const selectRange = named("RangeSelector");
 /** Keep given variables: { features } (0-based indices, a mask, or axis values with { axis }). */
 export const selectFeatures = named("IndexSelector");
 
-/** The steps (without the final pls) as the engine reads them. */
+/** The steps (without the final model) as the engine reads them. */
 function engineSteps(steps) {
   // snv() records ddof: 0 for the recipe; the engine's SNV takes no options.
   return JSON.stringify(steps.map(({ op, version, ...options }) => {
@@ -412,6 +534,13 @@ function preprocessError(error, dataset) {
   }
   if (/patworks:preprocessing:NonFiniteOutput/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
   return new PatworksError("INVALID_STEP", text);
+}
+
+/** A feature-selection threshold: a number of at least 0. */
+function checkThreshold(threshold) {
+  if (typeof threshold !== "number" || !(threshold >= 0)) {
+    throw new PatworksError("INVALID_OPTION", `threshold must be a number of at least 0; got ${shown(threshold)}.`);
+  }
 }
 
 /**
@@ -477,8 +606,11 @@ class Predictions {
 
 class FittedPipeline {
   constructor(steps, model, dataset, prepared) {
-    const components = steps[steps.length - 1].components;
+    const last = steps[steps.length - 1];
+    // Components of the model: null for mlr(), which has none.
+    const components = last.components ?? null;
     this.steps = steps;
+    this.modelType = last.op;
     this.components = components;
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
@@ -488,18 +620,45 @@ class FittedPipeline {
     // coef, intercept and xMean apply to the output of the preprocessing
     // steps (SNV-transformed spectra for an SNV pipeline), not to raw spectra:
     // prediction = transformed row . coef + intercept.
-    this.coef = Float64Array.from(model.coef(components));
-    this.intercept = model.intercept(components);
+    if (last.op === "mlr") {
+      this.coef = Float64Array.from(model.coef);
+      this.intercept = model.intercept;
+    } else {
+      this.coef = Float64Array.from(model.coef(components));
+      this.intercept = model.intercept(components);
+    }
     this.xMean = Float64Array.from(model.xMean);
-    // PATworks keeps the requested count when the data support fewer
-    // components and repeats the last stable coefficients; say so.
-    this.maxStableComponents = model.maxStableComponents;
-    this.warnings =
-      this.maxStableComponents === 0
-        ? ["No component could be extracted (for example a constant response); the model predicts the training mean."]
-        : this.maxStableComponents < components
-          ? [`Only ${this.maxStableComponents} of ${components} components are numerically stable; later ones repeat the coefficients.`]
-          : [];
+    this.warnings = [];
+    if (last.op === "pls1") {
+      // PATworks keeps the requested count when the data support fewer
+      // components and repeats the last stable coefficients; say so.
+      this.maxStableComponents = model.maxStableComponents;
+      if (this.maxStableComponents === 0) {
+        this.warnings.push("No component could be extracted (for example a constant response); the model predicts the training mean.");
+      } else if (this.maxStableComponents < components) {
+        this.warnings.push(`Only ${this.maxStableComponents} of ${components} components are numerically stable; later ones repeat the coefficients.`);
+      }
+    } else if (last.op === "pcr") {
+      // PCR refuses components above the rank, so all of them are stable.
+      this.maxStableComponents = components;
+      this.explainedVarianceRatio = Float64Array.from(model.explainedVarianceRatio);
+    } else {
+      // Numerical rank of the centred (scaled) calibration rows.
+      this.maxStableComponents = null;
+      this.rank = model.rank;
+      // Rank plus intercept reaching the row count: the fit interpolates.
+      const exact = this.rank + (last.fitIntercept ? 1 : 0) >= dataset.rows;
+      if (this.rank < prepared.cols) {
+        this.warnings.push(
+          `The ${prepared.cols} variables have rank ${this.rank} in the ${dataset.rows} calibration rows: MLR returns the minimum-norm least-squares coefficients.`,
+        );
+      }
+      if (exact) {
+        this.warnings.push(
+          `MLR with rank ${this.rank}${last.fitIntercept ? " plus an intercept" : ""} on ${dataset.rows} calibration rows reproduces the calibration references exactly (an overfit: select fewer variables, or use pcr() or pls()).`,
+        );
+      }
+    }
     this.model = model;
     this.preprocessor = prepared.handle;
     // Columns of the training spectra that reach the model (0-based) and
@@ -523,9 +682,27 @@ class FittedPipeline {
    * { cohort: "calibration" } with the calibration rows themselves, to score
    * the model's own rows (T² against the calibration-row limit, DModX with
    * the workset correction, as PATworks' sampleDiagnostics).
+   *
+   * For pcr() the model space is the PCA of the (preprocessed) calibration
+   * spectra the regression uses: its scores, score variances s²/(N-1) and
+   * residuals in the units of the spectra; it needs fitIntercept: true (an
+   * uncentred PCR is refused). For mlr() diagnostics are refused
+   * (UNSUPPORTED_MODEL).
    */
   async diagnostics(dataset, { confidence = 0.95, cohort = "new" } = {}) {
     if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (this.modelType === "mlr") {
+      throw new PatworksError(
+        "UNSUPPORTED_MODEL",
+        "diagnostics() needs a latent-variable model, pls() or pcr(): mlr() regresses on the variables themselves, so it has no scores for Hotelling T² and no X residual for Q or DModX.",
+      );
+    }
+    if (this.modelType === "pcr" && !this.steps[this.steps.length - 1].fitIntercept) {
+      throw new PatworksError(
+        "UNSUPPORTED_MODEL",
+        "diagnostics() of pcr() needs fitIntercept: true. Without an intercept the scores are not centred, so the T² limits (which assume zero-mean scores) and DModX do not hold, and a spectrum far out along the mean spectrum would not be flagged.",
+      );
+    }
     if (!(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${confidence}.`);
     if (cohort !== "new" && cohort !== "calibration") throw new PatworksError("INVALID_OPTION", `cohort must be "new" or "calibration"; got "${cohort}".`);
     const cal = this.calibration;
@@ -600,8 +777,79 @@ class FittedPipeline {
         throw preprocessError(error, dataset);
       }
     }
-    const values = engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows, this.components));
+    const values = engineCall("PREDICT_FAILED", () =>
+      this.modelType === "mlr" ? this.model.predict(X, dataset.rows) : this.model.predict(X, dataset.rows, this.components),
+    );
     return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
+  }
+
+  /**
+   * Variable importance in projection (patworks.featureSelection.VIPSelector;
+   * Wold, Johansson & Cocchi 1993) of a fitted pls() pipeline, over all its
+   * components: one score per variable reaching the model (per wavelength
+   * after selectRange and the like). The mean of VIP² is 1; variables with
+   * a score strictly above `threshold` (default 1, "above average") are
+   * selected.
+   *
+   * Returns { method: "vip", threshold, scores, axis, columns, selected }:
+   * `axis` the axis value of each score, `columns` the input column
+   * (0-based, of the training spectra) of each score, and `selected` the
+   * kept variables as { positions (0-based, into scores), columns, axis }.
+   * Other models are refused (UNSUPPORTED_MODEL).
+   */
+  async vip(options = {}) {
+    onlyOptions("vip()", options, ["threshold"]);
+    const { threshold = 1 } = options;
+    this.#requirePls("vip()");
+    checkThreshold(threshold);
+    const out = engineCall("SELECTION_FAILED", () => this.model.vip(threshold));
+    return this.#featureScores("vip", out, { threshold });
+  }
+
+  /**
+   * Selectivity ratio (patworks.featureSelection.SRSelector; Rajalahti et
+   * al. 2009) of a fitted pls() pipeline: target projection of the
+   * preprocessed calibration rows on the regression vector, explained over
+   * residual variance per variable. `center` (default true) centres the
+   * rows on their column means first. Variables above `threshold` (default
+   * 1) are selected. Same result as vip(), with method "sr" and `center`.
+   */
+  async selectivityRatio(options = {}) {
+    onlyOptions("selectivityRatio()", options, ["threshold", "center"], ["center"]);
+    const { threshold = 1, center = true } = options;
+    this.#requirePls("selectivityRatio()");
+    checkThreshold(threshold);
+    const cal = this.calibration;
+    const out = engineCall("SELECTION_FAILED", () => this.model.selectivityRatio(cal.X, cal.rows, threshold, center));
+    return this.#featureScores("sr", out, { threshold, center });
+  }
+
+  #requirePls(what) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (this.modelType !== "pls1") {
+      throw new PatworksError("UNSUPPORTED_MODEL", `${what} needs a pipeline ending with pls(); this one ends with ${MODELS[this.modelType].name}.`);
+    }
+  }
+
+  #featureScores(method, out, options) {
+    try {
+      const scores = Float64Array.from(out.scores);
+      const support = out.support;
+      const positions = [];
+      support.forEach((keep, j) => keep && positions.push(j));
+      const axis = Float64Array.from(this.outputAxis);
+      return {
+        method,
+        ...options,
+        components: this.components,
+        scores,
+        axis,
+        columns: this.keptColumns.slice(),
+        selected: { positions, columns: positions.map((j) => this.keptColumns[j]), axis: Float64Array.from(positions, (j) => axis[j]) },
+      };
+    } finally {
+      out.free();
+    }
   }
 
   /** Release the engine's copy of the model. */
@@ -615,12 +863,13 @@ class FittedPipeline {
 
 class Pipeline {
   constructor(steps) {
-    if (!steps.length || steps[steps.length - 1].op !== "pls1") {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with pls().");
+    if (!steps.length || !isModel(steps[steps.length - 1])) {
+      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with a model: pls(), pcr() or mlr().");
     }
+    checkModelStep(steps[steps.length - 1]);
     for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || step.op === "pls1") {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be pls(); the others must be preprocessing steps.");
+      if (!step || typeof step.op !== "string" || isModel(step)) {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr() or mlr()); the others must be preprocessing steps.");
       }
     }
     this.steps = Object.freeze(steps.slice());
@@ -634,10 +883,19 @@ class Pipeline {
     const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
     let model;
     try {
-      model = engineCall("FIT_FAILED", () => engine.PlsModel.fit(prepared.X, dataset.y, dataset.rows, prepared.cols, last.components, last.scale));
+      const limit = Math.min(dataset.rows, prepared.cols);
+      // PlsModel takes the count as an unsigned integer (2^32 + 2 would wrap
+      // to 2); PCR's engine refuses a count above the rank and names it.
+      if (last.op === "pls1" && last.components > limit) {
+        throw new PatworksError(
+          "COMPONENTS_UNAVAILABLE",
+          `${MODELS[last.op].name} with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
+        );
+      }
+      model = MODELS[last.op].fit(last, prepared.X, dataset.y, dataset.rows, prepared.cols);
     } catch (error) {
       prepared.handle?.free();
-      throw error;
+      throw modelError(error, "FIT_FAILED");
     }
     return new FittedPipeline(this.steps, model, dataset, prepared);
   }
@@ -649,7 +907,7 @@ class Pipeline {
   }
 }
 
-/** A pipeline template: preprocessing steps, then pls(). */
+/** A pipeline template: preprocessing steps, then a model: pls(), pcr() or mlr(). */
 export function pipeline(...steps) {
   return new Pipeline(steps);
 }
@@ -690,7 +948,11 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  * the options). Centring, the model and every preprocessing step that learns
  * from the data are fitted inside every training fold; row-wise steps (SNV,
  * derivatives, selection) learn nothing from other rows, so applying them
- * once first is identical. Returns the resolved options with the predictions.
+ * once first is identical. Returns the resolved options with the predictions
+ * of the template's model and its RMSECV (`rmse`), and the curve over
+ * component counts 1..components (`rmsecv`, `rmsec`, `bestComponents`, the
+ * count with the lowest RMSECV); mlr() has no components, so its curve is
+ * one value and bestComponents is null.
  */
 export async function crossValidate(template, dataset, options = {}) {
   const last = template.steps[template.steps.length - 1];
@@ -706,19 +968,48 @@ export async function crossValidate(template, dataset, options = {}) {
       : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
   // Leading row-wise steps run once on all rows; steps that learn from the
   // data (MSC, scaling) are fitted inside every training fold.
+  // mlr() has no components: one "component" in the engine's curve.
+  const components = last.components ?? 1;
   let out;
   try {
-    out = engine.crossValidatePipeline(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), foldIds, last.components, last.scale);
+    out = engine.crossValidateModel(
+      engineSteps(steps),
+      MODELS[last.op].engine,
+      dataset.X,
+      dataset.y,
+      dataset.rows,
+      dataset.cols,
+      Float64Array.from(dataset.axis),
+      foldIds,
+      components,
+      last.fitIntercept ?? true,
+      last.scale,
+    );
   } catch (error) {
     const message = error?.message ?? String(error);
-    throw /patworks:preprocessing:/.test(message) ? preprocessError(error, dataset) : new PatworksError("CV_FAILED", message);
+    if (/patworks:preprocessing:/.test(message)) throw preprocessError(error, dataset);
+    // The engine names a fold by its 0-based index; name what it holds out:
+    // the group, the one row (leave-one-out), or fold k of K with its rows.
+    const numFolds = Math.max(...foldIds) + 1;
+    const named = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
+      const k = Number(index);
+      const held = dataset.ids.filter((_, i) => foldIds[i] === k);
+      const what =
+        split.method === "groups"
+          ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
+          : held.length === 1
+            ? `without ${held[0]}`
+            : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
+      return `${t}raining rows ${what}`;
+    });
+    throw modelError(named === message ? error : new Error(named), "CV_FAILED");
   }
   try {
-    if (out.maxComponents < last.components) {
+    if (out.maxComponents < components) {
       throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
     }
     const all = out.outOfFoldPredictions;
-    const values = Float64Array.from(all.subarray((last.components - 1) * dataset.rows, last.components * dataset.rows));
+    const values = Float64Array.from(all.subarray((components - 1) * dataset.rows, components * dataset.rows));
     const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
     // Warnings: a row-wise split of grouped data puts rows of one group in
     // several folds (optimistic for new groups); groups whose names differ
@@ -732,6 +1023,14 @@ export async function crossValidate(template, dataset, options = {}) {
         warnings.push(
           `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
         );
+      }
+    }
+    // MLR with as many variables as rows interpolates: RMSEC is zero.
+    if (last.op === "mlr") {
+      const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
+      const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
+      if (out.rmsec[0] <= 1e-8 * spread) {
+        warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
       }
     }
     const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
@@ -748,7 +1047,11 @@ export async function crossValidate(template, dataset, options = {}) {
       numFolds: out.numFolds,
       foldIds: Array.from(foldIds),
       predictions,
-      rmse: out.rmsecv[last.components - 1],
+      rmse: out.rmsecv[components - 1],
+      components: last.components ?? null,
+      rmsecv: Float64Array.from(out.rmsecv),
+      rmsec: Float64Array.from(out.rmsec),
+      bestComponents: last.components === undefined ? null : out.bestNumComponents,
     };
   } finally {
     out.free();
@@ -871,7 +1174,7 @@ export async function selectSamples(dataset, options = {}) {
   if (on === "scores" ? !Number.isInteger(components) || components < 1 : components !== undefined) {
     throw new PatworksError("INVALID_OPTION", on === "scores" ? `on: "scores" needs a whole number of components, at least 1; got ${components}.` : `components applies to on: "scores" only.`);
   }
-  if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || s.op === "pls1")) {
+  if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s))) {
     throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
   }
   if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
