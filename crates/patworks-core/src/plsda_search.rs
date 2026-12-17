@@ -23,7 +23,9 @@
 //! partial splits), metadata, parallel execution, the refit (the caller
 //! fits the chosen pipeline, as `Refit=true` does).
 
-use crate::class_metrics::{check_weights, evaluate_classes, sorted_distinct, Labels};
+use crate::class_metrics::{
+    check_class_count, check_weights, evaluate_classes, sorted_distinct, Labels,
+};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::metrics::definition;
@@ -226,6 +228,7 @@ pub fn plsda_path_search(
     }
     let direction = options.direction.unwrap_or(Direction::Maximize);
     let classes = labels.unique_sorted();
+    check_class_count(classes.len(), "patworks:classification:TooManyClasses")?;
     let folds: Vec<(Vec<usize>, Vec<usize>)> = (0..num_folds)
         .map(|f| {
             let train = (0..n).filter(|&i| fold_ids[i] != f).collect();
@@ -482,9 +485,16 @@ fn path_task(
             }
         };
         let limit = train_x.rows.min(train_x.cols);
+        // PATworks' message, with the bound of these folds (as the
+        // regression cross-validation names it).
+        let smallest = n - folds.iter().map(|(_, t)| t.len()).max().unwrap_or(0);
         let too_many = Error::new(
             "patworks:regression:TooManyComponents",
-            "NumComponents must not exceed min(samples,features) in every training split.",
+            format!(
+                "NumComponents must not exceed min(samples,features) in every training split: with these folds the smallest training set has {smallest} samples and the data reaching PLS-DA {} variables; choose at most {} components.",
+                train_x.cols,
+                smallest.min(train_x.cols)
+            ),
         );
         for (c, &count) in components.iter().enumerate() {
             if task.active[c] && count > limit {

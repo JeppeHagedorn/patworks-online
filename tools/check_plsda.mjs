@@ -410,5 +410,113 @@ console.log("\nAPI rules");
   check("weighted evaluate reports totalWeight", weighted.totalWeight === 30 && weighted.positiveWeightCount === 20);
 }
 
+// ------------------------------------------------------------------ review fixes
+console.log("\nReview fixes (each failed on 506997c)");
+// Each fix runs on its own: an unexpected exception is a failure of that fix.
+const guard = async (what, run) => {
+  try {
+    await run();
+  } catch (error) {
+    check(what, false, `${error.name}: ${error.message}`);
+  }
+};
+{
+  const fitted = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(cal);
+  const p = await fitted.predict(test);
+  const direct = await pw.evaluate(test, p);
+  await guard("1. Numeric dataset classes are whole numbers, the rule plsda() applies.", async () => {
+    let outcome;
+    // 1. Numeric dataset classes are whole numbers, the rule plsda() applies.
+    outcome = throws(() => pw.datasets.withClasses(cal, (r) => [1.5, 2.5][r.position % 2]), "INVALID_LABELS");
+    check("withClasses refuses non-integer numeric classes (INVALID_LABELS)", outcome === true, outcome);
+  });
+  await guard("2. Class predictions after a structured clone, JSON or as a plain object.", async () => {
+    let outcome;
+    // 2. Class predictions after a structured clone, JSON or as a plain object.
+    let same2 = true;
+    for (const copy of [structuredClone({ ...p }), JSON.parse(JSON.stringify(p)), { ids: p.ids, labels: p.labels }]) {
+      const e = await pw.evaluate(test, copy);
+      same2 &&= e.accuracy === direct.accuracy && e.mcc === direct.mcc && same(e.confusion, direct.confusion);
+    }
+    check("evaluate of cloned, JSON and plain class predictions", same2);
+    outcome = await rejects(() => pw.evaluate(test, { ids: p.ids }), "INVALID_OPTION");
+    check("evaluate of predictions with neither values nor labels: INVALID_OPTION", outcome === true, outcome);
+  });
+  await guard("3. Many distinct labels: a typed refusal, not a trap or gigabytes.", async () => {
+    let outcome;
+    // 3. Many distinct labels: a typed refusal, not a trap or gigabytes.
+    const many = Array.from({ length: 20000 }, (_, i) => `c${i}`);
+    outcome = throws(() => pw.accuracy(many, many), "TOO_MANY_CLASSES");
+    check("20000 distinct labels: TOO_MANY_CLASSES", outcome === true, outcome);
+    outcome = throws(() => pw.classificationReport(many, many), "TOO_MANY_CLASSES");
+    check("report of 20000 distinct labels: TOO_MANY_CLASSES", outcome === true, outcome);
+    const wide = dataset("one class per row", Array.from({ length: 1001 }, (_, i) => [i, i % 7, 1]), Array.from({ length: 1001 }, (_, i) => i));
+    outcome = await rejects(() => pw.pipeline(pw.plsda({ components: 2 })).fit(wide), "TOO_MANY_CLASSES");
+    check("plsda() with 1001 classes: TOO_MANY_CLASSES", outcome === true, outcome);
+    const thousand = Array.from({ length: 1000 }, (_, i) => i);
+    check("1000 classes are scored", pw.accuracy(thousand, thousand) === 1);
+  });
+  await guard("4. A plsda() recipe records the classes and classification metrics.", async () => {
+    let outcome;
+    // 4. A plsda() recipe records the classes and classification metrics.
+    const r = pw.recipe({ study: beer, window: python.beer.window, template: pw.pipeline(pw.snv(), pw.plsda({ components: 2 })), validation: { method: "venetian", folds: 5 } });
+    check(
+      "recipe() of a plsda() template records classes and class metrics",
+      r.input.response === null && r.input.classes.name === "extract class" && same(r.input.classes.order, ["high", "low", "medium"]) && same(r.evaluation.metrics, ["balancedAccuracy", "accuracy", "mcc"]),
+      JSON.stringify(r.input),
+    );
+    const regression = pw.recipe({ study: beer, window: [400, 2250], template: pw.pipeline(pw.snv(), pw.pls({ components: 4 })) });
+    check("recipe() of a pls() template is unchanged", regression.input.response === beer.responseName && same(regression.evaluation.metrics, ["rmse", "bias", "r2"]) && !("classes" in regression.input));
+  });
+  await guard("5. withClasses options.", async () => {
+    let outcome;
+    // 5. withClasses options.
+    for (const bad of [null, { nmae: "x" }, { name: null }, { name: "" }]) {
+      outcome = throws(() => pw.datasets.withClasses(cal, cal.classes, bad), "INVALID_OPTION");
+      check(`withClasses options ${JSON.stringify(bad)}: INVALID_OPTION`, outcome === true, outcome);
+    }
+  });
+  await guard("6. Regression-only methods and messages.", async () => {
+    let outcome;
+    // 6. Regression-only methods and messages.
+    for (const method of ["vip", "selectivityRatio", "diagnostics"]) {
+      outcome = await rejects(() => fitted[method](), "UNSUPPORTED_MODEL");
+      check(`${method}() of a plsda() pipeline: UNSUPPORTED_MODEL`, outcome === true, outcome);
+    }
+    try {
+      pw.pipeline(pw.snv());
+      check("a pipeline without a model is refused", false);
+    } catch (error) {
+      check("a pipeline without a model names plsda()", error.code === "UNSUPPORTED_PIPELINE" && /plsda\(\)/.test(error.message), error.message);
+    }
+    try {
+      await pw.crossValidate(pw.pipeline(pw.plsda({ components: 33 })), cal, { folds: 5 });
+      check("crossValidate beyond the folds is refused", false);
+    } catch (error) {
+      check("crossValidate beyond the folds names the limit", error.code === "COMPONENTS_UNAVAILABLE" && /choose at most 32 components/.test(error.message), error.message);
+    }
+    fitted.dispose();
+  });
+  await guard("7. An infinite prediction is the label Inf, not not-assigned.", async () => {
+    let outcome;
+    // 7. An infinite prediction is the label "Inf", not "not assigned".
+    const inf = pw.classificationReport([1, 1, 2, 2], [1, Infinity, 2, 2]);
+    check(
+      "classificationReport: Infinity is the class \"Inf\"",
+      same(inf.classes, ["1", "2", "Inf"]) && inf.numNotAssigned === 0 && same(inf.counts, [[1, 0, 1, 0], [0, 2, 0, 0], [0, 0, 0, 0]]),
+      JSON.stringify(inf.counts),
+    );
+    outcome = throws(() => pw.accuracy([1, Infinity], [1, 1]), "INVALID_LABELS");
+    check("an infinite true label is refused (INVALID_LABELS)", outcome === true, outcome);
+  });
+  await guard("8. A ragged membership matrix is refused.", async () => {
+    let outcome;
+    // 8. A ragged membership matrix is refused.
+    outcome = throws(() => pw.classificationReport(["a", "b", "a"], [[true, false], [true], [false, true, true]], { classes: ["a", "b"] }), "INVALID_LABELS");
+    check("ragged membership matrix: INVALID_LABELS", outcome === true, outcome);
+
+  });
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

@@ -47,6 +47,26 @@ pub(crate) fn sorted_distinct<T: PartialEq + Clone>(
     out
 }
 
+/// The most distinct classes the metrics, the report and PLS-DA take. The
+/// confusion matrix is K x K (8 MB at this bound, written out as JSON in
+/// the browser); continuous values passed as labels would otherwise ask for
+/// gigabytes. A port limit, not PATworks'.
+pub const MAX_CLASSES: usize = 1000;
+
+/// `patworks:metrics:TooManyClasses` above [`MAX_CLASSES`] (`what` names
+/// the labels).
+pub(crate) fn check_class_count(count: usize, id: &'static str) -> Result<()> {
+    if count > MAX_CLASSES {
+        return Err(Error::new(
+            id,
+            format!(
+                "{count} distinct classes; at most {MAX_CLASSES} are supported (are these continuous values rather than class labels?)."
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Text order of MATLAB's `sort`/`unique` for strings: UTF-16 code units.
 fn text_cmp(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
@@ -119,12 +139,44 @@ impl Labels {
         }
     }
 
+    /// Order of label `i` of `self` against label `j` of `other` (same
+    /// family): numbers by value (-0 equals 0), text by UTF-16 code units.
+    fn cmp_with(&self, i: usize, other: &Labels, j: usize) -> Ordering {
+        match (self, other) {
+            (Labels::Numeric(a), Labels::Numeric(b)) => a[i]
+                .partial_cmp(&b[j])
+                .unwrap_or_else(|| a[i].total_cmp(&b[j])),
+            (Labels::Text(a), Labels::Text(b)) => text_cmp(&a[i], &b[j]),
+            (Labels::Numeric(_), _) => Ordering::Less,
+            _ => Ordering::Greater,
+        }
+    }
+
+    /// Positions 0..len in label order (one O(n log n) sort).
+    fn sorted_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.len()).collect();
+        order.sort_unstable_by(|&a, &b| self.cmp_with(a, self, b).then(a.cmp(&b)));
+        order
+    }
+
+    /// Sorted distinct labels (MATLAB `unique(labels, 'sorted')`) and the
+    /// class index of every label, in O(n log n).
+    pub fn classes_and_codes(&self) -> (Labels, Vec<usize>) {
+        let order = self.sorted_order();
+        let mut codes = vec![0; self.len()];
+        let mut firsts: Vec<usize> = Vec::new();
+        for (k, &i) in order.iter().enumerate() {
+            if k == 0 || self.cmp_with(order[k - 1], self, i) != Ordering::Equal {
+                firsts.push(i);
+            }
+            codes[i] = firsts.len() - 1;
+        }
+        (self.select(&firsts), codes)
+    }
+
     /// Sorted distinct labels (MATLAB `unique(labels, 'sorted')`).
     pub fn unique_sorted(&self) -> Labels {
-        match self {
-            Labels::Numeric(v) => Labels::Numeric(sorted_distinct(v, f64::total_cmp)),
-            Labels::Text(v) => Labels::Text(sorted_distinct(v, |a, b| text_cmp(a, b))),
-        }
+        self.classes_and_codes().0
     }
 
     /// Labels as MATLAB's `string()` writes them (numbers with
@@ -136,18 +188,21 @@ impl Labels {
         }
     }
 
-    /// Position of each label in `classes` (`ismember`), None when absent.
-    /// Both must be of the same family.
+    /// Position of each label in `classes` (`ismember`; distinct classes in
+    /// any order), None when absent or of the other family. O((n + K) log K).
     pub fn positions_in(&self, classes: &Labels) -> Vec<Option<usize>> {
-        match (self, classes) {
-            (Labels::Numeric(v), Labels::Numeric(c)) => {
-                v.iter().map(|x| c.iter().position(|y| y == x)).collect()
-            }
-            (Labels::Text(v), Labels::Text(c)) => {
-                v.iter().map(|x| c.iter().position(|y| y == x)).collect()
-            }
-            _ => vec![None; self.len()],
+        if self.is_numeric() != classes.is_numeric() {
+            return vec![None; self.len()];
         }
+        let order = classes.sorted_order();
+        (0..self.len())
+            .map(|i| {
+                order
+                    .binary_search_by(|&c| classes.cmp_with(c, self, i))
+                    .ok()
+                    .map(|k| order[k])
+            })
+            .collect()
     }
 
     /// Whether label `i` equals label `j` of `other` (same family).
@@ -240,11 +295,17 @@ fn label_inputs(
             "Truth and predictions must be equally sized vectors from compatible label families.",
         ));
     }
+    let id = "patworks:metrics:TooManyClasses";
     let order = match class_order {
         Some(order) if !order.is_empty() => order,
-        _ => return Ok(union_sorted(truth, prediction)),
+        _ => {
+            let classes = union_sorted(truth, prediction);
+            check_class_count(classes.len(), id)?;
+            return Ok(classes);
+        }
     };
     check_family(order)?;
+    check_class_count(order.len(), id)?;
     if order.is_numeric() != truth.is_numeric() {
         return Err(class_order_error(
             "ClassOrder must use the same label family as the responses.",
@@ -545,9 +606,14 @@ pub fn classification_report(
         ));
     }
     let n = truth_text.len();
-    let (class_list, accepted, membership) = match predicted {
+    let too_many = "patworks:metrics:TooManyClasses";
+    // Accepted classes of every row, compressed: row i accepts
+    // accepted[starts[i]..starts[i + 1]] (indices into class_list).
+    let mut accepted: Vec<usize> = Vec::new();
+    let mut starts: Vec<usize> = vec![0];
+    let (class_list, membership) = match predicted {
         Assignment::Membership {
-            accepted,
+            accepted: matrix,
             classes: k,
         } => {
             let class_list = match classes {
@@ -558,13 +624,18 @@ pub fn classification_report(
                     ))
                 }
             };
-            if accepted.len() != n * k || *k != class_list.len() {
+            if matrix.len() != n * k || *k != class_list.len() {
                 return Err(invalid_labels(format!(
                     "MEMBERSHIP must be {n}-by-{}: one row per sample and one column per class in Classes.",
                     class_list.len()
                 )));
             }
-            (class_list, accepted.clone(), true)
+            check_class_count(*k, too_many)?;
+            for i in 0..n {
+                accepted.extend((0..*k).filter(|&c| matrix[i * k + c]));
+                starts.push(accepted.len());
+            }
+            (class_list, true)
         }
         Assignment::Labels(labels) => {
             if labels.len() != n {
@@ -572,16 +643,13 @@ pub fn classification_report(
                     "PREDICTED must hold one label per sample ({n}), or be a logical membership matrix with Classes."
                 )));
             }
-            let mut text = text_labels(labels, "PREDICTED", true)?;
+            let text = text_labels(labels, "PREDICTED", true)?;
             let unassigned: Vec<bool> = match labels {
                 Labels::Numeric(v) => v.iter().map(|x| x.is_nan()).collect(),
                 Labels::Text(v) => v.iter().map(String::is_empty).collect(),
             };
-            for (t, u) in text.iter_mut().zip(&unassigned) {
-                if *u {
-                    t.clear();
-                }
-            }
+            let assigned: Vec<usize> = (0..n).filter(|&i| !unassigned[i]).collect();
+            let assigned_text = Labels::Text(assigned.iter().map(|&i| text[i].clone()).collect());
             let class_list = match classes {
                 None => match (truth, labels) {
                     (Labels::Numeric(t), Labels::Numeric(p)) => {
@@ -592,104 +660,107 @@ pub fn classification_report(
                             .collect();
                         Labels::Numeric(values).unique_sorted().to_text()
                     }
-                    _ => {
-                        let assigned = (0..n).filter(|&i| !unassigned[i]).map(|i| text[i].clone());
-                        match Labels::Text(truth_text.iter().cloned().chain(assigned).collect())
-                            .unique_sorted()
-                        {
-                            Labels::Text(v) => v,
-                            Labels::Numeric(_) => unreachable!(),
-                        }
-                    }
+                    _ => Labels::Text([truth_text.clone(), assigned_text.to_text()].concat())
+                        .unique_sorted()
+                        .to_text(),
                 },
-                Some(c) => {
-                    let c = text_labels(c, "Classes", false)?;
-                    let known = |s: &String| c.contains(s);
-                    if !truth_text.iter().all(known)
-                        || !(0..n).filter(|&i| !unassigned[i]).all(|i| known(&text[i]))
-                    {
-                        return Err(Error::new(
-                            "patworks:metrics:UnknownClass",
-                            "Classes must include every true and assigned label.",
-                        ));
-                    }
-                    c
-                }
+                Some(c) => text_labels(c, "Classes", false)?,
             };
-            let k = class_list.len();
-            let mut accepted = vec![false; n * k];
-            for i in 0..n {
-                for (c, class) in class_list.iter().enumerate() {
-                    accepted[i * k + c] = !unassigned[i] && text[i] == *class;
-                }
+            check_class_count(class_list.len(), too_many)?;
+            let list = Labels::Text(class_list.clone());
+            let positions = assigned_text.positions_in(&list);
+            let known = Labels::Text(truth_text.clone())
+                .positions_in(&list)
+                .iter()
+                .all(Option::is_some)
+                && positions.iter().all(Option::is_some);
+            if !known {
+                return Err(Error::new(
+                    "patworks:metrics:UnknownClass",
+                    "Classes must include every true and assigned label.",
+                ));
             }
-            (class_list, accepted, false)
+            let mut next = assigned.iter().zip(&positions).peekable();
+            for i in 0..n {
+                if let Some((_, p)) = next.next_if(|(&row, _)| row == i) {
+                    accepted.push(p.unwrap());
+                }
+                starts.push(accepted.len());
+            }
+            (class_list, false)
         }
     };
     let k = class_list.len();
-    if (0..k).any(|c| class_list[..c].contains(&class_list[c])) {
+    let list = Labels::Text(class_list.clone());
+    if list.unique_sorted().len() != k {
         return Err(class_order_error("Classes must contain unique labels."));
     }
-    let member = |i: usize, c: usize| truth_text[i] == class_list[c];
-    let accepted_count: Vec<usize> = (0..n)
-        .map(|i| (0..k).filter(|&c| accepted[i * k + c]).count())
-        .collect();
-    let ratio = |a: f64, b: f64| if b == 0.0 { f64::NAN } else { a / b };
-    let mut per_class = Vec::with_capacity(k);
-    for (c, class) in class_list.iter().enumerate() {
-        let count = |f: &dyn Fn(usize) -> bool| (0..n).filter(|&i| f(i)).count() as f64;
-        let support = count(&|i| member(i, c));
-        let assigned = count(&|i| accepted[i * k + c]);
-        let tp = count(&|i| member(i, c) && accepted[i * k + c]);
-        let fn_ = support - tp;
-        let fp = assigned - tp;
-        let tn = n as f64 - tp - fn_ - fp;
-        per_class.push(ClassRow {
-            class: class.clone(),
-            support,
-            assigned,
-            tp,
-            fn_,
-            fp,
-            tn,
-            sensitivity: ratio(tp, support),
-            specificity: ratio(tn, tn + fp),
-            precision: ratio(tp, assigned),
-            f1: ratio(2.0 * tp, 2.0 * tp + fp + fn_),
-            mcc: one_vs_rest_matthews(tp, fn_, fp, tn),
-            not_assigned: count(&|i| member(i, c) && accepted_count[i] == 0),
-            multiple: count(&|i| member(i, c) && accepted_count[i] > 1),
-        });
-    }
-    let correct = (0..n)
-        .filter(|&i| accepted_count[i] == 1 && (0..k).any(|c| member(i, c) && accepted[i * k + c]))
-        .count();
-    let mean = |values: Vec<f64>| values.iter().fold(0.0, |s, v| s + v) / values.len() as f64;
-    let present: Vec<&ClassRow> = per_class.iter().filter(|r| r.support > 0.0).collect();
-    let outside: Vec<usize> = (0..n).filter(|&i| !(0..k).any(|c| member(i, c))).collect();
+    // True class of every row: a class of the list, or one outside it
+    // (membership only), numbered after the list in sorted order.
+    let truth_labels = Labels::Text(truth_text);
+    let mut truth_code = truth_labels.positions_in(&list);
+    let outside: Vec<usize> = (0..n).filter(|&i| truth_code[i].is_none()).collect();
     let mut row_classes = class_list.clone();
     if !outside.is_empty() {
-        if let Labels::Text(extra) =
-            Labels::Text(outside.iter().map(|&i| truth_text[i].clone()).collect()).unique_sorted()
-        {
-            row_classes.extend(extra);
+        let (extra, codes) = truth_labels.select(&outside).classes_and_codes();
+        check_class_count(k + extra.len(), too_many)?;
+        row_classes.extend(extra.to_text());
+        for (&i, c) in outside.iter().zip(codes) {
+            truth_code[i] = Some(k + c);
         }
     }
     let mut counts = Mat::zeros(row_classes.len(), k + 1);
+    let (mut support, mut assigned, mut tp) = (vec![0.0; k], vec![0.0; k], vec![0.0; k]);
+    let (mut not_assigned, mut multiple) = (vec![0.0; k], vec![0.0; k]);
+    let (mut correct, mut num_not_assigned, mut num_multiple) = (0usize, 0usize, 0usize);
     for i in 0..n {
-        let r = row_classes
-            .iter()
-            .position(|c| *c == truth_text[i])
-            .unwrap();
-        for c in 0..k {
-            if accepted[i * k + c] {
-                counts.data[r * (k + 1) + c] += 1.0;
+        let row = &accepted[starts[i]..starts[i + 1]];
+        let t = truth_code[i].unwrap();
+        for &c in row {
+            assigned[c] += 1.0;
+            counts.data[t * (k + 1) + c] += 1.0;
+            if c == t {
+                tp[c] += 1.0;
             }
         }
-        if accepted_count[i] == 0 {
-            counts.data[r * (k + 1) + k] += 1.0;
+        if row.is_empty() {
+            counts.data[t * (k + 1) + k] += 1.0;
+            num_not_assigned += 1;
+        }
+        num_multiple += usize::from(row.len() > 1);
+        correct += usize::from(row.len() == 1 && row[0] == t);
+        if t < k {
+            support[t] += 1.0;
+            not_assigned[t] += f64::from(u8::from(row.is_empty()));
+            multiple[t] += f64::from(u8::from(row.len() > 1));
         }
     }
+    let ratio = |a: f64, b: f64| if b == 0.0 { f64::NAN } else { a / b };
+    let per_class: Vec<ClassRow> = (0..k)
+        .map(|c| {
+            let fn_ = support[c] - tp[c];
+            let fp = assigned[c] - tp[c];
+            let tn = n as f64 - tp[c] - fn_ - fp;
+            ClassRow {
+                class: class_list[c].clone(),
+                support: support[c],
+                assigned: assigned[c],
+                tp: tp[c],
+                fn_,
+                fp,
+                tn,
+                sensitivity: ratio(tp[c], support[c]),
+                specificity: ratio(tn, tn + fp),
+                precision: ratio(tp[c], assigned[c]),
+                f1: ratio(2.0 * tp[c], 2.0 * tp[c] + fp + fn_),
+                mcc: one_vs_rest_matthews(tp[c], fn_, fp, tn),
+                not_assigned: not_assigned[c],
+                multiple: multiple[c],
+            }
+        })
+        .collect();
+    let mean = |values: Vec<f64>| values.iter().fold(0.0, |s, v| s + v) / values.len() as f64;
+    let present: Vec<&ClassRow> = per_class.iter().filter(|r| r.support > 0.0).collect();
     let mcc = if membership {
         f64::NAN
     } else {
@@ -704,8 +775,8 @@ pub fn classification_report(
         macro_f1: mean(present.iter().map(|r| r.f1).collect()),
         mcc,
         num_samples: n,
-        num_not_assigned: accepted_count.iter().filter(|c| **c == 0).count(),
-        num_multiple: accepted_count.iter().filter(|c| **c > 1).count(),
+        num_not_assigned,
+        num_multiple,
         num_outside: outside.len(),
         counts,
         row_classes,
@@ -749,6 +820,52 @@ mod tests {
             labels.unique_sorted(),
             text(&["B", "b", "\u{1F600}", "\u{FF5E}"])
         );
+    }
+
+    #[test]
+    fn many_distinct_labels_are_refused_before_any_k_by_k_allocation() {
+        // 20000 distinct labels: one sort, then a typed refusal (a dense
+        // 20000 x 20000 matrix would need 3.2 GB).
+        let many = Labels::Text((0..20000).map(|i| format!("c{i}")).collect());
+        for metric in ["accuracy", "mcc"] {
+            let e = evaluate_classes(&many, &many, metric, None, None).unwrap_err();
+            assert_eq!(e.id, "patworks:metrics:TooManyClasses");
+        }
+        let e = classification_report(&many, &Assignment::Labels(many.clone()), None).unwrap_err();
+        assert_eq!(e.id, "patworks:metrics:TooManyClasses");
+        let e = crate::plsda::Plsda::fit(
+            &Mat::zeros(20000, 2),
+            &many,
+            &crate::pls2::Pls2Options::default(),
+        )
+        .unwrap_err();
+        assert_eq!(e.id, "patworks:classification:TooManyClasses");
+        // At the bound it works; many rows with few classes stay fast.
+        let bound = Labels::Numeric((0..MAX_CLASSES).map(|i| i as f64).collect());
+        assert_eq!(
+            evaluate_classes(&bound, &bound, "accuracy", None, None)
+                .unwrap()
+                .value,
+            1.0
+        );
+        let rows = Labels::Numeric((0..200_000).map(|i| (i % 3) as f64).collect());
+        let r = classification_report(&rows, &Assignment::Labels(rows.clone()), None).unwrap();
+        assert_eq!((r.accuracy, r.classes.len()), (1.0, 3));
+    }
+
+    #[test]
+    fn an_infinite_prediction_is_the_label_inf() {
+        // classificationReport.m: textLabels(PREDICTED, allowMissing) does
+        // not test finiteness and notAssigned tests isnan only.
+        let truth = Labels::Numeric(vec![1.0, 1.0, 2.0, 2.0]);
+        let json = Value::parse("[1, Infinity, 2, 2]").unwrap();
+        let predicted = Labels::from_json(&json).unwrap();
+        let r = classification_report(&truth, &Assignment::Labels(predicted), None).unwrap();
+        assert_eq!(r.classes, ["1", "2", "Inf"]);
+        assert_eq!(r.num_not_assigned, 0);
+        assert_eq!(r.per_class[2].assigned, 1.0);
+        let rows = [[1.0, 0.0, 1.0, 0.0], [0.0, 2.0, 0.0, 0.0], [0.0; 4]];
+        assert_eq!(r.counts.data, rows.concat());
     }
 
     #[test]

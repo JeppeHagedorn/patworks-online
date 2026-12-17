@@ -18,7 +18,7 @@
 //!
 //! Not ported: single precision, missing values (`MissingX`), metadata.
 
-use crate::class_metrics::{matlab_number_label, Labels};
+use crate::class_metrics::{check_class_count, matlab_number_label, Labels};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::pls2::{Pls2, Pls2Options};
@@ -142,13 +142,9 @@ impl Plsda {
     pub fn fit(x: &Mat, labels: &Labels, options: &Pls2Options) -> Result<Self> {
         let n = x.rows;
         validate_labels(labels, n, "patworks:classification:InvalidLabels")?;
-        let classes = labels.unique_sorted();
-        let group: Vec<usize> = labels
-            .positions_in(&classes)
-            .into_iter()
-            .map(|p| p.unwrap())
-            .collect();
+        let (classes, group) = labels.classes_and_codes();
         let count = classes.len();
+        check_class_count(count, "patworks:classification:TooManyClasses")?;
         let mut indicator = Mat::zeros(n, count);
         if count > 1 {
             for (i, g) in group.iter().enumerate() {

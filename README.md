@@ -843,8 +843,8 @@ to the second.
 
 Class labels live on the dataset beside the numeric response, as PATworks'
 `SpectralData` keeps a class column apart from `Y`: `dataset.classes` (all
-non-empty strings or all finite numbers, one per row) and
-`dataset.className`. `pw.datasets.withClasses(dataset, labels)` sets them
+non-empty strings or all whole numbers, one per row: the labels PATworks'
+`PLSDA` accepts) and `dataset.className`. `pw.datasets.withClasses(dataset, labels)` sets them
 from a list or a function of each row (`{ id, role, reference, group,
 position }`); they follow the rows through `role()`, `select()`, `take()`,
 `window()` and `assignRoles()` (`stack()` and the file readers do not carry
@@ -895,8 +895,12 @@ and MCC; a prediction `""`, `null` or `NaN` is "not assigned", and a
 membership matrix (one list of true/false per row, one entry per class of
 `classes`) is judged class model by class model, as for SIMCA. Labels are
 lists of numbers or of strings; the report compares them as text (numbers
-as MATLAB's `string` writes them). `pw.evaluate(data, classPredictions)`
-scores class predictions against `data.classes` with all of these.
+as MATLAB's `string` writes them, so an infinite prediction is the class
+`"Inf"`). `pw.evaluate(data, classPredictions)` scores class predictions
+against `data.classes` with all of these; plain `{ ids, labels }` objects
+(predictions after a structured clone, JSON or a worker message) are scored
+the same way. `pw.recipe()` of a `plsda()` template records the class name
+and order instead of the response, and the class metrics.
 
 Checked against PATworks' five PLS-DA cases of `models_reference.json`
 (IKPLS oracle; scores, centroids, probabilities and decisions agree to
@@ -1188,7 +1192,14 @@ identifiers. Indices and fold numbers are 0-based.
   `plsdaPathSearch`, where PATworks' `crossValidate` of one classifier
   defaults to accuracy (both are returned). `evaluate` of class predictions
   weights every metric but the report (PATworks' report takes no weights)
-  and does not score by group.
+  and does not score by group. At most 1000 distinct classes are taken by
+  the metrics, the report and PLS-DA (`TOO_MANY_CLASSES`,
+  `patworks:metrics:TooManyClasses` or
+  `patworks:classification:TooManyClasses`): the confusion matrix is
+  K × K, and continuous values passed as labels would otherwise ask for
+  gigabytes. PATworks has no such limit. A count beyond what the training
+  folds support fails with PATworks' message plus the bound (the smallest
+  training set and the number to choose at most).
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
