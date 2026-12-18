@@ -21,6 +21,9 @@
 //! `FeatureShape`, 1-based as in PATworks, and a row is unfolded column-major
 //! (MATLAB's `reshape(X, [n S])`).
 
+// Without `scaler-steps` only the parsing is compiled (see `Scaler::fit`).
+#![cfg_attr(not(feature = "scaler-steps"), allow(dead_code, unused_imports))]
+
 use super::{axis_interval, option_error, position_axis, Options, PositionUnits, State};
 use crate::bias_correction::median;
 use crate::error::{Error, Result};
@@ -638,7 +641,23 @@ impl Scaler {
     }
 
     /// Learn from the calibration rows `x` (`axis`: the data's axis).
+    /// Without the `scaler-steps` feature (the WebAssembly start module) an
+    /// error: the extras module fits these steps.
     pub(super) fn fit(&self, x: &Mat, axis: Option<&[f64]>) -> Result<State> {
+        #[cfg(not(feature = "scaler-steps"))]
+        {
+            let _ = (x, axis);
+            Err(Error::new(
+                "patworks:preprocessing:NeedsExtras",
+                format!("{} runs in the engine's extras module.", self.name()),
+            ))
+        }
+        #[cfg(feature = "scaler-steps")]
+        self.fit_steps(x, axis)
+    }
+
+    #[cfg(feature = "scaler-steps")]
+    fn fit_steps(&self, x: &Mat, axis: Option<&[f64]>) -> Result<State> {
         let (n, p) = (x.rows, x.cols);
         let fit = match self {
             Scaler::MinMax { low, high, clip } => {
@@ -929,6 +948,12 @@ impl Scaler {
     }
 
     /// Apply to rows of the fitted width.
+    #[cfg(not(feature = "scaler-steps"))]
+    pub(super) fn transform(&self, _fit: &Fit, _x: &Mat) -> Result<Mat> {
+        unreachable!("{} is fitted in the extras module only", self.name())
+    }
+
+    #[cfg(feature = "scaler-steps")]
     pub(super) fn transform(&self, fit: &Fit, x: &Mat) -> Result<Mat> {
         let (n, p) = (x.rows, x.cols);
         let mut out = x.clone();

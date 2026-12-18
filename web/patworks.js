@@ -161,7 +161,7 @@ function viaExtras(run, self, args) {
 /** crossValidate() needs the extras module for PLS-DA and selector steps. */
 function crossValidateUsesExtras(template) {
   try {
-    return template instanceof ClassifierPipeline || hasSelectorSteps(template.steps.slice(0, -1));
+    return template instanceof ClassifierPipeline || runsInExtras(template.steps.slice(0, -1));
   } catch {
     return false;
   }
@@ -1257,6 +1257,451 @@ export const bandNormalize = named("BandNormalizer");
 /** Divide each spectrum by its value at one point: { point } (axis value, or 0-based index with positionUnits: "index"). */
 export const peakNormalize = named("PeakNormalizer");
 
+// ================================================== scalers, row normalisers, fixed baselines (wave 7)
+//
+// patworks.preprocessing: MinMaxScaler, VastScaler, PoissonScaler,
+// BlockScaler, FeatureModeScaler, PQN, SubsetSNV, CenteredVectorNormalizer,
+// ConstantBaseline and ReferenceBaseline as pipeline steps (the scalers that
+// learn column statistics, and PQN without a given reference, are refitted
+// inside every training fold of crossValidate); normalizationReport;
+// GroupCenter and FittedImputer as fitted objects of their own (they need
+// each row's group, or accept missing values). Variable indices are 0-based.
+
+/** Each variable to [low, high] from its calibration minimum and maximum: { featureRange: [0, 1], clip: false }. Learns from the calibration rows. */
+export const minMaxScale = named("MinMaxScaler");
+/**
+ * Column centring and scaling by a declared statistic: { center: "median" | "mean" | "none",
+ * scaling: "none" | "sample-std" | "mad" | "iqr" | "range" | "maxabs" | "rms" | "level" | "vast" | "log-decay",
+ * decayConstant: 0.3 }. Learns from the calibration rows; a zero scale divides by 1.
+ */
+export const vastScale = named("VastScaler");
+/** Poisson scaling, divide by sqrt(|mean| + offset): { offsetPercent: 3, dimension: "variables" | "samples" }. Learns from the calibration rows. */
+export const poissonScale = named("PoissonScaler");
+/** Equal total variance per block of variables: { variableGroups: one label per variable (default one block), withMean: true }. Learns from the calibration rows. */
+export const blockScale = named("BlockScaler");
+/**
+ * Scale and centre unfolded multiway data along one mode: { featureShape (default [variables]),
+ * mode: 1 (1-based dimension of featureShape), center: "mean" | "median" | "none", scaling: "none" | "rms" | "sample-std" | "poisson" }.
+ * A row is unfolded column-major (MATLAB's reshape). Learns from the calibration rows unless scaling is "none".
+ */
+export const featureModeScale = named("FeatureModeScaler");
+/**
+ * Probabilistic quotient normalisation: { initialNormalization: "l1" | "none", variables (0-based indices or a mask),
+ * reference (a spectrum; default the median of the calibration rows), relativeTolerance }. Learns from the calibration rows unless given a reference.
+ */
+export const pqn = named("PQN");
+/** SNV on selected variables (sample standard deviation): { variables, zeroScale: "error" | "zero" }. Each spectrum on its own. */
+export const subsetSNV = named("SubsetSNV");
+/** Centre on the selected variables' mean, then unit length on them: { variables, zeroScale: "error" | "zero" }. */
+export const centeredVectorNormalize = named("CenteredVectorNormalizer");
+/** Subtract each spectrum's mean over an interval: { start, end } (axis values, inclusive; or 0-based indices, inclusive, with positionUnits: "index"; default the first two variables). */
+export const constantBaseline = named("ConstantBaseline");
+/**
+ * Subtract a reference spectrum: { reference, scaleReference: false, start, end, positionUnits, axis }; with scaleReference
+ * the reference is first scaled to each spectrum by least squares over start..end (axis values inclusive, or 0-based index start and exclusive end, -1 = to the end).
+ */
+export const referenceBaseline = named("ReferenceBaseline");
+
+// The fitting code of these steps is in the extras module only (it would
+// grow the start module by about 35 kB): a pipeline or crossValidate with
+// one of them loads the extras module first, as with the selector steps.
+const SCALER_OPS = ["MinMaxScaler", "VastScaler", "PoissonScaler", "BlockScaler", "FeatureModeScaler", "PQN", "SubsetSNV", "CenteredVectorNormalizer", "ConstantBaseline", "ReferenceBaseline"];
+
+/** Whether a list of steps holds one of the scaler steps above. */
+function hasScalerSteps(steps) {
+  return steps.some((s) => SCALER_OPS.some((name) => name.toLowerCase() === String(s?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase()));
+}
+
+/** Whether fitting `steps` needs the extras module (selector or scaler steps). */
+function runsInExtras(steps) {
+  return hasSelectorSteps(steps) || hasScalerSteps(steps);
+}
+
+const SCALER_CODES = {
+  "patworks:preprocessing:NormalizationMethod": "INVALID_STEP",
+  "patworks:preprocessing:NormalizationAxis": "AXIS_MISMATCH",
+  "patworks:preprocessing:NormalizationLimits": "INVALID_OPTION",
+  "patworks:preprocessing:NormalizationIDs": "INVALID_OPTION",
+  "patworks:preprocessing:NormalizationStep": "INVALID_OPTION",
+  "patworks:preprocessing:InvalidOption": "INVALID_OPTION",
+  "patworks:preprocessing:MissingGroupLabels": "MISSING_GROUPS",
+  "patworks:preprocessing:UnseenGroup": "UNSEEN_GROUP",
+  "patworks:preprocessing:GroupLabelType": "INVALID_LABELS",
+  "patworks:classification:InvalidLabels": "INVALID_LABELS",
+  "patworks:preprocessing:InvalidMissingData": "NON_FINITE",
+  "patworks:preprocessing:AllMissingColumn": "ALL_MISSING",
+  "patworks:preprocessing:AllMissingRow": "ALL_MISSING",
+  "patworks:preprocessing:InvalidAxis": "INVALID_AXIS",
+  "patworks:estimator:FeatureMismatch": "AXIS_MISMATCH",
+  "patworks:arguments:Size": "SHAPE_MISMATCH",
+};
+
+/** An engine error of this section, typed by its PATworks id (kept in details.id). */
+function scalerError(error, fallback, dataset) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) {
+    const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    return new PatworksError(trapped ? "ENGINE_FAILED" : fallback, trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
+  }
+  if (!SCALER_CODES[id] && dataset && /patworks:preprocessing:/.test(id)) return preprocessError(error, dataset);
+  return new PatworksError(SCALER_CODES[id] ?? (id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback), message, { id });
+}
+
+/**
+ * Options of a fitted-object factory, resolved: camelCase names (MATLAB's
+ * capitalisation works too), each a value of `choices[name]` (text) or of
+ * the type of its default; every default filled in.
+ */
+function scalerOptions(factory, options, defaults, choices) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `Options of ${factory} must be an object.`);
+  }
+  const resolved = { ...defaults };
+  for (const [key, value] of Object.entries(options)) {
+    const name = Object.keys(defaults).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${factory} (${Object.keys(defaults).join(", ")}).`);
+    if (value !== undefined) resolved[name] = value;
+  }
+  for (const [name, value] of Object.entries(resolved)) {
+    if (choices[name] && !choices[name].includes(value)) {
+      throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be ${choices[name].map((c) => JSON.stringify(c)).join(" or ")}; got ${shown(value)}.`);
+    }
+    if (typeof defaults[name] === "boolean" && typeof value !== "boolean") {
+      throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be true or false; got ${shown(value)}.`);
+    }
+    if (typeof defaults[name] === "number" && !(typeof value === "number" && Number.isFinite(value))) {
+      throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be a finite number; got ${shown(value)}.`);
+    }
+  }
+  return Object.freeze(resolved);
+}
+
+/** The preprocessing steps of a list, a single step, a pipeline template or a fitted pipeline. */
+function normalizerSteps(source) {
+  const steps = Array.isArray(source) ? source : source?.steps ? Array.from(source.steps) : source?.op ? [source] : null;
+  if (!steps) throw new PatworksError("INVALID_OPTION", "normalizationReport needs preprocessing steps: a step (pw.pqn()), a list of steps, or a pipeline.");
+  const pre = steps.length && (isModel(steps[steps.length - 1]) || isClassifier(steps[steps.length - 1])) ? steps.slice(0, -1) : steps;
+  if (!pre.length || pre.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
+    throw new PatworksError("INVALID_OPTION", "normalizationReport needs at least one preprocessing step, and no model before the last step.");
+  }
+  if (hasSelectorSteps(pre)) throw new PatworksError("INVALID_OPTION", "normalizationReport takes steps that do not need reference values; a PLS selector step does.");
+  return pre;
+}
+
+/**
+ * patworks.preprocessing.normalizationReport: what a row normaliser did to
+ * each scan, without stopping at the first bad one.
+ *
+ *   const report = await pw.normalizationReport([pw.snv()], newScans, { fitOn: calibration });
+ *   report.scans;  // [{ originalRow, scanId, bandSet, rawDivisor, divisor, action, needsReview, reason }]
+ *
+ * `source`: a step, a list of steps or a pipeline (its preprocessing steps);
+ * `options.step`: the 0-based position of the normaliser among them
+ * (PATworks' 1-based `Step`), needed when there are several; the steps are
+ * fitted on `options.fitOn` (default the scans themselves) and the scans
+ * carried through the steps before it. Normalisers: vectorNormalize,
+ * rangeNormalize, snv, rnv, msc, emsc, bandNormalize, peakNormalize, subsetSNV,
+ * centeredVectorNormalize, pqn and poissonScale({ dimension: "samples" }).
+ * `scanIds` (default the dataset's ids), `absDivisorLimits: [low, high]`
+ * (|divisor| outside is flagged; default [0, Infinity]). Scans with NaN or
+ * infinite values are rejected and the others reported. Returns { method,
+ * step, scans, bandSets: [{ bandSet, indices, columns, coordinates, weights }],
+ * xAxisUnits, absDivisorLimits, transformed (a dataset: the normalised scans,
+ * NaN where rejected) }.
+ */
+export function normalizationReport(...args) {
+  const run = async (source, dataset, options = {}) => {
+    const steps = normalizerSteps(source);
+    checkDataset(dataset, "normalizationReport");
+    onlyOptions("normalizationReport()", options ?? {}, ["step", "fitOn", "scanIds", "absDivisorLimits"]);
+    const { step = steps.length === 1 ? 0 : undefined, fitOn = dataset, scanIds = dataset.ids, absDivisorLimits = [0, Infinity] } = options;
+    if (!Number.isInteger(step) || step < 0 || step >= steps.length) {
+      throw new PatworksError("INVALID_OPTION", `step must name the normaliser by its 0-based position among the ${steps.length} steps (0 to ${steps.length - 1}); got ${shown(step)}.`, {
+        id: "patworks:preprocessing:NormalizationStep",
+      });
+    }
+    checkDataset(fitOn, "fitOn");
+    if (fitOn.cols !== dataset.cols) {
+      throw new PatworksError("AXIS_MISMATCH", `The steps are fitted on ${fitOn.cols} variables; these scans have ${dataset.cols}.`, { id: "patworks:estimator:FeatureMismatch" });
+    }
+    requireFiniteSpectra(fitOn, "fitOn");
+    const ids = typeof scanIds === "string" ? [scanIds] : Array.from(scanIds ?? []);
+    if (ids.length !== dataset.rows) {
+      throw new PatworksError("INVALID_OPTION", `Provide one scan identifier per input row: ${ids.length} for ${dataset.rows} rows.`, { id: "patworks:preprocessing:NormalizationIDs" });
+    }
+    const limits = Array.from(absDivisorLimits ?? []);
+    if (limits.length !== 2 || limits.some((v) => typeof v !== "number") || !Number.isFinite(limits[0]) || Number.isNaN(limits[1]) || limits[0] < 0 || limits[0] > limits[1]) {
+      throw new PatworksError("INVALID_OPTION", "Use increasing absolute divisor limits [low, high] (low finite, at least 0; high may be Infinity).", {
+        id: "patworks:preprocessing:NormalizationLimits",
+      });
+    }
+    let handle;
+    try {
+      handle = xengine().NormalizationReport.compute(
+        engineSteps(steps),
+        fitOn.X,
+        fitOn.rows,
+        Float64Array.from(fitOn.axis),
+        dataset.X,
+        dataset.rows,
+        dataset.cols,
+        Float64Array.from(dataset.axis),
+        step,
+        limits[0],
+        limits[1],
+      );
+    } catch (error) {
+      throw scalerError(error, "REPORT_FAILED", dataset);
+    }
+    try {
+      const details = JSON.parse(handle.details());
+      const raw = Float64Array.from(handle.rawDivisor);
+      const divisor = Float64Array.from(handle.divisor);
+      const sets = Array.from(handle.bandSet);
+      const amplitude = Float64Array.from(handle.amplitude);
+      const spread = Float64Array.from(handle.scaledSpread);
+      const engineAxis = Float64Array.from(handle.axis);
+      const columns = details.inputColumns;
+      const axis = engineAxis.length === columns.length ? engineAxis : Float64Array.from(columns, (j) => dataset.axis[j]);
+      const scans = ids.map((scanId, i) => ({
+        originalRow: i,
+        scanId,
+        bandSet: sets[i],
+        rawDivisor: raw[i],
+        divisor: divisor[i],
+        action: details.action[i],
+        needsReview: details.reason[i] !== "",
+        reason: details.reason[i],
+        ...(amplitude.length ? { amplitude: amplitude[i], scaledSpread: spread[i] } : {}),
+      }));
+      const bandSets = details.bandSets.map((set, k) => ({
+        bandSet: k + 1,
+        indices: set.indices,
+        columns: set.indices.map((j) => columns[j]),
+        coordinates: Float64Array.from(set.indices, (j) => axis[j]),
+        weights: set.weights ? Float64Array.from(set.weights) : null,
+      }));
+      const transformed = new Dataset({ ...dataset, axis: Float64Array.from(axis), X: Float64Array.from(handle.transformed) });
+      return {
+        method: details.method,
+        step,
+        scans,
+        bandSets,
+        xAxisUnits: dataset.axisUnit ?? "",
+        absDivisorLimits: limits,
+        transformed,
+      };
+    } finally {
+      handle.free();
+    }
+  };
+  return viaExtras(run, null, args);
+}
+
+// ---- GroupCenter
+
+const GROUP_CENTER_DEFAULTS = { mode: "within", pooledScale: false, unseenGroup: "error" };
+const GROUP_CENTER_CHOICES = { mode: ["within", "centroid"], unseenGroup: ["error", "centroid"] };
+
+/** The group labels of a call: `groups` given, else the dataset's own. */
+function groupLabels(dataset, groups, what) {
+  const labels = groups ?? dataset.groups;
+  if (labels === null || labels === undefined) return null;
+  const list = Array.from(labels);
+  if (list.length !== dataset.rows || !(list.every((g) => typeof g === "string" && g !== "") || list.every((g) => typeof g === "number" && Number.isFinite(g)))) {
+    throw new PatworksError("INVALID_LABELS", `${what}: groups must hold one finite number or nonempty name per row (${dataset.rows}), all of one kind.`, {
+      id: "patworks:classification:InvalidLabels",
+    });
+  }
+  return list;
+}
+
+class GroupCenterTemplate {
+  constructor(options) {
+    this.options = scalerOptions("groupCenter()", options, GROUP_CENTER_DEFAULTS, GROUP_CENTER_CHOICES);
+    Object.freeze(this);
+  }
+
+  /** The method and its resolved options, as a recipe records them. */
+  describe() {
+    return { op: "GroupCenter", version: 1, ...this.options };
+  }
+
+  /**
+   * Learn each group's mean (and the pooled scale) from the rows of
+   * `dataset`; `groups`: one label per row (default dataset.groups).
+   */
+  fit(...args) {
+    const run = async function (dataset, { groups } = {}) {
+      checkDataset(dataset, "groupCenter().fit");
+      const labels = groupLabels(dataset, groups, "groupCenter().fit");
+      if (!labels) {
+        throw new PatworksError("MISSING_GROUPS", "groupCenter().fit needs one group per row: a dataset with groups, or { groups }.", { id: "patworks:preprocessing:MissingGroupLabels" });
+      }
+      requireFiniteSpectra(dataset, "groupCenter().fit");
+      let handle;
+      try {
+        handle = xengine().GroupCenterModel.fit(JSON.stringify(this.options), dataset.X, dataset.rows, dataset.cols, JSON.stringify(labels));
+      } catch (error) {
+        throw scalerError(error, "FIT_FAILED");
+      }
+      return new FittedGroupCenter(this, handle, dataset);
+    };
+    return viaExtras(run, this, args);
+  }
+}
+
+class FittedGroupCenter {
+  #handle;
+
+  constructor(template, handle, dataset) {
+    this.#handle = handle;
+    this.options = template.options;
+    this.axis = Float64Array.from(dataset.axis);
+    this.axisUnit = dataset.axisUnit;
+    this.trainIds = dataset.ids.slice();
+    this.groupNames = JSON.parse(handle.groupNames);
+    this.groupCounts = Array.from(handle.groupCounts);
+    this.groupMeans = Float64Array.from(handle.groupMeans);
+    this.centroid = Float64Array.from(handle.centroid);
+    this.scale = Float64Array.from(handle.scale);
+  }
+
+  #live() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted GroupCenter was disposed.");
+    return this.#handle;
+  }
+
+  #apply(dataset, groups, inverse) {
+    const handle = this.#live();
+    const what = inverse ? "inverseTransform()" : "transform()";
+    checkDataset(dataset, what);
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError("AXIS_MISMATCH", `GroupCenter was fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
+    }
+    requireFiniteSpectra(dataset, what);
+    const labels = this.options.mode === "within" ? groupLabels(dataset, groups, what) : null;
+    try {
+      const run = inverse ? handle.inverseTransform.bind(handle) : handle.transform.bind(handle);
+      return new Dataset({ ...dataset, X: Float64Array.from(run(dataset.X, dataset.rows, labels ? JSON.stringify(labels) : "")) });
+    } catch (error) {
+      throw scalerError(error, "TRANSFORM_FAILED");
+    }
+  }
+
+  /** Each row minus its group's calibration mean (or the centroid), divided by the scale: a dataset. `groups` default dataset.groups. */
+  async transform(dataset, { groups } = {}) {
+    return this.#apply(dataset, groups, false);
+  }
+
+  /** Undo transform(). */
+  async inverseTransform(dataset, { groups } = {}) {
+    return this.#apply(dataset, groups, true);
+  }
+
+  /** For a recipe: the options and the calibration rows' ids and groups. */
+  describe() {
+    return { op: "GroupCenter", version: 1, ...this.options, trainIds: this.trainIds.slice(), groupNames: this.groupNames.slice() };
+  }
+
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/**
+ * GroupCenter (patworks.preprocessing.GroupCenter): each sample minus the
+ * calibration mean of its group (batch, instrument), or with mode
+ * "centroid" minus the centroid of the group means; pooledScale divides by
+ * the pooled within-group standard deviation; unseenGroup "centroid" lets a
+ * group absent from calibration use the centroid. Groups are given
+ * explicitly, as dataset.groups or { groups }, at fit and at transform.
+ */
+export const groupCenter = (options = {}) => new GroupCenterTemplate(options);
+
+// ---- FittedImputer
+
+const IMPUTER_DEFAULTS = { strategy: "mean", allMissing: "error", fillValue: 0 };
+const IMPUTER_CHOICES = { strategy: ["mean", "median", "constant", "interpolate"], allMissing: ["error", "constant"] };
+
+class ImputerTemplate {
+  constructor(options) {
+    this.options = scalerOptions("fittedImputer()", options, IMPUTER_DEFAULTS, IMPUTER_CHOICES);
+    Object.freeze(this);
+  }
+
+  describe() {
+    return { op: "FittedImputer", version: 1, ...this.options };
+  }
+
+  /** Learn the fill values from the rows of `dataset` (NaN = missing; infinite values are refused). */
+  fit(...args) {
+    const run = async function (dataset) {
+      checkDataset(dataset, "fittedImputer().fit");
+      let handle;
+      try {
+        handle = xengine().ImputerModel.fit(JSON.stringify(this.options), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
+      } catch (error) {
+        throw scalerError(error, "FIT_FAILED");
+      }
+      return new FittedImputerModel(this, handle, dataset);
+    };
+    return viaExtras(run, this, args);
+  }
+}
+
+class FittedImputerModel {
+  #handle;
+
+  constructor(template, handle, dataset) {
+    this.#handle = handle;
+    this.options = template.options;
+    this.axis = Float64Array.from(dataset.axis);
+    this.axisUnit = dataset.axisUnit;
+    this.trainIds = dataset.ids.slice();
+    this.statistics = Float64Array.from(handle.statistics);
+    this.missingCounts = Array.from(handle.missingCounts);
+  }
+
+  /** The dataset with its NaN values filled (interpolation along its own axis). */
+  async transform(dataset) {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted imputer was disposed.");
+    checkDataset(dataset, "transform()");
+    if (dataset.cols !== this.axis.length) {
+      throw new PatworksError("AXIS_MISMATCH", `The imputer was fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
+    }
+    try {
+      return new Dataset({ ...dataset, X: Float64Array.from(this.#handle.transform(dataset.X, dataset.rows, Float64Array.from(dataset.axis))) });
+    } catch (error) {
+      throw scalerError(error, "TRANSFORM_FAILED");
+    }
+  }
+
+  describe() {
+    return { op: "FittedImputer", version: 1, ...this.options, trainIds: this.trainIds.slice() };
+  }
+
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/**
+ * FittedImputer (patworks.preprocessing.FittedImputer): NaN values filled
+ * with the calibration column means (strategy "mean"), medians ("median"),
+ * fillValue ("constant"), or by linear interpolation along the axis within
+ * each spectrum ("interpolate", the nearest observed value at the ends). An
+ * entirely missing calibration column (or, for "interpolate", row) is an
+ * error unless allMissing is "constant" (then fillValue).
+ */
+export const fittedImputer = (options = {}) => new ImputerTemplate(options);
+
+// ================================================== end of scalers (wave 7)
+
 /** The steps (without the final model) as the engine reads them. */
 function engineSteps(steps) {
   // snv() records ddof: 0 for the recipe; the engine's SNV takes no options.
@@ -1319,7 +1764,7 @@ function fitPreprocessing(steps, dataset) {
   checkFlat(steps, dataset);
   let handle;
   try {
-    handle = hasSelectorSteps(steps)
+    handle = runsInExtras(steps)
       ? xengine().SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis))
       : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
@@ -1679,7 +2124,7 @@ class Pipeline {
       }
       return new FittedPipeline(this.steps, model, dataset, prepared);
     };
-    return hasSelectorSteps(this.steps.slice(0, -1)) ? viaExtras(run, this, args) : run.apply(this, args);
+    return runsInExtras(this.steps.slice(0, -1)) ? viaExtras(run, this, args) : run.apply(this, args);
   }
 
   /** The steps with every parameter resolved, for a recipe. */
@@ -1756,7 +2201,7 @@ export function crossValidate(...args) {
     const components = last.components ?? 1;
     let out;
     try {
-      out = (hasSelectorSteps(steps) ? xengine().crossValidateChain : engine.crossValidateModel)(
+      out = (runsInExtras(steps) ? xengine().crossValidateChain : engine.crossValidateModel)(
         engineSteps(steps),
         MODELS[last.op].engine,
         dataset.X,
@@ -2602,7 +3047,9 @@ export function movingBlockStream({ ...options } = {}) {
  * data (MSC, EMSC, the scalers) learns from them; row-wise steps (SNV, RNV,
  * the baselines, the derivatives) treat each spectrum alone, so one scan
  * gives the same numbers alone as in a run. For movingBlockSD and
- * movingBlockStream, which take the scans as they are.
+ * movingBlockStream, which take the scans as they are. With one of the
+ * wave-7 scaler steps (pw.pqn(), pw.minMaxScale(), ...) it returns a promise
+ * until the engine's extras module is loaded: await it.
  */
 export function preprocess(dataset, steps) {
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "preprocess needs a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).");
@@ -2610,13 +3057,17 @@ export function preprocess(dataset, steps) {
     throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps (pw.snv(), pw.savgol(...), ...), without a model.");
   }
   if (hasSelectorSteps(steps)) throw new PatworksError("INVALID_OPTION", "preprocess takes steps that do not need reference values; a PLS selector step does.");
-  requireFinite(dataset);
-  const prepared = fitPreprocessing(steps, dataset);
-  try {
-    return new Dataset({ ...dataset, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
-  } finally {
-    prepared.handle?.free();
-  }
+  const run = (data, chain) => {
+    requireFinite(data);
+    const prepared = fitPreprocessing(chain, data);
+    try {
+      return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
+    } finally {
+      prepared.handle?.free();
+    }
+  };
+  // The wave-7 scaler steps run in the extras module: a promise until it is loaded.
+  return hasScalerSteps(steps) ? viaExtras(run, null, [dataset, steps]) : run(dataset, steps);
 }
 
 /**
