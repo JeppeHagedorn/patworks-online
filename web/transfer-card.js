@@ -1,0 +1,901 @@
+// The Calibration transfer card: the model on screen (fitted on the primary
+// instrument's calibration rows) applied to a secondary instrument's spectra
+// through pw.directStandardization, piecewiseDirectStandardization or
+// spectralSpaceTransform, fitted on transfer standards (calibration samples
+// measured on both instruments, paired by id).
+//
+// app.js gives the model on screen as public-API pieces (transferModel():
+// checkedModel() and the study's ids) and reads secondary spectra through
+// its own "Open spectra…" readers (openSpectraFiles with a sink). The
+// computation runs in transfer-worker.js, one run at a time; Stop
+// terminates the worker.
+//
+// Blind mode. The worker never receives a test reference or any secondary
+// reference value: the primary test rows and the secondary spectra are sent
+// with every reference replaced by NaN, and it fits the model on the
+// calibration rows (their references are the fit's) and predicts. The
+// transfer standards are calibration samples chosen by id, by a list, or by
+// Kennard-Stone on the primary spectra: no reference value decides them.
+// RMSEP is computed here with pw.evaluate, and only when it may be shown:
+// the primary test RMSEP and any secondary RMSEP over a row that counts as
+// a test row (a secondary row whose role is test, or whose id is not a
+// calibration sample of the primary study) stay hidden while the page hides
+// test results; once shown, the page logs it (logTransferExposure) as it
+// logs its own test results, naming the model and the transfer. The
+// predictions CSV leaves those rows' measured values and residuals empty
+// while hidden, as the page's predictions CSV does.
+//
+// A result belongs to the model, the secondary file and the settings it was
+// run with (its key): when any changes it is kept but marked stale, and it
+// cannot be exported until it is run again. Results are not saved in
+// analysis files.
+
+import * as pw from "./patworks.js";
+import { Chart, padded } from "./plot.js";
+
+const $ = (id) => document.getElementById(id);
+const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
+const fixed = (value, digits = 4) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
+const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+const idsText = (ids, max = 6) => (ids.length <= max ? ids.join(", ") : `${ids.slice(0, max - 1).join(", ")}, …, ${ids[ids.length - 1]}`);
+const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+export const METHODS = {
+  DirectStandardization: { abbr: "DS", factory: "directStandardization", name: "direct standardization" },
+  PiecewiseDirectStandardization: { abbr: "PDS", factory: "piecewiseDirectStandardization", name: "piecewise direct standardization" },
+  SpectralSpaceTransform: { abbr: "SST", factory: "spectralSpaceTransform", name: "spectral space transformation" },
+};
+
+/** README's ten standards for the simulated second instrument: C1, C5, ..., C37. */
+const EXAMPLE_STANDARDS = Array.from({ length: 10 }, (_, k) => `C${4 * k + 1}`);
+
+/** The simulation of docs/SCRIPT_RECIPES.md (and tools/make_transfer_reference.py), as code. */
+const SIMULATION_CODE = [
+  `// The simulated second instrument (README, docs/SCRIPT_RECIPES.md): 1.5 nm shift, Gaussian blur SD 1.2 channels,`,
+  `// gain 0.97->1.03 along the axis, +0.02 offset, applied to every beer on the whole axis.`,
+  `const simulateSecond = (d) => {`,
+  `  const ax = Array.from(d.axis), p = ax.length;`,
+  `  const kern = Array.from({ length: 13 }, (_, k) => Math.exp(-((k - 6) ** 2) / (2 * 1.2 ** 2)));`,
+  `  const ksum = kern.reduce((a, b) => a + b);`,
+  `  const s = pw.interpolateAxis({ X: d.X, rows: d.rows, cols: p, axis: ax },`,
+  `    { commonXAxis: ax.map((a) => a - 1.5), method: "linear", left: null, right: null });`,
+  `  const blur = Array.from({ length: d.rows }, (_, i) => ax.map((_, j) =>`,
+  `    kern.reduce((v, w, k) => v + (w / ksum) * s.X[i * p + Math.min(p - 1, Math.max(0, j + k - 6))], 0)));`,
+  `  const gain = ax.map((a) => 0.97 + (0.06 * (a - ax[0])) / (ax[p - 1] - ax[0]));`,
+  `  const delta = blur.map((r, i) => r.map((v, j) => v - d.X[i * p + j]));`,
+  `  return pw.addOffset(pw.scaleByFactor(pw.addOffset(d, delta), gain), 0.02);`,
+  `};`,
+  `const secondary = simulateSecond(await pw.datasets.load("beer"));`,
+];
+
+/** A transfer method's options as the page sets them (the library fills in the rest). */
+function methodOptions(method) {
+  const n = (id) => (($(id).value ?? "").trim() === "" ? NaN : Number($(id).value));
+  if (method === "DirectStandardization") return { backgroundCorrection: $("transfer-ds-bg").checked };
+  if (method === "PiecewiseDirectStandardization") return { windowLength: n("transfer-pds-window"), numComponents: n("transfer-pds-components"), poolingWindow: n("transfer-pds-pooling") };
+  return { numComponents: n("transfer-sst-components") };
+}
+
+/** "PDS (W = 7, 2 components)", "DS (background correction)", "SST (4 components)". */
+export function methodLabel(method, options) {
+  const abbr = METHODS[method].abbr;
+  if (method === "DirectStandardization") return `${abbr} (${options.backgroundCorrection ? "background correction" : "no background correction"})`;
+  if (method === "PiecewiseDirectStandardization") {
+    return `${abbr} (W = ${options.windowLength}, ${plural(options.numComponents, "component")}${options.poolingWindow > 1 ? `, pooling window ${options.poolingWindow}` : ""})`;
+  }
+  return `${abbr} (${plural(options.numComponents, "component")})`;
+}
+
+const optionsCode = (options) => `{ ${Object.entries(options).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join(", ")} }`;
+
+/** Ids typed in the list field: separated by commas, semicolons, spaces or new lines. */
+const parseIds = (text) => String(text ?? "").split(/[\s,;]+/).filter(Boolean);
+
+export function attachTransferCard(host) {
+  let worker = null;
+  let jobs = 0;
+  let running = null; // { id, kind, started, timer, ... }
+  let lastSent = null; // what the last transfer job was given, for the page checks
+  let shown = null; // the model on screen (host.current())
+  let secondary = null; // { dataset, digest, name, fileName, plan, simulated, studyKey, clash }
+  let result = null; // the last run: see finish()
+  let chart = null;
+  let testDelay = 0; // ms the worker waits before a job (page checks only)
+
+  // ------------------------------------------------------------ worker
+
+  function ensureWorker() {
+    if (!worker) {
+      worker = new Worker(new URL("./transfer-worker.js", import.meta.url), { type: "module" });
+      worker.onmessage = ({ data: message }) => {
+        if (!running || message.id !== running.id) return;
+        finish(message.type === "done" ? "done" : "failed", message);
+      };
+      worker.onerror = (event) => {
+        event.preventDefault?.();
+        worker?.terminate();
+        worker = null;
+        finish("failed", { message: event.message || "The transfer's worker could not start (transfer-worker.js did not load)." });
+      };
+    }
+    return worker;
+  }
+
+  function busy(on) {
+    if (on) document.body.dataset.transfer = "1";
+    else delete document.body.dataset.transfer;
+    $("transfer-stop").disabled = !on;
+    $("transfer-example").disabled = on;
+    $("transfer-open").disabled = on;
+    syncRun();
+  }
+
+  function start(kind, job, extra) {
+    if (running) return;
+    const id = ++jobs;
+    running = { id, kind, started: performance.now(), timer: null, ...extra };
+    const status = $("transfer-status");
+    status.className = "code-status";
+    status.textContent = kind === "simulate" ? "Simulating the second instrument…" : "Running the transfer…";
+    const tick = () => {
+      if (running?.id === id) $("transfer-progress").textContent = `Running… (${seconds(performance.now() - running.started)}). Stop ends it.`;
+    };
+    tick();
+    running.timer = setInterval(tick, 250);
+    busy(true);
+    try {
+      ensureWorker().postMessage({ ...job, id, kind, testDelay });
+    } catch (error) {
+      finish("failed", { message: error.message });
+    }
+  }
+
+  function finish(outcome, message) {
+    const job = running;
+    if (!job) return;
+    clearInterval(job.timer);
+    running = null;
+    $("transfer-progress").textContent = "";
+    const status = $("transfer-status");
+    status.className = "code-status";
+    const ms = message?.ms ?? performance.now() - job.started;
+    if (job.kind === "simulate") {
+      if (outcome === "done") {
+        // The README's standards, so the card reproduces its table.
+        $("transfer-std-mode").value = "list";
+        $("transfer-std-ids").value = EXAMPLE_STANDARDS.join(", ");
+        syncControls();
+        useSecondary({
+          dataset: new pw.Dataset(message.result.fields),
+          digest: "simulated-second-instrument-v1",
+          name: "the simulated second instrument",
+          fileName: null,
+          plan: null,
+          simulated: true,
+          studyKey: job.studyKey,
+          clash: [],
+        });
+        status.textContent = `Simulated in ${seconds(ms)}.`;
+        $("transfer-file-status").textContent =
+          "Secondary spectra: beer's 60 spectra as a simulated second instrument would measure them (the README's simulation: 1.5 nm shift, Gaussian blur SD 1.2 channels, gain 0.97→1.03 along the axis, +0.02), " +
+          "with the same ids, roles and reference values. Standards set to the README's ten calibration beers, C1, C5, …, C37.";
+      } else if (outcome === "stopped") {
+        status.textContent = `Stopped after ${seconds(ms)}.`;
+      } else {
+        status.className = "code-status fail";
+        status.textContent = `The simulation failed: ${message.message}`;
+      }
+    } else if (outcome === "done") {
+      result = makeResult(job, message.result, ms);
+      status.textContent = `Done in ${seconds(ms)}.`;
+    } else if (outcome === "stopped") {
+      status.textContent = `Stopped after ${seconds(ms)}${message?.reason ? ` (${message.reason})` : ""}; ${result ? "the result below is from an earlier run." : "no result."}`;
+    } else {
+      status.className = "code-status fail";
+      status.textContent = `The transfer could not be run: ${message.message}`;
+    }
+    busy(false);
+    render();
+  }
+
+  function stop(reason) {
+    if (!running) return;
+    worker?.terminate();
+    worker = null;
+    finish("stopped", { reason: typeof reason === "string" ? reason : null });
+  }
+
+  // ------------------------------------------------------------ secondary spectra
+
+  /** Why secondary spectra cannot be used (the readers' checks passed), or "". */
+  function check(dataset) {
+    const bad = [];
+    for (let i = 0; i < dataset.rows; i++) {
+      for (let j = 0; j < dataset.cols; j++) {
+        if (!Number.isFinite(dataset.X[i * dataset.cols + j])) {
+          bad.push(dataset.ids[i]);
+          break;
+        }
+      }
+    }
+    if (bad.length) return `${plural(bad.length, "spectrum has", "spectra have")} missing or infinite values (${idsText(bad, 5)}); the transfer needs finite spectra.`;
+    if (dataset.cols < 2) return "its spectra have fewer than 2 points.";
+    const model = host.current();
+    if (!model) return "the model on screen is not ready yet; try again in a moment.";
+    const own = new Set(model.modelIds);
+    if (!dataset.ids.some((id, i) => own.has(id) && dataset.roles[i] !== "test")) {
+      return (
+        `none of its ids (${idsText(dataset.ids, 4)}) is a calibration ${model.noun} of the model (${idsText(model.modelIds, 4)}) outside the file's test rows. ` +
+        "The transfer standards are paired by id: the secondary file must name them as the primary does."
+      );
+    }
+    return "";
+  }
+
+  function useSecondary(next) {
+    secondary = next;
+    refresh(true);
+  }
+
+  async function openFiles(list) {
+    const status = $("transfer-file-status");
+    if (!list.length) return;
+    if (running) {
+      status.textContent = "A run is under way; stop it or wait, then open the files again.";
+      return;
+    }
+    const studyKey = host.studyKey();
+    await host.open(list, {
+      status,
+      check,
+      open: ({ dataset, digest, name, fileName, plan, files, notes }) => {
+        if (host.studyKey() !== studyKey) {
+          status.textContent = `${name} was not opened: another study was opened meanwhile.`;
+          return;
+        }
+        const clash = host.attach(files);
+        useSecondary({ dataset, digest, name, fileName, plan, simulated: false, studyKey, clash });
+        const model = shown;
+        const axis = dataset.axis;
+        const tests = dataset.roles.filter((r) => r === "test").length;
+        const references = dataset.y.filter(Number.isFinite).length;
+        status.textContent =
+          `Secondary spectra: ${name}, ${dataset.rows} spectra of ${dataset.cols} points (${axis[0]}–${axis[axis.length - 1]}${dataset.axisUnit ? ` ${dataset.axisUnit}` : ""}), ` +
+          `${tests ? `${tests} test rows, ` : ""}${references ? `${references} with reference values` : "no reference values (nothing can be scored)"}; ` +
+          `${plural(pool().length, "id")} in common with the model's calibration ${model?.nouns ?? "samples"}. ` +
+          (clash.length
+            ? `Not attached to the script cell: a different file named ${listed(clash)} is attached already (the code below reads files by name). `
+            : `Attached to the script cell for the code below. `) +
+          `${notes?.length ? `${notes.join(" ")} ` : ""}It stays on this device.`;
+      },
+    });
+  }
+
+  // ------------------------------------------------------------ settings
+
+  /** Ids of the model's calibration rows also in the secondary file (outside its test rows), in the primary's order. */
+  function pool() {
+    if (!secondary || !shown) return [];
+    const there = new Map(secondary.dataset.ids.map((id, i) => [id, secondary.dataset.roles[i]]));
+    return shown.modelIds.filter((id) => there.has(id) && there.get(id) !== "test");
+  }
+
+  /**
+   * How the secondary spectra reach the model's axis: { mode: "window", from, to } when they hold the
+   * model's points, { mode: "interpolate", method } when asked to resample, or { refused } with why.
+   */
+  function alignment() {
+    if (!secondary || !shown) return { refused: "" };
+    const want = shown.windowAxis;
+    const have = secondary.dataset.axis;
+    const unit = (u) => (u ?? "").trim();
+    const span = (axis) => [Math.min(axis[0], axis[axis.length - 1]), Math.max(axis[0], axis[axis.length - 1])];
+    const u1 = unit(shown.axisUnit);
+    const u2 = unit(secondary.dataset.axisUnit);
+    const describe = (axis, u) => `${axis.length} points, ${span(axis)[0]}–${span(axis)[1]}${u ? ` ${u}` : ""}`;
+    if (u1 && u2 && u1 !== u2) return { refused: `The secondary axis is in ${u2} and the model's in ${u1}; convert one first (spectra are never converted here).`, differs: true };
+    const start = Array.prototype.indexOf.call(have, want[0]);
+    const sameGrid = start >= 0 && start + want.length <= have.length && Array.prototype.every.call(want, (v, j) => have[start + j] === v);
+    const sameDirection = have.length < 2 || want.length < 2 || Math.sign(have[1] - have[0]) === Math.sign(want[1] - want[0]);
+    if (sameGrid && sameDirection) return { mode: "window", from: want[0], to: want[want.length - 1], differs: false };
+    const [lo2, hi2] = span(have);
+    const [lo1, hi1] = span(want);
+    const where = `The secondary spectra (${describe(have, u2)}) are not on the model's axis (the window, ${describe(want, u1)})`;
+    if (hi2 < lo1 || lo2 > hi1) return { refused: `${where}, and their ranges do not overlap: there is nothing to transfer. Open spectra that cover the model's window.`, differs: true };
+    if (lo1 < lo2 || hi1 > hi2) {
+      return { refused: `${where}, and the window reaches beyond them (${lo2}–${hi2}): nothing is extrapolated. Narrow the window to lie within ${lo2}–${hi2}.`, differs: true };
+    }
+    if (!$("transfer-interpolate").checked) return { refused: `${where}. Tick Interpolate to resample them onto the model's points, or open spectra on the primary's axis.`, differs: true };
+    return { mode: "interpolate", method: $("transfer-interp-method").value, differs: true };
+  }
+
+  /** The standards as chosen now: { mode, ids } (all, list), { mode: "ks", count }, or { refused }. */
+  function standardsChoice() {
+    const common = pool();
+    const mode = $("transfer-std-mode").value;
+    if (!secondary) return { refused: "", mode, common };
+    if (!common.length) return { refused: `No transfer standards: none of the secondary ids is a calibration ${shown?.noun ?? "sample"} of the model outside the secondary test rows.`, mode, common };
+    if (mode === "all") return { mode, ids: common, common };
+    if (mode === "ks") return { mode, count: Number($("transfer-std-count").value), common };
+    const ids = parseIds($("transfer-std-ids").value);
+    if (!ids.length) return { refused: "Type the ids of the standards (for example C1, C5, C9).", mode, common };
+    const twice = ids.filter((id, k) => ids.indexOf(id) !== k);
+    if (twice.length) return { refused: `${idsText([...new Set(twice)], 4)} ${twice.length > 1 ? "are" : "is"} listed twice.`, mode, common };
+    const known = new Set(common);
+    const unknown = ids.filter((id) => !known.has(id));
+    if (unknown.length) {
+      return {
+        refused: `${idsText(unknown, 4)} ${unknown.length > 1 ? "are not calibration samples" : "is not a calibration sample"} of the model in the secondary file (outside its test rows); standards must be both.`,
+        mode,
+        common,
+      };
+    }
+    return { mode, ids, common };
+  }
+
+  /** Everything a run depends on besides the model and the secondary file: its key part. */
+  function settings() {
+    const method = $("transfer-method").value;
+    const options = methodOptions(method);
+    const align = alignment();
+    const standards = standardsChoice();
+    return {
+      method,
+      options,
+      align,
+      standards,
+      key: JSON.stringify([method, options, align.mode ?? null, align.method ?? null, standards.mode, standards.ids ?? null, standards.count ?? null]),
+    };
+  }
+
+  const keyOf = (model, s) => JSON.stringify([model?.studyKey, model?.modelKey, secondary?.digest ?? null, s.key]);
+
+  // ------------------------------------------------------------ run
+
+  function run() {
+    const model = (shown = host.current());
+    const status = $("transfer-status");
+    const refuse = (why) => {
+      status.className = "code-status fail";
+      status.textContent = why;
+    };
+    if (!model) return refuse("The model on screen is not ready yet.");
+    if (model.pending) return refuse("The settings above changed and the model is being refitted: run the transfer once it is drawn.");
+    if (!secondary) return refuse("Open the secondary spectra first.");
+    const s = settings();
+    if (s.align.refused !== undefined) return refuse(s.align.refused || "Open the secondary spectra first.");
+    if (s.standards.refused !== undefined) return refuse(s.standards.refused);
+    // The library checks the options (its own errors), before anything is sent.
+    try {
+      pw[METHODS[s.method].factory](s.options);
+    } catch (error) {
+      return refuse(`${error.code ? `${error.code}: ` : ""}${error.message}`);
+    }
+    const noReferences = (dataset) => ({ ...dataset, y: new Float64Array(dataset.rows).fill(NaN) });
+    const calibration = model.calibration;
+    const test = model.hasTest ? model.test : null;
+    const job = {
+      primary: { ...calibration },
+      primaryTest: test ? noReferences(test) : null,
+      secondary: noReferences(secondary.dataset),
+      align: s.align.mode === "window" ? { mode: "window", from: s.align.from, to: s.align.to } : { mode: "interpolate", method: s.align.method },
+      standards: s.standards.mode === "ks" ? { mode: "ks", count: s.standards.count, pool: s.standards.common } : { mode: s.standards.mode, ids: s.standards.ids },
+      method: s.method,
+      options: s.options,
+      steps: model.template.steps,
+    };
+    lastSent = {
+      primaryIds: [...calibration.ids],
+      primaryRoles: [...calibration.roles],
+      primaryTestIds: test ? [...test.ids] : [],
+      primaryTestReferences: test ? job.primaryTest.y.filter((v) => !Number.isNaN(v)).length : 0,
+      secondaryIds: [...secondary.dataset.ids],
+      secondaryReferences: job.secondary.y.filter((v) => !Number.isNaN(v)).length,
+      standards: job.standards,
+    };
+    start("transfer", job, {
+      model: summary(model),
+      settings: s,
+      key: keyOf(model, s),
+      secondary,
+      calibration,
+      test,
+    });
+  }
+
+  /** What a result keeps of the model it was run on (no template). */
+  function summary(model) {
+    const keep = ["studyKey", "modelKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "lv", "comp", "model", "templateCode", "prelude", "hasTest", "bundled", "signal"];
+    return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), calibrationIds: new Set(model.calibrationIds) };
+  }
+
+  function makeResult(job, data, ms) {
+    const sec = job.secondary.dataset;
+    const standards = new Set(data.ids);
+    const position = new Map(data.secondaryIds.map((id, i) => [id, i]));
+    // Scored: the secondary test rows with a reference value, or (without any) every row with one that is not a standard.
+    const withReference = data.secondaryIds.filter((id) => Number.isFinite(sec.y[sec.ids.indexOf(id)]));
+    const roleOf = new Map(sec.ids.map((id, i) => [id, sec.roles[i]]));
+    const testRows = withReference.filter((id) => roleOf.get(id) === "test");
+    const scored = testRows.length ? testRows : withReference.filter((id) => !standards.has(id));
+    // A row "counts as test" for blind mode when the secondary file calls it test or the primary study has no calibration sample of its id.
+    const testLike = (id) => roleOf.get(id) === "test" || !job.model.calibrationIds.has(id);
+    const calPosition = new Map(job.calibration.ids.map((id, i) => [id, i]));
+    const p = job.calibration.cols;
+    const r = {
+      key: job.key,
+      model: job.model,
+      settings: job.settings,
+      secondary: job.secondary,
+      test: job.test,
+      data,
+      ms,
+      standards: data.ids,
+      scored,
+      scoredFrom: testRows.length ? "test" : "others",
+      testLike,
+      scoredTestLike: scored.filter(testLike).length,
+      scoredCalibration: scored.filter((id) => job.model.calibrationIds.has(id)).length,
+      position,
+      primaryStandards: new Map(data.ids.map((id) => [id, Array.from(job.calibration.X.subarray(calPosition.get(id) * p, (calPosition.get(id) + 1) * p))])),
+      rmsep: null, // { primary, untransferred, transferred }: computed when they may be shown
+    };
+    r.code = code(r);
+    r.label = methodLabel(job.settings.method, job.settings.options);
+    $("transfer-standard").replaceChildren(
+      ...data.ids.map((id) => {
+        const option = document.createElement("option");
+        option.value = id;
+        option.textContent = id;
+        return option;
+      }),
+    );
+    return r;
+  }
+
+  // ------------------------------------------------------------ code
+
+  function code(r) {
+    const m = r.model;
+    const s = r.settings;
+    const sec = r.secondary;
+    const factory = METHODS[s.method].factory;
+    const align =
+      s.align.mode === "window"
+        ? [`const secondaryOnAxis = secondary.window(${s.align.from}, ${s.align.to}); // the model's window, the same points`]
+        : [
+            `// Resampled onto the model's axis (pw.interpolateAxis, ${s.align.method}); nothing is extrapolated.`,
+            `const secondaryOnAxis = pw.interpolateAxis(secondary, { commonXAxis: Array.from(cal.axis), method: ${JSON.stringify(s.align.method)} });`,
+          ];
+    const quoted = (ids) => `[${ids.map((id) => JSON.stringify(id)).join(", ")}]`;
+    const standards =
+      s.standards.mode === "ks"
+        ? [
+            `// Transfer standards: Kennard-Stone picks ${s.standards.count} of the ${s.standards.common.length} calibration ${m.nouns} in both files, on the primary spectra of the window (no reference value is used).`,
+            `const ks = await pw.selectSamples(cal, { count: ${s.standards.count}, method: "kennard-stone", included: ${quoted(s.standards.common)} });`,
+            `const ids = ks.ids; // ${idsText(r.standards, 12)}`,
+          ]
+        : [
+            `// Transfer standards: ${s.standards.mode === "all" ? `every calibration ${m.noun} of the model in both files` : "the ids listed"} (${r.standards.length}).`,
+            `const ids = ${quoted(r.standards)};`,
+          ];
+    const needs = sec.simulated
+      ? []
+      : sec.plan
+        ? [`// Needs the secondary files attached: ${[...sec.plan.jcamp, ...sec.plan.spc, ...(sec.plan.opus ?? []), ...(sec.plan.mrspectra ?? []).flat(), sec.plan.table].join(", ")} (Open secondary spectra… attaches them).`]
+        : [`// Needs ${sec.fileName} attached as the secondary file (Open secondary spectra… attaches it).`];
+    return [
+      `// Calibration transfer: the model on screen (${m.text}), fitted on the primary's calibration rows,`,
+      `// applied to ${sec.name} through ${methodLabel(s.method, s.options)} learnt from ${plural(r.standards.length, "transfer standard")}.`,
+      ...needs,
+      ...m.prelude,
+      ...(m.hasTest ? [`const test = data.role("test");`] : []),
+      ``,
+      ...(sec.simulated ? SIMULATION_CODE : host.readCode(sec)),
+      ...align,
+      ``,
+      ...standards,
+      `const transfer = await pw.${factory}(${optionsCode(s.options)}).fit({ primary: cal.select(ids), secondary: secondaryOnAxis.select(ids) });`,
+      `const model = await ${m.templateCode}.fit(cal);`,
+      ``,
+      `// Scored: ${r.scoredFrom === "test" ? "the secondary test rows" : "the secondary rows that are not standards"} with a reference value (${r.scored.length}).`,
+      `const scored = secondaryOnAxis.select(${quoted(r.scored)});`,
+      `const untransferred = await model.predict(scored);`,
+      `const transferred = await transfer.withModel(model).predict(scored);`,
+      `const rmsep = {`,
+      ...(m.hasTest ? [`  primaryTest: (await pw.evaluate(test, await model.predict(test))).rmse,`] : []),
+      ...(r.scored.length
+        ? [`  secondaryAsMeasured: (await pw.evaluate(scored, untransferred)).rmse,`, `  secondaryTransferred: (await pw.evaluate(scored, transferred)).rmse,`]
+        : []),
+      `};`,
+      `console.log(rmsep, transfer.warnings);`,
+      `({ rmsep, transfer: transfer.describe() });`,
+    ].join("\n");
+  }
+
+  // ------------------------------------------------------------ results
+
+  const currentKey = () => keyOf(shown, settings());
+  const stale = () => Boolean(result && result.key !== currentKey());
+  /** May the card show what uses test references now? */
+  const hidden = () => host.hidden();
+
+  /**
+   * RMSEP (pw.evaluate) of what may be shown now: the primary test rows
+   * (`primary`), the scored secondary rows as measured and after the
+   * transfer (`secondary`). What is not asked for is not computed: its
+   * reference values are not read.
+   */
+  async function scores(r, { primary, secondary: second }) {
+    const evaluate = async (dataset, ids, values) => (ids.length ? pw.evaluate(dataset, { ids, values }) : null);
+    const at = (values) => r.scored.map((id) => values[r.position.get(id)]);
+    const out = {};
+    if (primary) out.primary = r.test && r.data.primaryTest ? await evaluate(r.test, r.data.primaryTest.ids, r.data.primaryTest.values) : null;
+    if (second) {
+      out.untransferred = await evaluate(r.secondary.dataset, r.scored, at(r.data.untransferred));
+      out.transferred = await evaluate(r.secondary.dataset, r.scored, at(r.data.transferred));
+    }
+    return out;
+  }
+
+  let scoring = null;
+  function render() {
+    const r = result;
+    $("transfer-result").hidden = !r;
+    $("transfer-code").textContent = r?.code ?? (secondary ? "Run the transfer to see its code." : "");
+    const note = stale() ? `Stale: computed for ${r.model.text}, ${r.label}, ${plural(r.standards.length, "standard")}. The model, the secondary spectra or the settings have changed since; run the transfer again.` : "";
+    $("transfer-stale").textContent = note;
+    $("transfer-stale").hidden = !note;
+    $("transfer-results").classList.toggle("stale", Boolean(note));
+    $("transfer-download-spectra").disabled = !r || Boolean(note);
+    $("transfer-download-predictions").disabled = !r || Boolean(note);
+    if (!r) return;
+    const blind = hidden();
+    const primaryHidden = blind;
+    const secondaryHidden = blind && r.scoredTestLike > 0;
+    // Computed only when shown, and then logged as the page logs its test results.
+    const wantPrimary = !primaryHidden && r.model.hasTest && r.rmsep?.primary === undefined;
+    const wantSecondary = !secondaryHidden && r.rmsep?.untransferred === undefined;
+    if ((wantPrimary || wantSecondary) && !r.rmsep?.error && !scoring) {
+      scoring = scores(r, { primary: wantPrimary, secondary: wantSecondary })
+        .then((s) => {
+          r.rmsep = { ...r.rmsep, ...s };
+        })
+        .catch((error) => {
+          r.rmsep = { ...r.rmsep, error: `${error.code ? `${error.code}: ` : ""}${error.message}` };
+        })
+        .finally(() => {
+          scoring = null;
+          if (result === r) render();
+        });
+    }
+    const m = r.model;
+    const unit = m.unit ? ` (${m.unit})` : "";
+    const table = $("transfer-table");
+    const head = document.createElement("tr");
+    for (const text of ["Spectra measured on", "Scored", `RMSEP${unit}`, `Bias${unit}`]) {
+      const th = document.createElement("th");
+      th.textContent = text;
+      th.scope = "col";
+      head.append(th);
+    }
+    const rows = [];
+    const cell = (score, isHidden, field) => {
+      if (isHidden) return { text: "hidden (blind)", hidden: true };
+      if (r.rmsep?.error) return { text: "–" };
+      if (score === undefined) return { text: "…" };
+      return { text: score ? fixed(score[field]) : "–", title: score ? String(score[field]) : "" };
+    };
+    const n = r.scored.length;
+    const scoredText = `${n} ${r.scoredFrom === "test" ? "secondary test" : "secondary"} ${n === 1 ? m.noun : m.nouns}`;
+    if (m.hasTest) rows.push(["the primary instrument (the page's test set)", `${r.data.primaryTest?.ids.length ?? 0} test ${m.nouns}`, cell(r.rmsep?.primary, primaryHidden, "rmse"), cell(r.rmsep?.primary, primaryHidden, "bias")]);
+    rows.push(["the secondary, as measured (no transfer)", n ? scoredText : "none", cell(r.rmsep?.untransferred, secondaryHidden, "rmse"), cell(r.rmsep?.untransferred, secondaryHidden, "bias")]);
+    rows.push([`the secondary after ${r.label}`, n ? scoredText : "none", cell(r.rmsep?.transferred, secondaryHidden, "rmse"), cell(r.rmsep?.transferred, secondaryHidden, "bias")]);
+    const body = document.createElement("tbody");
+    for (const row of rows) {
+      const tr = document.createElement("tr");
+      row.forEach((value, k) => {
+        const td = document.createElement(k === 0 ? "th" : "td");
+        if (k === 0) td.scope = "row";
+        if (typeof value === "string") td.textContent = value;
+        else {
+          td.textContent = value.text;
+          if (value.title) td.title = value.title;
+          if (value.hidden) td.className = "hidden-value";
+        }
+        tr.append(td);
+      });
+      body.append(tr);
+    }
+    const thead = document.createElement("thead");
+    thead.append(head);
+    table.replaceChildren(thead, body);
+
+    // Seen: logged (the page decides whether its blind-mode log runs, and logs a transfer once per lock).
+    const seesTest = (!primaryHidden && m.hasTest && r.rmsep?.primary !== undefined) || (!secondaryHidden && r.scoredTestLike > 0 && r.rmsep?.untransferred !== undefined);
+    if (r.rmsep && !r.rmsep.error && seesTest) {
+      const key = `${m.modelKey}|transfer:${host.digest(JSON.stringify([r.secondary.digest, r.settings.method, r.settings.options, r.standards, r.settings.align.mode, r.settings.align.method ?? null, r.scored]))}`;
+      host.log(`Calibration transfer to ${r.secondary.name}, ${r.label}, ${plural(r.standards.length, "standard")}, RMSEP on ${n}: ${m.text}`, key);
+    }
+
+    const warnings = [...(r.data.selection?.warnings ?? []), ...r.data.warnings];
+    const independence =
+      r.scoredCalibration > 0
+        ? ` ${r.scoredCalibration} of the ${n} scored ${m.nouns} ${r.scoredCalibration === 1 ? "is a calibration sample" : "are calibration samples"} of the model (their primary spectra were fitted), so this is not an independent test.`
+        : "";
+    $("transfer-text").textContent =
+      `Transfer on standards: the map was learnt from ${plural(r.standards.length, "transfer standard")} (${idsText(r.standards)}), calibration ${m.nouns} measured on both instruments, ` +
+      `${r.settings.standards.mode === "ks" ? `chosen by Kennard–Stone from ${r.settings.standards.common.length} on the primary spectra` : r.settings.standards.mode === "all" ? "every calibration sample of the model in both files" : "the ids listed"}; ` +
+      `the model (${m.text}) was fitted on the primary's calibration rows only, and the scored ${m.nouns} are not standards.` +
+      independence +
+      (r.settings.align.mode === "interpolate" ? ` The secondary spectra were resampled onto the model's axis (${r.settings.align.method} interpolation) before the transfer.` : "") +
+      (secondaryHidden || (primaryHidden && m.hasTest)
+        ? ` Blind: RMSEP over test reference values (the page's test set; secondary rows that are test rows or not calibration samples of this study) stays hidden until you lock the model (Lock and show test results); the predictions were computed without any reference value.`
+        : "") +
+      (r.rmsep?.error ? ` RMSEP could not be computed: ${r.rmsep.error}` : "") +
+      (warnings.length ? ` Warnings: ${warnings.join(" ")}` : "") +
+      ` ${seconds(r.ms)} in a worker.`;
+    $("transfer-caveat").textContent =
+      `One RMSEP on ${n || "a few"} ${m.nouns} has a sampling error of its own: a transferred RMSEP that comes out below the primary's (as SST's does for beer's 20 test beers in the README) is chance, not a better model. ` +
+      "The map is only as good as the standards: they should span the samples to be predicted, and be measured on both instruments close in time.";
+    chart?.render();
+  }
+
+  // ------------------------------------------------------------ plot
+
+  function drawStandard(ctx, c) {
+    const r = result;
+    if (!r) return;
+    const id = $("transfer-standard").value || r.standards[0];
+    const k = r.standards.indexOf(id);
+    if (k < 0) return;
+    const axis = r.data.axis;
+    const p = axis.length;
+    const primary = r.primaryStandards.get(id);
+    const second = r.data.standardsSecondary[k];
+    const i = r.position.get(id);
+    const transferred = r.data.transformedX.subarray(i * p, (i + 1) * p);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const series of [primary, second, transferred]) for (const v of series) if (Number.isFinite(v)) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
+    c.setDomain([axis[0], axis[p - 1]], padded(lo, hi, 0.06));
+    const t = c.theme;
+    ctx.lineWidth = 1.5;
+    // The transferred spectrum dashed over the primary's, which it should match.
+    for (const [series, colour, dash] of [[second, t.series2, []], [primary, t.series1, []], [transferred, t.series3, [6, 4]]]) {
+      ctx.strokeStyle = colour;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      for (let j = 0; j < p; j++) {
+        const x = c.sx(axis[j]);
+        const y = c.sy(series[j]);
+        if (j === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    $("chart-transfer").setAttribute("aria-label", `Transfer standard ${id} on the model's axis: measured on the primary, on the secondary, and the secondary after ${r.label}.`);
+  }
+
+  // ------------------------------------------------------------ exports
+
+  /** Transferred secondary spectra in the layout pw.datasets.fromCSV reads (the page's CSV), the blind rules applied. */
+  function spectraCsv(r) {
+    const csv = host.csv;
+    const sec = r.secondary.dataset;
+    const blind = hidden();
+    const p = r.data.axis.length;
+    const roleOf = new Map(sec.ids.map((id, i) => [id, i]));
+    const unit = sec.responseUnit;
+    const response = !sec.responseName ? "" : unit ? `${sec.responseName} ${/[()]/.test(unit) ? `[${unit}]` : `(${unit})`}` : sec.responseName;
+    const header = ["id", "role", ...(sec.groups ? [sec.groupName || "group"] : []), ...(response ? [response] : []), ...r.data.axis.map(String)];
+    const rows = r.data.secondaryIds.map((id, i) => {
+      const at = roleOf.get(id);
+      const y = blind && r.testLike(id) ? NaN : sec.y[at];
+      return [
+        csv.cell(id),
+        sec.roles[at],
+        ...(sec.groups ? [csv.cell(sec.groups[at])] : []),
+        ...(response ? [csv.num(y)] : []),
+        ...Array.from(r.data.transformedX.subarray(i * p, (i + 1) * p), (v) => String(v)),
+      ];
+    });
+    return csv.text(header.map((h, k) => (k < header.length - p ? csv.cell(h) : h)), rows);
+  }
+
+  function predictionsCsv(r) {
+    const csv = host.csv;
+    const sec = r.secondary.dataset;
+    const blind = hidden();
+    const tag = csv.unitTag();
+    const at = new Map(sec.ids.map((id, i) => [id, i]));
+    const standards = new Set(r.standards);
+    const scored = new Set(r.scored);
+    const header = ["id", "role", "standard", "scored", `measured${tag}`, `predicted_untransferred${tag}`, `predicted_transferred${tag}`, `residual_untransferred${tag}`, `residual_transferred${tag}`];
+    const rows = r.data.secondaryIds.map((id, i) => {
+      const k = at.get(id);
+      const withheld = blind && r.testLike(id);
+      const y = sec.y[k];
+      const u = r.data.untransferred[i];
+      const t = r.data.transferred[i];
+      return [csv.cell(id), sec.roles[k], standards.has(id) ? "1" : "0", scored.has(id) ? "1" : "0", withheld ? "" : csv.num(y), csv.num(u), csv.num(t), withheld ? "" : csv.num(u - y), withheld ? "" : csv.num(t - y)];
+    });
+    return csv.text(header, rows);
+  }
+
+  function exportCsv(kind) {
+    const r = result;
+    const status = $("transfer-export-status");
+    if (!r || stale()) {
+      status.textContent = "Run the transfer again first: the result is stale.";
+      return;
+    }
+    const what = `transfer-${METHODS[r.settings.method].abbr.toLowerCase()}-${r.standards.length}std-${kind}`;
+    const name = host.exportName(what);
+    host.download(name, kind === "spectra" ? spectraCsv(r) : predictionsCsv(r), "text/csv");
+    status.textContent = `${name} offered for download, made on this device.${hidden() ? " Blind: the reference values of test rows are left empty." : ""}`;
+  }
+
+  // ------------------------------------------------------------ the card
+
+  function syncControls() {
+    const method = $("transfer-method").value;
+    for (const label of document.querySelectorAll("#transfer-card [data-method]")) label.hidden = label.dataset.method !== method;
+    const mode = $("transfer-std-mode").value;
+    $("transfer-std-count-label").hidden = mode !== "ks";
+    $("transfer-std-ids-label").hidden = mode !== "list";
+    $("transfer-method-note").textContent = {
+      DirectStandardization: "DS: one global least-squares map of every variable (Wang, Veltkamp and Kowalski 1991); for many standards. backgroundCorrection centres both sets and puts the offset into a bias (library default: off).",
+      PiecewiseDirectStandardization:
+        "PDS: for each primary variable a PLS map from the secondary variables within windowLength of it (2W + 1 variables), with an intercept; the usual first choice. poolingWindow M > 1 is PATworks' double-window PDS. Library defaults: windowLength 25, numComponents 2, poolingWindow 1.",
+      SpectralSpaceTransform: "SST: the joint SVD of the centred standards on both instruments (Du et al. 2011); for few standards. Library default: numComponents 2 (withMean on, withStd off).",
+    }[method];
+  }
+
+  function syncRun() {
+    const s = shown && secondary ? settings() : null;
+    const ready = Boolean(s && !shown.pending && s.align.refused === undefined && s.standards.refused === undefined);
+    $("transfer-run").disabled = Boolean(running) || !ready;
+    return s;
+  }
+
+  function describeStandards(s) {
+    const note = $("transfer-std-note");
+    if (!secondary || !shown) {
+      note.textContent = "The calibration samples of the model that the secondary file also holds (outside its test rows), paired by id. Kennard–Stone (pw.selectSamples) picks k of them that span the primary spectra of the window, the library's standard way of choosing samples that cover the data; no reference value is used.";
+      return;
+    }
+    const common = s.standards.common;
+    if (s.standards.refused !== undefined) {
+      note.textContent = s.standards.refused;
+      return;
+    }
+    if (s.standards.mode === "ks") {
+      note.textContent = `${Number.isInteger(s.standards.count) ? s.standards.count : "k"} standards, picked by Kennard–Stone from the ${common.length} common ids (${idsText(common)}) on the primary spectra of the window when the transfer runs (pw.selectSamples; no reference value is used). Kennard–Stone takes the extreme samples first, so the standards span the spectra.`;
+      return;
+    }
+    note.textContent = `${plural(s.standards.ids.length, "standard")}: ${idsText(s.standards.ids)}${s.standards.mode === "list" ? ` (of ${common.length} common ids)` : ", every calibration sample of the model in both files"}.`;
+  }
+
+  /** The model on screen, the secondary file or a setting changed (or was drawn again). */
+  let shownKey;
+  function refresh(force = false) {
+    const model = (shown = host.current());
+    const studyKey = host.studyKey();
+    // Another study: the secondary spectra and the result were for the old one.
+    if (secondary && secondary.studyKey !== studyKey) {
+      stop("another study was opened");
+      secondary = null;
+      result = null;
+      $("transfer-file-status").textContent = "The secondary spectra were for another study; open them again for this one.";
+    }
+    if (running?.kind === "simulate" && running.studyKey !== studyKey) stop("another study was opened");
+    $("transfer-example").hidden = !model?.bundled;
+    $("transfer-model").textContent = model
+      ? `Transfers the model on screen: ${model.text}; fitted on ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns} of the primary instrument.${model.pending ? " (The settings changed; the model is being refitted.)" : ""}`
+      : "";
+    const s = syncRun();
+    const align = s?.align ?? {};
+    $("transfer-axis").hidden = !align.differs;
+    $("transfer-axis-note").textContent = align.differs
+      ? align.refused !== undefined && $("transfer-interpolate").checked
+        ? align.refused
+        : `${align.refused ?? ""} Interpolating estimates the secondary values at the model's points with pw.interpolateAxis (cubic: MATLAB's not-a-knot spline; pchip; linear); it extrapolates nothing, but it changes the secondary data before the transfer maps them.`.trim()
+      : "";
+    if (s) describeStandards(s);
+    else describeStandards(null);
+    const key = JSON.stringify([model?.modelKey, model?.pending, secondary?.digest, s?.key, host.hidden()]);
+    if (key === shownKey && !force) {
+      chart?.render();
+      return;
+    }
+    shownKey = key;
+    render();
+  }
+
+  // Controls
+  $("transfer-open").addEventListener("change", (event) => {
+    const list = [...(event.target.files ?? [])];
+    event.target.value = "";
+    openFiles(list);
+  });
+  $("transfer-example").addEventListener("click", () => {
+    if (running) return;
+    start("simulate", {}, { studyKey: host.studyKey() });
+  });
+  $("transfer-run").addEventListener("click", () => {
+    try {
+      run();
+    } catch (error) {
+      $("transfer-status").className = "code-status fail";
+      $("transfer-status").textContent = `The transfer could not start: ${error.code ? `${error.code}: ` : ""}${error.message}`;
+    }
+  });
+  $("transfer-stop").addEventListener("click", () => stop());
+  for (const id of ["transfer-method", "transfer-std-mode", "transfer-interp-method", "transfer-interpolate", "transfer-ds-bg"]) {
+    $(id).addEventListener("change", () => {
+      syncControls();
+      refresh(true);
+    });
+  }
+  for (const id of ["transfer-std-count", "transfer-std-ids", "transfer-pds-window", "transfer-pds-components", "transfer-pds-pooling", "transfer-sst-components"]) {
+    $(id).addEventListener("input", () => refresh(true));
+  }
+  $("transfer-standard").addEventListener("change", () => chart?.render());
+  $("transfer-download-spectra").addEventListener("click", () => exportCsv("spectra"));
+  $("transfer-download-predictions").addEventListener("click", () => exportCsv("predictions"));
+  $("transfer-copy").addEventListener("click", async () => {
+    const status = $("transfer-copy").nextElementSibling;
+    try {
+      await navigator.clipboard.writeText($("transfer-code").textContent);
+      status.textContent = "Copied.";
+    } catch {
+      status.textContent = "Copying is blocked here; select the code and copy it by hand.";
+    }
+  });
+  $("transfer-panel").addEventListener("toggle", () => {
+    if ($("transfer-panel").open) chart?.render();
+  });
+
+  chart = new Chart($("chart-transfer"), {
+    xLabel: () => result?.model.axisLabel ?? "",
+    yLabel: () => result?.model.signal ?? "Signal",
+    margin: { left: 58, right: 16, top: 12, bottom: 42 },
+    draw: drawStandard,
+  });
+
+  // For the page checks (tools/check_page.mjs).
+  globalThis.patworksTransfer = {
+    running: () => running?.kind ?? null,
+    lastSent: () => structuredClone(lastSent),
+    secondary: () => (secondary ? { ids: [...secondary.dataset.ids], axis: Array.from(secondary.dataset.axis), name: secondary.name, digest: secondary.digest, clash: secondary.clash } : null),
+    result: () =>
+      result && {
+        stale: stale(),
+        standards: [...result.standards],
+        scored: [...result.scored],
+        label: result.label,
+        rmsep: result.rmsep && !result.rmsep.error ? Object.fromEntries(Object.entries(result.rmsep).map(([k, v]) => [k, v ? { rmse: v.rmse, bias: v.bias, n: v.n ?? null } : null])) : (result.rmsep ?? null),
+        untransferred: [...result.data.untransferred],
+        transferred: [...result.data.transferred],
+        secondaryIds: [...result.data.secondaryIds],
+        primaryTest: result.data.primaryTest,
+        warnings: [...result.data.warnings],
+        axis: [...result.data.axis],
+        transformedX: Array.from(result.data.transformedX),
+        code: result.code,
+        spectraCsv: spectraCsv(result),
+        predictionsCsv: predictionsCsv(result),
+      },
+    slowWorker: (ms) => {
+      testDelay = ms;
+    },
+    // Wait for RMSEP (computed when it may be shown).
+    scored: () => scoring ?? Promise.resolve(),
+  };
+
+  syncControls();
+  refresh(true);
+  return { refresh: () => refresh(false), stop };
+}

@@ -368,3 +368,14 @@ footer strong { color: var(--ink); font-weight: 600; }
 .mcheck.stale canvas, .mcheck.stale .table-scroll, .mcheck.stale .check-text { opacity: 0.5; }
 .check-option { min-height: 44px; align-self: flex-start; }
 .check-option input { width: 20px; height: 20px; }
+
+/* Calibration transfer (transfer-card.js): the Model checks card's layout; fields at least 44 px tall for touch. */
+.transfer-card .check-controls input[type="number"], .transfer-card .check-controls input[type="text"], .transfer-card .check-controls label.button { height: 44px; }
+.transfer-card .check-controls input[type="number"] { width: 64px; }
+.transfer-card .transfer-ids input { width: min(360px, 60vw); padding: 0 8px; font: inherit; border: 1px solid var(--grid); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.transfer-card [hidden] { display: none !important; }
+.transfer-card label.button { display: inline-flex; align-items: center; }
+.transfer-card .check-text strong { font-weight: 600; }
+#transfer-table td.hidden-value { color: var(--ink-2); }
+#transfer-results.stale canvas, #transfer-results.stale .table-scroll, #transfer-results.stale .check-text { opacity: 0.5; }
+#transfer-interp-method { height: 44px; }
