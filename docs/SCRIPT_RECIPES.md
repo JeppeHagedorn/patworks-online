@@ -341,6 +341,55 @@ for (const [name, method] of [
 print(rows.map((r) => `${r.measuredOn}: ${r.rmsep.toFixed(4)} % Plato`).join("\n"));
 ```
 
+## Mixture analysis: CLS, PACLS, MCR
+
+Three parts. One-analyte PACLS on beer: the extract's spectrum estimated from the reference values plus 0-8 shapes from the calibration residuals, cross-validated (5 venetian folds, refitted per fold) and tested; with 4 or more shapes it comes near the SNV + 4-LV PLS (test RMSEP 0.7922), with none it is one-component CLS. MCR-ALS of the calibration spectra with three nonnegative components from PATworks' first random start (MATLAB's stream, seed 0). Calibration-free fractions (IOT) of synthetic blends measured at 1.2 times the library's pathlength: closure alone is biased, `estimateScale` recovers the fractions and the factor.
+
+<!-- expect: 0 residual shapes: RMSECV 2\.5025, test RMSEP 2\.5058 -->
+<!-- expect: 4 residual shapes: RMSECV 1\.3434, test RMSEP 0\.7561 -->
+<!-- expect: MCR: lack of fit 0\.580 %, 200 iterations \(maximum-iterations\) -->
+<!-- expect: IOT: max \|fraction error\| 1\.2e-1 -->
+<!-- expect: IOT \+ estimateScale: max \|fraction error\| [0-9.]+e-1[4-7], scale 1\.200 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+
+// 1) One-analyte PACLS: the extract's spectrum from the reference values (K = c \ X) plus
+// the leading residual shapes, which model what else varies. 5-fold venetian RMSECV, test RMSEP.
+const rows = [];
+for (const r of [0, 2, 4, 6, 8]) {
+  const tpl = pw.pipeline(pw.snv(), pw.pacls({ numResidualComponents: r }));
+  const cv = await pw.crossValidate(tpl, cal, { method: "venetian", folds: 5 });
+  const fitted = await tpl.fit(cal);
+  const ev = await pw.evaluate(test, await fitted.predict(test));
+  rows.push(`${r} residual shapes: RMSECV ${cv.rmse.toFixed(4)}, test RMSEP ${ev.rmse.toFixed(4)}`);
+  fitted.dispose();
+}
+print(rows.join("\n"));
+
+// 2) MCR-ALS on the calibration spectra: three nonnegative components, PATworks' first random start
+const run = await pw.mcr(cal, { numComponents: 3 });
+print(`MCR: lack of fit ${run.lackOfFit.toFixed(3)} %, ${run.numIterations} iterations (${run.terminationReason}), objective ${run.objectiveHistory[0].toExponential(3)} -> ${run.objectiveHistory[run.objectiveHistory.length - 1].toExponential(3)}`);
+
+// 3) Calibration-free fractions (IOT): three Gaussian "pure spectra" on beer's axis, closed blends
+// measured at 1.2 times the library's pathlength. Closure alone is biased; estimateScale removes it.
+const ax = Array.from(cal.axis);
+const band = (mu, w) => ax.map((x) => Math.exp(-0.5 * ((x - mu) / w) ** 2));
+const S = [band(900, 60), band(1200, 80), band(1600, 120)];
+const truth = [[0.2, 0.5, 0.3], [0.6, 0.1, 0.3], [0.1, 0.1, 0.8]];
+const blends = truth.map((c) => ax.map((_, j) => 1.2 * (c[0] * S[0][j] + c[1] * S[1][j] + c[2] * S[2][j])));
+const err = (m) => Math.max(...m.X.map((v, k) => Math.abs(v - truth.flat()[k])));
+for (const estimateScale of [false, true]) {
+  const iot = await pw.fitCLS(S, null, { algorithm: "iot", pureSpectra: S, estimateScale });
+  const out = await iot.predict(blends);
+  print(`IOT${estimateScale ? " + estimateScale" : ""}: max |fraction error| ${err(out.concentrations).toExponential(1)}${out.scale ? `, scale ${(out.scale[0]).toFixed(3)}` : ""}`);
+  iot.dispose();
+}
+run.dispose();
+```
+
 ## Process monitoring: control chart and moving-block SD
 
 - An EWMA/CUSUM residual chart, referenced on the cross-validated residuals and fed the test residuals followed by a simulated +1.5 % Plato drift starting at check 21. Both charts alarm shortly after it.

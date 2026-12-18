@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 975 kB (350 kB gzipped) and 201 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
+| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1062 kB (379 kB gzipped) and 227 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, mixture analysis). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; then, in the opt-level "s" extras module, mixture analysis (CLS, PACLS, MCR) 87 kB, 30 kB gzipped.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1505,6 +1505,135 @@ under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
 combination up to three windows 1.4–5 s; a backward search over 20 windows
 fits about a thousand near-full-spectrum models and takes about 40 s.
 
+## Mixture analysis: CLS, PACLS, MCR
+
+```js
+// Classical least squares: X = C S + E. Calibrate the pure spectra from known
+// concentrations (one column per component), or fix a library.
+const cls = await pw.fitCLS(mixtures, concentrations, { algorithm: "cnnls" });  // a dataset or matrix; rows x components
+const fixed = await pw.fitCLS(mixtures, null, { pureSpectra: library });       // library: components x variables
+const out = await cls.predict(newMixtures);   // { concentrations, reconstruction, residuals, qResiduals, scale, selected }
+await cls.diagnostics(newMixtures, knownConcentrations);  // + concentrationResiduals, metrics (RMSE, R2, SEP, ... per component)
+await cls.score(newMixtures, knownConcentrations);        // mean R² over components
+// Calibration-free fractions (IOT): nonnegative, summing to one; estimateScale also fits a pathlength factor.
+await pw.fitCLS(library, null, { algorithm: "iot", pureSpectra: library, estimateScale: true });
+
+// Prediction-augmented CLS: interferent or drift shapes get their own coefficients.
+const pacls = await pw.fitPACLS(cal, C, { augmentation: [waterSpectrum], numResidualComponents: 2 });
+(await pacls.predict(test, { augmentation: [newDrift] })).augmentationScores;
+pacls.residualShapes; pacls.augmentationSpectra; pacls.residualSingularValues;
+
+// In a pipeline (one response per row): a fixed library reports one component,
+// or one analyte's spectrum is estimated from the reference values.
+pw.pipeline(pw.snv(), pw.cls({ pureSpectra: library, component: 1 }));
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pacls({ numResidualComponents: 4 })), cal, { folds: 5 });
+
+// Multivariate curve resolution (MCR-ALS):
+const run = await pw.mcr(spectra, { numComponents: 3, closure: true, numStarts: 5, seed: 1 });
+run.spectra; run.concentrations; run.residuals; run.lackOfFit;   // percent
+run.objectiveHistory; run.numIterations; run.terminationReason; run.startObjectives; run.selectedStart;
+await run.predict(newSpectra);   // concentrations with the resolved spectra fixed
+```
+
+These port `patworks.regression.CLS`, `patworks.regression.PACLS` and
+`patworks.decomposition.MCR` with their solver `mixtureBlock` (Lawson–Hanson
+active-set NNLS in Bro and De Jong's cross-product form, fixed entries, and a
+closure sum by the null-space method) and `mixtureStepwise`, with PATworks'
+options (camelCase, MATLAB's capitalisation also accepted), defaults,
+validation and error identifiers (typed codes such as `ILL_CONDITIONED`,
+`INFEASIBLE`, `INVALID_CALIBRATION`, with the id in `details.id`). Matrices
+are `{ X, rows, cols }` (row-major) or arrays of rows; results use
+`{ X, rows, cols }`. All three run in the extras module.
+
+- **CLS** `algorithm`: `"cnnls"` (default; nonnegative concentrations),
+  `"ls"`, `"snnls"` (nonnegative estimated spectra), `"nnls"` (both),
+  `"stepwise"` and `"stepwisennls"` (per spectrum, forward selection of library
+  components by a nested F test at `stepwiseConfidence`, 0.95), `"iot"`
+  (fractions that are nonnegative and sum to one; with `pureSpectra` the
+  calibration-free variant, fitted on blends of known composition the
+  minimum-calibration one). `nonnegativeComponents` chooses which
+  concentrations are bounded; `estimateScale` (IOT only) fits one factor per
+  spectrum and returns `b / sum(b)`; IOT refuses libraries whose
+  closure-augmented singular-value ratio is below `conditionTolerance` (1e-10).
+  Without `pureSpectra`, a dataset's reference values are the one component's
+  concentrations when `C` is left out.
+- **PACLS** fits `x = [c a] [K; A]` by least squares through the SVD of the
+  augmented library, `K` the pure spectra (`C \ X`, or `pureSpectra`), `A`
+  the `augmentation` shapes (reduced to their leading right singular vectors
+  with `numAugmentationComponents`) and `numResidualComponents` leading right
+  singular vectors of the calibration residuals (`X − C K`, outside the span of
+  the supplied shapes; without concentrations, `X` outside the span of `[K;
+  A]`, which changes only the scores: PATworks' warning
+  `ResidualShapesNoEffect` is in `warnings`). `predict(X, { augmentation })`
+  adds shapes for that call. An augmented library whose singular-value ratio
+  is at most `conditionTolerance` (1e-8) is refused.
+- **Pipelines.** A dataset carries one response per row, so `cls()` and
+  `pacls()` end a pipeline in two forms: with `pureSpectra` (in the space of
+  the preprocessed spectra) the library is fixed, the reference values are
+  not used to fit (PATworks' `usesResponses` false), and `component`
+  (0-based) is the prediction; without it one analyte's spectrum is estimated
+  from the reference values: one-component CLS, or, with
+  `numResidualComponents`, PACLS whose residual shapes model everything else.
+  `crossValidate` refits the whole pipeline on every training fold;
+  `fitted.concentrations(dataset)` gives every component. Calibration with
+  several known concentrations per row is `fitCLS` / `fitPACLS`.
+  `gridSearch`, `permutationTest` of a template, `biasCorrected`,
+  `diagnostics()`, `vip()` and the influence measures take PLS, PCR or MLR
+  pipelines only (a `permutationTest` workflow function can call
+  `crossValidate` of a mixture pipeline).
+- **MCR** factors `X = C S + E` by alternating least squares: `C` from `S`
+  under `concentrationNonnegative` (true; or one per component) and
+  `closure` (rows sum to `closureTotal`), then `S` from `C` under
+  `spectrumNonnegative` and `knownSpectra` (up to `numComponents` rows; null or
+  NaN entries free), until the relative improvement of the fit is at most
+  `tolerance` (1e-8) or `maxIterations` (200); an iteration that would raise
+  the fit is rejected. Starts: `initialSpectra`, else `rand` of MATLAB's
+  `mt19937ar` stream seeded with `seed + start` (the same numbers as
+  PATworks), shifted by −0.5 for signed spectra and scaled to the data; the
+  best of `numStarts` by the normalised fit is kept. No centring. The result
+  holds the final `concentrations` and `spectra`, `reconstruction`,
+  `residuals` and `qResiduals` of that fit, `lackOfFit` (100 ‖E‖/‖X‖) and
+  `varianceExplained`, the objective after the start and every accepted
+  iteration (absolute and normalised), and every start's objective. The
+  solution is unique only up to each component's scale and, without enough
+  constraints, rotation; the component order follows the start.
+
+Checked against two references, natively (`tests/mixture_patworks.rs`,
+`tests/mixture_reference.rs`) and through the module and the API
+(`tools/check_mixture.mjs`):
+
+- PATworks' own test cases (81, from `NativeMixturesTest`,
+  `MixtureCalibrationFreeTest`, `IterativeOptimizationTest`,
+  `NativeNumericalStressTest`, `NativeModelIntegrationTest` and
+  `CoreReviewFixesTest`; `tools/extract_mixture_fixtures.py`): the
+  pseudoinverse and closed-form IOT solutions, exhaustive support searches
+  (NNLS, partially bounded, simplex), KKT conditions, unit invariance from
+  10⁻¹² to 10¹², stepwise selections, pathlength bias and `estimateScale`,
+  interferent removal and residual shapes, fold-local spectra, MCR with known
+  and partly known spectra, closure and signed components, error
+  identifiers and warnings, all at the tests' tolerances (down to 10⁻²³ for
+  tiny concentrations). PATworks ships no numbers for these classes; where a
+  test draws `randn`, which cannot be reproduced without MATLAB, NumPy noise
+  of the same size is used (every such assertion is a closed form or a
+  property that holds for any draw), and `rand` draws are MATLAB's stream.
+- An independent NumPy/SciPy implementation from the definitions
+  (`tools/make_mixture_reference.py`: SciPy's `nnls` and `bvls`, support
+  enumeration for closure, `pinv`, F-test stepwise selection, PACLS from the
+  augmented pseudoinverse, MCR-ALS with PATworks' start and stopping rules)
+  on synthetic three-component data with interferent and drift: CLS and PACLS
+  agree to 1.4·10⁻¹⁴ (limit 10⁻¹¹), the span of the residual shapes too; six
+  MCR runs (nonnegative, closure, partly known spectra, signed components,
+  three random starts, seed 0) take the same number of iterations, end for the
+  same reason, keep the same start and agree in spectra, concentrations,
+  `C S` and every objective of the history to 2.3·10⁻¹⁴ relative (limit 10⁻⁹).
+
+On beer (SNV, 5 venetian folds) one-analyte PACLS with 4 residual shapes
+reaches RMSECV 1.34 and test RMSEP 0.756 % Plato (one-component CLS: 2.50);
+cross-validation takes about 30 ms, MCR with three components 200 iterations
+about 150 ms (closure, three starts: 0.5 s). At the glucose study's shape
+(786 × 2729) 50 MCR iterations take about 2.5 s in WebAssembly under Node on
+the build VM.
+
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
 Ports of `patworks.monitoring.BatchMonitor`, `ResidualControlChart`,
@@ -2979,6 +3108,7 @@ node tools/check_plsda.mjs
 node tools/check_diagnostics.mjs
 node tools/check_plsfam.mjs
 node tools/check_monitoring.mjs
+node tools/check_mixture.mjs
 node tools/check_readers.mjs
 ```
 
@@ -3083,6 +3213,11 @@ node tools/check_glucose.mjs
   `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
   against both monitoring fixtures, each streaming form against its batch
   form, Dates and minutes against numeric seconds, and every error.
+- `tools/check_mixture.mjs` runs CLS, PACLS and MCR through the module and
+  the public API against `mixture_patworks.json` and `mixture_reference.json`,
+  then the API's contract (pipelines, cross-validation refitted per fold,
+  recipes, typed errors, disposal), and times them on beer and, with
+  `local-data/`, at the glucose study's shape.
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
@@ -3148,6 +3283,7 @@ node tools/check_glucose.mjs
 | `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
 | `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
 | `supervised_pipeline` | `Pipeline` with selector steps | Chains whose selectors learn from the responses, refitted in every training fold. |
+| `mixture` | `regression.CLS`, `regression.PACLS`, `decomposition.MCR`, `+regression/+internal/mixtureBlock.m`, `mixtureStepwise.m` | Every CLS algorithm (LS, NNLS on spectra and/or concentrations, component masks, stepwise F-test selection, IOT with closure and `EstimateScale`), PACLS with supplied, reduced, residual and prediction-time shapes, MCR-ALS with nonnegativity masks, closure, known spectra, initial spectra and MATLAB-stream random starts; the active-set NNLS with fixed entries and closure. JS: `pw.fitCLS`, `pw.fitPACLS`, `pw.mcr`, and `pw.cls()` / `pw.pacls()` pipeline models. |
 | `batch_monitor` | `monitoring.BatchMonitor` | Every option; cross-validated and resubstitution limits with PATworks' fallbacks, PSI, mean shift; a stream of spectra equal to `compare`. JS: `pw.batchMonitor()`. |
 | `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
@@ -3485,6 +3621,26 @@ identifiers. Indices and fold numbers are 0-based.
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
   `diagnostics()` is not ported (`pw.evaluate` on the corrected predictions
   gives the metrics).
+- **Mixture analysis** (`fitCLS`, `fitPACLS`, `mcr`, `cls()`, `pacls()`).
+  `rcond` in the solver's switch between the normal equations and the SVD
+  (at 10⁻¹⁰) is the exact 1-norm value, where MATLAB uses LAPACK's estimate;
+  `G \ h` is Cholesky (LU if that fails), as MATLAB's backslash for a
+  symmetric matrix with a positive diagonal. A closure solve (IOT, MCR
+  `closure`) uses the normal equations of the null-space problem while they
+  are well conditioned (rcond > 10⁻¹⁰), and the SVD of `A N` otherwise, as
+  PATworks always does: the same solution up to round-off, about three times
+  faster. `NJobs` and the `Execution` records are not ported (one thread).
+  The IOT feature-axis guard (`FeatureSchema` from `Metadata.XAxis`) is the
+  dataset's axis check (`AXIS_MISMATCH`); matrix inputs have no axis. The
+  signs of PACLS's reduced and residual shapes (singular vectors) may differ
+  from MATLAB's, and with them the signs of `augmentationScores`;
+  concentrations and reconstructions do not depend on them. CLS's
+  `ZeroScale` warning (EstimateScale rows with no positive fit) is a
+  `warnings` entry of the prediction. MCR's
+  `reconstruct` and `residuals` are those of the fit (`C S` of the last
+  accepted iteration); `predict()` re-solves the concentrations as
+  PATworks' `predict` does. In a pipeline (one response per row) CLS and
+  PACLS fit a fixed library or one analyte; `gridSearch` does not take them.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -3494,6 +3650,13 @@ identifiers. Indices and fold numbers are 0-based.
 
 ## Reference data
 
+- `crates/patworks-core/tests/fixtures/mixture_patworks.json` is transcribed
+  by `tools/extract_mixture_fixtures.py` from PATworks' CLS, PACLS and MCR
+  tests (closed forms, exhaustive oracles, properties, error ids; each case
+  quotes its MATLAB lines), read by `tests/mixture_patworks.rs` and
+  `tools/check_mixture.mjs`; `mixture_reference.json` is written by
+  `tools/make_mixture_reference.py` (NumPy and SciPy from the definitions),
+  read by `tests/mixture_reference.rs` and the same check.
 - `crates/patworks-core/tests/fixtures/patworks_reference.json` is copied from
   PATworks' `tests/fixtures` by `tools/extract_patworks_fixtures.py`: the SNV
   case of `ReferenceTest`, seven one-response cases of `ModelsReferenceTest`,
