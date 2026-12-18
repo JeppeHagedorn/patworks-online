@@ -2915,7 +2915,7 @@ expand the square), discriminant scores and posteriors to 2·10⁻¹⁴, and to
 near 10¹², PATworks' limit), cross-validated metrics to 10⁻¹⁶.
 
 Timings (Node, shared VM): on beer (40 × 115, SNV) each fit or prediction
-takes about 1 ms and a 5-fold cross-validation under 10 ms. At the glucose
+takes about 1 ms and a 5-fold cross-validation about 10 ms. At the glucose
 study's size (786 × 2729, classes by tertile) SIMCA with 3 components fits
 in 1.1 s and cross-validates in 3.4 s; k-NN predicts all 786 rows in 2.1 s
 (about 1.7·10⁹ multiply-adds) and cross-validates in 2.2 s. Discriminant
