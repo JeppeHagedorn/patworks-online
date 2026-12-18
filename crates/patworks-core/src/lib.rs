@@ -44,6 +44,7 @@
 //! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
+//! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 
 pub mod align;
@@ -82,6 +83,7 @@ pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
 pub mod regression_statistics;
+pub mod regressors;
 pub mod sample_diagnostics;
 pub mod search;
 pub mod selection;
