@@ -1500,6 +1500,73 @@ export function normalizationReport(...args) {
   return viaExtras(run, null, args);
 }
 
+// ---- fitted preprocessing steps
+
+class FittedSteps {
+  #handle;
+
+  constructor(steps, handle, dataset, prepared) {
+    this.#handle = handle;
+    this.steps = Object.freeze(steps.slice());
+    this.axis = Float64Array.from(dataset.axis);
+    this.axisUnit = dataset.axisUnit;
+    this.trainIds = dataset.ids.slice();
+    this.outputAxis = Float64Array.from(prepared.axis);
+    this.kept = prepared.kept ? prepared.kept.slice() : null;
+    this.transformed = new Dataset({ ...dataset, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
+  }
+
+  /** Apply the fitted steps to other spectra on the same axis: a dataset on the steps' output axis. */
+  async transform(dataset) {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
+    checkDataset(dataset, "transform()");
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
+    }
+    requireFinite(dataset);
+    try {
+      return new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(this.#handle.transform(dataset.X, dataset.rows)) });
+    } catch (error) {
+      throw preprocessError(error, dataset);
+    }
+  }
+
+  /** The steps with every option resolved and the calibration rows' ids, for a recipe. */
+  describe() {
+    return { steps: resolveSteps(this.steps), trainIds: this.trainIds.slice() };
+  }
+
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/**
+ * Fit preprocessing steps (any, the scalers above included) on the rows of
+ * `dataset` and keep them, to apply to other spectra later, as PATworks'
+ * fit and transform of a transformer:
+ *
+ *   const scaler = await pw.fitSteps([pw.minMaxScale()], calibration);
+ *   const scaled = await scaler.transform(newSpectra);   // calibration minima and maxima
+ *
+ * `fitted.transformed` holds the calibration rows transformed. Steps that
+ * need reference values (the PLS selectors) belong in a pipeline.
+ */
+export function fitSteps(...args) {
+  const run = async (steps, dataset) => {
+    if (!Array.isArray(steps) || !steps.length || steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
+      throw new PatworksError("INVALID_OPTION", "fitSteps needs a list of preprocessing steps (pw.snv(), pw.minMaxScale(), ...), without a model.");
+    }
+    if (hasSelectorSteps(steps)) throw new PatworksError("INVALID_OPTION", "fitSteps takes steps that do not need reference values; a PLS selector step does: use a pipeline.");
+    checkDataset(dataset, "fitSteps");
+    requireFinite(dataset);
+    const prepared = fitPreprocessing(steps, dataset);
+    return new FittedSteps(steps, prepared.handle, dataset, prepared);
+  };
+  return Array.isArray(args[0]) && runsInExtras(args[0]) ? viaExtras(run, null, args) : run(...args);
+}
+
 // ---- GroupCenter
 
 const GROUP_CENTER_DEFAULTS = { mode: "within", pooledScale: false, unseenGroup: "error" };

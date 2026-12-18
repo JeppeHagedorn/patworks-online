@@ -1,0 +1,510 @@
+#!/usr/bin/env node
+// The wave-7 scalers, row normalisers and fixed baselines, normalizationReport,
+// GroupCenter and FittedImputer through the public API (web/patworks.js) on
+// the built WebAssembly modules:
+//
+// 1. every PATworks case of crates/patworks-core/tests/fixtures/scalers_patworks.json
+//    (tools/extract_scalers_fixtures.py: the values, error identifiers and
+//    properties PATworks' MATLAB tests assert, and its chemotools and
+//    scikit-learn oracles), with the tests' own tolerances;
+// 2. the independent NumPy reference scalers_reference.json
+//    (tools/make_scalers_reference.py) on beer spectra: every step fitted on the
+//    calibration rows and applied to test rows, the reports, GroupCenter and
+//    FittedImputer to 1e-12 max(1, |value|), and the RMSECV of scaler + PLS
+//    (the scaler refitted in every training fold) to 1e-9 relative;
+// 3. the API's own contract: options, fold-local refits, recipes, disposal.
+//
+//   node tools/check_scalers.mjs
+//
+// Exits non-zero on any failure.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
+const fixtures = root + "crates/patworks-core/tests/fixtures/";
+const patworks = JSON.parse(readFileSync(fixtures + "scalers_patworks.json", "utf8"));
+const reference = JSON.parse(readFileSync(fixtures + "scalers_reference.json", "utf8"));
+const beerJson = JSON.parse(readFileSync(root + "web/data/beer.json", "utf8"));
+const beer = pw.datasets.fromJSON(beerJson);
+
+let failures = 0;
+const check = (what, ok, detail = "") => {
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+const num = (v) => (v === null ? NaN : v === "Infinity" ? Infinity : v);
+const flat = (value) => (Array.isArray(value) ? value.flat(Infinity).map(num) : [num(value)]);
+const shape = (m) => [m.length, Array.isArray(m[0]) ? m[0].length : 1];
+/** Largest |difference| when every element is within tol(expected), else Infinity. */
+const worstDifference = (actual, expected, tol) => {
+  if (actual.length !== expected.length) return Infinity;
+  let worst = 0;
+  for (let k = 0; k < expected.length; k++) {
+    const [a, e] = [actual[k], expected[k]];
+    if (Number.isNaN(e)) {
+      if (!Number.isNaN(a)) return Infinity;
+      continue;
+    }
+    const d = Math.abs(a - e);
+    if (!(d <= tol(e))) return Infinity;
+    worst = Math.max(worst, d);
+  }
+  return worst;
+};
+/** Largest |difference| / max(1, |expected|) when every one is within 1e-12, else Infinity. */
+const worstScaled = (actual, expected) => {
+  if (actual.length !== expected.length) return Infinity;
+  let worst = 0;
+  for (let k = 0; k < expected.length; k++) {
+    const [a, e] = [actual[k], expected[k]];
+    if (Number.isNaN(e)) {
+      if (!Number.isNaN(a)) return Infinity;
+      continue;
+    }
+    const d = Math.abs(a - e) / Math.max(1, Math.abs(e));
+    if (!(d <= 1e-12)) return Infinity;
+    worst = Math.max(worst, d);
+  }
+  return worst;
+};
+const absolute = (t) => () => t;
+const scaled = (e) => 1e-12 * Math.max(1, Math.abs(e));
+const outcome = async (run) => {
+  try {
+    return { value: await run() };
+  } catch (error) {
+    return { error };
+  }
+};
+const hasId = (error, id) => error?.details?.id === id || error?.message?.includes(`(${id})`);
+const shown = (error) => (error ? `${error.code}: ${error.message}` : "no error");
+/** A dataset of a fixture matrix (NaN allowed), axis 0..cols-1 unless given. */
+const datasetOf = (matrix, prefix, { axis, y, groups } = {}) => {
+  const [rows, cols] = shape(matrix);
+  return new pw.Dataset({
+    name: prefix,
+    axis: Float64Array.from(axis ?? Array.from({ length: cols }, (_, j) => j)),
+    axisName: "variable",
+    axisUnit: "",
+    responseName: "y",
+    responseUnit: "",
+    X: Float64Array.from(flat(matrix)),
+    y: Float64Array.from(y ?? new Array(rows).fill(0)),
+    ids: Array.from({ length: rows }, (_, i) => `${prefix}${i + 1}`),
+    roles: Array(rows).fill("calibration"),
+    sourceRows: Array.from({ length: rows }, (_, i) => i),
+    groups: groups ?? null,
+  });
+};
+/** A port step from a fixture specification ({ step, ...PATworks options }). */
+const stepOf = ({ step, ...options }) => pw.step(step, options);
+
+// ------------------------------------------------------------ 1. PATworks
+console.log(
+  `PATworks ${patworks.patworksCommit.slice(0, 7)}: ${patworks.steps.length} step, ${patworks.reports.length} report, ` +
+    `${patworks.groupCenter.length} GroupCenter, ${patworks.imputer.length} FittedImputer cases\n`,
+);
+console.log("  steps:");
+let worstStep = 0;
+for (const c of patworks.steps) {
+  const at = c.error?.at;
+  // A dataset always has an axis (0..p-1 here), so "data without an axis"
+  // (PositionUnits "axis" refused with NoAxis) is checked natively only.
+  if (c.error?.id === "patworks:preprocessing:NoAxis" && !c.axis) {
+    console.log(`    skip ${c.name} (a dataset always has an axis; tests/scalers_reference.rs checks it)`);
+    continue;
+  }
+  const run = await outcome(async () => {
+    const step = stepOf(c.step);
+    pw.resolveSteps([step]); // the start module parses every step
+    const fitted = await pw.fitSteps([step], datasetOf(c.X, "F", { axis: c.axis }));
+    try {
+      return { fitted, out: await fitted.transform(datasetOf(c.query ?? c.X, "Q", { axis: c.axis })), train: await fitted.transform(datasetOf(c.X, "F", { axis: c.axis })) };
+    } finally {
+      fitted.dispose();
+    }
+  });
+  if (at) {
+    check(`${c.name}: ${c.error.id} at ${at}`, hasId(run.error, c.error.id), shown(run.error));
+    continue;
+  }
+  if (run.error) {
+    check(c.name, false, shown(run.error));
+    continue;
+  }
+  const { out, train } = run.value;
+  const cols = out.cols;
+  let d = 0;
+  if (c.Y) {
+    const rows = c.rowsChecked ?? c.Y.map((_, i) => i);
+    const actual = rows.flatMap((i) => Array.from(out.X.subarray(i * cols, (i + 1) * cols)));
+    d = Math.max(d, worstDifference(actual, flat(c.Y), absolute(c.absTol)));
+  }
+  if (c.trainExpected) d = Math.max(d, worstDifference(Array.from(train.X), flat(c.trainExpected), absolute(c.absTol)));
+  for (const p of c.properties ?? []) {
+    const column = (j) => Array.from({ length: out.rows }, (_, i) => out.X[i * cols + j]);
+    if (p.kind === "blockVariance") {
+      const total = p.columns.reduce((sum, j) => {
+        const v = column(j);
+        const m = v.reduce((a, b) => a + b, 0) / v.length;
+        return sum + v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length - 1);
+      }, 0);
+      if (!(Math.abs(total - p.value) <= p.absTol)) d = Infinity;
+    } else if (p.kind === "zeroColumn" && !column(p.column).every((v) => v === 0)) d = Infinity;
+  }
+  check(c.name, d !== Infinity, `beyond AbsTol ${c.absTol}`);
+  if (d !== Infinity) worstStep = Math.max(worstStep, d);
+}
+console.log(`    worst |difference| over the step cases: ${worstStep.toExponential(2)}`);
+
+console.log("  crossValidate refits PQN on each training fold:");
+for (const c of patworks.crossValidation) {
+  const data = datasetOf(c.X, "R", { y: c.y });
+  const template = pw.pipeline(...c.steps.map(stepOf), pw.pls({ components: c.components }));
+  const cv = await pw.crossValidate(template, data, { method: "contiguous", folds: 2 });
+  // Manual fold fits: the pipeline fitted on each training fold alone predicts its held-out rows.
+  const manual = new Float64Array(data.rows);
+  for (const k of [0, 1]) {
+    const train = data.take(c.folds.flatMap((f, i) => (f !== k ? [i] : [])));
+    const held = c.folds.flatMap((f, i) => (f === k ? [i] : []));
+    const fitted = await template.fit(train);
+    const p = await fitted.predict(data.take(held));
+    held.forEach((i, j) => (manual[i] = p.values[j]));
+    fitted.dispose();
+  }
+  check(`${c.name}: contiguous folds are PATworks' FoldIDs`, JSON.stringify(cv.foldIds) === JSON.stringify(c.folds), JSON.stringify(cv.foldIds));
+  check(
+    `${c.name}: out-of-fold predictions = fits on each training fold alone`,
+    worstDifference(Array.from(cv.predictions.values), Array.from(manual), absolute(1e-12)) !== Infinity,
+    `${Array.from(cv.predictions.values)} vs ${Array.from(manual)}`,
+  );
+  // (The fold references PATworks asserts are checked natively: tests/scalers_reference.rs.)
+}
+
+console.log("  normalizationReport:");
+let worstReport = 0;
+for (const c of patworks.reports) {
+  const fitOn = datasetOf(c.fit, "F", { axis: c.axis ? c.axis : undefined });
+  const scans = datasetOf(c.X, "S", { axis: c.axis });
+  const options = { fitOn, ...(c.step !== undefined ? { step: c.step } : {}) };
+  if (c.options?.scanIds) options.scanIds = c.options.scanIds;
+  if (c.options?.absDivisorLimits) options.absDivisorLimits = c.options.absDivisorLimits.map((v) => (v === null ? Infinity : v));
+  const run = await outcome(() =>
+    c.error === "patworks:preprocessing:NormalizationAxis"
+      ? pw.normalizationReport(c.steps.map(stepOf), datasetOf(c.X, "S", { axis: c.axis }), { fitOn: datasetOf(c.fit, "F", { axis: c.axis }) })
+      : pw.normalizationReport(c.steps.map(stepOf), c.axisUnit ? new pw.Dataset({ ...scans, axisUnit: c.axisUnit }) : scans, options),
+  );
+  if (c.error) {
+    check(`${c.name}: ${c.error}`, hasId(run.error, c.error), shown(run.error));
+    continue;
+  }
+  if (run.error) {
+    check(c.name, false, shown(run.error));
+    continue;
+  }
+  const r = run.value;
+  const e = c.expect;
+  const tol = absolute(c.absTol);
+  const problems = [];
+  const pick = (values, key, rowsKey) => {
+    const want = flat(e[key]);
+    const rows = e[rowsKey] ?? want.map((_, i) => i);
+    return worstDifference(rows.map((i) => values[i]), rows.map((i) => want[i]), key === "rawDivisor" && e.rawDivisorTol ? absolute(e.rawDivisorTol) : tol);
+  };
+  let d = 0;
+  if (e.divisor) d = Math.max(d, pick(r.scans.map((s) => s.divisor), "divisor", "divisorRows"));
+  if (e.rawDivisor) d = Math.max(d, pick(r.scans.map((s) => s.rawDivisor), "rawDivisor", "rawDivisorRows"));
+  if (d === Infinity) problems.push(`divisors ${JSON.stringify(r.scans.map((s) => [s.rawDivisor, s.divisor]))}`);
+  if (e.needsReview && JSON.stringify(r.scans.map((s) => s.needsReview)) !== JSON.stringify(e.needsReview)) problems.push("needsReview");
+  if (e.bandSet && JSON.stringify(r.scans.map((s) => s.bandSet)) !== JSON.stringify(e.bandSet)) problems.push("bandSet");
+  if (e.scanIds && JSON.stringify(r.scans.map((s) => s.scanId)) !== JSON.stringify(e.scanIds)) problems.push("scanIds");
+  if (e.bandSetIndices && JSON.stringify(r.bandSets.map((b) => b.indices)) !== JSON.stringify(e.bandSetIndices)) problems.push("band sets");
+  if (e.bandSetCoordinates && JSON.stringify(r.bandSets.map((b) => Array.from(b.coordinates))) !== JSON.stringify(e.bandSetCoordinates)) problems.push("coordinates");
+  if (e.bandSetWeights && JSON.stringify(r.bandSets.map((b) => Array.from(b.weights))) !== JSON.stringify(e.bandSetWeights)) problems.push("weights");
+  if (e.xAxisUnits && r.xAxisUnits !== e.xAxisUnits) problems.push("units");
+  if (e.scanBandIndices && JSON.stringify(r.scans.map((s) => r.bandSets[s.bandSet - 1].indices)) !== JSON.stringify(e.scanBandIndices)) problems.push("scan band sets");
+  for (const [i, a] of Object.entries(e.action ?? {})) if (r.scans[i].action !== a) problems.push(`action ${i}: ${r.scans[i].action}`);
+  for (const [i, t] of Object.entries(e.reasonContains ?? {})) if (!r.scans[i].reason.includes(t)) problems.push(`reason ${i}`);
+  const p = r.transformed.cols;
+  const row = (i) => Array.from(r.transformed.X.subarray(i * p, (i + 1) * p));
+  for (const i of e.rowsNaN ?? []) if (!row(i).every(Number.isNaN)) problems.push(`row ${i} not NaN`);
+  for (const i of e.rowsEqualInput ?? []) if (JSON.stringify(row(i)) !== JSON.stringify(flat(c.X[i]))) problems.push(`row ${i} changed`);
+  for (const [i, v] of Object.entries(e.Yrows ?? {})) if (worstDifference(row(Number(i)), flat(v), tol) === Infinity) problems.push(`Y row ${i}`);
+  if (e.Y && worstDifference(Array.from(r.transformed.X), flat(e.Y), tol) === Infinity) problems.push("Y");
+  if (e.sameAsTransform || e.transformError) {
+    const fitted = await outcome(async () => {
+      const f = await pw.fitSteps(c.steps.map(stepOf), fitOn);
+      try {
+        return await f.transform(scans);
+      } finally {
+        f.dispose();
+      }
+    });
+    if (e.transformError && !hasId(fitted.error, e.transformError)) problems.push(`transform should fail with ${e.transformError}: ${shown(fitted.error)}`);
+    // fitSteps transforms its calibration rows too (PATworks' fit does not): a
+    // calibration row the step refuses would stop it, so only compare when it ran.
+    if (e.sameAsTransform && (fitted.error || worstDifference(Array.from(r.transformed.X), Array.from(fitted.value.X), tol) === Infinity)) {
+      problems.push(`report Y differs from transform ${shown(fitted.error)}`);
+    }
+  }
+  if (e.rowAlone !== undefined) {
+    const one = await pw.normalizationReport(c.steps.map(stepOf), scans.take([e.rowAlone]), options.step !== undefined ? { fitOn, step: options.step } : { fitOn });
+    if (worstDifference([one.scans[0].divisor], [r.scans[e.rowAlone].divisor], tol) === Infinity) problems.push("row alone");
+  }
+  check(c.name, !problems.length, problems.join("; "));
+  if (d !== Infinity) worstReport = Math.max(worstReport, d);
+}
+
+console.log("  GroupCenter:");
+for (const c of patworks.groupCenter) {
+  const template = pw.groupCenter(c.options);
+  const data = datasetOf(c.X, "G");
+  if (c.folds) {
+    let ok = true;
+    for (const [k, means] of c.foldMeans.entries()) {
+      const rows = c.folds.flatMap((f, i) => (f !== k ? [i] : []));
+      const fitted = await template.fit(data.take(rows), { groups: rows.map((i) => c.groups[i]) });
+      ok &&= worstDifference(Array.from(fitted.groupMeans), flat(means), absolute(1e-15)) !== Infinity;
+      fitted.dispose();
+    }
+    check(`${c.name}: group means of each training fold`, ok);
+    continue;
+  }
+  const run = await outcome(async () => {
+    const fitted = await template.fit(data, { groups: c.groups });
+    const query = datasetOf(c.query, "Q");
+    const out = await fitted.transform(query, c.queryGroups ? { groups: c.queryGroups } : {});
+    const back = await fitted.inverseTransform(out, c.queryGroups ? { groups: c.queryGroups } : {});
+    return { fitted, out, back };
+  });
+  if (c.error) {
+    check(`${c.name}: ${c.error}`, hasId(run.error, c.error), shown(run.error));
+    continue;
+  }
+  if (run.error) {
+    check(c.name, false, shown(run.error));
+    continue;
+  }
+  const { fitted, out, back } = run.value;
+  let ok = worstDifference(Array.from(out.X), flat(c.Y), absolute(c.absTol)) !== Infinity;
+  ok &&= worstDifference(Array.from(back.X), flat(c.query), absolute(1e-12)) !== Infinity;
+  if (c.state) {
+    ok &&= worstDifference(Array.from(fitted.centroid), c.state.centroid, absolute(0)) !== Infinity;
+    ok &&= worstDifference(Array.from(fitted.scale), c.state.scale, absolute(c.state.scaleTol)) !== Infinity;
+  }
+  check(c.name, ok);
+  fitted.dispose();
+}
+
+console.log("  FittedImputer:");
+for (const c of patworks.imputer) {
+  const run = await outcome(async () => {
+    const fitted = await pw.fittedImputer(c.options).fit(datasetOf(c.X, "M", { axis: c.axis }));
+    return { fitted, out: await fitted.transform(datasetOf(c.query, "Q", { axis: c.axis })) };
+  });
+  if (c.error) {
+    check(`${c.name}: ${c.error}`, hasId(run.error, c.error), shown(run.error));
+    continue;
+  }
+  if (run.error) {
+    check(c.name, false, shown(run.error));
+    continue;
+  }
+  let ok = worstDifference(Array.from(run.value.out.X), flat(c.Y), absolute(c.absTol)) !== Infinity;
+  if (c.statistics) ok &&= worstDifference(Array.from(run.value.fitted.statistics), c.statistics, absolute(0)) !== Infinity;
+  check(c.name, ok);
+  run.value.fitted.dispose();
+}
+
+// ------------------------------------------------------------ 2. independent reference
+console.log(`\nIndependent NumPy reference (${reference.steps.length} steps, ${reference.reports.length} reports, ${reference.crossValidation.length} cross-validations):`);
+const window = (dataset, rows) => {
+  const sub = dataset.window(beer.axis[300], beer.axis[359]);
+  return rows ? sub.take(rows) : sub;
+};
+const cal = window(beer.role("calibration"));
+const test = window(beer.role("test"), [0, 1, 2, 3, 4]);
+check("beer window: 60 variables, 1000-1118 nm", cal.cols === 60 && cal.axis[0] === 1000 && test.rows === 5);
+const plainAxis = (d) => new pw.Dataset({ ...d, axis: Float64Array.from({ length: d.cols }, (_, j) => j) });
+let worstRef = 0;
+{
+  let ok = 0;
+  for (const c of reference.steps) {
+    // Steps that read positions get the beer axis; the others an index axis (no difference for them).
+    const [fitOn, apply] = c.axis ? [cal, test] : [plainAxis(cal), plainAxis(test)];
+    const run = await outcome(async () => {
+      const fitted = await pw.fitSteps([stepOf(c.step)], fitOn);
+      try {
+        return await fitted.transform(apply);
+      } finally {
+        fitted.dispose();
+      }
+    });
+    const d = run.error ? Infinity : worstScaled(Array.from(run.value.X), flat(c.expected));
+    if (d === Infinity) check(c.name, false, shown(run.error));
+    else {
+      ok++;
+      worstRef = Math.max(worstRef, d);
+    }
+  }
+  check(`${ok} of ${reference.steps.length} steps within 1e-12 max(1, |value|) (worst ${worstRef.toExponential(2)} of max(1, |value|))`, ok === reference.steps.length);
+}
+{
+  const scans = datasetOf(reference.reportX, "S");
+  const fitOn = plainAxis(cal);
+  let ok = 0;
+  let worst = 0;
+  for (const c of reference.reports) {
+    const options = { fitOn, ...(c.absDivisorLimits ? { absDivisorLimits: c.absDivisorLimits.map((v) => (v === null ? Infinity : v)) } : {}) };
+    const run = await outcome(() => pw.normalizationReport(c.steps.map(stepOf), scans, options));
+    if (run.error) {
+      check(c.name, false, shown(run.error));
+      continue;
+    }
+    const r = run.value;
+    const rows = c.rows ?? c.divisor.map((_, i) => i);
+    const p = r.transformed.cols;
+    let d = 0;
+    const problems = [];
+    for (const i of rows) {
+      d = Math.max(d, worstScaled([r.scans[i].divisor, r.scans[i].rawDivisor], [num(c.divisor[i]), num(c.rawDivisor[i])]));
+      d = Math.max(d, worstScaled(Array.from(r.transformed.X.subarray(i * p, (i + 1) * p)), flat(c.Y[i])));
+      if (r.scans[i].action !== c.action[i]) problems.push(`action ${i}: ${r.scans[i].action}`);
+      if (r.scans[i].needsReview !== c.needsReview[i]) problems.push(`needsReview ${i}: ${r.scans[i].reason}`);
+    }
+    if (c.bandSetIndices && JSON.stringify(r.bandSets.map((b) => b.indices)) !== JSON.stringify(c.bandSetIndices)) problems.push("band sets");
+    if (d === Infinity) problems.push("values");
+    if (problems.length) check(c.name, false, problems.join("; "));
+    else {
+      ok++;
+      worst = Math.max(worst, d);
+    }
+  }
+  check(`${ok} of ${reference.reports.length} reports: divisors, actions, review flags and outputs (worst ${worst.toExponential(2)} of max(1, |value|))`, ok === reference.reports.length);
+}
+{
+  let ok = 0;
+  for (const c of reference.groupCenter) {
+    const fitted = await pw.groupCenter(c.options).fit(cal, { groups: c.groups });
+    const out = await fitted.transform(test, { groups: c.testGroups });
+    const d = Math.max(
+      worstDifference(Array.from(out.X), flat(c.expected), scaled),
+      worstDifference(Array.from(fitted.groupMeans), flat(c.groupMeans), scaled),
+      worstDifference(Array.from(fitted.scale), flat(c.scale), scaled),
+    );
+    if (d === Infinity) check(c.name, false);
+    else ok++;
+    fitted.dispose();
+  }
+  for (const c of reference.imputer) {
+    const fitData = new pw.Dataset({ ...cal, X: Float64Array.from(flat(c.fit)) });
+    const testData = new pw.Dataset({ ...test, X: Float64Array.from(flat(c.test)) });
+    const fitted = await pw.fittedImputer(c.options).fit(fitData);
+    const out = await fitted.transform(testData);
+    let d = worstDifference(Array.from(out.X), flat(c.expected), scaled);
+    if (c.statistics) d = Math.max(d, worstDifference(Array.from(fitted.statistics), flat(c.statistics), scaled));
+    if (d === Infinity) check(c.name, false);
+    else ok++;
+    fitted.dispose();
+  }
+  const total = reference.groupCenter.length + reference.imputer.length;
+  check(`${ok} of ${total} GroupCenter and FittedImputer cases within 1e-12 max(1, |value|)`, ok === total);
+}
+{
+  const full = beer.role("calibration");
+  let worst = 0;
+  for (const c of reference.crossValidation) {
+    const t0 = performance.now();
+    const cv = await pw.crossValidate(pw.pipeline(...c.steps.map(stepOf), pw.pls({ components: 5 })), full, { method: "venetian", folds: 5 });
+    const ms = performance.now() - t0;
+    const d = worstDifference(Array.from(cv.rmsecv), c.rmsecv, (e) => 1e-9 * e);
+    check(`${c.name}: RMSECV 1-5 LV within 1e-9 relative (${ms.toFixed(0)} ms)`, d !== Infinity, `${Array.from(cv.rmsecv)} vs ${c.rmsecv}`);
+    if (d !== Infinity) worst = Math.max(worst, ...Array.from(cv.rmsecv, (v, a) => Math.abs(v - c.rmsecv[a]) / c.rmsecv[a]));
+  }
+  console.log(`    worst relative RMSECV difference: ${worst.toExponential(2)}`);
+}
+
+// ------------------------------------------------------------ 3. API contract
+console.log("\nAPI:");
+{
+  const resolved = pw.resolveSteps([pw.minMaxScale(), pw.pqn({ variables: [1, 2] }), pw.referenceBaseline()]);
+  check("resolveSteps writes every default", resolved[0].FeatureRange?.[1] === 1 && resolved[0].Clip === false && resolved[1].InitialNormalization === "l1" && resolved[2].ScaleReference === false,
+    JSON.stringify(resolved));
+  const typo = await outcome(() => pw.fitSteps([pw.vastScale({ scale: "rms" })], cal));
+  check("an unknown option is refused", typo.error?.code === "INVALID_STEP" || typo.error?.code === "INVALID_OPTION", shown(typo.error));
+  const casing = await outcome(() => pw.fitSteps([pw.vastScale({ scaling: "RMS" })], cal));
+  check("text values are case sensitive, as PATworks' mustBeMember", Boolean(casing.error), shown(casing.error));
+  const bad = await outcome(() => pw.fitSteps([pw.minMaxScale({ featureRange: [2, 1] })], cal));
+  check("featureRange must increase (patworks:preprocessing:InvalidRange)", hasId(bad.error, "patworks:preprocessing:InvalidRange"), shown(bad.error));
+  const flatRow = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k < 60 ? 0.5 : v)) });
+  const flatError = await outcome(() => pw.preprocess(flatRow, [pw.subsetSNV()]));
+  check("a flat spectrum names its row (ZeroNormalizationScale)", hasId(flatError.error, "patworks:preprocessing:ZeroNormalizationScale") && flatError.error.message.includes(test.ids[0]), shown(flatError.error));
+  const zeros = await pw.preprocess(flatRow, [pw.subsetSNV({ zeroScale: "zero" })]);
+  check('zeroScale "zero" returns zeros for it', zeros.X.subarray(0, 60).every((v) => v === 0));
+  const describe = pw.pipeline(pw.blockScale({ variableGroups: Array.from({ length: 60 }, (_, j) => (j < 30 ? "a" : "b")) }), pw.pls({ components: 2 })).describe();
+  check("a pipeline's describe() resolves the step (start module)", describe[0].op === "BlockScaler" && describe[0].WithMean === true);
+  // A scaler learns from the calibration rows only: a pipeline fitted on
+  // calibration predicts test rows the same whatever else is in the call.
+  const template = pw.pipeline(pw.minMaxScale(), pw.pls({ components: 3 }));
+  const fitted = await template.fit(cal);
+  const a = await fitted.predict(test);
+  const b = await fitted.predict(test.take([4, 3, 2, 1, 0]));
+  check("predictions do not depend on the other rows predicted", a.values.every((v, i) => v === b.values[4 - i]));
+  fitted.dispose();
+  const steps = await pw.fitSteps([pw.pqn()], cal);
+  steps.dispose();
+  const stale = await outcome(() => steps.transform(test));
+  check("a disposed fitSteps refuses (STALE_HANDLE)", stale.error?.code === "STALE_HANDLE", shown(stale.error));
+  const g = await pw.groupCenter({ mode: "within" }).fit(cal, { groups: Array.from({ length: cal.rows }, (_, i) => `B${i % 3}`) });
+  const missing = await outcome(() => g.transform(test));
+  check("GroupCenter within needs the rows' groups (MISSING_GROUPS)", missing.error?.code === "MISSING_GROUPS", shown(missing.error));
+  check("GroupCenter describe() records the groups", JSON.stringify(g.describe().groupNames) === JSON.stringify(["B0", "B1", "B2"]));
+  g.dispose();
+  const groupsFromData = await pw.groupCenter().fit(new pw.Dataset({ ...cal, groups: Array.from({ length: cal.rows }, (_, i) => `L${i % 2}`) }));
+  check("GroupCenter reads dataset.groups by default", groupsFromData.groupCounts.join() === "20,20");
+  groupsFromData.dispose();
+  const badMode = await outcome(() => pw.groupCenter({ mode: "between" }));
+  check('groupCenter() refuses an unknown mode', badMode.error?.code === "INVALID_OPTION", shown(badMode.error));
+  const infinite = await outcome(() => pw.fittedImputer().fit(new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => (k === 3 ? Infinity : v)) })));
+  check("FittedImputer refuses infinite values (NON_FINITE)", infinite.error?.code === "NON_FINITE", shown(infinite.error));
+  const review = await pw.normalizationReport(pw.pipeline(pw.snv(), pw.pls({ components: 2 })), test, { fitOn: cal });
+  check("normalizationReport takes a pipeline's steps", review.method === "SNV" && review.scans.length === 5 && !review.scans.some((s) => s.needsReview));
+  const notNormaliser = await outcome(() => pw.normalizationReport([pw.minMaxScale()], test, { fitOn: cal }));
+  check("a column scaler is not a normaliser (INVALID_STEP)", notNormaliser.error?.code === "INVALID_STEP" && hasId(notNormaliser.error, "patworks:preprocessing:NormalizationMethod"), shown(notNormaliser.error));
+  const needStep = await outcome(() => pw.normalizationReport([pw.snv(), pw.pqn()], test, { fitOn: cal }));
+  check("several steps need options.step", needStep.error?.code === "INVALID_OPTION", shown(needStep.error));
+}
+
+// ------------------------------------------------------------ timings
+console.log("\nTimings (WebAssembly under Node):");
+{
+  const full = beer.role("calibration");
+  for (const step of [pw.minMaxScale(), pw.pqn(), pw.vastScale({ center: "mean", scaling: "sample-std" })]) {
+    const t0 = performance.now();
+    await pw.crossValidate(pw.pipeline(step, pw.pls({ components: 10 })), full, { folds: 5 });
+    console.log(`    beer (40 x 926), ${step.op} + PLS 1-10 LV, 5 folds: ${(performance.now() - t0).toFixed(0)} ms`);
+  }
+  // Glucose-sized random spectra (786 x 2729).
+  let seed = 7;
+  const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const [n, p] = [786, 2729];
+  const X = Float64Array.from({ length: n * p }, (_, k) => 1 + Math.sin((k % p) / 50) + 0.1 * random());
+  const big = new pw.Dataset({
+    name: "glucose-sized", axis: Float64Array.from({ length: p }, (_, j) => 1000 + j), axisName: "x", axisUnit: "", responseName: "y", responseUnit: "",
+    X, y: Float64Array.from({ length: n }, () => random()), ids: Array.from({ length: n }, (_, i) => `R${i}`), roles: Array(n).fill("calibration"), sourceRows: Array.from({ length: n }, (_, i) => i),
+  });
+  for (const step of [pw.minMaxScale(), pw.pqn()]) {
+    const t0 = performance.now();
+    await pw.crossValidate(pw.pipeline(step, pw.pls({ components: 10 })), big, { folds: 5 });
+    console.log(`    786 x 2729, ${step.op} + PLS 1-10 LV, 5 folds: ${(performance.now() - t0).toFixed(0)} ms`);
+  }
+  const t0 = performance.now();
+  await pw.normalizationReport([pw.pqn()], big, {});
+  console.log(`    786 x 2729, normalizationReport of PQN: ${(performance.now() - t0).toFixed(0)} ms`);
+}
+
+console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll scaler checks passed.");
+process.exit(failures ? 1 : 0);
