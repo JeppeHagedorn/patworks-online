@@ -1,6 +1,8 @@
 //! Preprocessing chains whose steps may learn from the responses:
 //! `FoldPLSSelector` and `IntervalPLSSelector` as pipeline steps, as in
-//! `patworks.Pipeline`. The other steps are [`crate::preprocess`] steps.
+//! `patworks.Pipeline`. The other steps are [`crate::preprocess`] steps,
+//! and the steps of [`crate::smoothers`] (baselines, smoothers, EISC, OPLEC),
+//! which are chain items of their own, fitted with the rows' responses.
 //!
 //! A chain is fitted step by step; a selector is fitted on the rows it
 //! receives (after the steps before it) together with their responses, and

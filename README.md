@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 975 kB (350 kB gzipped) and 201 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
+| How big is it? | The page starts with 606 kB of WebAssembly (224 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1126 kB (398 kB gzipped) and 208 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep`). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; then, at opt-level "s", the baselines, smoothers, EISC, OPLEC and band features 151 kB in the extras module (51 kB gzipped) and 44 kB in the start module (14 kB gzipped; their options are read there).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1504,6 +1504,118 @@ windows of 70) a single-window search takes about 0.4–1 s in WebAssembly
 under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
 combination up to three windows 1.4–5 s; a backward search over 20 windows
 fits about a thousand near-full-spectrum models and takes about 40 s.
+
+## Baselines, smoothers, SIMCA derivative, EISC, OPLEC, band features
+
+```js
+// Pipeline steps, refitted in every training fold of crossValidate:
+const tpl = pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.snv(), pw.pls({ components: 4 }));  // 40 nm on beer's axis
+const cv = await pw.crossValidate(pw.pipeline(pw.eisc({ order: 1 }), pw.pls({ components: 4 })), cal);  // EISC learns per fold, with that fold's references
+// One step on its own (PATworks' fit / transform / decompose):
+const snip = await pw.fitStep(pw.snipBaseline({ maxHalfWidth: 40 }), cal);
+await snip.transform(test);                       // a dataset
+(await snip.details(test)).baseline;              // the removed baselines, one Float64Array per row
+snip.properties.FittedHalfWidth;                  // 20 (points)
+const bands = await pw.fitStep(pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]] }), cal);
+bands.featureNames;                               // Band1_area, Band1_height, Band1_position, ...
+await bands.transform(test);                      // a dataset of features (axis 0..k-1), for pw.pipeline(pw.mlr())
+```
+
+Ports of thirteen `patworks.preprocessing` classes, with PATworks' option
+names (camelCase; MATLAB's capitalisation works too), defaults, validation
+and error identifiers. They run in the extras module (crate module
+`smoothers`):
+
+- **Baselines.** `pw.splineBaseline({ indices })`: MATLAB's not-a-knot
+  `spline` through the anchors (0-based; default the end points: a line),
+  extrapolated past the end anchors, subtracted. `pw.imodpolyBaseline({
+  order: 5, tolerance: 0.05, maxIterations: 100 })`: I-ModPoly (Zhao et al.
+  2007) on `linspace(-1, 1, p)`. `pw.snipBaseline({ maxHalfWidth: 20,
+  decreasing, transform: "none" | "lls" })`: SNIP peak clipping (Ryan et al.
+  1988; Morhac 2009 for `decreasing`; `"lls"` needs values of at least -1).
+  `pw.topHatBaseline({ halfWidth: 25, smoothBaseline })`: morphological
+  opening (moving minimum, then maximum, windows that shrink at the ends),
+  optionally a moving mean. Widths are in axis units when the data have an
+  axis (`positionUnits: "auto"`; `"index"` for variables; the step's own
+  `axis` option), converted with the median axis step, as PATworks'
+  `resolveWidth`.
+- **Smoothers.** `pw.gaussianSmoother({ sigma: 2, truncate: 4 })`:
+  Nadaraya-Watson weights on the axis, cut and renormalised at the ends.
+  `pw.lowessSmoother({ span: 0.05, robustIterations: 0 })`: Cleveland's
+  local lines with tricube weights over the nearest `span` of the points,
+  bisquare robustness iterations (a window with no weight left keeps its
+  previous value, PATworks' fix). `pw.psplineSmoother({ numKnots: 101,
+  degree: 3, order: 2, lambda: 1 | "gcv" | "cv", lambdaGrid, lambdaScope })`:
+  P-splines (Eilers and Marx 1996) on equally spaced knots along the axis,
+  banded Cholesky, GCV or leave-one-out CV from the band of the inverse, per
+  spectrum or one lambda from the calibration rows.
+  `pw.modifiedSincFilter({ window: 21, n: 6, alpha: 4, useCorrections,
+  paddingMode, dimension })`: the windowed sinc kernel of Schmid, Rath and
+  Diebold (2022) with the paper's passband corrections for n = 6, 8, 10;
+  `dimension: 2` smooths each spectrum, `1` each variable across the rows
+  given. `pw.waveletDenoiser({ wavelet: "sym8", level, threshold: "sure" |
+  "visu", thresholdRule, extension, noiseEstimate })`: orthogonal DWT
+  (haar, db1–db8, sym2–sym8; PATworks' coefficient table) with SureShrink or
+  VisuShrink thresholds from the finest-level MAD.
+- **Derivative.** `pw.simcaDerivative({ window: 17, paddingMode: "crop" |
+  "nan" })`: SIMCA's quadratic Savitzky-Golay first derivative (an even
+  window is rounded up); `"crop"` drops (window − 1)/2 variables at each end,
+  and a pipeline's axis follows.
+- **Scatter corrections that learn.** `pw.eisc({ order: 2, method,
+  reference, constituentSpectra })`: extended inverted signal correction
+  (Pedersen et al. 2002); without `constituentSpectra` it estimates the
+  constituent spectrum from the inverted-MSC-corrected calibration spectra
+  and the centred reference values. `pw.oplec({ numComponents: 3 })`:
+  optical path-length estimation and correction (Chen, Morris and Martin
+  2006) in PATworks' form: each spectrum divided by its factor x V α, α
+  from the responses; a non-positive factor gives a NaN row and PATworks'
+  warning (`fitted.warnings`). Both use the reference values of the rows they
+  are fitted on, so in `crossValidate` only the training rows'.
+- **Band features.** `pw.spectralBandFeatures({ bands, bandNames, measures,
+  baselineCorrection })`: area (trapezoid, limits interpolated), height and
+  plateau-midpoint peak position per band, in axis units; `transform`
+  refuses an undefined position (`BandPeak`), `details` marks it (PATworks'
+  `extract`).
+
+`pw.fitStep(step, dataset)` fits one of these steps alone: `transform`,
+`details` (PATworks' `decompose`, `denoise`, `pathLengths`, `selectLambda`,
+`extract`), `properties` (what it learned, PATworks' names: `FittedHalfWidth`,
+`Kernel`, `FittedLambda`, `NumBasis`, `FittedLevel`, `ActualWindow`,
+`OutputIndices`, `ReferenceSpectrum`, `FittedConstituents`, `Loadings`,
+`Alpha`, `Beta`, `PathLengths`, `OutputNames`, …), `warnings`,
+`describe()`, `dispose()`. All but SpectralBandFeatures are pipeline steps
+(`fit`, `predict`, `crossValidate`, `describe`); they make the pipeline run in
+the extras module, as the selector steps do.
+
+Checked (`tools/check_smoothers.mjs`, `tests/smoothers_patworks.rs`): the 24
+SplineBaseline and ModifiedSincFilter cases of PATworks'
+`upstream_reference.json` (chemotools' numbers) at `ReferenceTest`'s
+tolerances, with differences at most 3.6·10⁻¹⁵ (values up to 4.3; AbsTol 10⁻¹⁰); 52 hand cases
+of PATworks' MATLAB tests (`RemainingBaselineTest`, `RemainingFiltersTest`,
+`BackgroundRemovalTest`, `SmoothingExtensionsTest`, `AuditNumericsFixesTest`,
+`NativeCatalogPreprocessingTest`, `SpectralPreprocessing013Test`) with their
+own tolerances and error identifiers, all within half of them; PATworks'
+wavelet table bit for bit. An independent NumPy/SciPy implementation from the
+papers and SciPy's own routines (`CubicSpline`, `ndimage`, `BSpline` design
+matrices with dense solves and hat matrices, `savgol_coeffs`, dense filter
+banks, `lstsq`; `tools/make_smoothers_reference.py`) agrees on 44 cases on
+beer, Raman-like and unevenly sampled spectra to at most 1 % of tolerances
+of 10⁻¹² of the data scale (filters, baselines, morphology), 10⁻¹⁰ to 10⁻⁹
+(LOWESS, P-splines, EISC; 10⁻⁸ relative for OPLEC), with the same GCV and CV
+lambdas, and three venetian 5-fold PLS pipelines on beer (EISC refitted per
+fold, SNIP, SIMCA derivative) give the same RMSECV to 10⁻⁸. PATworks'
+inequalities that need fresh noise (wavelet noise reduction, LOWESS spike
+resistance, larger GCV lambda for noisier spectra) hold on the reference's
+own noise; row independence, refits per fold, recipes and refusals are
+checked through the API.
+
+Cost (fit and transform, WebAssembly under Node on the build VM): beer's 40
+calibration rows take 1–16 ms per step (P-splines with GCV 36 ms); the
+glucose study's shape, 786 × 2729, 0.1–0.7 s, I-ModPoly 1.1 s, P-splines with
+a GCV lambda per spectrum 2 s. The extras module grows by 151 kB (51 kB
+gzipped); the start module by 44 kB (14 kB gzipped), for reading and
+resolving these steps' options there, so that a pipeline's `describe()`
+stays synchronous.
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
@@ -3148,6 +3260,7 @@ node tools/check_glucose.mjs
 | `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
 | `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
 | `supervised_pipeline` | `Pipeline` with selector steps | Chains whose selectors learn from the responses, refitted in every training fold. |
+| `smoothers` | `preprocessing.SplineBaseline`, `IModPolyBaseline`, `SNIPBaseline`, `TopHatBaseline`, `GaussianSmoother`, `LOWESSSmoother`, `PSplineSmoother`, `ModifiedSincFilter`, `WaveletDenoiser`, `SIMCADerivative`, `EISC`, `OPLEC`, `SpectralBandFeatures` (with `+internal` `uniformBSplineBasis`, `bandedSelectedInverse`, `searchSmoothingLambda`, `padRows`, `waveletFilter`, `waveletDecompose`, `waveletReconstruct`, `resolveWidth`) | Every option, the details PATworks returns beside the result and the fitted properties; pipeline steps as chain items of `supervised_pipeline` (refitted per fold). JS: `pw.snipBaseline()` and the like, `pw.fitStep`. |
 | `batch_monitor` | `monitoring.BatchMonitor` | Every option; cross-validated and resubstitution limits with PATworks' fallbacks, PSI, mean shift; a stream of spectra equal to `compare`. JS: `pw.batchMonitor()`. |
 | `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
@@ -3485,6 +3598,29 @@ identifiers. Indices and fold numbers are 0-based.
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
   `diagnostics()` is not ported (`pw.evaluate` on the corrected predictions
   gives the metrics).
+- **Baselines, smoothers, EISC, OPLEC, band features** (`smoothers`).
+  SplineBaseline's `Indices` and SIMCADerivative's `OutputIndices` are
+  0-based, and an index axis `0..p-1` from the data counts as no axis
+  (PATworks' `1:p`), so widths are then in variables. In JavaScript they are
+  pipeline steps of `fit`, `predict` and `crossValidate`, but not yet of
+  `gridSearch`, `permutationTest`, `nestedValidate` or the PLS-DA searches;
+  SpectralBandFeatures is fitted with `pw.fitStep` only (its outputs are
+  band measures), its transform is a dataset on the axis 0..k-1 with the
+  names in `featureNames`, and its units are the axis unit for positions
+  and none for areas and heights (datasets carry no intensity unit). EISC
+  and OPLEC take one response column; reference values that are all missing
+  give `MISSING_RESPONSE` (`patworks:preprocessing:MissingResponse`).
+  OPLEC's `Loadings`, `Alpha` and `Beta` carry the signs of the port's
+  singular vectors (leading ones by PCA's routes on large data); the path
+  lengths and corrected spectra do not depend on them. EISC's
+  `FittedConstituents` is one row per constituent (PATworks: p × r).
+  PSplineSmoother with `Lambda=0` on a singular system (empty knot
+  segments) falls back to a dense pivoted LU, as PATworks falls back to
+  `\`: such systems give arbitrary numbers that differ between codes.
+  ModifiedSincFilter with `dimension: 1` smooths across the rows it is given,
+  as PATworks does, so a cross-validation smooths each held-out fold among
+  itself. PATworks' warnings (OPLEC's non-positive path lengths) are in
+  `fitted.warnings`.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -3534,6 +3670,14 @@ identifiers. Indices and fold numbers are 0-based.
   dense inverses for GCV and CV, `ConvexHull` for the rubber band), on beer
   and synthetic Raman spectra, and a Whittaker + EMSC + PLS cross-validation
   with EMSC refitted per fold, run natively and through WebAssembly.
+- `crates/patworks-core/tests/fixtures/smoothers_patworks.json` is copied and
+  transcribed by `tools/extract_smoothers_fixtures.py`: the SplineBaseline and
+  ModifiedSincFilter cases of `upstream_reference.json`, the hand cases of
+  seven MATLAB test files (each quoting its MATLAB lines) and PATworks'
+  wavelet coefficient table; `smoothers_reference.json` is written by
+  `tools/make_smoothers_reference.py` (NumPy and SciPy from the papers), with
+  three fold-refitted PLS pipelines on beer. Both are read by
+  `tests/smoothers_patworks.rs` and `tools/check_smoothers.mjs`.
 - `crates/patworks-core/tests/fixtures/beer_reference.json` is written by
   `tools/make_beer_reference.py` (NumPy, SciPy, scikit-learn, `ikpls==6.1.2`),
   including MSC refitted inside every fold and Savitzky–Golay derivatives.

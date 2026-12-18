@@ -437,3 +437,58 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 //   pw.datasets.fromSPC({ name: "run1.spc", bytes: files["run1.spc"] })
 //   pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "a" })
 ```
+
+## Baselines, smoothers, EISC, OPLEC and band features
+
+The steps of the extras module's preprocessing section in front of a 4-LV PLS (SNIP, top-hat, I-ModPoly and spline baselines, wavelet, modified-sinc and LOWESS smoothing, SIMCA's derivative, EISC; also `pw.gaussianSmoother`, `pw.psplineSmoother` and `pw.oplec`), ranked by venetian RMSECV with test RMSEP; then one step fitted on its own with the baseline it removes (`details`, PATworks' `decompose`), and band areas and heights (`pw.spectralBandFeatures`) as the inputs of an MLR. Widths are in nm, the unit of beer's axis. EISC learns its reference and constituent spectrum from the calibration rows and their reference values, so `crossValidate` refits it in every training fold. None of these steps is in the page's *Preprocessing* card yet.
+
+<!-- expect: SNV RMSEP 0\.7922 \(expect 0\.7922\) -->
+<!-- expect: EISC \(refitted per fold\) RMSECV 0\.9961 \(expect 0\.9961\) -->
+<!-- expect: SNIP: 20 points \(40 nm / 2 nm\) -->
+<!-- expect: Band features Band1_area, Band1_height, Band2_area, Band2_height: MLR RMSEP 0\.2084 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+
+// 1) Baselines and smoothers in front of a 4-LV PLS: 5-fold venetian RMSECV and test RMSEP.
+//    Widths are in nm (beer's axis); EISC learns from the reference values, refitted in every fold.
+const chains = {
+  "SNV": [pw.snv()],
+  "SNIP 40 nm + SNV": [pw.snipBaseline({ maxHalfWidth: 40 }), pw.snv()],
+  "Top-hat 60 nm + SNV": [pw.topHatBaseline({ halfWidth: 60 }), pw.snv()],
+  "I-ModPoly 3 + SNV": [pw.imodpolyBaseline({ order: 3 }), pw.snv()],
+  "Spline 5 anchors + SNV": [pw.splineBaseline({ indices: [0, 150, 450, 700, 925] }), pw.snv()],
+  "Wavelet sym8 + SNV": [pw.waveletDenoiser(), pw.snv()],
+  "Modified sinc 15 + SNV": [pw.modifiedSincFilter({ window: 15 }), pw.snv()],
+  "LOWESS 3 % + SNV": [pw.lowessSmoother({ span: 0.03 }), pw.snv()],
+  "SIMCA derivative 15": [pw.simcaDerivative({ window: 15 })],
+  "EISC order 1": [pw.eisc({ order: 1 })],
+};
+const rows = [];
+for (const [name, steps] of Object.entries(chains)) {
+  const tpl = pw.pipeline(...steps, pw.pls({ components: 4 }));
+  const cv = await pw.crossValidate(tpl, cal, { method: "venetian", folds: 5 });
+  const fitted = await tpl.fit(cal);
+  const rmsep = (await pw.evaluate(test, await fitted.predict(test))).rmse;
+  rows.push({ chain: name, rmsecv4: +cv.rmsecv[3].toFixed(4), rmsep: +rmsep.toFixed(4) });
+  fitted.dispose();
+}
+table(rows);
+print(`SNV RMSEP ${rows[0].rmsep} (expect 0.7922)`);
+print(`EISC (refitted per fold) RMSECV ${rows[9].rmsecv4} (expect 0.9961)`);
+
+// 2) One step on its own: what it learned and what it removed (PATworks' decompose)
+const snip = await pw.fitStep(pw.snipBaseline({ maxHalfWidth: 40 }), cal);
+const { baseline } = await snip.details(test);
+const j = Array.from(test.axis).indexOf(1200);
+print(`SNIP: ${snip.properties.FittedHalfWidth} points (40 nm / 2 nm); T1 baseline at 1200 nm ${baseline[0][j].toFixed(4)} of ${test.X[j].toFixed(4)}`);
+snip.dispose();
+
+// 3) Band features (area and height of two bands) as the inputs of an MLR
+const bands = await pw.fitStep(pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]], measures: ["area", "height"] }), cal);
+const mlr = await pw.pipeline(pw.mlr()).fit(await bands.transform(cal));
+const bandRmsep = (await pw.evaluate(test, await mlr.predict(await bands.transform(test)))).rmse;
+print(`Band features ${bands.featureNames.join(", ")}: MLR RMSEP ${bandRmsep.toFixed(4)}`);
+```

@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 62 not yet scheduled, 11 planned, 48 not planned for the browser, 25 later, 78 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -48,36 +48,36 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
 | `ConstantBaseline` | later | low | easy |  |
 | `DirectOrthogonalization` | later | medium | moderate |  |
-| `EISC` | not yet scheduled | low | moderate |  |
+| `EISC` | ported | low | moderate | one response column |
 | `EPO` | later | high | moderate |  |
 | `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `FeatureModeScaler` | not yet scheduled | low | easy |  |
 | `FittedImputer` | not yet scheduled | medium | easy |  |
-| `GaussianSmoother` | not yet scheduled | low | easy |  |
+| `GaussianSmoother` | ported | low | easy |  |
 | `GLSW` | later | high | moderate | external parameter orthogonalisation family, with EPO |
 | `GroupCenter` | not yet scheduled | medium | easy |  |
-| `IModPolyBaseline` | not yet scheduled | medium | easy |  |
-| `LOWESSSmoother` | not yet scheduled | low | easy |  |
+| `IModPolyBaseline` | ported | medium | easy |  |
+| `LOWESSSmoother` | ported | low | easy |  |
 | `MinMaxScaler` | later | low | easy |  |
-| `ModifiedSincFilter` | later | medium | easy |  |
+| `ModifiedSincFilter` | ported | medium | easy |  |
 | `normalizationReport` | not yet scheduled | medium | easy |  |
-| `OPLEC` | not yet scheduled | medium | moderate |  |
+| `OPLEC` | ported | medium | moderate | one response column; warnings in `warnings` |
 | `OPLSFilter` | later | medium | easy |  |
 | `OSC` | later | medium | moderate |  |
 | `PoissonScaler` | not yet scheduled | medium | easy |  |
 | `PQN` | not yet scheduled | medium | easy |  |
-| `PSplineSmoother` | not yet scheduled | low | easy |  |
+| `PSplineSmoother` | ported | low | easy | Lambda=0 on a singular system: dense LU fallback (arbitrary numbers, as MATLAB's `\`) |
 | `ReferenceBaseline` | later | medium | easy |  |
 | `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `SIMCADerivative` | not yet scheduled | medium | easy |  |
-| `SNIPBaseline` | not yet scheduled | medium | easy |  |
-| `SpectralBandFeatures` | not yet scheduled | medium | easy |  |
-| `SplineBaseline` | planned, batch 6 | low | easy | Calibration transfer and process monitoring |
+| `SIMCADerivative` | ported | medium | easy |  |
+| `SNIPBaseline` | ported | medium | easy |  |
+| `SpectralBandFeatures` | ported | medium | easy | pw.fitStep only (not a pipeline step); no intensity units |
+| `SplineBaseline` | ported | low | easy | Indices 0-based |
 | `SubsetSNV` | not yet scheduled | medium | easy |  |
-| `TopHatBaseline` | not yet scheduled | low | easy |  |
+| `TopHatBaseline` | ported | low | easy |  |
 | `VastScaler` | not yet scheduled | low | easy |  |
 | `VSN` | not planned for the browser | medium | hard | bit parity needs MATLAB mrg32k3a randi/randperm. Port the transform-from-fitted-weights only if asked. |
-| `WaveletDenoiser` | not yet scheduled | low | easy |  |
+| `WaveletDenoiser` | ported | low | easy |  |
 
 ## decomposition
 
