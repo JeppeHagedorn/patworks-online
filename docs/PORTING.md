@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 72 not yet scheduled, 12 planned, 48 not planned for the browser, 24 later, 66 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -211,13 +211,13 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 |---|---|---|---|---|
 | `SRSelector` | partly ported | medium | easy | PLS1; JS `fitted.selectivityRatio()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
 | `VIPSelector` | partly ported | high | easy | PLS1; JS `fitted.vip()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
-| `CARSSelector` | later | high | moderate |  |
+| `CARSSelector` | partly ported | high | moderate | JS `pw.carsSelect`, `pw.carsSelector` (pipeline step); seeded draws are not PATworks' (MATLAB's `randperm(n, k)` is not reproduced: same distributions, other subsets); fold-Gram engine not ported (exact fits) |
 | `CovSelSelector` | not yet scheduled | medium | easy |  |
 | `FoldPLSSelector` | partly ported | high | easy | pipeline step `pw.foldPLSSelector`, refitted in every fold; vip, sr, coefficient, Threshold/TopK; PLS1 supporting model given as `supportModel: pls()`; no PLS-DA, RobustPLS/HuberPLS, `ModelFactory` |
 | `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold; `ModelOptions` takes `Scale` only; `components` as `Components` (a number is that count alone) |
-| `MCUVESelector` | later | medium | moderate |  |
+| `MCUVESelector` | partly ported | medium | moderate | JS `pw.mcuveSelect`, `pw.mcuveSelector` (pipeline step); seeded draws are not PATworks' (as CARS); several responses in Rust only; batched PLS1 not ported (exact fits) |
 | `RecursivePLSSelector` | not yet scheduled | medium | easy |  |
-| `SPASelector` | not yet scheduled | medium | easy |  |
+| `SPASelector` | ported | medium | easy | JS `pw.spaSelect`, `pw.spaSelector` (pipeline step) |
 
 ## outliers
 

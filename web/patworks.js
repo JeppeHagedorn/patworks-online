@@ -1320,7 +1320,7 @@ function fitPreprocessing(steps, dataset) {
   let handle;
   try {
     handle = hasSelectorSteps(steps)
-      ? xengine().SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis))
+      ? xengine().SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), selectorGroupCodes(steps, dataset))
       : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
     throw preprocessError(error, dataset);
@@ -1768,6 +1768,7 @@ export function crossValidate(...args) {
         components,
         last.fitIntercept ?? true,
         last.scale,
+        ...(hasSelectorSteps(steps) ? [selectorGroupCodes(steps, dataset)] : []),
       );
     } catch (error) {
       const message = error?.message ?? String(error);
@@ -5272,7 +5273,7 @@ export function scoreEllipse(...args) {
 // patworks.modelSelection.intervalPLSSearch, multiIntervalPLSSearch and
 // intervalSteps. Window and variable indices are 0-based.
 
-const SELECTOR_OPS = ["FoldPLSSelector", "IntervalPLSSelector"];
+const SELECTOR_OPS = ["FoldPLSSelector", "IntervalPLSSelector", "CARSSelector", "MCUVESelector", "SPASelector"];
 
 /** Whether a list of steps holds a selector that learns from the responses. */
 function hasSelectorSteps(steps) {
@@ -5404,7 +5405,11 @@ Object.defineProperty(FittedPipeline.prototype, "selectors", {
         columns,
         axis: Float64Array.from(columns, (j) => this.axis[j]),
         inputColumns: s.inputColumns,
-        ...(s.kind === "FoldPLSSelector" ? { scores: Float64Array.from(s.scores, (v) => v ?? NaN) } : { selectedIntervals: s.selectedIntervals, bestComponents: s.bestComponents }),
+        ...(s.kind === "FoldPLSSelector"
+          ? { scores: Float64Array.from(s.scores, (v) => v ?? NaN) }
+          : s.kind === "IntervalPLSSelector"
+            ? { selectedIntervals: s.selectedIntervals, bestComponents: s.bestComponents }
+            : variableSelectorDetails(s.kind, s.details, s.inputColumns, (j) => this.axis[j], this.trainIds)),
       };
     });
   },
@@ -5835,6 +5840,249 @@ export function intervalSteps(data, options = {}) {
     throw plsFamilyError(error, "INVALID_OPTION");
   }
   return windows.map((features) => selectFeatures({ features }));
+}
+
+// ------------------------------------------------------------------ Variable selection: CARS, MCUVE, SPA
+//
+// Ports of patworks.featureSelection.CARSSelector, MCUVESelector and
+// SPASelector: pipeline steps refitted inside every training fold (like
+// foldPLSSelector), and the same selectors fitted on their own (carsSelect,
+// mcuveSelect, spaSelect) with their path and per-variable scores. CARS and
+// MC-UVE draw from a private mt19937ar stream seeded by `seed` (default
+// 2300); see README "Variable selection: CARS, MCUVE, SPA" for how far the
+// draws match PATworks'. Indices are 0-based.
+
+const CARS_OPTIONS = ["numIterations", "stopIteration", "numComponents", "numFolds", "sampleFraction", "seed", "groupField", "returnSamples"];
+const MCUVE_OPTIONS = ["topK", "threshold", "numComponents", "scale", "numResamples", "sampleFraction", "seed", "groupField", "returnSamples"];
+const SPA_OPTIONS = ["numVariables", "startIndex"];
+
+function variableSelectorStep(name, op, options, allowed, booleans) {
+  onlyOptions(`${name}()`, options, allowed, booleans);
+  requireFiniteNumbers(`${name}()`, options);
+  if (options.groupField !== undefined && typeof options.groupField !== "string") {
+    throw new PatworksError("INVALID_OPTION", `groupField of ${name}() must be the name of the dataset's groups (text), or "" for rows.`);
+  }
+  return Object.freeze({ op, version: 1, ...options });
+}
+
+/**
+ * CARS as a pipeline step (patworks.featureSelection.CARSSelector; Li et al.
+ * 2009, one response). Each of `numIterations` rounds (50) draws
+ * `sampleFraction` (0.8) of the rows (or whole groups), fits a centred PLS
+ * model with up to `numComponents` LVs (2) on the surviving variables, keeps
+ * the round(p (2/p)^((k-1)/(N-1))) largest |coefficients| and samples p
+ * variables among them with replacement, in proportion to |coefficient|.
+ * Without `stopIteration` the round with the lowest venetian RMSECV
+ * (`numFolds`, 5; 1..numComponents LVs) is kept; `stopIteration: k` keeps
+ * round k without the inner CV. `seed` (2300) seeds the private stream;
+ * `groupField` (the dataset's groupName) draws whole groups and puts each in
+ * one inner fold; `returnSamples` keeps the rows drawn per round. In
+ * crossValidate it is refitted on every training fold.
+ */
+export function carsSelector(options = {}) {
+  return variableSelectorStep("carsSelector", "CARSSelector", options, CARS_OPTIONS, ["returnSamples"]);
+}
+
+/**
+ * MC-UVE as a pipeline step (patworks.featureSelection.MCUVESelector; Cai,
+ * Li & Shao 2008): `numResamples` (100) PLS models (`numComponents` 2,
+ * `scale` false) on random `sampleFraction` (0.75) subsets of the rows (or
+ * groups); each variable scores |mean coefficient| / SD over the subsets.
+ * Keeps the `topK` best, or the scores strictly above `threshold` (default
+ * 1); constant variables are never kept. `seed`, `groupField` and
+ * `returnSamples` as in carsSelector(). Refitted on every training fold.
+ */
+export function mcuveSelector(options = {}) {
+  return variableSelectorStep("mcuveSelector", "MCUVESelector", options, MCUVE_OPTIONS, ["scale", "returnSamples"]);
+}
+
+/**
+ * SPA as a pipeline step (patworks.featureSelection.SPASelector; Araujo et
+ * al. 2001): `numVariables` (2; at most min(rows - 1, variables)) variables
+ * with as little collinearity as possible, by successive projections of the
+ * centred spectra from `startIndex` (0-based; default the variable with the
+ * largest centred norm). Responses are not used.
+ */
+export function spaSelector(options = {}) {
+  return variableSelectorStep("spaSelector", "SPASelector", options, SPA_OPTIONS, []);
+}
+
+/** The selector steps of a chain that draw whole groups (groupField set). */
+function groupedSelectorSteps(steps) {
+  return steps.filter((s) => /^(patworks\.featureSelection\.)?(CARSSelector|MCUVESelector)$/i.test(String(s?.op ?? "")) && (s.groupField ?? s.GroupField ?? "") !== "");
+}
+
+/**
+ * Group codes (first appearance) for selector steps with a groupField, which
+ * must name the dataset's groups; undefined when no step draws groups. A
+ * dataset without groups is left to the engine (its Groups error).
+ */
+function selectorGroupCodes(steps, dataset) {
+  const grouped = groupedSelectorSteps(steps);
+  if (!grouped.length || !dataset.groups) return undefined;
+  for (const s of grouped) {
+    const field = s.groupField ?? s.GroupField;
+    if (field !== (dataset.groupName ?? "group")) {
+      const id = /MCUVE/i.test(s.op) ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
+      throw new PatworksError("INVALID_OPTION", `groupField "${field}" is not this dataset's groups (they are called "${dataset.groupName ?? "group"}"). (${id})`, { id });
+    }
+  }
+  const codes = new Map();
+  return Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
+}
+
+/** A number of the engine's selector JSON: null is NaN, "Infinity" / "-Infinity" infinite. */
+function selectorNumber(v) {
+  return v === null || v === undefined ? NaN : v === "Infinity" ? Infinity : v === "-Infinity" ? -Infinity : v;
+}
+
+/**
+ * What a CARS, MC-UVE or SPA selector chose, with its indices mapped to
+ * columns of the training spectra (`columnOf`), their axis values and the
+ * row ids (`ids`, for the rows drawn).
+ */
+function variableSelectorDetails(kind, d, columnOf, axisOf, ids) {
+  const cols = (list) => list.map((j) => columnOf[j]);
+  const samples = (rows) => (rows.length ? { sampleRows: rows, sampleIds: rows.map((r) => r.map((i) => ids[i])) } : {});
+  if (kind === "CARSSelector") {
+    const p = d.path;
+    const path = p.iteration.map((iteration, k) => ({
+      iteration,
+      edfTarget: p.edfTarget[k],
+      numEligible: p.numEligible[k],
+      numSelected: p.numSelected[k],
+      componentsUsed: p.componentsUsed[k],
+      columns: cols(p.selected[k]),
+      rmsecv: selectorNumber(p.rmsecv[k]),
+    }));
+    // Rounds survived per variable: the path is nested, so this is also the
+    // last round that kept it (0: dropped in round 1).
+    const survived = new Map();
+    for (const round of path) for (const c of round.columns) survived.set(c, round.iteration);
+    return {
+      path,
+      bestIteration: d.bestIteration,
+      rmsecv: Float64Array.from(path, (r) => r.rmsecv),
+      scores: Float64Array.from(columnOf, (c) => survived.get(c) ?? 0),
+      ...samples(d.sampleRows),
+    };
+  }
+  if (kind === "MCUVESelector") {
+    const scores = Float64Array.from(d.featureScores, selectorNumber);
+    // The ranking: descending score, ties in column order.
+    const order = Array.from(scores.keys()).sort((a, b) => (scores[b] > scores[a] ? 1 : scores[b] < scores[a] ? -1 : a - b));
+    return {
+      scores,
+      coefficientMean: Float64Array.from(d.coefficientMean[0], selectorNumber),
+      coefficientSD: Float64Array.from(d.coefficientSD[0], selectorNumber),
+      path: order.map((j, rank) => ({ rank: rank + 1, column: columnOf[j], axis: axisOf(columnOf[j]), score: scores[j] })),
+      ...samples(d.sampleRows),
+    };
+  }
+  const norms = d.residualNorms.map(selectorNumber);
+  const scores = Float64Array.from(columnOf, () => NaN);
+  d.projectionOrder.forEach((j, k) => (scores[j] = norms[k]));
+  return {
+    scores,
+    projectionOrder: cols(d.projectionOrder),
+    residualNorms: Float64Array.from(norms),
+    path: d.projectionOrder.map((j, k) => ({ step: k + 1, column: columnOf[j], axis: axisOf(columnOf[j]), residualNorm: norms[k] })),
+  };
+}
+
+/** An engine error of a selector fitted on its own, with its PATworks id. */
+function variableSelectorError(error) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  const code =
+    id === "MATLAB:validators:mustBeFinite"
+      ? "NON_FINITE"
+      : /:(CARSGroups|MonteCarloGroups)$/.test(id ?? "") && /Supply row-aligned/.test(message)
+        ? "NO_GROUPS"
+        : /:(CARSSchedule|CARSGroups|MonteCarloCutoff|MonteCarloGroups|ProjectionStart|InvalidOption|InvalidTopK)$/.test(id ?? "") || id?.startsWith("MATLAB:validators:")
+          ? "INVALID_OPTION"
+          : "SELECTION_FAILED";
+  return new PatworksError(code, message, id ? { id } : undefined);
+}
+
+async function fitVariableSelector(step, dataset, needsResponse) {
+  requireEngine();
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_INPUT", "Supply a dataset.");
+  let resolved;
+  try {
+    const { step: name, ...settings } = JSON.parse(engine.resolveChainSteps(engineSteps([step])))[0];
+    resolved = Object.freeze({ op: name, version: 1, ...settings });
+  } catch (error) {
+    throw variableSelectorError(error);
+  }
+  requireFinite(dataset, { response: needsResponse });
+  const groups = selectorGroupCodes([step], dataset);
+  // viaExtras has loaded the extras module: no await before the engine
+  // reads the dataset, so a caller's later change to its arrays cannot reach it.
+  const { op, version, ...options } = step;
+  let out;
+  try {
+    out = JSON.parse(
+      xengine().fitVariableSelector(strictJSON(op, { step: op, ...options }), dataset.X, needsResponse ? dataset.y : new Float64Array(0), dataset.rows, dataset.cols, groups),
+    );
+  } catch (error) {
+    throw variableSelectorError(error);
+  }
+  const columns = Array.from({ length: dataset.cols }, (_, j) => j);
+  const kept = columns.filter((j) => out.support[j]);
+  return {
+    kind: out.kind,
+    options: resolved,
+    selected: { columns: kept, axis: Float64Array.from(kept, (j) => dataset.axis[j]) },
+    supportMask: out.support,
+    axis: Float64Array.from(dataset.axis),
+    ...variableSelectorDetails(out.kind, out.details, columns, (j) => dataset.axis[j], dataset.ids),
+  };
+}
+
+/**
+ * CARS on its own (patworks.featureSelection.CARSSelector fitted on
+ * `dataset`, one response); options as carsSelector(). Returns { kind,
+ * options (resolved), selected: { columns, axis }, supportMask, path: one
+ * row per round { iteration, edfTarget, numEligible, numSelected,
+ * componentsUsed, columns, rmsecv (NaN with stopIteration) }, bestIteration
+ * (1-based round kept), rmsecv (per round), scores (per variable: the
+ * number of rounds it survived, a port addition derived from the path),
+ * and with returnSamples sampleRows / sampleIds (rows drawn per round) }.
+ * The RMSECV of the chosen round is optimistic: validate the selection in
+ * crossValidate with carsSelector() inside the pipeline.
+ */
+export function carsSelect(...args) {
+  const run = async (dataset, options = {}) => fitVariableSelector(carsSelector(options), dataset, true);
+  return viaExtras(run, this, args);
+}
+
+/**
+ * MC-UVE on its own (patworks.featureSelection.MCUVESelector fitted on
+ * `dataset`, one response); options as mcuveSelector(). Returns { kind,
+ * options, selected, supportMask, scores (FeatureScores: |mean| / SD per
+ * variable; 0 for a constant variable, Infinity for a nonzero coefficient
+ * that never varies), coefficientMean, coefficientSD, path (the variables
+ * ranked by score: { rank, column, axis, score }), and with returnSamples
+ * sampleRows / sampleIds }.
+ */
+export function mcuveSelect(...args) {
+  const run = async (dataset, options = {}) => fitVariableSelector(mcuveSelector(options), dataset, true);
+  return viaExtras(run, this, args);
+}
+
+/**
+ * SPA on its own (patworks.featureSelection.SPASelector fitted on the
+ * spectra of `dataset`; responses not needed); options as spaSelector().
+ * Returns { kind, options, selected, supportMask, projectionOrder (columns
+ * in the order chosen), residualNorms, path ({ step, column, axis,
+ * residualNorm } per chosen variable), scores (per variable: its residual
+ * norm when chosen, NaN otherwise) }.
+ */
+export function spaSelect(...args) {
+  const run = async (dataset, options = {}) => fitVariableSelector(spaSelector(options), dataset, false);
+  return viaExtras(run, this, args);
 }
 
 // ============================================================ process monitoring

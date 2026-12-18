@@ -159,6 +159,50 @@ print(`VIP > 1: ${vip.selected.axis.length} of ${vip.axis.length} wavelengths; S
 plot.line({ x: Array.from(vip.axis), ys: [Array.from(vip.scores), Array.from(sr.scores)], names: ["VIP", "SR"], xLabel: "nm", yLabel: "score", title: "VIP and selectivity ratio" });
 ```
 
+## Variable selection: CARS, MC-UVE and SPA
+
+- CARS, MC-UVE and SPA on the SNV spectra, each with what it kept and its path.
+- The same selectors inside every CV fold: the honest RMSECV, against CARS's own (optimistic) inner RMSECV of the round it chose.
+- CARS's path plotted: the number of wavelengths and the inner RMSECV per round.
+
+<!-- expect: CARS \(50 rounds, seed 2300\): round 44 kept 4 wavelengths \(1320-1326 nm\), inner RMSECV 0\.6153 -->
+<!-- expect: SPA order: 470, 544, 2234, 2238, 2220, 2232, 1816, 2246 nm -->
+<!-- expect: CARS \+ PLS 2 LV: RMSECV in folds 1\.8620, RMSEP 0\.6522 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const snvCal = pw.preprocess(cal, [pw.snv()]);
+
+// 1) On their own (the selection sees every calibration row)
+const cars = await pw.carsSelect(snvCal);  // 50 rounds, 2 LV, 5-fold inner CV, seed 2300
+const a = cars.selected.axis;
+print(`CARS (50 rounds, seed 2300): round ${cars.bestIteration} kept ${a.length} wavelengths (${a[0]}-${a.at(-1)} nm), inner RMSECV ${cars.rmsecv[cars.bestIteration - 1].toFixed(4)}`);
+const uve = await pw.mcuveSelect(snvCal, { topK: 40 });  // 100 subsets of 30 rows
+table(uve.path.slice(0, 5).map((r) => ({ rank: r.rank, nm: r.axis, "|mean| / SD": +r.score.toFixed(3) })));
+const spa = await pw.spaSelect(snvCal, { numVariables: 8 });
+print(`SPA order: ${spa.projectionOrder.map((j) => cal.axis[j]).join(", ")} nm`);
+
+// 2) Inside every CV fold (the selection never sees the held-out rows)
+const full = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { folds: 5 });
+print(`Full spectrum + PLS 3 LV: RMSECV ${full.rmse.toFixed(4)}`);
+for (const [name, step, model] of [
+  ["CARS + PLS 2 LV", pw.carsSelector(), pw.pls({ components: 2 })],
+  ["MC-UVE top 40 + PLS 3 LV", pw.mcuveSelector({ topK: 40 }), pw.pls({ components: 3 })],
+  ["SPA 8 + MLR", pw.spaSelector({ numVariables: 8 }), pw.mlr()],
+]) {
+  const tpl = pw.pipeline(pw.snv(), step, model);
+  const cv = await pw.crossValidate(tpl, cal, { folds: 5 });
+  const ev = await pw.evaluate(test, await (await tpl.fit(cal)).predict(test));
+  print(`${name}: RMSECV in folds ${cv.rmse.toFixed(4)}, RMSEP ${ev.rmse.toFixed(4)}`);
+}
+
+// 3) CARS's path: wavelengths kept and inner RMSECV per round
+plot.line({ x: cars.path.map((r) => r.iteration), ys: [cars.path.map((r) => Math.log10(r.numSelected))], names: ["log10 wavelengths kept"], xLabel: "round", yLabel: "log10 count", title: "CARS schedule" });
+plot.line({ x: cars.path.map((r) => r.iteration), ys: [Array.from(cars.rmsecv)], names: ["inner RMSECV"], xLabel: "round", yLabel: "% Plato", title: "CARS inner RMSECV" });
+```
+
 ## Model selection: grid search, nested validation, permutation and randomisation tests
 
 - A 15-candidate grid over Savitzky–Golay window × components. README: window 15, 4 LV.

@@ -477,6 +477,9 @@ export function plsdaPathSearch(candidates_json, x, rows, cols, axis, labels_jso
     }
 }
 
+function isLikeNone(x) {
+    return x === undefined || x === null;
+}
 /**
  * Cross-validate a chain with selector steps followed by `model` ("pls",
  * "pcr" or "mlr"), as `crossValidateModel`: selectors and every step that
@@ -492,9 +495,10 @@ export function plsdaPathSearch(candidates_json, x, rows, cols, axis, labels_jso
  * @param {number} max_components
  * @param {boolean} fit_intercept
  * @param {boolean} scale
+ * @param {Uint32Array | null} [groups]
  * @returns {CvOutput}
  */
-export function crossValidateChain(steps_json, model, x, y, rows, cols, axis, fold_ids, max_components, fit_intercept, scale) {
+export function crossValidateChain(steps_json, model, x, y, rows, cols, axis, fold_ids, max_components, fit_intercept, scale, groups) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
@@ -509,7 +513,9 @@ export function crossValidateChain(steps_json, model, x, y, rows, cols, axis, fo
         const len4 = WASM_VECTOR_LEN;
         const ptr5 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
         const len5 = WASM_VECTOR_LEN;
-        wasm.crossValidateChain(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, rows, cols, ptr4, len4, ptr5, len5, max_components, fit_intercept, scale);
+        var ptr6 = isLikeNone(groups) ? 0 : passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+        var len6 = WASM_VECTOR_LEN;
+        wasm.crossValidateChain(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, rows, cols, ptr4, len4, ptr5, len5, max_components, fit_intercept, scale, ptr6, len6);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -622,6 +628,54 @@ export function multiIntervalPlsSearch(options_json, x, y, rows, cols, axis, uni
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
         wasm.__wbindgen_export_0(deferred8_0, deferred8_1, 1);
+    }
+}
+
+/**
+ * Fit one `CARSSelector`, `MCUVESelector` or `SPASelector` step (JSON, as
+ * in a chain) on `x` (rows x cols, row-major) and one response `y` (empty
+ * for SPA); `groups` are one code per row for a `GroupField`. Returns JSON:
+ * kind, support (one flag per variable), scores (MC-UVE's FeatureScores)
+ * and details (the fitted properties; non-finite numbers as null,
+ * "Infinity" or "-Infinity").
+ * @param {string} step_json
+ * @param {Float64Array} x
+ * @param {Float64Array} y
+ * @param {number} rows
+ * @param {number} cols
+ * @param {Uint32Array | null} [groups]
+ * @returns {string}
+ */
+export function fitVariableSelector(step_json, x, y, rows, cols, groups) {
+    let deferred6_0;
+    let deferred6_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(step_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        var ptr3 = isLikeNone(groups) ? 0 : passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+        var len3 = WASM_VECTOR_LEN;
+        wasm.fitVariableSelector(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr5 = r0;
+        var len5 = r1;
+        if (r3) {
+            ptr5 = 0; len5 = 0;
+            throw takeObject(r2);
+        }
+        deferred6_0 = ptr5;
+        deferred6_1 = len5;
+        return getStringFromWasm0(ptr5, len5);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export_0(deferred6_0, deferred6_1, 1);
     }
 }
 
@@ -751,10 +805,6 @@ export function randomizationTest(y, a, b, rows, cols, groups, loss, tail, num_p
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
-}
-
-function isLikeNone(x) {
-    return x === undefined || x === null;
 }
 
 function getArrayJsValueFromWasm0(ptr, len) {
@@ -4707,9 +4757,10 @@ export class SupervisedPreprocessor {
      * @param {number} rows
      * @param {number} cols
      * @param {Float64Array} axis
+     * @param {Uint32Array | null} [groups]
      * @returns {SupervisedPreprocessor}
      */
-    static fit(steps_json, x, y, rows, cols, axis) {
+    static fit(steps_json, x, y, rows, cols, axis, groups) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
@@ -4720,7 +4771,9 @@ export class SupervisedPreprocessor {
             const len2 = WASM_VECTOR_LEN;
             const ptr3 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
             const len3 = WASM_VECTOR_LEN;
-            wasm.supervisedpreprocessor_fit(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3);
+            var ptr4 = isLikeNone(groups) ? 0 : passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+            var len4 = WASM_VECTOR_LEN;
+            wasm.supervisedpreprocessor_fit(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -4766,7 +4819,9 @@ export class SupervisedPreprocessor {
     }
     /**
      * What every selector chose, as JSON: kind, inputColumns, support,
-     * scores, selectedIntervals, bestComponents.
+     * scores, selectedIntervals, bestComponents, details (CARS, MC-UVE and
+     * SPA: their fitted properties; non-finite numbers as null, "Infinity"
+     * or "-Infinity").
      * @returns {string}
      */
     get selectors() {
