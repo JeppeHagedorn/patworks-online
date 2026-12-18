@@ -15,7 +15,8 @@ const PREFIX = "patworks-online:copy:";
 // (tools/check_page.mjs holds the two together). 2: the engine is two
 // modules, checked against pkg/build.json. 3: the Sample diagnostics card.
 // 4: the Model checks card. 5: the Preprocessing card (prep-card.js).
-const PROTOCOL = 5;
+// 6: the Calibration and test card (split-card.js).
+const PROTOCOL = 6;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -43,6 +44,7 @@ const ASSETS = [
   "sample-diagnostics.js",
   "model-checks.js",
   "model-checks-worker.js",
+  "split-card.js",
   "pkg/patworks_wasm.js",
   "pkg/patworks_wasm_bg.wasm",
   "pkg/patworks_extra.js",

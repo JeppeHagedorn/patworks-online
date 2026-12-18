@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -31,9 +32,28 @@ const types = {
 // The page is served at / and, as on GitHub Pages, under /patworks-online/.
 // `serverDown` makes every request answer 503, as during an outage.
 let serverDown = false;
+// The page of an earlier build (before the split card), served from git at
+// /old-page/ for the split section's checks: what an old page does with new
+// files and stored records. Null when git or that commit is not available.
+const OLD_PAGE_COMMIT = "f161d4a";
+const oldPageFiles = new Map();
+const oldPageFile = (path) => {
+  if (!oldPageFiles.has(path)) {
+    try {
+      oldPageFiles.set(path, execFileSync("git", ["show", `${OLD_PAGE_COMMIT}:web/${path}`], { cwd: fileURLToPath(new URL("..", import.meta.url)), maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }));
+    } catch {
+      oldPageFiles.set(path, null);
+    }
+  }
+  return oldPageFiles.get(path);
+};
 const server = createServer(async (request, response) => {
   if (serverDown) return response.writeHead(503).end("Service unavailable");
   let path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname));
+  if (path.startsWith("/old-page/")) {
+    const body = oldPageFile(path === "/old-page/" ? "index.html" : path.slice("/old-page/".length));
+    return body ? response.writeHead(200, { "content-type": types[extname(path)] ?? types[".html"] }).end(body) : response.writeHead(404).end();
+  }
   if (path.startsWith("/patworks-online/")) path = path.slice("/patworks-online".length);
   else if (path === "/patworks-online") path = "/";
   try {
@@ -5135,6 +5155,410 @@ await broken.close();
   check("checks blind: the card shows no test number (A2's RMSEP 0.792 appears nowhere; no RMSEP or test beer)", [/0\.792|RMSEP|T\d+\b/.test(cardText)], [false]);
   check("checks blind: the permutation result is the same as when not blind", blindResults.permutation.data.pValue, 0.005);
   await blindContext.close();
+}
+
+// ---------------------------------------------------------------- calibration and test split (split-card.js)
+// A role-less CSV made from beer (id, extract, spectrum: every row
+// calibration) gets a test set chosen in the page with Kennard-Stone or
+// DUPLEX: the card's split is pw.selectSamples's for each method and space
+// (and does not depend on the reference values); applying it is a signed
+// entry in the split's own record and refits with the API's numbers; once
+// test results have been seen a new split needs a confirmation and is logged
+// as such; blind mode; Save/Open (version 4) round-trips it, an analysis
+// with another split is refused and its split offered; Run it here, the
+// generated code and the script cell agree; Restore the file's roles is
+// logged; a reload comes back to the split; beer's published split is
+// replaced only behind an explicit choice; a page of the earlier build
+// leaves the split records alone and refuses a version-4 file; iPad layout.
+{
+  const SEEN = "split changed after test results were seen";
+  const splitContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const sp = await splitContext.newPage();
+  sp.on("console", (message) => message.type() === "error" && errors.push(`split: ${message.text()}`));
+  sp.on("pageerror", (error) => errors.push(`split: ${error.message}`));
+  sp.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  const at = async (url) => {
+    await sp.goto(url);
+    await sp.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+    await idle(sp);
+  };
+  const now = () => sp.evaluate(() => globalThis.patworksPage.split());
+  const pageState = () => sp.evaluate(() => globalThis.patworksPage.state());
+  const stored = (key) => sp.evaluate((k) => JSON.parse(localStorage.getItem(`patworks-online:${k}:logs:v4`) ?? "null"), key);
+  const own = (log) => (log ?? []).filter((entry) => !entry.imported);
+  const signed = (entry) => /^[0-9a-f]{64}$/.test(entry?.mac ?? "");
+  await at(`${origin}/?lv=4`);
+  check(
+    "split: beer's roles are named (briefly in the settings, in full in the card), the card not loaded yet",
+    [await sp.textContent("#split-line"), await sp.textContent("#split-state"), (await now()).card],
+    ["the file's, 40 / 20", "As in the file: 40 calibration, 20 test (the published split, Appendix A2).", null],
+  );
+  // Closed, the card takes no room; its button (44 px) sits in the row of file actions.
+  const toggleRow = () =>
+    sp.evaluate(() => {
+      const toggle = document.getElementById("split-toggle").getBoundingClientRect();
+      const save = document.getElementById("analysis-save").getBoundingClientRect();
+      return [document.getElementById("split-card").hidden, toggle.height >= 44, toggle.top < save.bottom && save.top < toggle.bottom];
+    });
+  check("split: closed, the card takes no room and its button sits among the file actions (iPad landscape)", await toggleRow(), [true, true, true]);
+
+  // The role-less file: beer's 60 rows, every one calibration.
+  const roleless = await sp.evaluate(async () => {
+    const pw = await import("./patworks.js");
+    const beer = await pw.datasets.load("beer");
+    const lines = [["id", "extract (% Plato)", ...Array.from(beer.axis, String)].join(",")];
+    for (let i = 0; i < beer.rows; i++) lines.push([beer.ids[i], beer.y[i], ...Array.from(beer.X.subarray(i * beer.cols, (i + 1) * beer.cols), String)].join(","));
+    return lines.join("\n") + "\n";
+  });
+  const openFile = async (selector, name, text, type = "text/csv") => {
+    await sp.setInputFiles(selector, { name, mimeType: type, buffer: Buffer.from(text) });
+    await sp.waitForFunction((n) => document.getElementById("file-status").textContent.includes(n), name, { timeout: 30000 });
+    await idle(sp);
+    return sp.textContent("#file-status");
+  };
+  check("split: the role-less CSV opens: 60 calibration rows, no test set", /60 calibration \(no test set/.test(await openFile("#spectra-open", "roleless.csv", roleless)), true);
+  const baseKey = (await now()).key;
+  check("split: the file assigns no test set, it says", [await sp.textContent("#split-line"), await sp.textContent("#split-state")], ["no test set (60 calibration)", "The file assigns no test set: all 60 samples are calibration."]);
+  await sp.locator("#split-toggle").tap();
+  await sp.waitForFunction(() => globalThis.patworksPage.split().card);
+  check("split: opened, the card loads; a file without roles needs no Replace", [(await now()).card.gate, (await now()).card.previewEnabled], [false, true]);
+
+  const choose = async ({ method, space, test = 15, components = 5, solver = "auto" }) => {
+    await sp.selectOption("#split-method", method);
+    await sp.selectOption("#split-space", space);
+    await sp.fill("#split-test", String(test));
+    await sp.locator("#split-test").dispatchEvent("change");
+    if (space === "scores") {
+      await sp.fill("#split-components", String(components));
+      await sp.locator("#split-components").dispatchEvent("change");
+      await sp.selectOption("#split-solver", solver);
+    }
+    await sp.locator("#split-preview").tap();
+    await sp.waitForFunction(() => {
+      const card = globalThis.patworksPage.split().card;
+      return card.proposal || /refused/.test(card.status);
+    });
+    return (await now()).card;
+  };
+  // The same selection made with the API, from the file itself, and again with the references reversed.
+  const viaApi = (text, name, o) =>
+    sp.evaluate(
+      async ([t, n, o]) => {
+        const pw = await import("./patworks.js");
+        const pick = async (file) => {
+          const steps = o.space === "file" ? [] : [pw.snv()];
+          const data = o.space === "file" ? file : file.window(400, 2250);
+          return pw.selectSamples(data, { count: file.rows - o.test, method: o.method, ...(steps.length ? { steps } : {}), ...(o.space === "scores" ? { on: "scores", components: o.components, solver: o.solver } : {}) });
+        };
+        const file = n === "beer" ? await pw.datasets.load("beer") : pw.datasets.fromCSV(t, { name: n });
+        const a = await pick(file);
+        const b = await pick(new pw.Dataset({ ...file, y: Array.from(file.y).reverse() }));
+        return { testIds: a.testIds, warnings: a.warnings, sameWithOtherReferences: JSON.stringify(a.testIds) === JSON.stringify(b.testIds) };
+      },
+      [text, name, o],
+    );
+  for (const o of [
+    { method: "kennard-stone", space: "file" },
+    { method: "duplex", space: "file" },
+    { method: "kennard-stone", space: "model" },
+    { method: "duplex", space: "model" },
+    { method: "kennard-stone", space: "scores", components: 5, solver: "full" },
+    { method: "duplex", space: "scores", components: 4, solver: "auto" },
+  ]) {
+    const card = await choose({ ...o, test: 15 });
+    const api = await viaApi(roleless, "roleless.csv", { ...o, test: 15 });
+    check(
+      `split: ${o.method} on ${o.space}: the card's 15 test rows and warnings are pw.selectSamples's, which do not depend on the references`,
+      [card.proposal?.testIds, card.proposal?.warnings, api.sameWithOtherReferences, o.method === "kennard-stone" ? /interior/.test(card.text) : !/interior/.test(card.text)],
+      [api.testIds, api.warnings, true, true],
+    );
+  }
+  check("split: the card says the selection uses the spectra only", /use the spectra only[\s\S]*the reference values play no part/.test((await now()).card.text), true);
+
+  // Apply DUPLEX on the model's spectra, blind (the default).
+  const duplex = await choose({ method: "duplex", space: "model", test: 15 });
+  check("split: nothing seen yet: no confirmation asked, Apply enabled", [duplex.seenBlock, duplex.applyEnabled], [false, true]);
+  await sp.locator("#split-apply").tap();
+  await sp.waitForFunction((k) => globalThis.patworksPage.split().key !== k, baseKey);
+  await idle(sp);
+  const dx = await now();
+  const dxState = await pageState();
+  const dxEntries = own(dxState.curationLog);
+  check(
+    "split: applied: a study of its own (key, roles), blind, its record starting with one signed 'split applied' entry",
+    [
+      new RegExp(`^${baseKey}~split-[0-9a-f]{16}$`).test(dx.key),
+      dx.split.method,
+      dx.split.testIds,
+      (await sp.evaluate(() => globalThis.patworksPage.numbers().ids)).slice(45),
+      await sp.textContent("#tile-rmsep"),
+      [dxState.blind, dxState.revealed],
+      dxEntries.map((e) => [e.action, signed(e), e.testSeen]),
+      dxState.exposures.filter((e) => e.how === SEEN).length,
+    ],
+    [true, "duplex", duplex.proposal.testIds, duplex.proposal.testIds, "hidden", [true, false], [["split applied", true, false]], 0],
+  );
+  check(
+    "split: the card names the split chosen in the page",
+    [await sp.textContent("#split-line"), /^Chosen in this page, not the file's roles: DUPLEX on the spectra as the model saw them \(SNV, 400–2250\), 15 test of 60 candidates/.test(await sp.textContent("#split-state"))],
+    ["DUPLEX, 15 test, chosen here", true],
+  );
+  check("split: the file's own record holds no split entry", JSON.stringify(await stored(baseKey) ?? {}).includes("split"), false);
+  // The page's numbers are the API's for the same roles.
+  const apiFit = (text, name, testIds, lv, from = 400, to = 2250) =>
+    sp.evaluate(
+      async ([t, n, ids, k, a, b]) => {
+        const pw = await import("./patworks.js");
+        const file = n === "beer" ? await pw.datasets.load("beer") : pw.datasets.fromCSV(t, { name: n });
+        const data = file.assignRoles({ ids: file.ids.filter((id) => !ids.includes(id)), testIds: ids }).window(a, b);
+        const template = pw.pipeline(pw.snv(), pw.pls({ components: k, scale: false }));
+        const cv = await pw.crossValidate(template, data.role("calibration"), { method: "venetian", folds: 5, blockSize: 1 });
+        const fitted = await template.fit(data.role("calibration"));
+        const predicted = await fitted.predict(data.role("test"));
+        const evaluation = await pw.evaluate(data.role("test"), predicted);
+        fitted.dispose();
+        return { rmsecv: cv.rmse, rmsep: evaluation.rmse, oof: Array.from(cv.predictions.values), test: Array.from(predicted.values) };
+      },
+      [text, name, testIds, lv, from, to],
+    );
+  const gap = (page, api) => Math.max(Math.abs(page.rmsecv - api.rmsecv), ...page.outOfFold.map((v, i) => Math.abs(v - api.oof[i])), ...page.testPredictions.map((v, i) => Math.abs(v - api.test[i])));
+  const dxNumbers = await sp.evaluate(() => globalThis.patworksPage.numbers());
+  check("split: the refit equals the API's (RMSECV, every out-of-fold and test prediction, ≤ 1e-9)", gap(dxNumbers, await apiFit(roleless, "roleless.csv", dx.split.testIds, dxNumbers.lv)) <= 1e-9, true);
+  // Previewing while blind shows nothing of the test set and logs nothing.
+  const before = (await pageState()).exposures.length;
+  const blindPreview = await choose({ method: "kennard-stone", space: "file", test: 15 });
+  check("split: a preview while blind logs nothing and shows no RMSEP", [(await pageState()).exposures.length - before, /RMSEP|Plato/.test(blindPreview.text)], [0, false]);
+  await sp.locator("#code-panel summary").tap();
+  check(
+    "split: the generated code calls selectSamples, checks the test ids, and assigns the roles",
+    /const split = await pw\.selectSamples\(file\.window\(400, 2250\), \{ count: 45, method: "duplex", steps: \[pw\.snv\(\)\] \}\);\nif \(JSON\.stringify\(split\.testIds\) !== JSON\.stringify\(testIds\)\)[\s\S]*file\.assignRoles\(\{ ids: file\.ids\.filter/.test(await sp.textContent("#code")),
+    true,
+  );
+  await sp.locator("#code-run").tap();
+  await sp.waitForFunction(() => /results/.test(document.getElementById("code-status").textContent));
+  check("split: Run it here: the same split from selectSamples, the same predictions", /^Same results: the same split from selectSamples \(15 test\), 45 cross-validation and 15 test predictions/.test(await sp.textContent("#code-status")), true);
+
+  // Lock: test results seen. The script cell runs the generated code on the split.
+  await sp.locator("#reveal").tap();
+  await sp.locator("#script-insert").tap();
+  await sp.locator("#script-run").tap();
+  await sp.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 30000 });
+  const printed = JSON.parse(await sp.locator("#script-output pre").first().textContent());
+  const shownNumbers = await sp.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "split: the generated script, run in the script cell, gives the page's RMSECV and RMSEP",
+    [/^Done/.test(await sp.textContent("#script-status")), Math.abs(printed.rmsecv - shownNumbers.rmsecv) <= 1e-9, Math.abs(printed.rmsep - shownNumbers.rmsep) <= 1e-9],
+    [true, true, true],
+  );
+  // An exclusion, then a new split after test results were seen: confirmation needed, logged.
+  await sp.locator("#curation-form-panel summary").tap();
+  const dropped = (await sp.evaluate(() => globalThis.patworksPage.numbers().ids))[0];
+  await sp.selectOption("#exclude-id", dropped);
+  await sp.locator("#exclude-id-button").tap();
+  const ks = await choose({ method: "kennard-stone", space: "file", test: 15 });
+  const ksApi = await sp.evaluate(
+    async ([t, out]) => {
+      const pw = await import("./patworks.js");
+      const file = pw.datasets.fromCSV(t, { name: "roleless.csv" });
+      return (await pw.selectSamples(file, { count: 44, method: "kennard-stone", included: file.ids.filter((id) => id !== out) })).testIds;
+    },
+    [roleless, dropped],
+  );
+  check(
+    "split: the excluded row is no candidate (selectSamples with included); after test results were seen Apply waits for the confirmation",
+    [ks.proposal.notCandidates, ks.proposal.count, ks.proposal.testIds, ks.seenBlock, ks.applyEnabled],
+    [[dropped], 44, ksApi, true, false],
+  );
+  await sp.locator("#split-confirm").check();
+  check("split: confirmed, Apply is enabled", (await now()).card.applyEnabled, true);
+  await sp.locator("#split-apply").tap();
+  await sp.waitForFunction((k) => globalThis.patworksPage.split().key !== k, dx.key);
+  await idle(sp);
+  const ksNow = await now();
+  const ksState = await pageState();
+  const dxRecord = await stored(dx.key);
+  check(
+    "split: the new split is logged as chosen after test results were seen (signed, in both logs), the excluded row carried over, the previous split left",
+    [
+      ksNow.split.method,
+      ksNow.split.afterTestResultsSeen,
+      own(ksState.curationLog).map((e) => [e.action, e.id ?? null, e.testSeen, signed(e)]),
+      own(ksState.exposures).filter((e) => e.how === SEEN).map(signed),
+      ksState.excluded.map((e) => e.id),
+      own(dxRecord.curation).filter((e) => e.action === "split left").map((e) => [e.to, e.testSeen, signed(e)]),
+      own(dxRecord.exposures).filter((e) => e.how === SEEN).length,
+    ],
+    ["kennard-stone", true, [["split applied", null, true, true], ["excluded", dropped, true, true]], [true], [dropped], [["another split (Kennard–Stone, 15 test)", true, true]], 1],
+  );
+  check(
+    "split: its button and the card say so, prominently",
+    await sp.evaluate(() => [
+      document.getElementById("split-line").textContent,
+      /Kennard–Stone on the spectra as in the file/.test(document.getElementById("split-state").textContent),
+      document.querySelector("#split-state .split-late")?.textContent ?? "",
+    ]),
+    ["Kennard–Stone, 15 test, chosen here · after seeing test results", true, " Chosen after test results of this file had been seen (logged)."],
+  );
+  check("split: the blind-mode log shows it", (await sp.evaluate(() => globalThis.patworksPage.logLines("blind"))).some((line) => /^Kennard–Stone on the spectra as in the file.*replacing DUPLEX.*: split changed after test results were seen/.test(line)), true);
+
+  // Save: version 4, with the split; the file's record and the logs travel with it.
+  await sp.locator("#reveal").tap();
+  const save = async () => {
+    const [file] = await Promise.all([sp.waitForEvent("download"), sp.locator("#analysis-save").tap()]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  const ksFile = await save();
+  check(
+    "split: a saved analysis is version 4 and carries the split (method, options, test ids, candidates)",
+    [ksFile.version, ksFile.split.method, ksFile.split.space, ksFile.split.testIds, ksFile.split.notCandidates, ksFile.split.afterTestResultsSeen, ksFile.split.key === ksNow.key],
+    [4, "kennard-stone", "file", ksNow.split.testIds, [dropped], true, true],
+  );
+  // Restore the file's roles (after test results were seen: confirmed, logged).
+  check("split: Restore waits for the confirmation", await sp.isDisabled("#split-restore"), true);
+  await sp.locator("#split-confirm").check();
+  await sp.locator("#split-restore").tap();
+  await sp.waitForFunction((k) => globalThis.patworksPage.split().key === k, baseKey);
+  await idle(sp);
+  const ksRecord = await stored(ksNow.key);
+  check(
+    "split: restored: the file's roles and record; the split's record logs the restore (signed, after test results were seen)",
+    [
+      (await now()).split,
+      (await sp.evaluate(() => globalThis.patworksPage.numbers().ids)).length,
+      await sp.textContent("#tile-rmsep"),
+      own(ksRecord.curation).filter((e) => e.action === "split left").map((e) => [e.to, e.testSeen, signed(e)]),
+      own(ksRecord.exposures).filter((e) => e.how === SEEN).length,
+      JSON.stringify(await stored(baseKey) ?? {}).includes("split"),
+    ],
+    [null, 60, "–", [["the file's roles", true, true]], 2, false],
+  );
+  check(
+    "split: back on the file's roles, the history stays in view",
+    [await sp.textContent("#split-line"), /2 splits chosen in this page before[\s\S]*Changed after test results had been seen \(logged\)/.test(await sp.textContent("#split-state"))],
+    ["no test set (60 calibration) · splits tried after seeing test results", true],
+  );
+  // An analysis saved with a split does not open on the file's roles: its split is offered, checked against selectSamples.
+  const refused = await openFile("#analysis-open", "ks-split.json", JSON.stringify(ksFile), "application/json");
+  check("split: an analysis with another split is refused and its split offered", /was saved with a split chosen in the page \(Kennard–Stone[\s\S]*Nothing changed/.test(refused), true);
+  await sp.waitForFunction(() => globalThis.patworksPage.split().card?.proposal?.file === "ks-split.json");
+  check("split: the offered split is the file's", (await now()).card.proposal.testIds, ksFile.split.testIds);
+  await sp.locator("#split-confirm").check();
+  await sp.locator("#split-apply").tap();
+  await sp.waitForFunction((k) => globalThis.patworksPage.split().key === k, ksNow.key);
+  await idle(sp);
+  const reopened = await openFile("#analysis-open", "ks-split.json", JSON.stringify(ksFile), "application/json");
+  check("split: on that split the file opens, every prediction the same", [/^Opened ks-split\.json: all 60 saved predictions match/.test(reopened), (await pageState()).excluded.map((e) => e.id)], [true, [dropped]]);
+  // A changed split entry no longer verifies: it is a copied entry, not this browser's.
+  const tampered = structuredClone(ksFile);
+  const entry = tampered.curation.log.find((e) => e.action === "split applied" && !e.imported);
+  entry.split.testIds = entry.split.testIds.slice().reverse();
+  await openFile("#analysis-open", "tampered.json", JSON.stringify(tampered), "application/json");
+  check(
+    "split: a split entry changed in a file is kept as a copied entry, marked, and decides nothing",
+    [(await sp.evaluate(() => globalThis.patworksPage.logLines("curation"))).some((line) => /^Split applied:.*\(from tampered\.json; recorded by another browser, or by this one before its storage was cleared, or changed since\)$/.test(line)), (await now()).key],
+    [true, ksNow.key],
+  );
+  // A file with the file's roles does not open on a split.
+  const plain = await (async () => {
+    const copy = structuredClone(ksFile);
+    delete copy.split;
+    copy.version = 2;
+    return openFile("#analysis-open", "plain.json", JSON.stringify(copy), "application/json");
+  })();
+  check("split: an analysis with the file's roles is refused on a split (Restore first)", /saved with the file's own roles[\s\S]*Restore the file's roles/.test(plain), true);
+  // A reload (the file opened again) comes back to the split in use.
+  await at(`${origin}/`);
+  check("split: after a reload, beer has its own roles", (await now()).key, "beer");
+  await openFile("#spectra-open", "roleless.csv", roleless);
+  check("split: the file opened again comes back to its split", [(await now()).key, (await now()).split?.method], [ksNow.key, "kennard-stone"]);
+
+  // Beer: its published split is replaced only behind an explicit choice (and logged as after seeing test results).
+  await sp.locator("#study-beer").tap();
+  await idle(sp);
+  const beerFile = await save();
+  await sp.locator("#split-toggle").tap();
+  await sp.waitForFunction(() => globalThis.patworksPage.split().card?.gate !== undefined);
+  const gated = (await now()).card;
+  check("split: beer: Replace the file's split must be ticked first, with its warning", [gated.gate, gated.previewEnabled, /Appendix A2[\s\S]*not comparable with the file's/.test(gated.text)], [true, false, true]);
+  await sp.locator("#split-replace").check();
+  const beerProposal = await choose({ method: "duplex", space: "model", test: 20 });
+  check("split: beer: DUPLEX on SNV spectra, 20 test: selectSamples's", beerProposal.proposal.testIds, (await viaApi("", "beer", { method: "duplex", space: "model", test: 20 })).testIds);
+  check("split: beer's test results were on screen: confirmation asked", [beerProposal.seenBlock, beerProposal.applyEnabled], [true, false]);
+  await sp.locator("#split-confirm").check();
+  await sp.locator("#split-apply").tap();
+  await sp.waitForFunction(() => globalThis.patworksPage.split().key !== "beer");
+  await idle(sp);
+  const beerSplit = await now();
+  check(
+    "split: beer's split is its own study, blind, logged as changed after test results were seen",
+    [/^beer~split-[0-9a-f]{16}$/.test(beerSplit.key), await sp.textContent("#tile-rmsep"), own((await pageState()).exposures).filter((e) => e.how === SEEN).length, JSON.stringify(await stored("beer") ?? {}).includes("split")],
+    [true, "hidden", 1, false],
+  );
+  await sp.locator("#reveal").tap();
+  const beerNumbers = await sp.evaluate(() => globalThis.patworksPage.numbers());
+  check("split: beer's refit equals the API's", gap(beerNumbers, await apiFit("", "beer", beerSplit.split.testIds, beerNumbers.lv)) <= 1e-9, true);
+  const run = await sp.evaluate(async (text) => {
+    const AsyncFunction = (async () => {}).constructor;
+    const { cv, evaluation } = await new AsyncFunction(text.replace(/\n\(\{ cv, evaluation \}\);$/, "\nreturn { cv, evaluation };"))();
+    return { rmsecv: cv.rmse, rmsep: evaluation.rmse, test: evaluation.rows.map((r) => r.predicted) };
+  }, await sp.textContent("#code"));
+  check(
+    "split: beer's generated code, executed, gives the page's numbers (≤ 1e-9)",
+    Math.max(Math.abs(run.rmsecv - beerNumbers.rmsecv), Math.abs(run.rmsep - beerNumbers.rmsep), ...run.test.map((v, i) => Math.abs(v - beerNumbers.testPredictions[i]))) <= 1e-9,
+    true,
+  );
+  check("split: an analysis of beer's own roles is refused on beer's split", /saved with the file's own roles/.test(await openFile("#analysis-open", "beer-roles.json", JSON.stringify(beerFile), "application/json")), true);
+  const beerSplitFile = await save();
+
+  // iPad: every control of the card at least 44 px tall and labelled; the card fits, landscape and portrait.
+  await choose({ method: "kennard-stone", space: "scores", test: 20 });
+  const layout = () =>
+    sp.evaluate(() => {
+      const card = document.getElementById("split-card");
+      if (document.getElementById("split-toggle").getBoundingClientRect().height < 44) return { small: ["split-toggle"] };
+      const visible = (e) => e.offsetParent !== null && e.getClientRects().length > 0;
+      const controls = [...card.querySelectorAll("button, select, input:not([type=checkbox]), summary, label.check")].filter(visible);
+      return {
+        small: controls.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.id || e.textContent.slice(0, 30)),
+        unlabelled: [...card.querySelectorAll("button, select, input")].filter((e) => visible(e) && !(e.labels?.length || e.getAttribute("aria-label") || e.textContent.trim())).map((e) => e.id),
+        overflow: card.scrollWidth > card.clientWidth + 1 || document.documentElement.scrollWidth > window.innerWidth + 1,
+      };
+    });
+  check("split: iPad landscape: the card's controls are ≥ 44 px, labelled, and it fits", await layout(), { small: [], unlabelled: [], overflow: false });
+  await sp.setViewportSize({ width: 810, height: 1080 });
+  check("split: iPad portrait: the same", await layout(), { small: [], unlabelled: [], overflow: false });
+  await sp.setViewportSize({ width: 1080, height: 810 });
+
+  // A page of the earlier build, in the same browser: it shows beer with its own roles, never touches the split records, and refuses a version-4 file.
+  const oldPage = await splitContext.newPage();
+  const oldErrors = [];
+  oldPage.on("pageerror", (error) => oldErrors.push(error.message));
+  const oldReachable = (await oldPage.goto(`${origin}/old-page/`)).ok();
+  if (!oldReachable) console.log(`skip split: the page of commit ${OLD_PAGE_COMMIT} is not available from git here`);
+  else {
+    const splitRaw = () => sp.evaluate((k) => localStorage.getItem(`patworks-online:${k}:logs:v4`), beerSplit.key);
+    const rawBefore = await splitRaw();
+    await oldPage.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
+    await oldPage.selectOption("#lv", "5");
+    await idle(oldPage);
+    await oldPage.setInputFiles("#analysis-open", { name: "beer-split.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(beerSplitFile)) });
+    await oldPage.waitForFunction(() => /beer-split\.json/.test(document.getElementById("file-status").textContent));
+    check(
+      "split: the earlier page shows beer with its own roles, refuses the version-4 file, and leaves the split's record as it was",
+      [
+        await oldPage.evaluate(() => [globalThis.patworksPage.numbers().key, globalThis.patworksPage.numbers().ids.slice(40).join(" ")]),
+        /is not a saved analysis of a version this page reads/.test(await oldPage.textContent("#file-status")),
+        (await splitRaw()) === rawBefore,
+        JSON.stringify(await stored("beer") ?? {}).includes("split"),
+        oldErrors,
+      ],
+      [["beer", Array.from({ length: 20 }, (_, i) => `T${i + 1}`).join(" ")], true, true, false, []],
+    );
+    await oldPage.close();
+    await at(`${origin}/`);
+    check("split: after the earlier page, a reload of this page comes back to beer's split", (await now()).key, beerSplit.key);
+  }
+  await splitContext.close();
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);

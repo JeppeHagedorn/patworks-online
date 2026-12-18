@@ -637,6 +637,89 @@ index equal, natively and in WebAssembly. At the glucose study's shape (786
 WebAssembly under Node, whatever the count: nearly all of it is the 786 ×
 786 distance matrix.
 
+### In the page: choosing the split
+
+*Calibration/test* (a button among the file actions, beside *Open
+spectra…*) says which roles are in use, briefly ("the file's, 40 / 20",
+"DUPLEX, 15 test, chosen here") and in full at the top of its card: the
+file's, or a split chosen in the page, and in red whether that split was
+chosen after test results had been seen. It opens the *Calibration and test*
+card above the settings (`split-card.js`, loaded then), which chooses a test
+set with `pw.selectSamples`: Kennard-Stone or
+DUPLEX, the number of test rows (with its share of the candidates), and what
+the distances are measured on: the spectra as in the file, the spectra as the
+model sees them (its window, preprocessing and excluded variables), or
+their PCA scores (`components`, `solver`), with or without `scale`. Both
+methods use the spectra only: `on: "y"`, which selects by reference value,
+is not offered, and the card says so. *Preview* shows the proposal on the
+page's PCA scores (calibration ●, test ◆, excluded ○), the counts, the test
+ids and the library's warnings (Kennard-Stone's leftover rows are interior,
+so their test error is optimistic); nothing is logged or fitted until
+*Apply this split*.
+
+Who can split: a file without a test set (a CSV without a role column, or
+instrument files whose table has none) directly. A file that assigns roles,
+and beer, whose roles are the published split of Appendix A2, only after
+ticking *Replace the file's split*, which says that the split chosen is a
+study of its own whose test error is not comparable with the file's. Beer is
+offered because replacing a split is a legitimate design question (the
+recipe in docs/SCRIPT_RECIPES.md does it), and the default page, its address,
+its saved analyses and its logs keep meaning Appendix A2: nothing of them
+changes.
+
+A split chosen in the page is a study of its own: the same rows with the
+test ids as test and every other row calibration, keyed
+`<file's key>~split-<the first 16 hex digits of the SHA-256 of its test ids>`,
+with its own blind state, blind-mode log and curation log
+(`patworks-online:<that key>:logs:v4`); its model keys end in `s:` and that
+digest, and its model text names the split. So no entry about one test set
+can count for another: the file's record and other splits' records are not
+touched, and an entry signed for one record is a copied entry in any other.
+The split's record starts with a signed `split applied` entry (the method,
+options, test ids and the rows that were not candidates, the reason, and
+whether test results had been seen), written in the split's Web Lock, followed
+by the exclusions of the study on screen carried over (each a signed
+`excluded`, `restored` or `variables …` entry); leaving it (another split, or
+*Restore the file's roles*) adds a signed `split left` entry to it. The split
+in use for a file is the latest of these entries over all its splits (by
+sequence number), so a reload, opening the file again and *Back to beer*
+come back to it. The page then refits with the new roles and keeps the model
+settings.
+
+Excluded calibration rows are not candidates (`included` leaves them out):
+they stay calibration rows, and excluded, in the new split; so a sample left
+out as an outlier is never put in the test set, where it could not be
+excluded. The exclusions on screen are carried over to the split chosen, and
+*Restore the file's roles* returns to the file's own record (its exclusions
+as they were).
+
+Test results seen first: once test results of the file have been seen in
+this browser, with any roles (on screen in this tab, any own blind-mode entry,
+or a lock, in the file's record or a split's), *Apply* and *Restore* wait
+for a ticked "Record that I change the split after seeing test results", and
+the change is logged as `split changed after test results were seen` in the
+blind-mode log of the split chosen (and of the split left), marked in its
+curation entries, and shown in red on the *Calibration/test* button and in
+the card, as curation decided after seeing test results is. A split starts the blind-mode
+log, so every later exposure of its test set is on record, and *Keep the new
+test set blind* (ticked by default) hides its results until a model is
+locked. On a file without roles every reference value has been on screen as
+calibration; blind mode then hides the new test set's results (RMSEP), not
+values never seen.
+
+Reproduced: the generated code (and the script cell's) calls
+`pw.selectSamples` with the split's options, checks that it gives the logged
+test ids, and fits on `file.assignRoles({ ids, testIds })`; *Run it here*
+repeats the selection and says "the same split from selectSamples"; the
+recipe carries it under `selection.split`. Saved analyses carry it (`split`,
+version 4); an analysis saved with another split (or with the file's roles while a split is in use)
+is refused, naming the split, and the card offers the file's split once
+`selectSamples` gives its test ids again here (so a split saved in a file is
+always one the spectra alone produce). A page of an earlier build reads only
+the file's record, so it shows the file's roles, never sees a split entry,
+and refuses a version-4 file. Splits by group (`by: "group"`) are left to
+the script cell.
+
 ## Outliers: Hotelling T², Q residuals, DModX
 
 The page's *Outliers* panel plots each beer's Q residual (its distance from
@@ -2199,9 +2282,10 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not. A page that does not know curation refuses a version 2 file, and a page that does not know the card or PCR a version 3 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log. This page reads all three. |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the calibration/test split was chosen in the page (`split`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page without the split card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log. This page reads all four; a version 4 file without `split`, or another with one, is refused. |
+| `split` | Version 4 only: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen` and `byOpening`. It opens only on that split (see *In the page: choosing the split*). |
 | `settings` | `preprocess` (the chain's token), `model` (`pls` or `pcr`; a file without it is PLS), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
-| `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored`; `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
+| `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored` (and, in a split's log, `split applied` and `split left` with `split` and `to`); `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. |
 
 A file without `excluded` (every file of version 1, such as those saved
