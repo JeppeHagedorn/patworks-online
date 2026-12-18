@@ -43,6 +43,18 @@
       <legend>Preprocessing</legend>
       <div class="prep-slots">
         <div class="prep-slot">
+          <label class="prep-name" for="pre-spikes" title="Spike removal: Hampel filter or moving median">Spikes</label>
+          <div class="prep-controls">
+            <select id="pre-spikes">
+              <option value="none">None</option>
+              <option value="hampel">Hampel</option>
+              <option value="median">Median</option>
+            </select>
+            <label class="inline-field" for="pre-spike-window" hidden>win. <select id="pre-spike-window" aria-label="Spike filter window, odd number of points"></select></label>
+            <label class="inline-field" for="pre-hampel-k" title="A point further than k robust standard deviations from its window's median is replaced by the median" hidden>k <select id="pre-hampel-k" aria-label="Hampel threshold k, in robust standard deviations"></select></label>
+          </div>
+        </div>
+        <div class="prep-slot">
           <label class="prep-name" for="pre-baseline">Baseline</label>
           <div class="prep-controls">
             <select id="pre-baseline">
@@ -52,14 +64,15 @@
               <option value="arpls">ArPLS</option>
               <option value="airpls">AirPLS</option>
               <option value="rubberband">Rubber band</option>
+              <option value="linear">Linear</option>
             </select>
-            <label class="inline-field" for="pre-detrend-order" hidden>order <select id="pre-detrend-order" aria-label="Detrend polynomial order"></select></label>
+            <label class="inline-field" for="pre-detrend-order" hidden>ord. <select id="pre-detrend-order" aria-label="Detrend polynomial order"></select></label>
             <label class="inline-field" for="pre-lambda" hidden>λ <select id="pre-lambda" aria-label="Baseline smoothness lambda"></select></label>
             <label class="inline-field" for="pre-asls-p" hidden>p <select id="pre-asls-p" aria-label="AsLS asymmetry p"></select></label>
           </div>
         </div>
         <div class="prep-slot">
-          <label class="prep-name" for="pre-scatter">Scatter</label>
+          <label class="prep-name" for="pre-scatter" title="Scatter correction or normalisation">Scatter, normalise</label>
           <div class="prep-controls">
             <select id="pre-scatter">
               <option value="none">None</option>
@@ -67,13 +80,24 @@
               <option value="msc">MSC</option>
               <option value="emsc">EMSC</option>
               <option value="rnv">RNV</option>
+              <optgroup label="Normalise">
+                <option value="band">Band</option>
+                <option value="peak">Peak</option>
+                <option value="vector">Vector</option>
+                <option value="range">Range</option>
+              </optgroup>
             </select>
-            <label class="inline-field" for="pre-emsc-order" hidden>order <select id="pre-emsc-order" aria-label="EMSC polynomial order"></select></label>
+            <label class="inline-field" for="pre-emsc-order" hidden>ord. <select id="pre-emsc-order" aria-label="EMSC polynomial order"></select></label>
             <label class="inline-field" for="pre-rnv-percentile" hidden>pct. <select id="pre-rnv-percentile" aria-label="RNV percentile"></select></label>
+            <label class="inline-field prep-position" for="pre-band-start" hidden>from <input type="number" id="pre-band-start" step="any" inputmode="decimal" aria-label="Normalisation band start, in axis units (inside the window)" disabled></label>
+            <label class="inline-field prep-position" for="pre-band-end" hidden>to <input type="number" id="pre-band-end" step="any" inputmode="decimal" aria-label="Normalisation band end, in axis units (inside the window)" disabled></label>
+            <label class="inline-field prep-position" for="pre-peak-point" hidden>at <input type="number" id="pre-peak-point" step="any" inputmode="decimal" aria-label="Peak normalisation point, in axis units (inside the window)" disabled></label>
+            <label class="inline-field" for="pre-vector-norm" hidden>norm <select id="pre-vector-norm" aria-label="Vector normalisation norm"></select></label>
+            <label class="inline-field" for="pre-range-to" hidden>to <select id="pre-range-to" aria-label="Range normalisation: to 0 to 1, or maximum 1"><option value="minmax">0–1</option><option value="max">max 1</option></select></label>
           </div>
         </div>
         <div class="prep-slot">
-          <label class="prep-name" for="pre-filter" title="Savitzky–Golay (SG) or Norris–Williams (NW)">Smoothing, derivative</label>
+          <label class="prep-name" for="pre-filter" title="Savitzky–Golay (SG), Norris–Williams (NW), Whittaker or moving-mean">Smoothing, derivative</label>
           <div class="prep-controls">
             <select id="pre-filter">
               <option value="none">None</option>
@@ -82,11 +106,16 @@
               <option value="sg2">SG 2nd deriv.</option>
               <option value="nw1">NW 1st deriv.</option>
               <option value="nw2">NW 2nd deriv.</option>
+              <option value="whittaker">Whittaker</option>
+              <option value="mean">Moving mean</option>
             </select>
-            <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points" hidden>window <input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-label="Savitzky–Golay window, odd, 5 to 51 points" disabled></label>
-            <label class="inline-field" for="pre-sg-order" hidden>order <select id="pre-sg-order" aria-label="Savitzky–Golay polynomial order"></select></label>
+            <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points" hidden>win. <input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-label="Savitzky–Golay window, odd, 5 to 51 points" disabled></label>
+            <label class="inline-field" for="pre-sg-order" hidden>ord. <select id="pre-sg-order" aria-label="Savitzky–Golay polynomial order"></select></label>
             <label class="inline-field" for="pre-nw-segment" hidden>seg. <select id="pre-nw-segment" aria-label="Norris–Williams segment (smoothing window)"></select></label>
             <label class="inline-field" for="pre-nw-gap" hidden>gap <select id="pre-nw-gap" aria-label="Norris–Williams gap"></select></label>
+            <label class="inline-field" for="pre-whittaker-lambda" hidden>λ <select id="pre-whittaker-lambda" aria-label="Whittaker smoothness lambda, or chosen by GCV or leave-one-out CV"></select></label>
+            <label class="inline-field" for="pre-whittaker-scope" title="Choose λ for each spectrum on its own, or one λ on the calibration rows (refitted in every CV fold)" hidden>per <select id="pre-whittaker-scope" aria-label="Whittaker lambda chosen per spectrum or on the calibration rows"><option value="spectrum">spectrum</option><option value="calibration">cal. set</option></select></label>
+            <label class="inline-field" for="pre-mean-window" hidden>win. <select id="pre-mean-window" aria-label="Moving-mean window, odd number of points"></select></label>
           </div>
         </div>
         <div class="prep-slot">
@@ -378,7 +407,7 @@
 
         <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
           <h3 id="grid-title">Compare preprocessing</h3>
-          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
+          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15, SNV with Whittaker smoothing), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
           <div class="row check-controls">
             <button type="button" id="grid-run" class="primary">Compare preprocessing</button>
             <button type="button" id="grid-stop" disabled>Stop</button>

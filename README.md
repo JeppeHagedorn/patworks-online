@@ -2033,7 +2033,8 @@ writing code:
   and the card says so.
 - **Compare preprocessing**: `pw.gridSearch` over none, SNV, MSC, SNV with
   a 1st or 2nd Savitzky–Golay derivative (window 15), MSC with a 1st
-  derivative, EMSC (order 2) and SNV with autoscaling, each without the
+  derivative, EMSC (order 2), SNV with autoscaling and SNV with Whittaker
+  smoothing (λ chosen by GCV for each spectrum), each without the
   excluded variables (as the page applies them), with the page's model
   (PLS, or PCR when that is chosen) and 1 to the largest count of
   components, on the same folds. Each chain shows its lowest

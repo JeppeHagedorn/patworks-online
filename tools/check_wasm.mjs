@@ -1477,10 +1477,11 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     scaling: [null, { method: "autoscale" }, { method: "pareto" }],
   };
   const chains = [];
-  for (const slot of Object.keys(options)) for (const value of options[slot]) chains.push({ baseline: null, scatter: { method: "snv" }, filter: null, scaling: null, [slot]: value });
+  // (parsePreprocess also names the spikes slot, empty in these four-slot chains.)
+  for (const slot of Object.keys(options)) for (const value of options[slot]) chains.push({ spikes: null, baseline: null, scatter: { method: "snv" }, filter: null, scaling: null, [slot]: value });
   let seed = 20261217;
   const pick = (list) => list[(seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % list.length];
-  for (let k = 0; k < 3000; k++) chains.push({ baseline: pick(options.baseline), scatter: pick(options.scatter), filter: pick(options.filter), scaling: pick(options.scaling) });
+  for (let k = 0; k < 3000; k++) chains.push({ spikes: null, baseline: pick(options.baseline), scatter: pick(options.scatter), filter: pick(options.filter), scaling: pick(options.scaling) });
   const tripBad = chains.filter((chain) => {
     const token = A.preprocessToken(chain);
     return !A.isPreprocessToken(token) || A.preprocessToken(A.parsePreprocess(token)) !== token || JSON.stringify(A.parsePreprocess(token)) !== JSON.stringify(chain) || A.isFirstGrammarToken(token) !== (firstParse(token) !== null);
@@ -1668,6 +1669,275 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   check("model: an unknown model is refused", /Unknown model "mlr"/.test(unknown) ? 0 : 1, 0);
   const pcrPage = A.analyze(wasm, study, { ...pageSettings, preprocess: "snv", model: "pcr" });
   check("model: PCR has no VIP; its explained y variance sums to its calibration R²", pcrPage.pls.vip === null ? Math.abs(pcrPage.pls.explainedY.reduce((t, v) => t + v, 0) - wasm.regressionMetrics(pcrPage.y, pcrPage.pls.fitted[9])[1]) : 1, 1e-12);
+}
+// The preprocessing card's later steps (analysis.js): the spike filters
+// (Hampel, moving median), the linear baseline, band, peak, vector and range
+// normalisation, the Whittaker smoother (fixed lambda, or chosen by GCV or CV
+// per spectrum or on the calibration rows) and the moving mean. Every
+// token of the first card means what it meant (checked above: steps, words,
+// first-grammar flag); the new tokens round-trip, are bounded and
+// canonical, the axis-dependent ones are checked against the window, and the
+// page's numbers equal patworks.js crossValidate and fitted pipelines.
+{
+  console.log("\npage preprocessing, later steps (spikes, linear baseline, normalisations, Whittaker, moving mean)");
+  const A = await import("../web/analysis.js");
+  const C = A.PREPROCESS_CHOICES;
+  const odds = ([low, high]) => Array.from({ length: (high - low) / 2 + 1 }, (_, k) => low + 2 * k);
+  const later = {
+    spikes: [null, ...odds(C.spikeWindow).flatMap((window) => [...C.hampelThresholds.map((threshold) => ({ method: "hampel", window, threshold })), { method: "median", window }])],
+    baseline: [null, { method: "linear" }, { method: "detrend", order: 2 }, { method: "asls", lambda: 5, p: 0.01 }, { method: "rubberband" }],
+    scatter: [
+      null,
+      { method: "snv" },
+      { method: "emsc", order: 2 },
+      { method: "band", start: 1100, end: 1300 },
+      { method: "band", start: -999999.9999, end: 999999.9999 },
+      { method: "band", start: 1234.5678, end: 1500.25 },
+      { method: "peak", point: 1200 },
+      { method: "peak", point: -0.0001 },
+      ...C.vectorNorms.map((norm) => ({ method: "vector", norm })),
+      { method: "range", to: "minmax" },
+      { method: "range", to: "max" },
+    ],
+    filter: [
+      null,
+      { method: "sg", window: 15, order: 2, derivative: 1 },
+      ...C.whittakerExponents.map((lambda) => ({ method: "whittaker", lambda })),
+      ...["gcv", "cv"].flatMap((lambda) => ["spectrum", "calibration"].map((scope) => ({ method: "whittaker", lambda, scope }))),
+      ...odds(C.meanWindow).map((window) => ({ method: "mean", window })),
+    ],
+    scaling: [null, { method: "autoscale" }, { method: "pareto" }],
+  };
+  const isLater = (chain) => Boolean(chain.spikes) || chain.baseline?.method === "linear" || ["band", "peak", "vector", "range"].includes(chain.scatter?.method) || ["whittaker", "mean"].includes(chain.filter?.method);
+  const chains = [];
+  for (const slot of Object.keys(later)) for (const value of later[slot]) chains.push({ spikes: null, baseline: null, scatter: { method: "snv" }, filter: null, scaling: null, [slot]: value });
+  let seed = 20261218;
+  const pick = (list) => list[(seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % list.length];
+  for (let k = 0; k < 2000; k++) chains.push({ spikes: pick(later.spikes), baseline: pick(later.baseline), scatter: pick(later.scatter), filter: pick(later.filter), scaling: pick(later.scaling) });
+  const tripBad = chains.filter((chain) => {
+    const token = A.preprocessToken(chain);
+    return (
+      !A.isPreprocessToken(token) ||
+      A.canonicalPreprocess(token) !== token ||
+      JSON.stringify(A.parsePreprocess(token)) !== JSON.stringify(chain) ||
+      A.isFirstCardToken(token) === isLater(chain) ||
+      (isLater(chain) && A.isFirstGrammarToken(token)) ||
+      token.length >= A.MAX_PREPROCESS_LENGTH
+    );
+  });
+  check(`later steps: ${chains.length} chains round-trip, canonical, under ${A.MAX_PREPROCESS_LENGTH} characters; beyond the first card exactly when they use a later step`, tripBad.length, 0);
+  if (tripBad.length) console.log("      differ:", tripBad.slice(0, 3).map((c) => A.preprocessToken(c)));
+  // The longest canonical token of every slot at its longest.
+  const longest = "hampel(21,6)>asls(1e9,0.002)>band(-999999.9999,-999999.9998)>whittaker(gcv,cal)>autoscale";
+  check(`later steps: the longest canonical token (${longest.length} characters) is accepted and under the bound`, A.canonicalPreprocess(longest) === longest && longest.length < A.MAX_PREPROCESS_LENGTH ? 0 : 1, 0);
+  const resolveBad = chains.slice(0, 500).filter((chain) => {
+    try {
+      wasm.resolveSteps(JSON.stringify(A.preprocessSteps(A.preprocessToken(chain))));
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  check("later steps: the engine accepts every chain's steps (500 chains)", resolveBad.length, 0);
+  const invalid = [
+    "hampel", "hampel()", "hampel(7)", "hampel(8,3)", "hampel(1,3)", "hampel(23,3)", "hampel(7,1)", "hampel(7,7)", "hampel(7,2.5)", "hampel(7,3,0)",
+    "median", "median(4)", "median(1)", "median(23)", "median(5,3)", "hampel(7,3)>median(5)", "snv>hampel(7,3)", "linear>median(5)",
+    "linear()", "linear(1)", "linear>detrend(2)",
+    "band", "band()", "band(1100)", "band(1300,1100)", "band(1100,1100)", "band(1e3,1300)", "band(1100,1300,area)", "band(+1100,1300)", "band(1100.,1300)", "band(.5,1300)",
+    "band(1100.12345,1300)", "band(1000000,1000001)", "band(-1000000,0)", "band(1100, 1300)", "band(--1,2)", "band(1-1,2)", "band(NaN,1)", "band(Infinity,1)",
+    "peak", "peak()", "peak(1e3)", "peak(1200,1300)", "peak(1200.00001)", "peak(1000000)", "peak(-1000000)",
+    "vector", "vector()", "vector(0)", "vector(3)", "vector(2.0)", "range", "range()", "range(min)", "range(01)", "range(MAX)",
+    "snv>band(1100,1300)", "band(1100,1300)>peak(1200)", "vector(2)>snv",
+    "whittaker", "whittaker()", "whittaker(1e9)", "whittaker(1e-1)", "whittaker(1000)", "whittaker(GCV)", "whittaker(gcv,calibration)", "whittaker(gcv,spectrum)", "whittaker(cal)", "whittaker(1e3,cal)", "whittaker(gcv,cal,1)",
+    "sg(15,2,1)>whittaker(1e3)", "whittaker(1e3)>mean(5)", "mean", "mean()", "mean(4)", "mean(1)", "mean(53)", "mean(5,1)",
+    "autoscale>hampel(7,3)", "whittaker(1e3)>snv",
+  ];
+  const accepted = invalid.filter((t) => A.isPreprocessToken(t) || A.parsePreprocess(t) !== null || A.canonicalPreprocess(t) !== null);
+  check(`later steps: ${invalid.length} invalid tokens are refused`, accepted.length, 0);
+  if (accepted.length) console.log("      accepted:", accepted);
+  const spellings = [
+    ["hampel(07,03)>snv", "hampel(7,3)>snv"],
+    ["median(005)", "median(5)"],
+    ["band(1100.50,01300)", "band(1100.5,1300)"],
+    ["band(-0,1.0000)", "band(0,1)"],
+    ["peak(1200.0)", "peak(1200)"],
+    ["peak(-0.0)", "peak(0)"],
+    ["vector(02)", "vector(2)"],
+    ["whittaker(1e03)", "whittaker(1e3)"],
+    ["mean(07)>autoscale", "mean(7)>autoscale"],
+    ["median(03)>linear>peak(0400.2500)>whittaker(gcv,cal)>pareto", "median(3)>linear>peak(400.25)>whittaker(gcv,cal)>pareto"],
+  ];
+  const spelt = spellings.filter(([typed, canonical]) => A.canonicalPreprocess(typed) !== canonical || JSON.stringify(A.preprocessSteps(typed)) !== JSON.stringify(A.preprocessSteps(canonical)));
+  check(`later steps: ${spellings.length} spellings become their canonical token with the same steps`, spelt.length, 0);
+  if (spelt.length) console.log("      differ:", spelt);
+  // The engine steps of each later step, as patworks.js names them.
+  const engineSteps = [
+    ["hampel(9,4)", [{ step: "HampelFilter", Window: 9, Threshold: 4 }]],
+    ["median(5)", [{ step: "MedianFilter", Window: 5 }]],
+    ["linear", [{ step: "LinearBaseline" }]],
+    ["band(1100,1300)", [{ step: "BandNormalizer", Start: 1100, End: 1300 }]],
+    ["peak(1200)", [{ step: "PeakNormalizer", Point: 1200 }]],
+    ["vector(1)", [{ step: "VectorNormalizer", LNorm: 1 }]],
+    ["range(max)", [{ step: "RangeNormalizer", UseMin: false }]],
+    ["whittaker(1e3)", [{ step: "WhittakerFilter", Lambda: 1000 }]],
+    ["whittaker(cv,cal)", [{ step: "WhittakerFilter", Lambda: "cv", LambdaScope: "calibration" }]],
+    ["mean(7)", [{ step: "MeanFilter", Window: 7 }]],
+  ];
+  check("later steps: each token gives its engine step", engineSteps.filter(([t, steps]) => JSON.stringify(A.preprocessSteps(t)) !== JSON.stringify(steps)).length, 0);
+  // Whittaker with a lambda chosen on the calibration rows is a fitted step
+  // (refitted in every training fold); every other later step is row-wise
+  // (applied once to all rows, as the engine's own cross-validation does).
+  const flags = Array.from(wasm.rowwiseSteps(JSON.stringify(A.preprocessSteps("hampel(7,3)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale"))));
+  const flags2 = Array.from(wasm.rowwiseSteps(JSON.stringify(["median(5)", "peak(1200)", "vector(2)", "range(minmax)", "whittaker(gcv)", "whittaker(cv)", "whittaker(1e3)", "mean(5)", "whittaker(cv,cal)"].flatMap((t) => A.preprocessSteps(t)))));
+  check("later steps: row-wise flags (Whittaker λ on the calibration rows and the scaler are fitted, the rest row-wise)", JSON.stringify([flags, flags2]) === JSON.stringify([[1, 1, 1, 0, 0], [1, 1, 1, 1, 1, 1, 1, 1, 0]]) ? 0 : 1, 0);
+
+  // Band and peak positions against the window.
+  const fullAxis = Float64Array.from(study.axis);
+  const w1100 = Float64Array.from(study.axis.slice(nearestIndex(study.axis, 1100), nearestIndex(study.axis, 1800) + 1));
+  const problems = [
+    ["band(1100,1300)", fullAxis, null],
+    ["band(400,2250)", fullAxis, null],
+    ["band(1000,1300)", w1100, /^The normalisation band 1000–1300 nm reaches outside the window \(1100–1800 nm\)/],
+    ["band(1700,1900)", w1100, /reaches outside the window \(1100–1800 nm\): choose a band inside the window, or widen the window\.$/],
+    ["band(1101,1101.5)", w1100, /^The normalisation band 1101–1101\.5 nm holds no variable of the window \(1100–1800 nm\): widen the band\.$/],
+    ["peak(1200)", w1100, null],
+    ["peak(1801)", w1100, /^The peak normalisation point, 1801 nm, lies outside the window \(1100–1800 nm\)/],
+    ["peak(380)", fullAxis, /lies outside the window \(400–2250 nm\)/],
+    ["snv", w1100, null],
+    ["hampel(7,3)>linear", w1100, null],
+  ];
+  const problemBad = problems.filter(([t, axis, want]) => {
+    const got = A.preprocessAxisProblem(t, axis, "nm");
+    return want ? !want.test(got ?? "") : got !== null;
+  });
+  check(`later steps: ${problems.length} band and peak positions checked against the window (refused with the reason)`, problemBad.length, 0);
+  if (problemBad.length) console.log("      differ:", problemBad.map(([t]) => t));
+  let refused = "";
+  try {
+    A.analyze(wasm, study, { first: nearestIndex(study.axis, 1100), last: nearestIndex(study.axis, 1800) + 1, preprocess: "band(1000,1300)", cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 6 });
+  } catch (error) {
+    refused = String(error.message);
+  }
+  check("later steps: analyze refuses a band outside its window with that reason", /^The normalisation band 1000–1300 reaches outside the window \(1100–1800\)/.test(refused) ? 0 : 1, 0);
+
+  // The page's numbers against patworks.js, for each later step and some chains.
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  const pipelineOf = (token, ranges, model, components) =>
+    pw.pipeline(...A.preprocessCalls(token, ranges).map(({ fn, options }) => (options ? pw[fn](options) : pw[fn]())), model === "pcr" ? pw.pcr({ components, scale: false }) : pw.pls({ components, scale: false }));
+  const pageSettings = { first: 0, last: 926, cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 6 };
+  const cases = [
+    ["hampel(7,3)>snv", "pls"],
+    ["median(5)>msc>sg(15,2,1)", "pcr"],
+    ["linear>snv", "pls"],
+    ["band(1100,1300)", "pls"],
+    ["peak(1200)>sg(11,2,1)", "pcr"],
+    ["vector(2)>autoscale", "pls"],
+    ["vector(1)", "pcr"],
+    ["range(minmax)>pareto", "pls"],
+    ["range(max)", "pcr"],
+    ["snv>whittaker(1e3)", "pls"],
+    ["snv>whittaker(gcv)", "pcr"],
+    ["msc>whittaker(cv,cal)", "pls"],
+    ["snv>whittaker(gcv,cal)>autoscale", "pcr"],
+    ["detrend(1)>snv>mean(7)", "pls"],
+    ["hampel(9,4)>asls(1e6,0.01)>emsc(2)>whittaker(gcv,cal)>autoscale", "pls"],
+    ["median(3)>linear>band(1150,1250)>whittaker(cv)>pareto", "pcr"],
+  ];
+  for (const [token, model] of cases) {
+    const page = A.analyze(wasm, study, { ...pageSettings, preprocess: token, model });
+    const lv = page.pls.numComponents;
+    const cv = await pw.crossValidate(pipelineOf(token, null, model, page.pls.maxComponents), cal, { method: "venetian", folds: 5 });
+    const atLv = await pw.crossValidate(pipelineOf(token, null, model, lv), cal, { method: "venetian", folds: 5 });
+    const fitted = await pipelineOf(token, null, model, lv).fit(cal);
+    const predicted = (await fitted.predict(test)).values;
+    const evaluation = await pw.evaluate(test, await fitted.predict(test));
+    check(
+      `${model.toUpperCase()} ${token}: CV curve, ${lv}-component CV and test predictions, RMSEP, coefficients`,
+      Math.max(
+        maxAbs(page.cv.rmsecv, cv.rmsecv),
+        maxAbs(page.cv.rmsec, cv.rmsec),
+        maxAbs(page.cv.outOfFold[lv - 1], atLv.predictions.values),
+        maxAbs(page.pls.predicted[lv - 1], predicted),
+        Math.abs(page.pls.rmsep[lv - 1] - evaluation.rmse),
+        maxAbs(page.pls.coef, fitted.coef),
+        Math.abs(page.pls.intercept - fitted.intercept),
+        cv.bestComponents === page.cv.best ? 0 : 1,
+      ),
+      1e-9,
+    );
+    fitted.dispose();
+  }
+  // In a window, with excluded rows and variables: the band and the peak are
+  // axis values of the window; the excluded variables go after them.
+  for (const [token, model] of [["hampel(7,3)>band(1200,1290)>whittaker(gcv,cal)>autoscale", "pls"], ["linear>peak(1250)>mean(9)", "pcr"]]) {
+    const first = nearestIndex(study.axis, 1100);
+    const last = nearestIndex(study.axis, 1800) + 1;
+    const ranges = A.keptRanges(Float64Array.from(study.axis.slice(first, last)), [[1300, 1400]]);
+    const excluded = [3, 17];
+    const page = A.analyze(wasm, study, { ...pageSettings, first, last, preprocess: token, model, ranges, excluded });
+    const lv = page.pls.numComponents;
+    const windowed = beer.window(1100, 1800);
+    const calAll = windowed.role("calibration");
+    const outIds = excluded.map((i) => calAll.ids[i]);
+    const curated = calAll.select(calAll.ids.filter((id) => !outIds.includes(id)));
+    const cv = await pw.crossValidate(pipelineOf(token, ranges, model, page.pls.maxComponents), curated, { method: "venetian", folds: 5 });
+    const fitted = await pipelineOf(token, ranges, model, lv).fit(curated);
+    const outPredicted = (await fitted.predict(calAll.select(outIds))).values;
+    check(
+      `${model.toUpperCase()} ${token}, 1100-1800 nm without 1300-1400 nm and C4, C18`,
+      Math.max(maxAbs(page.cv.rmsecv, cv.rmsecv), maxAbs(excluded.map((i) => page.pls.excludedPredicted[lv - 1][i]), outPredicted), maxAbs(page.pls.predicted[lv - 1], (await fitted.predict(windowed.role("test"))).values)),
+      1e-9,
+    );
+    fitted.dispose();
+  }
+  // A Whittaker lambda chosen on the calibration rows is chosen again in
+  // every training fold. On beer every fold happens to choose the same
+  // lambda, so the rows of the first fold (venetian: rows 0, 5, 10, ...) get
+  // added noise: the training sets with them choose another lambda than the one
+  // without them. The page's curve is then the engine's own per-fold
+  // cross-validation of the whole chain (as pw.crossValidate calls it), and
+  // differs from the curve of a smoother whose lambda was chosen once on all
+  // rows (which would have seen the held-out rows).
+  {
+    const X = Float64Array.from(study.cal.X.data);
+    for (let i = 0; i < 40; i += 5) for (let j = 0; j < 926; j++) X[i * 926 + j] += 0.2 * ((Math.sin(j * 12.9898 + i * 78.233) * 43758.5453) % 1);
+    const noisy = { ...study, cal: { ...study.cal, X: { ...study.cal.X, data: X } } };
+    const folds = wasm.makeFoldIds(40, "venetian", 5, 1, 0);
+    const gaps = ["whittaker(gcv,cal)", "snv>whittaker(cv,cal)"].map((token) => {
+      const page = A.analyze(wasm, noisy, { ...pageSettings, preprocess: token, model: "pls" });
+      const engine = wasm.crossValidateModel(JSON.stringify(A.preprocessSteps(token)), "pls", X, study.cal.y, 40, 926, study.axis, folds, 10, true, false);
+      const once = wasm.Preprocessor.fit(JSON.stringify(A.preprocessSteps(token)), X, 40, 926, study.axis);
+      const leaky = wasm.crossValidateModel("[]", "pls", once.transformed, study.cal.y, 40, 926, study.axis, folds, 10, true, false);
+      once.free();
+      const out = [maxAbs(page.cv.rmsecv, engine.rmsecv), maxAbs(page.cv.rmsecv, leaky.rmsecv)];
+      engine.free();
+      leaky.free();
+      return out;
+    });
+    check("Whittaker λ on the calibration rows: the page's curve is the engine's per-fold CV of the chain", Math.max(...gaps.map((g) => g[0])), 0);
+    check("... and differs from λ chosen once on all rows (> 1e-3 with noisy rows in one fold)", gaps.every((g) => g[1] > 1e-3) ? 0 : 1, 0);
+  }
+  // The outlier panel of a later chain is fitted.diagnostics() of the same pipeline.
+  for (const [token, model] of [["median(5)>vector(2)>whittaker(gcv,cal)>autoscale", "pcr"], ["linear>range(minmax)>mean(5)", "pls"]]) {
+    const page = A.analyze(wasm, study, { ...pageSettings, numComponents: 5, preprocess: token, model });
+    const fitted = await pipelineOf(token, null, model, 5).fit(cal);
+    const calDiag = await fitted.diagnostics();
+    const testDiag = await fitted.diagnostics(test);
+    const rel = (a, b) => Math.abs(a - b) / Math.max(1e-300, Math.abs(b));
+    const o = page.outliers;
+    check(
+      `${model.toUpperCase()} ${token}, 5 components: outlier panel = fitted.diagnostics()`,
+      Math.max(
+        ...calDiag.rows.flatMap((r, i) => [rel(o.t2[i], r.t2), rel(o.q[i], r.q), rel(o.dmodx[i], r.dmodx)]),
+        ...testDiag.rows.flatMap((r, i) => [rel(o.t2Test[i], r.t2), rel(o.qTest[i], r.q), rel(o.dmodxTest[i], r.dmodx)]),
+        rel(o.limits.t2, calDiag.limits.t2),
+        rel(o.limits.q, calDiag.limits.q),
+      ),
+      1e-9,
+    );
+    fitted.dispose();
+  }
 }
 console.log("");
 

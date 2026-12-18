@@ -4798,11 +4798,11 @@ await broken.close();
   const grid = (await checks(mc)).grid.data;
   const gridApi = await api(
     mc,
-    `const recipes = [[], [pw.snv()], [pw.msc()], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })], [pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.emsc({ order: 2 })], [pw.snv(), pw.standardScale()]];
-     const s = await pw.gridSearch(({ recipe, components }) => pw.pipeline(...recipes[recipe], pw.pls({ components, scale: false })), pw.parameterGrid({ components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], recipe: [0, 1, 2, 3, 4, 5, 6, 7] }), cal, { method: "venetian", folds: 5, blockSize: 1, refit: false });
+    `const recipes = [[], [pw.snv()], [pw.msc()], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })], [pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.emsc({ order: 2 })], [pw.snv(), pw.standardScale()], [pw.snv(), pw.whittaker({ lambda: "gcv", lambdaScope: "spectrum" })]];
+     const s = await pw.gridSearch(({ recipe, components }) => pw.pipeline(...recipes[recipe], pw.pls({ components, scale: false })), pw.parameterGrid({ components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], recipe: [0, 1, 2, 3, 4, 5, 6, 7, 8] }), cal, { method: "venetian", folds: 5, blockSize: 1, refit: false });
      return s.results.map((r) => [r.parameters.recipe, r.parameters.components, r.score]);`,
   );
-  check("checks: the preprocessing comparison = pw.gridSearch (8 chains x 1-10 LV)", [same(grid.results.map((r) => [r.recipe, r.components, r.score]), gridApi), grid.results.length], [true, 80]);
+  check("checks: the preprocessing comparison = pw.gridSearch (9 chains x 1-10 LV)", [same(grid.results.map((r) => [r.recipe, r.components, r.score]), gridApi), grid.results.length], [true, 90]);
   const lowestOf = (recipe) => gridApi.filter((r) => r[0] === recipe).reduce((a, b) => (b[2] < a[2] ? b : a));
   const d1 = lowestOf(3);
   const row = mc.locator('#grid-table tr[data-token="snv>sg(15,2,1)"]');
@@ -4816,7 +4816,8 @@ await broken.close();
   check(
     "checks: the comparison stays current after Apply (it does not depend on the preprocessing in use); the in-use row moved",
     [(await checks(mc)).grid.stale, await row.locator("td").first().textContent(), await row.locator("button").isDisabled(), await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled()],
-    [false, "SNV, 1st derivative (SG 15, order 2) (in use) · lowest", true, false],
+    // (The lowest RMSECV is SNV with Whittaker smoothing, the last chain.)
+    [false, "SNV, 1st derivative (SG 15, order 2) (in use)", true, false],
   );
   // While a newer fit is pending, nothing may be applied; an LV-only change leaves the comparison current.
   const pendingButtons = await mc.evaluate(() => {
@@ -4829,7 +4830,7 @@ await broken.close();
   check(
     "checks: Apply is disabled while the page refits newer settings, and back once the LV-only change is drawn",
     [pendingButtons, await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled(), (await checks(mc)).grid.stale],
-    [[true, true, true, true, true, true, true, true], false, false],
+    [[true, true, true, true, true, true, true, true, true], false, false],
   );
   await mc.selectOption("#lv", "auto");
 

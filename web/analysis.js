@@ -79,29 +79,69 @@ const rows = (flat, count, width) =>
 // ------------------------------------------------------------ preprocessing
 //
 // The page's preprocessing is one string, kept in the address, saved
-// analyses and blind records: "none", or up to one step from each of four
+// analyses and blind records: "none", or up to one step from each of five
 // slots joined by ">", always in this order:
 //
+//   spikes     hampel(window,k)            HampelFilter: odd window 3-21,
+//                                          threshold k 2-6 robust SDs
+//              median(window)              MedianFilter: odd window 3-21
 //   baseline   detrend(order)              PolynomialBaseline, order 1-3
 //              asls(1eK,p)                 AsLS, lambda 10^K (K 2-9), asymmetry p
 //              arpls(1eK)  airpls(1eK)     ArPLS, AirPLS, lambda 10^K (K 2-9)
 //              rubberband                  RubberbandBaseline
+//              linear                      LinearBaseline (line through the ends)
 //   scatter    snv  msc                    SNV, MSC (MSC learns its reference)
 //              emsc(order)                 EMSC, polynomial order 0-3 (learns its reference)
 //              rnv(percentile)             RNV
+//              band(start,end)             BandNormalizer: divide by the mean
+//                                          over start-end, in axis units
+//              peak(point)                 PeakNormalizer: divide by the value
+//                                          at the axis value nearest point
+//              vector(L)                   VectorNormalizer, L1 or L2 norm
+//              range(minmax)  range(max)   RangeNormalizer: to [0, 1], or
+//                                          divided by the maximum
 //   filter     sg(window,order,derivative) Savitzky-Golay: odd window 5-51,
 //                                          polynomial order 2-4, derivative 0-2
 //              nw(segment,gap,derivative)  Norris-Williams: odd segment and
 //                                          gap 3-31, derivative 1 or 2
+//              whittaker(1eK)              WhittakerFilter, lambda 10^K (K 0-8)
+//              whittaker(gcv|cv)           lambda chosen per spectrum by GCV or
+//                                          leave-one-out CV
+//              whittaker(gcv|cv,cal)       one lambda chosen on the calibration
+//                                          rows (refitted in every CV fold)
+//              mean(window)                MeanFilter: odd window 3-51
 //   scaling    autoscale  pareto           StandardScaler, ParetoScaler (learn
 //                                          from the calibration rows)
 //
-// e.g. "snv", "msc>sg(21,2,2)", "asls(1e5,0.01)>snv>sg(15,2,1)>autoscale".
+// e.g. "snv", "msc>sg(21,2,2)", "asls(1e5,0.01)>snv>sg(15,2,1)>autoscale",
+// "hampel(7,3)>linear>band(1100,1300)>whittaker(gcv)".
+//
+// Why this order. Spikes first: a cosmic-ray spike or a dead pixel is a
+// property of one measurement, and every later step spreads it (a baseline
+// fit bends towards it, SNV and the normalisations divide by statistics it
+// inflates, a smoother or derivative smears it over its window), so it is
+// removed while it is still a few points. Then the baseline, an additive
+// offset or curve, before the scatter correction and normalisations, whose
+// scale factors it would otherwise distort (detrend here precedes SNV,
+// unlike Barnes' SNV + detrend). The scatter correction or normalisation
+// before smoothing and derivatives, as before: the derivatives of a
+// normalised spectrum are normalised derivatives, while a band, peak or
+// vector norm of a derivative is near zero and meaningless. Scaling last,
+// on the variables that reach the model. Intensity conversion
+// (transmittance or reflectance to absorbance), which would come before
+// everything, is not offered: it describes the file rather than a choice
+// to compare (pw.convertIntensity in a script does it).
+//
+// Band and peak positions are axis values (nm on beer) checked against the
+// window the model uses (preprocessAxisProblem): a band or point outside
+// it is refused with that message, not moved.
+//
 // Every token of the first grammar ("none", "snv", "msc", "sg(w,2,d)" with
-// d 1-2, a scatter correction then a derivative) means what it always meant.
-// A step without its slot's options, a slot twice, slots out of order or an
-// option the page's controls cannot show is refused (null): a link or file
-// with one would otherwise change silently on the next click.
+// d 1-2, a scatter correction then a derivative) and of the first card
+// (four slots) means what it always meant. A step without its slot's
+// options, a slot twice, slots out of order or an option the page's
+// controls cannot show is refused (null): a link or file with one would
+// otherwise change silently on the next click.
 
 /** The choices the page offers, which the grammar accepts exactly. */
 export const PREPROCESS_CHOICES = Object.freeze({
@@ -113,19 +153,34 @@ export const PREPROCESS_CHOICES = Object.freeze({
   sgOrders: [2, 3, 4],
   sgWindow: [5, 51],
   nwSize: [3, 31],
+  spikeWindow: [3, 21],
+  hampelThresholds: [2, 3, 4, 5, 6],
+  whittakerExponents: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+  meanWindow: [3, 51],
+  vectorNorms: [1, 2],
+  // Band and peak positions: axis values below 1e6 in magnitude, at most four decimals.
+  positionLimit: 1e6,
+  positionDecimals: 4,
 });
 const C = PREPROCESS_CHOICES;
-/** Longer tokens are refused: the longest canonical one has under 50 characters. */
+/** Longer tokens are refused: the longest canonical one has under 100 characters (95 with every slot at its longest). */
 export const MAX_PREPROCESS_LENGTH = 100;
-const SLOTS = ["baseline", "scatter", "filter", "scaling"];
+const SLOTS = ["spikes", "baseline", "scatter", "filter", "scaling"];
 const odd = (v, [low, high]) => Number.isInteger(v) && v % 2 === 1 && v >= low && v <= high;
 const whole = (text) => (/^\d+$/.test(text) ? Number(text) : NaN);
+/** A band or peak position: a plain decimal (no exponent), |v| < 1e6, at most four decimals; NaN otherwise. */
+const position = (text) => {
+  if (!/^-?\d+(\.\d+)?$/.test(text)) return NaN;
+  const value = Number(text) + 0; // -0 is 0
+  const ok = Math.abs(value) < C.positionLimit && Number(value.toFixed(C.positionDecimals)) === value;
+  return ok ? value : NaN;
+};
 
 /** One part of a token: [slot, parsed step] or null. */
 function parsePart(part) {
   let m;
   if (part === "snv" || part === "msc") return ["scatter", { method: part }];
-  if (part === "rubberband") return ["baseline", { method: "rubberband" }];
+  if (part === "rubberband" || part === "linear") return ["baseline", { method: part }];
   if (part === "autoscale" || part === "pareto") return ["scaling", { method: part }];
   if ((m = /^detrend\((\d+)\)$/.exec(part))) {
     const order = whole(m[1]);
@@ -148,6 +203,36 @@ function parsePart(part) {
     const percentile = whole(m[1]);
     return C.rnvPercentiles.includes(percentile) ? ["scatter", { method: "rnv", percentile }] : null;
   }
+  if ((m = /^hampel\((\d+),(\d+)\)$/.exec(part))) {
+    const [window, threshold] = m.slice(1).map(whole);
+    return odd(window, C.spikeWindow) && C.hampelThresholds.includes(threshold) ? ["spikes", { method: "hampel", window, threshold }] : null;
+  }
+  if ((m = /^median\((\d+)\)$/.exec(part))) {
+    const window = whole(m[1]);
+    return odd(window, C.spikeWindow) ? ["spikes", { method: "median", window }] : null;
+  }
+  if ((m = /^band\(([-0-9.]+),([-0-9.]+)\)$/.exec(part))) {
+    const [start, end] = m.slice(1).map(position);
+    return Number.isFinite(start) && Number.isFinite(end) && start < end ? ["scatter", { method: "band", start, end }] : null;
+  }
+  if ((m = /^peak\(([-0-9.]+)\)$/.exec(part))) {
+    const point = position(m[1]);
+    return Number.isFinite(point) ? ["scatter", { method: "peak", point }] : null;
+  }
+  if ((m = /^vector\((\d+)\)$/.exec(part))) {
+    const norm = whole(m[1]);
+    return C.vectorNorms.includes(norm) ? ["scatter", { method: "vector", norm }] : null;
+  }
+  if ((m = /^range\((minmax|max)\)$/.exec(part))) return ["scatter", { method: "range", to: m[1] }];
+  if ((m = /^whittaker\(1e(\d+)\)$/.exec(part))) {
+    const lambda = whole(m[1]);
+    return C.whittakerExponents.includes(lambda) ? ["filter", { method: "whittaker", lambda }] : null;
+  }
+  if ((m = /^whittaker\((gcv|cv)(,cal)?\)$/.exec(part))) return ["filter", { method: "whittaker", lambda: m[1], scope: m[2] ? "calibration" : "spectrum" }];
+  if ((m = /^mean\((\d+)\)$/.exec(part))) {
+    const window = whole(m[1]);
+    return odd(window, C.meanWindow) ? ["filter", { method: "mean", window }] : null;
+  }
   if ((m = /^sg\((\d+),(\d+),(\d+)\)$/.exec(part))) {
     const [window, order, derivative] = m.slice(1).map(whole);
     const valid = odd(window, C.sgWindow) && C.sgOrders.includes(order) && order < window && derivative >= 0 && derivative <= 2;
@@ -162,12 +247,12 @@ function parsePart(part) {
 }
 
 /**
- * The token's parts, { baseline, scatter, filter, scaling }, each null or
+ * The token's parts, { spikes, baseline, scatter, filter, scaling }, each null or
  * { method, ...options }; null if the token is invalid.
  */
 export function parsePreprocess(token) {
   if (typeof token !== "string" || token.length > MAX_PREPROCESS_LENGTH) return null;
-  const chain = { baseline: null, scatter: null, filter: null, scaling: null };
+  const chain = { spikes: null, baseline: null, scatter: null, filter: null, scaling: null };
   if (token === "none") return chain;
   let previous = -1;
   for (const part of token.split(">")) {
@@ -186,7 +271,8 @@ export const isPreprocessToken = (token) => parsePreprocess(token) !== null;
 
 /**
  * The canonical spelling of a token (no leading zeros: "sg(015,2,1)" is
- * "sg(15,2,1)"), or null if it is invalid. The page keeps only canonical
+ * "sg(15,2,1)"; positions as JavaScript writes the number: "band(1100.50,01300)"
+ * is "band(1100.5,1300)"), or null if it is invalid. The page keeps only canonical
  * tokens, so one model has one key in the blind-mode log.
  */
 export function canonicalPreprocess(token) {
@@ -212,8 +298,23 @@ function partText(step) {
       return `sg(${step.window},${step.order},${step.derivative})`;
     case "nw":
       return `nw(${step.segment},${step.gap},${step.derivative})`;
+    case "hampel":
+      return `hampel(${step.window},${step.threshold})`;
+    case "median":
+    case "mean":
+      return `${step.method}(${step.window})`;
+    case "band":
+      return `band(${step.start},${step.end})`;
+    case "peak":
+      return `peak(${step.point})`;
+    case "vector":
+      return `vector(${step.norm})`;
+    case "range":
+      return `range(${step.to})`;
+    case "whittaker":
+      return typeof step.lambda === "number" ? `whittaker(1e${step.lambda})` : `whittaker(${step.lambda}${step.scope === "calibration" ? ",cal" : ""})`;
     default:
-      return step.method; // snv, msc, rubberband, autoscale, pareto
+      return step.method; // snv, msc, rubberband, linear, autoscale, pareto
   }
 }
 
@@ -234,20 +335,32 @@ export function preprocessCalls(token, ranges = null) {
   const chain = parsePreprocess(token);
   if (!chain) throw new Error(`Unknown preprocessing "${token}".`);
   const calls = [];
+  const k = chain.spikes;
+  if (k?.method === "hampel") calls.push({ fn: "hampel", options: { window: k.window, threshold: k.threshold } });
+  if (k?.method === "median") calls.push({ fn: "medianFilter", options: { window: k.window } });
   const b = chain.baseline;
   if (b?.method === "detrend") calls.push({ fn: "detrend", options: { order: b.order } });
   if (b?.method === "asls") calls.push({ fn: "asls", options: { lambda: 10 ** b.lambda, asymmetry: b.p } });
   if (b?.method === "arpls") calls.push({ fn: "arpls", options: { lambda: 10 ** b.lambda } });
   if (b?.method === "airpls") calls.push({ fn: "airpls", options: { lambda: 10 ** b.lambda } });
   if (b?.method === "rubberband") calls.push({ fn: "rubberband", options: null });
+  if (b?.method === "linear") calls.push({ fn: "linearBaseline", options: null });
   const s = chain.scatter;
   if (s?.method === "snv") calls.push({ fn: "snv", options: null });
   if (s?.method === "msc") calls.push({ fn: "msc", options: null });
   if (s?.method === "emsc") calls.push({ fn: "emsc", options: { order: s.order } });
   if (s?.method === "rnv") calls.push({ fn: "rnv", options: { percentile: s.percentile } });
+  if (s?.method === "band") calls.push({ fn: "bandNormalize", options: { start: s.start, end: s.end } });
+  if (s?.method === "peak") calls.push({ fn: "peakNormalize", options: { point: s.point } });
+  if (s?.method === "vector") calls.push({ fn: "vectorNormalize", options: { lNorm: s.norm } });
+  if (s?.method === "range") calls.push({ fn: "rangeNormalize", options: { useMin: s.to === "minmax" } });
   const f = chain.filter;
   if (f?.method === "sg") calls.push({ fn: "savgol", options: { window: f.window, polyOrder: f.order, derivative: f.derivative } });
   if (f?.method === "nw") calls.push({ fn: "norrisWilliams", options: { window: f.segment, gapSize: f.gap, derivative: f.derivative } });
+  if (f?.method === "whittaker") {
+    calls.push({ fn: "whittaker", options: typeof f.lambda === "number" ? { lambda: 10 ** f.lambda } : { lambda: f.lambda, lambdaScope: f.scope } });
+  }
+  if (f?.method === "mean") calls.push({ fn: "meanFilter", options: { window: f.window } });
   if (ranges?.length) calls.push({ fn: "selectRange", options: { ranges: ranges.map((r) => r.slice()) } });
   if (chain.scaling?.method === "autoscale") calls.push({ fn: "standardScale", options: null });
   if (chain.scaling?.method === "pareto") calls.push({ fn: "paretoScale", options: null });
@@ -261,6 +374,15 @@ const ENGINE = {
   arpls: (o) => ({ step: "ArPLS", Lambda: o.lambda }),
   airpls: (o) => ({ step: "AirPLS", Lambda: o.lambda }),
   rubberband: () => ({ step: "RubberbandBaseline" }),
+  linearBaseline: () => ({ step: "LinearBaseline" }),
+  hampel: (o) => ({ step: "HampelFilter", Window: o.window, Threshold: o.threshold }),
+  medianFilter: (o) => ({ step: "MedianFilter", Window: o.window }),
+  bandNormalize: (o) => ({ step: "BandNormalizer", Start: o.start, End: o.end }),
+  peakNormalize: (o) => ({ step: "PeakNormalizer", Point: o.point }),
+  vectorNormalize: (o) => ({ step: "VectorNormalizer", LNorm: o.lNorm }),
+  rangeNormalize: (o) => ({ step: "RangeNormalizer", UseMin: o.useMin }),
+  whittaker: (o) => ({ step: "WhittakerFilter", Lambda: o.lambda, ...(o.lambdaScope ? { LambdaScope: o.lambdaScope } : {}) }),
+  meanFilter: (o) => ({ step: "MeanFilter", Window: o.window }),
   snv: () => ({ step: "SNV" }),
   msc: () => ({ step: "MSC" }),
   emsc: (o) => ({ step: "EMSC", Order: o.order }),
@@ -293,6 +415,26 @@ function stepWords(step) {
       return `AirPLS baseline (λ 10${SUPERSCRIPT(step.lambda)})`;
     case "rubberband":
       return "rubber-band baseline";
+    case "linear":
+      return "linear baseline";
+    case "hampel":
+      return `Hampel despiking (window ${step.window}, k ${step.threshold} robust SD)`;
+    case "median":
+      return `median despiking (window ${step.window})`;
+    case "band":
+      return `band-normalised (${step.start}–${step.end})`;
+    case "peak":
+      return `peak-normalised (at ${step.point})`;
+    case "vector":
+      return `vector-normalised (L${step.norm})`;
+    case "range":
+      return step.to === "minmax" ? "range-normalised (min–max)" : "range-normalised (maximum)";
+    case "whittaker":
+      return typeof step.lambda === "number"
+        ? `smoothing (Whittaker λ 10${SUPERSCRIPT(step.lambda)})`
+        : `smoothing (Whittaker, λ by ${step.lambda.toUpperCase()}${step.scope === "calibration" ? " on the calibration rows" : " per spectrum"})`;
+    case "mean":
+      return `smoothing (moving mean ${step.window})`;
     case "emsc":
       return `EMSC (order ${step.order})`;
     case "rnv":
@@ -323,10 +465,58 @@ export function describePreprocess(token) {
 /** Whether the token is one the first grammar (before the preprocessing card) reads: a page from then can open it. */
 export function isFirstGrammarToken(token) {
   const chain = parsePreprocess(token);
-  if (!chain || chain.baseline || chain.scaling) return false;
+  if (!chain || chain.spikes || chain.baseline || chain.scaling) return false;
   if (chain.scatter && chain.scatter.method !== "snv" && chain.scatter.method !== "msc") return false;
   const f = chain.filter;
   return !f || (f.method === "sg" && f.order === 2 && f.derivative >= 1);
+}
+
+/**
+ * Whether the token is one the first preprocessing card (four slots, before
+ * the spike filters, the linear baseline, the normalisations, Whittaker and
+ * the moving mean) reads: a page from then can open it.
+ */
+export function isFirstCardToken(token) {
+  const chain = parsePreprocess(token);
+  if (!chain || chain.spikes) return false;
+  const later = { baseline: ["linear"], scatter: ["band", "peak", "vector", "range"], filter: ["whittaker", "mean"] };
+  return Object.entries(later).every(([slot, methods]) => !methods.includes(chain[slot]?.method));
+}
+
+const formatPosition = (value) => String(+value.toFixed(4));
+
+/**
+ * Why the token cannot be fitted on a window with axis `axis` (the axis
+ * values of the window's variables), or null: a band normalisation's band
+ * must lie inside the window and hold at least one of its variables, a
+ * peak normalisation's point must lie inside it. Positions are never moved
+ * to fit: the window changed, the step is refused with this message (`unit`
+ * names the axis unit in it, e.g. "nm").
+ */
+export function preprocessAxisProblem(token, axis, unit = "") {
+  const chain = parsePreprocess(token);
+  const s = chain?.scatter;
+  if (!s || (s.method !== "band" && s.method !== "peak") || !axis?.length) return null;
+  let low = Infinity;
+  let high = -Infinity;
+  for (const v of axis) {
+    low = Math.min(low, v);
+    high = Math.max(high, v);
+  }
+  const u = unit ? ` ${unit}` : "";
+  const window = `the window (${formatPosition(low)}–${formatPosition(high)}${u})`;
+  if (s.method === "peak") {
+    return s.point < low || s.point > high
+      ? `The peak normalisation point, ${s.point}${u}, lies outside ${window}: choose a point inside the window, or widen the window.`
+      : null;
+  }
+  if (s.start < low || s.end > high) {
+    return `The normalisation band ${s.start}–${s.end}${u} reaches outside ${window}: choose a band inside the window, or widen the window.`;
+  }
+  if (!Array.prototype.some.call(axis, (v) => v >= s.start && v <= s.end)) {
+    return `The normalisation band ${s.start}–${s.end}${u} holds no variable of ${window}: widen the band.`;
+  }
+  return null;
 }
 
 /** The page's regression models: PLS1 (the default) and PCR, as patworks.js names them for crossValidateModel. */
@@ -436,6 +626,8 @@ export function analyze(wasm, study, settings) {
   let X = raw;
   let XTest = selectColumns(study.test.X, first, last).data;
   const windowAxis = Float64Array.from(study.axis.subarray(first, last));
+  const axisProblem = preprocessAxisProblem(settings.preprocess, windowAxis, settings.axisUnit ?? "");
+  if (axisProblem) throw new Error(axisProblem);
   const calIds = (rows) => rows.map((i) => study.cal.ids?.[i] ?? `C${i + 1}`);
   lap("window");
 
