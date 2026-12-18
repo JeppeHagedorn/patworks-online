@@ -444,7 +444,9 @@ merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
 The *Sample diagnostics* card withholds the test references from its
-computation while they are hidden (see *Outliers*).
+computation while they are hidden (see *Outliers*). So does the *Calibration transfer* card,
+whose RMSEPs, once shown, are logged with the transfer (see *In the page:
+calibration transfer*).
 
 This is a record, not a lock: the data, the script cell and the browser
 console can still be used to compute test results. The log lives in the
@@ -983,6 +985,136 @@ Predictions agree with the NumPy reference (NIPALS PLS there, IKPLS here) to
 7·10⁻¹³ % Plato. SST below the primary RMSEP is chance on 20 test beers, not
 a better model. The transfer code adds about 55 kB to the WebAssembly module
 (DS, PDS and SST about 45 kB, the interpolators 10 kB).
+
+### In the page: calibration transfer
+
+The *Calibration transfer* card (below *Model checks*, closed until tapped;
+its module, `transfer-card.js`, loads then) applies the model on screen to a
+second instrument without writing code:
+
+1. **Secondary spectra.** *Open secondary spectra…* reads the formats of
+   *Open spectra…* through the same readers and checks (one CSV file, or
+   JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table); the
+   study on screen does not change. The files are attached to the script
+   cell as `files["secondary/<name>"]` (`secondary-2/`, … when a different
+   file of that name is already there, so the code never reads the primary's
+   `references.csv`), within *Attach files…*'s limits, and the code below
+   reads exactly those. The card holds one secondary file at a time: a new
+   one (or the example, or another study) replaces the previous one's
+   attachments and result. Spectra must be finite where they are used (inside
+   the window; everywhere to interpolate). Reference values are optional
+   (without them nothing is scored). Their column is compared with the
+   model's response: units are compared without spaces or case. When only
+   the name differs (`Extract` against `Original extract`), the units are
+   written differently (`%Plato`, `% plato`) or one side has no unit, they
+   are scored with a warning. When both units are given and differ
+   (`Density (g/L)`, `°P`), nothing is scored unless *Score anyway: … are the
+   same quantity* is ticked (off by default; it names both columns). The
+   transfer and the spectra export work either way, and a warning or that
+   choice is written into the result, the code (a comment) and the
+   predictions file (`reference_note`). A file none of whose ids is a
+   calibration sample of the model (outside its own test rows) is refused:
+   standards are paired by id. For beer, *Example: simulated second
+   instrument* builds the README's instrument above (1.5 nm shift, Gaussian
+   blur SD 1.2 channels, gain 0.97→1.03, +0.02; the calls of
+   `docs/SCRIPT_RECIPES.md`) for all 60 beers and sets the standards to
+   C1, C5, …, C37. If the secondary file holds the model's points (the
+   window), they are used as they are; the same points in the opposite order
+   (a wavenumber axis written high to low) have their columns reversed, which
+   changes no value, and the card says so. Otherwise the card offers *Interpolate
+   the secondary spectra onto the model's axis* (`pw.interpolateAxis`:
+   cubic, pchip or linear), never on its own, and says that this changes
+   the secondary data. Spectra whose range does not overlap the window are
+   refused, and so is a window that reaches beyond them (nothing is
+   extrapolated: narrow the window). Different axis units are refused, and
+   no interpolation is offered across them.
+2. **Transfer standards.** The default is every calibration sample of the
+   model (the window's rows without the excluded ones) that the secondary
+   file also holds outside its test rows. *Kennard–Stone: k of them* runs
+   `pw.selectSamples(cal, { count: k, method: "kennard-stone", included })`
+   on the primary spectra of the window as measured, without the model's
+   excluded variable ranges (`steps: [pw.selectRange(…)]`) and without
+   preprocessing. This is the library's way of picking samples that span the
+   data. It takes the extreme samples first and uses no reference value.
+   *These ids* takes a typed list: one id per line when there are several
+   lines and none holds a comma, semicolon or tab (ids may hold spaces);
+   otherwise ids are separated by commas, semicolons, tabs (a row pasted
+   from a spreadsheet) or new lines, and a quoted id (`"C1, rerun"`) keeps
+   its comma. A refusal lists the ids as read, each quoted. The count is shown as the choice changes.
+3. **Method.** DS (`backgroundCorrection`), PDS (`windowLength`,
+   `numComponents`, `poolingWindow` for double-window PDS) or SST
+   (`numComponents`), with the library's names and defaults. Options and
+   standards are checked by the library, and its errors are shown as they
+   come (`COMPONENTS_UNAVAILABLE` for SST with 4 components on 3
+   standards, `INVALID_OPTION` for an even pooling window).
+4. **Results.** *Run the transfer* fits the page's model (preprocessing,
+   window, excluded variables, PLS or PCR and its count, as *Reproduce this
+   analysis from code* writes it) on the primary's calibration rows, the
+   transfer on the standards, and predicts every secondary spectrum before
+   and after the transfer. All of this runs in a worker (`transfer-worker.js`),
+   so the page stays usable, and *Stop* ends a run at once. The table gives
+   RMSEP and bias (`pw.evaluate`) for the page's test set on the primary,
+   the secondary as measured, and the secondary after the transfer. The
+   scored secondary samples are its test rows with a reference value, or,
+   if it has none, every row with one that is not a standard (the card says
+   when these are rows the model was fitted on, so not an independent test;
+   an excluded sample is not one of them). For beer's simulated instrument the table is the README's above:
+   0.7922; 4.7086; 0.7474 (DS with background correction), 0.7485
+   (PDS W = 7, 2 components), 0.3964 (SST, 4 components). The card labels
+   all of it as transfer on standards and repeats that a transferred RMSEP
+   below the primary's on 20 samples is chance, not a better model. A plot
+   shows one standard as the primary, the secondary and the transfer
+   (dashed) see it.
+5. **Code, staleness.** The equivalent `pw.*` code (*Copy code*) makes the
+   same calls with the ids resolved. A result is tied to the model, the
+   secondary file and the settings it was run with. When any of them
+   changes, the result is kept but marked stale and cannot be exported
+   until it is run again.
+6. **Export.** *Transferred secondary spectra (CSV)* writes every secondary
+   spectrum after the transfer, on the model's axis, in the layout
+   `pw.datasets.fromCSV` reads (`id`, `role`, a group column if any, the
+   reference column, then one column per axis value). Ids that a spreadsheet
+   would take for a formula get the leading apostrophe of *Export*.
+   *Secondary predictions (CSV)* has `id`, `role`, `standard`, `scored`
+   (1 or 0), `measured<unit>`, `predicted_untransferred<unit>`,
+   `predicted_transferred<unit>`, `residual_untransferred<unit>` and
+   `residual_transferred<unit>` (predicted − measured) and `reference_note`
+   (what the secondary's reference column is, when it is not plainly the
+   model's response). The file names are
+   those of *Export* with `-transfer-<method>-<n>std-spectra` or
+   `-predictions`. When the reference values are not scored (another unit,
+   not confirmed), the predictions file leaves `measured` and the residuals
+   empty; the spectra file always keeps the secondary's own reference column
+   under its own name.
+
+**Blind mode.** The worker never receives a test reference or any secondary
+reference value. The primary test rows and the secondary spectra are sent
+with their references replaced by NaN, and the worker only fits (on the
+calibration rows, whose references the fit needs) and predicts. The
+standards are calibration samples chosen by id, list or Kennard–Stone on
+spectra, so no reference value decides them. RMSEP is computed in the page
+only when it may be shown. A secondary row counts as a test row when its
+role is test or its id is not a calibration sample of the study. While the
+page hides test results, the primary test RMSEP and any secondary RMSEP over
+such a row show "hidden (blind)", and are not computed. The exports leave
+those rows' reference, measured and residual cells empty (predictions stay,
+as in the page's predictions file). Once shown (locked, or blind mode
+switched off while the log runs), the result is logged as the page logs its
+test results: "seen after locking" (or "seen without locking"), with the
+model and the transfer in the entry (`Calibration transfer to …, DS
+(background correction), 10 standards, RMSEP on 20: <model>`) and a key that
+is the model's key followed by `|transfer:` and a digest of the transfer. It
+is logged once per transfer after each lock. Such an entry does not make the
+page log the same model again; a page from before the card does, which only
+adds an entry. The entries use the log's existing kinds, so an older page
+keeps them.
+
+**Not saved.** The secondary spectra, the settings and the results are not
+written into saved analyses (*Save analysis* is unchanged, so files open as
+before in older and newer pages). After a reload, open the secondary file
+again and run the transfer. A secondary file is not part of the study's
+digest, so a saved analysis could not check that it is the same file, and
+adding it would need a new file version.
 
 `patworks.io.FeatureSchema` is not ported: it checks that new spectra have
 the calibration axis, column order and units (or reorders named columns) and
@@ -2192,7 +2324,7 @@ R²). *Open analysis…* restores it, refits, and reports whether every saved
 prediction still matches, naming both builds if they differ, and lists any
 setting it ignored as invalid. A file made from another revision of the data
 is refused, and so is one whose settings cannot be fitted (nothing changes).
-An opened script is not run until you press *Run*. The blind-mode log and the
+An opened script is not run until you press *Run*. The *Calibration transfer* card's secondary spectra and results are not saved (see *In the page: calibration transfer*). The blind-mode log and the
 curation log of a file are merged with the browser's; they only grow.
 
 The file (`"schema": "patworks.analysis"`):
@@ -2455,7 +2587,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

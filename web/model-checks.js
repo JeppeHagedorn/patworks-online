@@ -630,9 +630,11 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     }
     shownKey = key;
     syncRechoose();
-    $("checks-model").textContent = model
+    // Written only when it changes (it is a live region).
+    const said = model
       ? `Checks the model on screen: ${model.text}; ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns}${model.lvAuto ? ` (${model.model === "pcr" ? "principal components" : "latent variables"}: lowest RMSECV)` : ""}.`
       : "";
+    if ($("checks-model").textContent !== said) $("checks-model").textContent = said;
     if (!running) busy(false);
     render();
   }

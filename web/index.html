@@ -396,6 +396,89 @@
     </details>
   </section>
 
+  <!-- Calibration transfer card (transfer-card.js, loaded when first opened) -->
+  <section class="card wide checks-card transfer-card" id="transfer-card" aria-labelledby="transfer-title">
+    <details id="transfer-panel">
+      <summary><span class="checks-title" id="transfer-title">Calibration transfer</span> <span class="checks-sub">the model on a second instrument · DS · PDS · SST</span></summary>
+      <div class="checks-body">
+        <p class="hint">The model on screen, calibrated on this study's instrument (the <em>primary</em>), predicting spectra of a <em>secondary</em> instrument once they are mapped into the primary's space. The map is learnt from <strong>transfer standards</strong>: calibration samples measured on both instruments, paired by id. Every number comes from <code>patworks.js</code> in a worker (the code below makes the same calls); a result stays tied to the model and settings it was run with and is marked stale when they change. Not kept in saved analyses: open the secondary file again after reloading.</p>
+        <p class="checks-model" id="transfer-model" aria-live="polite"></p>
+
+        <section class="mcheck" aria-labelledby="transfer-secondary-title">
+          <h3 id="transfer-secondary-title">1. Secondary spectra</h3>
+          <div class="row check-controls">
+            <input type="file" id="transfer-open" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream" aria-describedby="transfer-open-hint">
+            <label class="button" for="transfer-open" id="transfer-open-label">Open secondary spectra…</label>
+            <button type="button" id="transfer-example" hidden>Example: simulated second instrument</button>
+          </div>
+          <p class="hint" id="transfer-open-hint">The formats of Open spectra… (a CSV file, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table), read the same way. Ids must be the primary's ids for the transfer standards (C1, C2, … for beer); reference values are optional (without them nothing is scored).</p>
+          <p class="code-status" id="transfer-file-status" aria-live="polite"></p>
+          <label class="check check-option" for="transfer-same-response" id="transfer-same-response-label" hidden><input type="checkbox" id="transfer-same-response"> <span id="transfer-same-response-text">Score anyway: these are the same quantity</span></label>
+          <div id="transfer-axis" hidden>
+            <label class="check check-option" for="transfer-interpolate" id="transfer-interpolate-label"><input type="checkbox" id="transfer-interpolate" aria-describedby="transfer-axis-note"> Interpolate the secondary spectra onto the model's axis</label>
+            <label class="inline" for="transfer-interp-method" id="transfer-interp-method-label">Interpolation
+              <select id="transfer-interp-method"><option value="cubic" selected>cubic spline (not-a-knot)</option><option value="pchip">pchip</option><option value="linear">linear</option></select>
+            </label>
+            <p class="hint" id="transfer-axis-note"></p>
+          </div>
+        </section>
+
+        <section class="mcheck" aria-labelledby="transfer-standards-title">
+          <h3 id="transfer-standards-title">2. Transfer standards</h3>
+          <div class="row check-controls">
+            <label class="inline" for="transfer-std-mode">Standards
+              <select id="transfer-std-mode"><option value="all" selected>Every common id</option><option value="ks">Kennard–Stone: k of them</option><option value="list">These ids</option></select>
+            </label>
+            <label class="inline" for="transfer-std-count" id="transfer-std-count-label" hidden>k <input type="number" id="transfer-std-count" min="1" step="1" value="10" inputmode="numeric"></label>
+            <label class="inline transfer-ids" for="transfer-std-ids" id="transfer-std-ids-label" hidden>Ids <textarea id="transfer-std-ids" rows="2" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="C1, C5, C9 (or one id per line)"></textarea></label>
+          </div>
+          <p class="hint" id="transfer-std-note"></p>
+        </section>
+
+        <section class="mcheck" aria-labelledby="transfer-method-title">
+          <h3 id="transfer-method-title">3. Method</h3>
+          <div class="row check-controls">
+            <label class="inline" for="transfer-method">Method
+              <select id="transfer-method"><option value="DirectStandardization">DS: direct standardization</option><option value="PiecewiseDirectStandardization" selected>PDS: piecewise direct standardization</option><option value="SpectralSpaceTransform">SST: spectral space transformation</option></select>
+            </label>
+            <label class="check check-option" for="transfer-ds-bg" data-method="DirectStandardization"><input type="checkbox" id="transfer-ds-bg"> backgroundCorrection</label>
+            <label class="inline" for="transfer-pds-window" data-method="PiecewiseDirectStandardization">windowLength (half-width) <input type="number" id="transfer-pds-window" min="1" step="1" value="25" inputmode="numeric"></label>
+            <label class="inline" for="transfer-pds-components" data-method="PiecewiseDirectStandardization">numComponents <input type="number" id="transfer-pds-components" min="1" step="1" value="2" inputmode="numeric"></label>
+            <label class="inline" for="transfer-pds-pooling" data-method="PiecewiseDirectStandardization">poolingWindow (odd; 1: none) <input type="number" id="transfer-pds-pooling" min="1" step="2" value="1" inputmode="numeric"></label>
+            <label class="inline" for="transfer-sst-components" data-method="SpectralSpaceTransform">numComponents <input type="number" id="transfer-sst-components" min="1" step="1" value="2" inputmode="numeric"></label>
+          </div>
+          <p class="hint" id="transfer-method-note"></p>
+          <div class="row check-controls">
+            <button type="button" id="transfer-run" class="primary" disabled>Run the transfer</button>
+            <button type="button" id="transfer-stop" disabled>Stop</button>
+          </div>
+          <p class="code-status" id="transfer-status" aria-live="polite"></p>
+          <p class="code-status" id="transfer-progress"></p>
+        </section>
+
+        <section class="mcheck" id="transfer-results" aria-labelledby="transfer-results-title">
+          <h3 id="transfer-results-title">4. Results: transfer on standards</h3>
+          <p class="check-stale" id="transfer-stale" role="status" hidden></p>
+          <div id="transfer-result" hidden>
+            <div class="table-scroll"><table id="transfer-table"></table></div>
+            <p class="check-text" id="transfer-text" aria-live="polite"></p>
+            <p class="hint" id="transfer-caveat"></p>
+            <div class="row check-controls">
+              <label class="inline" for="transfer-standard">Standard
+                <select id="transfer-standard"></select>
+              </label>
+            </div>
+            <canvas id="chart-transfer" class="chart short" role="img" aria-label="One transfer standard measured on the primary, on the secondary, and the secondary after the transfer"></canvas>
+            <p class="legend"><span><i class="key key-1"></i>Primary</span><span><i class="key key-2"></i>Secondary, as measured</span><span><i class="key key-3"></i>Secondary after the transfer (dashed)</span></p>
+            <p class="row export check-controls"><button type="button" id="transfer-download-spectra">Transferred secondary spectra (CSV)</button><button type="button" id="transfer-download-predictions">Secondary predictions (CSV)</button></p>
+            <p class="code-status" id="transfer-export-status" aria-live="polite"></p>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="transfer-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="transfer-code"></code></pre></details>
+        </section>
+      </div>
+    </details>
+  </section>
+
   <section class="card wide script-card" aria-labelledby="script-title">
     <div class="card-head">
       <div>
