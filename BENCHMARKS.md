@@ -279,6 +279,7 @@ the Krylov PCA route:
 | one module, opt-level 3 (main) | 1,270,705 | 481,321 | 370,028 | 244,246 |
 | **start ("s", shared sorts)** | **562,013** | **211,010** | **174,273** | **111,995** |
 | extras ("s", shared sorts) | 975,080 | 350,309 | 282,021 | 200,551 |
+| extras with SIMCA, k-NN and discriminant analysis | 1,037,416 | 370,121 | 297,208 | 237,138 |
 
 Before that merge, an extras module without the monitoring models measured
 871,622 bytes against 945,458: a third module for monitoring would save its
