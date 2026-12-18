@@ -6024,6 +6024,36 @@ await broken.close();
     [true, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", "median", "1100", "1300", "calibration"],
   );
 
+  // Version 4 names the features it needs; a page refuses a file that needs one it does not know, one
+  // without the list, and one whose model or preprocessing it cannot read (an earlier build, such as an
+  // offline copy, must not fit another model in their place).
+  {
+    const before = await token();
+    const { requires: _requires, ...withoutRequires } = laterFile;
+    const statuses = [
+      await openLater({ ...laterFile, requires: ["later-preprocessing", "classes"] }, "needs-more.json"),
+      await openLater(withoutRequires, "no-requires.json"),
+      await openLater({ ...laterFile, settings: { ...laterFile.settings, model: "plsda" } }, "unknown-model.json"),
+      await openLater({ ...laterFile, settings: { ...laterFile.settings, preprocess: "median(5)>quantum(3)" } }, "unknown-step.json"),
+      // "split" is a feature this page knows: a file naming it without carrying a split is refused for that, not as unknown.
+      await openLater({ ...laterFile, requires: ["later-preprocessing", "split"] }, "split-named.json"),
+    ];
+    check(
+      "prep later: a version-4 file lists what it needs (requires), and a file needing an unknown feature, lacking the list, or with an unreadable model or chain is refused, nothing changed",
+      [
+        laterFile.requires,
+        Object.hasOwn(cardFile, "requires"),
+        /needs a newer version of this page: it uses classes\./.test(statuses[0]),
+        /without the list of features it needs/.test(statuses[1]),
+        /cannot read its model \("plsda"\)/.test(statuses[2]),
+        /cannot read its preprocess/.test(statuses[3]),
+        /it requires a split but carries none/.test(statuses[4]),
+        await token(),
+      ],
+      [["later-preprocessing"], false, true, true, true, true, true, before],
+    );
+  }
+
   // A band outside the window: refused with the reason, the card marks it, a wider window fits it again.
   const fitted = await ls.evaluate(() => globalThis.patworksPage.numbers().rmsecv);
   await ls.fill("#window-from", "1200");
@@ -6958,10 +6988,10 @@ await broken.close();
   check(
     "split final: refused: a split not listed in requires, a version 4 file without requires, an unknown requirement, an unreadable model",
     [
-      /it carries a split but does not list it among what it requires/.test(await opened("no-split-required.json", { ...saved, requires: [] })),
-      /does not say what it needs/.test(await opened("no-requires.json", (({ requires, ...rest }) => rest)(saved))),
-      /needs “classes”, which this page does not have/.test(await opened("classes.json", { ...saved, requires: ["split", "classes"] })),
-      /its model cannot be read by this page/.test(await opened("bad-model.json", { ...saved, settings: { ...saved.settings, model: "plsda" } })),
+      /it carries a split but does not list it among what it requires/.test(await opened("no-split-required.json", { ...saved, requires: ["later-preprocessing"] })),
+      /without the list of features it needs/.test(await opened("no-requires.json", (({ requires, ...rest }) => rest)(saved))),
+      /needs a newer version of this page: it uses classes\./.test(await opened("classes.json", { ...saved, requires: ["split", "classes"] })),
+      /cannot read its model \("plsda"\)/.test(await opened("bad-model.json", { ...saved, settings: { ...saved.settings, model: "plsda" } })),
       (await splitOf(f)).key,
     ],
     [true, true, true, true, second.key],
