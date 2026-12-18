@@ -267,7 +267,7 @@ pub fn checked_covariance(a: &Mat, name: &str, tolerance: f64) -> Result<Mat> {
 /// Upper Cholesky factor `U` with `S = U'U`, or `None` when `S` is not
 /// positive definite (a pivot that is not positive), as MATLAB's `chol`.
 #[inline(never)]
-fn cholesky_upper(s: &Mat) -> Option<Mat> {
+pub(crate) fn cholesky_upper(s: &Mat) -> Option<Mat> {
     let n = s.rows;
     let mut u = Mat::zeros(n, n);
     for j in 0..n {

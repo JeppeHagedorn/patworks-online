@@ -36,6 +36,9 @@
 //! | [`plsda`] | `+patworks/+classification/PLSDA.m`                         |
 //! | [`plsda_search`] | `+patworks/+modelSelection/plsdaPathSearch.m`        |
 //! | [`class_metrics`] | `+patworks/+metrics` classification metrics and report |
+//! | [`simca`] | `+patworks/+classification/SIMCA.m`                        |
+//! | [`knn`]   | `+classification/KNN.m`, `+regression/KNN.m`, `internal/neighbor{Space,Search}.m` |
+//! | [`discriminant`] | `+classification/DiscriminantAnalysis.m`, `internal/shrinkCovariance.m` |
 //! | [`bias_correction`] | `+regression/{BiasCorrectedRegressor,correctBias}.m` |
 //! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
 //! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
@@ -54,6 +57,7 @@ pub mod bias_correction;
 pub mod class_metrics;
 pub mod control_chart;
 pub mod cv;
+pub mod discriminant;
 pub mod error;
 pub mod feature_selection;
 pub mod fold_pls_selector;
@@ -62,6 +66,7 @@ pub mod interpolate;
 pub mod interval_pls;
 pub mod json;
 pub mod kalman;
+pub mod knn;
 pub mod krylov;
 pub mod latent_diagnostics;
 pub mod linear;
@@ -85,6 +90,7 @@ pub mod regression_statistics;
 pub mod sample_diagnostics;
 pub mod search;
 pub mod selection;
+pub mod simca;
 pub mod snv;
 pub mod sort;
 pub mod specfun;
