@@ -444,7 +444,11 @@ merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
 The *Sample diagnostics* card withholds the test references from its
-computation while they are hidden (see *Outliers*).
+computation while they are hidden (see *Outliers*). A calibration/test split
+chosen in the page has its own blind state and log, starts blind by default,
+and a change of split once test results were seen is logged as "split
+changed after test results were seen" (see *In the page: choosing the
+split*).
 
 This is a record, not a lock: the data, the script cell and the browser
 console can still be used to compute test results. The log lives in the
