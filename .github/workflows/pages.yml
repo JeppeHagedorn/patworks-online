@@ -87,6 +87,8 @@ jobs:
         run: node tools/check_monitoring.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
+      - name: docs/PORTING.md agrees with itself and the public API
+        run: node tools/check_porting.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
       - name: Page in Chromium, desktop and emulated iPad

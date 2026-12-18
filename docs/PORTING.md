@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 72 not yet scheduled, 10 planned, 48 not planned for the browser, 26 later, 66 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -156,9 +156,9 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
 | `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
-| `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
-| `intervalSteps` | not yet scheduled | medium | easy |  |
-| `multiIntervalPLSSearch` | planned, batch 4 | high | moderate | Model-selection workflows |
+| `intervalPLSSearch` | partly ported | high | easy | JS `pw.intervalPLSSearch` (the page's Model checks card uses it): windows of `Width`/`Step` or `PhysicalIntervals`, mandatory and excluded features, preprocessing fitted per fold on the full spectrum (`steps`, `preprocessingCandidates`), counts from one coefficient path, any regression scoring, pooled or mean-fold, ErrorAction, refit; exact IKPLS fits (no batched engines); fold ids only (no partial `Splits`), no `SampleWeights`, callback scoring, `NJobs`, PLS options other than `Scale`, `Work`/`Execution` reports, `Groups` leakage check (a warning) |
+| `intervalSteps` | ported | medium | easy | JS `pw.intervalSteps`: one `selectFeatures` step per window (one or several widths, steps, `physicalIntervals`, mandatory and excluded features), 0-based variables |
+| `multiIntervalPLSSearch` | partly ported | high | moderate | JS `pw.multiIntervalPLSSearch` (the page's Model checks card uses it): forward, backward and exhaustive combinations, `MinIntervals`/`MaxIntervals`, `ImprovementTolerance`, `StopOnNoImprovement`, `MaxCandidates`, refit; no `Strategy="genetic"` (MATLAB `randperm` stream: `NOT_PORTED`); otherwise the limits of `intervalPLSSearch` |
 | `nestedValidate` | partly ported | high | easy | JS `pw.nestedValidate` with any search callback; outer folds from split options; groups kept at both levels (default inner: leave one group out); no `InnerSplitsFcn`, inner `Labels`/`FoldIDs`; inner k-fold on the port's stream |
 | `nextReferenceSample` | not yet scheduled | medium | easy |  |
 | `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
