@@ -64,21 +64,29 @@ export function studyFromDataset(dataset) {
  */
 export const oneLine = (text) => String(text ?? "").replace(/[\r\n\u2028\u2029\u0085\u000b\u000c]+/g, " ");
 
-/** Text with the minus sign U+2212 (as typeset text writes negative numbers, and as the page shows them) as "-". */
-export const asciiMinus = (text) => String(text ?? "").replace(/\u2212/g, "-");
+/**
+ * Text with the minus signs people type or paste as "-": U+2212 (as typeset
+ * text writes negative numbers, and as the page shows them), the en dash
+ * U+2013 (what some keyboards and word processors make of "-"), and the
+ * small and full-width hyphen-minus U+FE63, U+FF0D.
+ */
+const MINUS_SIGNS = /[\u2212\u2013\ufe63\uff0d]/g;
+export const asciiMinus = (text) => String(text ?? "").replace(MINUS_SIGNS, "-");
 
 /**
- * Let a number field (<input type="number">) take the minus sign U+2212,
- * typed or pasted, as "-". Without this, Chromium drops the sign from the
- * text inserted (a pasted "−5" becomes 5) and Safari leaves the field's
- * value empty. The text is rewritten before the field sees it (beforeinput,
- * then insertText, which keeps the undo history). Text fields keep what was
- * typed: read them with asciiMinus.
+ * Let a number field (<input type="number">) take those minus signs, typed
+ * or pasted, as "-". Without this, Chromium drops the sign from the text
+ * inserted (a pasted "−5" becomes 5) and Safari leaves the field's value
+ * empty. The text is rewritten before the field sees it (beforeinput, then
+ * insertText, which keeps the undo history). Text being composed (an input
+ * method) and text dropped (whose drop point a number field does not give)
+ * are left alone. Text fields keep what was typed: read them with asciiMinus.
  */
 export function acceptMinusSign(input) {
   input.addEventListener("beforeinput", (event) => {
+    if (input.type !== "number" || !["insertText", "insertFromPaste", "insertReplacementText"].includes(event.inputType)) return;
     const text = event.data ?? event.dataTransfer?.getData("text/plain") ?? null;
-    if (input.type !== "number" || !text || !text.includes("\u2212") || !/^insert/.test(event.inputType ?? "insert")) return;
+    if (!text || asciiMinus(text) === text) return;
     event.preventDefault();
     document.execCommand?.("insertText", false, asciiMinus(text));
   });

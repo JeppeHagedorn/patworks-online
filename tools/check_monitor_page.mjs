@@ -805,7 +805,11 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await mn.goto(`${origin}/monitor.html`);
   await ready(mn);
   const typed = [];
-  for (const id of ["blend-from", "blend-to", "cal-from", "cal-to"]) {
+  const fields = ["blend-from", "blend-to", "cal-from", "cal-to", "batch-from", "batch-to", "chart-setpoint"];
+  // Every number field without a minimum of 0 or more takes negatives: those above, and no other.
+  const negatives = await mn.evaluate(() => [...document.querySelectorAll('input[type="number"]')].filter((f) => !(f.min !== "" && Number(f.min) >= 0)).map((f) => f.id));
+  check("minus: the number fields that take negative values are the window ends and the set point", negatives.slice().sort(), fields.slice().sort());
+  for (const [k, id] of fields.entries()) {
     await mn.evaluate((i) => {
       const field = document.getElementById(i);
       field.disabled = false;
@@ -813,10 +817,11 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
       field.value = "";
       field.focus();
     }, id);
-    await mn.keyboard.insertText("\u22125.5");
+    // U+2212, the en dash and the full-width minus in turn.
+    await mn.keyboard.insertText(`${["\u2212", "\u2013", "\uff0d"][k % 3]}5.5`);
     typed.push(await mn.inputValue(`#${id}`));
   }
-  check("minus: the window fields take −5.5 (U+2212) as -5.5", typed, ["-5.5", "-5.5", "-5.5", "-5.5"]);
+  check("minus: those fields take −5.5 (U+2212, en dash, full-width minus) as -5.5", typed, fields.map(() => "-5.5"));
   await mn.close();
 }
 

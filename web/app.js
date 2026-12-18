@@ -891,10 +891,10 @@ const heldRecord = () => ({
  * generation (a removal or summary made in another tab) replaces the page's,
  * except the page's own entries that were never stored, which it adds.
  */
-function combine(stored, held, { storedBlind = false } = {}) {
+function combine(stored, held, { storedBlind = false, studyKey = info().key } = {}) {
   if (!stored) return held;
   if (stored.generation > held.generation) {
-    return { ...stored, exposures: mergeLogs(stored.exposures, unstoredOwn(held.exposures)), curation: mergeCurationLogs(stored.curation, unstoredOwn(held.curation)) };
+    return { ...stored, exposures: mergeLogs(stored.exposures, unstoredOwn(held.exposures, studyKey)), curation: mergeCurationLogs(stored.curation, unstoredOwn(held.curation, studyKey)) };
   }
   if (stored.generation < held.generation) return { ...held, version: stored.version };
   const blind = storedBlind ? stored : held;
@@ -1046,11 +1046,33 @@ async function withStudyLock(studyKey, fn) {
 const hasLocks = () => Boolean(navigator.locks?.request);
 const NO_LOCKS = "This browser lacks Web Locks; summarising and removing copied entries are unavailable here (without them another tab's entries could be lost).";
 
-/** saveNow, in its turn. */
+/**
+ * saveNow, in its turn. What is to be stored is taken when this is called:
+ * if another study is on screen by the time the study's lock is held (a
+ * switch right after a Lock, an exclusion or a result shown), that record
+ * is still stored, under its own key (saveHeld), never dropped.
+ */
 function saveLogs() {
   if (holdWrites || !study?.info) return Promise.resolve(false);
   const studyKey = info().key;
-  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : false));
+  const held = { ...heldRecord(), exposures: state.exposures.slice(), curation: state.curationLog.slice() };
+  const name = info().recordName ?? info().name ?? null;
+  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, held, name)));
+}
+
+/**
+ * Store a study's record as this page held it when its write was asked for,
+ * once another study is on screen: merged with what is stored (a union, as
+ * saveNow), under that study's key. Its blind state is the page's as it was
+ * then. (Opening a saved analysis holds the writes of the study it opens,
+ * not of one left before.) Call with that study's lock held.
+ */
+function saveHeld(studyKey, held, name) {
+  const stored = readRecord(studyKey, { fresh: true });
+  if (!outdated && sameAsStored(stored, combine(stored, held, { studyKey }))) return true;
+  const next = writeMerged((latest) => ({ ...combine(latest, held, { studyKey }), ...(name ? { name } : {}) }), studyKey);
+  showStorageWarning();
+  return Boolean(next);
 }
 
 function saveNow() {
@@ -1476,10 +1498,11 @@ function recordExposure() {
 
 function lockAndReveal() {
   if (outdated) return;
+  const wasHidden = testHidden();
   state.revealed = true;
   logExposure("locked");
   update();
-  resumeSplitAfterUnblind(); // split section
+  if (wasHidden) resumeSplitLater(); // split section
 }
 
 /**
@@ -1493,6 +1516,7 @@ function concealOutputs() {
 }
 
 function setBlind(on) {
+  let wasHidden = false;
   if (on) {
     state.blind = true;
     state.audit = true;
@@ -1501,12 +1525,14 @@ function setBlind(on) {
     saveExposures();
     concealOutputs();
   } else {
-    if (testHidden()) logExposure("blind mode switched off");
+    // Only a change that unblinds (logged here) can bring back a split that waited for it.
+    wasHidden = testHidden();
+    if (wasHidden) logExposure("blind mode switched off");
     state.blind = false;
     saveExposures();
   }
   update();
-  if (!on) resumeSplitAfterUnblind(); // split section
+  if (wasHidden) resumeSplitLater(); // split section
 }
 
 function updateBlind() {
@@ -3714,9 +3740,19 @@ function settingsFromAddress() {
 /**
  * Run it here: run the code shown in the code panel, as it is shown, in a
  * worker (runShownCode, script-cell.js; never on the page), and compare its
- * results with the plots.
+ * results with the plots. One run at a time: the button waits for it.
  */
 async function runCode() {
+  if ($("code-run").disabled) return;
+  $("code-run").disabled = true;
+  try {
+    await runCodeOnce();
+  } finally {
+    $("code-run").disabled = false;
+  }
+}
+
+async function runCodeOnce() {
   const status = $("code-status");
   status.className = "code-status";
   if (!result) {
@@ -3759,11 +3795,11 @@ async function runCode() {
     // The split's test rows are the page's test rows, and the code's.
     const splitSame = !split || (JSON.stringify(testIds) === JSON.stringify(split.testIds) && (!evaluation || JSON.stringify(evaluation.rows.map((row) => row.id)) === JSON.stringify(split.testIds)));
     let worst = 0;
-    // Both without a value, or both with the same one; arrays of different lengths differ.
+    // Both without a value, or both the same (equal infinities too); arrays of different lengths differ.
     const compare = (a, b) => {
       if (a.length !== b.length) worst = Infinity;
       for (let i = 0; i < Math.min(a.length, b.length); i++) {
-        worst = Number.isNaN(a[i]) && Number.isNaN(b[i]) ? worst : Math.max(worst, Math.abs(a[i] - b[i]) || (Number.isNaN(a[i] - b[i]) ? Infinity : 0));
+        worst = Math.max(worst, a[i] === b[i] || (Number.isNaN(a[i]) && Number.isNaN(b[i])) ? 0 : Math.abs(a[i] - b[i]) || Infinity);
       }
     };
     compare(cv.predictions.values, includedValues(shown.cv.outOfFold[lv - 1], shown));
@@ -6314,7 +6350,7 @@ async function resumeSplitAfterUnblind() {
   try {
     // The unblinding is stored in the file's record first (its write waits for the record's lock and is
     // dropped once another study is on screen): if it cannot be stored, the page stays on the file's roles.
-    if (!(await saveLogs()) || outdated || info().key !== base.info.key || fileRecordHidden(base.info.key) || !activeSplitStudy(base)) return;
+    if (!(await saveLogs()) || outdated || holdWrites || info().key !== base.info.key || fileRecordHidden(base.info.key) || !activeSplitStudy(base)) return;
     await switchStudy(base.study, base.dataset, base.info, { keep: true });
   } finally {
     splitBusy = false;
@@ -6322,6 +6358,12 @@ async function resumeSplitAfterUnblind() {
     refreshBusy();
   }
   if (info().split && info().split.baseKey === base.info.key) $("file-status").textContent = `The file's own test results are no longer blind (in its blind-mode log), so the split chosen in this page for it is back: ${splitWords(info().split)}.`;
+}
+/** resumeSplitAfterUnblind from an event handler: a failure is said on the status line, never left unhandled. */
+function resumeSplitLater() {
+  resumeSplitAfterUnblind().catch((error) => {
+    $("file-status").textContent = `The split chosen in this page for this file could not be shown again (${error?.message ?? error}); reload to return to it.`;
+  });
 }
 /** Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record. */
 function fileRecordHidden(baseKey) {

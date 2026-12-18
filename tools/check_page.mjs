@@ -7828,6 +7828,196 @@ await broken.close();
   await hc.close();
 }
 
+// Housekeeping, review: a log write pending when the study changes is still
+// stored (each way of switching); PLS-DA's Run it here counts what the code
+// leaves out; blind mode off moves to a split only when it unblinds; one Run
+// it here at a time; the monitoring view's other negative fields.
+{
+  const go = async (target, url) => {
+    await target.goto(url);
+    await target.waitForFunction(() => globalThis.patworksPage && /\n\(\{ [^}]* \}\);$/.test(document.getElementById("code").textContent));
+    await idle(target);
+  };
+  const watch = (target, label) => {
+    target.on("console", (message) => message.type() === "error" && errors.push(`housekeeping review ${label}: ${message.text()}`));
+    target.on("pageerror", (error) => errors.push(`housekeeping review ${label}: ${error.message}`));
+    target.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+    return target;
+  };
+  const recordOf = (target, key) => target.evaluate((k) => JSON.parse(localStorage.getItem(`patworks-online:${k}:logs:v4`) ?? "null"), key);
+  const keyOf = (target) => target.evaluate(() => globalThis.patworksPage.split().key);
+  const beerCsv = [
+    ["id", "role", "extract (% Plato)", ...beerJson.axis].join(","),
+    ...beerJson.calibration.X.map((row, i) => [`C${i + 1}`, "calibration", beerJson.calibration.y[i], ...row].join(",")),
+    ...beerJson.test.X.map((row, i) => [`T${i + 1}`, "test", beerJson.test.y[i], ...row].join(",")),
+  ].join("\n") + "\n";
+  const openCsv = async (target, name) => {
+    await target.setInputFiles("#spectra-open", { name, mimeType: "text/csv", buffer: Buffer.from(beerCsv) });
+    await target.waitForFunction((n) => document.getElementById("file-status").textContent.startsWith(`Opened ${n}`), name, { timeout: 60000 });
+    await idle(target);
+  };
+  const previewSplit = async (target) => {
+    await target.locator("#split-toggle").tap();
+    await target.waitForFunction(() => globalThis.patworksPage.split().card);
+    if (await target.isVisible("#split-replace")) await target.locator("#split-replace").check();
+    await target.fill("#split-test", "20");
+    await target.locator("#split-test").dispatchEvent("change");
+    await target.locator("#split-preview").tap();
+    await target.waitForFunction(() => globalThis.patworksPage.split().card.proposal);
+  };
+  // Another tab holds the study's record lock for 3 s while this one locks and at once switches study:
+  // the "locked" entry must be stored in the record of the study left, and a new tab must show its test results.
+  const dropped = async (label, prepare, act) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true, serviceWorkers: "block" });
+    const a = watch(await ctx.newPage(), `dropped ${label}`);
+    await go(a, `${origin}/?lv=4`);
+    await prepare(a);
+    await a.locator("#blind").check();
+    await idle(a);
+    const left = await keyOf(a);
+    const holder = await ctx.newPage();
+    await holder.goto(`${origin}/sw.js`);
+    await holder.evaluate((k) => {
+      navigator.locks.request(`patworks-online:${k}`, () => new Promise((resolve) => setTimeout(resolve, 3000)));
+    }, left);
+    await a.waitForTimeout(100);
+    await act(a);
+    await a.waitForTimeout(3500);
+    await idle(a);
+    const moved = (await keyOf(a)) !== left;
+    const record = await recordOf(holder, left);
+    const out = [moved, record?.revealed === true, (record?.exposures ?? []).filter((e) => e.how === "locked").length];
+    await ctx.close();
+    return out;
+  };
+  const lockThen = (click) => async (target) => {
+    await target.evaluate((id) => {
+      document.getElementById("reveal").click();
+      document.getElementById(id).click();
+    }, click);
+  };
+  check(
+    "housekeeping review: Lock, then at once a CSV file opened while the record's lock is held: the lock is stored in beer's record",
+    await dropped("csv", async () => {}, async (a) => {
+      await a.evaluate(() => document.getElementById("reveal").click());
+      await a.setInputFiles("#spectra-open", { name: "copy.csv", mimeType: "text/csv", buffer: Buffer.from(beerCsv) });
+    }),
+    [true, true, 1],
+  );
+  check(
+    "housekeeping review: Lock, then at once instrument files opened: the lock is stored in beer's record",
+    await dropped("spectra", async () => {}, async (a) => {
+      await a.evaluate(() => document.getElementById("reveal").click());
+      await a.setInputFiles("#spectra-open", fixtures.jcamp);
+    }),
+    [true, true, 1],
+  );
+  check(
+    "housekeeping review: Lock, then at once Back to beer: the lock is stored in the CSV study's record",
+    await dropped("back to beer", (a) => openCsv(a, "own.csv"), lockThen("study-beer")),
+    [true, true, 1],
+  );
+  check(
+    "housekeeping review: Lock, then at once Apply this split: the lock is stored in beer's record",
+    await dropped("split apply", async (a) => {
+      await previewSplit(a);
+      await a.locator("#split-confirm").check();
+    }, lockThen("split-apply")),
+    [true, true, 1],
+  );
+  check(
+    "housekeeping review: Lock, then at once Restore the file's roles: the lock is stored in the split's record",
+    await dropped("split restore", async (a) => {
+      await previewSplit(a);
+      await a.locator("#split-confirm").check();
+      await a.locator("#split-apply").tap();
+      await a.waitForFunction(() => globalThis.patworksPage.split().key !== "beer");
+      await idle(a);
+      await a.locator("#split-confirm").check();
+    }, lockThen("split-restore")),
+    [true, true, 1],
+  );
+
+  // PLS-DA: what the code leaves out counts as different; a split it does not reproduce is said as such.
+  const ctx = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const p = watch(await ctx.newPage(), "plsda");
+  const alter = (from, to) => p.evaluate(([a, b]) => {
+    const code = document.getElementById("code");
+    const before = code.textContent;
+    code.textContent = before.replace(a, b);
+    return code.textContent !== before;
+  }, [from, to]);
+  const runHere = async () => {
+    await p.evaluate(() => {
+      document.getElementById("code-panel").open = true;
+      document.getElementById("code-status").textContent = "";
+    });
+    await p.locator("#code-run").tap();
+    await p.waitForFunction(() => /results|failed/.test(document.getElementById("code-status").textContent), null, { timeout: 120000 });
+    return p.textContent("#code-status");
+  };
+  const plsda = `${origin}/?model=plsda&classes=${encodeURIComponent("cut:10.6,11.5")}`;
+  await go(p, plsda);
+  check("housekeeping review: PLS-DA code without its test evaluation is different", [await alter("({ cv, evaluation });", "({ cv });"), /^Different results: .*\(the code gives no test predictions\)/.test(await runHere())], [true, true]);
+  await go(p, plsda);
+  check("housekeeping review: PLS-DA code with fewer LV counts in its cross-validation is different", [await alter("pw.plsda({ components: 10,", "pw.plsda({ components: 9,"), /^Different results: /.test(await runHere())], [true, true]);
+  // One run at a time: a second press while one runs starts nothing.
+  await go(p, plsda);
+  const workers = [];
+  p.on("worker", (worker) => /script-worker\.js/.test(worker.url()) && workers.push(worker.url()));
+  await p.evaluate(() => {
+    document.getElementById("code-panel").open = true;
+    document.getElementById("code-run").click();
+    document.getElementById("code-run").click();
+    document.getElementById("code-run").click();
+  });
+  const disabledWhileRunning = await p.isDisabled("#code-run");
+  await p.waitForFunction(() => /results|failed/.test(document.getElementById("code-status").textContent), null, { timeout: 120000 });
+  check("housekeeping review: Run it here pressed three times runs once (the button waits for the run)", [disabledWhileRunning, workers.length, await p.isDisabled("#code-run"), /^Same results: /.test(await p.textContent("#code-status"))], [true, 1, false, true]);
+  // A split under PLS-DA: an altered test-id list is another split.
+  await go(p, `${origin}/?lv=4`);
+  await previewSplit(p);
+  await p.locator("#split-confirm").check().catch(() => {});
+  await p.locator("#split-apply").tap();
+  await p.waitForFunction(() => globalThis.patworksPage.split().key !== "beer");
+  await idle(p);
+  await p.selectOption("#class-source", "cut");
+  await idle(p);
+  await p.waitForFunction(() => /pw\.plsda/.test(document.getElementById("code").textContent));
+  check("housekeeping review: PLS-DA on a split: Run it here names the same split and agrees", /^Same results: the same split from selectSamples \(20 test\), \d+ class predictions/.test(await runHere()), true);
+  const ids = await p.evaluate(() => /const testIds = (\[[^\]]*\]);/.exec(document.getElementById("code").textContent)[1]);
+  const changed = JSON.stringify(JSON.parse(ids).map((id, k) => (k === 0 ? (id === "C1" ? "C2" : "C1") : id)));
+  check("housekeeping review: PLS-DA on a split: altered test ids are another split", [await alter(`const testIds = ${ids};`, `const testIds = ${changed};`), /^Different results: another split from selectSamples than the one chosen in the page \(20 test\)/.test(await runHere())], [true, true]);
+  await ctx.close();
+
+  // Blind mode off on a test set already shown (locked) unblinds nothing: the tab stays, and says nothing of a log entry.
+  const bc = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true, serviceWorkers: "block" });
+  const a = watch(await bc.newPage(), "blind off");
+  const b = watch(await bc.newPage(), "blind off b");
+  await go(a, `${origin}/?lv=4`);
+  await a.locator("#blind").check();
+  await idle(a);
+  await a.locator("#reveal").tap();
+  await idle(a);
+  await go(b, `${origin}/?lv=4`);
+  await previewSplit(b);
+  await b.locator("#split-confirm").check();
+  await b.locator("#split-apply").tap();
+  await b.waitForFunction(() => globalThis.patworksPage.split().key !== "beer");
+  await idle(b);
+  await a.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  const offBefore = (await recordOf(a, "beer")).exposures.filter((e) => e.how === "blind mode switched off").length;
+  await a.locator("#blind").uncheck();
+  await a.waitForTimeout(1500);
+  await idle(a);
+  check(
+    "housekeeping review: blind mode off on a locked test set does not move the tab to a split, logs nothing, claims nothing",
+    [await keyOf(a), (await recordOf(a, "beer")).exposures.filter((e) => e.how === "blind mode switched off").length - offBefore, await a.textContent("#file-status")],
+    ["beer", 0, ""],
+  );
+  await bc.close();
+}
+
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);

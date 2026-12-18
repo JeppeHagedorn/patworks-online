@@ -21,7 +21,12 @@ const check = (what, actual, wanted) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: got ${JSON.stringify(actual)}, want ${JSON.stringify(wanted)}`}`);
 };
 
-const exports = new Set([...api.matchAll(/^export (?:async )?(?:function\*? |const |let |class )([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]));
+// The module itself (importing it loads nothing yet), so members such as pw.datasets.fromOPUS are seen as they are.
+const pw = await import(new URL("../web/patworks.js", import.meta.url).href);
+const exports = new Set(Object.keys(pw));
+check("patworks.js exports what its source declares", [...api.matchAll(/^export (?:async )?(?:function\*? |const |let |class )([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]).filter((name) => !exports.has(name)), []);
+/** Does pw.<a>.<b>… exist (a dotted name: an export and its members)? */
+const resolves = (dotted) => dotted.split(".").reduce((owner, part) => (owner !== undefined && owner !== null && Object.hasOwn(Object(owner), part) ? owner[part] : undefined), pw) !== undefined;
 const rows = doc
   .split("\n")
   .filter((line) => line.startsWith("| `"))
@@ -44,8 +49,9 @@ if (summary) {
 check("every status is a known one", [...new Set(rows.map((row) => kind(row.status)))].filter((status) => !["not yet scheduled", "planned", "not planned for the browser", "later", "ported", "partly ported", "in progress"].includes(status)), []);
 
 // 2. Every `pw.name` in a note is exported.
-const named = [...new Set(rows.flatMap((row) => [...row.note.matchAll(/`pw\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1])))];
-check(`every pw.<name> a note gives is an export of patworks.js (${named.length} names)`, named.filter((name) => !exports.has(name) && name !== "datasets"), []);
+const named = [...new Set(rows.flatMap((row) => [...row.note.matchAll(/`pw\.([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)/g)].map((m) => m[1])))];
+check(`every pw.<name> (or pw.<name>.<member>) a note gives exists in patworks.js (${named.length} names)`, named.filter((name) => !resolves(name)), []);
+check("a dotted name that does not exist is caught (pw.datasets.fromUnicorns)", resolves("datasets.fromUnicorns") || !resolves("datasets.fromOPUS"), false);
 
 // 3. No row that is not (partly) ported is exported under its own name.
 const lower = new Map([...exports].map((name) => [name.toLowerCase(), name]));

@@ -536,8 +536,8 @@ const numberOf = (id) => {
   const value = $(id).value.trim();
   return value === "" || $(id).validity?.badInput ? NaN : Number(value);
 };
-// The axis fields take the minus sign U+2212 as "-".
-for (const id of ["blend-from", "blend-to", "cal-from", "cal-to"]) acceptMinusSign($(id));
+// Every number field that takes negative values (no minimum of 0 or more: the window ends, the set point) takes U+2212 as "-".
+for (const field of document.querySelectorAll('input[type="number"]')) if (!(field.min !== "" && Number(field.min) >= 0)) acceptMinusSign(field);
 
 // ================================================================== 1. blend end point
 

@@ -320,6 +320,15 @@ whose fit is stopped this way stays in the log (the log only grows): the
 page then says that the model on screen does not include it yet and offers
 *Fit again with the curation*; the next fit of any change includes it.
 
+Negative numbers can be typed or pasted with the minus sign U+2212 (−, as
+the page and typeset text write them), an en dash or a full-width minus:
+the window ends, the variable ranges, the band and peak positions and the
+PLS-DA cut points take them as "-" (as do the monitoring view's window
+ends and set point). Without this a browser's number field dropped the sign
+(Chromium made a pasted "−500" 500) or the value (Safari). Text being
+composed and text dragged onto a field are left as the browser takes them.
+An emptied or unreadable window field changes nothing (it is not 0).
+
 ## Curation
 
 Select a calibration beer (in any plot, a spectrum, or by `select("C12")`
@@ -428,6 +437,10 @@ made, and the page says so. Every read-merge-write of a study's record runs
 holding that study's Web Lock (`navigator.locks`, in Chromium, Firefox and
 Safari 15.4 and later), so no other tab of the browser reads or writes the
 record meanwhile; inside it the record is read again, merged and written.
+What a write stores is taken when it is asked for: when the lock is held
+only after the page has moved to another study (a Lock, then at once
+another file, *Back to beer* or a split applied or left), that record is
+still stored under its own study, not dropped.
 Where Web Locks are missing, the page re-reads the record just before
 writing and builds the write again if another tab wrote meanwhile, which
 narrows but does not close the window: writes there are unions, so what one
@@ -722,7 +735,10 @@ and reports the largest difference from the plots. Only the code's last
 line changes: it prints its results (after a marker made for that run, as
 JSON with non-finite numbers tagged) for the page to compare. So an edit to
 the code shown would show as *Different results*; the page checks test
-this by altering the panel's text.
+this by altering the panel's text. What the page has and the code does not
+give (test predictions, predictions of excluded rows, counts) and arrays of
+another length count as different too, for PLS-DA as for regression. One
+run at a time: the button waits until the run ends.
 
 The page itself fits through `web/analysis.js`, which computes every number
 of latent variables at once for the plots; `patworks.js` fits one model at a
