@@ -368,3 +368,6 @@ footer strong { color: var(--ink); font-weight: 600; }
 .mcheck.stale canvas, .mcheck.stale .table-scroll, .mcheck.stale .check-text { opacity: 0.5; }
 .check-option { min-height: 44px; align-self: flex-start; }
 .check-option input { width: 20px; height: 20px; }
+
+/* Monitoring view: the link to it in the masthead (monitor.html has its own monitor.css). */
+.monitor-link a { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; font-weight: 600; }

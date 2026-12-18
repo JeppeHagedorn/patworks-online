@@ -863,6 +863,14 @@ PATworks' `MovingBlockSDTest` and the handoff's A1.4 (end point at the fifth
 scan; no end point across a 18 s gap with `maxGap: 5`; a threshold equal to a
 block's SD does not qualify) are checked in Rust and through the API.
 
+`movingBlockSD` takes the scans as they are. `pw.preprocess(dataset,
+steps)` gives a dataset of the same rows through preprocessing steps
+(`[pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })]`) on
+the axis they keep; row-wise steps (SNV, RNV, the baselines, the
+derivatives) treat each spectrum alone, so a scan preprocessed on its own
+as it arrives gives the same numbers as in the whole run. Steps that learn
+from the data (MSC, EMSC, the scalers) are fitted on the rows given.
+
 ## Calibration transfer: DS, PDS, SST
 
 A model calibrated on one instrument (the *primary*) can predict spectra of
@@ -1201,6 +1209,81 @@ identifier agrees. The false-alarm design of `BatchMonitorTest` (3 factors,
 60 variables, 40 rows, 95 %) on the port's own random stream gives about
 3–5 % for cross-validated limits and 28 % (Q) and 12 % (T²) for
 resubstitution, inside the test's bands.
+
+## Monitoring view
+
+`web/monitor.html` (the link *Monitoring* in the workbench's masthead; *Back
+to the calibration workbench* returns) is a separate view for a time-ordered
+sequence of spectra, often live, rather than a calibration. Its three cards
+call the API above in workers of their own (`web/monitor-worker.js`, one per
+card), so the view stays usable and *Stop* ends a run at once; the files
+opened are read in the worker and stay on the device. Each card has an
+example built from beer, a *Code* panel with the same `pw.*` calls (run it in
+the workbench's script cell with the same files attached), and a CSV export
+(one header line, numbers at full precision, flags `1`/`0`, ids escaped as
+in *Export*). Blind mode does not apply (there is no test set) and the view
+says so; nothing here enters the blind-mode or curation logs.
+
+- **Blend end point.** Scans from one CSV (one spectrum per row, in
+  acquisition order) or instrument files (JCAMP-DX, SPC, OPUS, MRSpectra),
+  ordered by the acquisition time each file records or by file name
+  (numbers compared as numbers, then position in the file). Times come
+  from the files or from a CSV's value column (seconds), and with a largest
+  gap a block spanning a longer step is invalid. Options: block size,
+  statistic (mean, pooled, largest SD), % RSD, threshold, consecutive
+  blocks, window, and row-wise preprocessing only (none, SNV, derivatives,
+  detrend, RNV), so live and batch see the same numbers. The chart shows
+  each block's value at its last scan (log scale optional), the threshold,
+  invalid blocks and the end point, with the definitions written out.
+  *Replay scan by scan* feeds the scans one at a time, each preprocessed on
+  its own, through `movingBlockStream` at a chosen pace, drawing the chart
+  as it grows, then compares it with `movingBlockSD` on the whole run and
+  says whether every block and the end point agree. The example (the
+  recipe's simulated blend) ends at scan 21.
+- **Prediction control chart.** The calibration is the bundled beer study or
+  spectra with references fitted with simple settings (preprocessing,
+  window, PLS or PCR, a number of components or the lowest RMSECV of 1–10,
+  venetian, contiguous or leave-one-out cross-validation; calibration rows
+  only), or a file from *Save analysis*: its settings (window,
+  preprocessing, model and components, folds, excluded samples and
+  variable ranges) are fitted again on its study (beer, or the same spectra
+  files, recognised by the SHA-256 the file names; other files are
+  refused), and every saved cross-validated prediction is compared. The
+  sequence (a CSV, or instrument files with an optional reference table) is
+  predicted on the calibration's window and axis (never resampled). With
+  references the residuals (prediction − reference) are charted; without,
+  prediction − target (the target you set, else the calibration mean).
+  Both the EWMA and the two-sided CUSUM (`residualControlChart`) are
+  referenced on the cross-validated residuals of the calibration rows
+  (target 0, their SD as the scale), as the recipe does; the view also
+  checks the streaming chart check by check. Hotelling T² and Q of every new
+  spectrum (`fitted.diagnostics`) are drawn as ratios to the model's
+  limits for new samples (T²: the F limit for a new row; Q: Jackson &
+  Mudholkar), so drift in the spectra is flagged without references. Each
+  limit is listed with the distribution it comes from. The examples: the
+  test beers, then again with references 1.5 % Plato lower (both charts
+  alarm from check 22–24, none before 21), and the same spectra with a band
+  added at 1200 nm and no references (every one beyond the Q limit).
+- **Batch monitor.** Reference spectra (all their rows, any number of
+  batches) and a new batch, each from a CSV or instrument files, through
+  `batchMonitor` with preprocessing, window, components, confidence,
+  cross-validated or resubstitution limits, bins and the PSI and mean-shift
+  flags: Q and T² per spectrum against the limits, PSI and mean shift per
+  variable, the batch flags and the monitor's warnings, with the streaming
+  form checked against `compare`. Per-spectrum and per-variable CSV files.
+
+The view is in the offline copy (protocol 6), registers the service worker
+itself, and works offline after one visit. The Kalman filter and the
+alignment of offline samples to scans are not in the view (their inputs are
+process tables rather than spectra); they stay in the script cell.
+`tools/check_monitor_page.mjs` checks the view in Chromium: every number
+against the API on the same data (moving-block SD with and without
+preprocessing, times and gaps, the chart, T² and Q, the batch monitor),
+stream against batch, the alarms at the expected checks, a saved analysis
+written by the workbench in the same run (of beer, and of a CSV study),
+Stop, the exports, every code panel run as text, offline after one visit,
+the iPad layout in both orientations (44 px targets, labels, no overflow)
+and that nothing outside the page is requested.
 
 ## Where the work happens
 
@@ -2325,6 +2408,10 @@ NODE_PATH=$(npm root -g) node tools/check_page.mjs
 ```
 
 ```bash
+NODE_PATH=$(npm root -g) node tools/check_monitor_page.mjs
+```
+
+```bash
 node tools/check_io.mjs
 ```
 
@@ -2439,6 +2526,9 @@ node tools/check_glucose.mjs
   `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
   against both monitoring fixtures, each streaming form against its batch
   form, Dates and minutes against numeric seconds, and every error.
+- `tools/check_monitor_page.mjs` opens the monitoring view in headless
+  Chromium (see *Monitoring view*), desktop and emulated iPad, online and
+  offline.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
