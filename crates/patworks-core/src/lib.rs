@@ -44,6 +44,10 @@
 //! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
+//! | [`conformal`] | `+regression/SplitConformalRegressor.m` (hold-out, scores, quantile) |
+//! | [`lod`]   | `+metrics/limitOfDetection.m` (PLS1, PCR, MLR)              |
+//! | [`paired_comparison`] | `+metrics/pairedModelComparison.m` (summaries, cluster bootstrap) |
+//! | [`bootstrap`] | `+modelSelection/{bootstrapPLS,bootstrapPCA}.m`, `+internal/runLatentBootstrap.m` |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 
 pub mod align;
@@ -51,7 +55,9 @@ pub mod banded;
 pub mod baselines;
 pub mod batch_monitor;
 pub mod bias_correction;
+pub mod bootstrap;
 pub mod class_metrics;
+pub mod conformal;
 pub mod control_chart;
 pub mod cv;
 pub mod error;
@@ -65,6 +71,7 @@ pub mod kalman;
 pub mod krylov;
 pub mod latent_diagnostics;
 pub mod linear;
+pub mod lod;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
@@ -72,6 +79,7 @@ pub mod metrics;
 pub mod mlr;
 pub mod mt19937;
 pub mod outliers;
+pub mod paired_comparison;
 pub mod pca;
 pub mod pcr;
 pub mod permutation;

@@ -85,6 +85,8 @@ jobs:
         run: node tools/check_plsfam.mjs
       - name: Process monitoring against its references
         run: node tools/check_monitoring.mjs
+      - name: Prediction intervals, limit of detection, bootstrap and paired comparison against their references
+        run: node tools/check_uncertainty.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script
