@@ -14,6 +14,15 @@
 //! Departure: a selector that keeps no variable is an error
 //! (`patworks:featureSelection:NoFeaturesSelected`) when it is fitted;
 //! PATworks warns with that identifier and the next step then fails.
+//!
+//! The orthogonal filters of [`crate::orthogonal`] (OSC, OPLSFilter,
+//! DirectOrthogonalization, EPO, GLSW) are chain items too: each is fitted
+//! on the rows it receives with their responses and, for GLSW's grouped
+//! mode, their group codes; in a cross-validation, on the training rows of
+//! each fold with those rows' responses and groups only. Their nuisance
+//! spectra (`XExternal`, `XReference`) are options of the step, whole in
+//! every fold; a selection before the filter keeps the same variables of
+//! them (PATworks' `Selector.transformMetadata`).
 
 use crate::cv::{check_folds, run_folds, CvModel, CvResult};
 use crate::error::{Error, Result};
@@ -22,6 +31,7 @@ use crate::interval_pls::gather;
 use crate::interval_pls::{FeatureSpec, IntervalPlsSelector, SelectorStrategy};
 use crate::json::Value;
 use crate::matrix::Mat;
+use crate::orthogonal::{filter_name, Filter, FittedFilter};
 use crate::pipeline::{remap_row, FittedPreprocessing, Preprocessing};
 use crate::preprocess::Step;
 
@@ -36,6 +46,8 @@ pub enum Selector {
 pub enum ChainItem {
     Steps(Preprocessing),
     Selector(Selector),
+    /// An orthogonal or interference-removal filter.
+    Filter(Filter),
 }
 
 /// A chain of preprocessing steps and selectors.
@@ -354,11 +366,22 @@ impl Selector {
     }
 }
 
-/// Whether a JSON list of steps holds a selector.
+/// Whether a JSON list of steps holds a selector or an orthogonal filter
+/// (a chain, not a plain [`Preprocessing`]).
 pub fn has_selector(value: &Value) -> bool {
-    value
-        .as_array()
-        .is_some_and(|items| items.iter().any(|v| selector_name(v).is_some()))
+    value.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|v| selector_name(v).is_some() || filter_name(v).is_some())
+    })
+}
+
+/// A fitted orthogonal filter of a chain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilterFit {
+    /// The filter's input variables as columns of the chain's input.
+    pub input_columns: Vec<usize>,
+    pub fitted: FittedFilter,
 }
 
 /// What a fitted selector chose.
@@ -382,6 +405,8 @@ pub struct SelectorFit {
 enum FittedItem {
     Steps(FittedPreprocessing),
     Mask(Vec<usize>),
+    /// Index into `FittedChain::filters`.
+    Filter(usize),
 }
 
 /// A fitted chain.
@@ -393,6 +418,35 @@ pub struct FittedChain {
     pub kept: Vec<usize>,
     pub axis: Option<Vec<f64>>,
     pub selectors: Vec<SelectorFit>,
+    pub filters: Vec<FilterFit>,
+}
+
+/// Selections made so far in a chain: (input width, kept positions) of each,
+/// in order, to cut the nuisance matrices of a later filter.
+type Selections = Vec<(usize, Vec<usize>)>;
+
+fn selections_of(fitted: &FittedPreprocessing, width: usize, into: &mut Selections) {
+    let mut width = width;
+    for f in &fitted.fitted {
+        if let Some(kept) = f.kept_columns() {
+            into.push((width, kept.to_vec()));
+            width = kept.len();
+        }
+    }
+}
+
+/// Group codes of the rows, checked against the row count.
+fn check_groups(groups: Option<&[usize]>, rows: usize) -> Result<()> {
+    match groups {
+        Some(g) if g.len() != rows => Err(Error::new(
+            "patworks:preprocessing:SampleIDsSize",
+            format!(
+                "Groups must have one value per sample: {rows} rows, {} groups.",
+                g.len()
+            ),
+        )),
+        _ => Ok(()),
+    }
 }
 
 impl Chain {
@@ -407,7 +461,18 @@ impl Chain {
         let mut chain = Chain::default();
         let mut pending: Vec<Step> = Vec::new();
         for item in items {
-            if selector_name(item).is_some() {
+            if filter_name(item).is_some() {
+                if !pending.is_empty() {
+                    chain
+                        .items
+                        .push(ChainItem::Steps(Preprocessing::new(std::mem::take(
+                            &mut pending,
+                        ))));
+                }
+                chain
+                    .items
+                    .push(ChainItem::Filter(Filter::from_json(item)?));
+            } else if selector_name(item).is_some() {
                 if !pending.is_empty() {
                     chain
                         .items
@@ -437,6 +502,7 @@ impl Chain {
             match item {
                 ChainItem::Steps(p) => out.extend(p.steps.iter().map(Step::to_json)),
                 ChainItem::Selector(s) => out.push(s.to_json()),
+                ChainItem::Filter(f) => out.push(f.to_json()),
             }
         }
         Value::Array(out)
@@ -450,6 +516,31 @@ impl Chain {
         y: &[f64],
         axis: Option<&[f64]>,
     ) -> Result<(FittedChain, Mat)> {
+        self.fit_transform_grouped(x, y, axis, None)
+    }
+
+    /// `fit_transform` with a group code per row of `x` (PATworks'
+    /// `SampleIDs` of the fitted rows), which GLSW `Mode="grouped"` without
+    /// `XExternal` groups the rows by.
+    pub fn fit_transform_grouped(
+        &self,
+        x: &Mat,
+        y: &[f64],
+        axis: Option<&[f64]>,
+        groups: Option<&[usize]>,
+    ) -> Result<(FittedChain, Mat)> {
+        self.fit_inner(x, y, axis, groups, Vec::new())
+    }
+
+    fn fit_inner(
+        &self,
+        x: &Mat,
+        y: &[f64],
+        axis: Option<&[f64]>,
+        groups: Option<&[usize]>,
+        mut selections: Selections,
+    ) -> Result<(FittedChain, Mat)> {
+        check_groups(groups, x.rows)?;
         if y.len() != x.rows {
             return Err(Error::new(
                 "patworks:regression:ResponseSize",
@@ -465,11 +556,39 @@ impl Chain {
         let mut current_axis = axis.map(<[f64]>::to_vec);
         let mut items = Vec::with_capacity(self.items.len());
         let mut selectors = Vec::new();
+        let mut filters: Vec<FilterFit> = Vec::new();
         for item in &self.items {
             let input = current.as_ref().unwrap_or(x);
             match item {
+                ChainItem::Filter(filter) => {
+                    let mut filter = filter.clone();
+                    for (width, positions) in &selections {
+                        filter.select_columns(*width, positions);
+                    }
+                    let responses = Mat::new(y.len(), 1, y.to_vec())?;
+                    let fitted = filter.fit(input, Some(&responses), groups)?;
+                    let out = fitted.transform(input)?;
+                    if let Some(i) =
+                        (0..out.rows).find(|&i| out.row(i).iter().any(|v| !v.is_finite()))
+                    {
+                        return Err(Error::new(
+                            "patworks:preprocessing:NonFiniteOutput",
+                            format!(
+                                "{} gave NaN or infinite values in row {i} (0-based).",
+                                filter.name()
+                            ),
+                        ));
+                    }
+                    items.push(FittedItem::Filter(filters.len()));
+                    filters.push(FilterFit {
+                        input_columns: kept.clone(),
+                        fitted,
+                    });
+                    current = Some(out);
+                }
                 ChainItem::Steps(p) => {
                     let (fitted, out) = p.fit_transform(input, current_axis.as_deref())?;
+                    selections_of(&fitted, input.cols, &mut selections);
                     kept = fitted.kept.iter().map(|c| kept[*c]).collect();
                     current_axis = fitted.axis.clone();
                     items.push(FittedItem::Steps(fitted));
@@ -510,6 +629,7 @@ impl Chain {
                     }
                     let all: Vec<usize> = (0..input.rows).collect();
                     let out = gather(input, &all, &positions);
+                    selections.push((input.cols, positions.clone()));
                     kept = positions.iter().map(|&j| kept[j]).collect();
                     current_axis = current_axis.map(|a| positions.iter().map(|&j| a[j]).collect());
                     items.push(FittedItem::Mask(positions));
@@ -526,6 +646,7 @@ impl Chain {
                 kept,
                 axis: current_axis,
                 selectors,
+                filters,
             },
             out,
         ))
@@ -549,6 +670,7 @@ impl FittedChain {
             let input = current.as_ref().unwrap_or(x);
             current = Some(match item {
                 FittedItem::Steps(f) => f.transform(input)?,
+                FittedItem::Filter(k) => self.filters[*k].fitted.transform(input)?,
                 FittedItem::Mask(positions) => {
                     let all: Vec<usize> = (0..input.rows).collect();
                     gather(input, &all, positions)
@@ -576,6 +698,24 @@ pub fn cross_validate_chain(
     model: &CvModel,
     max_components: usize,
 ) -> Result<CvResult> {
+    cross_validate_chain_grouped(x, y, axis, None, chain, fold_ids, model, max_components)
+}
+
+/// [`cross_validate_chain`] with a group code per row (see
+/// [`Chain::fit_transform_grouped`]): each fold's chain sees the codes of
+/// its training rows only.
+#[allow(clippy::too_many_arguments)]
+pub fn cross_validate_chain_grouped(
+    x: &Mat,
+    y: &[f64],
+    axis: Option<&[f64]>,
+    groups: Option<&[usize]>,
+    chain: &Chain,
+    fold_ids: &[usize],
+    model: &CvModel,
+    max_components: usize,
+) -> Result<CvResult> {
+    check_groups(groups, x.rows)?;
     if y.len() != x.rows {
         return Err(Error::new(
             "patworks:modelSelection:InvalidSplits",
@@ -595,6 +735,8 @@ pub fn cross_validate_chain(
     model.check_components(max_components)?;
     let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
     let prefix_axis = prefix_fit.axis.clone();
+    let mut prefix_selections = Selections::new();
+    selections_of(&prefix_fit, x.cols, &mut prefix_selections);
     // Selections differ between folds, so the component count is checked in
     // each fold's fit (as PATworks' crossValidate, which fits the folds
     // only); the chain never widens the data, so its input width bounds it.
@@ -608,8 +750,16 @@ pub fn cross_validate_chain(
         &mut |train, test| {
             let train_rows = x_prefixed.select_rows(train);
             let y_train: Vec<f64> = train.iter().map(|&i| y[i]).collect();
+            let groups_train: Option<Vec<usize>> =
+                groups.map(|g| train.iter().map(|&i| g[i]).collect());
             let (fitted, train_out) = rest
-                .fit_transform(&train_rows, &y_train, prefix_axis.as_deref())
+                .fit_inner(
+                    &train_rows,
+                    &y_train,
+                    prefix_axis.as_deref(),
+                    groups_train.as_deref(),
+                    prefix_selections.clone(),
+                )
                 .map_err(|e| remap_row(e, train))?;
             let test_out = fitted
                 .transform(&x_prefixed.select_rows(test))
@@ -622,7 +772,13 @@ pub fn cross_validate_chain(
     // PATworks' cross-validation, so it never fails the run. Counts the
     // all-rows selection cannot fit (narrower than in the folds), or a
     // refit that fails, give NaN.
-    if let Ok((_, full)) = rest.fit_transform(&x_prefixed, y, prefix_axis.as_deref()) {
+    if let Ok((_, full)) = rest.fit_inner(
+        &x_prefixed,
+        y,
+        prefix_axis.as_deref(),
+        groups,
+        prefix_selections.clone(),
+    ) {
         let feasible = max_components.min(full.cols).min(full.rows);
         if feasible >= 1 {
             if let Ok(fitted) = model.fit_predict_all(&full, y, feasible, &full) {
