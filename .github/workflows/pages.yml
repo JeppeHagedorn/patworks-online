@@ -37,6 +37,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history: the page checks serve earlier releases from git to
+          # test that old pages refuse new files and leave new logs alone.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22

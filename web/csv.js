@@ -16,11 +16,9 @@
 //     when one other candidate column is the response, or when it is the
 //     only candidate and not all its values are numbers (all numbers: it is
 //     the response, as always);
-//   - the only candidate column, without a unit in its header, in which no
-//     value is a number and whose labels repeat (at most half as many
-//     different labels as rows), is the class column (no numeric response);
-//     otherwise a text value is INVALID_NUMBER, with a hint to head class
-//     labels "class".
+//   - any other column of text is INVALID_NUMBER, with a hint to head class
+//     labels "class" (a response written as "12.5%" is never read as
+//     classes).
 // Labels are the text as written (trimmed, NFC): "01" and "1" are two
 // classes. A row without a label is MISSING_CLASS when the classes are all
 // there is; beside a numeric response the file still opens, with classes
@@ -211,19 +209,22 @@ function classFields(body, j, header, hasResponse) {
 }
 
 /**
- * Whether the only response candidate `j` is a class column instead: a
- * column headed class, classe, category or label whose values are not all
- * numbers; or a column without a unit in its header, in which no value is
- * a number and whose labels repeat (at most half as many different labels
- * as rows, and at least two).
+ * Whether the only response candidate `j` is a class column instead: only
+ * a column headed class, classe, category or label, and only when not all
+ * its values are numbers (all numbers: it is the response, as always). Any
+ * other column of text is INVALID_NUMBER, with a hint.
  */
 function isLabelColumn(body, j, header, parse) {
+  if (!CLASS_NAMES.has(header[j].toLowerCase())) return false;
   const present = body.map(({ cells }) => (cells[j] ?? "").trim()).filter((t) => !MISSING.test(t));
-  const numbers = present.filter((t) => parse(t) !== undefined).length;
-  if (CLASS_NAMES.has(header[j].toLowerCase())) return numbers < present.length;
-  if (numbers || nameAndUnit(header[j]).unit !== "" || present.length < 2) return false;
-  const distinct = new Set(present.map((t) => t.normalize("NFC"))).size;
-  return distinct >= 2 && distinct <= present.length / 2;
+  return present.some((t) => parse(t) === undefined);
+}
+
+/** One column cannot be both the response and the class column. */
+function checkBoth(options) {
+  if (options.classes !== undefined && options.response !== undefined && String(options.classes).trim().toLowerCase() === String(options.response).trim().toLowerCase()) {
+    throw new CsvError("INVALID_OPTION", `"${options.response}" cannot be both the response and the class column: name one column with { response } and another with { classes }.`);
+  }
 }
 
 /** The hint of an INVALID_NUMBER in a response column that holds text. */
@@ -263,6 +264,7 @@ function readRows(rows, delimiter, options) {
   }
 
   const lower = (j) => header[j].toLowerCase();
+  checkBoth(options);
   const idColumn = otherColumns.find((j) => ID_NAMES.has(lower(j)));
   const roleColumn = otherColumns.find((j) => lower(j) === "role");
   const unnamed = otherColumns.filter((j) => header[j] === "");
@@ -415,6 +417,7 @@ function readRows(rows, delimiter, options) {
 }
 
 function readColumns(rows, delimiter, options) {
+  if (options.classes !== undefined) throw new CsvError("INVALID_OPTION", 'With { layout: "columns" } there is no class column: each column is one spectrum. Set the classes with pw.datasets.withClasses.');
   const header = rows[0].cells.map((h) => h.trim());
   if (header.length < 2) throw new CsvError("INVALID_CSV", "With one spectrum per column, there must be an axis column and at least one spectrum column.");
   const body = rows.slice(1);
@@ -533,6 +536,7 @@ export function readReferenceTable(text, options = {}) {
   if (roleColumns.length > 1) throw new CsvError("INVALID_CSV", "The table has more than one role column.");
   const roleColumn = roleColumns[0];
   const named = (j, name) => header[j].toLowerCase() === name.toLowerCase() || nameAndUnit(header[j]).name.toLowerCase() === name.toLowerCase();
+  checkBoth(options);
   const explicitClass = options.classes !== undefined ? columns.find((j) => j !== idColumn && j !== roleColumn && named(j, options.classes)) : undefined;
   if (options.classes !== undefined && explicitClass === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.classes}".`);
   const free = columns.filter((j) => j !== idColumn && j !== roleColumn && j !== explicitClass);

@@ -536,6 +536,14 @@ for (const [reader, names] of [
       return error.code;
     }
   };
+  const errorOf = (run) => {
+    try {
+      run();
+      return "no error";
+    } catch (error) {
+      return `${error.code}: ${error.message}`;
+    }
+  };
   const { execFileSync } = await import("node:child_process");
   const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -619,18 +627,24 @@ for (const [reader, names] of [
   );
   const both = read("id,role,class,extract (%P),400,402,404\na,cal,x,1,1,2,3\nb,test,y,2,2,3,4\n");
   check("CSV: a column headed class beside a response is the class column", plain([both.classes, both.className, both.responseName, both.y]) === plain([["x", "y"], "class", "extract", [1, 2]]));
-  const repeated = read("id,variety,400,402\na,red,1,2\nb,white,2,3\nc,red,3,4\nd,white,4,5\n");
-  check("CSV: a lone unit-less response of repeated text labels is the class column (no response)", plain([repeated.classes, repeated.className, repeated.responseName]) === plain([["red", "white", "red", "white"], "variety", ""]) && Number.isNaN(repeated.y[0]));
+  const textOnly = read("id,class,400,402\na,red,1,2\nb,white,2,3\nc,red,3,4\n");
+  check("CSV: a lone column headed class of text labels is the class column (no response)", plain([textOnly.classes, textOnly.className, textOnly.responseName]) === plain([["red", "white", "red"], "class", ""]) && Number.isNaN(textOnly.y[0]));
+  check(
+    "CSV: a text column under any other header is never classes, even with repeated labels (4%, <10/10-12/>12): INVALID_NUMBER with the hint",
+    [
+      errorOf(() => read("id,variety,400,402\na,red,1,2\nb,white,2,3\nc,red,3,4\nd,white,4,5\n")),
+      errorOf(() => read(`id,extract,400,402\n${Array.from({ length: 20 }, (_, i) => `s${i},${4 + (i % 5)}%,${i},${i + 1}`).join("\n")}\n`)),
+      errorOf(() => read(`id,extract,400,402\n${Array.from({ length: 9 }, (_, i) => `s${i},${["<10", "10-12", ">12"][i % 3]},${i},${i + 1}`).join("\n")}\n`)),
+    ].map((text) => /^INVALID_NUMBER: .*If the column holds class labels, head it "class"/.test(text)),
+    [true, true, true],
+  );
+  check(
+    "CSV: one column named both response and classes, and { classes } with one spectrum per column, are refused clearly",
+    [codeOf(() => read("id,moisture,400,402\na,1,1,2\n", { classes: "moisture", response: "moisture" })), codeOf(() => read("x,a,b\n1,2,3\n2,3,4\n", { layout: "columns", classes: "a" }))].join(),
+    "INVALID_OPTION,INVALID_OPTION",
+  );
   const percent = Array.from({ length: 8 }, (_, i) => `s${i},${(10 + i * 0.7).toFixed(1)}%,${i},${i + 1}`).join("\n");
   const spaced = Array.from({ length: 8 }, (_, i) => `s${i};1 23${i},5;${i};${i + 1}`).join("\n");
-  const errorOf = (run) => {
-    try {
-      run();
-      return "no error";
-    } catch (error) {
-      return `${error.code}: ${error.message}`;
-    }
-  };
   check(
     'CSV: badly written numbers ("12.5%", "1 234,5") stay INVALID_NUMBER, with the hint for class labels; so do text labels under a unit, or unique, or too few',
     [

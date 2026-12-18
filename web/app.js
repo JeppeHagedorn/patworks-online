@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS } from "./analysis.js";
+import { oneLine, analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
@@ -87,7 +87,9 @@ function processedSignal(token) {
   if (parsed?.scaling) return parsed.scaling.method === "autoscale" ? "Autoscaled value" : "Pareto-scaled value";
   const f = parsed?.filter;
   if (f && (f.method === "nw" || f.derivative)) return `${f.derivative === 1 ? "1st" : "2nd"} derivative`;
-  const base = { snv: "SNV intensity", msc: "MSC-corrected intensity", emsc: "EMSC-corrected intensity", rnv: "RNV intensity" }[parsed?.scatter?.method] ?? (parsed?.baseline ? "Baseline-corrected intensity" : null);
+  const base =
+    { snv: "SNV intensity", msc: "MSC-corrected intensity", emsc: "EMSC-corrected intensity", rnv: "RNV intensity", band: "Normalised intensity", peak: "Normalised intensity", vector: "Normalised intensity", range: "Normalised intensity" }[parsed?.scatter?.method] ??
+    (parsed?.baseline ? "Baseline-corrected intensity" : parsed?.spikes ? "Despiked intensity" : null);
   if (f) return base ? `Smoothed ${base.charAt(0).toLowerCase()}${base.slice(1)}` : "Smoothed intensity";
   return base;
 }
@@ -147,7 +149,7 @@ function classCounts(token) {
   if (def.kind === "column") {
     const counts = new Map();
     for (const label of study.cal.classes) counts.set(label, (counts.get(label) ?? 0) + 1);
-    const names = [...counts.keys()].sort((a, b) => (typeof a === "number" ? a - b : a < b ? -1 : a > b ? 1 : 0));
+    const names = [...counts.keys()].sort(compareClasses);
     const list = names.slice(0, 8).map((name) => `${name} (${counts.get(name)})`).join(", ") + (names.length > 8 ? `, and ${names.length - 8} more` : "");
     return `${names.length} class${names.length === 1 ? "" : "es"} in the column "${info().className ?? "class"}", calibration ${info().nouns}: ${list}.`;
   }
@@ -1444,7 +1446,8 @@ function recordExposure() {
   if (!state.audit || testHidden() || !hasTest()) return;
   // Only this browser's own newest entry counts: one copied from a file
   // (even for the same model) is not a record of what was shown here.
-  const last = state.exposures.findLast((entry) => !entry.imported);
+  // (Entries of the Calibration transfer card, keyed "…|transfer:…", are not the model's own.)
+  const last = state.exposures.findLast((entry) => !entry.imported && !isTransferKey(entry.key));
   if (last && sameModelKey(last.key, modelKey())) return;
   const reason = exposureReasons.get(result.request?.revision);
   // Locked here: this browser's own entries only (a file's "locked" is someone else's).
@@ -2364,6 +2367,7 @@ async function compute() {
   const mine = ++revision;
   fitting = mine;
   modelChecks?.refresh(); // the settings now differ from the model shown
+  transferCard?.refresh();
   const request = {
     preprocess: state.preprocess,
     model: state.model,
@@ -2379,6 +2383,15 @@ async function compute() {
     ranges,
     revision: mine,
   };
+  // A band or peak normalisation outside the window is refused, not moved: the card marks it and says why.
+  const axisProblem = preprocessAxisProblem(state.preprocess, study.axis.slice(first, last), info().axisUnit ?? "");
+  if (axisProblem) {
+    setBusy(false);
+    fitFailed(mine);
+    showPreprocessing(state.preprocess, state.model, windowContext());
+    showError("The model could not be fitted.", ` ${axisProblem}`);
+    return false;
+  }
   if (ranges) {
     const left = study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length;
     if (left < MIN_WINDOW_COLUMNS) {
@@ -2414,6 +2427,7 @@ async function compute() {
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.
         modelChecks?.refresh();
+        transferCard?.refresh();
       }
       // A curation decision stays logged (the log only grows), so the model on
       // screen may no longer be the one the log describes: the page says so,
@@ -2476,7 +2490,7 @@ function dataCode(shown, excludedIds) {
     ? []
     : plan
       ? [`// Needs the ${info().files.length} files named below attached (Attach files…; Open spectra… attaches them).`]
-      : [`// Needs ${info().fileName} attached (Attach files…; Open spectra… attaches it).`];
+      : [`// Needs ${oneLine(info().fileName)} attached (Attach files…; Open spectra… attaches it).`];
   const calibration = curated
     ? [
         `// Excluded from calibration: left out of the fit and the cross-validation, and predicted below as new samples.`,
@@ -2513,7 +2527,7 @@ function analysisCode({ relative = false } = {}) {
   const { needs, source, calibration } = dataCode(shown, excludedIds);
   const results = [...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
   return [
-    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${axisRange(shown.from, shown.to)}${ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
+    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${oneLine(axisRange(shown.from, shown.to))}${ranges ? ` without ${oneLine(rangesText(shown.excludedRanges ?? [], shown.from, shown.to))}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
     ...needs,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
@@ -2566,20 +2580,27 @@ function spectraDataset(plan, files) {
   return pw.datasets.withReferences(spectra, files[plan.table], { name: plan.table });
 }
 
-/** spectraDataset as code, then the window. */
-function spectraCode(plan, shown) {
+/**
+ * spectraDataset as code, then the window (none when `shown` is null);
+ * `vars` names the variables it defines and, with `prefix`, the files are
+ * read as files[prefix + name] (the Calibration transfer card's secondary
+ * files), each still read under its own name.
+ */
+function spectraCode(plan, shown, vars = { spectra: "spectra", data: "data", prefix: "" }) {
   const names = (list) => `[${list.map((name) => JSON.stringify(name)).join(", ")}]`;
   const pairs = (list) => `[${list.map((pair) => names(pair)).join(", ")}]`;
+  const file = (name) => (vars.prefix ? `files[${JSON.stringify(vars.prefix)} + ${name}]` : `files[${name}]`);
   const reads = [
-    ...(plan.jcamp.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: files[name] })))`] : []),
-    ...(plan.spc.length ? [`pw.datasets.fromSPC(${names(plan.spc)}.map((name) => ({ name, bytes: files[name] })))`] : []),
-    ...(plan.opus?.length ? [`pw.datasets.fromOPUS(${names(plan.opus)}.map((name) => ({ name, bytes: files[name] })))`] : []),
-    ...(plan.mrspectra?.length ? [`pw.datasets.fromMRSpectra(${pairs(plan.mrspectra)}.map(([name, json]) => ({ name, bytes: files[name], json: files[json] })))`] : []),
+    ...(plan.jcamp.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: ${file("name")} })))`] : []),
+    ...(plan.spc.length ? [`pw.datasets.fromSPC(${names(plan.spc)}.map((name) => ({ name, bytes: ${file("name")} })))`] : []),
+    ...(plan.opus?.length ? [`pw.datasets.fromOPUS(${names(plan.opus)}.map((name) => ({ name, bytes: ${file("name")} })))`] : []),
+    ...(plan.mrspectra?.length ? [`pw.datasets.fromMRSpectra(${pairs(plan.mrspectra)}.map(([name, json]) => ({ name, bytes: ${file("name")}, json: ${file("json")} })))`] : []),
   ];
   const table = JSON.stringify(plan.table);
+  const tableFile = `files[${JSON.stringify((vars.prefix ?? "") + plan.table)}]`;
   return [
-    reads.length > 1 ? `const spectra = pw.datasets.stack([\n  ${reads.join(",\n  ")},\n]);` : `const spectra = ${reads[0]};`,
-    `const data = pw.datasets.withReferences(spectra, files[${table}], { name: ${table} }).window(${shown.from}, ${shown.to});`,
+    reads.length > 1 ? `const ${vars.spectra} = pw.datasets.stack([\n  ${reads.join(",\n  ")},\n]);` : `const ${vars.spectra} = ${reads[0]};`,
+    `const ${vars.data} = pw.datasets.withReferences(${vars.spectra}, ${tableFile}, { name: ${table} })${shown ? `.window(${shown.from}, ${shown.to})` : ""};`,
   ];
 }
 
@@ -2669,7 +2690,10 @@ function checkedModel() {
 }
 
 /** The preprocessing chains the Model checks card compares: tokens of the page's grammar (extend here). */
-const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale"];
+// SNV then Whittaker smoothing with λ chosen by GCV for each spectrum: on
+// beer it has the lowest RMSECV of these (0.41 against 0.88 for the SG
+// derivative), so the comparison shows what smoothing does.
+const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale", "snv>whittaker(gcv)"];
 
 /**
  * Each candidate the page can represent, with its public-API steps (and the
@@ -2694,6 +2718,7 @@ function fitFailed(mine) {
   // The Classes line counts the classes asked for, even when they could not be fitted.
   if (study && result) syncClassControls();
   modelChecks?.refresh();
+  transferCard?.refresh();
 }
 
 /**
@@ -2944,11 +2969,16 @@ function analysisFile() {
   // order-2 Savitzky-Golay derivative): such a page refuses the file rather
   // than fitting another model.
   const beyond = (shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess);
-  // Version 4 for PLS-DA: a page before classification would fit a regression model instead, so it must refuse the file.
+  // Version 4 when the chain uses a step the first preprocessing card did
+  // not have (spike filters, linear baseline, normalisations, Whittaker,
+  // moving mean), or the model is PLS-DA: a page without them would not
+  // read the token or would fit a regression model instead, so it must
+  // refuse the file. Version 4 is a container: each of these is optional.
+  const laterSteps = !isFirstCardToken(shown.preprocess);
   const classifier = shown.model === "plsda";
   return {
     schema: ANALYSIS_SCHEMA,
-    version: classifier ? 4 : beyond ? 3 : curated ? 2 : 1,
+    version: laterSteps || classifier ? 4 : beyond ? 3 : curated ? 2 : 1,
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
@@ -3041,8 +3071,7 @@ async function openAnalysis(file) {
     return;
   }
   // Version 2 adds curation (exclusions), version 3 the preprocessing card's
-  // steps and PCR; version 1 files open as always.
-  // Version 4: PLS-DA.
+  // steps and PCR, version 4 its later steps or PLS-DA (each optional); version 1 files open as always.
   if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
@@ -3238,9 +3267,11 @@ async function openAnalysis(file) {
     updateCuration();
   };
   if (!fitted) {
-    // The saved settings could not be fitted: go back to what was on screen.
+    // The saved settings could not be fitted: go back to what was on screen
+    // (saying why when a band or peak normalisation lies outside the window).
+    const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
     await revert();
-    status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
+    status.textContent = `${file.name}: its settings could not be fitted${outside ? ` (${outside.replace(/\.$/, "")})` : ""}, so nothing was changed.`;
     return;
   }
   // The changes this file makes to the curation, one log entry each (and
@@ -3853,6 +3884,7 @@ function finishUpdate() {
   renderAll();
   diagnosticsCard?.update();
   modelChecks?.refresh();
+  transferCard?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -3877,9 +3909,15 @@ function showModelLabels() {
   $("chart-diagnostics")?.setAttribute("aria-label", `Influence plot: studentized residual against leverage of each calibration sample of the ${pcr ? "PCR" : "PLS"} model, with Cook's distance marked and the reference lines of PATworks' sample diagnostics`);
 }
 
+/** The window the settings name, for the Preprocessing card: its axis values and unit (band and peak positions). */
+function windowContext() {
+  const [a, b] = [nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to)];
+  return { axis: study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), unit: info().axisUnit ?? "", study: info().key };
+}
+
 function syncControls() {
   const { cv, pls } = result;
-  showPreprocessing(state.preprocess, state.model);
+  showPreprocessing(state.preprocess, state.model, windowContext());
   $("model").value = state.model;
   $(`view-${state.view}`).checked = true;
   $(`drag-${state.dragMode}`).checked = true;
@@ -3993,8 +4031,10 @@ function bindClassControls() {
   });
   $("class-cuts").addEventListener("change", (event) => {
     const typed = event.target.value;
-    // "1,5" could be one value with a decimal comma or two cut points: refused, asking for a point and ", ".
-    if (/\d,\d/.test(typed) && !typed.includes(".")) {
+    // "1,5" (or "1,5.0") could be a decimal comma or two cut points: a comma right between digits
+    // is accepted only between two numbers that both have a decimal point ("10.6,11.5").
+    const squeezed = [...typed.matchAll(/([\d.]+),(?=([\d.]+))/g)].some((m) => !m[1].includes(".") || !m[2].includes("."));
+    if (squeezed) {
       refuse(`"${typed.trim()}": write decimals with a point (1.5) and separate cut points with a comma and a space (1, 5).`);
       return;
     }
@@ -4904,7 +4944,7 @@ function bindControls() {
     if (token === state.preprocess) return syncControls();
     state.preprocess = token;
     compute();
-  });
+  }, windowContext);
   $("model").addEventListener("change", (event) => {
     if (!isModelKind(event.target.value) || event.target.value === state.model) return;
     state.model = event.target.value;
@@ -5338,7 +5378,13 @@ async function switchStudy(next, dataset, nextInfo) {
   clearDisplay();
   engine.worker?.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
   setStudyText();
+  // A band or peak normalisation the new study's spectra cannot take (its
+  // positions are another study's axis values): SNV takes its place and the
+  // rest of the chain is kept; the page says why, as for a link.
+  const outside = preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
+  if (outside) state.preprocess = preprocessToken({ ...parsePreprocess(state.preprocess), scatter: { method: "snv" } });
   const fitted = await setWindow(state.from, state.to);
+  if (outside && result) showError(`The band or peak normalisation does not fit ${info().name}; SNV takes its place.`, ` ${outside}`);
   let storedScript = null;
   try {
     storedScript = localStorage.getItem(storeKey("script"));
@@ -5350,7 +5396,7 @@ async function switchStudy(next, dataset, nextInfo) {
       ? storedScript
       : result
         ? analysisCode({ relative: true })
-        : `// ${info().name}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
+        : `// ${oneLine(info().name)}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
   );
   saveExposures();
   return fitted;
@@ -5374,9 +5420,13 @@ function unfit(dataset) {
   return "";
 }
 
-/** Open spectra from a CSV file in the page (they stay on this device). */
-async function openSpectra(file) {
-  const status = $("file-status");
+/**
+ * Open spectra from a CSV file in the page (they stay on this device). With
+ * a `sink` (the Calibration transfer card's secondary spectra), the same
+ * reading and checks, then the dataset goes to the sink instead of the page.
+ */
+async function openSpectra(file, sink = null) {
+  const status = sink?.status ?? $("file-status");
   if (file.size > MAX_FILE_BYTES) {
     status.textContent = `${file.name} is ${(file.size / 1e6).toFixed(1)} MB; files may be up to ${MAX_FILE_BYTES / 1e6} MB.`;
     return;
@@ -5398,12 +5448,13 @@ async function openSpectra(file) {
   }
   const calibration = dataset.roles.filter((role) => role === "calibration").length;
   const tests = dataset.rows - calibration;
-  const why = unfit(dataset);
+  const why = sink ? sink.check(dataset) : unfit(dataset);
   if (why) {
     status.textContent = `${file.name} was not opened: ${why}`;
     return;
   }
   const digest = await sha256Hex(new TextEncoder().encode(text));
+  if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
   attachedFiles.set(file.name, text);
   attachNotes = note ? [note] : [];
   showAttached();
@@ -5425,7 +5476,7 @@ async function openSpectra(file) {
   });
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
-    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}. It stays on this device.${note ? ` ${note}` : ""}`;
+    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}.${dataset.classProblem ? ` ${dataset.classProblem}` : ""} It stays on this device.${note ? ` ${note}` : ""}`;
 }
 
 // Instrument files the page opens with a reference table, by extension;
@@ -5593,9 +5644,9 @@ async function kindsOf(list) {
  * (a numbered name such as beer.1 included, unless the file starts with the
  * OPUS signature), or instrument files and a reference table.
  */
-async function openSpectraFiles(list) {
+async function openSpectraFiles(list, sink = null) {
   if (outdated) {
-    $("file-status").textContent = `${list.map((f) => f.name).join(", ")} not opened: ${OUTDATED}`;
+    (sink?.status ?? $("file-status")).textContent = `${list.map((f) => f.name).join(", ")} not opened: ${OUTDATED}`;
     return;
   }
   const { kinds, heads } = await kindsOf(list);
@@ -5603,9 +5654,9 @@ async function openSpectraFiles(list) {
     const [file] = list;
     const kind = kinds.get(file);
     const unsignedNumber = kind === "opus" && /\.\d+$/.test(file.name) && heads.has(file) && !hasOpusSignature(heads.get(file));
-    if (kind === "table" || kind === "other" || unsignedNumber) return openSpectra(file);
+    if (kind === "table" || kind === "other" || unsignedNumber) return openSpectra(file, sink);
   }
-  return openSpectraSet(list, kinds, heads);
+  return openSpectraSet(list, kinds, heads, sink);
 }
 
 /**
@@ -5615,8 +5666,8 @@ async function openSpectraFiles(list) {
  * those values (spectraDataset), and the study is keyed by the SHA-256 of a
  * sha256sum-style listing of every file, sorted by name.
  */
-async function openSpectraSet(list, kinds, heads = new Map()) {
-  const status = $("file-status");
+async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
+  const status = sink?.status ?? $("file-status");
   const groups = { jcamp: [], spc: [], opus: [], mrspectra: [], sidecar: [], table: [], other: [] };
   for (const file of list) groups[kinds.get(file)].push(file);
   for (const files of Object.values(groups)) files.sort(byName);
@@ -5762,12 +5813,16 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
     }
     return refuse(`${error.code ? `${error.code}: ` : ""}${error.message}`);
   }
-  const why = unfit(dataset);
+  const why = sink ? sink.check(dataset) : unfit(dataset);
   if (why) return refuse(why.replace(/^it has (\d+) calibration rows/, "there are $1 calibration rows").replace(/^its spectra have /, "the spectra have "));
 
   const listing = [];
   for (const name of [...read.keys()].sort()) listing.push(`${await sha256Hex(read.get(name).bytes)}  ${name}\n`);
   const digest = await sha256Hex(new TextEncoder().encode(listing.join("")));
+  if (sink) {
+    const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
+    return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
+  }
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
   const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
   attachNotes = notes;
@@ -5803,7 +5858,9 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
   status.textContent =
     `Opened ${what}: ${dataset.rows} spectra of ${dataset.cols} points (${axis[0]}–${axis[axis.length - 1]}${dataset.axisUnit ? ` ${dataset.axisUnit}` : ""}), ` +
     `${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
-    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}.` +
+    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}` +
+    `${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}.` +
+    `${dataset.classProblem ? ` ${dataset.classProblem}` : ""}` +
     `${byFileName.length ? ` ${byFileName.length} matched ${byFileName.length > 1 ? "their rows" : "its row"} by file name.` : ""}` +
     `${ignored.length ? ` ${ignored.length} row${ignored.length > 1 ? "s" : ""} of ${plan.table} had no spectrum and ${ignored.length > 1 ? "were" : "was"} ignored (${ignored.slice(0, 5).join(", ")}${ignored.length > 5 ? ", …" : ""}).` : ""}` +
     `${axisNames.length > 1 ? ` The files call the axis ${listed(axisNames.map((name) => `"${name}"`))}; it is called "${dataset.axisName}" here.` : ""}` +
@@ -5821,7 +5878,7 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 6;
+const OFFLINE_PROTOCOL = 8;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -5865,6 +5922,152 @@ async function registerOffline() {
   } catch {
     status.textContent = "";
   }
+}
+
+// ---------------------------------------------------------------- calibration transfer card (transfer-card.js)
+
+let transferCard = null;
+let transferLoading = null;
+
+/** A blind-mode key of the Calibration transfer card: the model's key, then "|transfer:" and a digest of the transfer. */
+function isTransferKey(key) {
+  return typeof key === "string" && key.includes("|transfer:");
+}
+
+/**
+ * Log that the Calibration transfer card showed results that use test
+ * references (or secondary references outside the model's calibration
+ * samples), as the page logs its own test results: once blind mode has
+ * been used, while the results may be shown, as "seen after locking" (or
+ * "seen without locking"), naming the model and the transfer. Once per
+ * transfer key since this browser last locked. Returns whether it logged.
+ */
+function logTransferExposure(text, key) {
+  if (!state.audit || testHidden() || !result || outdated) return false;
+  const own = state.exposures.filter(isOwn);
+  const lockedAt = own.findLastIndex((entry) => entry.how === "locked");
+  if (own.slice(lockedAt + 1).some((entry) => entry.key === key)) return false;
+  const how = lockedHere() ? "seen after locking" : "seen without locking";
+  state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: text.slice(0, 300), key: key.slice(0, 300) })];
+  saveExposures();
+  updateBlind();
+  return true;
+}
+
+/** The model on screen for the Calibration transfer card: checkedModel() and what the card needs besides. */
+function transferModel() {
+  const model = checkedModel();
+  if (!model) return null;
+  const shown = displayed();
+  const excluded = new Set(shownCuration().ids);
+  let windowAxis = null;
+  Object.defineProperties(model, {
+    // The test rows of the window (references included: the card withholds them while hidden); copied when asked for.
+    test: { get: () => (hasTest() ? studyDataset.window(shown.from, shown.to).role("test") : null) },
+    // The window's axis values, picked as Dataset.window picks them (nearest points), without copying any spectrum.
+    windowAxis: {
+      get: () => {
+        if (windowAxis) return windowAxis;
+        const axis = studyDataset.axis;
+        const nearest = (value) => {
+          let best = 0;
+          for (let j = 1; j < axis.length; j++) if (Math.abs(axis[j] - value) < Math.abs(axis[best] - value)) best = j;
+          return best;
+        };
+        const a = nearest(Math.min(shown.from, shown.to));
+        const b = nearest(Math.max(shown.from, shown.to));
+        return (windowAxis = axis.slice(Math.min(a, b), Math.max(a, b) + 1));
+      },
+    },
+  });
+  return Object.assign(model, {
+    modelKey: modelKey(),
+    studyName: info().name,
+    bundled: Boolean(info().bundled),
+    studyAxis: { first: study.axis[0], last: study.axis[study.axis.length - 1], unit: info().axisUnit ?? "" },
+    calibrationIds: study.cal.ids.slice(),
+    // The model's calibration rows (without the excluded ones), in study order.
+    modelIds: study.cal.ids.filter((id) => !excluded.has(id)),
+    testIds: study.test.ids.slice(),
+    hasTest: hasTest(),
+    signal: info().signal ?? "Signal",
+    // What the model predicts: the study's reference column.
+    response: { name: studyDataset.responseName ?? "", unit: studyDataset.responseUnit ?? "" },
+  });
+}
+
+/** What the Calibration transfer card (transfer-card.js) reads from and does through the page. */
+function transferHost() {
+  return {
+    current: transferModel,
+    studyKey: () => info().key,
+    hidden: () => testHidden(),
+    log: logTransferExposure,
+    digest: digest32,
+    // Secondary spectra through the page's own readers ("Open spectra…"), to the card instead of the page.
+    open: (list, sink) => openSpectraFiles(list, sink),
+    // The secondary files read, attached to the script cell under "secondary/<name>" (or
+    // "secondary-2/<name>", … when a different file has that name), so the code reads exactly
+    // them, within the limits of Attach files…; `replace`: the card's previous attachments,
+    // removed first (the card holds one secondary file at a time). Returns { prefix, names } or { refused }.
+    attach: (files, notes = [], replace = []) => {
+      for (const name of replace) attachedFiles.delete(name);
+      const same = (a, b) =>
+        typeof a === "string" || typeof b === "string" ? a === b : a.byteLength === b.byteLength && a.every((value, k) => value === b[k]);
+      const names = Object.keys(files);
+      let prefix = "secondary/";
+      for (let k = 2; names.some((name) => attachedFiles.has(prefix + name) && !same(attachedFiles.get(prefix + name), files[name])); k++) prefix = `secondary-${k}/`;
+      const added = names.filter((name) => !attachedFiles.has(prefix + name));
+      const total = [...attachedFiles.values(), ...added.map((name) => files[name])].reduce((sum, value) => sum + attachedSize(value), 0);
+      if (total > MAX_ATTACHED_BYTES) {
+        attachNotes = [`The secondary files were not attached: with them the attached files would be ${(total / 1e6).toFixed(1)} MB, and they may be ${MAX_ATTACHED_BYTES / 1e6} MB in all.`];
+        showAttached();
+        return { refused: attachNotes[0] };
+      }
+      for (const name of added) attachedFiles.set(prefix + name, files[name]);
+      attachNotes = notes.map((note) => `Secondary spectra: ${note}`);
+      showAttached();
+      return { prefix, names: names.map((name) => prefix + name) };
+    },
+    // The card's attachments of a secondary file it no longer holds.
+    detach: (names) => {
+      if (!names.some((name) => attachedFiles.has(name))) return;
+      for (const name of names) attachedFiles.delete(name);
+      showAttached();
+    },
+    // The secondary file read as code, defining `secondary` (the whole axis), from files[prefix + name].
+    readCode: ({ plan, fileName }, prefix) =>
+      plan
+        ? spectraCode(plan, null, { spectra: "secondarySpectra", data: "secondary", prefix })
+        : [`const secondary = pw.datasets.fromCSV(files[${JSON.stringify(prefix + fileName)}]);`],
+    base: () => new URL("patworks.js", location.href).href,
+    csv: { cell: csvCell, num, text: csvText, unitTag },
+    exportName: (kind) => exportName(kind),
+    download,
+  };
+}
+
+/**
+ * The Calibration transfer card loads its module (transfer-card.js) when
+ * first opened, as the Model checks card does; from then on every redraw
+ * tells it the model on screen.
+ */
+function bindTransfer() {
+  const panel = $("transfer-panel");
+  panel.addEventListener("toggle", () => {
+    if (!panel.open || transferCard || transferLoading) return;
+    $("transfer-model").textContent = "Loading the transfer card…";
+    transferLoading = import("./transfer-card.js")
+      .then(({ attachTransferCard }) => {
+        transferCard = attachTransferCard(transferHost());
+      })
+      .catch((error) => {
+        $("transfer-model").textContent = `The transfer card could not load (${error?.message ?? error}). Reload the page while online.`;
+      })
+      .finally(() => {
+        transferLoading = null;
+      });
+  });
 }
 
 // ---------------------------------------------------------------- sample diagnostics card
@@ -6020,16 +6223,20 @@ async function start(saved) {
     attachDiagnostics();
     bindControls();
     bindModelChecks();
+    bindTransfer();
     // The worker starts in the background; the first fit runs here, so the
     // page shows results without waiting for it.
     startEngine();
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
     if (!result) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
+      const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
       state.preprocess = "snv";
       state.model = "pls";
       state.classes = null;
       await setWindow(state.from, state.to);
+      // A band or peak normalisation outside the window: say why the page starts with SNV.
+      if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}`);
     }
     let storedScript = null;
     try {

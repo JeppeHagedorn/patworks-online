@@ -7,7 +7,7 @@
 // code and the exports, and checks the page against the public API.
 
 import { Chart, marker, padded, readTheme } from "./plot.js";
-import { thresholdRanges, parseClasses } from "./analysis.js";
+import { thresholdRanges, parseClasses, oneLine } from "./analysis.js";
 
 // The categorical slots of the page's palette, in fixed order (light, dark).
 const PALETTE = {
@@ -27,7 +27,17 @@ export function shapeMarker(ctx, shape, x, y, r, fill, stroke, width = 1.5) {
   else if (shape === "triangle-down") poly([[0, r * 1.2], [r * 1.1, -r * 0.8], [-r * 1.1, -r * 0.8]]);
   else if (shape === "diamond") poly([[0, -r * 1.25], [r * 1.25, 0], [0, r * 1.25], [-r * 1.25, 0]]);
   else if (shape === "hexagon") poly(Array.from({ length: 6 }, (_, k) => [r * 1.1 * Math.cos((Math.PI / 3) * k), r * 1.1 * Math.sin((Math.PI / 3) * k)]));
-  else ctx.arc(x, y, r, 0, 2 * Math.PI);
+  else if (shape === "plus") {
+    // Two strokes (a class only test samples have): drawn, never filled.
+    ctx.moveTo(x - r * 1.3, y);
+    ctx.lineTo(x + r * 1.3, y);
+    ctx.moveTo(x, y - r * 1.3);
+    ctx.lineTo(x, y + r * 1.3);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = stroke ?? fill;
+    ctx.stroke();
+    return;
+  } else ctx.arc(x, y, r, 0, 2 * Math.PI);
   ctx.closePath();
   if (fill) {
     ctx.fillStyle = fill;
@@ -57,6 +67,14 @@ function shapeSvg(shape, colour, hollow = false) {
     diamond: [[0, -5], [5, 0], [0, 5], [-5, 0]],
     hexagon: Array.from({ length: 6 }, (_, k) => [4.5 * Math.cos((Math.PI / 3) * k), 4.5 * Math.sin((Math.PI / 3) * k)]),
   }[shape];
+  if (shape === "plus") {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M-5 0H5M0 -5V5");
+    path.setAttribute("stroke", colour);
+    path.setAttribute("stroke-width", "2");
+    svg.append(path);
+    return svg;
+  }
   const el = points ? document.createElementNS(ns, "polygon") : document.createElementNS(ns, "circle");
   if (points) el.setAttribute("points", points.map((p) => p.join(",")).join(" "));
   else {
@@ -117,10 +135,10 @@ export function attachClassView(host) {
     const k = C().order.findIndex((c) => same(c, name));
     return k >= 0 && k < 8 ? palette(theme)[k] : theme.ink2;
   }
-  /** Shape of a class (its second encoding): by its place in the display order; a class only in the test set is a diamond. */
+  /** Shape of a class (its second encoding): by its place in the display order; a class only test samples have is a plus (never the hidden test points' diamond). */
   function classShape(name) {
     const k = C().order.findIndex((c) => same(c, name));
-    return k >= 0 ? SHAPES[k % SHAPES.length] : "diamond";
+    return k >= 0 ? SHAPES[k % SHAPES.length] : "plus";
   }
   /** True class of a row; null for a test row while blind. */
   const truthOf = (set, index) => (set === "cal" ? C().truth[index] : hidden() ? null : C().testTruth[index]);
@@ -160,6 +178,7 @@ export function attachClassView(host) {
       items.push(key(shapeSvg("circle", theme.ink), "Calibration (filled)"));
       if (host.hasTest()) items.push(key(shapeSvg("circle", theme.ink, true), hidden() ? "Test (hollow; grey diamond while blind)" : "Test (hollow)"));
       if (R().n > R().nIncluded) items.push(key(shapeSvg("circle", theme.ink2, true), "Excluded (grey, hollow)"));
+      if (!hidden() && C().testTruth.some((t) => !C().order.some((c) => same(c, t)))) items.push(key(shapeSvg("plus", theme.ink2), "a class only test samples have"));
       if (element.id === "class-legend") {
         const cross = document.createElement("span");
         cross.textContent = "× class centroid";
@@ -586,16 +605,17 @@ export function attachClassView(host) {
             ...source.slice(0, -1),
             // (A set of instrument files already has its "spectra": this name is free in every case.)
             source[source.length - 1].replace(/^const data = /, "const unlabelled = "),
-            `// Classes: ${definitionText(req.classes)}; a value equal to a cut point goes to the class above it.`,
+            // Text from files (names, units) stays on its comment's line: oneLine.
+            `// Classes: ${oneLine(definitionText(req.classes))}; a value equal to a cut point goes to the class above it.`,
             `const cuts = ${JSON.stringify(def.cuts)};`,
             `const names = ${JSON.stringify(thresholdRanges(def.cuts).map((r) => r.name))};`,
             `const data = pw.datasets.withClasses(unlabelled, (row) => names[cuts.filter((cut) => row.reference >= cut).length], { name: ${JSON.stringify(`${info().responseName} class`)} });`,
           ]
-        : [...source, `// Classes: ${definitionText(req.classes)} (read with the data: data.classes).`];
+        : [...source, `// Classes: ${oneLine(definitionText(req.classes))} (read with the data: data.classes).`];
     const test = host.hasTest();
     const curated = excludedIds.length > 0;
     return [
-      `// PATworks: ${req.preprocess === "none" ? "" : `${host.describePreprocess(req.preprocess)}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req.cvMethod)} cross-validation.`,
+      `// ${oneLine(`PATworks: ${req.preprocess === "none" ? "" : `${host.describePreprocess(req.preprocess)}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req.cvMethod)} cross-validation.`)}`,
       ...needs,
       `const pw = await import(${JSON.stringify(base)});`,
       `await pw.load();`,
@@ -654,17 +674,48 @@ export function attachClassView(host) {
 
   /** Make the calls the code shows, through patworks.js, and compare every class and number with the page. */
   /**
-   * Run the code shown, as it is shown (its last line returns its results
-   * instead of only showing them, and its console output is dropped), with
-   * the files the page attached, and compare what it computes with the page.
+   * Run the code shown, as it is shown, in a worker of its own (the script
+   * cell's, script-worker.js): never on the page, so nothing in it can reach
+   * the page, its storage or its logs. Only its last line changes: instead
+   * of showing its results it prints them, as JSON after a marker made for
+   * this run, and the page compares them. Attached files go with it, as in
+   * the script cell. Resolves to { cv, evaluation, excludedPredictions }.
    */
-  async function runShown() {
-    const source = code();
+  function runShown() {
+    const source = code({ relative: true });
     const lastLine = /\n\(\{ ([^}]*) \}\);$/;
-    if (!lastLine.test(source)) throw new Error("The code shown does not end with its results.");
-    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-    const quiet = { log() {}, table() {}, warn() {}, info() {} };
-    return new AsyncFunction("files", "console", source.replace(lastLine, "\nreturn { $1 };"))(host.files(), quiet);
+    if (!lastLine.test(source)) return Promise.reject(new Error("The code shown does not end with its results."));
+    const marker = `patworks-run-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}:`;
+    const encode = `(key, value) => (ArrayBuffer.isView(value) ? Array.from(value) : typeof value === "number" && !Number.isFinite(value) ? String(value) : value)`;
+    const body = source.replace(lastLine, `\nprint(${JSON.stringify(marker)} + JSON.stringify({ $1 }, ${encode}));`);
+    const decode = (key, value) => (value === "NaN" ? NaN : value === "Infinity" ? Infinity : value === "-Infinity" ? -Infinity : value);
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL("script-worker.js", import.meta.url), { type: "module" });
+      let found = null;
+      const end = (fn, value) => {
+        clearTimeout(timer);
+        worker.terminate();
+        fn(value);
+      };
+      const timer = setTimeout(() => end(reject, new Error("it took more than 2 minutes")), 120000);
+      worker.onerror = (event) => {
+        event.preventDefault?.();
+        end(reject, new Error(event.message || "the worker failed"));
+      };
+      worker.onmessage = ({ data }) => {
+        if (data?.type === "ready") worker.postMessage({ type: "run", code: body, files: host.files() });
+        else if (data?.type === "print" && typeof data.text === "string" && data.text.startsWith(marker)) found = data.text.slice(marker.length);
+        else if (data?.type === "failed") end(reject, new Error(data.message));
+        else if (data?.type === "done") {
+          if (found === null) return end(reject, new Error("the code shown printed no results"));
+          try {
+            end(resolve, JSON.parse(found, decode));
+          } catch (error) {
+            end(reject, error);
+          }
+        }
+      };
+    });
   }
 
   async function runCode(status) {
