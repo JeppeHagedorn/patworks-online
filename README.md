@@ -138,9 +138,18 @@ says what was changed ("1001 nm is not a value of the axis; the nearest,
 1000–1100 nm."). Positions have four decimals at most: an axis value with
 more (such as 400.00004) is written rounded outwards, a band start down, its
 end up, a point to the nearest (400, 2250.0001), which names the same
-variables for any axis step above 0.0002; one unit of the fourth decimal
-beyond the window is therefore allowed, and the line under the card says
-when a value was written so. Only the band and point fields change the
+variables for any axis step of 0.0002 or more; one unit of the fourth
+decimal beyond the window (never more than half an axis step) is therefore
+allowed, and the line under the card says when a value was written so. The
+card checks, by the engine's rule, that the written band or point selects
+exactly the variables meant, and otherwise does not make the edit, saying
+why (so does an edit that would make from and to the same). An axis finer
+than that (a step below 0.0002 with values of more than four decimals,
+such as a high-resolution NMR axis in ppm) cannot take band or peak
+normalisation in the page: such a token is refused, from the card, a link
+or a file, with the reason, and the script cell, where `pw.bandNormalize`
+and `pw.peakNormalize` take positions as indices (`positionUnits:
+"index"`), does it. Only the band and point fields change the
 band and the point: a band or point outside the window is never moved, by
 a change of the window or of another slot. When the window no longer holds
 them (or a link or file names one outside it), the page does not fit, keeps
@@ -149,7 +158,10 @@ error box and under the card ("The normalisation band 1100–1300 nm reaches
 outside the window (1200–2250 nm): choose a band inside the window, or
 widen the window."); a window that holds them fits again. A link that opens
 with one starts with SNV and PLS and says why; a saved file with one is not
-opened, and the status line says why. Excluded
+opened, and the status line says why. Opening other spectra while a band or
+peak normalisation is in use, when the new spectra do not hold it, puts SNV
+in its place, keeps the rest of the chain and says why; a band or point
+edit begun before the switch is dropped. Excluded
 variables (*Curation*) inside the band still count for the normalisation,
 as they are taken out after it.
 

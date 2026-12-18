@@ -1865,6 +1865,90 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     if (edgeBad.length || runs !== "ok") console.log("      differ:", edgeBad.map(([t]) => t), runs);
   }
 
+  // Axes finer than positions can be written (steps 0.0001 and 0.00005):
+  // every token the page accepts selects exactly the variables it claims
+  // (positionSelection, the engine's rule), and on such an axis whose values
+  // have more than four decimals every band and peak is refused (a written
+  // position could name a neighbour). On an axis whose values have four
+  // decimals the tokens are exact and accepted.
+  {
+    const p = 60;
+    let r = 7;
+    const rnd = () => ((r = (Math.imul(r, 1103515245) + 12345) >>> 0) / 2 ** 32);
+    const X = Float64Array.from({ length: 4 * p }, () => 1 + rnd());
+    const run = (steps, axis) => {
+      try {
+        const pre = wasm.Preprocessor.fit(JSON.stringify(steps), X, 4, p, axis);
+        const out = Float64Array.from(pre.transformed);
+        pre.free();
+        return out;
+      } catch (error) {
+        return String(error?.message ?? error);
+      }
+    };
+    const four = (v) => Number(v.toFixed(4));
+    let accepted = 0;
+    let wrong = 0;
+    let refusedFine = 0;
+    let acceptedFine = 0;
+    let exactAccepted = 0;
+    for (const step of [0.0001, 0.00005]) {
+      for (const [base, exact] of [[1000.1234, true], [1000.12344, false], [-3.2198, true], [-3.21987, false]]) {
+        for (const dir of [1, -1]) {
+          const axis = Float64Array.from({ length: p }, (_, k) => (exact ? four(base + dir * k * step) : base + dir * k * step));
+          const sorted = Array.from(axis).sort((a, b) => a - b);
+          const tokens = [];
+          for (const [a, b] of [[0, p - 1], [0, 5], [10, 11], [20, 40], [p - 2, p - 1]]) {
+            tokens.push(`band(${four(sorted[a])},${four(sorted[b])})`, `band(${Math.floor(sorted[a] * 1e4) / 1e4},${Math.ceil(sorted[b] * 1e4) / 1e4})`);
+          }
+          for (const k of [0, 7, 31, p - 1]) tokens.push(`peak(${four(sorted[k])})`, `peak(${four(sorted[k] + step / 3)})`);
+          for (const token of tokens.filter((t) => A.isPreprocessToken(t))) {
+            const problem = A.preprocessAxisProblem(token, axis);
+            if (problem) {
+              if (!exact) refusedFine++;
+              continue;
+            }
+            accepted++;
+            if (!exact) acceptedFine++;
+            else exactAccepted++;
+            const chosen = A.positionSelection(token, axis);
+            const out = run(A.preprocessSteps(token), axis);
+            if (typeof out === "string") {
+              wrong++;
+              continue;
+            }
+            let worst = 0;
+            for (let i = 0; i < 4; i++) {
+              const factor = chosen.reduce((t, j) => t + X[i * p + j], 0) / chosen.length;
+              for (let j = 0; j < p; j++) worst = Math.max(worst, Math.abs(out[i * p + j] - X[i * p + j] / factor));
+            }
+            if (worst > 1e-12) wrong++;
+          }
+        }
+      }
+    }
+    check(
+      `later steps: steps 0.0001 and 0.00005: ${accepted} accepted tokens select exactly what they claim; ${refusedFine} on axes of more than four decimals all refused`,
+      wrong + acceptedFine + (exactAccepted > 0 ? 0 : 1),
+      0,
+    );
+    const fineProblem = A.preprocessAxisProblem("peak(1000.1234)", Float64Array.from({ length: p }, (_, k) => 1000.12344 + k * 0.00005), "ppm");
+    check("later steps: such an axis is refused with the reason (finer than four decimals; the script cell takes indices)", /^This axis is finer than band and peak positions can be written \(four decimals; its step is 0\.00005 ppm\): use the script cell/.test(fineProblem ?? "") ? 0 : 1, 0);
+    // positionSelection is the engine's rule on beer's axis too.
+    const beerSel = ["band(1100,1300)", "band(1101,1299)", "peak(1201)", "peak(1199)"].filter((token) => {
+      const chosen = A.positionSelection(token, study.axis);
+      const out = (() => {
+        const pre = wasm.Preprocessor.fit(JSON.stringify(A.preprocessSteps(token)), study.cal.X.data, 40, 926, study.axis);
+        const t = Float64Array.from(pre.transformed);
+        pre.free();
+        return t;
+      })();
+      const factor = chosen.reduce((t, j) => t + study.cal.X.data[j], 0) / chosen.length;
+      return Math.abs(out[0] - study.cal.X.data[0] / factor) > 1e-12;
+    });
+    check("later steps: positionSelection is the engine's selection on beer (band ends between axis values, peak ties)", beerSel.length, 0);
+  }
+
   // The page's numbers against patworks.js, for each later step and some chains.
   const cal = beer.role("calibration");
   const test = beer.role("test");

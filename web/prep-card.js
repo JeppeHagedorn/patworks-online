@@ -5,7 +5,7 @@
 // of analysis.js (parsePreprocess, preprocessToken); app.js owns the state
 // and refits when the token changes.
 
-import { PREPROCESS_CHOICES as C, parsePreprocess, preprocessToken, preprocessAxisProblem } from "./analysis.js";
+import { PREPROCESS_CHOICES as C, parsePreprocess, preprocessToken, preprocessAxisProblem, positionSelection, positionResolutionProblem, formatPosition } from "./analysis.js";
 
 const $ = (id) => document.getElementById(id);
 const SUPERSCRIPT = (k) => String(k).replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]);
@@ -150,24 +150,33 @@ function showPositions() {
  * A band or peak field was edited (change, Enter or leaving it): the value
  * typed goes to the nearest axis value of the window, written as the grammar
  * writes it; a band start beyond its end swaps the two. The other end stays
- * as it was. Returns the words for what was changed, or "" (nothing to say),
- * or null when the field is not readable (it shows the value in use again).
+ * as it was. The variables the written token selects (the engine's rule,
+ * positionSelection) are checked against those meant; if they differ, or the
+ * ends would be the same, the edit is not made. Returns the words for what
+ * was done (or why not), "" when there is nothing to say.
  */
 function editPosition(id) {
   const typed = $(id).value.trim();
   const value = typed === "" ? NaN : Number(typed);
-  if (!Number.isFinite(value) || !windowValues().length) return null;
+  const axis = windowValues();
+  if (!Number.isFinite(value) || !axis.length) return "";
   const { unit } = windowOf();
   const u = unit ? ` ${unit}` : "";
+  const f = formatPosition;
+  const fine = positionResolutionProblem(axis, unit);
+  if (fine) return `Not changed: ${fine}`;
+  const script = `use the script cell, where positions can be indices`;
   const axisValue = nearestAxisValue(value);
   const said = [];
-  const axis = windowValues();
   const [low, high] = [axis[0], axis[axis.length - 1]];
-  if (value < low || value > high) said.push(`${typed}${u} is outside the window (${low}–${high}${u}); its nearest end, ${axisValue}${u}, is used.`);
-  else if (Math.abs(axisValue - value) > 1e-9 * Math.max(1, Math.abs(value))) said.push(`${typed}${u} is not a value of the axis; the nearest, ${axisValue}${u}, is used.`);
+  if (value < low || value > high) said.push(`${typed}${u} is outside the window (${f(low)}–${f(high)}${u}); its nearest end, ${f(axisValue)}${u}, is used.`);
+  else if (Math.abs(axisValue - value) > 1e-9 * Math.max(1, Math.abs(value))) said.push(`${typed}${u} is not a value of the axis; the nearest, ${f(axisValue)}${u}, is used.`);
+  const windowAxis = Array.from(windowOf().axis);
   if (id === "pre-peak-point") {
     const point = written(axisValue, "point");
-    if (point !== axisValue) said.push(`${axisValue}${u} is written ${point} (four decimals); the same variable.`);
+    const [chosen] = positionSelection(`peak(${point})`, windowAxis);
+    if (windowAxis[chosen] !== axisValue) return `Not changed: ${f(axisValue)}${u} cannot be written with four decimals so that it names that variable (${point} names ${f(windowAxis[chosen])}${u}); ${script}.`;
+    if (point !== axisValue) said.push(`${f(axisValue)}${u} is written ${point} (four decimals); the same variable.`);
     memory.peak = { point, study: windowOf().study ?? null };
     return said.join(" ");
   }
@@ -179,10 +188,13 @@ function editPosition(id) {
   if (swapped) [first, last] = [last, first];
   const start = first === axisValue ? written(axisValue, "start") : first;
   const end = last === axisValue ? written(axisValue, "end") : last;
-  if (!(start < end)) return null; // a band of one point: the edit is undone
+  if (!(start < end)) return `Not changed: from and to would both be ${f(axisValue)}${u}, and a band needs two different ends.`;
+  const meant = windowAxis.flatMap((v, j) => (v >= first && v <= last ? [j] : []));
+  const selected = positionSelection(`band(${start},${end})`, windowAxis);
+  if (JSON.stringify(meant) !== JSON.stringify(selected)) return `Not changed: the band ${f(first)}–${f(last)}${u} cannot be written with four decimals so that it holds exactly those variables; ${script}.`;
   if (swapped) said.push(`The two ends were swapped so that from is below to: ${start}–${end}${u}.`);
   const kept = first === axisValue ? start : end;
-  if (kept !== axisValue) said.push(`${axisValue}${u} is written ${kept} (four decimals); the band holds the same variables.`);
+  if (kept !== axisValue) said.push(`${f(axisValue)}${u} is written ${kept} (four decimals); the band holds the same variables.`);
   memory.band = { start, end, study: band.study };
   return said.join(" ");
 }
@@ -404,10 +416,19 @@ export function attachPreprocessingCard(onChange, where = null) {
     showOptions();
     onChange(preprocessToken(readCard()));
   };
-  // The band and point fields: their own edits only (snapped, swapped, said why).
+  // The band and point fields: their own edits only (snapped, swapped, said
+  // why). An edit begun in another study (the study changed while the field
+  // had the focus) is dropped: the fields show what the chain uses.
+  let editStudy = null;
   for (const id of ["pre-band-start", "pre-band-end", "pre-peak-point"]) {
+    $(id).addEventListener("focus", () => (editStudy = windowOf().study ?? null));
     $(id).addEventListener("change", () => {
-      const said = editPosition(id);
+      const sameStudy = editStudy === (windowOf().study ?? null);
+      if (!sameStudy) {
+        remembered("band");
+        remembered("peak");
+      }
+      const said = sameStudy ? editPosition(id) : "";
       showPositions();
       const token = preprocessToken(readCard());
       note = said ? { token, text: said } : null;

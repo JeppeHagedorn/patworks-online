@@ -5419,6 +5419,45 @@ await broken.close();
     ["band(400,2250.0001)", true, "2250.0001", true, true],
   );
 
+  // Switching study with a band or peak in the chain: SNV takes its place,
+  // the rest of the chain stays, and the page says why (as for a link).
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("hampel(7,3)>peak(1200)>sg(15,2,1)")}`);
+  await ls.setInputFiles("#spectra-open", { name: "shifted.csv", mimeType: "text/csv", buffer: shiftedCsv(5000) });
+  await ls.waitForFunction(() => /^Opened shifted\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  check(
+    "prep later: opening another study while peak(1200) is in use: SNV takes its place, the rest stays, a model is fitted, and the page says why",
+    [await token(), (await ls.textContent("#tile-rmsecv")) !== "–", /^The band or peak normalisation does not fit shifted\.csv; SNV takes its place\. The peak normalisation point, 1200, lies outside the window \(5400–7250\)/.test(await ls.textContent("#error"))],
+    ["hampel(7,3)>snv>sg(15,2,1)", true, true],
+  );
+  // An edit begun before a study switch is dropped.
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.fill("#pre-band-start", "6300");
+  await ls.setInputFiles("#spectra-open", { name: "beer-again.csv", mimeType: "text/csv", buffer: shiftedCsv(0) });
+  await ls.waitForFunction(() => /^Opened beer-again\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.locator("#tile-rmsecv").tap();
+  const afterSwitch = await token();
+  await ls.selectOption("#pre-scatter", "band");
+  check(
+    "prep later: a band edit typed before a study switch is dropped; Band then starts from the new study's window",
+    [afterSwitch, await token(), await ls.inputValue("#pre-band-start"), await ls.isHidden("#error")],
+    ["hampel(7,3)>snv>sg(15,2,1)", "hampel(7,3)>band(1232,1418)>sg(15,2,1)", "1232", true],
+  );
+  // An axis finer than positions can be written (step 0.00005, five decimals): Band is refused, saying why.
+  const fineRows = exampleRows.map((row) => row.slice());
+  const firstColumn = fineRows[0].findIndex((cell) => /^\d/.test(cell));
+  fineRows[0] = fineRows[0].map((cell, i) => (i >= firstColumn ? String(1000.12344 + (i - firstColumn) * 0.00005) : cell));
+  await ls.setInputFiles("#spectra-open", { name: "ppm.csv", mimeType: "text/csv", buffer: Buffer.from(fineRows.map((row) => row.join(",")).join("\n")) });
+  await ls.waitForFunction(() => /^Opened ppm\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.selectOption("#pre-scatter", "band");
+  check(
+    "prep later: on an axis finer than four decimals (step 0.00005) a band is refused, and the card says why and where to go",
+    [/^Not fitted: This axis is finer than band and peak positions can be written \(four decimals; its step is 0\.00005\): use the script cell/.test(await ls.textContent("#prep-summary")), await ls.isVisible("#error")],
+    [true, true],
+  );
+
   // Blind mode: the log names the later steps, and their keys are their tokens.
   await ready(`${origin}/?blind=1&lv=3&pre=${encodeURIComponent("hampel(7,3)>snv>whittaker(gcv)")}`);
   check("prep later blind: the test results stay hidden", await ls.textContent("#tile-rmsep"), "hidden");

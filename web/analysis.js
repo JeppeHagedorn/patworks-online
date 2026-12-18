@@ -487,42 +487,84 @@ export function isFirstCardToken(token) {
   return Object.entries(later).every(([slot, methods]) => !methods.includes(chain[slot]?.method));
 }
 
-const formatPosition = (value) => String(+value.toFixed(4));
+/** An axis value for messages: up to 12 significant digits (11600.123056, not 11600.123055999999). */
+export const formatPosition = (value) => String(Number(value.toPrecision(12)));
+
+/** One unit in the last place of x (the engine's slack around positions). */
+const ulp = (x) => (x === 0 ? Number.MIN_VALUE : 2 ** (Math.floor(Math.log2(Math.abs(x))) - 52));
+
+/**
+ * The variables (0-based, in axis order) a band or peak normalisation of
+ * `token` divides by on `axis`, by the engine's rule (BandNormalizer: every
+ * axis value from start to end, a few ulps of slack; PeakNormalizer: the
+ * first variable nearest the point); null for other tokens.
+ */
+export function positionSelection(token, axis) {
+  const s = parsePreprocess(token)?.scatter;
+  if (!axis?.length || (s?.method !== "band" && s?.method !== "peak")) return null;
+  const values = Array.from(axis);
+  if (s.method === "peak") {
+    let best = 0;
+    values.forEach((v, j) => Math.abs(v - s.point) < Math.abs(values[best] - s.point) && (best = j));
+    return [best];
+  }
+  const slack = 4 * ulp(Math.max(Math.abs(s.start), Math.abs(s.end)));
+  return values.flatMap((v, j) => (v >= s.start - slack && v <= s.end + slack ? [j] : []));
+}
+
+/**
+ * Why band and peak positions cannot be written for `axis`, or null: with a
+ * step below 0.0002 and values of more than four decimals, a position
+ * written with four decimals may name a neighbouring variable.
+ */
+export function positionResolutionProblem(axis, unit = "") {
+  if (!axis?.length) return null;
+  const sorted = Float64Array.from(axis).sort();
+  let step = Infinity;
+  for (let j = 1; j < sorted.length; j++) step = Math.min(step, sorted[j] - sorted[j - 1]);
+  const exact = sorted.every((v) => Number(v.toFixed(C.positionDecimals)) === v);
+  if (exact || !(step < 2 * 10 ** -C.positionDecimals * (1 - 1e-6))) return null;
+  return `This axis is finer than band and peak positions can be written (four decimals; its step is ${Number(step.toPrecision(6))}${unit ? ` ${unit}` : ""}): use the script cell, where pw.bandNormalize and pw.peakNormalize take positions as indices (positionUnits: "index").`;
+}
 
 /**
  * Why the token cannot be fitted on a window with axis `axis` (the axis
- * values of the window's variables), or null: a band normalisation's band
- * must lie inside the window and hold at least one of its variables, a
- * peak normalisation's point must lie inside it. Positions are never moved
- * to fit: the window changed, the step is refused with this message (`unit`
- * names the axis unit in it, e.g. "nm").
+ * values of the window's variables), or null. For a band or peak
+ * normalisation:
+ * - the axis must not be finer than positions can be written: with a step
+ *   below 0.0002 and values of more than four decimals, a written position
+ *   may name a neighbouring variable, so band and peak are refused there
+ *   (the script cell takes positions as indices);
+ * - a band must lie inside the window and hold at least one of its
+ *   variables, a peak's point must lie inside it, give or take one unit of
+ *   the fourth decimal (an axis value with more decimals is written rounded
+ *   outwards: a band start down, its end up, a point to the nearest), and
+ *   never more than half an axis step (as the engine allows).
+ * Positions are never moved to fit: the window changed, the step is refused
+ * with this message (`unit` names the axis unit in it, e.g. "nm").
  */
 export function preprocessAxisProblem(token, axis, unit = "") {
   const chain = parsePreprocess(token);
   const s = chain?.scatter;
   if (!s || (s.method !== "band" && s.method !== "peak") || !axis?.length) return null;
-  let low = Infinity;
-  let high = -Infinity;
-  for (const v of axis) {
-    low = Math.min(low, v);
-    high = Math.max(high, v);
-  }
+  const sorted = Float64Array.from(axis).sort();
+  const [low, high] = [sorted[0], sorted[sorted.length - 1]];
   const u = unit ? ` ${unit}` : "";
   const window = `the window (${formatPosition(low)}–${formatPosition(high)}${u})`;
-  // Positions have four decimals at most: an axis value with more is written
-  // rounded outwards (the card does so), so one unit of the fourth decimal
-  // beyond the window still names its edge variable (the engine allows half
-  // an axis step).
-  const tolerance = 10 ** -C.positionDecimals * (1 + 1e-6); // (and a little for rounding)
+  const unitOfFourth = 10 ** -C.positionDecimals;
+  const fine = positionResolutionProblem(axis, unit);
+  if (fine) return fine;
+  const edge = (outerStep) => Math.min(unitOfFourth * (1 + 1e-6), sorted.length > 1 ? outerStep / 2 : unitOfFourth);
+  const [below, above] = [edge(sorted[1] - sorted[0]), edge(sorted[sorted.length - 1] - sorted[sorted.length - 2])];
   if (s.method === "peak") {
-    return s.point < low - tolerance || s.point > high + tolerance
+    return s.point < low - below || s.point > high + above
       ? `The peak normalisation point, ${s.point}${u}, lies outside ${window}: choose a point inside the window, or widen the window.`
       : null;
   }
-  if (s.start < low - tolerance || s.end > high + tolerance) {
+  if (s.start < low - below || s.end > high + above) {
     return `The normalisation band ${s.start}–${s.end}${u} reaches outside ${window}: choose a band inside the window, or widen the window.`;
   }
-  if (!Array.prototype.some.call(axis, (v) => v >= s.start && v <= s.end)) {
+  if (!positionSelection(token, axis).length) {
     return `The normalisation band ${s.start}–${s.end}${u} holds no variable of ${window}: widen the band.`;
   }
   return null;
