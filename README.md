@@ -995,29 +995,41 @@ second instrument without writing code:
 1. **Secondary spectra.** *Open secondary spectra…* reads the formats of
    *Open spectra…* through the same readers and checks (one CSV file, or
    JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table); the
-   study on screen does not change, and the files are attached to the script
-   cell for the code below. Spectra must be finite. Reference values are
-   optional (without them nothing is scored). A file none of whose ids is a
+   study on screen does not change. The files are attached to the script
+   cell as `files["secondary/<name>"]` (`secondary-2/`, … when a different
+   file of that name is already there, so the code never reads the primary's
+   `references.csv`), within *Attach files…*'s limits, and the code below
+   reads exactly those. Spectra must be finite where they are used (inside
+   the window; everywhere to interpolate). Reference values are optional
+   (without them nothing is scored), and are scored only when they are the
+   model's response: a file whose reference column has another name or unit
+   (`Density (g/L)` against `Original extract (% Plato)`) is transferred and
+   exported but not scored, and the card says why. A file none of whose ids is a
    calibration sample of the model (outside its own test rows) is refused:
    standards are paired by id. For beer, *Example: simulated second
    instrument* builds the README's instrument above (1.5 nm shift, Gaussian
    blur SD 1.2 channels, gain 0.97→1.03, +0.02; the calls of
    `docs/SCRIPT_RECIPES.md`) for all 60 beers and sets the standards to
    C1, C5, …, C37. If the secondary file holds the model's points (the
-   window), they are used as they are. Otherwise the card offers *Interpolate
+   window), they are used as they are; the same points in the opposite order
+   (a wavenumber axis written high to low) have their columns reversed, which
+   changes no value, and the card says so. Otherwise the card offers *Interpolate
    the secondary spectra onto the model's axis* (`pw.interpolateAxis`:
    cubic, pchip or linear), never on its own, and says that this changes
    the secondary data. Spectra whose range does not overlap the window are
    refused, and so is a window that reaches beyond them (nothing is
-   extrapolated: narrow the window). Different axis units are refused too.
+   extrapolated: narrow the window). Different axis units are refused, and
+   no interpolation is offered across them.
 2. **Transfer standards.** The default is every calibration sample of the
    model (the window's rows without the excluded ones) that the secondary
    file also holds outside its test rows. *Kennard–Stone: k of them* runs
    `pw.selectSamples(cal, { count: k, method: "kennard-stone", included })`
-   on the primary spectra of the window. This is the library's way of
-   picking samples that span the data. It takes the extreme samples first
-   and uses no reference value. *These ids* takes a typed list (ids that are
-   not in both are refused). The count is shown as the choice changes.
+   on the primary spectra of the window as measured, without the model's
+   excluded variable ranges (`steps: [pw.selectRange(…)]`) and without
+   preprocessing. This is the library's way of picking samples that span the
+   data. It takes the extreme samples first and uses no reference value.
+   *These ids* takes a typed list, separated by commas, or one id per line
+   for ids that hold commas (ids that are not in both are refused). The count is shown as the choice changes.
 3. **Method.** DS (`backgroundCorrection`), PDS (`windowLength`,
    `numComponents`, `poolingWindow` for double-window PDS) or SST
    (`numComponents`), with the library's names and defaults. Options and
@@ -1034,8 +1046,8 @@ second instrument without writing code:
    the secondary as measured, and the secondary after the transfer. The
    scored secondary samples are its test rows with a reference value, or,
    if it has none, every row with one that is not a standard (the card says
-   when these are calibration samples of the model, so not an independent
-   test). For beer's simulated instrument the table is the README's above:
+   when these are rows the model was fitted on, so not an independent test;
+   an excluded sample is not one of them). For beer's simulated instrument the table is the README's above:
    0.7922; 4.7086; 0.7474 (DS with background correction), 0.7485
    (PDS W = 7, 2 components), 0.3964 (SST, 4 components). The card labels
    all of it as transfer on standards and repeats that a transferred RMSEP
@@ -1057,7 +1069,9 @@ second instrument without writing code:
    `predicted_transferred<unit>`, `residual_untransferred<unit>` and
    `residual_transferred<unit>` (predicted − measured). The file names are
    those of *Export* with `-transfer-<method>-<n>std-spectra` or
-   `-predictions`.
+   `-predictions`. With another response, the predictions file leaves
+   `measured` and the residuals empty, and the spectra file keeps the
+   secondary's own reference column under its own name.
 
 **Blind mode.** The worker never receives a test reference or any secondary
 reference value. The primary test rows and the secondary spectra are sent

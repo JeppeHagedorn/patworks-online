@@ -56,25 +56,38 @@ async function simulate() {
   return { fields: { ...rest, X, y, axis, name: "simulated second instrument", source: { simulated: "README: 1.5 nm shift, Gaussian blur SD 1.2 channels, gain 0.97-1.03, +0.02" } } };
 }
 
+/** A dataset with its variables in the opposite order (axis and every spectrum). */
+export function reversed(d) {
+  const p = d.cols;
+  const X = new Float64Array(d.X.length);
+  for (let i = 0; i < d.rows; i++) for (let j = 0; j < p; j++) X[i * p + j] = d.X[i * p + p - 1 - j];
+  return new pw.Dataset({ ...d, axis: Float64Array.from(d.axis).reverse(), X });
+}
+
 async function transfer(job) {
   const cal = datasetOf(job.primary, { references: true, role: "calibration" });
   const secondary = datasetOf(job.secondary, { references: false });
   const test = job.primaryTest ? datasetOf(job.primaryTest, { references: false, role: "test" }) : null;
   // The secondary spectra on the model's axis: the window (same points), or resampled onto it.
+  // (A secondary axis that runs the other way has its columns reversed: no value changes.)
   const aligned =
     job.align.mode === "interpolate"
       ? pw.interpolateAxis(secondary, { commonXAxis: Array.from(cal.axis), method: job.align.method })
-      : secondary.window(job.align.from, job.align.to);
+      : job.align.reverse
+        ? reversed(secondary.window(job.align.from, job.align.to))
+        : secondary.window(job.align.from, job.align.to);
   if (aligned.cols !== cal.cols || aligned.axis.some((v, j) => v !== cal.axis[j])) {
     throw new pw.PatworksError("AXIS_MISMATCH", "The secondary spectra are not on the model's axis after windowing; interpolate them onto it.");
   }
   // The transfer standards: ids of the model's calibration rows also in the
   // secondary file (`pool`, primary order), all of them, a list, or
-  // Kennard-Stone on the primary spectra of the window (no reference value is used).
+  // Kennard-Stone on the primary spectra of the window as measured, without the
+  // model's excluded variables (no reference value is used).
   let ids;
   let selection = null;
   if (job.standards.mode === "ks") {
-    const picked = await pw.selectSamples(cal, { count: job.standards.count, method: "kennard-stone", included: job.standards.pool });
+    const steps = job.standards.ranges ? [pw.selectRange({ ranges: job.standards.ranges })] : [];
+    const picked = await pw.selectSamples(cal, { count: job.standards.count, method: "kennard-stone", included: job.standards.pool, steps });
     ids = picked.ids.slice();
     selection = { order: list(picked.order), warnings: picked.warnings ?? [] };
   } else {

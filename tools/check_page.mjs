@@ -5202,6 +5202,17 @@ await broken.close();
       [code, files],
     );
 
+  // The card's code run in the page's script cell, with the files attached there: its RMSEPs.
+  const runInCell = async (target, code) => {
+    await target.fill("#script", code.replace(/\n\(\{ rmsep, transfer: transfer\.describe\(\) \}\);$/, "\nprint(JSON.stringify(rmsep));"));
+    await target.locator("#script-run").tap();
+    await target.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+    const error = await target.locator("#script-output pre.error").count();
+    return error ? { error: await target.locator("#script-output pre.error").first().textContent() } : JSON.parse(await target.locator("#script-output pre").last().textContent());
+  };
+  // A JCAMP-DX file of one spectrum, (X++(Y..Y)) with one value per line.
+  const jcamp = (title, axis, y, xunits) =>
+    [`##TITLE=${title}`, "##JCAMP-DX=4.24", "##DATA TYPE=NEAR INFRARED SPECTRUM", `##XUNITS=${xunits}`, "##YUNITS=ABSORBANCE", "##XFACTOR=1", "##YFACTOR=1", `##FIRSTX=${axis[0]}`, `##LASTX=${axis[axis.length - 1]}`, `##NPOINTS=${axis.length}`, `##FIRSTY=${y[0]}`, "##XYDATA=(X++(Y..Y))", ...axis.map((x, j) => `${x} ${y[j]}`), "##END="].join("\n");
   const tc = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
   const tp = await tc.newPage();
   tp.on("console", (message) => message.type() === "error" && errors.push(`transfer: ${message.text()}`));
@@ -5218,13 +5229,14 @@ await broken.close();
     [(await tp.evaluate(() => globalThis.patworksTransfer.secondary())).ids.length, await tp.inputValue("#transfer-std-mode"), await tp.inputValue("#transfer-std-ids"), await tp.textContent("#transfer-std-note")],
     [60, "list", "C1, C5, C9, C13, C17, C21, C25, C29, C33, C37", "10 standards: C1, C5, C9, C13, C17, …, C37 (of 40 common ids)."],
   );
-  const small = await tp.evaluate(() =>
-    [...document.querySelectorAll("#transfer-card button, #transfer-card select, #transfer-card input:not([type=file]):not([type=checkbox]), #transfer-card label.button, #transfer-card summary, #transfer-card .check-option")]
-      .filter((e) => e.offsetParent)
-      .map((e) => [e.id || e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)])
-      .filter(([, h]) => h < 44),
-  );
-  check("transfer: every control of the card is at least 44 px tall on an iPad", small, []);
+  const smallControls = (target) =>
+    target.evaluate(() =>
+      [...document.querySelectorAll("#transfer-card button, #transfer-card select, #transfer-card textarea, #transfer-card input:not([type=file]):not([type=checkbox]), #transfer-card label.button, #transfer-card summary, #transfer-card .check-option")]
+        .filter((e) => e.offsetParent)
+        .map((e) => [e.id || e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)])
+        .filter(([, h]) => h < 44),
+    );
+  check("transfer: every control of the card is at least 44 px tall on an iPad", await smallControls(tp), []);
 
   // 1. The README's table, live: DS with background correction, PDS W = 7 with 2 LV, SST with 4 components.
   const readme = {};
@@ -5410,8 +5422,75 @@ await broken.close();
     [fileApi.window, fileResult.standards.length, close(fileResult.rmsep.transferred.rmse, fileApi.transferred), close(fileResult.rmsep.untransferred.rmse, fileApi.untransferred), /pw\.interpolateAxis\(secondary, \{ commonXAxis: Array\.from\(cal\.axis\), method: "cubic" \}\)/.test(fileResult.code)],
     [[410, 2240], 40, true, true, true],
   );
-  const fileRan = await AsyncRun(tp, fileResult.code, { "second-instrument.csv": fixture.csv });
-  check("transfer: its code (reading files[\"second-instrument.csv\"]) runs and agrees", close(fileRan.rmsep.secondaryTransferred, fileResult.rmsep.transferred.rmse), true);
+  const fileRan = await AsyncRun(tp, fileResult.code, { "secondary/second-instrument.csv": fixture.csv });
+  check("transfer: its code (reading files[\"secondary/second-instrument.csv\"]) runs and agrees", close(fileRan.rmsep.secondaryTransferred, fileResult.rmsep.transferred.rmse), true);
+  await tp.locator("#transfer-results .check-code > summary").tap();
+  check("transfer: with interpolation, the standard, the code and the exports in view, every control is at least 44 px tall", [await tp.isVisible("#transfer-interp-method"), await tp.isVisible("#transfer-standard"), await tp.isVisible("#transfer-copy"), await tp.isVisible("#transfer-download-spectra"), await smallControls(tp)], [true, true, true, true, []]);
+  // pchip and linear interpolation: the same calls.
+  for (const method of ["pchip", "linear"]) {
+    await tp.selectOption("#transfer-interp-method", method);
+    check(`transfer: another interpolation (${method}) makes the result stale`, (await tr(tp)).stale, true);
+    await runTransfer(tp);
+    const mine = await tr(tp);
+    const theirs = await tp.evaluate(async ([text, how]) => {
+      const pw = await import(new URL("patworks.js", location.href).href);
+      const s = globalThis.patworksPage.state();
+      const cal = (await pw.datasets.load("beer")).window(s.from, s.to).role("calibration");
+      const secondary = pw.interpolateAxis(pw.datasets.fromCSV(text), { commonXAxis: Array.from(cal.axis), method: how });
+      const t = await pw.piecewiseDirectStandardization({ windowLength: 7, numComponents: 2, poolingWindow: 3 }).fit({ primary: cal, secondary: secondary.select(cal.ids) });
+      const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(cal);
+      const test = secondary.role("test");
+      return (await pw.evaluate(test, await t.withModel(model).predict(test))).rmse;
+    }, [fixture.csv, method]);
+    check(`transfer: ${method} interpolation = pw.interpolateAxis(…, { method: "${method}" }) and the same transfer`, [close(mine.rmsep.transferred.rmse, theirs), mine.code.includes(`method: "${method}"`)], [true, true]);
+  }
+
+  // Another response: not scored, said why; the transfer and the spectra export still work, each labelled as it is.
+  const density = await api(tp, `const d = new pw.Dataset({ ...second, responseName: "Density", responseUnit: "g/L", y: second.y.map((v) => v * 10) }); return pw.datasets.toCSV(d);`);
+  await openSecondary("density.csv", density);
+  check("transfer: a secondary file of another response says it will not be scored", /Nothing will be scored: the secondary file's reference values are Density \(g\/L\), and the model predicts Original extract \(% Plato\)/.test(await tp.textContent("#transfer-file-status")), true);
+  await runTransfer(tp);
+  const dens = await tr(tp);
+  check(
+    "transfer: another response: nothing scored (no RMSEP), the transfer runs; the spectra CSV keeps Density (g/L), the predictions CSV leaves measured and residuals empty",
+    [
+      dens.scored.length,
+      dens.rmsep.untransferred,
+      dens.transferred.every(Number.isFinite),
+      /\(another response\)/.test(await tp.textContent("#transfer-table")),
+      /Not scored: the secondary file's reference values are Density \(g\/L\)/.test(await tp.textContent("#transfer-text")),
+      dens.spectraCsv.split("\n")[0].split(",")[2],
+      dens.predictionsCsv.split("\n").slice(1, -1).every((line) => { const c = line.split(","); return c[4] === "" && c[7] === "" && c[8] === "" && c[6] !== ""; }),
+    ],
+    [0, null, true, true, true, "Density (g/L)", true],
+  );
+
+  // JCAMP-DX secondary files with a reference table: on another axis unit (refused), and in nm (the code reads files["secondary/" + name]).
+  const jdx = await api(tp, `const ids = ["C1","C2","C3","C4","C5","C6","C7","C8","C9","C10","T1","T2","T3","T4"];
+     const w = second.window(410, 2240);
+     return { axis: Array.from(w.axis), rows: ids.map((id) => ({ id, role: id[0] === "T" ? "test" : "calibration", y: w.row(id).reference, x: Array.from(w.row(id).spectrum) })) };`);
+  const jdxTable = ["id,role,Original extract (% Plato)", ...jdx.rows.map((r) => `${r.id},${r.role},${r.y}`)].join("\n") + "\n";
+  const jdxFiles = (units) => [...jdx.rows.map((r) => ({ name: `${r.id}.jdx`, mimeType: "chemical/x-jcamp-dx", buffer: Buffer.from(jcamp(r.id, jdx.axis, r.x, units)) })), { name: "references.csv", mimeType: "text/csv", buffer: Buffer.from(jdxTable) }];
+  await tp.locator("#transfer-open").setInputFiles(jdxFiles("1/CM"));
+  await tp.waitForFunction(() => /^Secondary spectra: 14 JCAMP-DX files/.test(document.getElementById("transfer-file-status").textContent));
+  check(
+    "transfer: secondary spectra in cm^-1 against a model in nm are refused, and Interpolate is not offered",
+    [await tp.isEnabled("#transfer-run"), await tp.isVisible("#transfer-axis-note"), await tp.isVisible("#transfer-interpolate"), /The secondary axis is in cm\^-1 and the model's in nm/.test(await tp.textContent("#transfer-axis-note"))],
+    [false, true, false, true],
+  );
+  const cmDigest = (await tp.evaluate(() => globalThis.patworksTransfer.secondary())).digest;
+  await tp.locator("#transfer-open").setInputFiles(jdxFiles("NANOMETERS"));
+  await tp.waitForFunction((d) => globalThis.patworksTransfer.secondary().digest !== d, cmDigest);
+  await setMethod(tp, "DirectStandardization", { "#transfer-ds-bg": true });
+  await runTransfer(tp);
+  const jres = await tr(tp);
+  check("transfer: JCAMP-DX secondary on the model's points: no interpolation, 10 standards, the 4 test spectra scored", [await tp.isVisible("#transfer-axis"), jres.standards.length, jres.scored], [false, 10, ["T1", "T2", "T3", "T4"]]);
+  const jran = await runInCell(tp, jres.code);
+  check(
+    "transfer: other files of the same names are attached under secondary-2/; the code, run in the script cell, reads them as files[\"secondary-2/\" + name] and agrees",
+    [(await tp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix, /files\["secondary-2\/" \+ name\]/.test(jres.code), /files\["secondary-2\/references\.csv"\]/.test(jres.code), close(jran.secondaryTransferred, jres.rmsep.transferred.rmse), close(jran.primaryTest, jres.rmsep.primary.rmse)],
+    ["secondary-2/", true, true, true, true],
+  );
 
   // 6. Another model: MSC + 1st derivative (SG 15) with 5-PC PCR, DS on the example: page = API.
   await ready(tp, `${origin}/?pre=${encodeURIComponent("msc>sg(15,2,1)")}&model=pcr&lv=5`);
@@ -5435,6 +5514,131 @@ await broken.close();
     [true, true, true, true],
   );
   await tc.close();
+
+  // 6b. Exclusions: a sample (C5) and a variable range (1330-1400 nm). Standards and Kennard-Stone use the model's
+  // calibration rows and kept variables; an excluded sample is not counted as fitted.
+  {
+    const xc = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+    const xp = await xc.newPage();
+    xp.on("pageerror", (error) => errors.push(`transfer exclusions: ${error.message}`));
+    xp.on("console", (message) => message.type() === "error" && errors.push(`transfer exclusions: ${message.text()}`));
+    await ready(xp, `${origin}/?lv=4`);
+    await xp.locator("#curation-form-panel summary").tap();
+    await xp.selectOption("#exclude-id", "C5");
+    await xp.locator("#exclude-id-button").tap();
+    await xp.fill("#range-from", "1330");
+    await xp.fill("#range-to", "1400");
+    await xp.locator("#exclude-range-button").tap();
+    await openCard(xp);
+    await example(xp);
+    check(
+      "transfer exclusions: the README's list holds C5, now excluded: refused; every common id: 39",
+      [await xp.isEnabled("#transfer-run"), await xp.textContent("#transfer-std-note")],
+      [false, "C5 is not a calibration sample of the model in the secondary file (outside its test rows); standards must be both."],
+    );
+    await xp.selectOption("#transfer-std-mode", "ks");
+    await xp.fill("#transfer-std-count", "8");
+    await setMethod(xp, "SpectralSpaceTransform", { "#transfer-sst-components": 4 });
+    await runTransfer(xp);
+    const ex = await tr(xp);
+    const exApi = await xp.evaluate(async () => {
+      const pw = await import(new URL("patworks.js", location.href).href);
+      const cal = (await pw.datasets.load("beer")).role("calibration");
+      const ids = cal.ids.filter((id) => id !== "C5");
+      // The kept variables, cut by hand: Kennard-Stone on them is the card's choice.
+      const keep = [...cal.axis.keys()].filter((j) => cal.axis[j] < 1330 || cal.axis[j] > 1400);
+      const X = new Float64Array(cal.rows * keep.length);
+      for (let i = 0; i < cal.rows; i++) keep.forEach((j, k) => (X[i * keep.length + k] = cal.X[i * cal.cols + j]));
+      const kept = new pw.Dataset({ ...cal, axis: Float64Array.from(keep, (j) => cal.axis[j]), X });
+      return (await pw.selectSamples(kept, { count: 8, method: "kennard-stone", included: ids })).ids;
+    });
+    const exRan = await AsyncRun(xp, ex.code);
+    check(
+      "transfer exclusions: Kennard-Stone on the 39 model rows and the kept variables (= selectSamples on them); the code uses selectRange and agrees",
+      [ex.standards, ex.standards.includes("C5"), /steps: \[pw\.selectRange\(\{ ranges: /.test(ex.code), /without the excluded variables/.test(await xp.textContent("#transfer-std-note")), close(exRan.rmsep.secondaryTransferred, ex.rmsep.transferred.rmse), exRan.standards],
+      [exApi, false, true, true, true, exApi],
+    );
+    // A secondary file of calibration beers only: the scored rows are the non-standards, C5 among them but not counted as fitted.
+    const conly = await api(xp, `return pw.datasets.toCSV(second.role("calibration"));`);
+    await xp.locator("#transfer-open").setInputFiles({ name: "calibration-only.csv", mimeType: "text/csv", buffer: Buffer.from(conly) });
+    await xp.waitForFunction(() => /calibration-only\.csv/.test(document.getElementById("transfer-file-status").textContent));
+    await xp.selectOption("#transfer-std-mode", "list");
+    await xp.fill("#transfer-std-ids", "C1\nC9\nC13\nC17\nC21\nC25\nC29\nC33\nC37");
+    await runTransfer(xp);
+    const co = await tr(xp);
+    check(
+      "transfer exclusions: one id per line; 31 scored (C5 included), 30 of them counted as the model's calibration samples",
+      [co.standards.length, co.scored.length, co.scored.includes("C5"), /30 of the 31 scored beers are calibration samples of the model/.test(await xp.textContent("#transfer-text"))],
+      [9, 31, true, true],
+    );
+    await xc.close();
+  }
+
+  // 6c. A study switch with a secondary loaded: mid-run, then idle. Then, in a CSV study, a secondary file of the
+  // same name as the primary file is attached under "secondary/", and the code run in the script cell reads it.
+  {
+    const sc = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+    const sp = await sc.newPage();
+    sp.on("pageerror", (error) => errors.push(`transfer switch: ${error.message}`));
+    sp.on("console", (message) => message.type() === "error" && errors.push(`transfer switch: ${message.text()}`));
+    await ready(sp, `${origin}/?lv=4`);
+    await openCard(sp);
+    await example(sp);
+    await runTransfer(sp);
+    const fx = await api(sp, `return { beer: pw.datasets.toCSV(beer), second: pw.datasets.toCSV(second), other: pw.datasets.toCSV(beer.window(400, 2000)) };`);
+    const openStudy = async (name, text) => {
+      await sp.locator("#spectra-open").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+      await sp.waitForFunction((n) => document.getElementById("file-status").textContent.startsWith(`Opened ${n}`), name, { timeout: 30000 });
+      await idle(sp);
+    };
+    await sp.evaluate(() => globalThis.patworksTransfer.slowWorker(60000));
+    await sp.locator("#transfer-run").tap();
+    await sp.waitForFunction(() => globalThis.patworksTransfer.running() === "transfer");
+    await openStudy("primary.csv", fx.beer);
+    check(
+      "transfer switch: a study opened mid-run stops the run and drops the secondary spectra and the result, and says so",
+      [
+        await sp.evaluate(() => [globalThis.patworksTransfer.running(), globalThis.patworksTransfer.secondary(), globalThis.patworksTransfer.result()]),
+        /^Stopped after .*: another study was opened, so the secondary spectra and the results were dropped\.$/.test(await sp.textContent("#transfer-status")),
+        await sp.isVisible("#transfer-result"),
+        await sp.textContent("#transfer-file-status"),
+        await sp.isVisible("#transfer-example"),
+        await sp.textContent("#transfer-code"),
+      ],
+      [[null, null, null], true, false, "The secondary spectra were for another study and were dropped; open them again for this one.", false, ""],
+    );
+    await sp.evaluate(() => globalThis.patworksTransfer.slowWorker(0));
+    await sp.locator("#transfer-open").setInputFiles({ name: "primary.csv", mimeType: "text/csv", buffer: Buffer.from(fx.second) });
+    await sp.waitForFunction(() => /^Secondary spectra: primary\.csv/.test(document.getElementById("transfer-file-status").textContent));
+    await sp.selectOption("#lv", "4");
+    await sp.selectOption("#transfer-std-mode", "all");
+    await runTransfer(sp);
+    const same = await tr(sp);
+    const sameRan = await runInCell(sp, same.code);
+    check(
+      "transfer switch: a secondary named like the primary file is attached as files[\"secondary/primary.csv\"]; the code reads it and gives the card's numbers",
+      [
+        (await sp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix,
+        /files\["secondary\/primary\.csv"\]/.test(same.code),
+        /secondary\/primary\.csv/.test(await sp.textContent("#script-files")),
+        close(sameRan.secondaryTransferred, same.rmsep.transferred.rmse),
+        close(sameRan.secondaryAsMeasured, same.rmsep.untransferred.rmse),
+        same.rmsep.untransferred.rmse.toFixed(4),
+      ],
+      ["secondary/", true, true, true, true, "4.7086"],
+    );
+    // The same file again: the same attachment (bytes compared), no second copy.
+    await sp.locator("#transfer-open").setInputFiles({ name: "primary.csv", mimeType: "text/csv", buffer: Buffer.from(fx.second) });
+    await sp.waitForFunction(() => /^Secondary spectra: primary\.csv/.test(document.getElementById("transfer-file-status").textContent));
+    check("transfer switch: opening the same secondary file again reuses its attachment", [(await sp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix, (await sp.textContent("#script-files")).match(/secondary(-\d+)?\/primary\.csv/g).length], ["secondary/", 1]);
+    await openStudy("other.csv", fx.other);
+    check(
+      "transfer switch: a study opened while idle drops the result without a stale \"Done\"",
+      [await sp.textContent("#transfer-status"), await sp.isVisible("#transfer-result"), await sp.evaluate(() => globalThis.patworksTransfer.secondary())],
+      ["", false, null],
+    );
+    await sc.close();
+  }
 
   // 7. Blind mode: the worker gets no test or secondary reference; RMSEP hidden, no log, no test number;
   // exports without test references; locking shows the numbers and logs the transfer once.
@@ -5464,6 +5668,39 @@ await broken.close();
     [blindCsv.spectra.find((l) => l.startsWith("T1,")).split(",")[2], blindCsv.spectra.find((l) => l.startsWith("C2,")).split(",")[2] !== "", blindCsv.predictions.find((l) => l.startsWith("T1,")).split(",").slice(4, 9).map((c) => c !== ""), blindCsv.predictions.find((l) => l.startsWith("C2,")).split(",")[4] !== ""],
     ["", true, [false, true, true, false, false], true],
   );
+  // A secondary file whose test beers are marked calibration: still test references (their ids are the page's test set).
+  const roles = await bp.evaluate(async () => {
+    const pw = await import(new URL("patworks.js", location.href).href);
+    await pw.load();
+    const beer = await pw.datasets.load("beer");
+    return { relabelled: pw.datasets.toCSV(new pw.Dataset({ ...beer, roles: beer.roles.map(() => "calibration") })), conly: pw.datasets.toCSV(beer.role("calibration")) };
+  });
+  const openBlind = async (name, text) => {
+    await bp.locator("#transfer-open").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+    await bp.waitForFunction((n) => document.getElementById("transfer-file-status").textContent.includes(n), name);
+  };
+  await openBlind("relabelled.csv", roles.relabelled);
+  await bp.selectOption("#transfer-std-mode", "list");
+  await bp.fill("#transfer-std-ids", "C1, C5, C9, C13, C17, C21, C25, C29, C33, C37");
+  await runTransfer(bp);
+  const relabelled = await tr(bp);
+  check(
+    "transfer blind: T beers marked calibration in the secondary file are scored but count as test: RMSEP hidden, not computed, nothing logged",
+    [relabelled.scored.length, relabelled.scored.filter((id) => id.startsWith("T")).length, relabelled.rmsep, await bp.locator("#transfer-table td.hidden-value").count(), (await exposures()).length - before, (await bp.evaluate(() => globalThis.patworksTransfer.lastSent())).secondaryReferences],
+    [50, 20, null, 6, 0, 0],
+  );
+  await openBlind("calibration-only.csv", roles.conly);
+  await runTransfer(bp);
+  const conlyBlind = await tr(bp);
+  check(
+    "transfer blind: a scored set of calibration beers only is shown while blind (calibration references), the primary test RMSEP hidden; nothing logged",
+    [conlyBlind.scored.every((id) => id.startsWith("C")), conlyBlind.rmsep.primary, Number.isFinite(conlyBlind.rmsep.transferred.rmse), await bp.locator("#transfer-table td.hidden-value").count(), (await exposures()).length - before],
+    [true, undefined, true, 2, 0],
+  );
+  // Back to the example for the lock below.
+  await example(bp);
+  await setMethod(bp, "DirectStandardization", { "#transfer-ds-bg": true });
+  await runTransfer(bp);
   await bp.locator("#reveal").tap();
   await bp.evaluate(() => globalThis.patworksTransfer.scored());
   await bp.waitForFunction(() => /0\.7474/.test(document.getElementById("transfer-table").textContent));

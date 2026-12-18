@@ -414,8 +414,8 @@
           <p class="hint" id="transfer-open-hint">The formats of Open spectra… (a CSV file, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table), read the same way. Ids must be the primary's ids for the transfer standards (C1, C2, … for beer); reference values are optional (without them nothing is scored).</p>
           <p class="code-status" id="transfer-file-status" aria-live="polite"></p>
           <div id="transfer-axis" hidden>
-            <label class="check check-option" for="transfer-interpolate"><input type="checkbox" id="transfer-interpolate" aria-describedby="transfer-axis-note"> Interpolate the secondary spectra onto the model's axis</label>
-            <label class="inline" for="transfer-interp-method">Interpolation
+            <label class="check check-option" for="transfer-interpolate" id="transfer-interpolate-label"><input type="checkbox" id="transfer-interpolate" aria-describedby="transfer-axis-note"> Interpolate the secondary spectra onto the model's axis</label>
+            <label class="inline" for="transfer-interp-method" id="transfer-interp-method-label">Interpolation
               <select id="transfer-interp-method"><option value="cubic" selected>cubic spline (not-a-knot)</option><option value="pchip">pchip</option><option value="linear">linear</option></select>
             </label>
             <p class="hint" id="transfer-axis-note"></p>
@@ -429,7 +429,7 @@
               <select id="transfer-std-mode"><option value="all" selected>Every common id</option><option value="ks">Kennard–Stone: k of them</option><option value="list">These ids</option></select>
             </label>
             <label class="inline" for="transfer-std-count" id="transfer-std-count-label" hidden>k <input type="number" id="transfer-std-count" min="1" step="1" value="10" inputmode="numeric"></label>
-            <label class="inline transfer-ids" for="transfer-std-ids" id="transfer-std-ids-label" hidden>Ids <input type="text" id="transfer-std-ids" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="C1, C5, C9"></label>
+            <label class="inline transfer-ids" for="transfer-std-ids" id="transfer-std-ids-label" hidden>Ids <textarea id="transfer-std-ids" rows="2" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="C1, C5, C9 (or one id per line)"></textarea></label>
           </div>
           <p class="hint" id="transfer-std-note"></p>
         </section>

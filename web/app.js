@@ -2480,20 +2480,27 @@ function spectraDataset(plan, files) {
   return pw.datasets.withReferences(spectra, files[plan.table], { name: plan.table });
 }
 
-/** spectraDataset as code, then the window (none when `shown` is null); `names` the variables it defines. */
-function spectraCode(plan, shown, vars = { spectra: "spectra", data: "data" }) {
+/**
+ * spectraDataset as code, then the window (none when `shown` is null);
+ * `vars` names the variables it defines and, with `prefix`, the files are
+ * read as files[prefix + name] (the Calibration transfer card's secondary
+ * files), each still read under its own name.
+ */
+function spectraCode(plan, shown, vars = { spectra: "spectra", data: "data", prefix: "" }) {
   const names = (list) => `[${list.map((name) => JSON.stringify(name)).join(", ")}]`;
   const pairs = (list) => `[${list.map((pair) => names(pair)).join(", ")}]`;
+  const file = (name) => (vars.prefix ? `files[${JSON.stringify(vars.prefix)} + ${name}]` : `files[${name}]`);
   const reads = [
-    ...(plan.jcamp.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: files[name] })))`] : []),
-    ...(plan.spc.length ? [`pw.datasets.fromSPC(${names(plan.spc)}.map((name) => ({ name, bytes: files[name] })))`] : []),
-    ...(plan.opus?.length ? [`pw.datasets.fromOPUS(${names(plan.opus)}.map((name) => ({ name, bytes: files[name] })))`] : []),
-    ...(plan.mrspectra?.length ? [`pw.datasets.fromMRSpectra(${pairs(plan.mrspectra)}.map(([name, json]) => ({ name, bytes: files[name], json: files[json] })))`] : []),
+    ...(plan.jcamp.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: ${file("name")} })))`] : []),
+    ...(plan.spc.length ? [`pw.datasets.fromSPC(${names(plan.spc)}.map((name) => ({ name, bytes: ${file("name")} })))`] : []),
+    ...(plan.opus?.length ? [`pw.datasets.fromOPUS(${names(plan.opus)}.map((name) => ({ name, bytes: ${file("name")} })))`] : []),
+    ...(plan.mrspectra?.length ? [`pw.datasets.fromMRSpectra(${pairs(plan.mrspectra)}.map(([name, json]) => ({ name, bytes: ${file("name")}, json: ${file("json")} })))`] : []),
   ];
   const table = JSON.stringify(plan.table);
+  const tableFile = `files[${JSON.stringify((vars.prefix ?? "") + plan.table)}]`;
   return [
     reads.length > 1 ? `const ${vars.spectra} = pw.datasets.stack([\n  ${reads.join(",\n  ")},\n]);` : `const ${vars.spectra} = ${reads[0]};`,
-    `const ${vars.data} = pw.datasets.withReferences(${vars.spectra}, files[${table}], { name: ${table} })${shown ? `.window(${shown.from}, ${shown.to})` : ""};`,
+    `const ${vars.data} = pw.datasets.withReferences(${vars.spectra}, ${tableFile}, { name: ${table} })${shown ? `.window(${shown.from}, ${shown.to})` : ""};`,
   ];
 }
 
@@ -5563,12 +5570,25 @@ function transferModel() {
   if (!model) return null;
   const shown = displayed();
   const excluded = new Set(shownCuration().ids);
-  let windowed = null;
-  const rows = () => (windowed ??= studyDataset.window(shown.from, shown.to));
+  let windowAxis = null;
   Object.defineProperties(model, {
-    // The test rows of the window (references included: the card withholds them while hidden).
-    test: { get: () => (hasTest() ? rows().role("test") : null) },
-    windowAxis: { get: () => rows().axis },
+    // The test rows of the window (references included: the card withholds them while hidden); copied when asked for.
+    test: { get: () => (hasTest() ? studyDataset.window(shown.from, shown.to).role("test") : null) },
+    // The window's axis values, picked as Dataset.window picks them (nearest points), without copying any spectrum.
+    windowAxis: {
+      get: () => {
+        if (windowAxis) return windowAxis;
+        const axis = studyDataset.axis;
+        const nearest = (value) => {
+          let best = 0;
+          for (let j = 1; j < axis.length; j++) if (Math.abs(axis[j] - value) < Math.abs(axis[best] - value)) best = j;
+          return best;
+        };
+        const a = nearest(Math.min(shown.from, shown.to));
+        const b = nearest(Math.max(shown.from, shown.to));
+        return (windowAxis = axis.slice(Math.min(a, b), Math.max(a, b) + 1));
+      },
+    },
   });
   return Object.assign(model, {
     modelKey: modelKey(),
@@ -5581,6 +5601,8 @@ function transferModel() {
     testIds: study.test.ids.slice(),
     hasTest: hasTest(),
     signal: info().signal ?? "Signal",
+    // What the model predicts: the study's reference column.
+    response: { name: studyDataset.responseName ?? "", unit: studyDataset.responseUnit ?? "" },
   });
 }
 
@@ -5594,17 +5616,32 @@ function transferHost() {
     digest: digest32,
     // Secondary spectra through the page's own readers ("Open spectra…"), to the card instead of the page.
     open: (list, sink) => openSpectraFiles(list, sink),
-    // The files read, attached to the script cell as Open spectra… attaches its own (names already
-    // attached with other contents are not replaced; they are returned).
-    attach: (files) => {
-      const clash = Object.keys(files).filter((name) => attachedFiles.has(name) && attachedFiles.get(name) !== files[name]);
-      for (const [name, value] of Object.entries(files)) if (!clash.includes(name)) attachedFiles.set(name, value);
+    // The secondary files read, attached to the script cell under "secondary/<name>" (or
+    // "secondary-2/<name>", … when a different file has that name), so the code reads exactly
+    // them, within the limits of Attach files…. Returns { prefix } or { refused }.
+    attach: (files, notes = []) => {
+      const same = (a, b) =>
+        typeof a === "string" || typeof b === "string" ? a === b : a.byteLength === b.byteLength && a.every((value, k) => value === b[k]);
+      const names = Object.keys(files);
+      let prefix = "secondary/";
+      for (let k = 2; names.some((name) => attachedFiles.has(prefix + name) && !same(attachedFiles.get(prefix + name), files[name])); k++) prefix = `secondary-${k}/`;
+      const added = names.filter((name) => !attachedFiles.has(prefix + name));
+      const total = [...attachedFiles.values(), ...added.map((name) => files[name])].reduce((sum, value) => sum + attachedSize(value), 0);
+      if (total > MAX_ATTACHED_BYTES) {
+        attachNotes = [`The secondary files were not attached: with them the attached files would be ${(total / 1e6).toFixed(1)} MB, and they may be ${MAX_ATTACHED_BYTES / 1e6} MB in all.`];
+        showAttached();
+        return { refused: attachNotes[0] };
+      }
+      for (const name of added) attachedFiles.set(prefix + name, files[name]);
+      attachNotes = notes.map((note) => `Secondary spectra: ${note}`);
       showAttached();
-      return clash;
+      return { prefix };
     },
-    // The secondary file read as code, defining `secondary` (the whole axis).
-    readCode: ({ plan, fileName }) =>
-      plan ? spectraCode(plan, null, { spectra: "secondarySpectra", data: "secondary" }) : [`const secondary = pw.datasets.fromCSV(files[${JSON.stringify(fileName)}]);`],
+    // The secondary file read as code, defining `secondary` (the whole axis), from files[prefix + name].
+    readCode: ({ plan, fileName }, prefix) =>
+      plan
+        ? spectraCode(plan, null, { spectra: "secondarySpectra", data: "secondary", prefix })
+        : [`const secondary = pw.datasets.fromCSV(files[${JSON.stringify(prefix + fileName)}]);`],
     base: () => new URL("patworks.js", location.href).href,
     csv: { cell: csvCell, num, text: csvText, unitTag },
     exportName: (kind) => exportName(kind),
