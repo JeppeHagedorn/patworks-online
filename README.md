@@ -116,7 +116,11 @@ see the scaled variables. *As modelled* shows the output of the whole chain,
 the rows the model is fitted on.
 
 The *Model* choice is PLS (the default, PLS1 by IKPLS, centred, as before)
-or PCR (`pw.pcr()`, centred, unscaled: the chain's scaling is the scaling).
+or PCR (`pw.pcr()`, centred, unscaled: the chain's scaling is the scaling). Once the
+study has classes it also offers the classifier PLS-DA (see
+[In the page: classification](#in-the-page-classification)). A page from
+before classification cannot refuse a link with `model=plsda`: it ignores
+the model and the classes and fits PLS.
 PCR's components are nested, so its RMSECV curve over every component count
 costs one fit per fold, as for PLS; it stops at the numerical rank of the
 smallest training fold when that is lower (after MSC or SNV, a window of 10
@@ -1298,6 +1302,18 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   one candidate response column, name it: `fromCSV(text, { response: "glucose" })`;
   a candidate that merely counts the rows (1, 2, 3, …) is refused as a
   likely sample number.
+- A class column (for [PLS-DA](#classification-pls-da)) is headed `class`,
+  `classe`, `category` or `label` (any case; at most one, else
+  `AMBIGUOUS_CLASS`) and is never the response: its labels become
+  `dataset.classes` (trimmed, NFC; whole numbers when every label is one,
+  else text) and its header `dataset.className`. A row without a label
+  (empty, `NA`) is `MISSING_CLASS`. A response column picked because it is
+  the only candidate, in which no cell is a number and which holds at least
+  two different labels, is read as the class column instead (the dataset
+  then has no numeric response); one with numbers and text, or a single
+  label, is still `INVALID_NUMBER`. Numeric class codes need a class
+  header. `toCSV` writes the classes back in a `class` column (or under
+  their own name when it is one of these).
 - One spectrum per column, as many instruments export (first column the
   axis, then one column per spectrum headed by its id): read it with
   `fromCSV(text, { layout: "columns" })`. A file in that shape read the
@@ -1499,6 +1515,7 @@ works). Headers are compared without regard to case or surrounding spaces:
 | response | any other header, with its unit as `name (unit)` or `name [unit]` | required, exactly one |
 | role | `role`: calibration, cal, train, training; test, validation, val, prediction | optional; without it every spectrum is calibration |
 | group | `group`, `batch`, `run` or `lot` | optional; at most one |
+| class | `class`, `classe`, `category` or `label` | optional; at most one; the class labels, as in a spectra CSV (with one, the response is optional; a lone response column of text labels is read as classes) |
 
 ```
 sample,role,batch,moisture (%)
@@ -2109,7 +2126,9 @@ non-empty strings or all whole numbers, one per row: the labels PATworks'
 `PLSDA` accepts) and `dataset.className`. `pw.datasets.withClasses(dataset, labels)` sets them
 from a list or a function of each row (`{ id, role, reference, group,
 position }`); they follow the rows through `role()`, `select()`, `take()`,
-`window()` and `assignRoles()` (`stack()` and the file readers do not carry
+`window()` and `assignRoles()`; `fromCSV` and `withReferences` read them
+from a class column (see *Your own spectra (CSV)*), while `stack()` and the
+instrument-file readers do not carry
 them). `y` and `groups` are untouched, so a classifier can still be
 validated by batch.
 
@@ -2179,6 +2198,85 @@ combination identical, scores within 3·10⁻¹⁵ relative, probabilities and
 decisions within 5·10⁻¹⁴, metric values within 4·10⁻¹⁵, natively and
 (`tools/check_plsda.mjs`) through the built module.
 
+### In the page: classification
+
+The *Classes* control under *Model* says where classes come from: *None*
+(regression, the default), the study's class column (a CSV or reference
+table column headed `class`, `classe`, `category` or `label`, or a lone
+response column of text labels), or *Classify by thresholds* on the numeric
+response: 1–4 cut points typed in increasing order (`10.6, 11.5`; a value
+on a cut point goes to the class above). Threshold classes are named from
+the lowest: low, high; low, medium, high (beer's extract as in the recipe
+above); low, medium-low, medium-high, high; very low, low, medium, high,
+very high. The first choice of thresholds proposes the calibration
+references' tertiles. The line under the control counts each class among
+the calibration rows (never the test rows). Once there are classes the
+*Model* list offers **PLS-DA** (choosing a class source selects it; *None*
+goes back to PLS); a study with class labels and no numeric response opens
+as PLS-DA, with PLS and PCR unavailable. Every control is 44 px tall.
+
+PLS-DA uses the same preprocessing chain, window, exclusions and
+cross-validation design as the regression models, and every number comes
+from the engine as `pw.crossValidate` and `plsda()` compute it: the
+worker loads the engine's extras module on the first PLS-DA fit and runs
+`plsdaPathSearch` with the page's chain over 1–10 latent variables (steps
+that learn from the data refitted in every training fold; at most what the
+folds allow), and fits `PlsdaModel` on the calibration rows with 10
+components; the classes with k components are its class path at k (the
+components are nested). The number of latent variables is chosen by the
+library's rule for `crossValidate` of a `plsda()` pipeline: the highest
+pooled cross-validated balanced accuracy, the fewest on ties (the tile and
+the *LV* list say so; a count can still be chosen by hand, or by tapping
+the curve). PLS-DA is `plsda({ scale: false, algorithm: 1 })`: the chain's
+scaling is the scaling.
+
+In PLS-DA mode the regression parts give way to: tiles of the cross-validated
+balanced accuracy and accuracy (with MCC) and the test ones; the curve of
+cross-validated balanced accuracy and accuracy against the latent
+variables; the cross-validation and test confusion matrices (true class in
+rows) with the classification report (support, sensitivity, specificity,
+precision, F1, MCC per class; accuracy, balanced accuracy, macro F1 and MCC
+overall); the model's scores on its first two latent variables coloured by
+true class, with the class centroids; the spectra and PCA scores coloured
+by true class; the true and predicted class of every sample in the
+selection line, the tooltips and *Table: test set predictions*; and *Table:
+classification by number of latent variables*. Excluded calibration rows
+are classified as new samples. The library does not port outlier
+statistics, VIP or diagnostics for PLS-DA (`diagnostics()` and `vip()` of a
+`plsda()` pipeline are refused), and the permutation test (it shuffles the
+numeric response), interval PLS and the preprocessing comparison score
+regression models, so the outlier and coefficient plots, the *Sample
+diagnostics* card and the *Model checks* card hide in PLS-DA mode, and a
+card *Not shown for PLS-DA* says why; nothing regression-like is computed on
+class codes.
+
+Blind mode treats test classes as test outcomes: while blind, the test
+rows' true classes, the test tiles, the test confusion matrix and report,
+and the test columns of the exports are hidden (the test spectra are grey),
+while their predicted classes show, as predictions do for regression.
+Locking logs the model as `… PLS-DA with 3 LV, classes original extract cut
+at 10.6, 11.5 % Plato (low, medium, high), …`, its key ending
+`|m:plsda|c:cut:10.6,11.5` (`c:column` for a class column); other
+thresholds are another model. The address takes `model=plsda` with
+`classes=cut:10.6,11.5` or `classes=column` (a PLS-DA link without usable
+classes opens PLS); saved analyses keep `settings.classes`. *Reproduce this
+analysis from code* labels the rows with `pw.datasets.withClasses` (or reads
+the class column), cross-validates `plsda()` over 1–10 LV, fixes the count
+and evaluates the test set; *Run it here* makes those calls and compares
+every out-of-fold, excluded and test class, the three curves, the test
+metrics and confusion matrix and the LV chosen with the page (identical, or
+it says *Different results*). The recipe records the `plsda` step, the class
+order and `classDefinition` (the cut points and ranges, or the column).
+
+`tools/check_wasm.mjs` holds the page's PLS-DA to `pw.crossValidate`,
+`plsda()` fits and `pw.evaluate` bit for bit (curves, every class with every
+count, scores, centroids, confusion matrices and reports) for four chains
+with fitted steps, a baseline, derivatives, scalings, excluded rows and
+variables and three split designs, the recipe's 0.700, 0.667 and 0.599, and
+a class column read from CSV; `tools/check_page.mjs` checks the controls,
+the numbers against the API in the page, blind mode and its log, Save and
+Open, an old page's refusal, links, the hidden cards and the iPad layout.
+
 ## Save and open
 
 *Save analysis* offers a JSON file for download (on an iPad, Safari asks
@@ -2199,10 +2297,10 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not. A page that does not know curation refuses a version 2 file, and a page that does not know the card or PCR a version 3 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log. This page reads all three. |
-| `settings` | `preprocess` (the chain's token), `model` (`pls` or `pcr`; a file without it is PLS), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA. A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page from before classification a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log. This page reads all four. |
+| `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`; a PLS-DA file without usable classes fits PLS, naming both as ignored), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored`; `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
-| `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. |
+| `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. PLS-DA: `balancedAccuracyCv`, `accuracyCv`, `foldIds`, `outOfFoldClasses`, with exclusions `excludedIds` and `excludedClasses` (null: none), `testClasses` (predicted), and unless blind `testAccuracy`, `testBalancedAccuracy`, `testMcc`; opening compares every class. |
 
 A file without `excluded` (every file of version 1, such as those saved
 before curation existed) describes a model without exclusions: opening it
@@ -2245,7 +2343,7 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 
 | File | Columns |
 | --- | --- |
-| Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. |
+| Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. PLS-DA appends `true_class`, `predicted_class`, `correct` (1 or 0), leaves `predicted`, `residual`, `share` and T²/Q empty, and while blind leaves the test rows' `measured`, `true_class` and `correct` empty; the file name says `-plsda-3lv-`. (Outlier statistics, coefficients and Sample diagnostics are not offered for PLS-DA.) |
 | Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
 | Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`, `not-assessed`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
 | Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. VIP is a PLS measure: for PCR both VIP columns are empty. |
@@ -2455,7 +2553,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |
