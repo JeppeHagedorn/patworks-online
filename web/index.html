@@ -25,6 +25,8 @@
       <input type="file" id="spectra-open" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream" aria-describedby="spectra-open-hint">
       <label class="button" for="spectra-open" title="One CSV file of spectra, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table">Open spectra…</label>
       <button type="button" id="study-beer" hidden>Back to beer</button>
+      <!-- Which roles are in use; opens the Calibration and test card (split-card.js, loaded then). -->
+      <button type="button" class="split-toggle" id="split-toggle" aria-expanded="false" aria-controls="split-card">Calibration/test: <span id="split-line"></span></button>
       <button type="button" id="analysis-save">Save analysis</button>
       <label class="button" for="analysis-open">Open analysis…</label>
       <input type="file" id="analysis-open" class="visually-hidden" accept=".json,application/json">
@@ -40,6 +42,12 @@
 <div class="error" id="error" hidden></div>
 
 <main id="app">
+  <p class="split-banner" id="split-banner" role="status" hidden><strong id="split-banner-text"></strong> <button type="button" id="split-banner-restore">Restore the file's roles…</button></p>
+  <section class="card wide split-card" id="split-card" aria-labelledby="split-title" hidden>
+    <h2 id="split-title" tabindex="-1">Calibration and test</h2>
+    <p id="split-state"></p>
+    <div class="split-body" id="split-body">Loading…</div>
+  </section>
   <form class="controls" id="controls" aria-label="Model settings">
     <fieldset class="prep-card" id="prep-card" aria-describedby="prep-summary">
       <legend>Preprocessing</legend>
@@ -183,6 +191,7 @@
         <button type="button" id="reblind" hidden>Blind again</button>
       </div>
     </fieldset>
+
   </form>
 
   <section class="tiles" aria-label="Model summary">
