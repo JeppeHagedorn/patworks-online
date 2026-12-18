@@ -474,6 +474,9 @@ console.log("\nAPI:");
   check("normalizationReport takes a pipeline's steps", review.method === "SNV" && review.scans.length === 5 && !review.scans.some((s) => s.needsReview));
   const notNormaliser = await outcome(() => pw.normalizationReport([pw.minMaxScale()], test, { fitOn: cal }));
   check("a column scaler is not a normaliser (INVALID_STEP)", notNormaliser.error?.code === "INVALID_STEP" && hasId(notNormaliser.error, "patworks:preprocessing:NormalizationMethod"), shown(notNormaliser.error));
+  const broken = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k === 61 ? NaN : v)) });
+  const own = await outcome(() => pw.normalizationReport([pw.pqn()], broken));
+  check("by default the steps are fitted on the scans' finite rows; the NaN scan is rejected", own.value?.scans[1].action === "reject" && own.value.scans[0].action === "divide", shown(own.error));
   const needStep = await outcome(() => pw.normalizationReport([pw.snv(), pw.pqn()], test, { fitOn: cal }));
   check("several steps need options.step", needStep.error?.code === "INVALID_OPTION", shown(needStep.error));
 }

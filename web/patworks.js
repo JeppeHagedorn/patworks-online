@@ -1400,7 +1400,7 @@ function normalizerSteps(source) {
  * `source`: a step, a list of steps or a pipeline (its preprocessing steps);
  * `options.step`: the 0-based position of the normaliser among them
  * (PATworks' 1-based `Step`), needed when there are several; the steps are
- * fitted on `options.fitOn` (default the scans themselves) and the scans
+ * fitted on `options.fitOn` (default the scans' finite rows) and the scans
  * carried through the steps before it. Normalisers: vectorNormalize,
  * rangeNormalize, snv, rnv, msc, emsc, bandNormalize, peakNormalize, subsetSNV,
  * centeredVectorNormalize, pqn and poissonScale({ dimension: "samples" }).
@@ -1416,7 +1416,11 @@ export function normalizationReport(...args) {
     const steps = normalizerSteps(source);
     checkDataset(dataset, "normalizationReport");
     onlyOptions("normalizationReport()", options ?? {}, ["step", "fitOn", "scanIds", "absDivisorLimits"]);
-    const { step = steps.length === 1 ? 0 : undefined, fitOn = dataset, scanIds = dataset.ids, absDivisorLimits = [0, Infinity] } = options;
+    const { step = steps.length === 1 ? 0 : undefined, scanIds = dataset.ids, absDivisorLimits = [0, Infinity] } = options;
+    // Default: fitted on the scans' own finite rows (row-wise steps learn nothing from them).
+    const finiteRows = [];
+    for (let i = 0; i < dataset.rows; i++) if (dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols).every(Number.isFinite)) finiteRows.push(i);
+    const fitOn = options.fitOn ?? (finiteRows.length ? dataset.take(finiteRows) : dataset);
     if (!Number.isInteger(step) || step < 0 || step >= steps.length) {
       throw new PatworksError("INVALID_OPTION", `step must name the normaliser by its 0-based position among the ${steps.length} steps (0 to ${steps.length - 1}); got ${shown(step)}.`, {
         id: "patworks:preprocessing:NormalizationStep",

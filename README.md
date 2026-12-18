@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 975 kB (350 kB gzipped) and 201 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
+| How big is it? | The page starts with 584 kB of WebAssembly (216 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1084 kB (381 kB gzipped) and 205 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, fitting the scaler steps and normalisation reports). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": the scalers, PQN, normalisation reports, GroupCenter and FittedImputer add 22 kB to the start module, which only parses and resolves the new steps, and 109 kB to the extras module, which fits them.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1505,6 +1505,141 @@ under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
 combination up to three windows 1.4–5 s; a backward search over 20 windows
 fits about a thousand near-full-spectrum models and takes about 40 s.
 
+<!-- ---- wave 7: scalers, row normalisers, fixed baselines -->
+## Scalers, PQN, normalisation reports, GroupCenter and imputation
+
+```js
+// Column scalers and row normalisers are pipeline steps: those that learn from
+// the data are refitted on every training fold of crossValidate.
+const tpl = pw.pipeline(pw.pqn(), pw.pls({ components: 4 }));            // or pw.minMaxScale(), pw.vastScale({ center: "mean", scaling: "vast" }), ...
+const cv = await pw.crossValidate(tpl, cal, { folds: 5 });
+pw.subsetSNV({ variables: [400, 401, 402 /* ... */] });                   // 0-based columns, or a mask
+pw.blockScale({ variableGroups: Array.from(cal.axis, (x) => (x < 1300 ? "a" : "b")) });  // equal total variance per block
+pw.constantBaseline({ start: 1100, end: 1110 });                          // axis values (nm), inclusive
+pw.referenceBaseline({ reference: background, scaleReference: true, start: 1050, end: 1150 });
+
+// Fit steps on calibration spectra and apply them to new ones:
+const scaler = await pw.fitSteps([pw.minMaxScale({ featureRange: [-1, 1] })], cal);
+const scaled = await scaler.transform(newSpectra);
+
+// What a row normaliser did to each scan, without stopping at a bad one:
+const report = await pw.normalizationReport([pw.pqn()], newSpectra, { fitOn: cal });
+report.scans;     // [{ originalRow, scanId, bandSet, rawDivisor, divisor, action, needsReview, reason }]
+report.bandSets;  // [{ bandSet, indices, columns, coordinates, weights }]
+
+// Group (batch, instrument) centring and missing values, as fitted objects:
+const centre = await pw.groupCenter({ mode: "within", pooledScale: true }).fit(cal, { groups: lots });  // default cal.groups
+const centred = await centre.transform(newSpectra, { groups: newLots });
+const imputer = await pw.fittedImputer({ strategy: "median" }).fit(gappyCal);                         // NaN = missing
+const filled = await imputer.transform(gappySpectra);
+```
+
+These port `patworks.preprocessing.MinMaxScaler`, `VastScaler`,
+`PoissonScaler`, `BlockScaler`, `FeatureModeScaler`, `PQN`, `SubsetSNV`,
+`CenteredVectorNormalizer`, `ConstantBaseline` and `ReferenceBaseline` as
+pipeline steps (`pw.minMaxScale`, `vastScale`, `poissonScale`, `blockScale`,
+`featureModeScale`, `pqn`, `subsetSNV`, `centeredVectorNormalize`,
+`constantBaseline`, `referenceBaseline`, or `pw.step("PQN", ...)`), and
+`normalizationReport`, `GroupCenter` and `FittedImputer`, with PATworks'
+option names (camelCase or as in MATLAB), defaults, checks and error
+identifiers:
+
+- **MinMaxScaler** maps each variable to `featureRange` (default [0, 1]) from
+  its calibration minimum and maximum (a range below 10 eps divides by 1),
+  optionally clipped. **VastScaler** subtracts a calibration `center`
+  ("median", default; "mean", "none") and divides by a `scaling`: "none"
+  (default), "sample-std", "mad", "iqr" (linear between order statistics),
+  "range", "maxabs", "rms", "level" (the mean), "vast" (sd²/mean; van den
+  Berg et al. 2006) or "log-decay" (`exp(-position / decayConstant)`); a
+  zero scale divides by 1. **PoissonScaler** divides by `sqrt(|mean| + offset)`,
+  the offset `offsetPercent` % (default 3) of the largest calibration level,
+  per variable or (`dimension: "samples"`) per spectrum with the offset from
+  the calibration rows. **BlockScaler** centres and divides each block of
+  variables (`variableGroups`, one label per variable, numbers or text) by the
+  square root of its summed sample variances, so every block has total
+  variance 1 (Westerhuis et al. 1998). **FeatureModeScaler** treats each row
+  as an array of `featureShape`, unfolded column-major as MATLAB's
+  `reshape`, scales each level of `mode` (1-based) by a calibration "rms",
+  "sample-std" or "poisson" scale and subtracts each sample's fiber mean or
+  median (Bro and Smilde 2003).
+- **PQN** (Dieterle et al. 2006) divides each spectrum by the median of its
+  quotients to a reference (the median of the L1-normalised calibration
+  spectra, or `reference`) over the `variables` whose reference value
+  exceeds `relativeTolerance` times the largest; a non-positive or
+  non-finite factor is an error (`InvalidDilution`). **SubsetSNV** is SNV
+  with the mean and sample standard deviation (N − 1) of the selected
+  `variables`; **CenteredVectorNormalizer** centres on their mean and divides
+  by their length; a flat spectrum is an error (`ZeroNormalizationScale`,
+  naming its row) unless `zeroScale: "zero"`.
+- **ConstantBaseline** subtracts each spectrum's mean over `start`..`end`
+  (axis values, inclusive, either order; with `positionUnits: "index"`
+  0-based inclusive indices; default the first two variables).
+  **ReferenceBaseline** subtracts `reference`, or with `scaleReference` the
+  reference scaled to each spectrum by least squares over `start`..`end`
+  (axis values inclusive; 0-based index `start` and exclusive `end`, -1 = to
+  the end; default all); a near-zero reference norm there is an error.
+- Rows: MinMax, Vast, Poisson, Block, FeatureMode with a scaling, and PQN
+  without a given reference learn from the calibration rows (refitted per
+  fold); the others treat each spectrum alone. Their fitting code is in the
+  extras module, so a pipeline, `crossValidate` or `fitSteps` with one of them
+  loads it first (`pw.preprocess` returns a promise until it is loaded).
+- **normalizationReport(steps, scans, { step, fitOn, scanIds,
+  absDivisorLimits })** fits `steps` (a step, a list or a pipeline) on
+  `fitOn` (default the scans' finite rows), carries the scans through the steps before
+  the 0-based `step`, and reports each scan's raw and applied divisor,
+  action ("divide", "use unit divisor", "return zeros", "reject"), reason and
+  band set (RNV: one per distinct lower tail), plus the normalised scans
+  (NaN where rejected). Scans with NaN or infinite values are rejected and
+  the others reported; a divisor that is zero, non-finite or outside
+  `absDivisorLimits` (default [0, Infinity]) is flagged. Normalisers:
+  vectorNormalize, rangeNormalize, snv, rnv, msc, emsc, bandNormalize,
+  peakNormalize, subsetSNV, centeredVectorNormalize, pqn and
+  poissonScale({ dimension: "samples" }); others are refused
+  (`NormalizationMethod`).
+- **groupCenter({ mode, pooledScale, unseenGroup })** subtracts from each row
+  its group's calibration mean ("within") or the centroid of the group means
+  ("centroid"), optionally divided by the pooled within-group standard
+  deviation; `unseenGroup: "centroid"` lets a group absent from calibration
+  use the centroid (default an error, `UNSEEN_GROUP`). Groups are explicit:
+  `dataset.groups`, or `{ groups }` at fit and transform; only the
+  calibration rows' values are learned. `inverseTransform` undoes it.
+- **fittedImputer({ strategy, allMissing, fillValue })** fills NaN with the
+  calibration column means ("mean"), medians, `fillValue` ("constant"), or
+  by linear interpolation along each spectrum's axis ("interpolate", the
+  nearest observed value at the ends); an entirely missing calibration
+  column (or row, for "interpolate") is an error unless `allMissing:
+  "constant"`. Infinite values are refused.
+
+On beer (40 calibration rows, five venetian folds, 4 LV) PQN gives RMSECV
+1.332 and RMSEP 0.633 % Plato, SubsetSNV on 1100–1300 nm 0.664 and 0.468,
+MinMax 0.993 and 0.551 (SNV: 1.186 and 0.792); see the recipe in
+[docs/SCRIPT_RECIPES.md](docs/SCRIPT_RECIPES.md).
+
+Checked: every case of PATworks' tests of these classes that does not need
+MATLAB's random numbers or an unported class (`CenteringScalingTest`,
+`NormalizationReportTest`, `BaselineTest`, `RemainingBaselineTest`,
+`AxisAndBugFixesTest`, `AxisFromDataTest`, `EcosystemCompanionTest`,
+`MissingDataExpansionTest`, `MissingDataTest`; 67 step, 24 report, 6
+GroupCenter and 13 imputer cases with their tolerances and error
+identifiers), the 11 chemotools cases of `ConstantBaseline` and
+`ReferenceBaseline` in `upstream_reference.json` and scikit-learn's
+MinMaxScaler numbers in `ecosystem_reference.json` (worst difference
+2.8·10⁻¹⁴); and an independent NumPy reference written from the
+definitions on beer spectra: 96 step configurations, 12 reports with a flat
+and a NaN scan, GroupCenter, the imputer, and the RMSECV of five scaler +
+PLS pipelines refitted per fold (NIPALS there), to 6·10⁻¹⁴ of max(1, |value|)
+(limit 10⁻¹²) and 3·10⁻¹⁴ relative for the RMSECV (limit 10⁻⁹), natively
+(`tests/scalers_reference.rs`) and through the module and the API
+(`tools/check_scalers.mjs`).
+
+Cost: a scaler adds one pass over the calibration rows per fold. On beer
+(40 × 926) a 5-fold cross-validation with 1–10 LV takes 10–20 ms with
+MinMax or Vast scaling and about 40 ms with PQN (a median per spectrum); at
+the glucose study's shape (786 × 2729) about 1.0–1.4 s with MinMax and 3.4–3.7 s
+with PQN, and a PQN report of all 786 scans 0.7–0.8 s (WebAssembly under
+Node on the build VM).
+<!-- ---- end wave 7 scalers -->
+
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
 Ports of `patworks.monitoring.BatchMonitor`, `ResidualControlChart`,
@@ -2980,6 +3115,7 @@ node tools/check_diagnostics.mjs
 node tools/check_plsfam.mjs
 node tools/check_monitoring.mjs
 node tools/check_readers.mjs
+node tools/check_scalers.mjs
 ```
 
 ```bash
@@ -3083,6 +3219,11 @@ node tools/check_glucose.mjs
   `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
   against both monitoring fixtures, each streaming form against its batch
   form, Dates and minutes against numeric seconds, and every error.
+- `tools/check_scalers.mjs` runs the scaler steps (through `fitSteps`,
+  pipelines and `crossValidate`), `normalizationReport`, `groupCenter` and
+  `fittedImputer` through the API against `scalers_patworks.json` and
+  `scalers_reference.json`, with their typed errors, and times
+  cross-validations on beer and at the glucose study's shape.
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
@@ -3113,6 +3254,7 @@ node tools/check_glucose.mjs
 | --- | --- | --- |
 | `snv` | `preprocessing.SNV` | Population standard deviation; a flat spectrum gives NaN. |
 | `preprocess` | `preprocessing.*` (27 classes) | `SNV`, `MSC`, `SavGol`, `NorrisWilliamsDerivative`, `PolynomialBaseline`, `LinearBaseline`, `VectorNormalizer`, `RangeNormalizer`, `StandardScaler`, `ParetoScaler`, `MeanCenter`, `NonNegativeClip`, `MeanFilter`, `MedianFilter`, `IntensityConverter`, `IndexSelector`, `RangeSelector`, and the baseline and Raman steps `AsLS`, `ArPLS`, `AirPLS`, `WhittakerFilter` (numeric, GCV or leave-one-out CV lambda), `EMSC` (with interferents and interferent components), `RNV`, `RubberbandBaseline`, `HampelFilter`, `BandNormalizer`, `PeakNormalizer`, with PATworks' options, defaults, padding modes and error identifiers. All 137 cases of these classes in PATworks' `upstream_reference.json` pass at `ReferenceTest`'s tolerances (the AsLS, ArPLS and AirPLS cases checked as `ReferenceTest` checks them, for row independence; the largest difference, 6.9·10⁻¹², is a Whittaker case, against an AbsTol of 10⁻¹⁰), and 75 more cases on beer spectra agree with SciPy, NumPy and scikit-learn to 4·10⁻¹⁴. 45 cases of the baseline and Raman steps on beer and synthetic Raman spectra agree with a NumPy/SciPy reimplementation from the papers: to 4·10⁻¹⁵ without a linear system, 5·10⁻¹¹ for the Whittaker smoother and its GCV/CV choice, and, for the reweighted baselines, 3.4·10⁻¹⁰ (ArPLS), 2.6·10⁻⁸ (AirPLS) and 9.4·10⁻⁸ (AsLS) on the cases measured (lambda 10³ to 10⁷, asymmetry 0.001 to 0.05; tolerances and why in `tests/baseline_reference.rs`). These figures hold for those cases only: the reweighted baselines are ill-conditioned, and at large lambda (10⁸ and above, and already at 10⁷ on some random-walk spectra) or with Asymmetry 0 or 1, independent implementations, SciPy's own sparse LU and LAPACK's banded Cholesky among them, stop after different numbers of iterations and differ by 10⁻⁴ up to order one; so would PATworks' own "banded" and "sparse" solvers. PATworks' own unit tests of these steps are ported as `tests/baselines_patworks.rs`. |
+| `preprocess::scalers`, `preprocess::normalization`, `fitted_scalers` | `preprocessing.MinMaxScaler`, `VastScaler`, `PoissonScaler`, `BlockScaler`, `FeatureModeScaler`, `PQN`, `SubsetSNV`, `CenteredVectorNormalizer`, `ConstantBaseline`, `ReferenceBaseline`, `normalizationReport`, `GroupCenter`, `FittedImputer` | The ten steps as `Step::Scaler` (their fitting code behind the `scaler-steps` feature: in the extras module only); the report of every ported row normaliser; GroupCenter and FittedImputer as fitted objects. JS: `pw.minMaxScale()` and the like, `pw.fitSteps`, `pw.normalizationReport`, `pw.groupCenter`, `pw.fittedImputer`. See *Scalers, PQN, normalisation reports*. |
 | `baselines`, `banded` | `+preprocessing/+internal` (`ReweightedWhittaker`, `solveWhittaker`, `bandedSelectedInverse`, `searchSmoothingLambda`, `lowerConvexBaseline`) | The kernels of the baseline and Raman steps, and the two factorisations of the Whittaker system `W + lambda D'D` that PATworks' `Solver` chooses: "banded", a band `L D L'` that fails with `SingularSystem` where MATLAB's `chol` does (a pivot that is not positive), and "sparse", a pivoted band LU with no check, as MATLAB's `\` (a singular or nearly singular system gives whatever numbers the elimination produces: non-finite only on an exactly zero pivot, otherwise arbitrary finite numbers that differ between LU codes); both O(p) per solve with no p × p matrix. The band of the inverse gives the hat-matrix diagonal for GCV and CV; a lambda chosen on the calibration rows is searched once per cross-validation and chosen per fold from the summed criteria. |
 | `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, EMSC, scaling, a Whittaker lambda chosen on the calibration rows) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
@@ -3491,6 +3633,42 @@ identifiers. Indices and fold numbers are 0-based.
   fitted pipeline lists unstable components in `warnings`. PATworks' SNV tests
   `std == 0` exactly, so it likely shares the Rust `snv`'s blind spot for
   constants such as 0.1 (not checked in MATLAB).
+<!-- ---- wave 7: scalers, row normalisers, fixed baselines -->
+- **Scalers, PQN, normalisation reports, GroupCenter, FittedImputer**:
+  - Indices are 0-based: PQN's, SubsetSNV's and CenteredVectorNormalizer's
+    `variables`; ConstantBaseline's index `start` and `end` (inclusive, as
+    PATworks, so its default 1 to 2 is 0 to 1); ReferenceBaseline's index
+    `start` (inclusive) and `end` (exclusive, as PATworks; -1, the default,
+    still means "to the end"); normalizationReport's `step` (PATworks' `Step`
+    is the 1-based pipeline position) and its band-set `indices`.
+    FeatureModeScaler's `mode` stays a 1-based dimension number.
+  - The ten steps' fitting code is in the extras module: `pw.preprocess`
+    with one of them returns a promise until that module is loaded.
+  - Not ported: the `inverseTransform` of the scalers (GroupCenter's is),
+    PQN's `dilutionFactors` and PoissonScaler's `scaleFactors` as methods (the
+    report's divisors give them, natively `normalization::dilution_factors`),
+    FeatureModeScaler's `fiberCenters`, the fitted properties as JS values
+    (they are in the Rust `Fit`), GroupCenter's `MetadataField` (groups are
+    passed as `dataset.groups` or `{ groups }`), VSN in reports.
+  - GroupCenter and FittedImputer are fitted objects, not pipeline steps:
+    a pipeline cannot carry per-row group labels or missing values, so
+    `crossValidate` of a pipeline starting with either (PATworks'
+    `SampleMetadata` slicing, `imputedCrossValidate`) is not available.
+  - normalizationReport takes steps and refits them on `fitOn` (the same
+    numbers as a fitted pipeline: fitting is deterministic); it returns an
+    array of scan objects for PATworks' `Scans` table, has no
+    `FeatureNames` column (datasets carry no feature names), and checks the
+    axis only for BandNormalizer and PeakNormalizer (the steps with a
+    fitted axis). A dataset always has an axis, so "PositionUnits axis
+    without an axis" (`NoAxis`) cannot arise through the API; an axis
+    0..p−1 keeps index rules, as PATworks' 1:p.
+  - Errors: a PQN `reference` of the wrong length raises
+    `patworks:preprocessing:ReferenceSize` and a non-integer
+    `featureShape` `patworks:preprocessing:InvalidOption` (PATworks:
+    `validateattributes` identifiers); errors about one spectrum
+    (`ZeroNormalizationScale`, `InvalidDilution`, `UnseenGroup`,
+    `AllMissingRow`) name its row.
+<!-- ---- end wave 7 scalers -->
 
 ## Reference data
 
@@ -3609,6 +3787,16 @@ identifiers. Indices and fold numbers are 0-based.
   filters with Van Loan discretisations and measurement alignment, from the
   help text's rules and the literature; read by
   `tests/monitoring_reference.rs` and `tools/check_monitoring.mjs`.
+- `crates/patworks-core/tests/fixtures/scalers_patworks.json` is transcribed
+  by `tools/extract_scalers_fixtures.py` from PATworks' tests of the scalers,
+  normalizationReport, GroupCenter and FittedImputer (each case quotes its
+  MATLAB lines; the script stops if one is gone), with the chemotools cases
+  of ConstantBaseline and ReferenceBaseline from `upstream_reference.json`
+  and scikit-learn's MinMaxScaler numbers from `ecosystem_reference.json`.
+- `crates/patworks-core/tests/fixtures/scalers_reference.json` is written by
+  `tools/make_scalers_reference.py` (NumPy only, from the definitions) on
+  beer spectra; read by `tests/scalers_reference.rs` and
+  `tools/check_scalers.mjs`.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

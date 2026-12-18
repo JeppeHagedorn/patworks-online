@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 63 not yet scheduled, 12 planned, 48 not planned for the browser, 23 later, 75 ported, 22 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -44,38 +44,38 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `WhittakerFilter` | ported | medium | easy | with selectLambda |
 | `BackgroundFit` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `BEADS` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `BlockScaler` | not yet scheduled | medium | easy |  |
-| `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
-| `ConstantBaseline` | later | low | easy |  |
+| `BlockScaler` | ported | medium | easy | no inverseTransform; pw.blockScale |
+| `CenteredVectorNormalizer` | ported | low | easy | pw.centeredVectorNormalize |
+| `ConstantBaseline` | ported | low | easy | index positions 0-based; pw.constantBaseline |
 | `DirectOrthogonalization` | later | medium | moderate |  |
 | `EISC` | not yet scheduled | low | moderate |  |
 | `EPO` | later | high | moderate |  |
 | `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `FeatureModeScaler` | not yet scheduled | low | easy |  |
-| `FittedImputer` | not yet scheduled | medium | easy |  |
+| `FeatureModeScaler` | partly ported | low | easy | fiberCenters and inverseTransform not ported; pw.featureModeScale |
+| `FittedImputer` | partly ported | medium | easy | a fitted object (pw.fittedImputer), not a pipeline step: no crossValidate of a pipeline with missing values |
 | `GaussianSmoother` | not yet scheduled | low | easy |  |
 | `GLSW` | later | high | moderate | external parameter orthogonalisation family, with EPO |
-| `GroupCenter` | not yet scheduled | medium | easy |  |
+| `GroupCenter` | partly ported | medium | easy | a fitted object with explicit groups (pw.groupCenter), not a pipeline step: no crossValidate with SampleMetadata |
 | `IModPolyBaseline` | not yet scheduled | medium | easy |  |
 | `LOWESSSmoother` | not yet scheduled | low | easy |  |
-| `MinMaxScaler` | later | low | easy |  |
+| `MinMaxScaler` | ported | low | easy | no inverseTransform; pw.minMaxScale |
 | `ModifiedSincFilter` | later | medium | easy |  |
-| `normalizationReport` | not yet scheduled | medium | easy |  |
+| `normalizationReport` | ported | medium | easy | every ported normaliser (VSN is not); no FeatureNames column; pw.normalizationReport |
 | `OPLEC` | not yet scheduled | medium | moderate |  |
 | `OPLSFilter` | later | medium | easy |  |
 | `OSC` | later | medium | moderate |  |
-| `PoissonScaler` | not yet scheduled | medium | easy |  |
-| `PQN` | not yet scheduled | medium | easy |  |
+| `PoissonScaler` | ported | medium | easy | scaleFactors through normalizationReport; no inverseTransform; pw.poissonScale |
+| `PQN` | ported | medium | easy | dilutionFactors through normalizationReport; no inverseTransform; pw.pqn |
 | `PSplineSmoother` | not yet scheduled | low | easy |  |
-| `ReferenceBaseline` | later | medium | easy |  |
+| `ReferenceBaseline` | ported | medium | easy | index End exclusive and 0-based; pw.referenceBaseline |
 | `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `SIMCADerivative` | not yet scheduled | medium | easy |  |
 | `SNIPBaseline` | not yet scheduled | medium | easy |  |
 | `SpectralBandFeatures` | not yet scheduled | medium | easy |  |
 | `SplineBaseline` | planned, batch 6 | low | easy | Calibration transfer and process monitoring |
-| `SubsetSNV` | not yet scheduled | medium | easy |  |
+| `SubsetSNV` | ported | medium | easy | pw.subsetSNV |
 | `TopHatBaseline` | not yet scheduled | low | easy |  |
-| `VastScaler` | not yet scheduled | low | easy |  |
+| `VastScaler` | ported | low | easy | no inverseTransform; pw.vastScale |
 | `VSN` | not planned for the browser | medium | hard | bit parity needs MATLAB mrg32k3a randi/randperm. Port the transform-from-fitted-weights only if asked. |
 | `WaveletDenoiser` | not yet scheduled | low | easy |  |
 
