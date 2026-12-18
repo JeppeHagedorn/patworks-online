@@ -146,15 +146,15 @@
 
     <!-- Classification (PLS-DA): where the classes come from; the PLS-DA model appears once there are classes. -->
     <fieldset id="class-controls" aria-describedby="class-hint">
-      <legend>Classes</legend>
+      <legend>Classes (PLS-DA)</legend>
       <div class="row">
-        <select id="class-source" aria-label="Classes for PLS-DA: none, the study's class column, or thresholds on the reference values">
-          <option value="none">None (regression)</option>
-          <option value="cut">Classify by thresholds</option>
+        <select id="class-source" aria-label="Classes for PLS-DA: none (regression), the study's class column, or thresholds on the reference values">
+          <option value="none">None</option>
+          <option value="cut">Thresholds</option>
         </select>
         <label class="inline-field" for="class-cuts" id="class-cuts-label" hidden>cut at <input type="text" id="class-cuts" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="10.6, 11.5" aria-label="Cut points on the reference values, separated by commas"></label>
       </div>
-      <p class="hint class-hint" id="class-hint" aria-live="polite"></p>
+      <p class="hint class-hint" id="class-hint" aria-live="polite" hidden></p>
     </fieldset>
 
     <fieldset id="test-set-controls">

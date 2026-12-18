@@ -2200,17 +2200,18 @@ decisions within 5·10⁻¹⁴, metric values within 4·10⁻¹⁵, natively and
 
 ### In the page: classification
 
-The *Classes* control under *Model* says where classes come from: *None*
-(regression, the default), the study's class column (a CSV or reference
-table column headed `class`, `classe`, `category` or `label`, or a lone
-response column of text labels), or *Classify by thresholds* on the numeric
-response: 1–4 cut points typed in increasing order (`10.6, 11.5`; a value
+The *Classes (PLS-DA)* control beside *Model* says where classes come from:
+*None* (regression, the default), *Column "…"*, the study's class column (a
+CSV or reference table column headed `class`, `classe`, `category` or
+`label`, or a lone response column of text labels), or *Thresholds* on the
+numeric response: 1–4 cut points typed in increasing order (`10.6, 11.5`; a value
 on a cut point goes to the class above). Threshold classes are named from
 the lowest: low, high; low, medium, high (beer's extract as in the recipe
 above); low, medium-low, medium-high, high; very low, low, medium, high,
 very high. The first choice of thresholds proposes the calibration
-references' tertiles. The line under the control counts each class among
-the calibration rows (never the test rows). Once there are classes the
+references' tertiles. The line under the control (shown once there are
+classes) counts each class among the calibration rows (never the test
+rows); the control adds no height to the settings while there are none. Once there are classes the
 *Model* list offers **PLS-DA** (choosing a class source selects it; *None*
 goes back to PLS); a study with class labels and no numeric response opens
 as PLS-DA, with PLS and PCR unavailable. Every control is 44 px tall.

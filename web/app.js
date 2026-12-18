@@ -3912,9 +3912,9 @@ function syncClassControls() {
   const response = hasResponse();
   // Options a study cannot use are not offered (option.hidden does not work in Safari: rebuild the list).
   const options = [
-    ...(response ? [["none", "None (regression)"]] : []),
-    ...(column ? [["column", `Class column "${info().className ?? "class"}"`]] : []),
-    ...(response ? [["cut", `Classify by thresholds on ${info().responseName}`]] : []),
+    ...(response ? [["none", "None"]] : []),
+    ...(column ? [["column", `Column "${info().className ?? "class"}"`]] : []),
+    ...(response ? [["cut", "Thresholds"]] : []),
   ];
   if (source.options.length !== options.length || options.some(([value, text], k) => source.options[k].value !== value || source.options[k].text !== text)) {
     source.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
@@ -3929,8 +3929,10 @@ function syncClassControls() {
   }
   if (!$("class-hint").classList.contains("fail") || document.activeElement !== cuts) {
     $("class-hint").classList.remove("fail");
-    $("class-hint").textContent = def && classesUsable(state.classes) ? classCounts(state.classes) : response ? "PLS-DA needs classes: a class column, or thresholds on the reference values." : "";
+    // Nothing to say until there are classes (the control's label says what it does).
+    $("class-hint").textContent = def && classesUsable(state.classes) ? classCounts(state.classes) : "";
   }
+  $("class-hint").hidden = !$("class-hint").textContent;
   // The Model list: PLS-DA once there are classes; PLS and PCR only with a numeric response.
   const model = $("model");
   const withPlsda = Boolean(def) && classesUsable(state.classes);
@@ -3947,6 +3949,7 @@ function bindClassControls() {
   const hint = $("class-hint");
   const refuse = (text) => {
     hint.textContent = text;
+    hint.hidden = false;
     hint.classList.add("fail");
     $("class-cuts").setAttribute("aria-invalid", "true");
   };
