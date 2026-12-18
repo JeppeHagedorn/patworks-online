@@ -73,9 +73,22 @@ fn detail_matrix(details: &Json, key: &str, rows: usize) -> Mat {
     out
 }
 
-#[test]
-fn patworks_cases() {
-    let fixture = load("smoothers_patworks.json");
+/// A fixture matrix: nested rows, "fit" (the fit rows) or rows of beer.
+fn resolve(value: &Value, fit: &Mat, beer: &Value) -> Mat {
+    if value == "fit" {
+        return fit.clone();
+    }
+    if let Some(role) = value.get("beer").and_then(Value::as_str) {
+        let all = matrix(&beer[role]["X"]);
+        let rows: Vec<usize> = flat(&value["rows"]).iter().map(|v| *v as usize).collect();
+        return all.select_rows(&rows);
+    }
+    matrix(value)
+}
+
+/// Check every case of a fixture; returns the number checked.
+fn run_cases(fixture: &Value) -> usize {
+    let beer = common::load_beer();
     let mut checked = 0;
     for case in fixture["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
@@ -90,7 +103,7 @@ fn patworks_cases() {
             continue;
         }
         let step = step.unwrap_or_else(|e| panic!("{name}: {e}"));
-        let x = matrix(&case["fit"]["X"]);
+        let x = resolve(&case["fit"]["X"], &Mat::zeros(0, 0), &beer);
         let y = case["fit"].get("y").map(flat);
         let axis = axis_of(&case["fit"]).unwrap_or_else(|| index_axis(x.cols));
         let fitted = step.fit(&x, y.as_deref(), Some(&axis));
@@ -113,6 +126,10 @@ fn patworks_cases() {
             );
         }
         let properties = fitted.properties();
+        let property_tol = case
+            .get("propertiesRelTol")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         if let Some(expected) = case.get("properties").and_then(Value::as_object) {
             for (key, value) in expected {
                 let actual = properties
@@ -129,14 +146,20 @@ fn patworks_cases() {
                         let want: Vec<&str> = items.iter().map(|v| v.as_str().unwrap()).collect();
                         assert_eq!(got, want, "{name}: {key}");
                     }
-                    _ => assert_eq!(
-                        actual
+                    _ => {
+                        let got = actual
                             .as_f64_vec()
                             .or_else(|| actual.as_f64().map(|v| vec![v]))
-                            .unwrap(),
-                        flat(value),
-                        "{name}: {key}"
-                    ),
+                            .unwrap();
+                        let want = flat(value);
+                        assert_eq!(got.len(), want.len(), "{name}: {key}");
+                        for (u, v) in got.iter().zip(&want) {
+                            assert!(
+                                (u - v).abs() <= property_tol * v.abs(),
+                                "{name}: {key} {u} vs {v}"
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -199,7 +222,7 @@ fn patworks_cases() {
             );
         }
         for item in case["apply"].as_array().unwrap() {
-            let xa = matrix(&item["X"]);
+            let xa = resolve(&item["X"], &x, &beer);
             let what = item["what"].as_str().unwrap();
             let actual = match what {
                 "transform" => fitted.transform(&xa).unwrap(),
@@ -291,7 +314,71 @@ fn patworks_cases() {
         }
         checked += 1;
     }
-    assert_eq!(checked, fixture["cases"].as_array().unwrap().len());
+    checked
+}
+
+#[test]
+fn patworks_cases() {
+    let fixture = load("smoothers_patworks.json");
+    assert_eq!(
+        run_cases(&fixture),
+        fixture["cases"].as_array().unwrap().len()
+    );
+    // The port's wavelet filters are PATworks' table, bit for bit (read
+    // with the crate's own parser: serde_json's default one can be 1 ulp off).
+    let path = format!(
+        "{}/tests/fixtures/smoothers_patworks.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let raw = Json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let filters = raw
+        .get_ci("waveletFilters")
+        .unwrap()
+        .get_ci("filters")
+        .unwrap();
+    for (name, h) in filters.members() {
+        assert_eq!(
+            wavelet_filter(name).unwrap(),
+            h.as_f64_vec().unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn independent_reference() {
+    let fixture = load("smoothers_reference.json");
+    assert_eq!(
+        run_cases(&fixture),
+        fixture["cases"].as_array().unwrap().len()
+    );
+    // Pipelines on beer: venetian folds, steps refitted per training fold.
+    let beer = common::load_beer();
+    let x = matrix(&beer["calibration"]["X"]);
+    let y = flat(&beer["calibration"]["y"]);
+    let axis = flat(&beer["axis"]);
+    for pipe in fixture["pipelines"].as_array().unwrap() {
+        let name = pipe["name"].as_str().unwrap();
+        let chain = Chain::from_json(&Json::parse(&pipe["steps"].to_string()).unwrap()).unwrap();
+        let folds = pipe["folds"].as_f64().unwrap() as usize;
+        let ids: Vec<usize> = (0..x.rows).map(|i| i % folds).collect();
+        let components = pipe["components"].as_f64().unwrap() as usize;
+        let result = patworks_core::supervised_pipeline::cross_validate_chain(
+            &x,
+            &y,
+            Some(&axis),
+            &chain,
+            &ids,
+            &patworks_core::CvModel::Pls { scale: false },
+            components,
+        )
+        .unwrap();
+        let expected = flat(&pipe["rmsecv"]);
+        let tol = pipe["relTol"].as_f64().unwrap();
+        for (a, (u, v)) in result.rmsecv.iter().zip(&expected).enumerate() {
+            assert!((u - v).abs() <= tol * v, "{name}: {} LVs {u} vs {v}", a + 1);
+        }
+    }
 }
 
 #[test]

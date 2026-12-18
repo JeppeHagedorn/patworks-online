@@ -40,7 +40,8 @@ Fixture arrays are row-major nested lists; NaN is written as null. A case:
    properties?: {name: value},
    apply: [{X, axis?, what: "transform" | "baseline" | "details.<Key>",
             expected, absTol, relTol?, columns?: [first, end), relation?:
-            "equal" | "atMost" | "proportional" | "isnan"}]}
+            "equal" | "atMost" | "above" | "proportional", indices?}]}
+  An applied X of "fit" is the fit rows.
 """
 import json
 import pathlib
@@ -101,6 +102,7 @@ def case(name, source, step, X, applies=(), axis=None, y=None, **extra):
         fit["y"] = np.asarray(y, dtype=float).ravel().tolist()
     out = {"name": name, "source": source, "step": step, "fit": fit, "apply": list(applies)}
     out.update(extra)
+    out["apply"] = [dict(a, X="fit") if a["X"] == fit["X"] else a for a in out["apply"]]
     return out
 
 
@@ -585,6 +587,21 @@ SKIPPED = [
 ]
 
 
+def wavelet_filters(root):
+    """The coefficient table of +preprocessing/+internal/waveletFilter.m."""
+    text = (root / "+patworks/+preprocessing/+internal/waveletFilter.m").read_text()
+    filters = {}
+    for match in re.finditer(r"case (\{[^}]*\}|\"\w+\")\s*\n\s*h = \[([^\]]*)\];", text):
+        names = re.findall(r"\"(\w+)\"", match.group(1))
+        values = [float(v) for v in match.group(2).replace("...", " ").split()]
+        for name in names:
+            filters[name] = values
+    if sorted(filters) != sorted(["haar", "db1", "db2", "sym2", "db3", "sym3", "db4", "sym4", "db5", "sym5",
+                                  "db6", "sym6", "db7", "sym7", "db8", "sym8"]):
+        sys.exit(f"waveletFilter.m: unexpected table {sorted(filters)}")
+    return filters
+
+
 def main():
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
@@ -599,6 +616,8 @@ def main():
         "patworksCommit": commit,
         "upstreamGenerator": {k: v for k, v in fixture["metadata"].items() if k != "caseCount"},
         "cases": cases,
+        "waveletFilters": {"source": "+patworks/+preprocessing/+internal/waveletFilter.m",
+                           "filters": wavelet_filters(root)},
         "skipped": SKIPPED,
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/smoothers_patworks.json"
