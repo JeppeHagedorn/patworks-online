@@ -314,7 +314,7 @@ export function showPreprocessing(token, model = "pls", where = windowOf()) {
   $("prep-summary").textContent = problem ? `Not fitted: ${problem}` : `${chainSummary(token, model, where?.unit ?? "")}${said}`;
 }
 
-const MODEL_WORDS = { pls: "PLS", pcr: "PCR" };
+const MODEL_WORDS = { pls: "PLS", pcr: "PCR", plsda: "PLS-DA" };
 
 const ORDINAL = { 1: "1st", 2: "2nd" };
 

@@ -183,6 +183,19 @@
       </div>
     </fieldset>
 
+    <!-- Classification (PLS-DA): where the classes come from; the PLS-DA model appears once there are classes. -->
+    <fieldset id="class-controls" aria-describedby="class-hint">
+      <legend>Classes (PLS-DA)</legend>
+      <div class="row">
+        <select id="class-source" aria-label="Classes for PLS-DA: none (regression), the study's class column, or thresholds on the reference values">
+          <option value="none">None</option>
+          <option value="cut">Thresholds</option>
+        </select>
+        <label class="inline-field" for="class-cuts" id="class-cuts-label" hidden>cut at <input type="text" id="class-cuts" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="10.6, 11.5" aria-label="Cut points on the reference values, separated by commas"></label>
+      </div>
+      <p class="hint class-hint" id="class-hint" aria-live="polite" hidden></p>
+    </fieldset>
+
     <fieldset id="test-set-controls">
       <legend>Test set</legend>
       <div class="row">
@@ -194,12 +207,19 @@
 
   </form>
 
-  <section class="tiles" aria-label="Model summary">
+  <section class="tiles" aria-label="Model summary" data-regression>
     <div class="tile"><span class="tile-label" id="tile-lv-label">Latent variables</span><span class="tile-value" id="tile-lv">–</span><span class="tile-note" id="tile-lv-note"></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span></div>
     <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="tile-note" id="tile-rmsecv-note">% Plato</span></div>
     <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span></div>
     <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span></div>
+  </section>
+  <section class="tiles" aria-label="Classification summary" data-classes>
+    <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="ctile-lv">–</span><span class="tile-note" id="ctile-lv-note"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-2"></i>Balanced accuracy CV</span><span class="tile-value" id="ctile-cv-ba">–</span><span class="tile-note" id="ctile-cv-ba-note"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-1"></i>Accuracy CV</span><span class="tile-value" id="ctile-cv-acc">–</span><span class="tile-note" id="ctile-cv-acc-note"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-3"></i>Balanced accuracy test</span><span class="tile-value" id="ctile-test-ba">–</span><span class="tile-note" id="ctile-test-ba-note"></span></div>
+    <div class="tile"><span class="tile-label">Accuracy test</span><span class="tile-value" id="ctile-test-acc">–</span><span class="tile-note" id="ctile-test-acc-note"></span></div>
   </section>
 
   <section class="blind-status" id="blind-status" aria-live="polite" hidden></section>
@@ -265,14 +285,47 @@
           <label for="view-model">As modelled</label>
         </div>
         <label class="check" for="show-test" id="show-test-label"><input type="checkbox" id="show-test" checked> Test set</label>
-        <div class="legend"><span id="ramp-min"></span><i class="ramp" id="ramp"></i><span id="ramp-max"></span><span class="legend-unit" id="ramp-unit">% Plato</span></div>
+        <div class="legend" id="class-legend-spectra" data-classes></div>
+        <div class="legend" data-regression><span id="ramp-min"></span><i class="ramp" id="ramp"></i><span id="ramp-max"></span><span class="legend-unit" id="ramp-unit">% Plato</span></div>
       </div>
     </div>
     <canvas id="chart-spectra" class="chart tall" role="img" aria-label="Spectra of the calibration and test beers, coloured by original extract"></canvas>
   </section>
 
   <div class="grid">
-    <section class="card">
+    <section class="card" data-classes>
+      <div class="card-head">
+        <div><h2>Choosing the latent variables</h2><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div>
+        <div class="legend"><span><i class="key key-2 line"></i>Balanced accuracy</span><span><i class="key key-1 line"></i>Accuracy</span></div>
+      </div>
+      <canvas id="chart-class-cv" class="chart" role="img" aria-label="Cross-validated balanced accuracy and accuracy of PLS-DA against the number of latent variables"></canvas>
+    </section>
+
+    <section class="card" data-classes>
+      <div class="card-head">
+        <div><h2>PLS-DA scores by class</h2><p class="hint" id="class-scores-hint"></p></div>
+        <div class="legend" id="class-legend"></div>
+      </div>
+      <canvas id="chart-class-scores" class="chart" role="img" aria-label="Scores of the PLS-DA model on its first two latent variables, coloured by class, with the class centroids"></canvas>
+    </section>
+
+    <section class="card" data-classes aria-labelledby="class-cv-matrix-title">
+      <div class="card-head">
+        <div><h2 id="class-cv-matrix-title">Cross-validation: confusion matrix</h2><p class="hint" id="class-cv-matrix-hint"></p></div>
+      </div>
+      <div class="table-scroll"><table class="confusion" id="class-confusion-cv"></table></div>
+      <div class="table-scroll"><table class="report" id="class-report-cv"></table></div>
+    </section>
+
+    <section class="card" data-classes aria-labelledby="class-test-matrix-title">
+      <div class="card-head">
+        <div><h2 id="class-test-matrix-title">Test set: confusion matrix</h2><p class="hint" id="class-test-matrix-hint"></p></div>
+      </div>
+      <div class="table-scroll"><table class="confusion" id="class-confusion-test"></table></div>
+      <div class="table-scroll"><table class="report" id="class-report-test"></table></div>
+    </section>
+
+    <section class="card" data-regression>
       <div class="card-head">
         <div><h2 id="rmse-title">Choosing the latent variables</h2><p class="hint" id="rmse-hint">Click a point to use that many latent variables.</p></div>
         <div class="legend"><span><i class="key key-1 line"></i>RMSEC</span><span><i class="key key-2 line"></i>RMSECV</span></div>
@@ -280,7 +333,7 @@
       <canvas id="chart-rmse" class="chart" role="img" aria-label="RMSEC and RMSECV against the number of latent variables"></canvas>
     </section>
 
-    <section class="card">
+    <section class="card" data-regression>
       <div class="card-head">
         <div><h2>Predicted against measured</h2><p class="hint" id="predicted-hint"></p></div>
         <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
@@ -288,7 +341,7 @@
       <canvas id="chart-predicted" class="chart" role="img" aria-label="Predicted against measured original extract for cross-validation and test samples"></canvas>
     </section>
 
-    <section class="card">
+    <section class="card" data-regression>
       <div class="card-head">
         <div><h2>Residuals</h2><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div>
         <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
@@ -296,7 +349,7 @@
       <canvas id="chart-residuals" class="chart" role="img" aria-label="Residuals, predicted minus measured original extract, against measured original extract"></canvas>
     </section>
 
-    <section class="card" id="share-card">
+    <section class="card" id="share-card" data-regression>
       <div class="card-head">
         <div><h2 id="share-title">Which test beers drive the error</h2><p class="hint" id="share-hint"></p></div>
       </div>
@@ -309,13 +362,14 @@
         <div class="card-tools">
           <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
           <label class="inline" for="pc-y">y <select id="pc-y"></select></label>
-          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span></div>
+          <div class="legend" data-regression><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span></div>
+          <div class="legend" id="class-legend-pca" data-classes></div>
         </div>
       </div>
       <canvas id="chart-scores" class="chart" role="img" aria-label="PCA score plot of calibration and test spectra, coloured by original extract"></canvas>
     </section>
 
-    <section class="card">
+    <section class="card" data-regression>
       <div class="card-head">
         <div><h2>Outliers: Q residual against Hotelling T²</h2><p class="hint" id="outliers-hint"></p></div>
         <div class="card-tools">
@@ -325,15 +379,20 @@
       <canvas id="chart-outliers" class="chart" role="img" aria-label="Q residual against Hotelling T² of the PLS model, with 95 % limits"></canvas>
     </section>
 
-    <section class="card">
+    <section class="card" data-regression>
       <div class="card-head">
         <div><h2>Regression coefficients</h2><p class="hint" id="coef-hint"></p></div>
       </div>
       <canvas id="chart-coef" class="chart" role="img" aria-label="PLS regression coefficients against wavelength"></canvas>
     </section>
+
+    <section class="card" data-classes>
+      <div class="card-head"><div><h2>Not shown for PLS-DA</h2></div></div>
+      <p class="hint" id="class-note">Outlier statistics (Hotelling T², Q residual), regression coefficients and VIP, the Sample diagnostics card and the Model checks card are for the regression models. The library does not port them for PLS-DA (<code>diagnostics()</code>, <code>vip()</code> of a <code>plsda()</code> pipeline are refused, and the permutation test, interval PLS and the preprocessing comparison score regression models), so the page hides them rather than show regression numbers computed on class codes. Choose PLS or PCR (Classes: None) to see them.</p>
+    </section>
   </div>
 
-  <section class="card wide diagnostics-card" aria-labelledby="diagnostics-title">
+  <section class="card wide diagnostics-card" aria-labelledby="diagnostics-title" data-regression>
     <details id="diagnostics-panel">
       <summary><h2 id="diagnostics-title">Sample diagnostics: leverage, studentized residuals, Cook's distance</h2></summary>
       <div class="diagnostics-body">
@@ -358,7 +417,7 @@
     </details>
   </section>
 
-  <section class="card wide checks-card" id="checks-card" aria-labelledby="checks-title">
+  <section class="card wide checks-card" id="checks-card" aria-labelledby="checks-title" data-regression>
     <details id="checks-panel">
       <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing compared</span></summary>
       <div class="checks-body">
@@ -437,7 +496,7 @@
   </section>
 
   <!-- Calibration transfer card (transfer-card.js, loaded when first opened) -->
-  <section class="card wide checks-card transfer-card" id="transfer-card" aria-labelledby="transfer-title">
+  <section class="card wide checks-card transfer-card" id="transfer-card" aria-labelledby="transfer-title" data-regression>
     <details id="transfer-panel">
       <summary><span class="checks-title" id="transfer-title">Calibration transfer</span> <span class="checks-sub">the model on a second instrument · DS · PDS · SST</span></summary>
       <div class="checks-body">
@@ -554,10 +613,10 @@
       <summary>Export: predictions, outliers, coefficients, PCA (CSV)</summary>
       <p class="hint export-intro">Each file is made on this device and offered as a download; nothing is uploaded. One row per sample or per variable, a header line with fixed column names (listed in the README), numbers at full precision, the settings in the file name. On an iPad, Safari asks before saving (by default to Downloads in Files).</p>
       <ul class="export-list">
-        <li><button type="button" data-export="predictions">Predictions</button><span class="hint">Every sample: measured, predicted (in cross-validation, as a new sample when excluded, or as a test sample), residual, share of the squared test error, T² and Q with their limits.</span></li>
-        <li><button type="button" data-export="outliers">Outlier statistics</button><span class="hint">The outlier panel as a table: T², Q and DModX of every sample, each with its 95 % limit and ratio to it.</span></li>
-        <li><button type="button" id="export-sample-diagnostics">Sample diagnostics</button><span class="hint">The Sample diagnostics card as a table: leverage, studentized residual, Cook's distance, T², Q and DModX of every sample with their limits (computed when first asked for: tap again once it is ready).</span></li>
-        <li><button type="button" data-export="coefficients">Coefficients and VIP</button><span class="hint">Per variable of the model: the regression coefficient (on the preprocessed spectra), the intercept, and VIP.</span></li>
+        <li><button type="button" data-export="predictions">Predictions</button><span class="hint" data-regression>Every sample: measured, predicted (in cross-validation, as a new sample when excluded, or as a test sample), residual, share of the squared test error, T² and Q with their limits.</span><span class="hint" data-classes>Every sample: its reference value, how it was predicted (in cross-validation, as a new sample when excluded, or as a test sample), its true and predicted class and whether they agree (the regression columns stay empty for PLS-DA).</span></li>
+        <li data-regression><button type="button" data-export="outliers">Outlier statistics</button><span class="hint">The outlier panel as a table: T², Q and DModX of every sample, each with its 95 % limit and ratio to it.</span></li>
+        <li data-regression><button type="button" id="export-sample-diagnostics">Sample diagnostics</button><span class="hint">The Sample diagnostics card as a table: leverage, studentized residual, Cook's distance, T², Q and DModX of every sample with their limits (computed when first asked for: tap again once it is ready).</span></li>
+        <li data-regression><button type="button" data-export="coefficients">Coefficients and VIP</button><span class="hint">Per variable of the model: the regression coefficient (on the preprocessed spectra), the intercept, and VIP.</span></li>
         <li><button type="button" data-export="pca-scores">PCA scores</button><span class="hint">Every sample's scores, with its Hotelling T² and Q residual.</span></li>
         <li><button type="button" data-export="pca-loadings">PCA loadings</button><span class="hint">Per variable: the loadings and the mean the scores are centred on.</span></li>
         <li><button type="button" data-export="recipe">Recipe (JSON)</button><span class="hint">Every parameter resolved, with the exclusions; the recipe under Reproduce this analysis from code. Save analysis also keeps the script and every prediction.</span></li>

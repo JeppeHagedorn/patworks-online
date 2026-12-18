@@ -523,5 +523,165 @@ for (const [reader, names] of [
   check(`an SPC time 0.7 min (float32) after 09:37 and an OPUS TIM 09:37:41.99999928 both read ${spcTime}`, spcTime === "2026-11-15T09:37:41.999" && opusTime === spcTime, `SPC ${spcTime}, OPUS ${opusTime}`);
 }
 
+// Class labels (PLS-DA): a class column in a spectra CSV or a reference
+// table, or a lone response column of repeated text labels; typed errors.
+// Every file the reader read before reads exactly as before: compared,
+// field by field, with csv.js as it was before class columns (from git).
+{
+  const codeOf = (run) => {
+    try {
+      run();
+      return "no error";
+    } catch (error) {
+      return error.code;
+    }
+  };
+  const errorOf = (run) => {
+    try {
+      run();
+      return "no error";
+    } catch (error) {
+      return `${error.code}: ${error.message}`;
+    }
+  };
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const NEW = await import("../web/csv.js");
+  let OLD = null;
+  let oldDir = null;
+  try {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    // The parent of the commit that brought class columns to csv.js.
+    const added = execFileSync("git", ["log", "--format=%H", "-S", "CLASS_NAMES", "--reverse", "--", "web/csv.js"], { cwd: root, encoding: "utf8" }).trim().split("\n")[0];
+    if (/^[0-9a-f]{40}$/.test(added)) {
+      const text = execFileSync("git", ["show", `${added}^:web/csv.js`], { cwd: root, encoding: "utf8" });
+      oldDir = mkdtempSync(join(tmpdir(), "patworks-csv-"));
+      writeFileSync(join(oldDir, "csv.mjs"), text);
+      OLD = await import(join(oldDir, "csv.mjs"));
+    }
+  } catch {
+    OLD = null;
+  } finally {
+    if (oldDir) rmSync(oldDir, { recursive: true, force: true });
+  }
+  if (!OLD) {
+    if (process.env.CI) check("csv.js before class columns found in git history (CI needs fetch-depth: 0)", false);
+    else console.log("    note the git history is missing: csv.js is not compared with its version before class columns");
+  }
+  // Every field of the old reader's result, and only the class fields added (classes, className, classProblem).
+  const plain = (value) => JSON.stringify(value, (_, v) => (ArrayBuffer.isView(v) ? Array.from(v, (x) => (Number.isNaN(x) ? "NaN" : x)) : typeof v === "number" && Number.isNaN(v) ? "NaN" : v));
+  const sameAsOld = (read, text, options) => {
+    const old = read(OLD, text, options);
+    const now = read(NEW, text, options);
+    const extra = Object.keys(now).filter((key) => !(key in old));
+    return plain(old) === plain(Object.fromEntries(Object.keys(old).map((key) => [key, now[key]]))) && extra.every((key) => ["classes", "className", "classProblem"].includes(key));
+  };
+  const spectraFiles = [
+    ["a unit-less response headed label", "id,label,400,402,404\na,1.5,1,2,3\nb,2.5,2,3,4\nc,3.5,3,4,5\n", {}],
+    ["a response headed category with NA", "id,category,400,402,404\na,1.5,1,2,3\nb,NA,2,3,4\nc,3.5,3,4,5\n", {}],
+    ["an explicit response and a category column with a blank cell", "id,moisture (%),category,400,402,404\na,1.5,x,1,2,3\nb,2.5,,2,3,4\nc,3.5,y,3,4,5\n", { response: "moisture" }],
+    ["an explicit response and a numeric label column", "id,moisture (%),label,400,402,404\na,1.5,7,1,2,3\nb,2.5,8,2,3,4\nc,3.5,9,3,4,5\n", { response: "moisture" }],
+    ["the label column named as the response", "id,label,400,402,404\na,1.5,1,2,3\nb,2.5,2,3,4\nc,3.5,3,4,5\n", { response: "label" }],
+    ["a class column of numbers with leading zeros and +", "id,class,400,402\na,01,1,2\nb,+1,2,3\nc,2,3,4\nd,7,4,5\n", {}],
+    ["a response headed Label (mg)", "id,Label (mg),400,402\na,3,1,2\nb,4,2,3\nc,8,3,4\n", {}],
+    ["a group column and a response headed class", "id,batch,class,400,402\na,B1,0.5,1,2\nb,B2,0.7,2,3\nc,B1,0.9,3,4\n", {}],
+    ["semicolons, decimal commas, a category response", "id;category;400;402\na;1,5;1,1;2\nb;2,5;2,2;3\nc;3,5;3,3;4\n", {}],
+    ["no response", "id,role,400,402\na,cal,1,2\nb,test,2,3\n", {}],
+    ["beer's layout", "id,role,original extract (% Plato),400,402\nC1,calibration,8.89,0.25,0.24\nT1,test,4.24,0.17,0.17\n", {}],
+  ];
+  const tables = [
+    ["a table with a label response", "id,label\na,1\nb,3\n", {}],
+    ["a table with a category response and NA", "id,category\na,1.5\nb,NA\n", {}],
+    ["a table with an explicit response beside a class column", "id,y,class\na,1,u\nb,2,\n", { response: "y" }],
+    ["a table with a numeric class column", "id,role,class\na,cal,4\nb,test,6\n", {}],
+  ];
+  if (OLD) {
+    const readRows = (M, text, options) => {
+      try {
+        return M.readSpectraCsv(text, options);
+      } catch (error) {
+        return { error: error.code };
+      }
+    };
+    const readTable = (M, text, options) => {
+      try {
+        return M.readReferenceTable(text, options);
+      } catch (error) {
+        return { error: error.code };
+      }
+    };
+    const differ = [
+      ...spectraFiles.filter(([, text, options]) => readRows(OLD, text, options).error || !sameAsOld(readRows, text, options)).map(([name]) => name),
+      ...tables.filter(([, text, options]) => readTable(OLD, text, options).error || !sameAsOld(readTable, text, options)).map(([name]) => name),
+    ];
+    check(`CSV: ${spectraFiles.length + tables.length} files the reader read before read exactly as before (every field; only class fields added)`, differ.length === 0, differ.join("; "));
+  }
+  const read = (text, options = {}) => pw.datasets.fromCSV(text, options);
+  const blank = read(spectraFiles[2][1], spectraFiles[2][2]);
+  check(
+    "CSV: a blank class label beside a response still opens; the classes are unusable and say why",
+    blank.classes === null && blank.className === "category" && /line 3 of column "category" has no class label/.test(blank.classProblem ?? "") && blank.y[1] === 2.5,
+    blank.classProblem,
+  );
+  const both = read("id,role,class,extract (%P),400,402,404\na,cal,x,1,1,2,3\nb,test,y,2,2,3,4\n");
+  check("CSV: a column headed class beside a response is the class column", plain([both.classes, both.className, both.responseName, both.y]) === plain([["x", "y"], "class", "extract", [1, 2]]));
+  const textOnly = read("id,class,400,402\na,red,1,2\nb,white,2,3\nc,red,3,4\n");
+  check("CSV: a lone column headed class of text labels is the class column (no response)", plain([textOnly.classes, textOnly.className, textOnly.responseName]) === plain([["red", "white", "red"], "class", ""]) && Number.isNaN(textOnly.y[0]));
+  check(
+    "CSV: a text column under any other header is never classes, even with repeated labels (4%, <10/10-12/>12): INVALID_NUMBER with the hint",
+    [
+      errorOf(() => read("id,variety,400,402\na,red,1,2\nb,white,2,3\nc,red,3,4\nd,white,4,5\n")),
+      errorOf(() => read(`id,extract,400,402\n${Array.from({ length: 20 }, (_, i) => `s${i},${4 + (i % 5)}%,${i},${i + 1}`).join("\n")}\n`)),
+      errorOf(() => read(`id,extract,400,402\n${Array.from({ length: 9 }, (_, i) => `s${i},${["<10", "10-12", ">12"][i % 3]},${i},${i + 1}`).join("\n")}\n`)),
+    ].map((text) => /^INVALID_NUMBER: .*If the column holds class labels, head it "class"/.test(text)),
+    [true, true, true],
+  );
+  check(
+    "CSV: one column named both response and classes, and { classes } with one spectrum per column, are refused clearly",
+    [codeOf(() => read("id,moisture,400,402\na,1,1,2\n", { classes: "moisture", response: "moisture" })), codeOf(() => read("x,a,b\n1,2,3\n2,3,4\n", { layout: "columns", classes: "a" }))].join(),
+    "INVALID_OPTION,INVALID_OPTION",
+  );
+  const percent = Array.from({ length: 8 }, (_, i) => `s${i},${(10 + i * 0.7).toFixed(1)}%,${i},${i + 1}`).join("\n");
+  const spaced = Array.from({ length: 8 }, (_, i) => `s${i};1 23${i},5;${i};${i + 1}`).join("\n");
+  check(
+    'CSV: badly written numbers ("12.5%", "1 234,5") stay INVALID_NUMBER, with the hint for class labels; so do text labels under a unit, or unique, or too few',
+    [
+      errorOf(() => read(`id,extract,400,402\n${percent}\n`)),
+      errorOf(() => read(`id;extract;400;402\n${spaced}\n`)),
+      codeOf(() => read("id,variety (kg),400,402\na,red,1,2\nb,white,2,3\nc,red,3,4\nd,white,4,5\n")),
+      codeOf(() => read("id,variety,400,402\na,red,1,2\nb,white,2,3\nc,blue,3,4\nd,green,4,5\n")),
+      codeOf(() => read("id,variety,400,402\na,red,1,2\nb,white,2,3\n")),
+    ].map((text) => text.replace(/: Line .*(If the column holds class labels).*/, ": $1")),
+    ["INVALID_NUMBER: If the column holds class labels", "INVALID_NUMBER: If the column holds class labels", "INVALID_NUMBER", "INVALID_NUMBER", "INVALID_NUMBER"],
+  );
+  const zeros = read("id,y,class,400,402\na,1,01,1,2\nb,5,1,2,3\nc,9,2,3,4\n");
+  check('CSV: labels are text as written ("01" and "1" are two classes)', plain(zeros.classes) === plain(["01", "1", "2"]));
+  const named = read("id,variety,400,402\na,red,1,2\nb,white,2,3\n", { classes: "variety" });
+  check("CSV: { classes } names the class column", plain([named.classes, named.className]) === plain([["red", "white"], "variety"]));
+  check(
+    "CSV: class errors are typed (a missing label when the classes are all there is, an unknown { classes } column)",
+    [codeOf(() => read("id,class,400,402\na,x,1,2\nb,,2,3\nc,y,3,4\n")), codeOf(() => read("id,class,400,402\na,x,1,2\n", { classes: "kind" }))].join(),
+    "MISSING_CLASS,UNKNOWN_COLUMN",
+  );
+  const labelled = pw.datasets.withClasses(read("id,label (),400,402\na,1.5,1,2\nb,2.5,2,3\n"), ["1", "2"]);
+  const back = read(pw.datasets.toCSV(labelled));
+  check(
+    "toCSV round-trips a response named label and text labels that look like numbers",
+    plain([back.responseName, back.y, back.classes, back.className]) === plain(["label", [1.5, 2.5], ["1", "2"], "class"]),
+    plain([back.responseName, back.y, back.classes]),
+  );
+  const spectra = read("id,400,402,404\na,1,2,3\nb,2,3,4\n");
+  const tableClasses = pw.datasets.withReferences(spectra, "id,y,category\na,1,u\nb,2,v\n");
+  const tableOnly = pw.datasets.withReferences(spectra, "id,class\na,u\nb,v\n");
+  const tableBlank = pw.datasets.withReferences(spectra, "id,y,class\na,1,u\nb,2,\n");
+  check(
+    "withReferences: a class column gives the classes; a table of classes alone has no response; a blank label beside a response says why",
+    plain([tableClasses.classes, tableClasses.className, tableClasses.y, tableOnly.classes, tableOnly.responseName, tableBlank.classes, /has no class label/.test(tableBlank.classProblem)]) === plain([["u", "v"], "category", [1, 2], ["u", "v"], "", null, true]) && Number.isNaN(tableOnly.y[0]),
+  );
+  check("withReferences: still NO_RESPONSE without a response or class column", codeOf(() => pw.datasets.withReferences(spectra, "id,role\na,cal\nb,cal\n")), "NO_RESPONSE");
+}
+
 console.log(failures ? `\n${failures} check(s) failed.` : "\nEvery JCAMP-DX and SPC check passed.");
 process.exit(failures ? 1 : 0);

@@ -2134,6 +2134,159 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
 }
 console.log("");
 
+// ------------------------------------------------------------ the page's PLS-DA (analysis.js, model "plsda")
+console.log("The page's PLS-DA (analysis.js) against pw.crossValidate and plsda() pipelines");
+{
+  const A = await import("../web/analysis.js");
+  // The class grammar.
+  const grammar = [
+    ["column", "column"], ["cut:10.6,11.5", "cut:10.6,11.5"], ["cut:10.60,011.5", "cut:10.6,11.5"], ["cut:1e1", "cut:10"], ["cut:-1,0,1,2", "cut:-1,0,1,2"],
+    ["cut:", null], ["cut:2,1", null], ["cut:1,1", null], ["cut:1,2,3,4,5", null], ["cut:a", null], ["cut:1,,2", null], ["Column", null], ["cut:Infinity", null], ["cut:1e400", null], [null, null], [`cut:${"1".repeat(120)}`, null],
+  ];
+  check("classes grammar: canonical spellings and refusals", grammar.filter(([token, want]) => A.canonicalClasses(token) !== want).length, 0);
+  check(
+    "classes: threshold names and the rule (a cut point goes to the class above)",
+    [
+      JSON.stringify(A.thresholdNames([1])) === '["low","high"]',
+      JSON.stringify(A.thresholdNames([1, 2, 3, 4])) === '["very low","low","medium","high","very high"]',
+      A.thresholdClass([10.6, 11.5], 10.6) === "medium" && A.thresholdClass([10.6, 11.5], 10.59) === "low" && A.thresholdClass([10.6, 11.5], 11.5) === "high",
+      A.thresholdClass([1], NaN) === null,
+    ].filter((ok) => !ok).length,
+    0,
+  );
+  const named = (cuts) => (row) => A.thresholdNames(cuts)[cuts.filter((cut) => row.reference >= cut).length];
+  const pipe = (token, ranges, components) => pw.pipeline(...A.preprocessCalls(token, ranges).map(({ fn, options }) => (options ? pw[fn](options) : pw[fn]())), pw.plsda({ components, scale: false, algorithm: 1 }));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const base = { cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 6 };
+  // [label, from, to, token, cuts, excluded rows, excluded variables, cv, numComponents]
+  const cases = [
+    ["SNV, 1100-1328 nm, beer low/medium/high (the README recipe)", 1100, 1328, "snv", [10.6, 11.5], [], null, base.cv, "auto"],
+    ["MSC, SG 2nd derivative, autoscaled, full range, two cuts", 400, 2250, "msc>sg(21,2,2)>autoscale", [10.6, 11.5], [], null, base.cv, "auto"],
+    ["EMSC(2), Pareto, 400-1328 nm, one cut, contiguous blocks, 3 LV", 400, 1328, "emsc(2)>pareto", [11], [], null, { method: "contiguous", folds: 4, blockSize: 1, seed: 0 }, 3],
+    ["AsLS, SNV, SG 1st deriv., three cuts, C4 and C18 and 1300-1400 nm excluded", 1100, 1800, "asls(1e5,0.01)>snv>sg(15,2,1)", [9, 11, 13], [3, 17], [[1300, 1400]], { method: "kfold", folds: 5, blockSize: 1, seed: 11 }, "auto"],
+    // Every out-of-fold class the same with some counts: the MCC is undefined (NaN, as PATworks and pw.evaluate say).
+    ["autoscaled, 1900-2198 nm, one cut at 15 (MCC undefined for some counts)", 1900, 2198, "autoscale", [15], [], null, base.cv, "auto"],
+  ];
+  for (const [label, from, to, token, cuts, excluded, outRanges, cv, numComponents] of cases) {
+    const first = nearestIndex(study.axis, from);
+    const last = nearestIndex(study.axis, to) + 1;
+    const ranges = outRanges ? A.keptRanges(Float64Array.from(study.axis.slice(first, last)), outRanges) : null;
+    const classes = `cut:${cuts.join(",")}`;
+    const page = A.analyze(wasm, study, { ...base, first, last, preprocess: token, model: "plsda", classes, ranges, excluded, cv, numComponents }, extra);
+    const k = page.pls.numComponents;
+    const max = page.pls.maxComponents;
+    const data = pw.datasets.withClasses(beer.window(from, to), named(cuts));
+    const calAll = data.role("calibration");
+    const outIds = excluded.map((i) => calAll.ids[i]);
+    const calData = calAll.select(calAll.ids.filter((id) => !outIds.includes(id)));
+    const testData = data.role("test");
+    const split = cv.method === "kfold" ? { method: "kfold", folds: cv.folds, seed: cv.seed } : { method: cv.method, folds: cv.folds, blockSize: 1 };
+    const api = await pw.crossValidate(pipe(token, ranges, max), calData, split);
+    const included = (labels) => labels.filter((_, i) => !excluded.includes(i));
+    const curves = ["accuracy", "balancedAccuracy", "mcc"].every((m) => same(Array.from(api.curve[m]), Array.from(page.cv[m])));
+    const oof = page.classes.calibration.every((labels, a) => same(included(labels), api.outOfFold[a]));
+    const fitted = await pipe(token, ranges, k).fit(calData);
+    const evaluation = await pw.evaluate(testData, await fitted.predict(testData));
+    const outLabels = outIds.length ? (await fitted.predict(calAll.select(outIds))).labels : [];
+    // Every count's test classes against a model of that many components (the page reads them off one model's class path).
+    let paths = 0;
+    for (let a = 1; a <= max; a++) {
+      const f = await pipe(token, ranges, a).fit(calData);
+      if (!same((await f.predict(testData)).labels, page.classes.test[a - 1])) paths++;
+      f.dispose();
+    }
+    const order = (score) => evaluation.classes.map((t) => evaluation.classes.map((p) => score.confusion[score.classes.indexOf(t)]?.[score.classes.indexOf(p)] ?? 0));
+    const problems = [
+      curves, oof, api.bestComponents === page.cv.best, numComponents !== "auto" || k === api.bestComponents,
+      same(page.classes.test[k - 1], evaluation.rows.map((r) => r.predicted)),
+      page.classes.testCurve.accuracy[k - 1] === evaluation.accuracy,
+      page.classes.testCurve.balancedAccuracy[k - 1] === evaluation.balancedAccuracy,
+      Object.is(page.classes.testCurve.mcc[k - 1], evaluation.mcc),
+      same(order(page.classes.testScore), evaluation.confusion),
+      same(page.classes.testScore.report.perClass.map((r) => [r.class, r.support, r.tp, r.fp]).sort(), evaluation.report.perClass.map((r) => [r.class, r.support, r.tp, r.fp]).sort()),
+      page.classes.testScore.report.accuracy === evaluation.report.accuracy,
+      same(excluded.map((i) => page.classes.calibration[k - 1][i]), outLabels),
+      paths === 0,
+    ].filter((ok) => !ok).length;
+    check(`PLS-DA ${label}: ${k} LV (best ${page.cv.best} of ${max}); curves, every out-of-fold, test and excluded class, test metrics, confusion matrix and report identical`, problems, 0);
+    // Scores of the model with every component equal those of a plsda() fit with as many.
+    const full = await pipe(token, ranges, max).fit(calData);
+    const pageScores = Float64Array.from({ length: calData.rows * max }, (_, j) => page.classes.scores.cal[included(Array.from({ length: page.n }, (_, i) => i))[Math.floor(j / max)] * max + (j % max)]);
+    check(`PLS-DA ${label}: scores and centroids of the model with ${max} LV`, Math.max(maxAbs(pageScores, full.scores), maxAbs(page.classes.centroids, full.centroids)), 0);
+    full.dispose();
+    fitted.dispose();
+  }
+  // The undefined MCC is NaN on the page and in pw.crossValidate's curve alike.
+  {
+    const first = nearestIndex(study.axis, 1900);
+    const last = nearestIndex(study.axis, 2198) + 1;
+    const page = A.analyze(wasm, study, { ...base, first, last, preprocess: "autoscale", model: "plsda", classes: "cut:15" }, extra);
+    const data = pw.datasets.withClasses(beer.window(1900, 2198), named([15]));
+    const api = await pw.crossValidate(pipe("autoscale", null, page.pls.maxComponents), data.role("calibration"), { method: "venetian", folds: 5 });
+    const nanAt = (values) => Array.from(values, (v, a) => (Number.isNaN(v) ? a : -1)).filter((a) => a >= 0).join();
+    check(
+      "PLS-DA undefined MCC: NaN on the page and in crossValidate's curve, at the same counts",
+      nanAt(page.cv.mcc) !== "" && nanAt(page.cv.mcc) === nanAt(api.curve.mcc) ? 0 : 1,
+      0,
+    );
+  }
+  // A class that only test rows have changes neither the calibration classes' order nor any calibration number.
+  {
+    const names = (y) => (y < 10.6 ? "1" : y < 11.5 ? "2" : "10");
+    const csv = (zebra) => {
+      const labelled = pw.datasets.withClasses(beer, (row) => (zebra && row.id === "T3" ? "zebra" : names(row.reference)), { name: "class" });
+      // Labels that look like numbers, with no response: the class column must be named ({ classes }).
+      return A.studyFromDataset(pw.datasets.fromCSV(pw.datasets.toCSV(new pw.Dataset({ ...labelled, y: new Float64Array(labelled.rows).fill(NaN), responseName: "", responseUnit: "" })), { classes: "class" }));
+    };
+    const settings = { ...base, first: 0, last: 926, preprocess: "snv", model: "plsda", classes: "column" };
+    const plain = A.analyze(wasm, csv(false), settings, extra);
+    const zebra = A.analyze(wasm, csv(true), settings, extra);
+    check(
+      "PLS-DA class order (natural: 1, 2, 10) and calibration numbers do not depend on a class only test rows have (labels stay text)",
+      [same(plain.classes.order, zebra.classes.order), same(plain.classes.order, ["1", "2", "10"]), same(plain.classes.calibration, zebra.classes.calibration), same(plain.classes.cvScore, zebra.classes.cvScore), zebra.classes.testScore.classes.includes("zebra")].filter((ok) => !ok).length,
+      0,
+    );
+  }
+  // The README recipe's numbers (docs/SCRIPT_RECIPES.md): with at most 6 LV, test accuracy 0.700, balanced accuracy 0.667, MCC 0.599.
+  {
+    const first = nearestIndex(study.axis, 1100);
+    const last = nearestIndex(study.axis, 1328) + 1;
+    const page = A.analyze(wasm, study, { ...base, maxComponents: 6, first, last, preprocess: "snv", model: "plsda", classes: "cut:10.6,11.5" }, extra);
+    const k = page.pls.numComponents;
+    const m = page.classes.testCurve;
+    check("PLS-DA, the SNV beer recipe: test accuracy 0.700, balanced 0.667, MCC 0.599", [m.accuracy[k - 1].toFixed(3), m.balancedAccuracy[k - 1].toFixed(3), m.mcc[k - 1].toFixed(3)].join() === "0.700,0.667,0.599" ? 0 : 1, 0);
+  }
+  // A class column read from CSV (class labels alone, no numeric response).
+  {
+    const labelled = pw.datasets.withClasses(beer, named([10.6, 11.5]), { name: "class" });
+    const text = pw.datasets.toCSV(new pw.Dataset({ ...labelled, y: new Float64Array(labelled.rows).fill(NaN), responseName: "", responseUnit: "" }));
+    const read = pw.datasets.fromCSV(text);
+    const viaCsv = A.studyFromDataset(read);
+    const page = A.analyze(wasm, viaCsv, { ...base, first: 0, last: 926, preprocess: "snv", model: "plsda", classes: "column" }, extra);
+    const thresholds = A.analyze(wasm, study, { ...base, first: 0, last: 926, preprocess: "snv", model: "plsda", classes: "cut:10.6,11.5" }, extra);
+    check(
+      "PLS-DA from a CSV class column (no response) equals the same classes made by thresholds",
+      [read.className === "class", Number.isNaN(read.y[0]), same(page.classes.calibration, thresholds.classes.calibration), same(page.classes.test, thresholds.classes.test), page.cv.best === thresholds.cv.best].filter((ok) => !ok).length,
+      0,
+    );
+    let refused = "";
+    try {
+      A.analyze(wasm, study, { ...base, first: 0, last: 926, preprocess: "snv", model: "plsda", classes: "cut:1" }, extra);
+    } catch (error) {
+      refused = error.message;
+    }
+    check("PLS-DA refuses classes the calibration rows do not split (one class)", /at least two classes/.test(refused) ? 0 : 1, 0);
+    let noExtra = "";
+    try {
+      A.analyze(wasm, study, { ...base, first: 0, last: 926, preprocess: "snv", model: "plsda", classes: "cut:11" });
+    } catch (error) {
+      noExtra = error.message;
+    }
+    check("PLS-DA without the extras module says so", /extras module/.test(noExtra) ? 0 : 1, 0);
+  }
+}
+console.log("");
+
 if (failures) {
   console.error(`${failures} check(s) failed`);
   process.exit(1);

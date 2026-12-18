@@ -373,6 +373,26 @@ footer strong { color: var(--ink); font-weight: 600; }
 .check-option { min-height: 44px; align-self: flex-start; }
 .check-option input { width: 20px; height: 20px; }
 
+/* Classification (PLS-DA, classify.js): the regression-only parts hide in
+   PLS-DA mode and the classification parts show; class colours are the
+   categorical slots in fixed order (beyond eight classes, grey). */
+#app.class-mode [data-regression], #app:not(.class-mode) [data-classes] { display: none !important; }
+#class-source, #class-cuts { height: 44px; }
+#class-cuts { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; width: 9em; font-variant-numeric: tabular-nums; }
+#class-cuts[aria-invalid="true"] { border-color: var(--critical); }
+.class-hint { max-width: 46ch; font-size: 12px; }
+.class-hint.fail { color: var(--critical); }
+.class-key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+table.confusion th, table.confusion td { text-align: right; padding: 6px 10px; }
+table.confusion th[scope="row"], table.confusion thead th:first-child { text-align: left; }
+table.confusion td.hit { font-weight: 600; background: var(--wash); }
+table.confusion td.miss { color: var(--critical); }
+table.report { margin-top: 8px; }
+table.report th:first-child, table.report td:first-child { text-align: left; }
+
+table.report th, table.report td { padding: 4px 8px 4px 0; }
+table.report tfoot td { white-space: normal; text-align: left; border-top: 1px solid var(--axis); font-weight: 600; padding-top: 6px; }
+
 /* Calibration and test split (split-card.js): a button among the file actions; the card opens above the settings. */
 .split-toggle { height: 44px; font-size: 14px; }
 /* The file actions (32 px) stay centred on its row. */
