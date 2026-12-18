@@ -7,8 +7,10 @@ import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { oneLine, analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
+// The minus sign U+2212 in numeric fields (see acceptMinusSign).
+import { asciiMinus, acceptMinusSign } from "./analysis.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
-import { attachScriptCell } from "./script-cell.js";
+import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
@@ -705,6 +707,8 @@ const recordKey = (studyKey) => `patworks-online:${studyKey}:logs:v4`;
 // (…:logs:v3, which an open tab of such a build may still write) are read,
 // never written: entries they add are taken, once each.
 const RECORD_SCHEMA = 4;
+// How far above RECORD_SCHEMA another tab's "build" message may be and still be taken as a newer build on its word (see the BroadcastChannel).
+const NEWER_SCHEMA_STEP = 3;
 // A split chosen in the page keeps its logs in a record of schema 5: entries a
 // page of an earlier build cannot read (it would drop them when it rewrote the
 // record), so such a page, finding one, takes itself as outdated and never
@@ -1475,6 +1479,7 @@ function lockAndReveal() {
   state.revealed = true;
   logExposure("locked");
   update();
+  resumeSplitAfterUnblind(); // split section
 }
 
 /**
@@ -1501,6 +1506,7 @@ function setBlind(on) {
     saveExposures();
   }
   update();
+  if (!on) resumeSplitAfterUnblind(); // split section
 }
 
 function updateBlind() {
@@ -3705,7 +3711,11 @@ function settingsFromAddress() {
   return out;
 }
 
-/** Make the calls the code shows, through patworks.js, and compare. */
+/**
+ * Run it here: run the code shown in the code panel, as it is shown, in a
+ * worker (runShownCode, script-cell.js; never on the page), and compare its
+ * results with the plots.
+ */
 async function runCode() {
   const status = $("code-status");
   status.className = "code-status";
@@ -3723,64 +3733,53 @@ async function runCode() {
     }
     return;
   }
-  const model = displayed();
   const lv = result.pls.numComponents;
   const shown = result;
+  const split = info().split;
+  const testIds = study.test.ids.slice();
+  // The code shown checks that selectSamples gives the page's split and throws if not (splitSource).
+  const anotherSplit = /selectSamples gives another split than the one chosen in the page/;
   try {
     const start = performance.now();
-    const data = studyDataset.window(model.from, model.to);
-    const calibration = data.role("calibration");
-    const cal = curatedDataset(calibration);
-    const excludedIds = shownCuration().ids;
-    const test = hasTest() ? data.role("test") : null;
-    const template = templateFor(lv);
-    const cv = await pw.crossValidate(template, cal, cvOptions());
-    let evaluation = null;
-    let excludedPredictions = null;
-    if (test || excludedIds.length) {
-      const fitted = await template.fit(cal);
-      if (test) evaluation = await pw.evaluate(test, await fitted.predict(test));
-      if (excludedIds.length) {
-        // One at a time, as the generated code does: a spectrum the
-        // preprocessing cannot take gets NaN, as on the page.
-        const values = [];
-        for (const id of excludedIds) {
-          try {
-            values.push((await fitted.predict(calibration.select([id]))).values[0]);
-          } catch {
-            values.push(NaN);
-          }
-        }
-        excludedPredictions = { values };
-      }
-      fitted.dispose();
+    let ran;
+    try {
+      ran = await runShownCode($("code").textContent, Object.fromEntries(attachedFiles));
+    } catch (error) {
+      if (!split || !anotherSplit.test(error.message)) throw error;
+      ran = null;
     }
-    // A split chosen in the page: selectSamples, called as the code shows, gives its test ids again.
-    const split = info().split;
-    const splitAgain = split ? await splitSelection(split, split.base.dataset) : null;
-    const splitSame = !split || (JSON.stringify(splitAgain.testIds) === JSON.stringify(split.testIds) && JSON.stringify(study.test.ids) === JSON.stringify(split.testIds));
     const elapsed = performance.now() - start;
     if (shown !== result) return; // the settings changed meanwhile
+    if (!ran) {
+      status.className = "code-status fail";
+      status.textContent = `Different results: another split from selectSamples than the one chosen in the page (${split.testIds.length} test). ${elapsed.toFixed(1)} ms.`;
+      return;
+    }
+    const { cv, evaluation = null, excludedPredictions = null } = ran;
+    // The split's test rows are the page's test rows, and the code's.
+    const splitSame = !split || (JSON.stringify(testIds) === JSON.stringify(split.testIds) && (!evaluation || JSON.stringify(evaluation.rows.map((row) => row.id)) === JSON.stringify(split.testIds)));
     let worst = 0;
+    // Both without a value, or both with the same one; arrays of different lengths differ.
     const compare = (a, b) => {
-      for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      if (a.length !== b.length) worst = Infinity;
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        worst = Number.isNaN(a[i]) && Number.isNaN(b[i]) ? worst : Math.max(worst, Math.abs(a[i] - b[i]) || (Number.isNaN(a[i] - b[i]) ? Infinity : 0));
+      }
     };
     compare(cv.predictions.values, includedValues(shown.cv.outOfFold[lv - 1], shown));
     compare([cv.rmse], [shown.cv.rmsecv[lv - 1]]);
-    if (excludedPredictions) {
-      const page = excludedValues(shown.pls.excludedPredicted[lv - 1], shown);
-      // Both without a prediction, or both with the same one.
-      excludedPredictions.values.forEach((v, i) => (worst = Number.isNaN(v) && Number.isNaN(page[i]) ? worst : Math.max(worst, Math.abs(v - page[i]) || (Number.isNaN(v - page[i]) ? Infinity : 0))));
-    }
+    const excludedCount = excludedPredictions ? excludedPredictions.length : 0;
+    if (excludedPredictions) compare(excludedPredictions.map((entry) => entry.predicted), excludedValues(shown.pls.excludedPredicted[lv - 1], shown));
+    else if (shown.n !== shown.nIncluded) worst = Infinity; // the page excludes rows that the code does not
     if (evaluation) {
-      compare(Float64Array.from(evaluation.rows, (row) => row.predicted), shown.pls.predicted[lv - 1]);
+      compare(evaluation.rows.map((row) => row.predicted), shown.pls.predicted[lv - 1]);
       compare([evaluation.rmse], [shown.pls.rmsep[lv - 1]]);
-    }
+    } else if (hasTest()) worst = Infinity; // the page has test rows that the code does not predict
     const ok = worst <= 1e-9 && splitSame;
     status.className = `code-status ${ok ? "ok" : "fail"}`;
     status.textContent =
       `${ok ? "Same results" : "Different results"}: ${split ? `${splitSame ? "the same" : "another"} split from selectSamples (${split.testIds.length} test), ` : ""}${cv.predictions.values.length} cross-validation` +
-      `${excludedPredictions ? `, ${excludedPredictions.values.length} excluded` : ""}` +
+      `${excludedPredictions ? `, ${excludedCount} excluded` : ""}` +
       `${evaluation ? ` and ${evaluation.n} test` : ""} predictions, ` +
       `largest difference from the plots ${withUnit(worst.toExponential(1))}. RMSECV ${cv.rmse.toFixed(4)}` +
       `${!evaluation ? "" : testHidden() ? " (RMSEP hidden: blind)" : `, RMSEP ${evaluation.rmse.toFixed(4)}`}. ` +
@@ -4121,7 +4120,8 @@ function bindClassControls() {
     use(current?.kind === "cut" ? state.classes : defaultCuts());
   });
   $("class-cuts").addEventListener("change", (event) => {
-    const typed = event.target.value;
+    // "−1.5" (U+2212, as the page writes negative numbers) is -1.5.
+    const typed = asciiMinus(event.target.value);
     // "1,5" (or "1,5.0") could be a decimal comma or two cut points: a comma right between digits
     // is accepted only between two numbers that both have a decimal point ("10.6,11.5").
     const squeezed = [...typed.matchAll(/([\d.]+),(?=([\d.]+))/g)].some((m) => !m[1].includes(".") || !m[2].includes("."));
@@ -4188,6 +4188,8 @@ function classHost() {
     unitTag,
     // The files Open spectra… attached (what the code shown reads).
     files: () => Object.fromEntries(attachedFiles),
+    // The code panel's text: what Run it here runs.
+    shownCode: () => $("code").textContent,
     csv: { cell: csvCell, num, flag, text: csvText },
   };
 }
@@ -5043,9 +5045,12 @@ function bindControls() {
     compute();
   });
   bindClassControls();
+  // Number fields take the minus sign U+2212 as "-"; an empty or unreadable field changes nothing (it is not 0).
+  for (const id of ["window-from", "window-to", "range-from", "range-to", "pre-band-start", "pre-band-end", "pre-peak-point"]) acceptMinusSign($(id));
+  const typedNumber = (id) => ($(id).validity?.badInput || $(id).value.trim() === "" ? NaN : Number($(id).value));
   const windowChanged = () => {
-    const from = Number($("window-from").value);
-    const to = Number($("window-to").value);
+    const from = typedNumber("window-from");
+    const to = typedNumber("window-to");
     if (Number.isFinite(from) && Number.isFinite(to)) setWindow(from, to);
   };
   $("window-from").addEventListener("change", windowChanged);
@@ -5124,8 +5129,7 @@ function bindControls() {
     }
   });
   const excludeTyped = async () => {
-    const read = (id) => ($(id).value.trim() === "" ? NaN : Number($(id).value));
-    if (await excludeRange(read("range-from"), read("range-to"))) {
+    if (await excludeRange(typedNumber("range-from"), typedNumber("range-to"))) {
       $("range-from").value = "";
       $("range-to").value = "";
     }
@@ -5163,10 +5167,17 @@ function bindControls() {
     followStorage();
   });
   // A newer build in another tab says so; this one then stops writing.
+  // Not a security boundary (any script of this origin can post here, or
+  // write a record of a newer schema): a newer build is one or a few record
+  // schemas ahead, so a schema far above this page's is not taken from the
+  // message alone; it counts once that build's record is stored (read
+  // afresh here, and on every storage event: readRecord marks the page).
   try {
     const channel = new BroadcastChannel("patworks-online");
     channel.onmessage = ({ data }) => {
-      if (data?.type === "build" && Number.isSafeInteger(data.schema) && data.schema > RECORD_SCHEMA) markOutdated();
+      if (data?.type !== "build" || !Number.isSafeInteger(data.schema) || data.schema <= RECORD_SCHEMA) return;
+      if (data.schema <= RECORD_SCHEMA + NEWER_SCHEMA_STEP) markOutdated();
+      else if (study?.info) readRecord(info().key, { fresh: true });
     };
     channel.postMessage({ type: "build", schema: RECORD_SCHEMA });
   } catch {
@@ -5425,8 +5436,8 @@ function setStudyText() {
   label("chart-scores", `PCA score plot, coloured by ${i.responseName}`);
   label("chart-coef", `PLS regression coefficients against ${i.axisName}`);
   $("code-hint").textContent = i.bundled
-    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here makes the same calls and compares every prediction with the plots."
-    : `The same analysis written against patworks.js, with the settings above and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here makes the same calls and compares every prediction with the plots.`;
+    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here runs this code, as shown, in a worker and compares every prediction with the plots."
+    : `The same analysis written against patworks.js, with the settings above and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here runs this code, as shown, in a worker and compares every prediction with the plots.`;
   $("window-legend").textContent = i.bundled ? "Wavelength window (nm)" : i.axisUnit ? `Window (${i.axisUnit})` : "Window";
   for (const item of document.querySelectorAll(".test-only")) item.hidden = !nTest;
   $("test-set-controls").hidden = !nTest;
@@ -6284,6 +6295,34 @@ function activeSplitStudy(base) {
   const next = active && splitStudy(base, active.entry.split, { at: active.entry.at, testSeen: active.entry.testSeen, chosenAgain: active.entry.chosenAgain, previewed: active.entry.previewed, file: active.entry.file });
   return next?.info.key === active?.key ? next : null;
 }
+/**
+ * The file's own roles were just unblinded in this tab (Lock, or blind mode
+ * off; logged in the file's blind-mode log): a split in use for the file that
+ * was not resumed while they were blind (activeSplitStudy) is shown again at
+ * once, as a reload would show it, with its own record's blind state and
+ * logs. Nothing new is logged for the switch itself (a reload logs none
+ * either); the file's status line says it.
+ */
+async function resumeSplitAfterUnblind() {
+  if (outdated || !study?.info || info().split || !result || holdWrites || splitBusy) return;
+  const base = splitBase();
+  if (fileRecordHidden(base.info.key) || !activeSplit(base.info.key, { fresh: true })) return;
+  if (!activeSplitStudy(base)) return;
+  splitBusy = true;
+  operations++;
+  refreshBusy();
+  try {
+    // The unblinding is stored in the file's record first (its write waits for the record's lock and is
+    // dropped once another study is on screen): if it cannot be stored, the page stays on the file's roles.
+    if (!(await saveLogs()) || outdated || info().key !== base.info.key || fileRecordHidden(base.info.key) || !activeSplitStudy(base)) return;
+    await switchStudy(base.study, base.dataset, base.info, { keep: true });
+  } finally {
+    splitBusy = false;
+    operations--;
+    refreshBusy();
+  }
+  if (info().split && info().split.baseKey === base.info.key) $("file-status").textContent = `The file's own test results are no longer blind (in its blind-mode log), so the split chosen in this page for it is back: ${splitWords(info().split)}.`;
+}
 /** Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record. */
 function fileRecordHidden(baseKey) {
   const record = study?.info?.key === baseKey && result ? { blind: state.blind, revealed: state.revealed } : (studyRecords.get(baseKey) ?? readRecord(baseKey));
@@ -6382,7 +6421,7 @@ function updateSplitLine() {
       full += waiting
         ? fileRecordHidden(base.info.key)
           ? ` ${what} while the file's own test set is blind: lock and show test results (or switch blind mode off) to return to it.`
-          : ` ${what}: it was chosen in another tab; reload to return to it.`
+          : ` ${what} in this tab, which opened the file with its own roles; reload to return to it.`
         : ` ${applied} split${applied > 1 ? "s" : ""} chosen in this page before, the file's roles restored ${shortTime(history[history.length - 1].at)} (in the splits' logs).`;
     }
     const previewed = previewCount(base.info.key);

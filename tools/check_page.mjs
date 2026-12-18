@@ -2273,7 +2273,7 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
   await ready(tab, `${origin}/?lv=4`);
   const other = await context.newPage();
   await other.goto(`${origin}/sw.js`);
-  await other.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 99 }));
+  await other.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 }));
   await tab.waitForTimeout(300);
   // Nothing but Reload can be used (the decision form is inert).
   check(
@@ -7583,6 +7583,249 @@ await broken.close();
   await go(t3, `${origin}/`);
   check("split final: locked, beer's split is resumed again", (await splitOf(t3)).key, beerSplit.key);
   await bc.close();
+}
+
+// ------------------------------------------------------------------
+// Housekeeping (wave 6): Run it here runs the code shown; the split comes
+// back when its file's test set is unblinded in the same tab; the minus sign
+// U+2212 in numeric fields; a "build" message far above this page's schema.
+{
+  const hk = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const watch = (target, label) => {
+    target.on("console", (message) => message.type() === "error" && errors.push(`housekeeping ${label}: ${message.text()}`));
+    target.on("pageerror", (error) => errors.push(`housekeeping ${label}: ${error.message}`));
+    target.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+    return target;
+  };
+  const go = async (target, url) => {
+    await target.goto(url);
+    await target.waitForFunction(() => globalThis.patworksPage && /\n\(\{ [^}]* \}\);$/.test(document.getElementById("code").textContent));
+    await idle(target);
+  };
+  const h = watch(await hk.newPage(), "run");
+  // The code panel's text, edited as a person (or a test) could: Run it here must run what is shown.
+  const alter = (target, from, to) => target.evaluate(([a, b]) => {
+    const code = document.getElementById("code");
+    const before = code.textContent;
+    code.textContent = before.replace(a, b);
+    return code.textContent !== before;
+  }, [from, to]);
+  const runHere = async (target) => {
+    await target.evaluate(() => {
+      document.getElementById("code-panel").open = true;
+      document.getElementById("code-status").textContent = "";
+    });
+    await target.locator("#code-run").tap();
+    await target.waitForFunction(() => /results|failed/.test(document.getElementById("code-status").textContent), null, { timeout: 120000 });
+    return target.textContent("#code-status");
+  };
+
+  // 1. Regression: the code shown, run in a worker; an altered code shows as different.
+  await go(h, `${origin}/?lv=4`);
+  check("housekeeping: Run it here (regression) agrees with the plots", /^Same results: 40 cross-validation and 20 test predictions, largest difference from the plots 0\.0e\+0 % Plato\. RMSECV 1\.1864, RMSEP 0\.7922\./.test(await runHere(h)), true);
+  check("housekeeping: altered shown code (folds: 4) is run as shown: Different results", [await alter(h, "folds: 5", "folds: 4"), /^Different results: 40 cross-validation and 20 test predictions, largest difference from the plots [1-9]/.test(await runHere(h))], [true, true]);
+  await go(h, `${origin}/?lv=4`);
+  check("housekeeping: altered shown code (3 LV instead of 4) is run as shown: Different results", [await alter(h, "pw.pls({ components: 4", "pw.pls({ components: 3"), /^Different results: /.test(await runHere(h))], [true, true]);
+  await go(h, `${origin}/?lv=4`);
+  check(
+    "housekeeping: shown code that throws fails Run it here with its own error",
+    [await alter(h, "\nconst template = ", '\nthrow new Error("altered on purpose");\nconst template = '), await runHere(h)],
+    [true, "The API call failed: Error: altered on purpose"],
+  );
+  // It runs in a worker, never on the page: a statement added to the code sets nothing on the page.
+  await go(h, `${origin}/?lv=4`);
+  check(
+    "housekeeping: the shown code runs in a worker, not on the page (a global it sets stays off the page), and only its last line changes",
+    [await alter(h, "\nawait pw.load();", "\nawait pw.load();\nglobalThis.__housekeepingRan = 1;"), /^Same results: /.test(await runHere(h)), await h.evaluate(() => "__housekeepingRan" in globalThis)],
+    [true, true, false],
+  );
+  // 2. PLS-DA: the same helper; an altered code shows as different.
+  await go(h, `${origin}/?model=plsda&classes=${encodeURIComponent("cut:10.6,11.5")}`);
+  check("housekeeping: Run it here (PLS-DA) agrees", /^Same results: 420 class predictions .* 0 different;/.test(await runHere(h)), true);
+  check("housekeeping: altered PLS-DA shown code (folds: 4) is run as shown: Different results", [await alter(h, "folds: 5", "folds: 4"), /^Different results: 420 class predictions .* [1-9]\d* different;/.test(await runHere(h))], [true, true]);
+
+  // Curated (a context of its own: exclusions stay in its storage): the excluded rows' predictions come from the code shown too.
+  {
+    const hq = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+    const q = watch(await hq.newPage(), "curated");
+    await go(q, `${origin}/?lv=4`);
+    await q.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    await q.selectOption("#exclude-id", "C7");
+    await q.locator("#exclude-id-button").tap();
+    await q.waitForFunction(() => globalThis.patworksPage.numbers().excludedIds.length === 1);
+    await idle(q);
+    check("housekeeping: Run it here (curated) runs the shown code and agrees", /^Same results: 39 cross-validation, 1 excluded and 20 test predictions/.test(await runHere(q)), true);
+    check("housekeeping: altered excluded-row code (another row predicted) is different", [await alter(q, '{ id: "C7", reason', '{ id: "C8", reason'), /^Different results: /.test(await runHere(q))], [true, true]);
+    await hq.close();
+  }
+
+  // 3. A split: the code's own check of selectSamples's test ids; an altered id list is another split.
+  const t1 = watch(await hk.newPage(), "t1");
+  const t2 = watch(await hk.newPage(), "t2");
+  await go(t1, `${origin}/?lv=4`);
+  await go(t2, `${origin}/?lv=4`);
+  await t2.locator("#split-toggle").tap();
+  await t2.waitForFunction(() => globalThis.patworksPage.split().card);
+  await t2.locator("#split-replace").check();
+  await t2.selectOption("#split-method", "duplex");
+  await t2.selectOption("#split-space", "model");
+  await t2.fill("#split-test", "20");
+  await t2.locator("#split-test").dispatchEvent("change");
+  await t2.locator("#split-preview").tap();
+  await t2.waitForFunction(() => globalThis.patworksPage.split().card.proposal);
+  await t2.locator("#split-confirm").check();
+  await t2.locator("#split-apply").tap();
+  await t2.waitForFunction(() => globalThis.patworksPage.split().key !== "beer");
+  await idle(t2);
+  const beerSplit = await t2.evaluate(() => globalThis.patworksPage.split());
+  check("housekeeping: split: Run it here runs the shown selectSamples and agrees", /^Same results: the same split from selectSamples \(20 test\), 40 cross-validation and 20 test predictions/.test(await runHere(t2)), true);
+  const ids = await t2.evaluate(() => /const testIds = (\[[^\]]*\]);/.exec(document.getElementById("code").textContent)[1]);
+  const changed = JSON.stringify(JSON.parse(ids).map((id, k) => (k === 0 ? (id === "C1" ? "C2" : "C1") : id)));
+  check(
+    "housekeeping: split: altered test ids in the shown code: the code's own check throws, said as another split",
+    [await alter(t2, `const testIds = ${ids};`, `const testIds = ${changed};`), /^Different results: another split from selectSamples than the one chosen in the page \(20 test\)/.test(await runHere(t2))],
+    [true, true],
+  );
+
+  // 4. The split comes back when its file's own test set is unblinded in the same tab (Lock), without a reload.
+  await t1.locator("#blind").check();
+  await idle(t1);
+  const t3 = watch(await hk.newPage(), "t3");
+  await go(t3, `${origin}/`);
+  check(
+    "housekeeping: split waiting: beer's own test set blind, its split not resumed (A2's roles, hidden)",
+    [(await t3.evaluate(() => globalThis.patworksPage.split())).key, await t3.textContent("#tile-rmsep"), /is in use for this file but not shown while the file's own test set is blind/.test(await t3.textContent("#split-state"))],
+    ["beer", "hidden", true],
+  );
+  const lockedBefore = (await t3.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")))).exposures.filter((e) => e.how === "locked").length;
+  await t3.locator("#reveal").tap();
+  await t3.waitForFunction((key) => globalThis.patworksPage.split().key === key, beerSplit.key, { timeout: 30000 });
+  await idle(t3);
+  const beerRecord = await t3.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")));
+  const t4 = watch(await hk.newPage(), "t4");
+  await go(t4, `${origin}/`);
+  check(
+    "housekeeping: split waiting: Lock in that tab returns to the split at once, as a reload would (same split, banner, tiles), the lock in beer's own log, and the status line says so",
+    [
+      (await t3.evaluate(() => globalThis.patworksPage.split())).key,
+      await t3.isVisible("#split-banner"),
+      beerRecord.exposures.filter((e) => e.how === "locked").length - lockedBefore,
+      /The file's own test results are no longer blind \(in its blind-mode log\), so the split chosen in this page for it is back: /.test(await t3.textContent("#file-status")),
+      (await t4.evaluate(() => globalThis.patworksPage.split())).key,
+      await t3.textContent("#tile-rmsep"),
+      await t3.textContent("#tile-rmsecv"),
+    ],
+    [beerSplit.key, true, 1, true, beerSplit.key, await t4.textContent("#tile-rmsep"), await t4.textContent("#tile-rmsecv")],
+  );
+  // A tab that still shows the file's roles (it opened them before the split) says to reload, not that the split was chosen elsewhere.
+  await t1.reload();
+  await idle(t1);
+  await t1.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
+  check("housekeeping: a reload of the first tab resumes the split too", (await t1.evaluate(() => globalThis.patworksPage.split())).key, beerSplit.key);
+  await hk.close();
+
+  // The same with blind mode switched off (a fresh browser profile).
+  const hb = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const b1 = watch(await hb.newPage(), "b1");
+  const b2 = watch(await hb.newPage(), "b2");
+  await go(b1, `${origin}/?lv=4`);
+  await go(b2, `${origin}/?lv=4`);
+  await b2.locator("#split-toggle").tap();
+  await b2.waitForFunction(() => globalThis.patworksPage.split().card);
+  await b2.locator("#split-replace").check();
+  await b2.fill("#split-test", "20");
+  await b2.locator("#split-test").dispatchEvent("change");
+  await b2.locator("#split-preview").tap();
+  await b2.waitForFunction(() => globalThis.patworksPage.split().card.proposal);
+  await b2.locator("#split-confirm").check();
+  await b2.locator("#split-apply").tap();
+  await b2.waitForFunction(() => globalThis.patworksPage.split().key !== "beer");
+  await idle(b2);
+  const splitKey = (await b2.evaluate(() => globalThis.patworksPage.split())).key;
+  await b1.locator("#blind").check();
+  await idle(b1);
+  const b3 = watch(await hb.newPage(), "b3");
+  await go(b3, `${origin}/`);
+  const waiting = (await b3.evaluate(() => globalThis.patworksPage.split())).key;
+  await b3.locator("#blind").uncheck();
+  await b3.waitForFunction((key) => globalThis.patworksPage.split().key === key, splitKey, { timeout: 30000 });
+  await idle(b3);
+  const offLogged = (await b3.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")))).exposures.filter((e) => e.how === "blind mode switched off").length;
+  check("housekeeping: split waiting: blind mode switched off in that tab returns to the split too (logged in beer's own log)", [waiting, (await b3.evaluate(() => globalThis.patworksPage.split())).key, offLogged], ["beer", splitKey, 1]);
+  await hb.close();
+
+  // 5. The minus sign U+2212 in numeric fields: an axis and references below zero (beer, shifted).
+  const hm = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const m = watch(await hm.newPage(), "minus");
+  await go(m, `${origin}/?lv=4`);
+  const shifted = [
+    ["id", "role", "delta (%)", ...beerJson.axis.map((x) => x - 1300)].join(","),
+    ...beerJson.calibration.X.map((row, i) => [`C${i + 1}`, "calibration", beerJson.calibration.y[i] - 12, ...row].join(",")),
+    ...beerJson.test.X.map((row, i) => [`T${i + 1}`, "test", beerJson.test.y[i] - 12, ...row].join(",")),
+  ].join("\n") + "\n";
+  await m.setInputFiles("#spectra-open", { name: "shifted.csv", mimeType: "text/csv", buffer: Buffer.from(shifted) });
+  await m.waitForFunction(() => /^Opened shifted\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  await idle(m);
+  const typeInto = async (selector, text) => {
+    await m.locator(selector).scrollIntoViewIfNeeded();
+    await m.focus(selector);
+    await m.evaluate((s) => document.querySelector(s).select?.(), selector);
+    if (text) await m.keyboard.insertText(text);
+    else await m.keyboard.press("Backspace");
+    await m.locator(selector).press("Tab");
+    await idle(m);
+  };
+  await typeInto("#window-from", "\u2212500");
+  check("housekeeping: minus: the window start takes −500 as -500 (not 500, as Chromium made of it)", [(await m.evaluate(() => globalThis.patworksPage.state())).from, await m.inputValue("#window-from")], [-500, "-500"]);
+  // An emptied field changes nothing (it is not 0).
+  await typeInto("#window-to", "");
+  check("housekeeping: minus: an emptied window field changes nothing (not 0)", (await m.evaluate(() => globalThis.patworksPage.state())).to, 950);
+  await m.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  await typeInto("#range-from", "\u2212300");
+  await typeInto("#range-to", "\u2212200");
+  await m.locator("#exclude-range-button").tap();
+  await idle(m);
+  check("housekeeping: minus: excluding variables −300 to −200 excludes -300 to -200", JSON.stringify((await m.evaluate(() => globalThis.patworksPage.state())).excludedRanges), JSON.stringify([[-300, -200]]));
+  // The band normalisation's ends.
+  await m.selectOption("#pre-scatter", "band");
+  await idle(m);
+  await typeInto("#pre-band-start", "\u2212400");
+  check("housekeeping: minus: a band end typed −400 is -400", [/band\((-400,|[^)]*,-400\))/.test((await m.evaluate(() => globalThis.patworksPage.state())).preprocess), [await m.inputValue("#pre-band-start"), await m.inputValue("#pre-band-end")].includes("-400")], [true, true]);
+  await m.selectOption("#pre-scatter", "snv");
+  await idle(m);
+  // PLS-DA cut points: "−1.5, 1" typed with U+2212 are the cuts -1.5 and 1.
+  await m.selectOption("#class-source", "cut");
+  await idle(m);
+  await m.fill("#class-cuts", "\u22121.5, 1");
+  await m.locator("#class-cuts").press("Tab");
+  await idle(m);
+  check("housekeeping: minus: PLS-DA cut points typed with U+2212 are taken", [(await m.evaluate(() => globalThis.patworksPage.state())).classes, await m.getAttribute("#class-cuts", "aria-invalid")], ["cut:-1.5,1", null]);
+  await hm.close();
+
+  // 6. A "build" message far above this page's schema is not taken on its word; storage confirms a newer build.
+  const hc = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true, serviceWorkers: "block" });
+  const tab = watch(await hc.newPage(), "build");
+  await go(tab, `${origin}/?lv=4`);
+  const other = await hc.newPage();
+  await other.goto(`${origin}/sw.js`);
+  for (const schema of [999, 2 ** 40, 4, 3, "5", 5.5]) await other.evaluate((s) => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: s }), schema);
+  await tab.waitForTimeout(300);
+  check("housekeeping: build: messages with a schema far above (999), not above, or not an integer leave the page usable", [await tab.isVisible("#outdated"), await tab.evaluate(() => Boolean(document.getElementById("exclude-id-button").closest("[inert]")))], [false, false]);
+  await other.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4") ?? "null") ?? { generation: 0, audit: false, blind: false, revealed: false, exposures: [], curation: [] };
+    localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify({ ...record, schema: 999 }));
+  });
+  await tab.waitForFunction(() => !document.getElementById("outdated").hidden, null, { timeout: 10000 }).catch(() => {});
+  check("housekeeping: build: a record of that schema stored by its tab confirms it: the page is outdated", await tab.isVisible("#outdated"), true);
+  const fresh = await hc.newPage();
+  await fresh.goto(`${origin}/sw.js`);
+  await fresh.evaluate(() => localStorage.clear());
+  const tab2 = watch(await hc.newPage(), "build2");
+  await go(tab2, `${origin}/?lv=4`);
+  await fresh.evaluate(() => new BroadcastChannel("patworks-online").postMessage({ type: "build", schema: 5 }));
+  await tab2.waitForTimeout(300);
+  check("housekeeping: build: a schema a few above (5) is taken on its word, as before", await tab2.isVisible("#outdated"), true);
+  await hc.close();
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);

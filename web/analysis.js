@@ -64,6 +64,26 @@ export function studyFromDataset(dataset) {
  */
 export const oneLine = (text) => String(text ?? "").replace(/[\r\n\u2028\u2029\u0085\u000b\u000c]+/g, " ");
 
+/** Text with the minus sign U+2212 (as typeset text writes negative numbers, and as the page shows them) as "-". */
+export const asciiMinus = (text) => String(text ?? "").replace(/\u2212/g, "-");
+
+/**
+ * Let a number field (<input type="number">) take the minus sign U+2212,
+ * typed or pasted, as "-". Without this, Chromium drops the sign from the
+ * text inserted (a pasted "−5" becomes 5) and Safari leaves the field's
+ * value empty. The text is rewritten before the field sees it (beforeinput,
+ * then insertText, which keeps the undo history). Text fields keep what was
+ * typed: read them with asciiMinus.
+ */
+export function acceptMinusSign(input) {
+  input.addEventListener("beforeinput", (event) => {
+    const text = event.data ?? event.dataTransfer?.getData("text/plain") ?? null;
+    if (input.type !== "number" || !text || !text.includes("\u2212") || !/^insert/.test(event.inputType ?? "insert")) return;
+    event.preventDefault();
+    document.execCommand?.("insertText", false, asciiMinus(text));
+  });
+}
+
 /** Index of the axis value nearest to `value`. */
 export function nearestIndex(axis, value) {
   let best = 0;

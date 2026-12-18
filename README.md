@@ -455,7 +455,11 @@ tabs decided meanwhile), never a list saved before.
 The record carries the format it is written in (`schema`). A page of an
 earlier build that finds a newer one, or hears from a newer build's tab
 (`BroadcastChannel`), shows "This page was updated in another tab — reload
-to continue" with a *Reload* button. Nothing new can start there: it hides
+to continue" with a *Reload* button. A message is taken on its word only
+for a schema up to three above the page's (a newer build is one or a few
+ahead); one far above is checked against storage instead and counts once
+that build's record is stored. This is not a security boundary: any script
+of the site's origin could post the message, or write such a record. Nothing new can start there: it hides
 test results (as blind mode does), offers no *Lock*, and refuses new
 decisions (saying it is outdated), opening files and script runs. What it
 already owes is still stored: blind-mode entries of results it had shown, a
@@ -711,8 +715,14 @@ preprocessed spectra.
 Calls return promises; they run on the thread that calls them (the script
 cell's worker, a page, or Node). On the page,
 *Reproduce this analysis from code* shows the script and a versioned recipe
-for the current settings, and *Run it here* makes the same calls and reports
-the largest difference from the plots.
+for the current settings, and *Run it here* runs that code, exactly as
+shown in the panel, in a worker of its own (the script cell's,
+`script-worker.js`; never on the page), with the files the page attached,
+and reports the largest difference from the plots. Only the code's last
+line changes: it prints its results (after a marker made for that run, as
+JSON with non-finite numbers tagged) for the page to compare. So an edit to
+the code shown would show as *Different results*; the page checks test
+this by altering the panel's text.
 
 The page itself fits through `web/analysis.js`, which computes every number
 of latent variables at once for the plots; `patworks.js` fits one model at a
@@ -801,7 +811,11 @@ blind-mode log the record of what was shown with it; the banner keeps the
 default address from passing for A2). A split is not resumed while its
 file's own test set is blind (made blind in a tab opened before the split):
 the file's roles are shown, hidden, and the card says that the split waits
-until the test results are locked and shown. While the file's own test set is blind
+until the test results are locked and shown. Locking them (or switching
+blind mode off) in that tab returns to the split at once, as a reload
+would, with the split's own blind state; the lock (or the switch) is in the
+file's blind-mode log, and the return itself adds no entry (a reload adds
+none either); the status line under the file actions says so. While the file's own test set is blind
 (hidden until locked), no split is applied: a split makes some of the file's
 test rows calibration rows, whose references are then on screen. Lock and
 show the test results, or switch blind mode off, with the file's roles first;
@@ -842,9 +856,11 @@ file cannot choose them (exclude those rows first, each exclusion logged).
 Choosing by the outcome. Every row's cross-validation residual is on screen,
 so comparing previews is a way of choosing the test set by its error. The
 card says to choose the method and the size first and apply the first split
-previewed; every distinct split previewed in the card (by its test ids; the
-card's previews only: selections made in the script cell or the browser
-console are not counted, so this is a record, not a lock) is noted in the
+previewed. Only previews in the card are counted. Choosing a split by its
+outcome in the script cell or the browser console (calling
+`pw.selectSamples` and comparing test errors there) is not counted: the
+count is a record, not a lock. Every distinct split previewed in the card
+(by its test ids) is noted in the
 file's split notes (`patworks-online:<file's key>:split-notes:v1`; each note
 signed when the browser has its secret, and counted either way, since a note
 can only make the page more cautious),
@@ -880,7 +896,8 @@ is logged in each blind record it can read (the file's, beer's, the split's).
 Reproduced: the generated code (and the script cell's) calls
 `pw.selectSamples` with the split's options, checks that it gives the logged
 test ids, and fits on `file.assignRoles({ ids, testIds })`; *Run it here*
-repeats the selection and says "the same split from selectSamples"; the
+runs that code, so it repeats the selection and says "the same split from
+selectSamples" (or "another split" when the code's check throws); the
 recipe carries it under `selection.split`. Saved analyses carry it (`split`,
 from version 4, with `"split"` in the file's `requires`; a version 4 file
 may have none, and one whose `split` and `requires` disagree is refused); an analysis saved with
@@ -3009,6 +3026,9 @@ node tools/check_glucose.mjs
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are
   refused.
+- `tools/check_porting.mjs` checks `docs/PORTING.md`: its Summary line
+  counts the table's statuses, every `pw.` name in a note is an export of
+  `web/patworks.js`, and no row that is not (partly) ported names an export.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares

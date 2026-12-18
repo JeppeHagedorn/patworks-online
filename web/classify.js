@@ -8,6 +8,7 @@
 
 import { Chart, marker, padded, readTheme } from "./plot.js";
 import { thresholdRanges, parseClasses, oneLine } from "./analysis.js";
+import { runShownCode } from "./script-cell.js";
 
 // The categorical slots of the page's palette, in fixed order (light, dark).
 const PALETTE = {
@@ -672,51 +673,13 @@ export function attachClassView(host) {
     return out;
   }
 
-  /** Make the calls the code shows, through patworks.js, and compare every class and number with the page. */
   /**
-   * Run the code shown, as it is shown, in a worker of its own (the script
-   * cell's, script-worker.js): never on the page, so nothing in it can reach
-   * the page, its storage or its logs. Only its last line changes: instead
-   * of showing its results it prints them, as JSON after a marker made for
-   * this run, and the page compares them. Attached files go with it, as in
-   * the script cell. Resolves to { cv, evaluation, excludedPredictions }.
+   * Run the code shown in the code panel, as it is shown, in a worker of its
+   * own (runShownCode, script-cell.js): never on the page. Resolves to
+   * { cv, evaluation, excludedPredictions } as that code computes them.
    */
   function runShown() {
-    const source = code({ relative: true });
-    const lastLine = /\n\(\{ ([^}]*) \}\);$/;
-    if (!lastLine.test(source)) return Promise.reject(new Error("The code shown does not end with its results."));
-    const marker = `patworks-run-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}:`;
-    // Non-finite numbers travel as tagged objects ({ "$num": "NaN" }), so that a class label written "NaN" or "Infinity" stays text.
-    const encode = `(key, value) => (ArrayBuffer.isView(value) ? Array.from(value) : typeof value === "number" && !Number.isFinite(value) ? { $num: String(value) } : value)`;
-    const body = source.replace(lastLine, `\nprint(${JSON.stringify(marker)} + JSON.stringify({ $1 }, ${encode}));`);
-    const decode = (key, value) => (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && typeof value.$num === "string" ? Number(value.$num) : value);
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL("script-worker.js", import.meta.url), { type: "module" });
-      let found = null;
-      const end = (fn, value) => {
-        clearTimeout(timer);
-        worker.terminate();
-        fn(value);
-      };
-      const timer = setTimeout(() => end(reject, new Error("it took more than 2 minutes")), 120000);
-      worker.onerror = (event) => {
-        event.preventDefault?.();
-        end(reject, new Error(event.message || "the worker failed"));
-      };
-      worker.onmessage = ({ data }) => {
-        if (data?.type === "ready") worker.postMessage({ type: "run", code: body, files: host.files() });
-        else if (data?.type === "print" && typeof data.text === "string" && data.text.startsWith(marker)) found = data.text.slice(marker.length);
-        else if (data?.type === "failed") end(reject, new Error(data.message));
-        else if (data?.type === "done") {
-          if (found === null) return end(reject, new Error("the code shown printed no results"));
-          try {
-            end(resolve, JSON.parse(found, decode));
-          } catch (error) {
-            end(reject, error);
-          }
-        }
-      };
-    });
+    return runShownCode(host.shownCode(), host.files());
   }
 
   async function runCode(status) {

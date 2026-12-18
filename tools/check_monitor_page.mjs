@@ -798,6 +798,28 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await q.close();
 }
 
+// ---- Housekeeping (wave 6): the axis fields take the minus sign U+2212 as "-" (Chromium dropped it: "−5" became 5).
+{
+  const mn = await context.newPage();
+  watch(mn, "minus");
+  await mn.goto(`${origin}/monitor.html`);
+  await ready(mn);
+  const typed = [];
+  for (const id of ["blend-from", "blend-to", "cal-from", "cal-to"]) {
+    await mn.evaluate((i) => {
+      const field = document.getElementById(i);
+      field.disabled = false;
+      field.closest("details")?.setAttribute("open", "");
+      field.value = "";
+      field.focus();
+    }, id);
+    await mn.keyboard.insertText("\u22125.5");
+    typed.push(await mn.inputValue(`#${id}`));
+  }
+  check("minus: the window fields take −5.5 (U+2212) as -5.5", typed, ["-5.5", "-5.5", "-5.5", "-5.5"]);
+  await mn.close();
+}
+
 await context.close();
 
 // ------------------------------------------------- 3. iPad layout, portrait and landscape
