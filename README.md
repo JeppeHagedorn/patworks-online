@@ -868,8 +868,15 @@ steps)` gives a dataset of the same rows through preprocessing steps
 (`[pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })]`) on
 the axis they keep; row-wise steps (SNV, RNV, the baselines, the
 derivatives) treat each spectrum alone, so a scan preprocessed on its own
-as it arrives gives the same numbers as in the whole run. Steps that learn
-from the data (MSC, EMSC, the scalers) are fitted on the rows given.
+as it arrives gives the same numbers as in the whole run. Every step is
+fitted to the dataset passed in, and to nothing else: MSC takes the mean of
+those rows as its reference, the scalers their means and SDs, so MSC of one
+row alone returns that row, and the same scan gives different numbers in
+different runs. To apply a calibration's fitted preprocessing to new
+spectra, use the fitted pipeline (`fitted.predict`, `fitted.diagnostics`),
+not `preprocess`. A model step, a selector that needs references or
+anything but a list of steps is refused (`INVALID_OPTION`), an unknown step
+is `INVALID_STEP`; the engine's preprocessor is freed after each call.
 
 ## Calibration transfer: DS, PDS, SST
 
@@ -1216,54 +1223,84 @@ resubstitution, inside the test's bands.
 to the calibration workbench* returns) is a separate view for a time-ordered
 sequence of spectra, often live, rather than a calibration. Its three cards
 call the API above in workers of their own (`web/monitor-worker.js`, one per
-card), so the view stays usable and *Stop* ends a run at once; the files
-opened are read in the worker and stay on the device. Each card has an
-example built from beer, a *Code* panel with the same `pw.*` calls (run it in
-the workbench's script cell with the same files attached), and a CSV export
-(one header line, numbers at full precision, flags `1`/`0`, ids escaped as
-in *Export*). Blind mode does not apply (there is no test set) and the view
-says so; nothing here enters the blind-mode or curation logs.
+card), so the view stays usable. A card runs its jobs one at a time in the
+order asked (a file opened during a fit waits for it); *Stop* ends the
+running job at once, even while the engine is still loading, and drops the
+waiting ones; a worker that fails to load or crashes is replaced on the next
+run. The files opened are read in the worker and stay on the device. Each
+card has an example built from beer, a *Code* panel with the same `pw.*`
+calls (run it in the workbench's script cell with the same files attached),
+a table of the values behind its charts, and a CSV export (one header line,
+numbers at full precision, flags `1`/`0`, ids escaped as in *Export*). Text
+from files (ids, file names, response names and units, MRSpectra labels,
+study names, messages) is only ever shown as text, never as HTML. Blind
+mode does not apply (there is no test set) and the view says so; nothing
+here enters the blind-mode or curation logs.
 
 - **Blend end point.** Scans from one CSV (one spectrum per row, in
   acquisition order) or instrument files (JCAMP-DX, SPC, OPUS, MRSpectra),
-  ordered by the acquisition time each file records or by file name
-  (numbers compared as numbers, then position in the file). Times come
-  from the files or from a CSV's value column (seconds), and with a largest
-  gap a block spanning a longer step is invalid. Options: block size,
-  statistic (mean, pooled, largest SD), % RSD, threshold, consecutive
-  blocks, window, and row-wise preprocessing only (none, SNV, derivatives,
-  detrend, RNV), so live and batch see the same numbers. The chart shows
-  each block's value at its last scan (log scale optional), the threshold,
-  invalid blocks and the end point, with the definitions written out.
-  *Replay scan by scan* feeds the scans one at a time, each preprocessed on
-  its own, through `movingBlockStream` at a chosen pace, drawing the chart
-  as it grows, then compares it with `movingBlockSD` on the whole run and
-  says whether every block and the end point agree. The example (the
-  recipe's simulated blend) ends at scan 21.
+  ordered by the acquisition time each file records (equal times by file
+  name, numbers compared as numbers, then position in the file) or by file
+  name; the summary names the order used. Times come from the files or from
+  a CSV's value column, in the unit its header gives (s, ms, min, h; none
+  means seconds), converted to seconds; with a largest gap a block spanning
+  a longer step is invalid. Options: block size, statistic (mean, pooled,
+  largest SD), % RSD (only without preprocessing: after SNV or a derivative
+  block means are near zero), threshold, consecutive blocks, window, and
+  row-wise preprocessing only (none, SNV, derivatives, detrend, RNV), so
+  live and batch see the same numbers. The chart shows each block's value
+  at its last scan (log scale optional), the threshold, invalid blocks and
+  the end point, with the definitions written out. *Replay scan by scan*
+  feeds the scans one at a time, each preprocessed on its own, through
+  `movingBlockStream` at a chosen pace, drawing the chart as it grows (at
+  most once per frame), then compares it with `movingBlockSD` on the whole
+  run and says whether every block and the end point agree. The example
+  (the recipe's simulated blend) ends at scan 21.
 - **Prediction control chart.** The calibration is the bundled beer study or
-  spectra with references fitted with simple settings (preprocessing,
-  window, PLS or PCR, a number of components or the lowest RMSECV of 1–10,
-  venetian, contiguous or leave-one-out cross-validation; calibration rows
-  only), or a file from *Save analysis*: its settings (window,
-  preprocessing, model and components, folds, excluded samples and
-  variable ranges) are fitted again on its study (beer, or the same spectra
-  files, recognised by the SHA-256 the file names; other files are
-  refused), and every saved cross-validated prediction is compared. The
-  sequence (a CSV, or instrument files with an optional reference table) is
-  predicted on the calibration's window and axis (never resampled). With
-  references the residuals (prediction − reference) are charted; without,
-  prediction − target (the target you set, else the calibration mean).
-  Both the EWMA and the two-sided CUSUM (`residualControlChart`) are
-  referenced on the cross-validated residuals of the calibration rows
-  (target 0, their SD as the scale), as the recipe does; the view also
-  checks the streaming chart check by check. Hotelling T² and Q of every new
-  spectrum (`fitted.diagnostics`) are drawn as ratios to the model's
-  limits for new samples (T²: the F limit for a new row; Q: Jackson &
-  Mudholkar), so drift in the spectra is flagged without references. Each
-  limit is listed with the distribution it comes from. The examples: the
-  test beers, then again with references 1.5 % Plato lower (both charts
-  alarm from check 22–24, none before 21), and the same spectra with a band
-  added at 1200 nm and no references (every one beyond the Q limit).
+  spectra with references fitted with simple settings (preprocessing, the
+  window, which opened spectra set to their whole axis and which is never
+  narrower than 10 variables, PLS or PCR, a number of components or the
+  lowest RMSECV of 1–10, venetian, contiguous or leave-one-out
+  cross-validation; calibration rows only), or a file from *Save analysis*:
+  its settings (window, preprocessing, model and components, folds,
+  excluded samples and variable ranges; excluded ids not in the study are
+  named as ignored) are fitted again on its study (beer, or the same spectra
+  files, recognised by the SHA-256 the file names; other files are refused),
+  and every saved cross-validated prediction is compared (a file whose
+  predictions are not all numbers is not compared). A refit that does not
+  reproduce the file is flagged on the calibration, on the chart and in the
+  chart's CSV. The sequence (a CSV, or instrument files with an optional
+  reference table) is predicted on the calibration's window and axis (never
+  resampled).
+  - With references, the residuals (prediction − reference) are charted:
+    EWMA and two-sided CUSUM (`residualControlChart`) referenced on the
+    cross-validated residuals of the calibration rows (target 0, their SD as
+    the scale), as the recipe does; the streaming chart is checked check by
+    check. The page notes that these residuals are optimistic when the
+    number of components was chosen by the lowest RMSECV, or when
+    replicates or neighbours in time fall on both sides of a fold (venetian
+    blinds), and the charts then alarm more often than nominal.
+  - Without references, no EWMA or CUSUM is drawn by default: the
+    cross-validated residuals measure the prediction error only, while
+    predictions also move with the real variation between samples, so a
+    chart of prediction − calibration mean on that scale alarms on an
+    unchanged process. Given the user's own set point and process SD (the
+    spread of the predicted value in a stable period), the view charts
+    (prediction − set point) / SD on a reference of SD exactly 1 and says
+    the scale is the user's.
+  - Hotelling T² and Q of every new spectrum (`fitted.diagnostics`) are drawn
+    as ratios to their limits: T² against the F limit for a new sample; Q
+    against the Jackson & Mudholkar limit, which comes from the
+    calibration's own (in-sample) residuals: new spectra of an unchanged
+    process exceed it more often than 1 − confidence (5 of the 20 unchanged
+    test beers at 95 %). The library has no cross-validated Q limit for a
+    fitted regression model (the batch monitor's cross-validated limits are
+    for its own PCA); the page and the CSV say which limit is which.
+
+  The examples: the test beers, then again with references 1.5 % Plato lower
+  (no alarm in the unchanged checks 1–20; both charts alarm at checks 22–24),
+  and the same spectra with a band added at 1200 nm and no references (every
+  one beyond the Q limit; no EWMA or CUSUM).
 - **Batch monitor.** Reference spectra (all their rows, any number of
   batches) and a new batch, each from a CSV or instrument files, through
   `batchMonitor` with preprocessing, window, components, confidence,
@@ -1272,18 +1309,23 @@ says so; nothing here enters the blind-mode or curation logs.
   variable, the batch flags and the monitor's warnings, with the streaming
   form checked against `compare`. Per-spectrum and per-variable CSV files.
 
-The view is in the offline copy (protocol 6), registers the service worker
-itself, and works offline after one visit. The Kalman filter and the
-alignment of offline samples to scans are not in the view (their inputs are
-process tables rather than spectra); they stay in the script cell.
-`tools/check_monitor_page.mjs` checks the view in Chromium: every number
-against the API on the same data (moving-block SD with and without
-preprocessing, times and gaps, the chart, T² and Q, the batch monitor),
-stream against batch, the alarms at the expected checks, a saved analysis
-written by the workbench in the same run (of beer, and of a CSV study),
-Stop, the exports, every code panel run as text, offline after one visit,
-the iPad layout in both orientations (44 px targets, labels, no overflow)
-and that nothing outside the page is requested.
+The worker keeps the last few files read and the last two calibrations
+fitted (older models are freed), and frees every chart and monitor when a
+job ends or fails. The view is in the offline copy (protocol 6), registers
+the service worker itself, and works offline after one visit. The Kalman
+filter and the alignment of offline samples to scans are not in the view
+(their inputs are process tables rather than spectra); they stay in the
+script cell. `tools/check_monitor_page.mjs` checks the view in Chromium:
+every number against the API on the same data (moving-block SD with and
+without preprocessing, times, units, ties and gaps, the chart, T² and Q, the
+batch monitor), stream against batch, the alarms at the expected checks, a
+saved analysis written by the workbench in the same run (of beer, and of a
+CSV study, and crafted ones), Stop while the engine loads, files opened in
+quick succession, a failed engine load and recovery, HTML in every kind of
+text a file can carry (nothing runs, the text shows literally), the
+exports, every code panel run as text, offline after one visit, the iPad
+layout in both orientations (44 px targets, labels, no overflow) and that
+nothing outside the page is requested.
 
 ## Where the work happens
 

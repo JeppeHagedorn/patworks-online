@@ -14,7 +14,8 @@
 
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -127,6 +128,7 @@ const beerCsv = pw.datasets.toCSV(beer);
 const calCsv = pw.datasets.toCSV(cal);
 const testCsv = pw.datasets.toCSV(test);
 const csvFile = (name, text) => ({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+const scratch = mkdtempSync(join(tmpdir(), "patworks-monitor-"));
 
 // ------------------------------------------------------------- browser
 
@@ -255,7 +257,7 @@ check("blend: the CSV has a header, one row per block, the values at full precis
 // Stop: a slow replay ends at once, and the next run works.
 await page.selectOption("#blend-pace", "250");
 await page.click("#blend-replay");
-await page.waitForFunction(() => /Replay: scan [3-9]/.test(document.getElementById("blend-status").textContent), null, { timeout: 30000 });
+await page.waitForFunction(() => /Replay: scan [3-9]/.test(document.getElementById("blend-progress").textContent), null, { timeout: 30000 });
 await page.click("#blend-stop");
 await idle(page);
 check("blend: Stop ends a replay at once", [await page.textContent("#blend-status"), await page.evaluate(() => window.patworksMonitor.runners.blend.running), await page.isDisabled("#blend-stop")], ["Stopped.", false, true]);
@@ -265,7 +267,7 @@ check("blend: after Stop the next run works (a new worker)", (await page.evaluat
 
 // ---- 2b. instrument files: order by acquisition time, times, gap rule
 await act(page, () => page.setInputFiles("#blend-files", jcampFiles));
-check("blend: JCAMP-DX files with time stamps open in acquisition order", /First blend scan 1, blend scan 2 and blend scan 3, last blend scan 40/.test(await page.textContent("#blend-source")), true);
+check("blend: JCAMP-DX files with time stamps open in acquisition order", /In order by acquisition time: first blend scan 1, blend scan 2 and blend scan 3, last blend scan 40/.test(await page.textContent("#blend-source")), true);
 check("blend: ordered by time by default", await page.inputValue("#blend-order"), "time");
 await page.selectOption("#blend-time", "files");
 await page.fill("#blend-gap", "30");
@@ -358,7 +360,8 @@ check("chart: EWMA, its limits and the CUSUMs equal pw.residualControlChart (exa
 check("chart: the alarms equal the API's", [drift.chart.ewmaAlarm, drift.chart.cusumAlarm], [driftApi.ea, driftApi.ca]);
 const ewmaAt = firstTrue(drift.chart.ewmaAlarm);
 const cusumAt = firstTrue(drift.chart.cusumAlarm);
-check("chart: no alarm before the drift starts (checks 1-20); both charts alarm within 9 checks after it", [ewmaAt > 20 && ewmaAt <= 29, cusumAt > 20 && cusumAt <= 29], [true, true]);
+check("chart: the unchanged checks 1-20 raise no EWMA or CUSUM alarm", [drift.chart.ewmaAlarm.slice(0, 20).filter(Boolean).length, drift.chart.cusumAlarm.slice(0, 20).filter(Boolean).length], [0, 0]);
+check("chart: both charts alarm within 9 checks after the drift starts at check 21", [ewmaAt > 20 && ewmaAt <= 29, cusumAt > 20 && cusumAt <= 29], [true, true]);
 console.log(`     (first EWMA alarm at check ${ewmaAt}, first CUSUM alarm at check ${cusumAt})`);
 check("chart: the reference SD is the SD of the cross-validated residuals", drift.chart.referenceScale, driftApi.scale);
 check("chart: T² and Q of the new spectra equal fitted.diagnostics, with its new-sample limits", [drift.diagnostics.t2, drift.diagnostics.q, drift.diagnostics.limits.t2, drift.diagnostics.limits.q], [driftApi.t2, driftApi.q, driftApi.t2Limit, driftApi.qLimit]);
@@ -366,8 +369,8 @@ check("chart: the streaming chart agrees check by check", drift.stream, { same: 
 const limitsText = await page.textContent("#chart-limits");
 check(
   "chart: each limit names its reference distribution",
-  [/cross-validated residuals of the calibration rows/, /limit for a new sample/, /Jackson & Mudholkar/].map((re) => re.test(limitsText)),
-  [true, true, true],
+  [/cross-validated residuals of the calibration rows/, /limit for a new sample/, /Jackson & Mudholkar from the calibration's own \(in-sample\) residuals/, /expect more than 5 %/].map((re) => re.test(limitsText)),
+  [true, true, true, true],
 );
 const [chartDownload] = await Promise.all([page.waitForEvent("download"), page.click("#chart-download")]);
 const chartLines = readFileSync(await chartDownload.path(), "utf8").trim().split("\n");
@@ -375,8 +378,8 @@ const chartHeader = chartLines[0].split(",");
 const col = (name) => chartLines.slice(1).map((l) => l.split(",")[chartHeader.indexOf(name)]);
 check(
   "chart: the CSV holds every check, with the values and alarms on screen",
-  [chartLines.length - 1, col("ewma").map(Number).every((v, i) => v === driftApi.ewma[i]), col("ewma_alarm").map((v) => v === "1"), col("t2_limit_new_sample")[0] === String(driftApi.t2Limit)],
-  [40, true, driftApi.ea, true],
+  [chartLines.length - 1, col("ewma").map(Number).every((v, i) => v === driftApi.ewma[i]), col("ewma_alarm").map((v) => v === "1"), col("t2_limit_new_sample")[0] === String(driftApi.t2Limit), col("calibration_reproduces_saved_analysis")[0]],
+  [40, true, driftApi.ea, true, "1"],
 );
 const chartPrinted = await runCode("chart-code", { "sequence.csv": driftCsv });
 check("chart: the code panel prints the page's first alarms", chartPrinted.find((l) => /first EWMA/.test(l)), `first EWMA alarm at check ${ewmaAt}, first CUSUM alarm at check ${cusumAt} (0 = none)`);
@@ -393,13 +396,31 @@ const bandApi = await api(
    const ids = [...test.ids, ...test.ids.map((id) => id + "+band")];
    const seq = new pw.Dataset({ ...test, X, ids, roles: ids.map(() => "test"), sourceRows: ids.map((_, i) => i), y: new Float64Array(ids.length).fill(NaN) });
    const d = await fitted.diagnostics(seq, { confidence: 0.95 });
-   return { q: d.rows.map((r) => r.qRatio), mean: cal.y.reduce((t, v) => t + v, 0) / cal.rows };`,
+   const pred = Array.from((await fitted.predict(seq)).values);
+   const chart = pw.residualControlChart({ lambda: 0.2 }).fit([-1, 0, 1], { target: 0 });
+   const out = chart.update(pred.map((p) => (p - 13) / 2));
+   return { q: d.rows.map((r) => r.qRatio), ewma: out.ewma.map((r) => r[0]), ea: out.ewmaAlarm.map((r) => r[0]), ca: out.cusumAlarm.map((r) => r[0]), scale: chart.referenceScale[0] };`,
 );
-check("chart: without references, the target is the calibration mean and predictions minus it are charted", [band.withReferences, band.target === bandApi.mean], [false, true]);
+check(
+  "chart: without references and without a set point and process SD, no EWMA or CUSUM is charted (only T² and Q, and the predictions without limits)",
+  [band.withReferences, band.mode, band.chart, await page.isHidden("#chart-ewma-cusum"), await page.isVisible("#chart-nochart"), await page.isVisible("#chart-tq")],
+  [false, "none", null, true, true, true],
+);
 check("chart: Q ratios equal fitted.diagnostics on the same spectra", band.diagnostics.qRatio, bandApi.q);
 check("chart: from check 21 (the band) every spectrum is beyond the Q limit", band.diagnostics.qRatio.slice(20).every((v) => v > 1), true);
 const bandPrinted = await runCode("chart-code", {});
-check("chart: the code for the band example names the same spectra beyond T² or Q", bandPrinted.find((l) => /beyond:/.test(l)).replace(/^.*beyond: /, "").split(", ").length, band.ids.filter((_, i) => band.diagnostics.t2Ratio[i] > 1 || band.diagnostics.qRatio[i] > 1).length);
+check("chart: the code for the band example names the same spectra beyond T² or Q, and charts no EWMA", [bandPrinted.find((l) => /beyond:/.test(l)).replace(/^.*beyond: /, "").split(", ").length, bandPrinted.some((l) => /EWMA/.test(l))], [band.ids.filter((_, i) => band.diagnostics.t2Ratio[i] > 1 || band.diagnostics.qRatio[i] > 1).length, false]);
+// With the user's set point (13) and process SD (2): (prediction - 13) / 2 on a reference of SD exactly 1.
+await page.fill("#chart-setpoint", "13");
+await page.fill("#chart-sd", "2");
+await act(page, () => page.click("#chart-run"));
+const processRun = await page.evaluate(() => window.patworksMonitor.chart);
+check("chart: with a set point and process SD, the EWMA and alarms equal the API on (prediction - set point) / SD, scale 1", [processRun.mode, processRun.chart.referenceScale, processRun.chart.ewma, processRun.chart.ewmaAlarm, processRun.chart.cusumAlarm], ["process", bandApi.scale, bandApi.ewma, bandApi.ea, bandApi.ca]);
+check("chart: ... and the page says they are the user's", /your set point 13.*your process SD 2/.test(await page.textContent("#chart-text")) && !(await page.isHidden("#chart-ewma-cusum")), true);
+const processPrinted = await runCode("chart-code", {});
+check("chart: the code charts (prediction - set point) / SD and prints the page's first alarms", processPrinted.find((l) => /first EWMA/.test(l)), `first EWMA alarm at check ${firstTrue(processRun.chart.ewmaAlarm)}, first CUSUM alarm at check ${firstTrue(processRun.chart.cusumAlarm)} (0 = none)`);
+await page.fill("#chart-setpoint", "");
+await page.fill("#chart-sd", "");
 
 // ---- 2e. calibration from spectra with references (simple settings), and from a saved analysis of a CSV study
 await page.selectOption("#cal-source", "spectra");
@@ -456,6 +477,245 @@ check("batch: the code panel prints the page's limits and counts", batchPrinted[
 const [batchDownload] = await Promise.all([page.waitForEvent("download"), page.click("#batch-download")]);
 const batchLines = readFileSync(await batchDownload.path(), "utf8").trim().split("\n");
 check("batch: the per-spectrum CSV has one row per spectrum with Q at full precision", [batchLines.length - 1, Number(batchLines[1].split(",")[2]) === batchFilesApi.q[0]], [20, true]);
+
+// ---- 2g. text from files is shown as text, never run as HTML (each card)
+{
+  const xss = (n) => `<img src=x onerror=window.__xss=${n}>`;
+  const x = await context.newPage();
+  watch(x, "xss");
+  await x.goto(`${origin}/monitor.html`);
+  await ready(x);
+  // Blend: ids and the file name.
+  const evilBlend = pw.datasets.toCSV(new pw.Dataset({ ...blendSet, ids: blendSet.ids.map((id, i) => (i === 0 ? xss(1) : id)) }));
+  await act(x, () => x.setInputFiles("#blend-files", csvFile(`${xss(2)}.csv`, evilBlend)));
+  await act(x, () => x.click("#blend-run"));
+  // Chart: a calibration whose response name and unit, and a sequence whose ids and unit, hold HTML.
+  const evilCal = pw.datasets.toCSV(new pw.Dataset({ ...beer, responseName: `extract ${xss(3)}`, responseUnit: xss(4) }));
+  await x.selectOption("#cal-source", "spectra");
+  await act(x, () => x.setInputFiles("#cal-files", csvFile("cal.csv", evilCal)));
+  const evilSeq = pw.datasets.toCSV(new pw.Dataset({ ...driftSet, ids: driftSet.ids.map((id, i) => (i === 0 ? xss(5) : id)), responseName: `extract ${xss(3)}`, responseUnit: xss(4) }));
+  await act(x, () => x.setInputFiles("#seq-files", csvFile("seq.csv", evilSeq)));
+  await act(x, () => x.click("#chart-run"));
+  const chartTextShown = await x.textContent("#cal-text");
+  // A saved analysis naming a study with HTML in its name.
+  const crafted = structuredClone(saved);
+  crafted.study = { name: xss(6), sha256: "0".repeat(64) };
+  writeFileSync(join(scratch, "crafted.json"), JSON.stringify(crafted));
+  await x.selectOption("#cal-source", "analysis");
+  await act(x, () => x.setInputFiles("#cal-analysis", join(scratch, "crafted.json")));
+  const studyText = await x.textContent("#cal-text");
+  // Batch: MRSpectra files whose name, dimension labels and units hold HTML.
+  const mrs = (name, n, shift) => {
+    const p = 12;
+    const f = new Float32Array(n * p).map((_, k) => 1 + (k % p) * 0.01 + Math.floor(k / p) * 0.001 * ((k * 7919) % 13) + shift);
+    const json = JSON.stringify({ spectraDimensions: { Shape: [n, p], Labels: [xss(7), xss(8)], Units: ["", xss(9)], AxesCoords: [Array.from({ length: n }, (_, i) => i + 1), Array.from({ length: p }, (_, j) => 100 + j)] } });
+    return [
+      { name: `${name}.mrspectra`, mimeType: "application/octet-stream", buffer: Buffer.from(f.buffer) },
+      { name: `${name}.json`, mimeType: "application/json", buffer: Buffer.from(json) },
+    ];
+  };
+  await act(x, () => x.setInputFiles("#batch-ref-files", mrs(`<i>ref${xss(10)}`, 20, 0)));
+  await act(x, () => x.setInputFiles("#batch-new-files", mrs("<i>new", 6, 0.01)));
+  await x.fill("#batch-components", "2");
+  await act(x, () => x.click("#batch-run"));
+  const batchShown = (await x.textContent("#batch-source")) + (await x.textContent("#batch-status"));
+  // Two sidecars of one name are refused, as the workbench refuses them.
+  const [bin, side] = mrs("dup", 4, 0);
+  await act(x, () => x.setInputFiles("#batch-new-files", [bin, side, { ...side, name: "DUP.JSON" }]));
+  const dupText = await x.textContent("#batch-source");
+  await x.waitForTimeout(300);
+  check(
+    "xss: HTML in ids, file names, response names and units, study names and MRSpectra labels runs nothing and makes no element",
+    [await x.evaluate(() => window.__xss ?? null), await x.evaluate(() => document.querySelectorAll("img").length)],
+    [null, 0],
+  );
+  check(
+    "xss: ... and shows as text, literally, in each card",
+    [
+      (await x.textContent("#blend-table")).includes(xss(1)),
+      (await x.textContent("#blend-source")).includes(`${xss(2)}.csv`),
+      chartTextShown.includes(xss(4)),
+      (await x.textContent("#chart-table")).includes(xss(5)),
+      studyText.includes(xss(6)),
+      batchShown.includes(xss(9)) && batchShown.includes(`<i>ref${xss(10)}`),
+      (await x.textContent("#batch-table")).includes("<i>new.mrspectra#1"),
+    ],
+    [true, true, true, true, true, true, true],
+  );
+  check("files: two MRSpectra sidecars of one name are refused", /two sidecars of one name/.test(dupText), true);
+  await x.close();
+}
+
+// ---- 2h. the workers: Stop while the engine loads, opens one after another, a failed load and recovery
+{
+  const w = await context.newPage();
+  watch(w, "workers");
+  await w.goto(`${origin}/monitor.html`);
+  await ready(w);
+  await act(w, () => w.click("#blend-example"));
+  // A slow engine start (test-only hook): Stop while it loads frees the card at once.
+  await w.evaluate(() => {
+    window.patworksMonitor.runners.blend.stop(); // the next run starts a new worker
+    window.__patworksTestOnlyMonitorWorker = { loadDelayMs: 4000 };
+  });
+  await w.click("#blend-run");
+  await w.waitForTimeout(200);
+  await w.click("#blend-stop");
+  await w.waitForFunction(() => !document.body.dataset.busy, null, { timeout: 2000 }).catch(() => {});
+  check(
+    "workers: Stop while a card's engine is still loading ends at once and frees the card",
+    [await w.textContent("#blend-status"), await w.isDisabled("#blend-run"), await w.isDisabled("#blend-replay"), await w.isDisabled("#blend-stop"), await w.evaluate(() => document.body.dataset.busy ?? null)],
+    ["Stopped.", false, false, true, null],
+  );
+  await w.evaluate(() => (window.__patworksTestOnlyMonitorWorker = { loadDelayMs: 1500 }));
+  await w.click("#blend-run");
+  await w.waitForTimeout(100);
+  const waiting = [await w.isDisabled("#blend-run"), await w.isDisabled("#blend-replay"), await w.isDisabled("#blend-stop")];
+  await idle(w);
+  check("workers: a run asked while the engine loads waits for it (the card shows it busy, Stop on), then computes", [waiting, await w.textContent("#blend-status"), (await w.evaluate(() => window.patworksMonitor.blend)).endPoint.scan], [[true, true, false], "Done in a worker.", 20]);
+  // Two files opened one right after the other: both are read in turn, and the second is the one shown.
+  await w.evaluate(() => (window.__patworksTestOnlyMonitorWorker = null));
+  await w.setInputFiles("#blend-files", csvFile("first.csv", blendCsv));
+  await w.setInputFiles("#blend-files", csvFile("second.csv", testCsv));
+  await w.waitForTimeout(100);
+  await idle(w);
+  check("workers: of two files opened in quick succession the second is shown, and the card is free", [/^Second\.csv: 20 spectra/.test(await w.textContent("#blend-source")), await w.isDisabled("#blend-run")], [true, false]);
+  // The chart card: a sequence opened while a saved analysis is being fitted waits for the fit.
+  await w.selectOption("#cal-source", "analysis");
+  await w.setInputFiles("#cal-analysis", savedPath);
+  await w.waitForTimeout(30);
+  await w.click("#seq-example-drift");
+  await w.waitForTimeout(100);
+  await idle(w);
+  check(
+    "workers: a sequence opened during a calibration fit waits for it; both finish",
+    [/Reproduces/.test(await w.textContent("#cal-text")), /^The test beers/.test(await w.textContent("#seq-source")), await w.isDisabled("#chart-stop"), await w.isDisabled("#chart-run")],
+    [true, true, true, false],
+  );
+  await w.evaluate(() => {
+    window.patworksMonitor.runners.chart.stop();
+    window.__patworksTestOnlyMonitorWorker = { loadDelayMs: 1500 };
+  });
+  await w.setInputFiles("#cal-analysis", savedPath);
+  await w.waitForTimeout(100);
+  await w.evaluate(() => (window.__patworksTestOnlyMonitorWorker = null));
+  check("workers: while the card has work, Stop is on and Chart waits", [await w.isDisabled("#chart-stop"), await w.isDisabled("#chart-run")], [false, true]);
+  await idle(w);
+  // The batch card: the new batch opened right after the reference does not end the reference's read.
+  await w.setInputFiles("#batch-ref-files", csvFile("ref.csv", calCsv));
+  await w.setInputFiles("#batch-new-files", csvFile("new.csv", testCsv));
+  await w.waitForTimeout(100);
+  await idle(w);
+  check("workers: reference and new batch opened in quick succession are both read", /^Reference: Ref\.csv: 40 spectra.*New batch: New\.csv: 20 spectra/.test(await w.textContent("#batch-source")), true);
+  // A worker whose engine fails to load: the run says so; the next run starts a new worker and works.
+  await w.evaluate(() => {
+    window.patworksMonitor.runners.batch.stop();
+    window.__patworksTestOnlyMonitorWorker = { failLoads: 1 };
+  });
+  await act(w, () => w.click("#batch-run"));
+  const failed = await w.textContent("#batch-status");
+  await act(w, () => w.click("#batch-run"));
+  check("workers: a failed engine load is reported, and the next run recovers in a new worker", [/did not load/.test(failed), await w.textContent("#batch-status"), await w.evaluate(() => window.patworksMonitor.batch.stream.same)], [true, "Done in a worker.", true]);
+  await w.close();
+}
+
+// ---- 2i. calibration window, time order, saved-analysis details, % RSD, time units
+{
+  const v = await context.newPage();
+  watch(v, "details");
+  await v.goto(`${origin}/monitor.html`);
+  await ready(v);
+  // Spectra on another axis (wavenumbers 5500-9200): the window follows the opened spectra.
+  const shifted = new pw.Dataset({ ...beer, axis: Float64Array.from(beer.axis, (a) => 10000 - a * 2), axisUnit: "cm-1" });
+  await v.selectOption("#cal-source", "spectra");
+  await act(v, () => v.setInputFiles("#cal-files", csvFile("wn.csv", pw.datasets.toCSV(shifted))));
+  const wn = await v.evaluate(() => window.patworksMonitor.calibration);
+  check("window: opened spectra set the calibration window to their whole axis", [await v.inputValue("#cal-from"), await v.inputValue("#cal-to"), wn?.rows, wn?.axis], ["5500", "9200", 40, [9200, 5500]]);
+  await v.fill("#cal-from", "7000");
+  await v.fill("#cal-to", "7000");
+  await act(v, () => v.click("#cal-fit"));
+  const narrow = await v.evaluate(() => window.patworksMonitor.calibration);
+  check("window: a window narrower than 10 variables is widened to 10 around its centre, as the workbench does", narrow?.cols, 10);
+  // Time-order ties (two scans per second): broken by file name, numbers as numbers.
+  const tieFiles = jcampFiles.slice(0, 12).map((f, i) => ({
+    name: `scan-${i + 1}.jdx`,
+    mimeType: f.mimeType,
+    buffer: Buffer.from(f.buffer.toString().replace(/##LONGDATE=.*\n/, `##LONGDATE=${stamp(Math.floor(i / 2))}\n`).replace(/##TITLE=.*\n/, `##TITLE=t${i + 1}\n`)),
+  }));
+  await act(v, () => v.setInputFiles("#blend-files", tieFiles));
+  await v.fill("#blend-block", "3");
+  await act(v, () => v.click("#blend-run"));
+  check("order: equal acquisition times are ordered by file name, numbers as numbers", (await v.evaluate(() => window.patworksMonitor.blend)).ids, Array.from({ length: 12 }, (_, i) => `t${i + 1}`));
+  const tieCode = await v.evaluate(async (files) => {
+    const printed = [];
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFunction("files", "print", "plot", "table", document.getElementById("blend-code").textContent)(files, (...a) => printed.push(a.join(" ")), { line() {} }, () => {});
+    return printed[0];
+  }, Object.fromEntries(tieFiles.map((f) => [f.name, f.buffer.toString()])));
+  const tieRun = await v.evaluate(() => window.patworksMonitor.blend);
+  check("order: the code panel breaks ties the same way", tieCode, tieRun.endPoint ? `end point: scan ${tieRun.endPoint.scan + 1} (${tieRun.endPoint.id}), block ${tieRun.endPoint.block + 1}` : "no end point");
+  // Files without times: the order shown is the order used.
+  const untimed = tieFiles.map((f) => ({ ...f, buffer: Buffer.from(f.buffer.toString().replace(/##LONGDATE=.*\n/, "")) }));
+  await act(v, () => v.setInputFiles("#blend-files", untimed));
+  await act(v, () => v.click("#blend-run"));
+  check(
+    "order: without times the summary names the file-name order, the one the run uses",
+    [/by file name: first t1, t2 and t3, last t12/.test(await v.textContent("#blend-source")), await v.inputValue("#blend-order"), (await v.evaluate(() => window.patworksMonitor.blend)).ids.slice(0, 3)],
+    [true, "name", ["t1", "t2", "t3"]],
+  );
+  // % RSD is off with preprocessing.
+  await v.selectOption("#blend-pre", "snv");
+  check("blend: % RSD is disabled with preprocessing", [await v.isDisabled("#blend-relative"), await v.isChecked("#blend-relative")], [true, false]);
+  await v.selectOption("#blend-pre", "none");
+  // A CSV time column in minutes is converted to seconds.
+  const minutesCsv = pw.datasets.toCSV(new pw.Dataset({ ...blendSet, y: Float64Array.from(scanTimes, (t) => t / 60), responseName: "time", responseUnit: "min" }));
+  await act(v, () => v.setInputFiles("#blend-files", csvFile("minutes.csv", minutesCsv)));
+  await v.selectOption("#blend-time", "column");
+  await v.fill("#blend-gap", "30");
+  await v.fill("#blend-block", "4");
+  await act(v, () => v.click("#blend-run"));
+  const minutes = await v.evaluate(() => window.patworksMonitor.blend);
+  check("blend: a time column in minutes is read in seconds (the gap rule finds the 120 s gap)", [minutes.times[25], minutes.blocks.filter((b) => b.gap).map((b) => b.last + 1)], [(scanTimes[25] / 60) * 60, [26, 27, 28]]);
+  check("blend: the page names the column's unit", /read as minutes, converted to seconds/.test(await v.textContent("#blend-time-note")), true);
+  // Saved analyses: unknown excluded ids, predictions that are not numbers, and one that does not reproduce.
+  const variants = [
+    ["unknown", (f) => (f.settings.excluded = [{ id: "nope", reason: "", at: "" }])],
+    ["strings", (f) => (f.results.outOfFoldPredictions = f.results.outOfFoldPredictions.map(String))],
+    ["differs", (f) => (f.results.outOfFoldPredictions = f.results.outOfFoldPredictions.map((p) => p + 0.01))],
+  ];
+  const texts = {};
+  await v.selectOption("#cal-source", "analysis");
+  for (const [label, change] of variants) {
+    const f = structuredClone(saved);
+    change(f);
+    writeFileSync(join(scratch, `${label}.json`), JSON.stringify(f));
+    await act(v, () => v.setInputFiles("#cal-analysis", join(scratch, `${label}.json`)));
+    texts[label] = await v.textContent("#cal-text");
+  }
+  check(
+    "analysis: unknown excluded ids are named as ignored; non-numeric predictions are not counted as reproduced; a refit that differs says so",
+    [/Ignored: excluded id not among the calibration rows \(nope\)/.test(texts.unknown), /Not compared .*not all numbers/.test(texts.strings) && !/Reproduces/.test(texts.strings), /Differs from differs\.json/.test(texts.differs)],
+    [true, true, true],
+  );
+  await act(v, () => v.click("#seq-example-drift"));
+  await act(v, () => v.click("#chart-run"));
+  const [differsDownload] = await Promise.all([v.waitForEvent("download"), v.click("#chart-download")]);
+  const differsLines = readFileSync(await differsDownload.path(), "utf8").trim().split("\n");
+  const reproducedColumn = differsLines[0].split(",").indexOf("calibration_reproduces_saved_analysis");
+  check(
+    "analysis: a refit that does not reproduce is flagged on the chart and in its CSV",
+    [/does not reproduce differs\.json/.test(await v.textContent("#chart-text")), differsLines[1].split(",")[reproducedColumn]],
+    [true, "0"],
+  );
+  // The values behind the charts are in tables; the readouts are not announced on every tap.
+  check(
+    "a11y: a table of every check; the chart readouts are not live regions",
+    [await v.locator("#chart-table tbody tr").count(), await v.getAttribute("#chart-readout", "aria-live"), await v.getAttribute("#blend-readout", "aria-live")],
+    [40, null, null],
+  );
+  await v.close();
+}
+
 await context.close();
 
 // ------------------------------------------------- 3. iPad layout, portrait and landscape

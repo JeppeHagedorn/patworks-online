@@ -3,6 +3,10 @@
 // This file owns the controls, the charts, the exports and the code panels;
 // every number comes from patworks.js, run in monitor-worker.js (one worker
 // per card, so Stop on one card ends only its run).
+//
+// Text from files (ids, names, units, labels, messages) is only ever put on
+// the page as text (textContent, text nodes), never as HTML: the view shares
+// its origin with the workbench and its signed logs.
 
 import { Chart, padded } from "./plot.js";
 import { describePreprocess, isPreprocessToken, preprocessCalls } from "./analysis.js";
@@ -15,6 +19,47 @@ const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0,
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
+// ------------------------------------------------------------------ text on the page
+
+/** An element with text (never HTML). */
+function node(tag, text, className) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+const strong = (text, className) => node("strong", text, className);
+const em = (text) => node("em", text);
+/** Fill `el` with parts: strings become text nodes, elements are kept. */
+function say(el, parts) {
+  el.replaceChildren(...parts.filter((p) => p !== null && p !== undefined && p !== "").map((p) => (typeof p === "string" ? document.createTextNode(p) : p)));
+}
+/** A list: one item per array of parts. */
+function sayList(el, items) {
+  el.replaceChildren(
+    ...items.map((parts) => {
+      const li = document.createElement("li");
+      say(li, parts);
+      return li;
+    }),
+  );
+}
+/** A table of text cells: headers, then rows of strings; `selected(i)` marks a row. */
+function fillTable(table, headers, rows, selected = () => false) {
+  const head = document.createElement("thead");
+  const tr = document.createElement("tr");
+  for (const h of headers) tr.append(node("th", h));
+  head.append(tr);
+  const body = document.createElement("tbody");
+  rows.forEach((cells, i) => {
+    const row = document.createElement("tr");
+    if (selected(i)) row.className = "selected";
+    for (const c of cells) row.append(node("td", c));
+    body.append(row);
+  });
+  table.replaceChildren(head, body);
+}
+
 // ------------------------------------------------------------------ workers
 
 let busyCount = 0;
@@ -24,71 +69,130 @@ function setBusy(delta) {
   else delete document.body.dataset.busy;
 }
 
-/** One card's worker: run(job, onProgress) resolves with the result; stop() ends the run at once. */
+const stoppedError = () => Object.assign(new Error("Stopped."), { stopped: true });
+
+/**
+ * One card's worker and its jobs, run one at a time in the order asked
+ * (an open asked during a fit waits for it rather than ending it).
+ * run(job, progress) returns at once a promise of the result; stop() ends
+ * the running job and drops the waiting ones (their promises reject with
+ * { stopped: true }); a worker that fails to load or crashes is dropped and
+ * the next job starts a new one. `onChange` hears every change of state.
+ */
 class Runner {
   constructor(name) {
     this.name = name;
     this.worker = null;
-    this.pending = null;
+    this.ready = null;
+    this.rejectReady = null;
+    this.queue = [];
+    this.current = null;
     this.seq = 0;
+    this.listeners = [];
   }
 
-  start() {
-    if (this.worker) return;
-    this.worker = new Worker(new URL("./monitor-worker.js", import.meta.url), { type: "module" });
-    this.ready = new Promise((resolve, reject) => {
-      this.worker.addEventListener("message", ({ data }) => {
-        if (data.type === "ready") resolve();
-        else if (data.type === "load-failed") reject(new Error(`The engine did not load in the worker: ${data.message}`));
-        else if (data.seq === this.pending?.seq) {
-          if (data.type === "progress") this.pending.progress?.(data);
-          else if (data.type === "result") this.finish(null, data.out);
-          else if (data.type === "error") this.finish(Object.assign(new Error(data.message), { code: data.code }));
-        }
-      });
-      this.worker.addEventListener("error", (event) => {
-        const error = new Error(`The worker failed: ${event.message || "it could not start"}.`);
-        reject(error);
-        this.finish(error);
-      });
-    });
-    this.ready.catch(() => {});
-  }
-
-  finish(error, out) {
-    const p = this.pending;
-    if (!p) return;
-    this.pending = null;
-    setBusy(-1);
-    if (error) p.reject(error);
-    else p.resolve(out);
-  }
-
-  async run(job, progress) {
-    if (this.pending) this.stop();
-    this.start();
-    const seq = ++this.seq;
-    setBusy(1);
-    const promise = new Promise((resolve, reject) => (this.pending = { seq, resolve, reject, progress }));
-    try {
-      await this.ready;
-    } catch (error) {
-      this.finish(error);
-      return promise;
-    }
-    if (this.pending?.seq === seq) this.worker.postMessage({ seq, job });
-    return promise;
+  get busy() {
+    return Boolean(this.current) || this.queue.length > 0;
   }
 
   get running() {
-    return Boolean(this.pending);
+    return this.busy;
+  }
+
+  onChange(listener) {
+    this.listeners.push(listener);
+  }
+
+  changed() {
+    for (const listener of this.listeners) listener(this);
+  }
+
+  ensureWorker() {
+    if (this.worker) return this.ready;
+    const url = new URL("./monitor-worker.js", import.meta.url);
+    // TEST ONLY (tools/check_monitor_page.mjs): a slow or failing engine start.
+    const hooks = window.__patworksTestOnlyMonitorWorker;
+    if (hooks?.loadDelayMs > 0) url.searchParams.set("testOnlyLoadDelayMs", String(hooks.loadDelayMs));
+    if (hooks?.failLoads > 0) {
+      hooks.failLoads--;
+      url.searchParams.set("testOnlyFailLoad", "1");
+    }
+    const worker = new Worker(url, { type: "module" });
+    this.worker = worker;
+    this.ready = new Promise((resolve, reject) => {
+      this.rejectReady = reject;
+      worker.addEventListener("message", ({ data }) => {
+        if (this.worker !== worker) return;
+        if (data.type === "ready") resolve();
+        else if (data.type === "load-failed") this.drop(worker, new Error(`The engine did not load in the worker: ${data.message}`));
+        else if (this.current && data.seq === this.current.seq) {
+          if (data.type === "progress") this.current.progress?.(data);
+          else if (data.type === "result") this.settle(this.current, null, data.out);
+          else if (data.type === "error") this.settle(this.current, Object.assign(new Error(data.message), { code: data.code }));
+        }
+      });
+      worker.addEventListener("error", (event) => {
+        if (this.worker === worker) this.drop(worker, new Error(`The worker failed: ${event.message || "it could not start"}.`));
+      });
+    });
+    this.ready.catch(() => {});
+    return this.ready;
+  }
+
+  /** A worker that cannot be used (it failed to load, or crashed): gone; its job fails; the next job starts a new one. */
+  drop(worker, error) {
+    worker.terminate();
+    if (this.worker !== worker) return;
+    this.worker = null;
+    this.rejectReady?.(error);
+    if (this.current) this.settle(this.current, error);
+  }
+
+  run(job, progress) {
+    return new Promise((resolve, reject) => {
+      setBusy(1);
+      this.queue.push({ seq: ++this.seq, job, progress, resolve, reject });
+      this.changed();
+      this.next();
+    });
+  }
+
+  next() {
+    if (this.current || !this.queue.length) return;
+    const task = this.queue.shift();
+    this.current = task;
+    this.ensureWorker().then(
+      () => {
+        if (this.current === task) this.worker.postMessage({ seq: task.seq, job: task.job });
+      },
+      (error) => this.settle(task, error),
+    );
+  }
+
+  settle(task, error, out) {
+    if (this.current !== task) return;
+    this.current = null;
+    setBusy(-1);
+    if (error) task.reject(error);
+    else task.resolve(out);
+    this.changed();
+    this.next();
   }
 
   stop() {
-    if (!this.worker) return;
-    this.worker.terminate();
-    this.worker = null;
-    this.finish(Object.assign(new Error("Stopped."), { stopped: true }));
+    const tasks = [...(this.current ? [this.current] : []), ...this.queue];
+    this.current = null;
+    this.queue = [];
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+      this.rejectReady?.(stoppedError());
+    }
+    for (const task of tasks) {
+      setBusy(-1);
+      task.reject(stoppedError());
+    }
+    this.changed();
   }
 }
 
@@ -97,23 +201,27 @@ const runners = { blend: new Runner("blend"), chart: new Runner("chart"), batch:
 // ------------------------------------------------------------------ charts
 
 const critical = (canvas) => getComputedStyle(canvas).getPropertyValue("--critical").trim() || "#dc3c3d";
+const logOf = (log) => (v) => (v === null || v === undefined || !Number.isFinite(v) ? null : log ? (v > 0 ? Math.log10(v) : null) : v);
 
 /**
  * A line chart over checks (or scans): model() gives { x, xLabel, yLabel,
- * log, series: [{ y, color, dash, points }], hlines: [{ y, dash }],
- * marks: [{ index, y, kind: "alarm" | "hollow" }], describe(index) }.
- * Tapping (or pointing at) the chart selects the nearest check; its values
- * are written under the chart, so nothing depends on hovering.
+ * log, series: [{ y, color, dash, points }], hlines: [{ y }],
+ * marks: [{ index, y, kind: "alarm" | "hollow" | "end" }], describe(index) }.
+ * The model is built once per update (not per value drawn). Tapping (or
+ * pointing at) the chart selects the nearest check; its values are written
+ * under the chart, so nothing depends on hovering.
  */
 class SeriesChart {
   constructor(canvas, readout, model) {
     this.model = model;
     this.readout = readout;
     this.selected = null;
+    this.m = null;
+    this.frame = 0;
     this.chart = new Chart(canvas, {
       margin: { left: 64, right: 16, top: 12, bottom: 42 },
-      xLabel: () => this.model()?.xLabel ?? "",
-      yLabel: () => this.model()?.yLabel ?? "",
+      xLabel: () => this.m?.xLabel ?? "",
+      yLabel: () => this.m?.yLabel ?? "",
       draw: (ctx, chart) => this.draw(ctx, chart),
       overlay: (ctx, chart) => this.overlay(ctx, chart),
       onClick: (position) => this.pick(position),
@@ -121,24 +229,34 @@ class SeriesChart {
     });
   }
 
-  transform(v) {
+  /** Rebuild the model and draw now. */
+  update() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
     const m = this.model();
-    if (v === null || v === undefined || !Number.isFinite(v)) return null;
-    if (m.log) return v > 0 ? Math.log10(v) : null;
-    return v;
+    if (!m) {
+      this.m = null;
+      return;
+    }
+    const t = logOf(m.log);
+    m.series = m.series.map((s) => ({ ...s, ty: s.y.map(t) }));
+    m.hlines = (m.hlines ?? []).map((h) => ({ ...h, ty: t(h.y) }));
+    m.marks = (m.marks ?? []).map((mark) => ({ ...mark, ty: t(mark.y) }));
+    this.m = m;
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    for (const v of m.x) if (Number.isFinite(v)) (x0 = Math.min(x0, v)), (x1 = Math.max(x1, v));
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const s of m.series) for (const v of s.ty) if (v !== null) (y0 = Math.min(y0, v)), (y1 = Math.max(y1, v));
+    for (const h of m.hlines) if (h.ty !== null) (y0 = Math.min(y0, h.ty)), (y1 = Math.max(y1, h.ty));
+    this.chart.setDomain(x1 >= x0 ? padded(x0, x1, 0.03) : [0, 1], y1 >= y0 ? padded(y0, y1) : [0, 1]);
+    this.chart.render();
   }
 
-  update() {
-    const m = this.model();
-    if (!m) return;
-    const xs = m.x.filter(Number.isFinite);
-    const ys = [];
-    for (const s of m.series) for (const v of s.y) if (this.transform(v) !== null) ys.push(this.transform(v));
-    for (const h of m.hlines ?? []) if (this.transform(h.y) !== null) ys.push(this.transform(h.y));
-    const x = xs.length ? padded(Math.min(...xs), Math.max(...xs), 0.03) : [0, 1];
-    const y = ys.length ? padded(Math.min(...ys), Math.max(...ys)) : [0, 1];
-    this.chart.setDomain(x, y);
-    this.chart.render();
+  /** Draw at the next animation frame, at most once per frame (a replay sends many updates). */
+  schedule() {
+    if (!this.frame) this.frame = requestAnimationFrame(() => this.update());
   }
 
   color(chart, name) {
@@ -146,18 +264,17 @@ class SeriesChart {
   }
 
   draw(ctx, chart) {
-    const m = this.model();
+    const m = this.m;
     if (!m) return;
     const p = chart.plot;
-    for (const h of m.hlines ?? []) {
-      const v = this.transform(h.y);
-      if (v === null) continue;
+    for (const h of m.hlines) {
+      if (h.ty === null) continue;
       ctx.strokeStyle = chart.theme.ink2;
       ctx.lineWidth = 1.25;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.moveTo(p.x, chart.sy(v));
-      ctx.lineTo(p.x + p.w, chart.sy(v));
+      ctx.moveTo(p.x, chart.sy(h.ty));
+      ctx.lineTo(p.x + p.w, chart.sy(h.ty));
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -168,36 +285,34 @@ class SeriesChart {
       if (!s.pointsOnly) {
         ctx.beginPath();
         let open = false;
-        s.y.forEach((v, i) => {
-          const t = this.transform(v);
+        for (let i = 0; i < s.ty.length; i++) {
+          const t = s.ty[i];
           if (t === null || !Number.isFinite(m.x[i])) {
             open = false;
-            return;
+            continue;
           }
           const X = chart.sx(m.x[i]);
           const Y = chart.sy(t);
           if (open) ctx.lineTo(X, Y);
           else ctx.moveTo(X, Y);
           open = true;
-        });
+        }
         ctx.stroke();
       }
       ctx.setLineDash([]);
       if (s.points || s.pointsOnly) {
         ctx.fillStyle = this.color(chart, s.color);
-        s.y.forEach((v, i) => {
-          const t = this.transform(v);
-          if (t === null) return;
+        for (let i = 0; i < s.ty.length; i++) {
+          if (s.ty[i] === null) continue;
           ctx.beginPath();
-          ctx.arc(chart.sx(m.x[i]), chart.sy(t), s.pointsOnly ? 3.5 : 2.5, 0, 2 * Math.PI);
+          ctx.arc(chart.sx(m.x[i]), chart.sy(s.ty[i]), s.pointsOnly ? 3.5 : 2.5, 0, 2 * Math.PI);
           ctx.fill();
-        });
+        }
       }
     }
-    for (const mark of m.marks ?? []) {
-      const t = this.transform(mark.y);
+    for (const mark of m.marks) {
       const X = chart.sx(m.x[mark.index]);
-      const Y = t === null ? p.y + p.h - 6 : chart.sy(t);
+      const Y = mark.ty === null ? p.y + p.h - 6 : chart.sy(mark.ty);
       ctx.beginPath();
       ctx.arc(X, Y, mark.kind === "end" ? 6 : 4.5, 0, 2 * Math.PI);
       if (mark.kind === "hollow") {
@@ -214,7 +329,7 @@ class SeriesChart {
   }
 
   overlay(ctx, chart) {
-    const m = this.model();
+    const m = this.m;
     if (!m || this.selected === null || !Number.isFinite(m.x[this.selected])) return;
     const p = chart.plot;
     const X = Math.round(chart.sx(m.x[this.selected])) + 0.5;
@@ -227,7 +342,7 @@ class SeriesChart {
   }
 
   pick(position) {
-    const m = this.model();
+    const m = this.m;
     if (!m || !m.x.length) return;
     let best = 0;
     for (let i = 1; i < m.x.length; i++) if (Math.abs(m.x[i] - position.x) < Math.abs(m.x[best] - position.x)) best = i;
@@ -237,7 +352,7 @@ class SeriesChart {
   select(index) {
     this.selected = index;
     this.chart.paint();
-    if (this.readout) this.readout.textContent = this.model()?.describe?.(index) ?? "";
+    if (this.readout) this.readout.textContent = this.m?.describe?.(index) ?? "";
   }
 }
 
@@ -271,7 +386,11 @@ const callCode = ({ fn, options }) => (options ? `pw.${fn}({ ${Object.entries(op
 const stepsCode = (token) => `[${preprocessCalls(isPreprocessToken(token) ? token : "none", null).map(callCode).join(", ")}]`;
 const names = (list) => `[${list.map((name) => JSON.stringify(name)).join(", ")}]`;
 
-/** Code that reads a source into `name` (in acquisition order for instrument files), with what it needs. */
+/**
+ * Code that reads a source into `name`, with the files it needs. `order`:
+ * "none" (as read: the readers' order, as a study is read), "time" (by
+ * time stamp, ties by file name and position) or "name".
+ */
 function sourceCode(plan, name, order = "name") {
   if (!plan) return { needs: [], lines: [`// (no data)`] };
   if (plan.example === "blend") {
@@ -323,22 +442,20 @@ function sourceCode(plan, name, order = "name") {
   const needs = [...(plan.jcamp ?? []), ...(plan.spc ?? []), ...(plan.opus ?? []), ...(plan.mrspectra ?? []).flat(), ...(plan.table ? [plan.table] : [])];
   const read = reads.length > 1 ? `pw.datasets.stack([\n  ${reads.join(",\n  ")},\n])` : reads[0];
   const raw = `${name}Read`;
-  if (order === "none") {
-    // As read: the readers' order (files by name), as the workbench and the worker read a study.
-    return { needs, lines: [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${JSON.stringify(plan.table)}], { name: ${JSON.stringify(plan.table)} });`] : []), `const ${name} = ${raw};`] };
-  }
+  const lines = [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${JSON.stringify(plan.table)}], { name: ${JSON.stringify(plan.table)} });`] : [])];
+  if (order === "none") return { needs, lines: [...lines, `const ${name} = ${raw};`] };
   return {
     needs,
     lines: [
-      `let ${raw} = ${read};`,
-      ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${JSON.stringify(plan.table)}], { name: ${JSON.stringify(plan.table)} });`] : []),
+      ...lines,
       order === "time"
-        ? `// In acquisition order: the time stamp each file records (read as UTC).`
+        ? `// In acquisition order: the time stamp each file records (read as UTC); ties by file name (numbers as numbers), then position in the file.`
         : `// In file-name order (numbers in names compared as numbers), then position in the file.`,
       `const ${name}Spectrum = (i) => ${raw}.source.spectra[${raw}.sourceRows[i]];`,
+      `const ${name}ByFile = (a, b) => ${name}Spectrum(a).file.localeCompare(${name}Spectrum(b).file, undefined, { numeric: true }) || ${name}Spectrum(a).index - ${name}Spectrum(b).index;`,
       order === "time"
-        ? `const ${name}Order = [...${raw}.ids.keys()].sort((a, b) => Date.parse(${name}Spectrum(a).timestamp + "Z") - Date.parse(${name}Spectrum(b).timestamp + "Z"));`
-        : `const ${name}Order = [...${raw}.ids.keys()].sort((a, b) => ${name}Spectrum(a).file.localeCompare(${name}Spectrum(b).file, undefined, { numeric: true }) || ${name}Spectrum(a).index - ${name}Spectrum(b).index);`,
+        ? `const ${name}Order = [...${raw}.ids.keys()].sort((a, b) => Date.parse(${name}Spectrum(a).timestamp + "Z") - Date.parse(${name}Spectrum(b).timestamp + "Z") || ${name}ByFile(a, b));`
+        : `const ${name}Order = [...${raw}.ids.keys()].sort(${name}ByFile);`,
       `const ${name} = ${raw}.take(${name}Order);`,
     ],
   };
@@ -387,7 +504,8 @@ function sourceText(s, extra = "") {
   if (!s) return "";
   const axis = `${sig(s.axisFirst)}–${sig(s.axisLast)}${s.axisUnit ? ` ${s.axisUnit}` : ""}`;
   const refs = s.references ? `, ${s.references} with ${s.responseName ? `${s.responseName} ` : ""}references` : ", no references";
-  const order = s.example ? "" : s.csv ? " In file order (one spectrum per row)." : ` First ${listed(s.firstIds)}, last ${s.lastId}.`;
+  const how = s.order === "time" ? "by acquisition time" : "by file name";
+  const order = s.example ? "" : s.csv ? " In file order (one spectrum per row)." : ` In order ${how}: first ${listed(s.firstIds)}, last ${s.lastId}.`;
   return `${capital(s.what)}: ${plural(s.rows, "spectrum", "spectra")} of ${s.cols} points (${axis})${refs}.${order}${s.notes?.length ? ` ${s.notes.join(" ")}` : ""}${extra} They stay on this device.`;
 }
 
@@ -410,11 +528,12 @@ const blendChart = new SeriesChart($("blend-chart"), $("blend-readout"), () => {
   const timed = r.timed;
   const x = r.blocks.map((b) => (timed ? b.time : b.last + 1));
   const endIndex = r.endPoint ? r.blocks.findIndex((b) => b.last === r.endPoint.scan) : -1;
+  const log = $("blend-log").checked;
   return {
     x,
     xLabel: timed ? "time of the block's last scan (s)" : "last scan of the block",
-    yLabel: `${$("blend-log").checked ? "log₁₀ " : ""}${r.options.relative ? "% RSD" : "SD"} (${r.options.statistic})`,
-    log: $("blend-log").checked,
+    yLabel: `${log ? "log₁₀ " : ""}${r.options.relative ? "% RSD" : "SD"} (${r.options.statistic})`,
+    log,
     series: [{ y: r.blocks.map((b) => b.value), color: "series1", points: r.blocks.length <= 80 }],
     hlines: r.options.threshold ? [{ y: r.options.threshold }] : [],
     marks: [
@@ -423,7 +542,7 @@ const blendChart = new SeriesChart($("blend-chart"), $("blend-readout"), () => {
     ],
     describe: (i) => {
       const b = r.blocks[i];
-      return `Block ${i + 1}: scans ${b.first + 1}–${b.last + 1} (${r.ids[b.first]}–${r.ids[b.last]})${timed ? `, ${sig(b.time)} s` : ""}: ${b.value === null ? "invalid (a gap)" : sig(b.value, 5)}${b.below === null ? "" : b.below ? ", below the threshold" : ", not below"}.`;
+      return `Block ${i + 1}: scans ${b.first + 1}–${b.last + 1} (${r.ids[b.first] ?? "?"}–${r.ids[b.last] ?? "?"})${timed ? `, ${sig(b.time)} s` : ""}: ${b.value === null ? "invalid (a gap)" : sig(b.value, 5)}${b.below === null ? "" : b.below ? ", below the threshold" : ", not below"}.`;
     },
   };
 });
@@ -439,7 +558,7 @@ function blendJob(kind) {
     to: numberOf("blend-to"),
     blockSize: Math.round(numberOf("blend-block")),
     statistic: $("blend-stat").value,
-    relative: $("blend-relative").checked,
+    relative: $("blend-relative").checked && !$("blend-relative").disabled,
     threshold: numberOf("blend-threshold"),
     consecutive: Math.round(numberOf("blend-consecutive")),
     maxGap: $("blend-time").value === "none" ? NaN : numberOf("blend-gap"), // the gap rule needs times
@@ -447,17 +566,28 @@ function blendJob(kind) {
   };
 }
 
+const TIME_UNIT_WORDS = { "": "seconds (no unit in its header)", s: "seconds", sec: "seconds", secs: "seconds", second: "seconds", seconds: "seconds", ms: "milliseconds", min: "minutes", mins: "minutes", minute: "minutes", minutes: "minutes", h: "hours", hr: "hours", hrs: "hours", hour: "hours", hours: "hours" };
+const TIME_SCALE = { seconds: 1, milliseconds: 0.001, minutes: 60, hours: 3600 };
+const timeUnitOf = (s) => TIME_UNIT_WORDS[(s?.responseUnit ?? "").trim().toLowerCase()] ?? null;
+
 function blendOptionsShown(s) {
-  const instrument = s && !s.csv && !s.example;
+  const instrument = Boolean(s && !s.csv && !s.example);
   $("blend-order").disabled = !instrument;
   $("blend-order").querySelector('option[value="time"]').disabled = instrument && !s.timed;
-  if (instrument && !s.timed) $("blend-order").value = "name";
+  if (s?.order === "time" || s?.order === "name") $("blend-order").value = s.order;
   const time = $("blend-time");
+  const unit = timeUnitOf(s);
   time.querySelector('option[value="files"]').disabled = !(instrument && s.timed);
-  time.querySelector('option[value="column"]').disabled = !(s?.csv && s.responseName);
-  time.querySelector('option[value="column"]').textContent = s?.csv && s.responseName ? `the CSV's ${s.responseName} column (s)` : "the CSV's value column (s)";
+  time.querySelector('option[value="column"]').disabled = !(s?.csv && s.responseName && unit);
+  time.querySelector('option[value="column"]').textContent = s?.csv && s.responseName ? `the CSV's ${s.responseName} column${unit ? ` (${unit.replace(/ \(.*/, "")})` : ""}` : "the CSV's value column";
   if (time.selectedOptions[0]?.disabled) time.value = "none";
   $("blend-gap").disabled = time.value === "none";
+  $("blend-time-note").textContent =
+    s?.csv && s.responseName
+      ? unit
+        ? `The ${s.responseName} column can give the times: read as ${unit}, converted to seconds.`
+        : `The ${s.responseName} column is in "${s.responseUnit}", not a unit of time (s, ms, min, h), so it cannot give the times.`
+      : "";
   $("blend-order-note").textContent = !s
     ? ""
     : s.example
@@ -465,8 +595,14 @@ function blendOptionsShown(s) {
       : s.csv
         ? "A CSV file's rows are its scans in acquisition order."
         : s.timed
-          ? "Every spectrum carries the acquisition time its file records: order by it, or by file name (numbers in names compared as numbers)."
+          ? "Every spectrum carries the acquisition time its file records: order by it (ties by file name, then position in the file), or by file name (numbers in names compared as numbers)."
           : "These files record no acquisition time for every spectrum: they are ordered by file name (numbers in names compared as numbers), then by position in the file.";
+}
+
+function relativeShown() {
+  const pre = $("blend-pre").value !== "none";
+  $("blend-relative").disabled = pre;
+  if (pre) $("blend-relative").checked = false;
 }
 
 async function openBlend(source) {
@@ -474,6 +610,7 @@ async function openBlend(source) {
   $("blend-source").textContent = "Reading…";
   try {
     const out = await runners.blend.run({ kind: "open", source, order: $("blend-order").value });
+    if (blend.source !== source) return; // a newer file was picked meanwhile
     blend.summary = out.summary;
     $("blend-source").textContent = sourceText(out.summary);
     $("blend-from").value = out.summary.axisMin;
@@ -482,17 +619,18 @@ async function openBlend(source) {
     if (source.example === "blend") $("blend-block").value = "5";
     blendCode();
   } catch (error) {
+    if (blend.source !== source) return;
     blend.source = null;
     blend.summary = null;
     $("blend-source").textContent = `Not opened: ${errorText(error)}`;
   }
 }
 
-function blendRunning(on) {
-  $("blend-stop").disabled = !on;
-  $("blend-run").disabled = on;
-  $("blend-replay").disabled = on;
-}
+runners.blend.onChange((runner) => {
+  $("blend-stop").disabled = !runner.busy;
+  $("blend-run").disabled = runner.busy;
+  $("blend-replay").disabled = runner.busy;
+});
 
 async function runBlend(kind) {
   if (!blend.source) {
@@ -500,18 +638,19 @@ async function runBlend(kind) {
     return;
   }
   const job = blendJob(kind);
-  blendRunning(true);
   blend.live = null;
+  $("blend-progress").textContent = "";
   $("blend-status").textContent = kind === "replay" ? "Replaying: scans go one at a time through movingBlockStream…" : "Computing in the worker…";
+  const live = {
+    kind: "live",
+    blocks: [],
+    endPoint: null,
+    ids: [],
+    timed: job.timeSource !== "none",
+    options: { blockSize: job.blockSize, statistic: job.statistic, relative: job.relative, threshold: job.threshold > 0 ? job.threshold : undefined },
+  };
+  let shownAt = 0;
   try {
-    const live = {
-      kind: "live",
-      blocks: [],
-      endPoint: null,
-      ids: [],
-      timed: job.timeSource !== "none",
-      options: { blockSize: job.blockSize, statistic: job.statistic, relative: job.relative, threshold: job.threshold > 0 ? job.threshold : undefined },
-    };
     const out = await runners.blend.run(job, (progress) => {
       live.ids[progress.scan] = progress.id;
       if (progress.block) {
@@ -519,20 +658,24 @@ async function runBlend(kind) {
         if (progress.block.endPoint && !live.endPoint) live.endPoint = { scan: progress.block.last };
       }
       blend.live = live;
-      $("blend-status").textContent = `Replay: scan ${progress.scan + 1} of ${progress.rows}${live.endPoint ? `; end point reached at scan ${live.endPoint.scan + 1}` : ""}.`;
       $("blend-result").hidden = false;
-      blendChart.update();
+      blendChart.schedule();
+      // The count goes to a line that is not announced; at most a few times a second.
+      const now = performance.now();
+      if (now - shownAt > 200 || progress.scan + 1 === progress.rows) {
+        shownAt = now;
+        $("blend-progress").textContent = `Replay: scan ${progress.scan + 1} of ${progress.rows}${live.endPoint ? `; end point reached at scan ${live.endPoint.scan + 1}` : ""}.`;
+      }
     });
     blend.live = null;
     blend.result = out;
+    $("blend-progress").textContent = "";
     showBlend(out);
     $("blend-status").textContent = `Done in a worker${out.kind === "replay" ? " (replay)" : ""}.`;
   } catch (error) {
     blend.live = null;
     $("blend-status").textContent = errorText(error);
     if (blend.result) blendChart.update();
-  } finally {
-    blendRunning(false);
   }
 }
 
@@ -544,41 +687,36 @@ function showBlend(r) {
   const gaps = blocks.filter((b) => b.gap).length;
   const end = r.kind === "replay" ? r.batch.endPoint : r.endPoint;
   const unit = o.relative ? " % RSD" : "";
-  const parts = [];
-  parts.push(
-    `${plural(blocks.length, "block")} of ${o.blockSize} scans (${r.preprocessText}; ${r.cols} variables, ${sig(r.axis[0])}–${sig(r.axis[1])}), each the ${{ mean: "mean", pooled: "pooled (root mean variance)", max: "largest" }[o.statistic]} of the variables' ${o.relative ? "% RSDs" : "SDs"}.`,
-  );
+  const parts = [
+    `${plural(blocks.length, "block")} of ${o.blockSize} scans (${r.preprocessText}; ${r.cols} variables, ${sig(r.axis[0])}–${sig(r.axis[1])}${r.order === "time" ? "; by acquisition time" : r.order === "name" ? "; by file name" : ""}${r.timeScale && r.timeScale !== 1 ? `; times converted to seconds (× ${r.timeScale})` : ""}), each the ${{ mean: "mean", pooled: "pooled (root mean variance)", max: "largest" }[o.statistic]} of the variables' ${o.relative ? "% RSDs" : "SDs"}. `,
+  ];
   if (o.threshold) {
-    parts.push(`${below} below the threshold ${sig(o.threshold)}${unit}${gaps ? `; ${gaps} invalid (scans more than ${o.maxGap} s apart)` : ""}.`);
-    parts.push(
-      end
-        ? `<strong>End point: scan ${end.scan + 1}</strong> (${escape(end.id ?? r.ids[end.scan])}${r.timed && Number.isFinite(end.time) ? `, ${sig(end.time)} s` : ""}): the last scan of block ${end.block + 1} (scans ${end.scan - o.blockSize + 2}–${end.scan + 1}), the ${ordinal(o.consecutive)} consecutive block strictly below ${sig(o.threshold)}${unit}.`
-        : `<strong>No end point</strong>: no run of ${o.consecutive} consecutive blocks below ${sig(o.threshold)}${unit}.`,
-    );
+    parts.push(`${below} below the threshold ${sig(o.threshold)}${unit}${gaps ? `; ${gaps} invalid (scans more than ${o.maxGap} s apart)` : ""}. `);
+    if (end) {
+      parts.push(
+        strong(`End point: scan ${end.scan + 1}`),
+        ` (${end.id ?? r.ids[end.scan]}${r.timed && Number.isFinite(end.time) ? `, ${sig(end.time)} s` : ""}): the last scan of block ${end.block + 1} (scans ${end.scan - o.blockSize + 2}–${end.scan + 1}), the ${ordinal(o.consecutive)} consecutive block strictly below ${sig(o.threshold)}${unit}.`,
+      );
+    } else parts.push(strong("No end point"), `: no run of ${o.consecutive} consecutive blocks below ${sig(o.threshold)}${unit}.`);
   } else parts.push("No threshold, so no end point.");
   if (r.kind === "replay") {
     const a = r.agreement;
     const ok = a.sameBlocks && a.sameEndPoint;
     parts.push(
-      `Replay through movingBlockStream, one scan at a time (each preprocessed on its own): ${ok ? "the same" : "<strong>NOT the same</strong>"} ${plural(blocks.length, "block")} and end point as movingBlockSD on the whole run (largest difference ${a.maxDifference === 0 ? "0" : sig(a.maxDifference)}; stream end point ${r.endPoint ? `scan ${r.endPoint.scan + 1}` : "none"}).`,
+      " Replay through movingBlockStream, one scan at a time (each preprocessed on its own): ",
+      ok ? "the same" : strong("NOT the same"),
+      ` ${plural(blocks.length, "block")} and end point as movingBlockSD on the whole run (largest difference ${a.maxDifference === 0 ? "0" : sig(a.maxDifference)}; stream end point ${r.endPoint ? `scan ${r.endPoint.scan + 1}` : "none"}).`,
     );
   }
-  $("blend-text").innerHTML = parts.join(" ");
-  const table = $("blend-table");
-  const head = `<thead><tr><th>Block</th><th>Scans</th><th>Ids</th>${r.timed ? "<th>Time (s)</th>" : ""}<th>Value</th><th>Below</th><th>Gap</th></tr></thead>`;
-  const rows = blocks
-    .map(
-      (b, k) =>
-        `<tr${end && b.last === end.scan ? ' class="selected"' : ""}><td>${k + 1}</td><td>${b.first + 1}–${b.last + 1}</td><td>${escape(r.ids[b.first])}–${escape(r.ids[b.last])}</td>${r.timed ? `<td>${sig(b.time)}</td>` : ""}<td>${b.value === null ? "–" : sig(b.value, 5)}</td><td>${b.below === null ? "–" : b.below ? "yes" : "no"}</td><td>${b.gap ? "yes" : ""}</td></tr>`,
-    )
-    .join("");
-  table.innerHTML = `${head}<tbody>${rows}</tbody>`;
+  say($("blend-text"), parts);
+  fillTable(
+    $("blend-table"),
+    ["Block", "Scans", "Ids", ...(r.timed ? ["Time (s)"] : []), "Value", "Below", "Gap"],
+    blocks.map((b, k) => [String(k + 1), `${b.first + 1}–${b.last + 1}`, `${r.ids[b.first]}–${r.ids[b.last]}`, ...(r.timed ? [sig(b.time)] : []), b.value === null ? "–" : sig(b.value, 5), b.below === null ? "–" : b.below ? "yes" : "no", b.gap ? "yes" : ""]),
+    (k) => Boolean(end) && blocks[k].last === end.scan,
+  );
   blendChart.update();
   blendCode();
-}
-
-function escape(text) {
-  return String(text ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }
 
 function blendCsv() {
@@ -597,11 +735,14 @@ function blendCode() {
     return;
   }
   const job = blendJob("blend");
-  const { needs, lines } = sourceCode(blend.summary.plan, "scans", job.order);
+  const s = blend.summary;
+  const order = s.csv || s.example ? "none" : job.order === "time" && s.timed ? "time" : "name";
+  const { needs, lines } = sourceCode(s.plan, "scans", order);
   const steps = stepsCode(job.preprocess);
   const pre = job.preprocess !== "none";
   const timed = job.timeSource !== "none";
   const gap = timed && job.maxGap > 0;
+  const scale = TIME_SCALE[timeUnitOf(s)?.replace(/ \(.*/, "")] ?? 1;
   const options = [
     `blockSize: ${job.blockSize}`,
     `statistic: ${JSON.stringify(job.statistic)}`,
@@ -623,7 +764,7 @@ function blendCode() {
       ...(timed
         ? [
             job.timeSource === "column"
-              ? `const time = Array.from(raw.y); // the CSV's value column, seconds`
+              ? `const time = Array.from(raw.y${scale === 1 ? "" : `, (t) => t * ${scale}`}); // the CSV's ${s.responseName} column, in seconds`
               : `const stamps = raw.ids.map((_, i) => Date.parse(raw.source.spectra[raw.sourceRows[i]].timestamp + "Z"));\nconst time = stamps.map((t) => (t - stamps[0]) / 1000); // seconds from the first scan`,
           ]
         : []),
@@ -654,6 +795,7 @@ $("blend-time").addEventListener("change", () => {
   $("blend-gap").disabled = $("blend-time").value === "none";
   blendCode();
 });
+$("blend-pre").addEventListener("change", relativeShown);
 for (const id of ["blend-order", "blend-pre", "blend-from", "blend-to", "blend-block", "blend-stat", "blend-relative", "blend-threshold", "blend-consecutive", "blend-gap"]) $(id).addEventListener("change", blendCode);
 $("blend-download").addEventListener("click", () => {
   const r = blend.result;
@@ -664,7 +806,7 @@ wireCopy("blend-copy", "blend-code");
 
 // ================================================================== 2. prediction control chart
 
-const chartState = { sequence: null, seqSummary: null, analysis: null, calFiles: null, calibration: null, result: null };
+const chartState = { sequence: null, seqSummary: null, analysis: null, calFiles: null, calSummary: null, calibration: null, result: null };
 
 function calibrationSpec() {
   const sourceKind = $("cal-source").value;
@@ -689,59 +831,89 @@ function calSourceShown() {
   $("cal-files-group").hidden = kind === "beer";
   $("cal-files-label").textContent = kind === "analysis" ? "Its spectra…" : "Open spectra…";
   $("cal-settings").hidden = kind === "analysis";
+  const files = chartState.calFiles?.length ? `${listed(chartState.calFiles.map((f) => f.name).slice(0, 4))}${chartState.calFiles.length > 4 ? ", …" : ""}` : "";
   const parts = [];
   if (kind === "analysis") {
     parts.push(chartState.analysis ? `Analysis: ${chartState.analysis.name}.` : "Pick a file from Save analysis in the workbench.");
-    parts.push(chartState.calFiles?.length ? `Spectra: ${listed(chartState.calFiles.map((f) => f.name).slice(0, 4))}${chartState.calFiles.length > 4 ? ", …" : ""}.` : "An analysis of beer needs nothing else; for other spectra pick the same files it was made from.");
+    parts.push(files ? `Spectra: ${files}.` : "An analysis of beer needs nothing else; for other spectra pick the same files it was made from.");
   } else if (kind === "spectra") {
-    parts.push(chartState.calFiles?.length ? `Spectra: ${listed(chartState.calFiles.map((f) => f.name).slice(0, 4))}${chartState.calFiles.length > 4 ? ", …" : ""}.` : "Pick one CSV with a reference column, or instrument files with one reference table. Calibration rows only (a role column may mark test rows, which are left out).");
+    parts.push(files ? `Spectra: ${files}.` : "Pick one CSV with a reference column, or instrument files with one reference table. Calibration rows only (a role column may mark test rows, which are left out).");
   }
   $("cal-source-status").textContent = parts.join(" ");
 }
 
 function modelWords(c) {
   const s = c.settings;
-  const comp = s.model === "pcr" ? `${plural(s.lv, "principal component")}` : `${plural(s.lv, "latent variable")}`;
+  const comp = s.model === "pcr" ? plural(s.lv, "principal component") : plural(s.lv, "latent variable");
   return `${s.model === "pcr" ? "PCR" : "PLS"}, ${comp}${s.auto ? " (lowest RMSECV)" : ""}, ${c.preprocessText}, ${sig(c.axis[0])}–${sig(c.axis[1])}${c.axisUnit ? ` ${c.axisUnit}` : ""}${s.excludedRanges?.length ? `, without ${s.excludedRanges.length} variable range${s.excludedRanges.length > 1 ? "s" : ""}` : ""}`;
 }
 
-function calibrationText(c) {
+/** Whether a calibration from a saved analysis reproduces it: true, false, or null (no analysis). */
+const reproduces = (c) => (c?.reproduction ? c.reproduction.reproduces : null);
+
+function calibrationParts(c) {
   const unit = c.responseUnit ? ` ${c.responseUnit}` : "";
   const cv = { venetian: "venetian blinds", contiguous: "contiguous blocks", kfold: "shuffled k-fold", loo: "leave-one-out" }[c.settings.cvMethod];
   const parts = [
-    `<strong>${escape(capital(modelWords(c)))}</strong> on ${c.rows} calibration rows of ${escape(c.studyName ?? "the study")}${c.settings.excluded?.length ? ` (${c.settings.excluded.length} excluded as in the analysis)` : ""}.`,
-    `RMSECV ${fixed(c.rmsecv, 4)}${unit} (${cv}${c.settings.cvMethod === "loo" ? "" : `, ${c.numFolds} folds`}); SD of the cross-validated residuals ${fixed(c.residualSd, 4)}${unit}: the charts' reference.`,
+    strong(capital(modelWords(c))),
+    ` on ${c.rows} calibration rows of ${c.studyName ?? "the study"}${c.settings.excluded?.length ? ` (${c.settings.excluded.length} excluded as in the analysis)` : ""}. `,
+    `RMSECV ${fixed(c.rmsecv, 4)}${unit} (${cv}${c.settings.cvMethod === "loo" ? "" : `, ${c.numFolds} folds`}); SD of the cross-validated residuals ${fixed(c.residualSd, 4)}${unit}: the charts' reference. `,
   ];
+  if (c.ignoredExclusions?.length) {
+    const ids = c.ignoredExclusions;
+    parts.push(`Ignored: excluded ${ids.length > 1 ? "ids" : "id"} not among the calibration rows (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}). `);
+  }
   const r = c.reproduction;
   if (r) {
-    parts.push(
-      r.comparable
-        ? r.maxDifference <= 1e-9
-          ? `Reproduces ${escape(c.analysisName)}: every saved cross-validated prediction agrees (largest difference ${r.maxDifference === 0 ? "0" : r.maxDifference.toExponential(1)}).`
-          : `<strong>Differs from ${escape(c.analysisName)}</strong>: the saved cross-validated predictions differ by up to ${sig(r.maxDifference)} (another build or settings this view cannot represent).`
-        : `${escape(c.analysisName)} holds ${r.savedRows} cross-validated predictions for ${r.rows} rows here; not compared.`,
-    );
+    if (r.reproduces) parts.push(`Reproduces ${c.analysisName}: every saved cross-validated prediction agrees (largest difference ${r.maxDifference === 0 ? "0" : r.maxDifference.toExponential(1)}). `);
+    else if (r.comparable) parts.push(strong(`Differs from ${c.analysisName}`, "alarm"), `: the saved cross-validated predictions differ by up to ${sig(r.maxDifference)} (another build, or settings this view cannot represent). `);
+    else parts.push(strong(`Not compared with ${c.analysisName}`, "alarm"), `: ${r.why}. `);
   }
-  if (c.warnings?.length) parts.push(escape(c.warnings.join(" ")));
-  return parts.join(" ");
+  if (c.warnings?.length) parts.push(c.warnings.join(" "));
+  return parts;
 }
+
+runners.chart.onChange((runner) => {
+  $("chart-stop").disabled = !runner.busy;
+  $("chart-run").disabled = runner.busy;
+  $("cal-fit").disabled = runner.busy;
+});
 
 async function fitCalibration() {
   $("cal-text").textContent = "Fitting in the worker…";
-  $("chart-stop").disabled = false;
+  const spec = calibrationSpec();
+  chartState.pendingSpec = spec;
   try {
-    const out = await runners.chart.run({ kind: "calibration", calibration: calibrationSpec() });
+    const out = await runners.chart.run({ kind: "calibration", calibration: spec });
+    if (chartState.pendingSpec !== spec) return null;
     chartState.calibration = out.calibration;
-    $("cal-text").innerHTML = calibrationText(out.calibration);
+    say($("cal-text"), calibrationParts(out.calibration));
     chartCode();
     return out.calibration;
   } catch (error) {
+    if (chartState.pendingSpec !== spec) return null;
     chartState.calibration = null;
     $("cal-text").textContent = `Not fitted: ${errorText(error)}`;
     return null;
-  } finally {
-    $("chart-stop").disabled = true;
   }
+}
+
+/** Spectra with references opened as a calibration: their axis sets the window (all of it), then the fit. */
+async function openCalibrationSpectra() {
+  const files = chartState.calFiles;
+  $("cal-text").textContent = "Reading…";
+  try {
+    const out = await runners.chart.run({ kind: "open", source: { files } });
+    if (chartState.calFiles !== files) return;
+    chartState.calSummary = out.summary;
+    $("cal-from").value = out.summary.axisMin;
+    $("cal-to").value = out.summary.axisMax;
+  } catch (error) {
+    if (chartState.calFiles !== files) return;
+    $("cal-text").textContent = `Not opened: ${errorText(error)}`;
+    return;
+  }
+  await fitCalibration();
 }
 
 async function openSequence(source) {
@@ -749,14 +921,19 @@ async function openSequence(source) {
   $("seq-source").textContent = "Reading…";
   try {
     const out = await runners.chart.run({ kind: "open", source, order: $("seq-order").value });
+    if (chartState.sequence !== source) return;
     chartState.seqSummary = out.summary;
     const s = out.summary;
     $("seq-order").disabled = s.csv || Boolean(s.example);
     $("seq-order").querySelector('option[value="time"]').disabled = !s.timed;
-    if (!s.timed && !s.csv && !s.example) $("seq-order").value = "name";
-    $("seq-source").textContent = sourceText(s, s.references ? " Residuals (prediction − reference) are charted." : " Without references, the predictions' deviation from the target is charted.");
+    if (s.order === "time" || s.order === "name") $("seq-order").value = s.order;
+    $("seq-source").textContent = sourceText(
+      s,
+      s.references ? " Residuals (prediction − reference) are charted." : " No references: T² and Q flag a change in the spectra; EWMA and CUSUM only with your set point and process SD.",
+    );
     chartCode();
   } catch (error) {
+    if (chartState.sequence !== source) return;
     chartState.sequence = null;
     chartState.seqSummary = null;
     $("seq-source").textContent = `Not opened: ${errorText(error)}`;
@@ -774,7 +951,8 @@ function chartJob() {
     allowance: numberOf("chart-k"),
     decisionInterval: numberOf("chart-h"),
     confidence: Number($("chart-confidence").value),
-    target: numberOf("chart-target"),
+    setPoint: numberOf("chart-setpoint"),
+    processSd: numberOf("chart-sd"),
   };
 }
 
@@ -783,72 +961,105 @@ async function runChart() {
     $("chart-status").textContent = "Open a sequence first (or use an example).";
     return;
   }
-  $("chart-run").disabled = true;
-  $("chart-stop").disabled = false;
   $("chart-status").textContent = "Computing in the worker…";
   try {
     const out = await runners.chart.run(chartJob());
     chartState.result = out;
     chartState.calibration = out.calibration;
-    $("cal-text").innerHTML = calibrationText(out.calibration);
+    say($("cal-text"), calibrationParts(out.calibration));
     showChart(out);
     $("chart-status").textContent = "Done in a worker.";
   } catch (error) {
     $("chart-status").textContent = errorText(error);
-  } finally {
-    $("chart-run").disabled = false;
-    $("chart-stop").disabled = true;
   }
 }
 
 const firstIndex = (flags) => flags.findIndex(Boolean);
 
-function chartSummary(r) {
+function chartSummaryParts(r) {
   const c = r.chart;
   const unit = r.calibration.responseUnit ? ` ${r.calibration.responseUnit}` : "";
-  const ewma = firstIndex(c.ewmaAlarm);
-  const cusum = firstIndex(c.cusumAlarm);
   const t2 = r.diagnostics.t2Ratio.map((v) => v !== null && v > 1);
   const q = r.diagnostics.qRatio.map((v) => v !== null && v > 1);
-  const at = (i) => (i < 0 ? "none" : `check ${i + 1} (${escape(r.ids[i])})`);
+  const at = (i) => (i < 0 ? "none" : `check ${i + 1} (${r.ids[i]})`);
   const count = (flags) => flags.filter(Boolean).length;
-  const what = r.withReferences ? `residuals (prediction − reference)` : `predictions' deviation from the target ${sig(r.target)}${unit}`;
-  return [
-    `${plural(r.ids.length, "check")}; charted: the ${what}.`,
-    `First EWMA alarm: <strong class="alarm">${at(ewma)}</strong> (${count(c.ewmaAlarm)} checks beyond the limits). First CUSUM alarm: <strong class="alarm">${at(cusum)}</strong> (${count(c.cusumAlarm)}).`,
-    `T² beyond its limit: ${count(t2)} (first ${at(firstIndex(t2))}); Q beyond its limit: ${count(q)} (first ${at(firstIndex(q))}).`,
-    `The streaming chart, one check at a time, gives ${r.stream.same ? "the same" : "<strong>NOT the same</strong>"} values and alarms (largest difference ${r.stream.maxDifference === 0 ? "0" : sig(r.stream.maxDifference)}).`,
-  ].join(" ");
+  const parts = [`${plural(r.ids.length, "check")}. `];
+  if (r.mode === "residual") parts.push("Charted: the residuals (prediction − reference). ");
+  else if (r.mode === "process") parts.push(`Charted: (prediction − your set point ${sig(r.setPoint)}${unit}) / your process SD ${sig(r.processSd)}${unit}. `);
+  if (c) {
+    const ewma = firstIndex(c.ewmaAlarm);
+    const cusum = firstIndex(c.cusumAlarm);
+    parts.push("First EWMA alarm: ", strong(at(ewma), "alarm"), ` (${count(c.ewmaAlarm)} checks beyond the limits). First CUSUM alarm: `, strong(at(cusum), "alarm"), ` (${count(c.cusumAlarm)}). `);
+  }
+  parts.push(`T² beyond its limit: ${count(t2)} (first ${at(firstIndex(t2))}); Q beyond its limit: ${count(q)} (first ${at(firstIndex(q))}). `);
+  if (r.stream) parts.push(`The streaming chart, one check at a time, gives ${r.stream.same ? "the same" : "NOT the same"} values and alarms (largest difference ${r.stream.maxDifference === 0 ? "0" : sig(r.stream.maxDifference)}). `);
+  if (reproduces(r.calibration) === false) parts.push(strong(`The calibration does not reproduce ${r.calibration.analysisName}`, "alarm"), " (see above): these charts are of the refitted model.");
+  return parts;
 }
 
 function showChart(r) {
   $("chart-result").hidden = false;
-  $("chart-text").innerHTML = chartSummary(r);
+  say($("chart-text"), chartSummaryParts(r));
   const c = r.chart;
   const unit = r.calibration.responseUnit ? ` ${r.calibration.responseUnit}` : "";
   const conf = `${Math.round(r.diagnostics.confidence * 100)} %`;
   const L = r.diagnostics.limits;
-  const items = [
-    `<strong>EWMA and CUSUM</strong>: reference distribution = the ${r.calibration.rows} cross-validated residuals of the calibration rows (target 0, SD ${sig(c.referenceScale, 5)}${unit}). EWMA limits ±${c.options.limitMultiplier} SDs of the EWMA, with its exact start-up variance (λ ${c.options.lambda}); CUSUM in those SDs, k ${c.options.allowance}, alarm beyond ±${c.options.decisionInterval}. An alarm does not reset the chart.`,
-    r.withReferences
-      ? `Each check charts its residual, prediction − reference; a check without a reference pauses the chart.`
-      : `Without references each check charts prediction − target (${sig(r.target)}${unit}${Number.isFinite(numberOf("chart-target")) ? "" : ", the mean of the calibration references"}), on the same scale: real process changes move predictions too, so set the target to the process set point.`,
-    `<strong>T²</strong>: Hotelling T² over the model's ${r.calibration.settings.lv} components; limit for a <em>new</em> sample at ${conf}, A(N² − 1)/(N(N − A)) F⁻¹(c; A, N − A) with N = ${r.calibration.rows} calibration rows: ${sig(L.t2, 5)}.`,
-    `<strong>Q</strong>: squared residual of the preprocessed spectrum off the model; limit at ${conf} by Jackson &amp; Mudholkar from the calibration residuals: ${sig(L.q, 5)}${Number.isFinite(L.qChiSquare) ? ` (Box's χ² ${sig(L.qChiSquare, 5)}, calibration percentile ${sig(L.qPercentile, 5)}, not used for the flags)` : ""}.`,
-  ];
-  $("chart-limits").innerHTML = items.map((t) => `<li>${t}</li>`).join("");
+  const items = [];
+  if (r.mode === "residual") {
+    items.push([
+      strong("EWMA and CUSUM"),
+      `: reference distribution = the ${r.calibration.rows} cross-validated residuals of the calibration rows (target 0, SD ${sig(c.referenceScale, 5)}${unit}). EWMA limits ±${c.options.limitMultiplier} SDs of the EWMA, with its exact start-up variance (λ ${c.options.lambda}); CUSUM in those SDs, k ${c.options.allowance}, alarm beyond ±${c.options.decisionInterval}. An alarm does not reset the chart. A check without a reference pauses the chart.`,
+    ]);
+  } else if (r.mode === "process") {
+    items.push([
+      strong("EWMA and CUSUM"),
+      `: reference = your set point ${sig(r.setPoint)}${unit} and your process SD ${sig(r.processSd)}${unit} (not the model's): each check charts (prediction − set point) / SD. EWMA limits ±${c.options.limitMultiplier} SDs of the EWMA (λ ${c.options.lambda}); CUSUM k ${c.options.allowance}, alarm beyond ±${c.options.decisionInterval}.`,
+    ]);
+  } else {
+    items.push([strong("No EWMA or CUSUM"), ": the sequence has no references and no set point and process SD were given (see the note above)."]);
+  }
+  items.push([
+    strong("T²"),
+    `: Hotelling T² over the model's ${r.calibration.settings.lv} components; the F limit for a `,
+    em("new"),
+    ` sample at ${conf}, A(N² − 1)/(N(N − A)) F⁻¹(c; A, N − A) with N = ${r.calibration.rows} calibration rows: ${sig(L.t2, 5)}.`,
+  ]);
+  items.push([
+    strong("Q"),
+    `: squared residual of the preprocessed spectrum off the model; limit at ${conf} by Jackson & Mudholkar from the calibration's own (in-sample) residuals: ${sig(L.q, 5)}${Number.isFinite(L.qChiSquare) ? ` (Box's χ² ${sig(L.qChiSquare, 5)}, calibration percentile ${sig(L.qPercentile, 5)}, not used for the flags)` : ""}. In-sample residuals are smaller than a new spectrum's, so expect more than ${100 - Math.round(r.diagnostics.confidence * 100)} % of an unchanged process beyond it.`,
+  ]);
+  sayList($("chart-limits"), items);
   $("chart-ref-key").hidden = !r.withReferences;
-  $("chart-target-key").hidden = r.withReferences;
-  $("chart-ewma-title").textContent = r.withReferences ? `EWMA of the residuals (${r.calibration.responseUnit || "response units"})` : `EWMA of prediction − target (${r.calibration.responseUnit || "response units"})`;
+  $("chart-target-key").hidden = r.mode !== "process";
+  $("chart-ewma-cusum").hidden = !c;
+  $("chart-nochart").hidden = Boolean(c);
+  $("chart-nochart").textContent = c ? "" : "No EWMA or CUSUM: without references, give your set point and process SD to chart the predictions. T² and Q below need neither.";
+  $("chart-ewma-title").textContent = r.mode === "residual" ? `EWMA of the residuals (${r.calibration.responseUnit || "response units"})` : "EWMA of (prediction − set point) / process SD";
   for (const chart of chartCharts) chart.update();
+  fillTable(
+    $("chart-table"),
+    ["Check", "Id", "Prediction", ...(r.withReferences ? ["Reference"] : []), ...(c ? ["EWMA", "Lower", "Upper", "EWMA alarm", "C⁺", "C⁻", "CUSUM alarm"] : []), "T²", "T² / limit", "Q", "Q / limit"],
+    r.ids.map((id, i) => [
+      String(i + 1),
+      id,
+      sig(r.predictions[i], 5),
+      ...(r.withReferences ? [r.references[i] === null ? "–" : sig(r.references[i], 5)] : []),
+      ...(c ? [sig(c.ewma[i], 4), sig(c.lowerLimit[i], 4), sig(c.upperLimit[i], 4), c.ewmaAlarm[i] ? "yes" : "", sig(c.cusumPositive[i], 3), sig(c.cusumNegative[i], 3), c.cusumAlarm[i] ? "yes" : ""] : []),
+      sig(r.diagnostics.t2[i], 4),
+      sig(r.diagnostics.t2Ratio[i], 3),
+      sig(r.diagnostics.q[i], 4),
+      sig(r.diagnostics.qRatio[i], 3),
+    ]),
+  );
   chartCode();
 }
 
 const checkModel = (build) => () => {
   const r = chartState.result;
   if (!r) return null;
-  const x = r.ids.map((_, i) => i + 1);
-  return { x, xLabel: "check", ...build(r), describe: (i) => describeCheck(r, i) };
+  const built = build(r);
+  if (!built) return null;
+  return { x: r.ids.map((_, i) => i + 1), xLabel: "check", ...built, describe: (i) => describeCheck(r, i) };
 };
 
 function describeCheck(r, i) {
@@ -858,8 +1069,7 @@ function describeCheck(r, i) {
   return (
     `Check ${i + 1} (${r.ids[i]}): prediction ${sig(r.predictions[i], 5)}${unit}` +
     `${r.withReferences ? `, reference ${r.references[i] === null ? "–" : sig(r.references[i], 5)}` : ""}; ` +
-    `EWMA ${sig(c.ewma[i], 4)} (limits ${sig(c.lowerLimit[i], 4)} to ${sig(c.upperLimit[i], 4)})${c.ewmaAlarm[i] ? ", ALARM" : ""}; ` +
-    `CUSUM ${sig(c.cusumPositive[i], 3)} / ${sig(c.cusumNegative[i], 3)}${c.cusumAlarm[i] ? ", ALARM" : ""}; ` +
+    (c ? `EWMA ${sig(c.ewma[i], 4)} (limits ${sig(c.lowerLimit[i], 4)} to ${sig(c.upperLimit[i], 4)})${c.ewmaAlarm[i] ? ", ALARM" : ""}; CUSUM ${sig(c.cusumPositive[i], 3)} / ${sig(c.cusumNegative[i], 3)}${c.cusumAlarm[i] ? ", ALARM" : ""}; ` : "") +
     `T² ${sig(d.t2[i], 4)} (${sig(d.t2Ratio[i], 3)} of its limit), Q ${sig(d.q[i], 4)} (${sig(d.qRatio[i], 3)}).`
   );
 }
@@ -873,35 +1083,42 @@ const chartCharts = [
     checkModel((r) => ({
       yLabel: r.calibration.responseName ? `${r.calibration.responseName}${r.calibration.responseUnit ? ` (${r.calibration.responseUnit})` : ""}` : "prediction",
       series: [{ y: r.predictions, color: "series1", points: true }, ...(r.withReferences ? [{ y: r.references, color: "series3", pointsOnly: true }] : [])],
-      hlines: r.withReferences ? [] : [{ y: r.target }],
+      hlines: r.mode === "process" ? [{ y: r.setPoint }] : [],
     })),
   ),
   new SeriesChart(
     $("chart-ewma"),
     $("chart-readout"),
-    checkModel((r) => ({
-      yLabel: r.withReferences ? "EWMA of residuals" : "EWMA of prediction − target",
-      series: [
-        { y: r.chart.ewma, color: "series1", points: true },
-        { y: r.chart.upperLimit, color: "ink2", dash: true, width: 1.25 },
-        { y: r.chart.lowerLimit, color: "ink2", dash: true, width: 1.25 },
-      ],
-      hlines: [],
-      marks: alarmMarks(r.chart.ewmaAlarm, r.chart.ewma),
-    })),
+    checkModel((r) =>
+      r.chart
+        ? {
+            yLabel: r.mode === "residual" ? "EWMA of residuals" : "EWMA (process SDs)",
+            series: [
+              { y: r.chart.ewma, color: "series1", points: true },
+              { y: r.chart.upperLimit, color: "ink2", dash: true, width: 1.25 },
+              { y: r.chart.lowerLimit, color: "ink2", dash: true, width: 1.25 },
+            ],
+            marks: alarmMarks(r.chart.ewmaAlarm, r.chart.ewma),
+          }
+        : null,
+    ),
   ),
   new SeriesChart(
     $("chart-cusum"),
     $("chart-readout"),
-    checkModel((r) => ({
-      yLabel: "CUSUM (reference SDs)",
-      series: [
-        { y: r.chart.cusumPositive, color: "series1" },
-        { y: r.chart.cusumNegative, color: "series2" },
-      ],
-      hlines: [{ y: r.chart.options.decisionInterval }, { y: -r.chart.options.decisionInterval }],
-      marks: r.chart.cusumAlarm.flatMap((a, i) => (a ? [{ index: i, y: Math.abs(r.chart.cusumPositive[i]) >= Math.abs(r.chart.cusumNegative[i]) ? r.chart.cusumPositive[i] : r.chart.cusumNegative[i], kind: "alarm" }] : [])),
-    })),
+    checkModel((r) =>
+      r.chart
+        ? {
+            yLabel: r.mode === "residual" ? "CUSUM (reference SDs)" : "CUSUM (process SDs)",
+            series: [
+              { y: r.chart.cusumPositive, color: "series1" },
+              { y: r.chart.cusumNegative, color: "series2" },
+            ],
+            hlines: [{ y: r.chart.options.decisionInterval }, { y: -r.chart.options.decisionInterval }],
+            marks: r.chart.cusumAlarm.flatMap((a, i) => (a ? [{ index: i, y: Math.abs(r.chart.cusumPositive[i]) >= Math.abs(r.chart.cusumNegative[i]) ? r.chart.cusumPositive[i] : r.chart.cusumNegative[i], kind: "alarm" }] : [])),
+          }
+        : null,
+    ),
   ),
   new SeriesChart(
     $("chart-tq"),
@@ -940,18 +1157,22 @@ function chartCsv() {
   const L = d.limits;
   const header = [
     "check", "id", "predicted", "reference", "charted_value", "charted", "ewma", "ewma_lower_limit", "ewma_upper_limit", "ewma_alarm",
-    "cusum_positive", "cusum_negative", "cusum_decision_interval", "cusum_alarm", "t2", "t2_limit_new_sample", "t2_beyond", "q", "q_limit_jackson_mudholkar", "q_beyond",
-    "reference_scale_cv_residual_sd", "target",
+    "cusum_positive", "cusum_negative", "cusum_decision_interval", "cusum_alarm", "t2", "t2_limit_new_sample", "t2_beyond", "q", "q_limit_jackson_mudholkar_in_sample", "q_beyond",
+    "chart_scale", "chart_reference", "set_point", "calibration_reproduces_saved_analysis",
   ];
+  const charted = { residual: "residual", process: "(prediction - set point) / process SD", none: "none" }[r.mode];
+  const scaleWord = { residual: "cross-validated residual SD", process: "process SD (given)", none: "" }[r.mode];
+  const scale = r.mode === "residual" ? c.referenceScale : r.mode === "process" ? r.processSd : null;
   const lines = [header.join(",")];
+  const at = (array, i) => (array ? array[i] : null);
   r.ids.forEach((id, i) => {
     lines.push(
       [
-        i + 1, csvCell(id), num(r.predictions[i]), num(r.references[i]), num(r.values[i]), r.withReferences ? "residual" : "prediction minus target",
-        num(c.ewma[i]), num(c.lowerLimit[i]), num(c.upperLimit[i]), flag(c.ewmaAlarm[i]),
-        num(c.cusumPositive[i]), num(c.cusumNegative[i]), num(c.options.decisionInterval), flag(c.cusumAlarm[i]),
+        i + 1, csvCell(id), num(r.predictions[i]), num(r.references[i]), num(r.values[i]), csvCell(charted),
+        num(at(c?.ewma, i)), num(at(c?.lowerLimit, i)), num(at(c?.upperLimit, i)), c ? flag(c.ewmaAlarm[i]) : "",
+        num(at(c?.cusumPositive, i)), num(at(c?.cusumNegative, i)), c ? num(c.options.decisionInterval) : "", c ? flag(c.cusumAlarm[i]) : "",
         num(d.t2[i]), num(L.t2), d.t2Ratio[i] === null ? "" : flag(d.t2Ratio[i] > 1), num(d.q[i]), num(L.q), d.qRatio[i] === null ? "" : flag(d.qRatio[i] > 1),
-        num(c.referenceScale), num(r.withReferences ? 0 : r.target),
+        num(scale), csvCell(scaleWord), num(r.setPoint), flag(reproduces(r.calibration)),
       ].join(","),
     );
   });
@@ -971,9 +1192,12 @@ function chartCode() {
   const model = s.model === "pcr" ? `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })` : `pw.pls({ components: ${lv}, scale: false })`;
   const cv = s.cvMethod === "loo" ? `{ method: "loo" }` : s.cvMethod === "kfold" ? `{ method: "kfold", folds: ${s.folds}, seed: ${s.seed} }` : `{ method: "${s.cvMethod}", folds: ${s.folds}, blockSize: 1 }`;
   const study = spec.source === "beer" || (spec.source === "analysis" && !c?.plan) ? { lines: [`const study = await pw.datasets.load("beer");`], needs: [] } : sourceCode(c?.plan, "study", "none");
-  const seq = chartState.seqSummary ? sourceCode(chartState.seqSummary.plan, "sequence", $("seq-order").value) : null;
+  const seqSummary = chartState.seqSummary;
+  const seqOrder = !seqSummary ? "none" : seqSummary.csv || seqSummary.example ? "none" : $("seq-order").value === "time" && seqSummary.timed ? "time" : "name";
+  const seq = seqSummary ? sourceCode(seqSummary.plan, "sequence", seqOrder) : null;
   const job = chartJob();
   const excluded = s.excluded ?? [];
+  const chartOptions = `{ lambda: ${job.lambda}, limitMultiplier: ${job.limitMultiplier}, allowance: ${job.allowance}, decisionInterval: ${job.decisionInterval} }`;
   const lines = [
     `// Prediction control chart, as the Monitoring view computes it.`,
     ...needsLine([...study.needs, ...(seq?.needs ?? [])]),
@@ -988,59 +1212,80 @@ function chartCode() {
     `const template = pw.pipeline(${[...calls.map(callCode), model].join(", ")});`,
     `const cv = await pw.crossValidate(template, cal, ${cv});`,
     `const fitted = await template.fit(cal);`,
-    `// Reference distribution: the cross-validated residuals of the calibration rows.`,
-    `const reference = Array.from(cv.predictions.values, (p, i) => p - cal.y[i]);`,
-    `const chart = pw.residualControlChart({ lambda: ${job.lambda}, limitMultiplier: ${job.limitMultiplier}, allowance: ${job.allowance}, decisionInterval: ${job.decisionInterval} }).fit(reference, { target: 0 });`,
-    `print(\`RMSECV \${cv.rmse.toFixed(4)}; reference SD \${chart.referenceScale[0].toFixed(4)}\`);`,
+    `print(\`RMSECV \${cv.rmse.toFixed(4)}\`);`,
   ];
   if (seq) {
-    const withRefs = chartState.seqSummary.references > 0;
+    const withRefs = seqSummary.references > 0;
+    const process = !withRefs && Number.isFinite(job.setPoint) && job.processSd > 0;
+    lines.push(`// 2) The sequence, in acquisition order, on the calibration's window.`, ...seq.lines, `const seq = sequence.window(${s.from}, ${s.to});`, `const predicted = Array.from((await fitted.predict(seq)).values);`);
+    if (withRefs) {
+      lines.push(
+        `// Reference distribution: the cross-validated residuals of the calibration rows.`,
+        `const reference = Array.from(cv.predictions.values, (p, i) => p - cal.y[i]);`,
+        `const chart = pw.residualControlChart(${chartOptions}).fit(reference, { target: 0 });`,
+        `const charted = predicted.map((p, i) => (Number.isFinite(seq.y[i]) ? p - seq.y[i] : null)); // residuals`,
+      );
+    } else if (process) {
+      lines.push(
+        `// No references: (prediction - your set point) / your process SD, on a reference of SD exactly 1.`,
+        `const setPoint = ${job.setPoint}, processSd = ${job.processSd};`,
+        `const chart = pw.residualControlChart(${chartOptions}).fit([-1, 0, 1], { target: 0 });`,
+        `const charted = predicted.map((p) => (p - setPoint) / processSd);`,
+      );
+    } else {
+      lines.push(`// No references, and no set point and process SD: no EWMA or CUSUM (the cross-validated residuals do not scale predictions).`);
+    }
+    if (withRefs || process) {
+      lines.push(
+        `const out = chart.update(charted);`,
+        `print(\`first EWMA alarm at check \${out.ewmaAlarm.findIndex((a) => a[0]) + 1}, first CUSUM alarm at check \${out.cusumAlarm.findIndex((a) => a[0]) + 1} (0 = none)\`);`,
+        `plot.line({ x: out.row.map((r) => r + 1), ys: [out.ewma, out.upperLimit, out.lowerLimit].map((g) => g.map((v) => v[0])), names: ["EWMA", "UCL", "LCL"], xLabel: "check", yLabel: "EWMA", title: "EWMA" });`,
+      );
+    }
     lines.push(
-      `// 2) The sequence, in acquisition order, on the calibration's window.`,
-      ...seq.lines,
-      `const seq = sequence.window(${s.from}, ${s.to});`,
-      `const predicted = Array.from((await fitted.predict(seq)).values);`,
-      withRefs
-        ? `const charted = predicted.map((p, i) => (Number.isFinite(seq.y[i]) ? p - seq.y[i] : null)); // residuals`
-        : `const target = ${Number.isFinite(job.target) ? job.target : "cal.y.reduce((t, v) => t + v, 0) / cal.rows"}; // ${Number.isFinite(job.target) ? "the target" : "the mean of the calibration references"}\nconst charted = predicted.map((p) => p - target);`,
-      `const out = chart.update(charted);`,
-      `print(\`first EWMA alarm at check \${out.ewmaAlarm.findIndex((a) => a[0]) + 1}, first CUSUM alarm at check \${out.cusumAlarm.findIndex((a) => a[0]) + 1} (0 = none)\`);`,
-      `// T² and Q of the new spectra against the model's limits for new samples.`,
+      `// T² (F limit for new samples) and Q (Jackson-Mudholkar, from the calibration's in-sample residuals) of the new spectra.`,
       `const d = await fitted.diagnostics(seq, { confidence: ${job.confidence} });`,
       `print(\`T² limit \${d.limits.t2.toFixed(3)}, Q limit \${d.limits.q.toExponential(3)}; beyond: \${d.rows.filter((r) => r.beyond).map((r) => r.id).join(", ") || "none"}\`);`,
-      `plot.line({ x: out.row.map((r) => r + 1), ys: [out.ewma, out.upperLimit, out.lowerLimit].map((g) => g.map((v) => v[0])), names: ["EWMA", "UCL", "LCL"], xLabel: "check", yLabel: "EWMA", title: "EWMA" });`,
     );
   } else lines.push(`// 2) Open a sequence to chart it.`);
   setCode("chart-code", lines.join("\n"));
 }
 
+function calibrationChanged(message) {
+  chartState.calibration = null;
+  chartState.pendingSpec = null;
+  if (message) $("cal-text").textContent = message;
+  chartCode();
+}
+
 $("cal-source").addEventListener("change", () => {
   // The spectra of one source are not those of another.
-  chartState.calibration = null;
   chartState.calFiles = null;
+  chartState.calSummary = null;
+  if ($("cal-source").value === "beer") {
+    $("cal-from").value = "400";
+    $("cal-to").value = "2250";
+  }
   calSourceShown();
-  chartCode();
+  calibrationChanged("");
 });
 $("cal-analysis").addEventListener("change", (event) => {
   chartState.analysis = event.target.files[0] ?? null;
   event.target.value = "";
-  chartState.calibration = null;
+  calibrationChanged();
   calSourceShown();
   if (chartState.analysis) fitCalibration();
 });
 $("cal-files").addEventListener("change", (event) => {
   chartState.calFiles = [...event.target.files];
   event.target.value = "";
-  chartState.calibration = null;
+  calibrationChanged();
   calSourceShown();
-  if ($("cal-source").value === "spectra" || chartState.analysis) fitCalibration();
+  if ($("cal-source").value === "spectra") openCalibrationSpectra();
+  else if (chartState.analysis) fitCalibration();
 });
 for (const id of ["cal-pre", "cal-from", "cal-to", "cal-model", "cal-lv", "cal-cv", "cal-folds"]) {
-  $(id).addEventListener("change", () => {
-    chartState.calibration = null;
-    $("cal-text").textContent = "Settings changed: fit the calibration again (Chart the sequence also fits it).";
-    chartCode();
-  });
+  $(id).addEventListener("change", () => calibrationChanged("Settings changed: fit the calibration again (Chart the sequence also fits it)."));
 }
 $("cal-fit").addEventListener("click", fitCalibration);
 $("seq-files").addEventListener("change", (event) => {
@@ -1050,13 +1295,13 @@ $("seq-files").addEventListener("change", (event) => {
 });
 $("seq-example-drift").addEventListener("click", () => openSequence({ example: "drift" }));
 $("seq-example-band").addEventListener("click", () => openSequence({ example: "band" }));
-for (const id of ["seq-order", "chart-lambda", "chart-limit", "chart-k", "chart-h", "chart-confidence", "chart-target"]) $(id).addEventListener("change", chartCode);
+for (const id of ["seq-order", "chart-lambda", "chart-limit", "chart-k", "chart-h", "chart-confidence", "chart-setpoint", "chart-sd"]) $(id).addEventListener("change", chartCode);
 $("chart-run").addEventListener("click", runChart);
 $("chart-stop").addEventListener("click", () => runners.chart.stop());
 $("chart-download").addEventListener("click", () => {
   const r = chartState.result;
   if (!r) return;
-  download(`patworks-control-chart-${slug(r.sequence.what)}-${r.calibration.settings.model}-${r.calibration.settings.lv}${r.calibration.settings.model === "pcr" ? "pc" : "lv"}-lambda${r.chart.options.lambda}.csv`, chartCsv());
+  download(`patworks-control-chart-${slug(r.sequence.what)}-${r.calibration.settings.model}-${r.calibration.settings.lv}${r.calibration.settings.model === "pcr" ? "pc" : "lv"}-${r.mode}.csv`, chartCsv());
 });
 wireCopy("chart-copy", "chart-code");
 
@@ -1065,18 +1310,21 @@ wireCopy("chart-copy", "chart-code");
 const batchState = { reference: null, batch: null, refSummary: null, batchSummary: null, result: null };
 
 async function openBatch(part, source) {
+  const summaryKey = part === "reference" ? "refSummary" : "batchSummary";
   batchState[part] = source;
   $("batch-source").textContent = "Reading…";
   try {
     const out = await runners.batch.run({ kind: "open", source });
-    batchState[part === "reference" ? "refSummary" : "batchSummary"] = out.summary;
+    if (batchState[part] !== source) return;
+    batchState[summaryKey] = out.summary;
     if (part === "reference" || !Number.isFinite(numberOf("batch-from"))) {
       $("batch-from").value = out.summary.axisMin;
       $("batch-to").value = out.summary.axisMax;
     }
   } catch (error) {
+    if (batchState[part] !== source) return;
     batchState[part] = null;
-    batchState[part === "reference" ? "refSummary" : "batchSummary"] = null;
+    batchState[summaryKey] = null;
     $("batch-source").textContent = `Not opened: ${errorText(error)}`;
     return;
   }
@@ -1087,7 +1335,11 @@ async function openBatch(part, source) {
 function batchSourceText() {
   const r = batchState.refSummary;
   const b = batchState.batchSummary;
-  $("batch-source").textContent = [r ? `Reference: ${sourceText(r).replace(/ They stay on this device\.$/, "")}` : "No reference spectra yet.", b ? `New batch: ${sourceText(b).replace(/ They stay on this device\.$/, "")}` : "No new batch yet.", r || b ? "They stay on this device." : ""].join(" ");
+  $("batch-source").textContent = [
+    r ? `Reference: ${sourceText(r).replace(/ They stay on this device\.$/, "")}` : "No reference spectra yet.",
+    b ? `New batch: ${sourceText(b).replace(/ They stay on this device\.$/, "")}` : "No new batch yet.",
+    r || b ? "They stay on this device." : "",
+  ].join(" ");
 }
 
 function batchJob() {
@@ -1107,13 +1359,16 @@ function batchJob() {
   };
 }
 
+runners.batch.onChange((runner) => {
+  $("batch-stop").disabled = !runner.busy;
+  $("batch-run").disabled = runner.busy;
+});
+
 async function runBatch() {
   if (!batchState.reference || !batchState.batch) {
     $("batch-status").textContent = "Open the reference spectra and a new batch first (or use the example).";
     return;
   }
-  $("batch-run").disabled = true;
-  $("batch-stop").disabled = false;
   $("batch-status").textContent = "Computing in the worker…";
   try {
     const out = await runners.batch.run(batchJob());
@@ -1122,9 +1377,6 @@ async function runBatch() {
     $("batch-status").textContent = "Done in a worker.";
   } catch (error) {
     $("batch-status").textContent = errorText(error);
-  } finally {
-    $("batch-run").disabled = false;
-    $("batch-stop").disabled = true;
   }
 }
 
@@ -1135,15 +1387,29 @@ function showBatch(r) {
   const tBeyond = r.t2Exceeded.filter(Boolean).length;
   const psiFlagged = r.psi.filter((v) => v !== null && v > r.options.psiThreshold).length;
   const shifted = r.standardizedMeanShift.filter((v) => v !== null && Math.abs(v) > r.options.meanShiftThreshold).length;
-  const method = r.options.limitMethod === "crossvalidated" ? `cross-validated: the ⌈c(n + 1)⌉-th smallest held-out distance of the ${r.numSamples} reference rows (${r.thresholdMethod ?? "held out"})` : `resubstitution: the ⌈cn⌉-th in-sample distance of the ${r.numSamples} reference rows`;
-  $("batch-text").innerHTML = [
-    `PCA of the ${r.numSamples} reference spectra (${escape(r.preprocessText)}, then standardised), ${plural(r.numComponents, "component")}. Limits at ${conf}, ${method}: Q ${sig(r.qLimit, 5)}, T² ${r.definedT2 ? sig(r.t2Limit, 5) : "undefined"}.`,
-    `New batch, ${plural(r.ids.length, "spectrum", "spectra")}: <strong class="alarm">${qBeyond}</strong> beyond the Q limit, <strong class="alarm">${tBeyond}</strong> beyond the T² limit.`,
-    `Per variable: ${psiFlagged} of ${r.psi.length} with PSI above ${r.options.psiThreshold}, ${shifted} with a mean shift beyond ±${r.options.meanShiftThreshold} reference SDs. Batch flags: PSI <strong>${r.psiFlag ? "raised" : "not raised"}</strong>, mean shift <strong>${r.meanShiftFlag ? "raised" : "not raised"}</strong>.`,
-    `The streaming monitor, one spectrum at a time, gives ${r.stream.same ? "the same" : "<strong>NOT the same</strong>"} Q, T², flags and PSI (largest difference ${r.stream.maxDifference === 0 ? "0" : sig(r.stream.maxDifference)}).`,
-    ...(r.warnings?.length ? [escape(r.warnings.join(" "))] : []),
-  ].join(" ");
+  const method =
+    r.options.limitMethod === "crossvalidated"
+      ? `cross-validated: the ⌈c(n + 1)⌉-th smallest held-out distance of the ${r.numSamples} reference rows (${r.thresholdMethod ?? "held out"})`
+      : `resubstitution: the ⌈cn⌉-th in-sample distance of the ${r.numSamples} reference rows`;
+  say($("batch-text"), [
+    `PCA of the ${r.numSamples} reference spectra (${r.preprocessText}, then standardised), ${plural(r.numComponents, "component")}. Limits at ${conf}, ${method}: Q ${sig(r.qLimit, 5)}, T² ${r.definedT2 ? sig(r.t2Limit, 5) : "undefined"}. `,
+    `New batch, ${plural(r.ids.length, "spectrum", "spectra")}: `,
+    strong(String(qBeyond), "alarm"),
+    " beyond the Q limit, ",
+    strong(String(tBeyond), "alarm"),
+    ` beyond the T² limit. Per variable: ${psiFlagged} of ${r.psi.length} with PSI above ${r.options.psiThreshold}, ${shifted} with a mean shift beyond ±${r.options.meanShiftThreshold} reference SDs. Batch flags: PSI `,
+    strong(r.psiFlag ? "raised" : "not raised"),
+    ", mean shift ",
+    strong(r.meanShiftFlag ? "raised" : "not raised"),
+    `. The streaming monitor, one spectrum at a time, gives ${r.stream.same ? "the same" : "NOT the same"} Q, T², flags and PSI (largest difference ${r.stream.maxDifference === 0 ? "0" : sig(r.stream.maxDifference)}).`,
+    ...(r.warnings?.length ? [` ${r.warnings.join(" ")}`] : []),
+  ]);
   for (const chart of batchCharts) chart.update();
+  fillTable(
+    $("batch-table"),
+    ["Spectrum", "Id", "Q", "Q / limit", "Q beyond", "T²", "T² / limit", "T² beyond"],
+    r.ids.map((id, i) => [String(i + 1), id, sig(r.q[i], 5), sig(r.q[i] / r.qLimit, 3), r.qExceeded[i] ? "yes" : "", sig(r.t2[i], 5), r.definedT2 ? sig(r.t2[i] / r.t2Limit, 3) : "–", r.t2Exceeded[i] ? "yes" : ""]),
+  );
   batchCode();
 }
 
@@ -1179,7 +1445,6 @@ const batchCharts = [
         { y: r.standardizedMeanShift.map((v) => (v === null ? null : Math.abs(v) / r.options.meanShiftThreshold)), color: "series2" },
       ],
       hlines: [{ y: r.options.psiThreshold }],
-      marks: [],
       describe: (j) => `${sig(r.axis[j], 6)}${unit}: PSI ${sig(r.psi[j], 4)}${r.psi[j] > r.options.psiThreshold ? " (above the flag)" : ""}; mean shift ${sig(r.standardizedMeanShift[j], 4)} reference SDs.`,
     };
   }),
@@ -1242,9 +1507,9 @@ $("batch-new-files").addEventListener("change", (event) => {
   event.target.value = "";
   if (files.length) openBatch("batch", { files });
 });
-$("batch-example").addEventListener("click", async () => {
-  await openBatch("reference", { example: "beer-calibration" });
-  await openBatch("batch", { example: "beer-test" });
+$("batch-example").addEventListener("click", () => {
+  openBatch("reference", { example: "beer-calibration" });
+  openBatch("batch", { example: "beer-test" });
 });
 for (const id of ["batch-pre", "batch-from", "batch-to", "batch-components", "batch-confidence", "batch-limits", "batch-bins", "batch-psi", "batch-shift"]) $(id).addEventListener("change", batchCode);
 $("batch-run").addEventListener("click", runBatch);
@@ -1298,11 +1563,13 @@ fillChoices($("cal-pre"), CAL_CHOICES, "snv");
 fillChoices($("batch-pre"), BATCH_CHOICES, "none");
 $("cal-lv").replaceChildren(new Option("auto (lowest RMSECV)", "auto"), ...Array.from({ length: 10 }, (_, k) => new Option(String(k + 1), String(k + 1), k === 3, k === 3)));
 blendOptionsShown(null);
+relativeShown();
 $("blend-order").disabled = true;
 calSourceShown();
 blendCode();
 chartCode();
 batchCode();
+for (const runner of Object.values(runners)) runner.changed();
 
 window.patworksPage = { monitor: true };
 // For tools/check_monitor_page.mjs: the results on screen, and the workers.
@@ -1323,8 +1590,7 @@ window.patworksMonitor = {
 };
 
 // The engine starts in the first card's worker, so the line under the title can say it runs.
-runners.blend.start();
-runners.blend.ready.then(
+runners.blend.ensureWorker().then(
   () => ($("engine").textContent = "WebAssembly engine ready; computations run in workers on this device."),
   (error) => {
     $("engine").textContent = "Not running";

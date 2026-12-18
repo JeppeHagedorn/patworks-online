@@ -36,7 +36,7 @@
     <h2 id="blend-title">Blend end point: moving-block standard deviation</h2>
     <p class="hint">For every block of <em>B</em> consecutive scans, each variable's sample standard deviation (divisor <em>B</em> − 1) across the block; one value per block: their mean (Sekulic et al. 1996), the root of their mean variance (pooled) or the largest. A block is declared at its last scan, as a live rule sees it. The end point is the last scan of the first run of <em>consecutive</em> blocks strictly below the threshold. With acquisition times and a largest gap, a block whose scans are further apart than that somewhere is invalid: no value, never below, and a run restarts after it.</p>
     <div class="row mon-files">
-      <input type="file" id="blend-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,application/json,application/octet-stream" aria-describedby="blend-files-hint">
+      <input type="file" id="blend-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream" aria-describedby="blend-files-hint">
       <label class="button" for="blend-files">Open scans…</label>
       <button type="button" id="blend-example">Example: simulated blend</button>
       <span class="hint" id="blend-files-hint">One CSV file with one spectrum per row in acquisition order, or instrument files (JCAMP-DX, SPC, OPUS, MRSpectra with its .json).</span>
@@ -53,7 +53,7 @@
         <select id="blend-time">
           <option value="none">none (scan numbers)</option>
           <option value="files">acquisition times in the files</option>
-          <option value="column">the CSV's value column (s)</option>
+          <option value="column">the CSV's value column</option>
         </select>
       </label>
       <label class="mon-field" for="blend-pre">Preprocessing
@@ -65,13 +65,14 @@
       <label class="mon-field" for="blend-stat">Statistic
         <select id="blend-stat"><option value="mean" selected>mean SD</option><option value="pooled">pooled (√ mean variance)</option><option value="max">largest SD</option></select>
       </label>
-      <label class="check mon-check" for="blend-relative"><input type="checkbox" id="blend-relative"> % RSD</label>
+      <label class="check mon-check" for="blend-relative"><input type="checkbox" id="blend-relative" aria-describedby="blend-pre-note"> % RSD</label>
       <label class="mon-field" for="blend-threshold">Threshold <input type="number" id="blend-threshold" min="0" step="any" value="0.002" inputmode="decimal"></label>
       <label class="mon-field" for="blend-consecutive">Consecutive <input type="number" id="blend-consecutive" min="1" step="1" value="3" inputmode="numeric"></label>
       <label class="mon-field" for="blend-gap">Largest gap (s) <input type="number" id="blend-gap" min="0" step="any" inputmode="decimal" disabled></label>
     </div>
     <p class="hint" id="blend-order-note"></p>
-    <p class="hint" id="blend-pre-note">Only steps that treat each spectrum alone are offered (no MSC or scaling, which learn from other scans), so a scan gives the same numbers live as in a run.</p>
+    <p class="hint" id="blend-pre-note">Only steps that treat each spectrum alone are offered (no MSC or scaling, which learn from other scans), so a scan gives the same numbers live as in a run. % RSD needs the scans as measured: after SNV or a derivative the block means are near zero or change sign, so it is off with preprocessing.</p>
+    <p class="hint" id="blend-time-note"></p>
     <div class="row mon-actions">
       <button type="button" id="blend-run" class="primary">Find the end point</button>
       <button type="button" id="blend-replay">Replay scan by scan</button>
@@ -81,11 +82,12 @@
       <button type="button" id="blend-stop" disabled>Stop</button>
     </div>
     <p class="code-status" id="blend-status" aria-live="polite"></p>
+    <p class="code-status" id="blend-progress"></p>
     <div id="blend-result" hidden>
       <p class="mon-text" id="blend-text" aria-live="polite"></p>
       <div class="legend"><span><i class="key line key-1"></i>Block value</span><span><i class="key dash ink"></i>Threshold</span><span><i class="key dot critical"></i>End point</span><span><i class="key dot hollow"></i>Invalid (gap)</span><label class="check mon-check" for="blend-log"><input type="checkbox" id="blend-log" checked> Log scale</label></div>
       <canvas id="blend-chart" class="chart" role="img" aria-label="Moving-block standard deviation of each block against its last scan, with the threshold and the end point"></canvas>
-      <p class="code-status mon-readout" id="blend-readout" aria-live="polite">Tap the chart to read a block.</p>
+      <p class="code-status mon-readout" id="blend-readout">Tap the chart to read a block.</p>
       <details class="mon-details"><summary>Table: every block</summary><div class="table-scroll"><table id="blend-table"></table></div></details>
       <p class="row export"><button type="button" id="blend-download">Download blocks and end point (CSV)</button></p>
     </div>
@@ -96,6 +98,7 @@
   <section class="card mon-card" id="chart-card" aria-labelledby="chart-title">
     <h2 id="chart-title">Prediction control chart: EWMA, CUSUM, T² and Q</h2>
     <p class="hint">A calibration predicts each new spectrum of a sequence. With references, the residuals (prediction − reference) are charted; without, the predictions' deviation from a target. Both charts are referenced on the <strong>cross-validated residuals of the calibration rows</strong>: their SD is the scale, as the monitoring recipe does. Hotelling T² and Q of each new spectrum against the model's own limits flag a change in the spectra even without references.</p>
+    <p class="hint" id="chart-caveats">The cross-validated residuals can be optimistic, and the charts then alarm more often than their nominal rate: when the number of components was chosen by the lowest RMSECV (auto), and when calibration rows are replicates or neighbours in time that the folds put on both sides of a split (venetian blinds do). The Q limit comes from the calibration's own (in-sample) residuals, which are smaller than a new spectrum's, so more new spectra of an unchanged process exceed it than 1 − confidence (on beer, 5 of the 20 test beers at 95 %).</p>
     <fieldset class="mon-step">
       <legend>1. Calibration</legend>
       <div class="mon-controls">
@@ -111,7 +114,7 @@
           <label class="button" for="cal-analysis">Open analysis…</label>
         </span>
         <span class="mon-group" id="cal-files-group" hidden>
-          <input type="file" id="cal-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,application/json,application/octet-stream">
+          <input type="file" id="cal-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
           <label class="button" for="cal-files" id="cal-files-label">Open spectra…</label>
         </span>
       </div>
@@ -131,7 +134,7 @@
     <fieldset class="mon-step">
       <legend>2. Sequence of new spectra</legend>
       <div class="row mon-files">
-        <input type="file" id="seq-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,application/json,application/octet-stream" aria-describedby="seq-files-hint">
+        <input type="file" id="seq-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream" aria-describedby="seq-files-hint">
         <label class="button" for="seq-files">Open sequence…</label>
         <button type="button" id="seq-example-drift">Example: test beers, then a +1.5 % Plato drift</button>
         <button type="button" id="seq-example-band">Example: a band appears (no references)</button>
@@ -145,8 +148,12 @@
         <label class="mon-field" for="chart-k">CUSUM k <input type="number" id="chart-k" min="0" step="any" value="0.5" inputmode="decimal"></label>
         <label class="mon-field" for="chart-h">CUSUM h <input type="number" id="chart-h" min="0" step="any" value="5" inputmode="decimal"></label>
         <label class="mon-field" for="chart-confidence">T², Q confidence <select id="chart-confidence"><option value="0.95" selected>95 %</option><option value="0.99">99 %</option></select></label>
-        <label class="mon-field" for="chart-target">Target (no references) <input type="number" id="chart-target" step="any" inputmode="decimal" placeholder="calibration mean"></label>
       </div>
+      <div class="mon-controls">
+        <label class="mon-field" for="chart-setpoint">Set point (no references) <input type="number" id="chart-setpoint" step="any" inputmode="decimal" aria-describedby="chart-noref-note"></label>
+        <label class="mon-field" for="chart-sd">Process SD (no references) <input type="number" id="chart-sd" min="0" step="any" inputmode="decimal" aria-describedby="chart-noref-note"></label>
+      </div>
+      <p class="hint" id="chart-noref-note">Without references there is no EWMA or CUSUM by default: the calibration's cross-validated residuals measure the prediction error only, while predictions also move with the real variation between samples, so a chart scaled by them alarms on an unchanged process. To chart the predictions, give your set point and your process SD (the spread of the predicted value in a stable period); they are yours, not the model's. T² and Q need neither.</p>
     </fieldset>
     <div class="row mon-actions">
       <button type="button" id="chart-run" class="primary">Chart the sequence</button>
@@ -159,16 +166,20 @@
       <h3 class="mon-sub" id="chart-pred-title">Predictions</h3>
       <div class="legend"><span><i class="key line key-1"></i>Prediction</span><span id="chart-ref-key"><i class="key dot key-3"></i>Reference</span><span id="chart-target-key"><i class="key dash ink"></i>Target</span></div>
       <canvas id="chart-pred" class="chart short" role="img" aria-label="Predictions of the sequence, check by check"></canvas>
+      <p class="mon-text" id="chart-nochart" hidden></p>
+      <div id="chart-ewma-cusum">
       <h3 class="mon-sub" id="chart-ewma-title">EWMA</h3>
       <div class="legend"><span><i class="key line key-1"></i>EWMA</span><span><i class="key dash ink"></i>Limits</span><span><i class="key dot critical"></i>Alarm</span></div>
       <canvas id="chart-ewma" class="chart short" role="img" aria-label="EWMA of the residuals with its limits"></canvas>
       <h3 class="mon-sub">CUSUM (in reference SDs)</h3>
       <div class="legend"><span><i class="key line key-1"></i>C⁺</span><span><i class="key line key-2"></i>C⁻</span><span><i class="key dash ink"></i>± h</span><span><i class="key dot critical"></i>Alarm</span></div>
       <canvas id="chart-cusum" class="chart short" role="img" aria-label="Two-sided CUSUM of the standardised residuals with the decision interval"></canvas>
+      </div>
       <h3 class="mon-sub">T² and Q of the new spectra, as ratios to their limits</h3>
       <div class="legend"><span><i class="key line key-1"></i>T² / limit</span><span><i class="key line key-2"></i>Q / limit</span><span><i class="key dash ink"></i>Limit (1)</span><span><i class="key dot critical"></i>Beyond</span></div>
-      <canvas id="chart-tq" class="chart short" role="img" aria-label="Hotelling T squared and Q residual of each new spectrum divided by the model's limit for new samples"></canvas>
-      <p class="code-status mon-readout" id="chart-readout" aria-live="polite">Tap a chart to read a check.</p>
+      <canvas id="chart-tq" class="chart short" role="img" aria-label="Hotelling T squared and Q residual of each new spectrum divided by their limits"></canvas>
+      <p class="code-status mon-readout" id="chart-readout">Tap a chart to read a check.</p>
+      <details class="mon-details"><summary>Table: every check</summary><div class="table-scroll"><table id="chart-table"></table></div></details>
       <p class="row export"><button type="button" id="chart-download">Download chart values and alarms (CSV)</button></p>
     </div>
     <details class="mon-code"><summary>Code</summary><p class="row"><button type="button" id="chart-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="chart-code"></code></pre></details>
@@ -179,9 +190,9 @@
     <h2 id="batch-title">Batch monitor: a new batch against reference batches</h2>
     <p class="hint">A PCA of the reference spectra (standardised, after the preprocessing) gives each new spectrum a Q (distance from the model) and T² (inside it), with empirical limits: the ⌈c(n + 1)⌉-th smallest held-out distance of the reference rows (cross-validated, the default) or the ⌈cn⌉-th in-sample one. Per variable, the population stability index (PSI) of the batch against the reference histogram and its mean shift in reference SDs. The flags are descriptive: no p-values, and PSI depends on the batch size.</p>
     <div class="row mon-files">
-      <input type="file" id="batch-ref-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,application/json,application/octet-stream">
+      <input type="file" id="batch-ref-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
       <label class="button" for="batch-ref-files">Open reference spectra…</label>
-      <input type="file" id="batch-new-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,application/json,application/octet-stream">
+      <input type="file" id="batch-new-files" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
       <label class="button" for="batch-new-files">Open new batch…</label>
       <button type="button" id="batch-example">Example: beer calibration vs test beers</button>
     </div>
@@ -210,7 +221,8 @@
       <h3 class="mon-sub">Per variable: PSI and mean shift</h3>
       <div class="legend"><span><i class="key line key-1"></i>PSI</span><span><i class="key line key-2"></i>|Mean shift| / flag</span><span><i class="key dash ink"></i>PSI flag</span></div>
       <canvas id="batch-vars" class="chart short" role="img" aria-label="Population stability index and standardised mean shift of each variable of the new batch"></canvas>
-      <p class="code-status mon-readout" id="batch-readout" aria-live="polite">Tap a chart to read a value.</p>
+      <p class="code-status mon-readout" id="batch-readout">Tap a chart to read a value.</p>
+      <details class="mon-details"><summary>Table: every spectrum of the new batch</summary><div class="table-scroll"><table id="batch-table"></table></div></details>
       <p class="row export"><button type="button" id="batch-download">Download per-spectrum values (CSV)</button><button type="button" id="batch-download-vars">Download per-variable values (CSV)</button></p>
     </div>
     <details class="mon-code"><summary>Code</summary><p class="row"><button type="button" id="batch-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="batch-code"></code></pre></details>

@@ -22,7 +22,7 @@
 .mon-group { display: inline-flex; gap: 6px; align-items: center; }
 .mon-text { font-size: 14px; max-width: 90ch; overflow-wrap: anywhere; }
 .mon-text strong { font-weight: 600; }
-.mon-text.alarm strong.alarm { color: var(--critical); }
+.mon-text strong.alarm { font-weight: 700; }
 .mon-limits { margin: 0; padding-left: 20px; font-size: 13px; color: var(--ink-2); max-width: 100ch; }
 .mon-limits li { margin: 2px 0; }
 .mon-readout { min-height: 1.45em; }
@@ -34,4 +34,3 @@
   .mon-controls { gap: 6px 10px; }
   .mon-card input[type="number"] { width: 80px; }
 }
-#chart-target { width: 140px; }
