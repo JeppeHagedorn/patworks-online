@@ -87,16 +87,21 @@ const READERS = {
   mrspectra: (pairs, files) => pw.datasets.fromMRSpectra(pairs.map(([name, json]) => ({ name, bytes: files[name], json: files[json] }))),
 };
 
-/** A small cache that forgets the oldest entry past `size` (calling `drop` on it). */
-function boundedCache(size, drop = () => {}) {
+/**
+ * A small cache that forgets its oldest entries past `size` entries or past
+ * `budget` bytes in all (`weigh` gives an entry's bytes; the newest entry is
+ * always kept), calling `drop` on each one it forgets.
+ */
+function boundedCache(size, drop = () => {}, { budget = Infinity, weigh = () => 0 } = {}) {
   const map = new Map();
+  const total = () => [...map.values()].reduce((sum, entry) => sum + weigh(entry), 0);
   return {
     get: (key) => map.get(key),
     has: (key) => map.has(key),
     set(key, value) {
       map.delete(key);
       map.set(key, value);
-      while (map.size > size) {
+      while (map.size > 1 && (map.size > size || total() > budget)) {
         const [oldest, entry] = map.entries().next().value;
         map.delete(oldest);
         drop(entry);
@@ -105,7 +110,8 @@ function boundedCache(size, drop = () => {}) {
   };
 }
 
-const cache = boundedCache(6); // key -> read
+// Files read: at most 6, and at most 256 MB of spectra together (an iPad's tab has little memory).
+const cache = boundedCache(6, () => {}, { budget: 256e6, weigh: (read) => read.dataset.X.byteLength });
 const keyOf = (files) => files.map((f) => `${f.name}|${f.size}|${f.lastModified}`).join("\n");
 
 /**

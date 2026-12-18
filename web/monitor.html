@@ -97,7 +97,7 @@
   <!-- 2. Prediction control chart -->
   <section class="card mon-card" id="chart-card" aria-labelledby="chart-title">
     <h2 id="chart-title">Prediction control chart: EWMA, CUSUM, T² and Q</h2>
-    <p class="hint">A calibration predicts each new spectrum of a sequence. With references, the residuals (prediction − reference) are charted; without, the predictions' deviation from a target. Both charts are referenced on the <strong>cross-validated residuals of the calibration rows</strong>: their SD is the scale, as the monitoring recipe does. Hotelling T² and Q of each new spectrum against the model's own limits flag a change in the spectra even without references.</p>
+    <p class="hint">A calibration predicts each new spectrum of a sequence. With references, the residuals (prediction − reference) are charted by EWMA and CUSUM referenced on the <strong>cross-validated residuals of the calibration rows</strong>: their SD is the scale, as the monitoring recipe does. Without references there is no such reference (see the note under the sequence): EWMA and CUSUM are drawn only on your own set point and process SD. Hotelling T² and Q of each new spectrum against the model's limits flag a change in the spectra even without references.</p>
     <p class="hint" id="chart-caveats">The cross-validated residuals can be optimistic, and the charts then alarm more often than their nominal rate: when the number of components was chosen by the lowest RMSECV (auto), and when calibration rows are replicates or neighbours in time that the folds put on both sides of a split (venetian blinds do). The Q limit comes from the calibration's own (in-sample) residuals, which are smaller than a new spectrum's, so more new spectra of an unchanged process exceed it than 1 − confidence (on beer, 5 of the 20 test beers at 95 %).</p>
     <fieldset class="mon-step">
       <legend>1. Calibration</legend>
@@ -171,7 +171,7 @@
       <h3 class="mon-sub" id="chart-ewma-title">EWMA</h3>
       <div class="legend"><span><i class="key line key-1"></i>EWMA</span><span><i class="key dash ink"></i>Limits</span><span><i class="key dot critical"></i>Alarm</span></div>
       <canvas id="chart-ewma" class="chart short" role="img" aria-label="EWMA of the residuals with its limits"></canvas>
-      <h3 class="mon-sub">CUSUM (in reference SDs)</h3>
+      <h3 class="mon-sub" id="chart-cusum-title">CUSUM (in reference SDs)</h3>
       <div class="legend"><span><i class="key line key-1"></i>C⁺</span><span><i class="key line key-2"></i>C⁻</span><span><i class="key dash ink"></i>± h</span><span><i class="key dot critical"></i>Alarm</span></div>
       <canvas id="chart-cusum" class="chart short" role="img" aria-label="Two-sided CUSUM of the standardised residuals with the decision interval"></canvas>
       </div>

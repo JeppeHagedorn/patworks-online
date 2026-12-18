@@ -716,6 +716,88 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await v.close();
 }
 
+// ---- 2j. line breaks in file names and headers never start a line of the generated code
+{
+  const inj = await context.newPage();
+  watch(inj, "injection");
+  await inj.goto(`${origin}/monitor.html`);
+  await ready(inj);
+  const payload = (n) => `\u2028globalThis.__injected = ${n}; print("INJECTED") //`;
+  const runPanel = (id, files) =>
+    inj.evaluate(async ([id, files]) => {
+      const code = document.getElementById(id).textContent;
+      const printed = [];
+      const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+      let threw = null;
+      try {
+        await new AsyncFunction("files", "print", "plot", "table", code)(files, (...a) => printed.push(a.join(" ")), { line() {} }, () => {});
+      } catch (error) {
+        threw = error.message;
+      }
+      const live = code.split(/[\n\r\u2028\u2029\u0085]/).filter((line) => /^\s*globalThis\.__injected/.test(line)).length;
+      return { injected: globalThis.__injected ?? null, live, printed: printed.some((l) => /INJECTED/.test(l)), threw };
+    }, [id, files]);
+  // Blend: a file name with U+2028 and a CSV time column whose quoted header holds a newline.
+  const n = 12;
+  const cols = Array.from({ length: 20 }, (_, j) => 1000 + j);
+  const timeHeader = `t\nglobalThis.__injected = 2; print('INJECTED') //`;
+  const blendText = [`id,"${timeHeader}",${cols.join(",")}`, ...Array.from({ length: n }, (_, i) => [`s${i}`, i * 5, ...cols.map((_, j) => (1 + Math.sin(i + j) * 0.01).toFixed(5))].join(","))].join("\n");
+  const blendName = `blend${payload(1)}.csv`;
+  await act(inj, () => inj.setInputFiles("#blend-files", csvFile(blendName, blendText)));
+  await inj.selectOption("#blend-time", "column");
+  await inj.fill("#blend-block", "3");
+  await act(inj, () => inj.click("#blend-run"));
+  const blendInjected = await runPanel("blend-code", { [blendName]: blendText });
+  // Chart: a saved analysis and a sequence whose names hold U+2028.
+  const analysisName = `analysis${payload(3)}.json`;
+  writeFileSync(join(scratch, "plain.json"), JSON.stringify(saved));
+  await inj.selectOption("#cal-source", "analysis");
+  await act(inj, () => inj.setInputFiles("#cal-analysis", { name: analysisName, mimeType: "application/json", buffer: readFileSync(join(scratch, "plain.json")) }));
+  const seqName = `sequence${payload(4)}.csv`;
+  await act(inj, () => inj.setInputFiles("#seq-files", csvFile(seqName, driftCsv)));
+  await act(inj, () => inj.click("#chart-run"));
+  const chartInjected = await runPanel("chart-code", { [seqName]: driftCsv });
+  // Batch: both files' names hold U+2028.
+  const refName = `ref${payload(5)}.csv`;
+  const newName = `new${payload(6)}.csv`;
+  await act(inj, () => inj.setInputFiles("#batch-ref-files", csvFile(refName, calCsv)));
+  await act(inj, () => inj.setInputFiles("#batch-new-files", csvFile(newName, testCsv)));
+  await act(inj, () => inj.click("#batch-run"));
+  const batchInjected = await runPanel("batch-code", { [refName]: calCsv, [newName]: testCsv });
+  check(
+    "code: names and headers with line breaks start no line of code; each card's code runs and nothing injected runs",
+    [blendInjected, chartInjected, batchInjected].map((r) => [r.injected, r.live, r.printed, r.threw]),
+    [[null, 0, false, null], [null, 0, false, null], [null, 0, false, null]],
+  );
+  // A set point without a process SD says why there is no EWMA or CUSUM; the headings follow the mode.
+  await act(inj, () => inj.click("#seq-example-band"));
+  await inj.fill("#chart-setpoint", "13");
+  await act(inj, () => inj.click("#chart-run"));
+  check("chart: a set point without a process SD says why there is no EWMA or CUSUM", /set point was given but no process SD/.test(await inj.textContent("#chart-status")), true);
+  await inj.fill("#chart-sd", "2");
+  await act(inj, () => inj.click("#chart-run"));
+  check("chart: with the user's scale, the CUSUM heading and the EWMA chart's label name it", [await inj.textContent("#chart-cusum-title"), /your set point/.test(await inj.getAttribute("#chart-ewma", "aria-label"))], ["CUSUM (in your process SDs)", true]);
+  await inj.close();
+}
+
+// ---- 2k. an open asked during a paced replay says it waits
+{
+  const q = await context.newPage();
+  watch(q, "queue");
+  await q.goto(`${origin}/monitor.html`);
+  await ready(q);
+  await act(q, () => q.click("#blend-example"));
+  await q.selectOption("#blend-pace", "250");
+  await q.click("#blend-replay");
+  await q.waitForFunction(() => /Replay: scan [2-9]/.test(document.getElementById("blend-progress").textContent), null, { timeout: 30000 });
+  await q.setInputFiles("#blend-files", csvFile("later.csv", testCsv));
+  const waitingText = await q.textContent("#blend-source");
+  await q.click("#blend-stop");
+  await idle(q);
+  check("queue: a file opened during a paced replay says it waits for the replay (or Stop)", /Waiting for the replay to finish \(or press Stop\)/.test(waitingText), true);
+  await q.close();
+}
+
 await context.close();
 
 // ------------------------------------------------- 3. iPad layout, portrait and landscape

@@ -163,7 +163,12 @@ class Runner {
     this.current = task;
     this.ensureWorker().then(
       () => {
-        if (this.current === task) this.worker.postMessage({ seq: task.seq, job: task.job });
+        if (this.current !== task) return;
+        try {
+          this.worker.postMessage({ seq: task.seq, job: task.job });
+        } catch (error) {
+          this.settle(task, new Error(`The job could not be sent to the worker: ${error.message}`));
+        }
       },
       (error) => this.settle(task, error),
     );
@@ -197,6 +202,13 @@ class Runner {
 }
 
 const runners = { blend: new Runner("blend"), chart: new Runner("chart"), batch: new Runner("batch") };
+
+const JOB_WORDS = { open: "reading files", blend: "finding the end point", replay: "the replay", calibration: "the calibration fit", chart: "the chart", batch: "the batch comparison" };
+/** A status for a job asked now: `text`, or, when the card is busy, what it waits for. */
+function waitingText(runner, text) {
+  const current = runner.current?.job?.kind;
+  return current ? `Waiting for ${JOB_WORDS[current] ?? "the running job"} to finish (or press Stop)…` : text;
+}
 
 // ------------------------------------------------------------------ charts
 
@@ -384,7 +396,13 @@ const codeValue = (value) =>
   Array.isArray(value) ? `[${value.map(codeValue).join(", ")}]` : typeof value === "number" && value >= 1000 && Number.isInteger(Math.log10(value)) ? `1e${Math.log10(value)}` : JSON.stringify(value);
 const callCode = ({ fn, options }) => (options ? `pw.${fn}({ ${Object.entries(options).map(([key, value]) => `${key}: ${codeValue(value)}`).join(", ")} })` : `pw.${fn}()`);
 const stepsCode = (token) => `[${preprocessCalls(isPreprocessToken(token) ? token : "none", null).map(callCode).join(", ")}]`;
-const names = (list) => `[${list.map((name) => JSON.stringify(name)).join(", ")}]`;
+// Text from files in generated code: inside code always as a string literal
+// (codeString, which also escapes U+2028 and U+2029), inside a comment on one
+// line (oneLine): a line break in a file name or a CSV header must never
+// start a line of code the user runs.
+const oneLine = (text) => String(text ?? "").replace(/[\r\n\u2028\u2029\u0085\v\f]/g, " ");
+const codeString = (text) => JSON.stringify(String(text)).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+const names = (list) => `[${list.map(codeString).join(", ")}]`;
 
 /**
  * Code that reads a source into `name`, with the files it needs. `order`:
@@ -431,7 +449,7 @@ function sourceCode(plan, name, order = "name") {
   if (plan.example === "beer-calibration") return { needs: [], lines: [`const ${name} = (await pw.datasets.load("beer")).role("calibration");`] };
   if (plan.example === "beer-test") return { needs: [], lines: [`const ${name} = (await pw.datasets.load("beer")).role("test");`] };
   if (plan.csv) {
-    return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(files[${JSON.stringify(plan.csv)}], { name: ${JSON.stringify(plan.csv)} });`] };
+    return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(files[${codeString(plan.csv)}], { name: ${codeString(plan.csv)} });`] };
   }
   const reads = [
     ...(plan.jcamp?.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: files[name] })))`] : []),
@@ -442,7 +460,7 @@ function sourceCode(plan, name, order = "name") {
   const needs = [...(plan.jcamp ?? []), ...(plan.spc ?? []), ...(plan.opus ?? []), ...(plan.mrspectra ?? []).flat(), ...(plan.table ? [plan.table] : [])];
   const read = reads.length > 1 ? `pw.datasets.stack([\n  ${reads.join(",\n  ")},\n])` : reads[0];
   const raw = `${name}Read`;
-  const lines = [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${JSON.stringify(plan.table)}], { name: ${JSON.stringify(plan.table)} });`] : [])];
+  const lines = [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${codeString(plan.table)}], { name: ${codeString(plan.table)} });`] : [])];
   if (order === "none") return { needs, lines: [...lines, `const ${name} = ${raw};`] };
   return {
     needs,
@@ -463,7 +481,7 @@ function sourceCode(plan, name, order = "name") {
 
 function needsLine(needs) {
   if (!needs.length) return [];
-  return [`// Needs ${needs.length === 1 ? needs[0] : `these ${needs.length} files`} attached: in the workbench's script cell, Attach files…${needs.length > 1 ? ` (${needs.slice(0, 6).join(", ")}${needs.length > 6 ? ", …" : ""})` : ""}.`];
+  return [oneLine(`// Needs ${needs.length === 1 ? needs[0] : `these ${needs.length} files`} attached: in the workbench's script cell, Attach files…${needs.length > 1 ? ` (${needs.slice(0, 6).join(", ")}${needs.length > 6 ? ", …" : ""})` : ""}.`)];
 }
 
 function setCode(id, text) {
@@ -607,7 +625,7 @@ function relativeShown() {
 
 async function openBlend(source) {
   blend.source = source;
-  $("blend-source").textContent = "Reading…";
+  $("blend-source").textContent = waitingText(runners.blend, "Reading…");
   try {
     const out = await runners.blend.run({ kind: "open", source, order: $("blend-order").value });
     if (blend.source !== source) return; // a newer file was picked meanwhile
@@ -640,7 +658,7 @@ async function runBlend(kind) {
   const job = blendJob(kind);
   blend.live = null;
   $("blend-progress").textContent = "";
-  $("blend-status").textContent = kind === "replay" ? "Replaying: scans go one at a time through movingBlockStream…" : "Computing in the worker…";
+  $("blend-status").textContent = waitingText(runners.blend, kind === "replay" ? "Replaying: scans go one at a time through movingBlockStream…" : "Computing in the worker…");
   const live = {
     kind: "live",
     blocks: [],
@@ -764,7 +782,7 @@ function blendCode() {
       ...(timed
         ? [
             job.timeSource === "column"
-              ? `const time = Array.from(raw.y${scale === 1 ? "" : `, (t) => t * ${scale}`}); // the CSV's ${s.responseName} column, in seconds`
+              ? `const time = Array.from(raw.y${scale === 1 ? "" : `, (t) => t * ${scale}`}); // the CSV's ${oneLine(s.responseName)} column, in seconds`
               : `const stamps = raw.ids.map((_, i) => Date.parse(raw.source.spectra[raw.sourceRows[i]].timestamp + "Z"));\nconst time = stamps.map((t) => (t - stamps[0]) / 1000); // seconds from the first scan`,
           ]
         : []),
@@ -880,7 +898,7 @@ runners.chart.onChange((runner) => {
 });
 
 async function fitCalibration() {
-  $("cal-text").textContent = "Fitting in the worker…";
+  $("cal-text").textContent = waitingText(runners.chart, "Fitting in the worker…");
   const spec = calibrationSpec();
   chartState.pendingSpec = spec;
   try {
@@ -918,7 +936,7 @@ async function openCalibrationSpectra() {
 
 async function openSequence(source) {
   chartState.sequence = source;
-  $("seq-source").textContent = "Reading…";
+  $("seq-source").textContent = waitingText(runners.chart, "Reading…");
   try {
     const out = await runners.chart.run({ kind: "open", source, order: $("seq-order").value });
     if (chartState.sequence !== source) return;
@@ -961,20 +979,31 @@ async function runChart() {
     $("chart-status").textContent = "Open a sequence first (or use an example).";
     return;
   }
-  $("chart-status").textContent = "Computing in the worker…";
+  $("chart-status").textContent = waitingText(runners.chart, "Computing in the worker…");
+  const job = chartJob();
   try {
-    const out = await runners.chart.run(chartJob());
+    chartState.lastJob = job;
+    const out = await runners.chart.run(job);
     chartState.result = out;
     chartState.calibration = out.calibration;
     say($("cal-text"), calibrationParts(out.calibration));
     showChart(out);
-    $("chart-status").textContent = "Done in a worker.";
+    $("chart-status").textContent = `Done in a worker.${out.mode === "none" ? ` ${noChartWhy(job)}` : ""}`;
   } catch (error) {
     $("chart-status").textContent = errorText(error);
   }
 }
 
 const firstIndex = (flags) => flags.findIndex(Boolean);
+
+/** Why a sequence without references got no EWMA or CUSUM, from what was given. */
+function noChartWhy(job) {
+  const point = Number.isFinite(job.setPoint);
+  const sd = job.processSd > 0;
+  if (point && !sd) return `No EWMA or CUSUM: a set point was given but ${Number.isFinite(job.processSd) ? "a process SD of 0 or less is" : "no process SD is"} not a scale; give the process SD (above 0) too.`;
+  if (!point && sd) return "No EWMA or CUSUM: a process SD was given but no set point; give the set point too.";
+  return "No EWMA or CUSUM: the sequence has no references; give your set point and process SD to chart the predictions.";
+}
 
 function chartSummaryParts(r) {
   const c = r.chart;
@@ -1033,8 +1062,11 @@ function showChart(r) {
   $("chart-target-key").hidden = r.mode !== "process";
   $("chart-ewma-cusum").hidden = !c;
   $("chart-nochart").hidden = Boolean(c);
-  $("chart-nochart").textContent = c ? "" : "No EWMA or CUSUM: without references, give your set point and process SD to chart the predictions. T² and Q below need neither.";
+  $("chart-nochart").textContent = c ? "" : `${noChartWhy(chartState.lastJob ?? {})} T² and Q below need neither.`;
   $("chart-ewma-title").textContent = r.mode === "residual" ? `EWMA of the residuals (${r.calibration.responseUnit || "response units"})` : "EWMA of (prediction − set point) / process SD";
+  $("chart-cusum-title").textContent = r.mode === "residual" ? "CUSUM (in reference SDs: the cross-validated residual SD)" : "CUSUM (in your process SDs)";
+  $("chart-ewma").setAttribute("aria-label", r.mode === "residual" ? "EWMA of the residuals with its limits" : "EWMA of (prediction minus your set point) divided by your process SD, with its limits");
+  $("chart-cusum").setAttribute("aria-label", r.mode === "residual" ? "Two-sided CUSUM of the residuals, in cross-validated residual SDs, with the decision interval" : "Two-sided CUSUM of (prediction minus your set point) in your process SDs, with the decision interval");
   for (const chart of chartCharts) chart.update();
   fillTable(
     $("chart-table"),
@@ -1203,11 +1235,11 @@ function chartCode() {
     ...needsLine([...study.needs, ...(seq?.needs ?? [])]),
     `const pw = await import("./patworks.js");`,
     `await pw.load();`,
-    `// 1) The calibration${c?.analysisName ? ` of ${c.analysisName}` : ""}.`,
+    oneLine(`// 1) The calibration${c?.analysisName ? ` of ${c.analysisName}` : ""}.`),
     ...(study.lines ?? []),
     `const data = study.window(${s.from}, ${s.to});`,
     excluded.length
-      ? `const excluded = ${JSON.stringify(excluded)};\nconst cal = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
+      ? `const excluded = [${excluded.map(codeString).join(", ")}];\nconst cal = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
       : `const cal = data.role("calibration");`,
     `const template = pw.pipeline(${[...calls.map(callCode), model].join(", ")});`,
     `const cv = await pw.crossValidate(template, cal, ${cv});`,
@@ -1312,7 +1344,7 @@ const batchState = { reference: null, batch: null, refSummary: null, batchSummar
 async function openBatch(part, source) {
   const summaryKey = part === "reference" ? "refSummary" : "batchSummary";
   batchState[part] = source;
-  $("batch-source").textContent = "Reading…";
+  $("batch-source").textContent = waitingText(runners.batch, "Reading…");
   try {
     const out = await runners.batch.run({ kind: "open", source });
     if (batchState[part] !== source) return;
@@ -1369,7 +1401,7 @@ async function runBatch() {
     $("batch-status").textContent = "Open the reference spectra and a new batch first (or use the example).";
     return;
   }
-  $("batch-status").textContent = "Computing in the worker…";
+  $("batch-status").textContent = waitingText(runners.batch, "Computing in the worker…");
   try {
     const out = await runners.batch.run(batchJob());
     batchState.result = out;
