@@ -123,6 +123,70 @@ const typed = (what, outcome) => {
   console.log(`    ${outcome === 0 ? "ok  " : "FAIL"} ${what}${outcome === 0 ? "" : `: ${outcome}`}`);
 };
 typed("a model refuses another wavelength axis: AXIS_MISMATCH", await expectError("AXIS_MISMATCH", () => fitted.predict(test.window(1100, 1328))));
+// pw.preprocess: a dataset through preprocessing steps, fitted on the rows given.
+{
+  const window = cal.window(400, 2250);
+  typed("preprocess: steps that are not a list: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.preprocess(window, pw.snv())));
+  typed("preprocess: a model among the steps: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.preprocess(window, [pw.snv(), pw.pls({ components: 2 })])));
+  typed("preprocess: not a dataset: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.preprocess({ X: new Float64Array(4), rows: 2, cols: 2 }, [pw.snv()])));
+  typed("preprocess: an unknown step: INVALID_STEP", await expectError("INVALID_STEP", () => pw.preprocess(window, [{ op: "nonsense" }])));
+  const steps = [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })];
+  const all = pw.preprocess(window, steps);
+  const one = pw.preprocess(window.take([5]), steps);
+  check("preprocess: row-wise steps, one row alone = in the run", maxAbs(one.X, all.X.subarray(5 * all.cols, 6 * all.cols)), 0);
+  // MSC learns its reference (the mean spectrum) from the rows given: x -> (x - a) / b, x ~ a + b mean.
+  const p = window.cols;
+  const mean = new Float64Array(p);
+  for (let i = 0; i < window.rows; i++) for (let j = 0; j < p; j++) mean[j] += window.X[i * p + j] / window.rows;
+  const mm = mean.reduce((t, v) => t + v, 0) / p;
+  const manual = [];
+  for (const i of [0, 17]) {
+    const x = window.X.subarray(i * p, (i + 1) * p);
+    const xm = x.reduce((t, v) => t + v, 0) / p;
+    let sxy = 0;
+    let sxx = 0;
+    for (let j = 0; j < p; j++) (sxy += (mean[j] - mm) * (x[j] - xm)), (sxx += (mean[j] - mm) ** 2);
+    const b = sxy / sxx;
+    const a = xm - b * mm;
+    manual.push(...Array.from(x, (v) => (v - a) / b));
+  }
+  const msc = pw.preprocess(window, [pw.msc()]);
+  check("preprocess: MSC is fitted on the rows given (manual)", maxAbs([...msc.X.subarray(0, p), ...msc.X.subarray(17 * p, 18 * p)], manual), 1e-10);
+  const mscOne = pw.preprocess(window.take([0]), [pw.msc()]);
+  check("preprocess: MSC of one row alone is that row (its own reference)", maxAbs(mscOne.X, window.X.subarray(0, p)), 1e-12);
+  // An axis-changing step: the dataset is on the axis the steps keep.
+  const kept = pw.preprocess(window, [pw.snv(), pw.selectRange({ ranges: [[1000, 1200]] })]);
+  const snvAll = pw.preprocess(window, [pw.snv()]);
+  const first = window.axis.indexOf(1000);
+  check(
+    "preprocess: selectRange keeps 1000-1200 nm (101 points), same values",
+    kept.cols === 101 && kept.axis[0] === 1000 && kept.axis[100] === 1200 && kept.ids.join() === window.ids.join() ? maxAbs(kept.X.subarray(0, 101), snvAll.X.subarray(first, first + 101)) : 1,
+    0,
+  );
+  const none = pw.preprocess(window, []);
+  check("preprocess: no steps gives a copy of the spectra", none.X !== window.X && none.X.buffer !== window.X.buffer ? maxAbs(none.X, window.X) : 1, 0);
+  // Every engine preprocessor it makes is freed.
+  const free = wasm.Preprocessor.prototype.free;
+  let fitted = 0;
+  let freed = 0;
+  const fit = wasm.Preprocessor.fit;
+  wasm.Preprocessor.fit = function (...args) {
+    fitted++;
+    return fit.apply(this, args);
+  };
+  wasm.Preprocessor.prototype.free = function () {
+    freed++;
+    return free.call(this);
+  };
+  try {
+    for (let k = 0; k < 5; k++) pw.preprocess(window.take([k]), steps);
+    await expectError("FLAT_SPECTRUM", () => pw.preprocess(new pw.Dataset({ ...window.take([0]), X: new Float64Array(p).fill(1) }), [pw.snv()]));
+  } finally {
+    wasm.Preprocessor.fit = fit;
+    wasm.Preprocessor.prototype.free = free;
+  }
+  check("preprocess: every engine preprocessor made is freed", fitted === 5 && freed === 5 ? 0 : 1, 0);
+}
 const shifted = new pw.Dataset({ ...test, axis: test.axis.map((v) => v + 2) });
 typed("a shifted axis with the same column count: AXIS_MISMATCH", await expectError("AXIS_MISMATCH", () => fitted.predict(shifted)));
 const flatRow = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k < test.cols ? 1 : v)) });

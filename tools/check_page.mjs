@@ -3603,11 +3603,16 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   const protocols = JSON.parse(readFileSync(join(root, "tools/fixtures/sw_protocols.json"), "utf8"));
   const protocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
   const pageProtocol = Number(readFileSync(join(web, "app.js"), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)[1]);
+  // Every page that registers the worker (app.js, monitor.js, ...) asks for the same protocol.
+  const pageProtocols = listFiles(web)
+    .filter((file) => file.endsWith(".js") && !file.startsWith("pkg/"))
+    .map((file) => [file, readFileSync(join(web, file), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)?.[1]])
+    .filter(([, value]) => value !== undefined);
   const recorded = Object.keys(protocols).filter((k) => /^\d+$/.test(k)).map(Number);
   check(
-    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page asks for that protocol",
-    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol],
-    [true, true, true],
+    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page (and every file declaring OFFLINE_PROTOCOL) asks for that protocol",
+    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol, pageProtocols.filter(([, value]) => Number(value) !== protocol).map(([file]) => file)],
+    [true, true, true, []],
   );
 }
 // A refresh that gets the engine's two modules from different builds (a

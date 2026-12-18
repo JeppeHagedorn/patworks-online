@@ -16,7 +16,8 @@ const PREFIX = "patworks-online:copy:";
 // modules, checked against pkg/build.json. 3: the Sample diagnostics card.
 // 4: the Model checks card. 5: the Preprocessing card (prep-card.js).
 // 6: the Calibration transfer card (transfer-card.js, transfer-worker.js).
-const PROTOCOL = 6;
+// 7: the Monitoring view (monitor.html and its files).
+const PROTOCOL = 7;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -57,6 +58,10 @@ const ASSETS = [
   "bench.js",
   "bench-core.js",
   "bench-worker.js",
+  "monitor.html",
+  "monitor.css",
+  "monitor.js",
+  "monitor-worker.js",
   "manifest.webmanifest",
   "icons/icon-180.png",
   "icons/icon-192.png",
