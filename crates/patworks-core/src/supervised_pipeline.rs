@@ -36,6 +36,9 @@ pub enum Selector {
 pub enum ChainItem {
     Steps(Preprocessing),
     Selector(Selector),
+    /// A step of [`crate::smoothers`] (baselines, smoothers, EISC, OPLEC):
+    /// fitted with the rows' responses, refitted in every training fold.
+    Smoother(crate::smoothers::Smoother),
 }
 
 /// A chain of preprocessing steps and selectors.
@@ -361,6 +364,22 @@ pub fn has_selector(value: &Value) -> bool {
         .is_some_and(|items| items.iter().any(|v| selector_name(v).is_some()))
 }
 
+/// A smoother step of a chain. SpectralBandFeatures is refused there: its
+/// outputs are band measures, not variables of the input (fit it alone).
+fn smoother_item(item: &Value) -> Result<crate::smoothers::Smoother> {
+    let step = crate::smoothers::Smoother::from_json(item)?;
+    if matches!(
+        step,
+        crate::smoothers::Smoother::SpectralBandFeatures { .. }
+    ) {
+        return Err(Error::new(
+            "patworks:preprocessing:InvalidOption",
+            "SpectralBandFeatures turns spectra into band measures, so it cannot be a step of this pipeline; fit it on its own (pw.spectralBandFeatures).",
+        ));
+    }
+    Ok(step)
+}
+
 /// What a fitted selector chose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectorFit {
@@ -382,6 +401,7 @@ pub struct SelectorFit {
 enum FittedItem {
     Steps(FittedPreprocessing),
     Mask(Vec<usize>),
+    Smoother(crate::smoothers::FittedSmoother),
 }
 
 /// A fitted chain.
@@ -407,6 +427,19 @@ impl Chain {
         let mut chain = Chain::default();
         let mut pending: Vec<Step> = Vec::new();
         for item in items {
+            // ---- smoothers (crate::smoothers): their own chain items.
+            if crate::smoothers::step_name(item).is_some() {
+                if !pending.is_empty() {
+                    chain
+                        .items
+                        .push(ChainItem::Steps(Preprocessing::new(std::mem::take(
+                            &mut pending,
+                        ))));
+                }
+                chain.items.push(ChainItem::Smoother(smoother_item(item)?));
+                continue;
+            }
+            // ---- end smoothers
             if selector_name(item).is_some() {
                 if !pending.is_empty() {
                     chain
@@ -437,6 +470,7 @@ impl Chain {
             match item {
                 ChainItem::Steps(p) => out.extend(p.steps.iter().map(Step::to_json)),
                 ChainItem::Selector(s) => out.push(s.to_json()),
+                ChainItem::Smoother(s) => out.push(s.to_json()),
             }
         }
         Value::Array(out)
@@ -473,6 +507,15 @@ impl Chain {
                     kept = fitted.kept.iter().map(|c| kept[*c]).collect();
                     current_axis = fitted.axis.clone();
                     items.push(FittedItem::Steps(fitted));
+                    current = Some(out);
+                }
+                ChainItem::Smoother(s) => {
+                    let fitted = s.fit(input, Some(y), current_axis.as_deref())?;
+                    let out = fitted.transform(input)?;
+                    let positions = fitted.kept().expect("chain smoothers keep input columns");
+                    kept = positions.iter().map(|&j| kept[j]).collect();
+                    current_axis = current_axis.map(|a| positions.iter().map(|&j| a[j]).collect());
+                    items.push(FittedItem::Smoother(fitted));
                     current = Some(out);
                 }
                 ChainItem::Selector(s) => {
@@ -549,6 +592,7 @@ impl FittedChain {
             let input = current.as_ref().unwrap_or(x);
             current = Some(match item {
                 FittedItem::Steps(f) => f.transform(input)?,
+                FittedItem::Smoother(f) => f.transform(input)?,
                 FittedItem::Mask(positions) => {
                     let all: Vec<usize> = (0..input.rows).collect();
                     gather(input, &all, positions)

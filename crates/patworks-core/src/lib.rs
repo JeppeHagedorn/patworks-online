@@ -44,6 +44,7 @@
 //! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
+//! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 
 pub mod align;
@@ -85,6 +86,7 @@ pub mod regression_statistics;
 pub mod sample_diagnostics;
 pub mod search;
 pub mod selection;
+pub mod smoothers;
 pub mod snv;
 pub mod sort;
 pub mod specfun;
