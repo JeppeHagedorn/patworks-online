@@ -109,7 +109,13 @@ full: the default chain, and the first card's heaviest chains (AsLS, EMSC
 or RNV, an SG or NW derivative and a scaling), keep the five slots in one
 row from 1024 px (iPad landscape) up, the card as tall as with four slots;
 on an iPad in portrait the default chain now takes one row instead of two.
-Chains with options in three or more slots at once may take a second row.
+Chains with options in three or more slots at once may take a second row
+(at most three in portrait). Because the blocks wrap as wholes, choosing a
+method with options can move that block, or the blocks after it, to the
+next row and the rest of the page down by one row (about 70 px), most often
+in portrait (on an iPad Mini portrait from one row for SNV to two or three
+for a chain with options in most slots). A fixed grid would avoid that only
+by always taking the larger height.
 The line under the card names the steps in order and the model, which steps
 are refitted in every cross-validation fold, and what a step refuses: SNV,
 MSC, EMSC and min–max range normalisation refuse flat spectra, vector
@@ -121,14 +127,29 @@ is SNV alone, as before.
 
 Band and peak positions are axis values of the window the model uses. The
 card starts them inside the window (a band over its middle tenth, the point
-in its middle) and puts a typed value on the nearest axis value of the
-window. A band or point outside the window is never moved: when the window
-changes so that it no longer holds them (or a link or file names one), the
-page does not fit, keeps the model on screen, marks the band or point fields
-and says why in the error box and under the card ("The normalisation band
-1100–1300 nm reaches outside the window (1200–2250 nm): choose a band inside
-the window, or widen the window."); a window that holds them fits again. A
-link that opens with one starts with SNV and PLS and says why. Excluded
+in its middle), again in another study (the positions of one study are not
+carried to another), and when Band or Peak is chosen anew while the
+remembered ones lie outside the window. A typed value goes, once the field
+is left or Enter pressed, to the nearest axis value of the window; a start
+beyond the end (or an end below the start) swaps the two; the fields then
+show exactly the band or point the model uses, and the line under the card
+says what was changed ("1001 nm is not a value of the axis; the nearest,
+1000 nm, is used. The two ends were swapped so that from is below to:
+1000–1100 nm."). Positions have four decimals at most: an axis value with
+more (such as 400.00004) is written rounded outwards, a band start down, its
+end up, a point to the nearest (400, 2250.0001), which names the same
+variables for any axis step above 0.0002; one unit of the fourth decimal
+beyond the window is therefore allowed, and the line under the card says
+when a value was written so. Only the band and point fields change the
+band and the point: a band or point outside the window is never moved, by
+a change of the window or of another slot. When the window no longer holds
+them (or a link or file names one outside it), the page does not fit, keeps
+the model on screen, marks the band or point fields and says why in the
+error box and under the card ("The normalisation band 1100–1300 nm reaches
+outside the window (1200–2250 nm): choose a band inside the window, or
+widen the window."); a window that holds them fits again. A link that opens
+with one starts with SNV and PLS and says why; a saved file with one is not
+opened, and the status line says why. Excluded
 variables (*Curation*) inside the band still count for the normalisation,
 as they are taken out after it.
 

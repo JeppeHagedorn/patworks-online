@@ -4820,6 +4820,12 @@ await broken.close();
     // (The lowest RMSECV is SNV with Whittaker smoothing, the last chain.)
     [false, "SNV, 1st derivative (SG 15, order 2) (in use)", true, false],
   );
+  const lowestRow = gridApi.reduce((a, b) => (b[2] < a[2] ? b : a));
+  check(
+    "checks: the row with the lowest RMSECV of all is marked · lowest, and only it (on beer: SNV with Whittaker smoothing)",
+    [lowestRow[0], await mc.locator("#grid-table td:first-child", { hasText: "· lowest" }).allTextContents()],
+    [8, ["SNV, smoothing (Whittaker, λ by GCV per spectrum) · lowest"]],
+  );
   // While a newer fit is pending, nothing may be applied; an LV-only change leaves the comparison current.
   const pendingButtons = await mc.evaluate(() => {
     const lv = document.getElementById("lv");
@@ -5210,6 +5216,30 @@ await broken.close();
   await ls.fill("#pre-band-end", "1101.2");
   await ls.locator("#pre-band-end").press("Tab");
   check("prep later: typed band ends snap to axis values and come in order", [await token(), await ls.inputValue("#pre-band-start"), await ls.inputValue("#pre-band-end")], ["linear>band(1102,1300)>whittaker(cv,cal)", "1102", "1300"]);
+  // The fields show exactly the token's values once an edit is done, and the line under the card says what was changed.
+  const fields = () => ls.evaluate(() => [globalThis.patworksPage.state().preprocess, document.getElementById("pre-band-start").value, document.getElementById("pre-band-end").value, document.getElementById("prep-summary").textContent]);
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("band(1100,1300)")}`);
+  await ls.fill("#pre-band-end", "1001");
+  await ls.locator("#pre-band-end").press("Enter");
+  const endFirst = await fields();
+  check(
+    "prep later: typing the end first, below the start (1001, Enter): the ends swap and snap, the fields show the token's band, the line says so",
+    [endFirst[0], endFirst[1], endFirst[2], /1001 nm is not a value of the axis; the nearest, 1000 nm, is used\. The two ends were swapped so that from is below to: 1000–1100 nm\.$/.test(endFirst[3])],
+    ["band(1000,1100)", "1000", "1100", true],
+  );
+  await ls.fill("#pre-band-start", "1500");
+  await ls.locator("#pre-band-end").tap();
+  const startBeyond = await fields();
+  check("prep later: typing a start beyond the end, then tapping the end field: the fields read the swapped band at once", startBeyond.slice(0, 3), ["band(1100,1500)", "1100", "1500"]);
+  await ls.locator("#tile-rmsecv").tap();
+  await ls.fill("#pre-band-start", "0");
+  await ls.locator("#pre-band-start").press("Enter");
+  const snapped = await fields();
+  check(
+    "prep later: a typed 0 (outside the window) snaps to the window's first wavelength, shown in the field while it still has the focus",
+    [snapped[0], snapped[1], await ls.evaluate(() => document.activeElement.id), /0 nm is outside the window \(400–2250 nm\); its nearest end, 400 nm, is used\.$/.test(snapped[3])],
+    ["band(400,1500)", "400", "pre-band-start", true],
+  );
   check(
     "prep later: every control of the card is at least 44 px tall on an iPad, with a label",
     await ls.evaluate(() =>
@@ -5268,6 +5298,12 @@ await broken.close();
   // Save and open: version 4 (the first card's page refuses it), every setting back, every prediction the same.
   await ready(`${origin}/?lv=4&pre=${encodeURIComponent("median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale")}`);
   const laterFile = await saveFile();
+  const openLater = async (json, name) => {
+    await ls.setInputFiles("#analysis-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)) });
+    await ls.waitForFunction((n) => document.getElementById("file-status").textContent.includes(n), name);
+    await idle(ls);
+    return ls.textContent("#file-status");
+  };
   await ready(`${origin}/?lv=4&pre=${encodeURIComponent("asls(1e5,0.01)>snv")}`);
   const cardFile = await saveFile();
   check("prep later: a file with a later step is version 4; one with only the first card's steps stays version 3", [laterFile.version, laterFile.settings.preprocess, cardFile.version], [4, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", 3]);
@@ -5298,7 +5334,31 @@ await broken.close();
   );
   await ls.fill("#window-from", "1000");
   await ls.locator("#window-from").press("Tab");
+  // A refused band or point is never moved by a change elsewhere on the card.
+  await ls.fill("#window-from", "1200");
+  await ls.locator("#window-from").press("Tab");
+  await ls.selectOption("#pre-scaling", "pareto");
+  check(
+    "prep later: with the band refused, another slot's change keeps the band as it is (still refused, the reason shown)",
+    [await token(), await ls.isVisible("#error"), /^Not fitted: The normalisation band 1100–1300 nm reaches outside/.test(await ls.textContent("#prep-summary"))],
+    ["median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>pareto", true, true],
+  );
+  await ls.selectOption("#pre-scaling", "autoscale");
+  await ls.fill("#window-from", "1000");
+  await ls.locator("#window-from").press("Tab");
   check("prep later: a window that holds the band fits it again; the marks go", await ls.evaluate(() => [document.getElementById("error").hidden, document.getElementById("pre-band-start").hasAttribute("aria-invalid"), /^Median spike filter/.test(document.getElementById("prep-summary").textContent), globalThis.patworksPage.state().from]), [true, false, true, 1000]);
+  // A saved file whose band lies outside its window: refused, saying why.
+  const outsideFile = await openLater({ ...laterFile, settings: { ...laterFile.settings, from: 1200 } }, "outside.json");
+  check(
+    "prep later: a saved file whose band lies outside its window is not opened, and the status line says why",
+    [/^outside\.json: its settings could not be fitted \(The normalisation band 1100–1300 nm reaches outside the window \(1200–2250 nm\)/.test(outsideFile), await token()],
+    [true, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale"],
+  );
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("peak(1150)")}`);
+  await ls.fill("#window-from", "1200");
+  await ls.locator("#window-from").press("Tab");
+  await ls.selectOption("#pre-filter", "sg1");
+  check("prep later: a refused peak stays where it was when a derivative is chosen", [await token(), await ls.isVisible("#error"), await ls.inputValue("#pre-peak-point")], ["peak(1150)>sg(15,2,1)", true, "1150"]);
   await ready(`${origin}/?lv=4&pre=${encodeURIComponent("peak(300)")}`);
   check(
     "prep later: a link with a peak outside the spectra starts with SNV and says why",
@@ -5311,6 +5371,53 @@ await broken.close();
   }
   await ready(`${origin}/?lv=4&pre=${encodeURIComponent("median(05)>peak(1200.50)")}`);
   check("prep later: a link with median(05)>peak(1200.50) is kept canonical", await token(), "median(5)>peak(1200.5)");
+
+  // Another study: the band and point remembered from beer do not carry over
+  // (an axis 5400-7250); an axis with five decimals (beer's + 0.00004 nm):
+  // the window's edges and written positions fit, the numbers equal the API.
+  const [example] = await Promise.all([ls.waitForEvent("download"), ls.locator("#script-example").tap()]);
+  const exampleRows = (await readFile(await example.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+  const shiftedCsv = (shift) => {
+    const rows = exampleRows.map((row) => row.slice());
+    const first = rows[0].findIndex((cell) => /^\d/.test(cell));
+    rows[0] = rows[0].map((cell, i) => (i >= first ? String(Number(cell) + shift) : cell));
+    return Buffer.from(rows.map((row) => row.join(",")).join("\n"));
+  };
+  await ready(`${origin}/?lv=4`);
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.selectOption("#pre-scatter", "peak");
+  await ls.selectOption("#pre-scatter", "snv");
+  await ls.setInputFiles("#spectra-open", { name: "shifted.csv", mimeType: "text/csv", buffer: shiftedCsv(5000) });
+  await ls.waitForFunction(() => /^Opened shifted\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.selectOption("#pre-scatter", "band");
+  const bandThere = [await token(), await ls.isHidden("#error")];
+  await ls.selectOption("#pre-scatter", "peak");
+  check("prep later: in another study (5400–7250) Band and Peak start from its window, not from beer's", [...bandThere, await token(), await ls.isHidden("#error")], ["band(6232,6418)", true, "peak(6326)", true]);
+  await ls.setInputFiles("#spectra-open", { name: "fine.csv", mimeType: "text/csv", buffer: shiftedCsv(0.00004) });
+  await ls.waitForFunction(() => /^Opened fine\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.fill("#pre-band-start", "0");
+  await ls.locator("#pre-band-start").press("Enter");
+  await ls.fill("#pre-band-end", "3000");
+  await ls.locator("#pre-band-end").press("Enter");
+  const fineState = [await token(), await ls.isHidden("#error"), await ls.inputValue("#pre-band-end"), /is written 2250\.0001 \(four decimals\); the band holds the same variables\./.test(await ls.textContent("#prep-summary"))];
+  const fineGap = await ls.evaluate(async (csv) => {
+    const pw = await import("./patworks.js");
+    await pw.load();
+    const data = pw.datasets.fromCSV(csv);
+    const axis = data.axis;
+    const page = globalThis.patworksPage.numbers();
+    const template = pw.pipeline(pw.bandNormalize({ start: axis[0], end: axis[axis.length - 1] }), pw.pls({ components: page.lv, scale: false }));
+    const cv = await pw.crossValidate(template, data.role("calibration"), { method: "venetian", folds: 5 });
+    return Math.max(Math.abs(cv.rmse - page.rmsecv), ...cv.predictions.values.map((v, i) => Math.abs(v - page.outOfFold[i])));
+  }, shiftedCsv(0.00004).toString("utf8"));
+  check(
+    "prep later: an axis with five decimals: the window's edges are written 400 and 2250.0001 and fit; the numbers equal the API with the exact axis values (≤ 1e-9)",
+    [...fineState, fineGap <= 1e-9],
+    ["band(400,2250.0001)", true, "2250.0001", true, true],
+  );
 
   // Blind mode: the log names the later steps, and their keys are their tokens.
   await ready(`${origin}/?blind=1&lv=3&pre=${encodeURIComponent("hampel(7,3)>snv>whittaker(gcv)")}`);
@@ -5338,6 +5445,18 @@ await broken.close();
     const p = await context.newPage();
     p.on("pageerror", (error) => errors.push(`prep layout: ${error.message}`));
     const chainsHere = name.endsWith("portrait") ? ["snv", "detrend(2)>snv"] : ["snv", "asls(1e5,0.01)>emsc(2)>sg(51,4,1)>autoscale", "asls(1e5,0.001)>rnv(25)>nw(31,31,2)>pareto", "hampel(7,3)>snv>whittaker(gcv,cal)"];
+    // Portrait: a heavy chain takes at most three rows, without sideways scrolling, every control 44 px.
+    if (name.endsWith("portrait")) {
+      await p.goto(`${origin}/?lv=4&pre=${encodeURIComponent("hampel(7,3)>asls(1e5,0.01)>band(1100,1300)>sg(15,2,1)>autoscale")}`);
+      await p.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+      await idle(p);
+      const heavy = await p.evaluate(() => {
+        const slots = [...document.querySelectorAll(".prep-slot")].map((s) => s.getBoundingClientRect());
+        const small = [...document.querySelectorAll("#prep-card select, #prep-card input")].filter((c) => c.offsetParent !== null && c.getBoundingClientRect().height < 44);
+        return [new Set(slots.map((r) => Math.round(r.top))).size <= 3, document.documentElement.scrollWidth <= innerWidth, small.length];
+      });
+      if (JSON.stringify(heavy) !== JSON.stringify([true, true, 0])) rows.push([name, "heavy", ...heavy, "rows<=3, no sideways, 44 px"]);
+    }
     for (const chain of chainsHere) {
       await p.goto(`${origin}/?lv=4&pre=${encodeURIComponent(chain)}`);
       await p.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
@@ -5350,7 +5469,7 @@ await broken.close();
     }
     await context.close();
   }
-  check("prep later layout: five slots in one row, 63 px high, no sideways scrolling (iPad landscape: default and the first card's heaviest chains; portrait: default)", rows.filter((r) => r[2] !== 1 || !r[3] || !r[4]), []);
+  check("prep later layout: five slots in one row, 63 px high, no sideways scrolling (iPad landscape: default and the first card's heaviest chains; portrait: default); a heavy chain in portrait in at most three rows", rows.filter((r) => r[1] === "heavy" || r[2] !== 1 || !r[3] || !r[4]), []);
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);

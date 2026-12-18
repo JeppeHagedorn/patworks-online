@@ -134,7 +134,11 @@ const rows = (flat, count, width) =>
 //
 // Band and peak positions are axis values (nm on beer) checked against the
 // window the model uses (preprocessAxisProblem): a band or point outside
-// it is refused with that message, not moved.
+// it is refused with that message, not moved. They have four decimals at
+// most; an axis value with more is written rounded outwards (a band start
+// down, its end up, a point to the nearest), which names the same variables
+// for axis steps above 0.0002, so one unit of the fourth decimal beyond the
+// window is allowed.
 //
 // Every token of the first grammar ("none", "snv", "msc", "sg(w,2,d)" with
 // d 1-2, a scatter correction then a derivative) and of the first card
@@ -163,7 +167,7 @@ export const PREPROCESS_CHOICES = Object.freeze({
   positionDecimals: 4,
 });
 const C = PREPROCESS_CHOICES;
-/** Longer tokens are refused: the longest canonical one has under 100 characters (95 with every slot at its longest). */
+/** Longer tokens are refused: the longest canonical one has 89 characters (every slot at its longest). */
 export const MAX_PREPROCESS_LENGTH = 100;
 const SLOTS = ["spikes", "baseline", "scatter", "filter", "scaling"];
 const odd = (v, [low, high]) => Number.isInteger(v) && v % 2 === 1 && v >= low && v <= high;
@@ -505,12 +509,17 @@ export function preprocessAxisProblem(token, axis, unit = "") {
   }
   const u = unit ? ` ${unit}` : "";
   const window = `the window (${formatPosition(low)}–${formatPosition(high)}${u})`;
+  // Positions have four decimals at most: an axis value with more is written
+  // rounded outwards (the card does so), so one unit of the fourth decimal
+  // beyond the window still names its edge variable (the engine allows half
+  // an axis step).
+  const tolerance = 10 ** -C.positionDecimals * (1 + 1e-6); // (and a little for rounding)
   if (s.method === "peak") {
-    return s.point < low || s.point > high
+    return s.point < low - tolerance || s.point > high + tolerance
       ? `The peak normalisation point, ${s.point}${u}, lies outside ${window}: choose a point inside the window, or widen the window.`
       : null;
   }
-  if (s.start < low || s.end > high) {
+  if (s.start < low - tolerance || s.end > high + tolerance) {
     return `The normalisation band ${s.start}–${s.end}${u} reaches outside ${window}: choose a band inside the window, or widen the window.`;
   }
   if (!Array.prototype.some.call(axis, (v) => v >= s.start && v <= s.end)) {

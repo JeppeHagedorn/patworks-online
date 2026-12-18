@@ -1819,6 +1819,51 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     refused = String(error.message);
   }
   check("later steps: analyze refuses a band outside its window with that reason", /^The normalisation band 1000–1300 reaches outside the window \(1100–1800\)/.test(refused) ? 0 : 1, 0);
+  // An axis with more than four decimals (beer's + 0.00004 nm): the card
+  // writes a band start rounded down, its end rounded up and a point to the
+  // nearest, so the window's edge values are accepted (one unit of the
+  // fourth decimal beyond is allowed, no more), and the band holds exactly
+  // the variables meant: the same output as the exact axis values.
+  {
+    const fine = Float64Array.from(study.axis, (v) => v + 0.00004);
+    const edges = [
+      ["band(400,2250.0001)", null],
+      ["band(1232,1418.0001)", null],
+      ["peak(400)", null],
+      ["peak(2250)", null],
+      ["band(399.9999,500)", /reaches outside/],
+      ["band(399.9998,500)", /reaches outside/],
+      ["band(400,2250.0002)", /reaches outside/],
+      ["peak(399.9998)", /lies outside/],
+    ];
+    const edgeBad = edges.filter(([t, want]) => {
+      const got = A.preprocessAxisProblem(t, fine, "nm");
+      return want ? !want.test(got ?? "") : got !== null;
+    });
+    const fineStudy = { ...study, axis: fine };
+    let runs = "ok";
+    try {
+      A.analyze(wasm, fineStudy, { first: 0, last: 926, preprocess: "band(400,2250.0001)", cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: 4, pcaComponents: 6 });
+    } catch (error) {
+      runs = String(error.message);
+    }
+    const out = (steps) => {
+      const pre = wasm.Preprocessor.fit(JSON.stringify(steps), study.cal.X.data, 40, 926, fine);
+      const values = Array.from(pre.transformed);
+      pre.free();
+      return values;
+    };
+    const exact = out([{ step: "BandNormalizer", Start: fine[416], End: fine[509] }]);
+    const written = out(A.preprocessSteps("band(1232,1418.0001)"));
+    const pointExact = out([{ step: "PeakNormalizer", Point: fine[463] }]);
+    const pointWritten = out(A.preprocessSteps("peak(1326)"));
+    check(
+      `later steps: a 5-decimal axis: ${edges.length} edge positions, the window's edges fit, and written positions select the same variables as the exact axis values`,
+      edgeBad.length + (runs === "ok" ? 0 : 1) + maxAbs(written, exact) + maxAbs(pointWritten, pointExact),
+      0,
+    );
+    if (edgeBad.length || runs !== "ok") console.log("      differ:", edgeBad.map(([t]) => t), runs);
+  }
 
   // The page's numbers against patworks.js, for each later step and some chains.
   const cal = beer.role("calibration");

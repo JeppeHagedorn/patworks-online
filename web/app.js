@@ -3137,9 +3137,11 @@ async function openAnalysis(file) {
     updateCuration();
   };
   if (!fitted) {
-    // The saved settings could not be fitted: go back to what was on screen.
+    // The saved settings could not be fitted: go back to what was on screen
+    // (saying why when a band or peak normalisation lies outside the window).
+    const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
     await revert();
-    status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
+    status.textContent = `${file.name}: its settings could not be fitted${outside ? ` (${outside.replace(/\.$/, "")})` : ""}, so nothing was changed.`;
     return;
   }
   // The changes this file makes to the curation, one log entry each (and
@@ -3720,7 +3722,7 @@ function showModelLabels() {
 /** The window the settings name, for the Preprocessing card: its axis values and unit (band and peak positions). */
 function windowContext() {
   const [a, b] = [nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to)];
-  return { axis: study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), unit: info().axisUnit ?? "" };
+  return { axis: study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), unit: info().axisUnit ?? "", study: info().key };
 }
 
 function syncControls() {

@@ -14,7 +14,9 @@ const EMPTY = () => ({ spikes: null, baseline: null, scatter: null, filter: null
 
 // The options a slot remembers while another method is chosen, so that
 // switching away and back keeps them (and the defaults a first choice gets).
-// Band and peak positions start from the window the first time (null).
+// Band and peak positions ({ start, end } or { point }, with the study they
+// were set for) start from the window the first time (null), and again in
+// another study; only their own fields change them.
 const memory = {
   hampel: { window: 7, threshold: 3 },
   median: { window: 5 },
@@ -33,8 +35,12 @@ const memory = {
   mean: { window: 5 },
 };
 
-// The window the model uses: () => { axis, unit } (set by attachPreprocessingCard).
-let windowOf = () => ({ axis: null, unit: "" });
+// The window the model uses: () => { axis, unit, study } (set by attachPreprocessingCard).
+let windowOf = () => ({ axis: null, unit: "", study: null });
+// What the last edit of a band or peak field did to the value typed (snapped
+// to an axis value, ends swapped, written with four decimals), shown under
+// the card while that token is the chain: { token, text }.
+let note = null;
 
 function fill(id, values, label = String) {
   const select = $(id);
@@ -87,46 +93,98 @@ function windowValues() {
   return axis?.length ? Float64Array.from(axis).sort() : new Float64Array(0);
 }
 
-/** A position the grammar accepts: four decimals at most, inside its bound. */
-const tidy = (value) => {
-  const rounded = Number(value.toFixed(C.positionDecimals)) + 0;
-  return Math.max(-C.positionLimit + 1, Math.min(C.positionLimit - 1, rounded));
-};
-
 /**
- * A typed band end or peak point: the axis value of the window nearest to
- * it (so a typed value outside the window comes back inside it); an empty
- * or unreadable field keeps `fallback`.
+ * An axis value as the grammar writes it (four decimals at most): the value
+ * itself when it has no more decimals, else rounded down for a band start,
+ * up for a band end and to the nearest for a peak point, so that the band
+ * still holds exactly the variables meant (for axis steps above 0.0002, the
+ * tolerance preprocessAxisProblem and the engine allow).
  */
-function position(id, fallback) {
-  const typed = $(id).value.trim();
-  const value = typed === "" ? NaN : Number(typed);
-  if (!Number.isFinite(value)) return fallback;
+function written(value, role) {
+  const four = (v) => Number(v.toFixed(C.positionDecimals)) + 0;
+  let rounded = four(value);
+  if (role === "start" && rounded > value) rounded = four(rounded - 10 ** -C.positionDecimals);
+  if (role === "end" && rounded < value) rounded = four(rounded + 10 ** -C.positionDecimals);
+  return Math.max(-C.positionLimit + 1, Math.min(C.positionLimit - 1, rounded));
+}
+
+/** The axis value of the window nearest `value`. */
+function nearestAxisValue(value) {
   const axis = windowValues();
-  if (!axis.length) return tidy(value);
   let best = axis[0];
   for (const v of axis) if (Math.abs(v - value) < Math.abs(best - value)) best = v;
-  return tidy(best);
+  return best;
 }
 
 /** First positions for the window: a band over its middle tenth, the point in its middle. */
 function defaultPositions() {
   const axis = windowValues();
-  if (!axis.length) return { band: { start: 0, end: 1 }, peak: { point: 0 } };
-  const at = (fraction) => tidy(axis[Math.round(fraction * (axis.length - 1))]);
-  const start = at(0.45);
-  const end = at(0.55) > start ? at(0.55) : tidy(axis[axis.length - 1]);
-  return { band: { start, end }, peak: { point: at(0.5) } };
+  const study = windowOf().study ?? null;
+  if (!axis.length) return { band: { start: 0, end: 1, study }, peak: { point: 0, study } };
+  const at = (fraction) => axis[Math.round(fraction * (axis.length - 1))];
+  let [start, end] = [at(0.45), at(0.55)];
+  if (!(end > start)) end = axis[axis.length - 1];
+  return { band: { start: written(start, "start"), end: written(end, "end"), study }, peak: { point: written(at(0.5), "point"), study } };
 }
 
-/** The band typed: both ends on the window's axis, start below end. */
-function bandTyped() {
-  memory.band ??= defaultPositions().band;
-  let start = position("pre-band-start", memory.band.start);
-  let end = position("pre-band-end", memory.band.end);
-  if (start > end) [start, end] = [end, start];
-  if (start === end) ({ start, end } = memory.band.start < memory.band.end ? memory.band : defaultPositions().band);
-  return { start, end };
+/** The remembered band and peak, or the window's first ones when there are none for this study. */
+function remembered(kind) {
+  if (!memory[kind] || memory[kind].study !== (windowOf().study ?? null)) memory[kind] = defaultPositions()[kind];
+  return memory[kind];
+}
+
+/** Whether a remembered band or peak lies outside the window (then a fresh choice of it starts from the window). */
+function outsideWindow(kind) {
+  const m = memory[kind];
+  const token = kind === "band" ? `band(${m.start},${m.end})` : `peak(${m.point})`;
+  return preprocessAxisProblem(token, windowOf().axis) !== null;
+}
+
+/** The band and point fields show exactly what the chain uses. */
+function showPositions() {
+  if (memory.band) [$("pre-band-start").value, $("pre-band-end").value] = [String(memory.band.start), String(memory.band.end)];
+  if (memory.peak) $("pre-peak-point").value = String(memory.peak.point);
+}
+
+/**
+ * A band or peak field was edited (change, Enter or leaving it): the value
+ * typed goes to the nearest axis value of the window, written as the grammar
+ * writes it; a band start beyond its end swaps the two. The other end stays
+ * as it was. Returns the words for what was changed, or "" (nothing to say),
+ * or null when the field is not readable (it shows the value in use again).
+ */
+function editPosition(id) {
+  const typed = $(id).value.trim();
+  const value = typed === "" ? NaN : Number(typed);
+  if (!Number.isFinite(value) || !windowValues().length) return null;
+  const { unit } = windowOf();
+  const u = unit ? ` ${unit}` : "";
+  const axisValue = nearestAxisValue(value);
+  const said = [];
+  const axis = windowValues();
+  const [low, high] = [axis[0], axis[axis.length - 1]];
+  if (value < low || value > high) said.push(`${typed}${u} is outside the window (${low}–${high}${u}); its nearest end, ${axisValue}${u}, is used.`);
+  else if (Math.abs(axisValue - value) > 1e-9 * Math.max(1, Math.abs(value))) said.push(`${typed}${u} is not a value of the axis; the nearest, ${axisValue}${u}, is used.`);
+  if (id === "pre-peak-point") {
+    const point = written(axisValue, "point");
+    if (point !== axisValue) said.push(`${axisValue}${u} is written ${point} (four decimals); the same variable.`);
+    memory.peak = { point, study: windowOf().study ?? null };
+    return said.join(" ");
+  }
+  const band = remembered("band");
+  const editedStart = id === "pre-band-start";
+  const other = editedStart ? band.end : band.start;
+  let [first, last] = editedStart ? [axisValue, other] : [other, axisValue];
+  const swapped = first > last;
+  if (swapped) [first, last] = [last, first];
+  const start = first === axisValue ? written(axisValue, "start") : first;
+  const end = last === axisValue ? written(axisValue, "end") : last;
+  if (!(start < end)) return null; // a band of one point: the edit is undone
+  if (swapped) said.push(`The two ends were swapped so that from is below to: ${start}–${end}${u}.`);
+  const kept = first === axisValue ? start : end;
+  if (kept !== axisValue) said.push(`${axisValue}${u} is written ${kept} (four decimals); the band holds the same variables.`);
+  memory.band = { start, end, study: band.study };
+  return said.join(" ");
 }
 
 /** The chain the card shows, read from its controls (and remembered). */
@@ -152,13 +210,10 @@ function readCard() {
   else if (scatter === "emsc") chain.scatter = { method: "emsc", order: (memory.emsc.order = number("pre-emsc-order")) };
   else if (scatter === "rnv") chain.scatter = { method: "rnv", percentile: (memory.rnv.percentile = number("pre-rnv-percentile")) };
   else if (scatter === "band") {
-    memory.band = bandTyped();
-    chain.scatter = { method: "band", ...memory.band };
-  } else if (scatter === "peak") {
-    memory.peak ??= defaultPositions().peak;
-    memory.peak = { point: position("pre-peak-point", memory.peak.point) };
-    chain.scatter = { method: "peak", ...memory.peak };
-  } else if (scatter === "vector") chain.scatter = { method: "vector", norm: (memory.vector.norm = number("pre-vector-norm")) };
+    // Never moved here: only the band's own fields change it (editPosition).
+    const { start, end } = remembered("band");
+    chain.scatter = { method: "band", start, end };
+  } else if (scatter === "peak") chain.scatter = { method: "peak", point: remembered("peak").point }; else if (scatter === "vector") chain.scatter = { method: "vector", norm: (memory.vector.norm = number("pre-vector-norm")) };
   else if (scatter === "range") chain.scatter = { method: "range", to: (memory.range.to = $("pre-range-to").value) };
   const filter = $("pre-filter").value;
   const derivative = Number(filter.slice(2));
@@ -196,8 +251,8 @@ export function showPreprocessing(token, model = "pls", where = windowOf()) {
   const s = chain.scatter;
   if (s?.method === "emsc") memory.emsc.order = s.order;
   if (s?.method === "rnv") memory.rnv.percentile = s.percentile;
-  if (s?.method === "band") memory.band = { start: s.start, end: s.end };
-  if (s?.method === "peak") memory.peak = { point: s.point };
+  if (s?.method === "band") memory.band = { start: s.start, end: s.end, study: where?.study ?? null };
+  if (s?.method === "peak") memory.peak = { point: s.point, study: where?.study ?? null };
   if (s?.method === "vector") memory.vector.norm = s.norm;
   if (s?.method === "range") memory.range.to = s.to;
   const f = chain.filter;
@@ -217,12 +272,15 @@ export function showPreprocessing(token, model = "pls", where = windowOf()) {
   $("pre-asls-p").value = String(memory.asls.p);
   $("pre-emsc-order").value = String(memory.emsc.order);
   $("pre-rnv-percentile").value = String(memory.rnv.percentile);
-  const positions = memory.band && memory.peak ? null : defaultPositions();
-  // Never overwrite a field being typed in (a refit can finish meanwhile).
+  // Never overwrite a field being typed in (a refit can finish meanwhile);
+  // an edit that is done shows its value at once (editPosition).
   const put = (id, value) => document.activeElement !== $(id) && ($(id).value = String(value));
-  put("pre-band-start", (memory.band ?? positions.band).start);
-  put("pre-band-end", (memory.band ?? positions.band).end);
-  put("pre-peak-point", (memory.peak ?? positions.peak).point);
+  const study = where?.study ?? null;
+  const band = memory.band?.study === study ? memory.band : defaultPositions().band;
+  const peak = memory.peak?.study === study ? memory.peak : defaultPositions().peak;
+  put("pre-band-start", band.start);
+  put("pre-band-end", band.end);
+  put("pre-peak-point", peak.point);
   $("pre-vector-norm").value = String(memory.vector.norm);
   $("pre-range-to").value = memory.range.to;
   put("sg-window", memory.sg.window);
@@ -240,7 +298,8 @@ export function showPreprocessing(token, model = "pls", where = windowOf()) {
     else $(id).removeAttribute("aria-invalid");
   }
   $("prep-card").classList.toggle("prep-invalid", Boolean(problem));
-  $("prep-summary").textContent = problem ? `Not fitted: ${problem}` : chainSummary(token, model, where?.unit ?? "");
+  const said = note?.token === token && note.text ? ` ${note.text}` : "";
+  $("prep-summary").textContent = problem ? `Not fitted: ${problem}` : `${chainSummary(token, model, where?.unit ?? "")}${said}`;
 }
 
 const MODEL_WORDS = { pls: "PLS", pcr: "PCR" };
@@ -331,14 +390,34 @@ export function attachPreprocessingCard(onChange, where = null) {
     const method = $("pre-spikes").value;
     if (method !== "none") $("pre-spike-window").value = String(memory[method].window);
   });
+  // Choosing Band or Peak again: a remembered band or point outside the
+  // window (or of another study) starts from the window instead.
+  $("pre-scatter").addEventListener("change", () => {
+    const kind = $("pre-scatter").value;
+    if (kind !== "band" && kind !== "peak") return;
+    remembered(kind);
+    if (outsideWindow(kind)) memory[kind] = defaultPositions()[kind];
+    showPositions();
+  });
   const changed = () => {
+    note = null;
     showOptions();
     onChange(preprocessToken(readCard()));
   };
+  // The band and point fields: their own edits only (snapped, swapped, said why).
+  for (const id of ["pre-band-start", "pre-band-end", "pre-peak-point"]) {
+    $(id).addEventListener("change", () => {
+      const said = editPosition(id);
+      showPositions();
+      const token = preprocessToken(readCard());
+      note = said ? { token, text: said } : null;
+      onChange(token);
+    });
+  }
   for (const id of [
     "pre-spikes", "pre-spike-window", "pre-hampel-k",
     "pre-baseline", "pre-detrend-order", "pre-lambda", "pre-asls-p",
-    "pre-scatter", "pre-emsc-order", "pre-rnv-percentile", "pre-band-start", "pre-band-end", "pre-peak-point", "pre-vector-norm", "pre-range-to",
+    "pre-scatter", "pre-emsc-order", "pre-rnv-percentile", "pre-vector-norm", "pre-range-to",
     "pre-filter", "sg-window", "pre-sg-order", "pre-nw-segment", "pre-nw-gap", "pre-whittaker-lambda", "pre-whittaker-scope", "pre-mean-window",
     "pre-scaling",
   ]) {
