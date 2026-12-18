@@ -20,12 +20,17 @@ semantics of PATworks' CARSSelector.m, MCUVESelector.m and SPASelector.m
           set to the same init_genrand state (random.Random.setstate with the
           624 words and position 624: random() is genrand_res53 too).
           rand(stream, p, 1) is p draws in order.
-  randperm randperm(stream, n, k) for k < n is an undocumented MATLAB
-          algorithm that the port does not reproduce (see the README); the
-          port's stated substitute is the first k of the order that sorts n
-          draws ascending (stable): numpy.argsort(random_sample(n),
-          kind="stable")[:k]. The reference uses the same rule, so the rounds
-          can be compared draw for draw.
+  randperm randperm(stream, n, k) is an undocumented MATLAB algorithm,
+          different from randperm(stream, n) for every k, k = n included
+          (MathWorks: randperm(n, n) is not randperm(n)); the port does not
+          reproduce it (see the README). MATLAB's published outputs, none of
+          which the Fisher-Yates, Floyd, pool or rejection variants tried
+          reproduce: `rng default; r1 = randperm(8, 4)` = 6 4 7 3 and, next
+          on the same stream, `r2 = randperm(8, 4)` = 8 7 5 4 (documentation
+          of randperm). The port's stated substitute is the first k of the
+          order that sorts n draws ascending (stable):
+          numpy.argsort(random_sample(n), kind="stable")[:k]. The reference
+          uses the same rule, so the rounds can be compared draw for draw.
   PLS1    NIPALS deflating X and y (Wold et al. 2001), mean-centred
           (autoscaled with n - 1 for MC-UVE Scale=true), B = W (P'W)^-1 q for
           each component count, mapped to original units; a different
@@ -54,9 +59,17 @@ semantics of PATworks' CARSSelector.m, MCUVESelector.m and SPASelector.m
           the residual formed explicitly with a QR basis of the chosen
           columns (the port tracks norms instead).
   data    web/data/beer.json calibration rows (40 x 926); a grouped problem
-          (80 rows, 40 groups of 2, 12 columns, y = 5 x4 + 4 x9 + noise) and
-          a problem with a zero column, both from RandomState draws (MATLAB's
-          randn is not reproduced; these are new data, not PATworks').
+          (80 rows, 40 groups of 2, 12 columns, y = 5 x4 + 4 x9 + noise); a
+          problem with a zero column; and three small cases that pin rules
+          the larger ones never reach: CARS with more LVs than a draw has
+          rows (the rank cap min(A, rows - 1, varying columns): without
+          rows - 1 the PLS fit is refused), MC-UVE with SampleFraction 0.95
+          of 10 rows (the draw cap units - 1: without it every draw is all
+          rows), and MC-UVE on [x, 0] with y = 2x (x small integers, draws
+          of 8 rows, so all arithmetic is exact), whose coefficient is
+          exactly 2 in every draw (score Infinity). All from RandomState
+          draws (MATLAB's randn is not reproduced; these are new data, not
+          PATworks').
 """
 import json
 import pathlib
@@ -326,6 +339,32 @@ def main():
     out["zero"] = {"X": Z.tolist(), "y": yz.tolist(),
                    "mcuve": {"options": {"topK": 1, "numComponents": 1, "numResamples": 24},
                              **mcuve(Z, yz, top_k=1, A=1, R=24)}}
+    # Small cases for rules the larger problems never reach.
+    rs = np.random.RandomState(5)
+    S = rs.standard_normal((5, 6))
+    ys = 3 * S[:, 1] - S[:, 4] + 0.1 * rs.standard_normal(5)
+    rs = np.random.RandomState(6)
+    C = rs.standard_normal((10, 5))
+    yc = 2 * C[:, 0] + C[:, 3] + 0.05 * rs.standard_normal(10)
+    # Small integers and draws of 8 rows: every mean, product and sum is
+    # exact (dyadic), so the coefficient is exactly 2 in every draw in any
+    # summation order, here and in the port.
+    x = np.array([3.0, -1, 4, 1, -5, 2, -2, 0, 1, -3])
+    K = np.c_[x, np.zeros(10)]
+    out["small"] = {
+        "rankCap": {"X": S.tolist(), "y": ys.tolist(),
+                    "cars": {"options": {"numIterations": 8, "numComponents": 4, "sampleFraction": 0.6, "numFolds": 2},
+                             **cars(S, ys, N=8, A=4, F=2, fraction=0.6)}},
+        "drawCap": {"X": C.tolist(), "y": yc.tolist(),
+                    "mcuve": {"options": {"topK": 2, "numComponents": 1, "numResamples": 6, "sampleFraction": 0.95},
+                              **mcuve(C, yc, top_k=2, A=1, R=6, fraction=0.95)}},
+        "constantCoefficient": {"X": K.tolist(), "y": (2 * x).tolist(),
+                                "mcuve": {"options": {"topK": 1, "numComponents": 1, "numResamples": 5, "sampleFraction": 0.8},
+                                          **mcuve(K, 2 * x, top_k=1, A=1, R=5, fraction=0.8)}},
+    }
+    assert all(len(r) == 9 for r in out["small"]["drawCap"]["mcuve"]["sampleRows"])
+    assert out["small"]["constantCoefficient"]["mcuve"]["featureScores"] == ["Infinity", 0.0]
+    assert max(p["componentsUsed"] for p in out["small"]["rankCap"]["cars"]["path"]) == 2
     path = ROOT / "crates/patworks-core/tests/fixtures/selectors_reference.json"
     path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"wrote {path.relative_to(ROOT)}")

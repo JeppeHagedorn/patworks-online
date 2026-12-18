@@ -164,10 +164,14 @@ plot.line({ x: Array.from(vip.axis), ys: [Array.from(vip.scores), Array.from(sr.
 - CARS, MC-UVE and SPA on the SNV spectra, each with what it kept and its path.
 - The same selectors inside every CV fold: the honest RMSECV, against CARS's own (optimistic) inner RMSECV of the round it chose.
 - CARS's path plotted: the number of wavelengths and the inner RMSECV per round.
+- A grid over CARS's `stopIteration` and SPA's `numVariables`, each candidate refitting its selector in every fold.
+
+The CARS and MC-UVE numbers expected below are the port's for seed 2300. PATworks may select other wavelengths for the same seed: MATLAB's `randperm(stream, n, k)`, with which it draws the rows, is not reproduced (the draws follow the same distributions; README *Variable selection: CARS, MCUVE, SPA*). SPA is deterministic and is PATworks' chain.
 
 <!-- expect: CARS \(50 rounds, seed 2300\): round 44 kept 4 wavelengths \(1320-1326 nm\), inner RMSECV 0\.6153 -->
 <!-- expect: SPA order: 470, 544, 2234, 2238, 2220, 2232, 1816, 2246 nm -->
 <!-- expect: CARS \+ PLS 2 LV: RMSECV in folds 1\.8620, RMSEP 0\.6522 -->
+<!-- expect: grid: CARS stopIteration 40 \(RMSECV 2\.1788\), SPA numVariables 10 \(RMSECV 2\.3875\) -->
 
 ```js
 const pw = await import("./patworks.js"); await pw.load();
@@ -201,6 +205,11 @@ for (const [name, step, model] of [
 // 3) CARS's path: wavelengths kept and inner RMSECV per round
 plot.line({ x: cars.path.map((r) => r.iteration), ys: [cars.path.map((r) => Math.log10(r.numSelected))], names: ["log10 wavelengths kept"], xLabel: "round", yLabel: "log10 count", title: "CARS schedule" });
 plot.line({ x: cars.path.map((r) => r.iteration), ys: [Array.from(cars.rmsecv)], names: ["inner RMSECV"], xLabel: "round", yLabel: "% Plato", title: "CARS inner RMSECV" });
+
+// 4) Tune the selectors with gridSearch: each candidate refits its selector in every fold
+const gCars = await pw.gridSearch((p) => pw.pipeline(pw.snv(), pw.carsSelector({ stopIteration: p.k }), pw.pls({ components: 2 })), { k: [10, 20, 30, 40] }, cal, { folds: 5 });
+const gSpa = await pw.gridSearch((p) => pw.pipeline(pw.snv(), pw.spaSelector({ numVariables: p.n }), pw.mlr()), { n: [4, 6, 8, 10] }, cal, { folds: 5 });
+print(`grid: CARS stopIteration ${gCars.bestParameters.k} (RMSECV ${gCars.bestScore.toFixed(4)}), SPA numVariables ${gSpa.bestParameters.n} (RMSECV ${gSpa.bestScore.toFixed(4)})`);
 ```
 
 ## Model selection: grid search, nested validation, permutation and randomisation tests

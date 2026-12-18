@@ -18,7 +18,11 @@
 // MC-UVE coefficient moments and scores (NIPALS in NumPy, IKPLS here:
 // different algorithms; observed below 1e-12); SPA residual norms 1e-12
 // relative (the same projections, tracked norms here, an explicit QR basis
-// in NumPy; observed 1e-15); PATworks' own tolerances for its cases. With
+// in NumPy; observed 1e-15); PATworks' own tolerances for its cases.
+// gridSearch, permutationTest and nestedValidate with selector templates
+// against crossValidate of each candidate or shuffle: 1e-14 relative (the
+// same out-of-fold predictions, checked bit for bit for the best candidate,
+// scored with sums in another order). With
 // local-data/glucose it also times the defaults at the glucose study's shape.
 // Exits non-zero when a check fails.
 
@@ -127,6 +131,20 @@ for (const c of reference.beer.spa) {
   compareMcuve("grouped MC-UVE", await pw.mcuveSelect(data, { ...g.mcuve.options, returnSamples: true }), g.mcuve);
   const z = reference.zero;
   compareMcuve("MC-UVE with a zero column", await pw.mcuveSelect(datasetOf(z.X, z.y), { ...z.mcuve.options, returnSamples: true }), z.mcuve);
+  // Rules the larger problems never reach.
+  const small = reference.small;
+  const rc = small.rankCap;
+  const r = await pw.carsSelect(datasetOf(rc.X, rc.y), { ...rc.cars.options, returnSamples: true });
+  compareCars("CARS rank cap min(A, rows - 1, columns): 4 LV asked, draws of 3 rows", r, rc.cars);
+  same("CARS rank cap: at most rows - 1 = 2 LVs per round", Math.max(...r.path.map((p) => p.componentsUsed)), 2);
+  const dc = small.drawCap;
+  const m = await pw.mcuveSelect(datasetOf(dc.X, dc.y), { ...dc.mcuve.options, returnSamples: true });
+  compareMcuve("MC-UVE draw cap min(units - 1, round(units f)): f = 0.95 of 10 rows", m, dc.mcuve);
+  same("MC-UVE draw cap: 9 of 10 rows per draw", [...new Set(m.sampleRows.map((rows) => rows.length))], [9]);
+  const cc = small.constantCoefficient;
+  const k = await pw.mcuveSelect(datasetOf(cc.X, cc.y), { ...cc.mcuve.options, returnSamples: true });
+  compareMcuve("MC-UVE coefficient exactly 2 in every draw ([x, 0], y = 2x)", k, cc.mcuve);
+  same("MC-UVE nonzero coefficient that never varies: score Infinity; zero column 0", Array.from(k.scores), [Infinity, 0]);
 }
 console.log("");
 
@@ -315,6 +333,65 @@ const cases = Object.fromEntries([...upstream.cars, ...upstream.mcuve, ...upstre
 }
 console.log("");
 
+// ------------------------------------------------------------------ workflows with selector steps
+console.log("gridSearch, nestedValidate and permutationTest with selector steps (refitted in every fold)");
+{
+  const folds = { method: "venetian", folds: 5 };
+  // The RMSE of crossValidate's out-of-fold predictions. The workflows score
+  // the same predictions (checked bit for bit for the best candidate) with
+  // their sums in fold order, so scores agree to rounding: limit 1e-14.
+  const cvRmse = async (template, data, options = folds) => (await pw.evaluate(data, (await pw.crossValidate(template, data, options)).predictions)).rmse;
+  const check1 = async (label, factory, grid, data) => {
+    const g = await pw.gridSearch(factory, grid, data, folds);
+    const byHand = [];
+    for (const settings of pw.parameterGrid(grid)) byHand.push(await cvRmse(factory(settings), data));
+    check(`${label}: scores = crossValidate of each candidate`, relWorst(g.results.map((r) => r.score), byHand, (e) => Math.abs(e)), 1e-14);
+    const best = byHand.indexOf(Math.min(...byHand));
+    const bestCV = await pw.crossValidate(factory(pw.parameterGrid(grid)[g.bestIndex]), data, folds);
+    check(`${label}: the best candidate's out-of-fold predictions = crossValidate's`, Math.max(...bestCV.predictions.values.map((v, i) => Math.abs(v - g.bestCV.predictions.values[i]))), 0);
+    same(`${label}: best candidate and refit`, [g.bestIndex, g.bestEstimator.selectors[0].columns], [best, (await factory(pw.parameterGrid(grid)[best]).fit(data)).selectors[0].columns]);
+    return g;
+  };
+  await check1("gridSearch over carsSelector stopIteration",
+    (p) => pw.pipeline(pw.snv(), pw.carsSelector({ numIterations: 30, stopIteration: p.k }), pw.pls({ components: 2 })), { k: [5, 10, 20, 30] }, cal);
+  await check1("gridSearch over spaSelector numVariables and startIndex",
+    (p) => pw.pipeline(pw.snv(), pw.spaSelector({ numVariables: p.n, startIndex: p.s }), pw.mlr()), { n: [3, 5, 8], s: [0, 100] }, cal);
+  const g = reference.grouped;
+  const grouped = datasetOf(g.X, g.y, { groups: g.groups.map((v) => v.slice(1)) });
+  await check1("gridSearch over mcuveSelector topK with groupField",
+    (p) => pw.pipeline(pw.mcuveSelector({ topK: p.k, numResamples: 20, groupField: "group" }), pw.pls({ components: 2 })), { k: [2, 4, 6] }, grouped);
+  const mixed = await pw.gridSearch((p) => pw.pipeline(pw.snv(), ...(p.sel ? [pw.foldPLSSelector({ topK: 100 })] : []), pw.pls({ components: 3 })), { sel: [false, true] }, cal, folds);
+  const plain = await cvRmse(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal);
+  const fold = await cvRmse(pw.pipeline(pw.snv(), pw.foldPLSSelector({ topK: 100 }), pw.pls({ components: 3 })), cal);
+  check("gridSearch mixing plain and foldPLSSelector candidates", relWorst(mixed.results.map((r) => r.score), [plain, fold], (e) => Math.abs(e)), 1e-14);
+  const failing = await pw.gridSearch((p) => pw.pipeline(pw.carsSelector({ numIterations: 10 }), pw.pls({ components: p.c })), { c: [1, 40] }, cal, folds);
+  same("gridSearch: a selector candidate that fails is recorded (40 LV after CARS)", failing.results.map((r) => r.status), ["passed", "failed"]);
+
+  // permutationTest: the observed and every null statistic are the
+  // crossValidate RMSE of the template on the (shuffled) responses.
+  const template = pw.pipeline(pw.snv(), pw.carsSelector({ numIterations: 15 }), pw.pls({ components: 2 }));
+  const perm = await pw.permutationTest(template, cal, { numPermutations: 4, seed: 7, returnPermutations: true, cv: folds });
+  const observed = await cvRmse(template, cal);
+  const nulls = [];
+  for (const rows of perm.permutations) nulls.push(await cvRmse(template, new pw.Dataset({ ...cal, y: Float64Array.from(rows, (r) => cal.y[r]) })));
+  check("permutationTest with carsSelector: observed = crossValidate", Math.abs(perm.observedStatistic - observed) / observed, 1e-14);
+  check("permutationTest with carsSelector: null statistics = crossValidate of each shuffle", relWorst(Array.from(perm.nullStatistics), nulls, (e) => Math.abs(e)), 1e-14);
+  same("permutationTest with carsSelector: p-value by hand", perm.pValue, (1 + nulls.filter((v) => v <= observed).length) / 5);
+  const gperm = await pw.permutationTest(pw.pipeline(pw.mcuveSelector({ topK: 4, numResamples: 10, groupField: "group" }), pw.pls({ components: 2 })), grouped, { numPermutations: 3, groups: true, returnPermutations: true, cv: { method: "groups" } });
+  const gnull = [];
+  for (const rows of gperm.permutations) gnull.push(await cvRmse(pw.pipeline(pw.mcuveSelector({ topK: 4, numResamples: 10, groupField: "group" }), pw.pls({ components: 2 })), new pw.Dataset({ ...grouped, y: Float64Array.from(rows, (r) => grouped.y[r]) }), { method: "groups" }));
+  check("permutationTest, whole groups, mcuveSelector with groupField: null statistics", relWorst(Array.from(gperm.nullStatistics), gnull, (e) => Math.abs(e)), 1e-14);
+
+  // nestedValidate around a grid over spaSelector: each outer fold's search
+  // is gridSearch on its training rows with the inner folds.
+  const factory = (p) => pw.pipeline(pw.snv(), pw.spaSelector({ numVariables: p.n }), pw.mlr());
+  const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(factory, { n: [3, 5, 8] }, train, inner), cal, { folds: 4 });
+  const outer = nested.outerFolds[1];
+  const again = await pw.gridSearch(factory, { n: [3, 5, 8] }, cal.select(outer.trainIds), outer.inner);
+  same("nestedValidate over spaSelector numVariables: outer fold 2's search by hand", [outer.bestParameters, outer.bestScore], [again.bestParameters, again.bestScore]);
+}
+console.log("");
+
 // ------------------------------------------------------------------ API
 console.log("API");
 {
@@ -323,7 +400,61 @@ console.log("API");
   typed("mcuveSelector: sampleFraction 1 is refused", await expectError("INVALID_OPTION", null, () => pw.mcuveSelect(cal, { sampleFraction: 1 })));
   typed("spaSelector: startIndex beyond the variables", await expectError("INVALID_OPTION", "patworks:featureSelection:ProjectionStart", () => pw.spaSelect(cal, { startIndex: 926 })));
   typed("spaSelector: more variables than the centred rank", await expectError("SELECTION_FAILED", "patworks:featureSelection:ProjectionRank", () => pw.spaSelect(cal, { numVariables: 40 })));
-  typed("carsSelect: seed above 2^32 - 1", await expectError("INVALID_OPTION", null, () => pw.carsSelect(cal, { seed: 2 ** 32 })));
+  typed("carsSelect: seed above 2^32 - 1", await expectError("INVALID_OPTION", "MATLAB:validators:mustBeLessThanOrEqual", () => pw.carsSelect(cal, { seed: 2 ** 32 })));
+  for (const [what, run, id] of [
+    ["carsSelect seed -1", () => pw.carsSelect(cal, { seed: -1 }), "mustBeNonnegative"],
+    ["carsSelect seed 1.5", () => pw.carsSelect(cal, { seed: 1.5 }), "mustBeInteger"],
+    ["carsSelect sampleFraction 0", () => pw.carsSelect(cal, { sampleFraction: 0 }), "mustBeGreaterThan"],
+    ["carsSelect sampleFraction 1.5", () => pw.carsSelect(cal, { sampleFraction: 1.5 }), "mustBeLessThanOrEqual"],
+    ["carsSelect numIterations 1.5", () => pw.carsSelect(cal, { numIterations: 1.5 }), "mustBeInteger"],
+    ["mcuveSelect sampleFraction -0.1", () => pw.mcuveSelect(cal, { sampleFraction: -0.1 }), "mustBeGreaterThan"],
+    ["mcuveSelect sampleFraction 1", () => pw.mcuveSelect(cal, { sampleFraction: 1 }), "mustBeLessThan"],
+    ["mcuveSelect topK 0", () => pw.mcuveSelect(cal, { topK: 0 }), "mustBePositive"],
+    ["spaSelect numVariables 0", () => pw.spaSelect(cal, { numVariables: 0 }), "mustBePositive"],
+    ["spaSelect startIndex -1 (PATworks' StartIndex 0)", () => pw.spaSelect(cal, { startIndex: -1 }), "mustBePositive"],
+  ]) {
+    typed(`${what}: INVALID_OPTION (MATLAB:validators:${id})`, await expectError("INVALID_OPTION", `MATLAB:validators:${id}`, run));
+  }
+  {
+    const g = reference.grouped;
+    const named = new pw.Dataset({ ...datasetOf(g.X, g.y, { groups: g.groups.map((v) => v.slice(1)) }), groupName: "specimen" });
+    const step = pw.carsSelector({ numIterations: 5, groupField: "batch" });
+    const tpl = pw.pipeline(step, pw.pls({ components: 1 }));
+    const codes = [];
+    for (const run of [() => tpl.fit(named), () => pw.crossValidate(tpl, named, { folds: 4 }), () => pw.carsSelect(named, { numIterations: 5, groupField: "batch" })]) {
+      try {
+        await run();
+        codes.push("no error");
+      } catch (error) {
+        codes.push(`${error.code} ${error.details?.id ?? ""}`);
+      }
+    }
+    same("groupField naming other groups: one code from fit, crossValidate and carsSelect", codes, Array(3).fill("INVALID_OPTION patworks:featureSelection:CARSGroups"));
+    const none = [];
+    for (const run of [() => tpl.fit(cal), () => pw.crossValidate(tpl, cal, { folds: 4 }), () => pw.carsSelect(cal, { numIterations: 5, groupField: "batch" })]) {
+      try {
+        await run();
+        none.push("no error");
+      } catch (error) {
+        none.push(`${error.code} ${error.details?.id ?? ""}`);
+      }
+    }
+    same("groupField on a dataset without groups: one code from fit, crossValidate and carsSelect", none, Array(3).fill("NO_GROUPS patworks:featureSelection:CARSGroups"));
+  }
+  typed("preprocess with spaSelector: an accurate refusal (use spaSelect)", await expectError("INVALID_OPTION", null, async () => {
+    try {
+      pw.preprocess(cal, [pw.spaSelector()]);
+    } catch (error) {
+      if (!/SPASelector needs no reference values.*spaSelect/.test(error.message)) throw new pw.PatworksError("WRONG_MESSAGE", error.message);
+      throw error;
+    }
+  }));
+  {
+    // MC-UVE's path ranks by the selection's rule: equal scores keep column order.
+    const X = upstream.problems.mcuve.X.map((r) => [0, r[2], r[2], r[0]]);
+    const f = await pw.mcuveSelect(datasetOf(X, upstream.problems.mcuve.y), { topK: 1, numComponents: 1, numResamples: 9 });
+    same("MC-UVE path: the duplicate columns rank 1 and 2 in column order, as selected", [f.path[0].column, f.path[1].column, f.selected.columns], [1, 2, [1]]);
+  }
   const resolved = pw.resolveSteps([pw.carsSelector(), pw.mcuveSelector({ topK: 5 }), pw.spaSelector()]);
   same("resolveSteps fills PATworks' defaults", resolved.map(({ op, ...o }) => [op, o.NumIterations ?? o.NumResamples ?? o.NumVariables, o.Seed ?? null]), [["CARSSelector", 50, 2300], ["MCUVESelector", 100, 2300], ["SPASelector", 2, null]]);
   const spa = await pw.spaSelect(cal, { numVariables: 6 });

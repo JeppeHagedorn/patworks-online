@@ -234,6 +234,38 @@ fn numpy_reference_with_groups_and_a_zero_column() {
 }
 
 #[test]
+fn numpy_reference_small_cases_pin_the_caps_and_infinite_scores() {
+    let r = load("selectors_reference.json");
+    let c = &r["small"]["rankCap"];
+    // 3 rows per draw and NumComponents=4: min(A, rows - 1, columns) = 2 LVs.
+    check_cars(
+        "CARS rank cap",
+        &matrix(&c["X"]),
+        &flat(&c["y"]),
+        None,
+        &c["cars"],
+    );
+    let c = &r["small"]["drawCap"];
+    // round(10 * 0.95) = 10 units capped at units - 1 = 9 per draw.
+    check_mcuve(
+        "MC-UVE draw cap",
+        &matrix(&c["X"]),
+        &flat(&c["y"]),
+        None,
+        &c["mcuve"],
+    );
+    let c = &r["small"]["constantCoefficient"];
+    let x = matrix(&c["X"]);
+    let y = flat(&c["y"]);
+    check_mcuve("MC-UVE constant coefficient", &x, &y, None, &c["mcuve"]);
+    let fit = mcuve_of(&c["mcuve"]["options"])
+        .fit(&x, &Mat::new(y.len(), 1, y.clone()).unwrap(), None)
+        .unwrap();
+    assert_eq!(fit.feature_scores, vec![f64::INFINITY, 0.0]);
+    assert_eq!(fit.coefficient_sd.data, vec![0.0, 0.0]);
+}
+
+#[test]
 fn patworks_several_responses() {
     // MonteCarloUVESelectorTest.responsewiseScoresIncludeMultipleResponses:
     // Y = [y, 10 X(:,2) + .001 X(:,1), ones]; TopK=2, NumComponents=2,
@@ -288,6 +320,71 @@ fn chain_steps_round_trip_and_need_their_groups() {
         Chain::from_json(&bad).unwrap_err().id,
         "patworks:featureSelection:MonteCarloCutoff"
     );
+    // Options read from JSON raise the MATLAB validators' identifiers.
+    for (step, id) in [
+        (r#"{"step":"CARSSelector","Seed":-1}"#, "mustBeNonnegative"),
+        (r#"{"step":"CARSSelector","Seed":1.5}"#, "mustBeInteger"),
+        (
+            r#"{"step":"CARSSelector","Seed":4294967296}"#,
+            "mustBeLessThanOrEqual",
+        ),
+        (
+            r#"{"step":"CARSSelector","SampleFraction":0}"#,
+            "mustBeGreaterThan",
+        ),
+        (
+            r#"{"step":"CARSSelector","SampleFraction":1.5}"#,
+            "mustBeLessThanOrEqual",
+        ),
+        (
+            r#"{"step":"CARSSelector","NumIterations":1.5}"#,
+            "mustBeInteger",
+        ),
+        (
+            r#"{"step":"CARSSelector","NumIterations":1}"#,
+            "mustBeGreaterThanOrEqual",
+        ),
+        (
+            r#"{"step":"CARSSelector","StopIteration":0}"#,
+            "mustBePositive",
+        ),
+        (
+            r#"{"step":"MCUVESelector","SampleFraction":1}"#,
+            "mustBeLessThan",
+        ),
+        (
+            r#"{"step":"MCUVESelector","SampleFraction":-0.1}"#,
+            "mustBeGreaterThan",
+        ),
+        (r#"{"step":"MCUVESelector","TopK":0}"#, "mustBePositive"),
+        (
+            r#"{"step":"MCUVESelector","Threshold":-1}"#,
+            "mustBeNonnegative",
+        ),
+        (
+            r#"{"step":"MCUVESelector","NumResamples":1}"#,
+            "mustBeGreaterThanOrEqual",
+        ),
+        (
+            r#"{"step":"SPASelector","NumVariables":0}"#,
+            "mustBePositive",
+        ),
+        (
+            r#"{"step":"SPASelector","StartIndex":-1}"#,
+            "mustBePositive",
+        ),
+        (
+            r#"{"step":"SPASelector","StartIndex":0.5}"#,
+            "mustBeInteger",
+        ),
+    ] {
+        let value = J::parse(&format!("[{step}]")).unwrap();
+        assert_eq!(
+            Chain::from_json(&value).unwrap_err().id,
+            format!("MATLAB:validators:{id}"),
+            "{step}"
+        );
+    }
     let u = load("selectors_patworks.json");
     let x = matrix(&u["problems"]["cars"]["X"]);
     let y = flat(&u["problems"]["cars"]["y"]);

@@ -11,11 +11,12 @@
 //! The calls are PATworks' calls in PATworks' order: per round (draw) one
 //! `randperm(stream, units, k)` of the sampling units, and for CARS then
 //! `rand(stream, p, 1)` for the wavelength draws. `rand` is MATLAB's
-//! bit for bit. `randperm(stream, n, k)` with `k < n` is not: MATLAB
+//! bit for bit. `randperm(stream, n, k)` is not, for any `k`, `k = n`
+//! included (MathWorks: `randperm(n, n)` is not `randperm(n)`): MATLAB
 //! implements it with an undocumented algorithm (the published outputs
-//! `randperm(8, 4)` = `6 4 7 3` after `rng default` fit none of the
-//! Fisher-Yates, Floyd, pool or rejection variants tried on either the
-//! 53-bit or the 32-bit draws), so [`randperm_k`] takes the first `k` of
+//! after `rng default`, `randperm(8, 4)` = `6 4 7 3` and next `8 7 5 4`,
+//! fit none of the Fisher-Yates, Floyd, pool or rejection variants tried
+//! on either the 53-bit or the 32-bit draws), so [`randperm_k`] takes the first `k` of
 //! `randperm(stream, n)` (the order of `n` sorted `rand` draws, which
 //! reproduces MATLAB's published `randperm(n)` outputs). It draws a
 //! uniformly random `k`-subset as MATLAB does, but not the same subset, and
@@ -163,15 +164,83 @@ fn gather(x: &Mat, rows: &[usize], columns: &[usize]) -> Mat {
     out
 }
 
-fn seed_of(value: f64, error_id: &'static str) -> Result<u32> {
-    if value.is_finite() && value.fract() == 0.0 && (0.0..=4294967295.0).contains(&value) {
-        Ok(value as u32)
-    } else {
-        Err(err(
-            error_id,
-            format!("Seed must be a whole number from 0 to 4294967295; got {value}."),
-        ))
+/// A MATLAB argument validator (`mustBeInteger`, ...), for the options of
+/// the selectors' `arguments` blocks.
+#[derive(Clone, Copy, Debug)]
+pub enum Validator {
+    Integer,
+    Finite,
+    Positive,
+    Nonnegative,
+    GreaterThan(f64),
+    GreaterThanOrEqual(f64),
+    LessThan(f64),
+    LessThanOrEqual(f64),
+}
+
+/// Run `validators` in their order, as MATLAB does: the first that fails
+/// gives its `MATLAB:validators:mustBe...` identifier.
+pub fn validate_number(name: &str, value: f64, validators: &[Validator]) -> Result<()> {
+    for v in validators {
+        let (ok, id, rule): (bool, &'static str, String) = match *v {
+            Validator::Integer => (
+                value.is_finite() && value.fract() == 0.0,
+                "MATLAB:validators:mustBeInteger",
+                "an integer".to_string(),
+            ),
+            Validator::Finite => (
+                value.is_finite(),
+                "MATLAB:validators:mustBeFinite",
+                "finite".to_string(),
+            ),
+            Validator::Positive => (
+                value > 0.0,
+                "MATLAB:validators:mustBePositive",
+                "positive".to_string(),
+            ),
+            Validator::Nonnegative => (
+                value >= 0.0,
+                "MATLAB:validators:mustBeNonnegative",
+                "nonnegative".to_string(),
+            ),
+            Validator::GreaterThan(c) => (
+                value > c,
+                "MATLAB:validators:mustBeGreaterThan",
+                format!("greater than {c}"),
+            ),
+            Validator::GreaterThanOrEqual(c) => (
+                value >= c,
+                "MATLAB:validators:mustBeGreaterThanOrEqual",
+                format!("greater than or equal to {c}"),
+            ),
+            Validator::LessThan(c) => (
+                value < c,
+                "MATLAB:validators:mustBeLessThan",
+                format!("less than {c}"),
+            ),
+            Validator::LessThanOrEqual(c) => (
+                value <= c,
+                "MATLAB:validators:mustBeLessThanOrEqual",
+                format!("less than or equal to {c}"),
+            ),
+        };
+        if !ok {
+            return Err(err(id, format!("{name} must be {rule}; got {value}.")));
+        }
     }
+    Ok(())
+}
+
+/// `Seed (1,1) double {mustBeInteger, mustBeNonnegative, mustBeLessThanOrEqual(Seed, 4294967295)}`.
+pub const SEED_RULES: [Validator; 3] = [
+    Validator::Integer,
+    Validator::Nonnegative,
+    Validator::LessThanOrEqual(4294967295.0),
+];
+
+fn seed_of(value: f64) -> Result<u32> {
+    validate_number("Seed", value, &SEED_RULES)?;
+    Ok(value as u32)
 }
 
 /// A number as JSON: NaN as null, infinities as the strings "Infinity" and
@@ -345,12 +414,11 @@ impl CarsSelector {
                 "NumFolds must be at least 2.",
             ));
         }
-        if !(self.sample_fraction > 0.0 && self.sample_fraction <= 1.0) {
-            return Err(err(
-                "MATLAB:validators:mustBeLessThanOrEqual",
-                "SampleFraction must be greater than 0 and at most 1.",
-            ));
-        }
+        validate_number(
+            "SampleFraction",
+            self.sample_fraction,
+            &[Validator::GreaterThan(0.0), Validator::LessThanOrEqual(1.0)],
+        )?;
         match self.stop_iteration {
             Some(0) => Err(err(
                 "MATLAB:validators:mustBePositive",
@@ -366,7 +434,7 @@ impl CarsSelector {
 
     /// `seed` from a number, with the constructor's range check.
     pub fn seed_from(value: f64) -> Result<u32> {
-        seed_of(value, "MATLAB:validators:mustBeLessThanOrEqual")
+        seed_of(value)
     }
 
     /// Fit on `x` and one response `y`; `groups` are the labels of the
@@ -476,8 +544,7 @@ impl CarsSelector {
         }
 
         let best = if choose_by_cv {
-            let fold_count = self.num_folds.min(unit_count);
-            let folds: Vec<usize> = unit.iter().map(|u| u % fold_count).collect();
+            let (folds, fold_count) = inner_folds(&unit, unit_count, self.num_folds);
             for round in path.iter_mut() {
                 round.rmsecv = subset_rmsecv(
                     x,
@@ -539,6 +606,19 @@ fn group_labels<'a>(
             format!("Supply row-aligned training group labels ({field})."),
         )),
     }
+}
+
+/// CARS's inner folds: `mod(unit - 1, min(NumFolds, units)) + 1`, 0-based,
+/// and their count. (With fewer units than NumFolds, `unit mod NumFolds`
+/// would give the same folds plus empty ones, which add nothing to the
+/// RMSECV; the count is PATworks' all the same.)
+pub(crate) fn inner_folds(
+    units: &[usize],
+    unit_count: usize,
+    num_folds: usize,
+) -> (Vec<usize>, usize) {
+    let count = num_folds.min(unit_count);
+    (units.iter().map(|u| u % count).collect(), count)
 }
 
 /// `sampleWavelengths`: `p` draws with replacement from the truncated slope
@@ -739,12 +819,7 @@ impl McuveSelector {
             ));
         }
         if let Some(t) = threshold {
-            if !t.is_finite() || t < 0.0 {
-                return Err(err(
-                    "MATLAB:validators:mustBeNonnegative",
-                    "Threshold must be a finite number of at least 0.",
-                ));
-            }
+            validate_number("Threshold", t, &[Validator::Finite, Validator::Nonnegative])?;
         }
         if top_k.is_some() && threshold.is_some() {
             return Err(err(
@@ -764,12 +839,11 @@ impl McuveSelector {
                 "NumResamples must be at least 2.",
             ));
         }
-        if !(sample_fraction > 0.0 && sample_fraction < 1.0) {
-            return Err(err(
-                "MATLAB:validators:mustBeLessThan",
-                "SampleFraction must be greater than 0 and less than 1.",
-            ));
-        }
+        validate_number(
+            "SampleFraction",
+            sample_fraction,
+            &[Validator::GreaterThan(0.0), Validator::LessThan(1.0)],
+        )?;
         Ok(McuveSelector {
             top_k,
             threshold: threshold.unwrap_or(1.0),
@@ -924,7 +998,7 @@ impl McuveSelector {
 
     /// `seed` from a number, with the constructor's range check.
     pub fn seed_from(value: f64) -> Result<u32> {
-        seed_of(value, "MATLAB:validators:mustBeLessThanOrEqual")
+        seed_of(value)
     }
 }
 
@@ -981,6 +1055,19 @@ impl SpaSelector {
 
     /// Fit on `x` (responses are not used).
     pub fn fit(&self, x: &Mat) -> Result<FittedSpa> {
+        self.fit_with_drift(x, 1e-6)
+    }
+
+    /// The chain with `orthogonalizeColumn`'s drift limit `drift` (PATworks:
+    /// 1e-6 of the column's norm). When the tracked norm of the chosen
+    /// candidate differs from its re-orthogonalised norm by more than that,
+    /// every residual norm is recomputed and the candidate chosen again.
+    /// With the 1e-6 limit this is unreachable in practice: the tracked
+    /// norms lose at most about sqrt(K eps) of the column norm after K
+    /// steps (rounding of `normSq - proj^2`), about 1e-8 for any chain of
+    /// spectra, so the refresh needs ~10^4 times more rounding than a
+    /// chain can accumulate. Tests reach it with a negative limit.
+    pub(crate) fn fit_with_drift(&self, x: &Mat, drift: f64) -> Result<FittedSpa> {
         self.validate()?;
         check_finite(x, None)?;
         let (n, p) = (x.rows, x.cols);
@@ -1056,7 +1143,7 @@ impl SpaSelector {
             let mut exact = crate::matrix::norm(&v);
             if !basis.is_empty() {
                 let tracked = norm_sq[column].max(0.0).sqrt();
-                refresh = (tracked - exact).abs() > 1e-6 * initial[column];
+                refresh = (tracked - exact).abs() > drift * initial[column];
             }
             if refresh {
                 for j in 0..p {
@@ -1129,6 +1216,83 @@ mod tests {
             SpaSelector::default().fit(&xx).unwrap_err().id,
             "patworks:featureSelection:ProjectionRank"
         );
+    }
+
+    #[test]
+    fn spa_refresh_branch_gives_the_same_chain() {
+        // Force the refresh at every step (a negative drift limit): the
+        // recomputed residual norms choose the same chain as the tracked ones.
+        let mut s = 11u64;
+        let mut rnd = || {
+            s = (s * 1103515245 + 12345) % 2147483648;
+            s as f64 / 2147483648.0 - 0.5
+        };
+        let mut x = Mat::zeros(12, 30);
+        for v in x.data.iter_mut() {
+            *v = rnd();
+        }
+        for start in [None, Some(4)] {
+            let spa = SpaSelector {
+                num_variables: 9,
+                start_index: start,
+            };
+            let tracked = spa.fit(&x).unwrap();
+            let refreshed = spa.fit_with_drift(&x, -1.0).unwrap();
+            assert_eq!(tracked.projection_order, refreshed.projection_order);
+            for (a, b) in tracked.residual_norms.iter().zip(&refreshed.residual_norms) {
+                assert!((a - b).abs() <= 1e-12 * a, "{a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn cars_inner_folds_are_venetian_over_at_most_units_folds() {
+        // mod(unit - 1, min(NumFolds, units)) + 1
+        assert_eq!(
+            inner_folds(&[0, 1, 2, 0, 1, 2], 3, 5),
+            (vec![0, 1, 2, 0, 1, 2], 3)
+        );
+        assert_eq!(
+            inner_folds(&[0, 1, 2, 3, 4, 5, 6], 7, 5),
+            (vec![0, 1, 2, 3, 4, 0, 1], 5)
+        );
+    }
+
+    #[test]
+    fn option_validators_give_matlab_identifiers() {
+        let id = |r: Result<()>| r.unwrap_err().id;
+        assert_eq!(
+            id(validate_number("Seed", -1.0, &SEED_RULES)),
+            "MATLAB:validators:mustBeNonnegative"
+        );
+        assert_eq!(
+            id(validate_number("Seed", 1.5, &SEED_RULES)),
+            "MATLAB:validators:mustBeInteger"
+        );
+        assert_eq!(
+            id(validate_number("Seed", 2f64.powi(32), &SEED_RULES)),
+            "MATLAB:validators:mustBeLessThanOrEqual"
+        );
+        let cars = |f: f64| {
+            CarsSelector {
+                sample_fraction: f,
+                ..Default::default()
+            }
+            .validate()
+            .unwrap_err()
+            .id
+        };
+        assert_eq!(cars(0.0), "MATLAB:validators:mustBeGreaterThan");
+        assert_eq!(cars(-0.5), "MATLAB:validators:mustBeGreaterThan");
+        assert_eq!(cars(1.5), "MATLAB:validators:mustBeLessThanOrEqual");
+        let d = McuveSelector::default();
+        let mcuve = |f: f64| {
+            McuveSelector::new(None, None, 2, false, 100, f, d.seed, String::new(), false)
+                .unwrap_err()
+                .id
+        };
+        assert_eq!(mcuve(0.0), "MATLAB:validators:mustBeGreaterThan");
+        assert_eq!(mcuve(1.0), "MATLAB:validators:mustBeLessThan");
     }
 
     #[test]

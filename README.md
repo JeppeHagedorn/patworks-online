@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 570 kB of WebAssembly (214 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1022 kB (365 kB gzipped) and 203 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, CARS / MC-UVE / SPA, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 47 kB of the extras (15 kB gzipped) and 8 kB of the start module, which parses selector steps for `resolveSteps`.) |
+| How big is it? | The page starts with 573 kB of WebAssembly (214 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1025 kB (366 kB gzipped) and 203 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, CARS / MC-UVE / SPA, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1524,6 +1524,9 @@ const cv = await pw.crossValidate(template, cal, { folds: 5 });  // CARS never s
 (await template.fit(cal)).selectors;  // [{ kind, columns, axis, inputColumns, path, bestIteration, scores, ... }]
 pw.mcuveSelector({ topK: 40, groupField: "group" });  // draw whole groups (dataset.groups)
 pw.spaSelector({ numVariables: 10, startIndex: 0 });
+
+// Tuned by gridSearch (each candidate refits its selector in every fold); also nestedValidate, permutationTest:
+const grid = await pw.gridSearch((p) => pw.pipeline(pw.snv(), pw.carsSelector({ stopIteration: p.k }), pw.pls({ components: 2 })), { k: [10, 20, 30, 40] }, cal, { folds: 5 });
 ```
 
 These port `patworks.featureSelection.CARSSelector`, `MCUVESelector` and
@@ -1544,7 +1547,8 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
   over units (`numFolds`, 5; the lowest over 1..numComponents LVs) and the
   first round with the lowest RMSECV is kept; a late round with no usable
   draw ends the schedule early. `stopIteration: k` returns round k without the
-  inner CV (tune it with a grid). One response.
+  inner CV (tune it with `gridSearch`, each candidate refitting CARS in
+  every fold). One response.
 - **MC-UVE** (Cai, Li & Shao 2008): `numResamples` (100) PLS models
   (`numComponents` 2, `scale` false) on random subsets of
   min(units − 1, max(1, round(units × sampleFraction))) units (0.75);
@@ -1570,17 +1574,21 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
 calls in PATworks' order: per round or subset `randperm(stream, units, k)`,
 then (CARS) `rand(stream, p, 1)`. The generator and `rand` are MATLAB's bit
 for bit (the stream of `permutationTest`; `rng default; rand` and `rng(1);
-rand` reproduce MATLAB's published values). `randperm(stream, n, k)` with
-k < n is not: MATLAB uses an undocumented algorithm for it, and its
-published outputs (`randperm(8, 4)` = `6 4 7 3` after `rng default`) fit
-none of the Fisher–Yates, Floyd, pool or rejection variants tried on the
-53-bit or 32-bit draws. The port takes the first k of `randperm(stream, n)`
-(the order of n sorted draws, which reproduces MATLAB's published
-`randperm(n)`). So, for a seed: the **distributions** of the draws match
-PATworks' (a uniformly random set of k units; wavelengths by the same
-inverse-CDF bins), but **not the draws themselves** (another subset, and n
-draws used per round where MATLAB's count is unknown), so the selected
-variables differ from PATworks' for the same seed. Every step after a draw
+rand` reproduce MATLAB's published values). `randperm(stream, n, k)` is
+not, for any k, k = n included (MathWorks: `randperm(n, n)` is not
+`randperm(n)`, so `sampleFraction: 1`, which draws every unit, still
+leaves the stream elsewhere than MATLAB's for the wavelength draws): MATLAB
+uses an undocumented algorithm for it, and its published outputs (after
+`rng default`, `r1 = randperm(8, 4)` = `6 4 7 3`, then `r2 = randperm(8,
+4)` = `8 7 5 4` on the same stream) fit none of the Fisher–Yates, Floyd,
+pool or rejection variants tried on the 53-bit or 32-bit draws. The port
+takes the first k of `randperm(stream, n)` (the order of n sorted draws,
+which reproduces MATLAB's published `randperm(n)`). So, for a seed: the
+**distributions** of the draws match PATworks' (a uniformly random set of
+k units; wavelengths by the same inverse-CDF bins), but **not the draws
+themselves** (another subset, and n draws used per round where MATLAB's
+count is unknown), so the selected variables differ from PATworks' for the
+same seed. Every step after a draw
 is PATworks' computation, and the same seed gives the same result in the
 port. PATworks' tests pin no seeded draw by value (its problems are
 `randn` data, and its first-round test compares MATLAB's `randperm` with
@@ -1607,9 +1615,24 @@ both signal columns for 10 of 10 seeds (≥ 8 required), MC-UVE moments equal
 to per-subset PLS fits (10⁻¹²), ties, strict cut-offs, the SPA chain
 `[3 2]`, every error identifier, and both randomised selectors refitted in
 every fold of crossValidate (predictions equal to per-fold refits by hand),
+gridSearch over `stopIteration`, `numVariables` / `startIndex` and a grouped
+MC-UVE `topK` (each candidate's score equal to its crossValidate within
+10⁻¹⁴, the same predictions scored in another summation order; the best
+candidate's predictions bit for bit), permutationTest with CARS and with
+grouped MC-UVE (observed and null statistics equal to crossValidate of each
+shuffle) and nestedValidate around a SPA grid, the small cases that pin the
+CARS rank cap min(A, rows − 1, columns), the MC-UVE draw cap units − 1 and
+the Infinity score of a coefficient that never varies, the MATLAB validator
+identifiers of every option,
 natively (`tests/selectors_reference.rs`, including MC-UVE with three
 responses, which the API's one-response datasets cannot reach) and through
-the module and the API (`tools/check_selectors.mjs`).
+the module and the API (`tools/check_selectors.mjs`). Two rules no result can
+pin: CARS's inner fold count min(NumFolds, units) (with fewer units than
+`numFolds`, `unit mod numFolds` gives the same folds plus empty ones, which
+add nothing; a unit test pins the rule), and SPA's refresh of its tracked
+norms when they drift by more than 10⁻⁶ of a column's norm (unreachable in
+practice: the tracked norms lose about sqrt(K eps), some 10⁻⁸, after K
+steps; a test forces the refresh at every step and gets the same chain).
 
 Cost (WebAssembly under Node on the build VM). Beer (40 × 926): CARS with
 the defaults 0.01–0.05 s, MC-UVE 0.03 s, SPA 20 variables < 0.01 s. At the
@@ -2577,7 +2600,14 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   selectors) compute them once, and candidates differing only in the
   component count share one fit per fold, as `plsPathSearch` does: 15
   candidates of the example above are 3 cross-validations. Everything that
-  learns from the data is fitted in each training fold. More than 1000
+  learns from the data is fitted in each training fold. Templates with
+  selector steps (`foldPLSSelector`, `intervalPLSSelector`, `carsSelector`,
+  `mcuveSelector`, `spaSelector`) run crossValidate's chain
+  cross-validation, one per candidate, which refits the selectors on every
+  training fold (with the dataset's groups for a `groupField`), so a grid
+  can tune CARS's `stopIteration` or SPA's `numVariables` and
+  `startIndex`, as PATworks does with gridSearch; nestedValidate and
+  permutationTest take such templates too. More than 1000
   candidates are refused (`GRID_TOO_LARGE`, `pw.MAX_GRID_CANDIDATES`), as
   are grids of more combinations in `parameterGrid` and `stepGrid`.
 - `nestedValidate(search, dataset, options)` ports
@@ -3453,9 +3483,10 @@ identifiers. Indices and fold numbers are 0-based.
   and the MathWorks blog's `rng(0); randperm(10)` and `rng(1);
   randperm(10)` (unit test `randperm_reproduces_the_published_matlab_outputs`).
   Larger `n` are unchecked, so permutation tests reproduce PATworks' row
-  orders only as far as that holds. `randperm(n, k)` with `k < n` is a
-  different algorithm (the documentation's `randperm(8, 4)` is `6 4 7 3`)
-  and is not reproduced; CARS and MC-UVE use a stated substitute (below).
+  orders only as far as that holds. `randperm(n, k)` is a different
+  algorithm for every k, k = n included (the documentation's `randperm(8,
+  4)` is `6 4 7 3`, then `8 7 5 4`) and is not reproduced; CARS and MC-UVE
+  use a stated substitute (below).
   `gridSearch` builds each candidate once (PATworks calls the factory in
   every fold), refits the cross-validated template, reads smaller component
   counts from the largest fit of the same pipeline (PCR then agrees to
@@ -3606,8 +3637,10 @@ identifiers. Indices and fold numbers are 0-based.
   the next step fails. `intervalSteps` returns `selectFeatures` steps with
   0-based variables.
 - **CARS, MC-UVE and SPA.** For a seed the draws are not PATworks': MATLAB's
-  `randperm(stream, n, k)` (k < n) is not reproduced, and the port draws the
-  k units as the first k of the sorted order of n `rand` draws (see
+  `randperm(stream, n, k)` is not reproduced (for any k, k = n included:
+  with `sampleFraction: 1` the rows are all drawn, but the stream is left
+  elsewhere than MATLAB's), and the port draws the k units as the first k
+  of the sorted order of n `rand` draws (see
   *Variable selection: CARS, MCUVE, SPA*). The distributions match; the
   selected variables for a given seed do not. CARS and MC-UVE take one
   response in JavaScript (MC-UVE's Rust `McuveSelector` takes several, as

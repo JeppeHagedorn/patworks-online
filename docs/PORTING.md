@@ -154,7 +154,7 @@ Summary: 72 not yet scheduled, 12 planned, 48 not planned for the browser, 24 la
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
 | `bootstrapPCA` | not yet scheduled | medium | moderate |  |
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
-| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
+| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options, selector options refitted per fold, and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
 | `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
 | `intervalSteps` | not yet scheduled | medium | easy |  |
@@ -162,7 +162,7 @@ Summary: 72 not yet scheduled, 12 planned, 48 not planned for the browser, 24 la
 | `nestedValidate` | partly ported | high | easy | JS `pw.nestedValidate` with any search callback; outer folds from split options; groups kept at both levels (default inner: leave one group out); no `InnerSplitsFcn`, inner `Labels`/`FoldIDs`; inner k-fold on the port's stream |
 | `nextReferenceSample` | not yet scheduled | medium | easy |  |
 | `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
-| `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
+| `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template (selector steps refitted per fold and shuffle) or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
 | `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `plsdaPathSearch` | partly ported | medium | easy | candidates x counts over fold ids, preprocessing refitted per fold, pooled or mean-fold, weights, ScoreTolerance, ErrorAction, refit; JS `pw.plsdaPathSearch`; no scoring callbacks, stratified or partial splits, Groups check, metadata |
 | `plsSelectionWorkflow` | not yet scheduled | low | easy |  |

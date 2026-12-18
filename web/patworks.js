@@ -1317,10 +1317,12 @@ function checkFlat(steps, dataset) {
 function fitPreprocessing(steps, dataset) {
   if (!steps.length) return { X: dataset.X, cols: dataset.cols, handle: null, kept: null, axis: dataset.axis.slice() };
   checkFlat(steps, dataset);
+  // Groups of selector steps first: the same typed error as crossValidate's.
+  const groupCodes = hasSelectorSteps(steps) ? selectorGroupCodes(steps, dataset) : undefined;
   let handle;
   try {
     handle = hasSelectorSteps(steps)
-      ? xengine().SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), selectorGroupCodes(steps, dataset))
+      ? xengine().SupervisedPreprocessor.fit(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), groupCodes)
       : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
     throw preprocessError(error, dataset);
@@ -1754,6 +1756,7 @@ export function crossValidate(...args) {
     // data (MSC, scaling) are fitted inside every training fold.
     // mlr() has no components: one "component" in the engine's curve.
     const components = last.components ?? 1;
+    const groupCodes = hasSelectorSteps(steps) ? selectorGroupCodes(steps, dataset) : undefined;
     let out;
     try {
       out = (hasSelectorSteps(steps) ? xengine().crossValidateChain : engine.crossValidateModel)(
@@ -1768,7 +1771,7 @@ export function crossValidate(...args) {
         components,
         last.fitIntercept ?? true,
         last.scale,
-        ...(hasSelectorSteps(steps) ? [selectorGroupCodes(steps, dataset)] : []),
+        ...(hasSelectorSteps(steps) ? [groupCodes] : []),
       );
     } catch (error) {
       const message = error?.message ?? String(error);
@@ -2610,7 +2613,15 @@ export function preprocess(dataset, steps) {
   if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
     throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps (pw.snv(), pw.savgol(...), ...), without a model.");
   }
-  if (hasSelectorSteps(steps)) throw new PatworksError("INVALID_OPTION", "preprocess takes steps that do not need reference values; a PLS selector step does.");
+  if (hasSelectorSteps(steps)) {
+    const needsY = steps.some((s) => hasSelectorSteps([s]) && !/^(patworks\.featureSelection\.)?SPASelector$/i.test(String(s.op)));
+    throw new PatworksError(
+      "INVALID_OPTION",
+      needsY
+        ? "preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector and MCUVESelector do: put them in a pipeline, or run carsSelect / mcuveSelect on their own."
+        : "preprocess does not take selector steps: SPASelector needs no reference values, but runs in the extras module, which preprocess does not wait for. Use pw.spaSelect(dataset, options) (then selectFeatures({ features: result.selected.columns })), or spaSelector() in a pipeline.",
+    );
+  }
   requireFinite(dataset);
   const prepared = fitPreprocessing(steps, dataset);
   try {
@@ -3566,11 +3577,41 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * Candidates that share their leading row-wise steps (SNV, derivatives,
  * selectors) compute them once, and candidates that differ only in the
  * component count share one fit per fold; everything that learns from the
- * data is fitted in each training fold. Ties keep the earlier candidate.
+ * data is fitted in each training fold. Templates with selector steps
+ * (foldPLSSelector, carsSelector, ... ; e.g. a grid over carsSelector's
+ * stopIteration or spaSelector's numVariables) run crossValidate's chain
+ * cross-validation, one per candidate, which refits the selectors on every
+ * training fold with the dataset's groups. Ties keep the earlier candidate.
  * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
  * bestScore is optimistic, since it was used to choose: validate the whole
  * search with nestedValidate.
  */
+/**
+ * Out-of-fold predictions (the template's component count) of a template
+ * whose steps hold selectors, by the chain cross-validation on `plan`'s
+ * folds with responses `y`: every step from the first that learns from the
+ * data, each selector included, is refitted on every training fold, with the
+ * dataset's groups for selectors with a groupField. As crossValidate.
+ */
+function chainPredictions(template, dataset, plan, y) {
+  const last = template.steps[template.steps.length - 1];
+  const steps = template.steps.slice(0, -1);
+  const components = last.components ?? 1;
+  const groupCodes = selectorGroupCodes(steps, dataset);
+  const out = xengine().crossValidateChain(
+    engineSteps(steps), MODELS[last.op].engine, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis),
+    plan.foldIds, components, last.fitIntercept ?? true, last.scale, groupCodes,
+  );
+  try {
+    if (out.maxComponents < components) {
+      throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
+    }
+    return Float64Array.from(out.outOfFoldPredictions.subarray((components - 1) * dataset.rows, components * dataset.rows));
+  } finally {
+    out.free();
+  }
+}
+
 export function gridSearch(...args) {
   const run = async (factory, candidates, dataset, options = {}) => {
     const o = workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS);
@@ -3602,6 +3643,7 @@ export function gridSearch(...args) {
     const templates = [];
     const specs = [];
     const built = [];
+    const chained = [];
     for (let k = 0; k < total; k++) {
       try {
         const template = await factory(plainCopy(grid[k]));
@@ -3610,9 +3652,15 @@ export function gridSearch(...args) {
         }
         const pre = template.steps.slice(0, -1);
         if (pre.length) resolveSteps(pre);
-        specs.push(candidateSpec(template));
         templates[k] = template;
-        built.push(k);
+        // Templates with selector steps run the chain cross-validation, which
+        // refits every selector on each training fold.
+        if (hasSelectorSteps(pre)) {
+          chained.push(k);
+        } else {
+          specs.push(candidateSpec(template));
+          built.push(k);
+        }
       } catch (error) {
         outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
       }
@@ -3628,7 +3676,7 @@ export function gridSearch(...args) {
       }
       try {
         numCrossValidations = run.numUnits;
-        const failed = total - built.length;
+        const failed = total - built.length - chained.length;
         while (run.step()) await report(onProgress, { stage: "cross-validation", done: failed + run.numEvaluated, total });
         built.forEach((k, j) => {
           const message = run.error(j);
@@ -3638,6 +3686,15 @@ export function gridSearch(...args) {
       } finally {
         run.free();
       }
+    }
+    for (const [j, k] of chained.entries()) {
+      try {
+        outcomes[k].predictions = chainPredictions(templates[k], dataset, plan, dataset.y);
+      } catch (error) {
+        outcomes[k].error = engineFailure(error, "CV_FAILED", dataset, plan);
+      }
+      numCrossValidations++;
+      await report(onProgress, { stage: "cross-validation", done: total - chained.length + j + 1, total });
     }
 
     const scores = new Float64Array(total).fill(NaN);
@@ -3885,7 +3942,10 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  *   returnPermutations     keep the row orders used (default false)
  *   onProgress             ({ stage: "permutations", done, total })
  * With a template, the preprocessing of every fold is computed once (no
- * ported step reads the response), so a shuffle costs the model fits; its
+ * ported preprocessing step reads the response), so a shuffle costs the
+ * model fits; a template with selector steps (foldPLSSelector,
+ * intervalPLSSelector, carsSelector, mcuveSelector, spaSelector) refits them
+ * on every training fold of every shuffle, as crossValidate does. Its
  * cross-validation's warnings (grouped data split row-wise) are returned.
  */
 export function permutationTest(...args) {
@@ -3968,20 +4028,34 @@ export function permutationTest(...args) {
         const last = workflow.steps[workflow.steps.length - 1];
         const pre = workflow.steps.slice(0, -1);
         checkFlat(pre, dataset);
-        try {
-          runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
-        } catch (error) {
-          throw engineFailure(error, "CV_FAILED", dataset, plan);
-        }
-        evaluate = async (y) => {
-          let predicted;
+        if (hasSelectorSteps(pre)) {
+          // Selector steps learn from the responses: each shuffle refits them
+          // on every training fold (the chain cross-validation).
+          evaluate = async (y) => {
+            let predicted;
+            try {
+              predicted = chainPredictions(workflow, dataset, plan, y);
+            } catch (error) {
+              throw engineFailure(error, "CV_FAILED", dataset, plan);
+            }
+            return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+          };
+        } else {
           try {
-            predicted = runner.run(y);
+            runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
           } catch (error) {
             throw engineFailure(error, "CV_FAILED", dataset, plan);
           }
-          return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
-        };
+          evaluate = async (y) => {
+            let predicted;
+            try {
+              predicted = runner.run(y);
+            } catch (error) {
+              throw engineFailure(error, "CV_FAILED", dataset, plan);
+            }
+            return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+          };
+        }
       } else if (typeof workflow === "function") {
         evaluate = async (y) => {
           const result = await workflow(new Dataset({ ...dataset, y }));
@@ -5849,8 +5923,11 @@ export function intervalSteps(data, options = {}) {
 // foldPLSSelector), and the same selectors fitted on their own (carsSelect,
 // mcuveSelect, spaSelect) with their path and per-variable scores. CARS and
 // MC-UVE draw from a private mt19937ar stream seeded by `seed` (default
-// 2300); see README "Variable selection: CARS, MCUVE, SPA" for how far the
-// draws match PATworks'. Indices are 0-based.
+// 2300). MATLAB's randperm(stream, n, k), with which PATworks draws the
+// rows (for every k, sampleFraction 1 included), is not reproduced: the
+// draws follow PATworks' distributions, not its draws for a seed, so the
+// selected variables differ from PATworks' (README "Variable selection:
+// CARS, MCUVE, SPA"). Indices are 0-based.
 
 const CARS_OPTIONS = ["numIterations", "stopIteration", "numComponents", "numFolds", "sampleFraction", "seed", "groupField", "returnSamples"];
 const MCUVE_OPTIONS = ["topK", "threshold", "numComponents", "scale", "numResamples", "sampleFraction", "seed", "groupField", "returnSamples"];
@@ -5874,7 +5951,10 @@ function variableSelectorStep(name, op, options, allowed, booleans) {
  * variables among them with replacement, in proportion to |coefficient|.
  * Without `stopIteration` the round with the lowest venetian RMSECV
  * (`numFolds`, 5; 1..numComponents LVs) is kept; `stopIteration: k` keeps
- * round k without the inner CV. `seed` (2300) seeds the private stream;
+ * round k without the inner CV (tune k with gridSearch). `seed` (2300)
+ * seeds the private stream (the same seed gives the same rounds here, not
+ * PATworks' rounds: MATLAB's randperm(n, k) is not reproduced, for any
+ * sampleFraction);
  * `groupField` (the dataset's groupName) draws whole groups and puts each in
  * one inner fold; `returnSamples` keeps the rows drawn per round. In
  * crossValidate it is refitted on every training fold.
@@ -5919,9 +5999,13 @@ function groupedSelectorSteps(steps) {
  */
 function selectorGroupCodes(steps, dataset) {
   const grouped = groupedSelectorSteps(steps);
-  if (!grouped.length || !dataset.groups) return undefined;
+  if (!grouped.length) return undefined;
   for (const s of grouped) {
     const field = s.groupField ?? s.GroupField;
+    if (!dataset.groups) {
+      const id = /MCUVE/i.test(s.op) ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
+      throw new PatworksError("NO_GROUPS", `Supply row-aligned training group labels (${field}): this dataset has no groups. (${id})`, { id });
+    }
     if (field !== (dataset.groupName ?? "group")) {
       const id = /MCUVE/i.test(s.op) ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
       throw new PatworksError("INVALID_OPTION", `groupField "${field}" is not this dataset's groups (they are called "${dataset.groupName ?? "group"}"). (${id})`, { id });
@@ -5969,8 +6053,18 @@ function variableSelectorDetails(kind, d, columnOf, axisOf, ids) {
   }
   if (kind === "MCUVESelector") {
     const scores = Float64Array.from(d.featureScores, selectorNumber);
-    // The ranking: descending score, ties in column order.
-    const order = Array.from(scores.keys()).sort((a, b) => (scores[b] > scores[a] ? 1 : scores[b] < scores[a] ? -1 : a - b));
+    // The ranking, by the selection's rule (scoreSupportMask): descending
+    // score; scores within 1e-10 of the largest finite magnitude of each
+    // other are ties and keep column order.
+    const tolerance = 1e-10 * scores.reduce((m, v) => (Number.isFinite(v) ? Math.max(m, Math.abs(v)) : m), 0);
+    const byValue = Array.from(scores.keys()).sort((a, b) => (scores[b] > scores[a] ? 1 : scores[b] < scores[a] ? -1 : a - b));
+    const tie = new Array(byValue.length).fill(0);
+    for (let t = 1; t < byValue.length; t++) {
+      const gap = scores[byValue[t - 1]] - scores[byValue[t]];
+      tie[t] = tie[t - 1] + (Number.isNaN(gap) || !(gap > tolerance) ? 0 : 1);
+    }
+    const tieOf = new Map(byValue.map((j, t) => [j, tie[t]]));
+    const order = byValue.slice().sort((a, b) => tieOf.get(a) - tieOf.get(b) || a - b);
     return {
       scores,
       coefficientMean: Float64Array.from(d.coefficientMean[0], selectorNumber),

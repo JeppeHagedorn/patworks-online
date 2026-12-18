@@ -29,7 +29,9 @@ use crate::json::Value;
 use crate::matrix::Mat;
 use crate::pipeline::{remap_row, FittedPreprocessing, Preprocessing};
 use crate::preprocess::Step;
-use crate::variable_selection::{CarsSelector, McuveSelector, SpaSelector};
+use crate::variable_selection::{
+    validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
+};
 
 /// A step that learns from the responses.
 #[derive(Clone, Debug, PartialEq)]
@@ -479,6 +481,35 @@ impl Selector {
     }
 }
 
+/// An option of a CARS, MC-UVE or SPA step with the MATLAB validators of its
+/// `arguments` block (their identifiers, as PATworks raises them).
+fn checked(o: &Opts, key: &str, rules: &[Validator]) -> Result<Option<f64>> {
+    match o.number(key)? {
+        None => Ok(None),
+        Some(v) => validate_number(key, v, rules).map(|_| Some(v)),
+    }
+}
+
+/// `{mustBeInteger, mustBePositive, mustBeFinite}` counts.
+const POSITIVE_COUNT: [Validator; 3] = [Validator::Integer, Validator::Positive, Validator::Finite];
+/// `{mustBeInteger, mustBeFinite, mustBeGreaterThanOrEqual(x, 2)}` counts.
+const AT_LEAST_TWO: [Validator; 3] = [
+    Validator::Integer,
+    Validator::Finite,
+    Validator::GreaterThanOrEqual(2.0),
+];
+
+/// A validated count; above 1e9 (the bound of the other steps' counts) it is
+/// refused, so that a count cannot run the engine for ever.
+fn count(v: Option<f64>) -> Result<Option<usize>> {
+    match v {
+        Some(x) if x > 1e9 => Err(option_error(format!(
+            "Counts above 1e9 are not supported; got {x}."
+        ))),
+        other => Ok(other.map(|x| x as usize)),
+    }
+}
+
 fn cars_from_json(value: &Value) -> Result<CarsSelector> {
     let o = Opts {
         value,
@@ -496,15 +527,19 @@ fn cars_from_json(value: &Value) -> Result<CarsSelector> {
     ])?;
     let d = CarsSelector::default();
     let selector = CarsSelector {
-        num_iterations: o.whole("NumIterations", 2)?.unwrap_or(d.num_iterations),
-        stop_iteration: o.whole("StopIteration", 1)?,
-        num_components: o.whole("NumComponents", 1)?.unwrap_or(d.num_components),
-        num_folds: o.whole("NumFolds", 2)?.unwrap_or(d.num_folds),
-        sample_fraction: o.number("SampleFraction")?.unwrap_or(d.sample_fraction),
-        seed: match o.number("Seed")? {
-            Some(v) => CarsSelector::seed_from(v)?,
-            None => d.seed,
-        },
+        num_iterations: count(checked(&o, "NumIterations", &AT_LEAST_TWO)?)?
+            .unwrap_or(d.num_iterations),
+        stop_iteration: count(checked(&o, "StopIteration", &POSITIVE_COUNT)?)?,
+        num_components: count(checked(&o, "NumComponents", &POSITIVE_COUNT)?)?
+            .unwrap_or(d.num_components),
+        num_folds: count(checked(&o, "NumFolds", &AT_LEAST_TWO)?)?.unwrap_or(d.num_folds),
+        sample_fraction: checked(
+            &o,
+            "SampleFraction",
+            &[Validator::GreaterThan(0.0), Validator::LessThanOrEqual(1.0)],
+        )?
+        .unwrap_or(d.sample_fraction),
+        seed: checked(&o, "Seed", &SEED_RULES)?.map_or(d.seed, |s| s as u32),
         group_field: o.text("GroupField", "")?,
         return_samples: o.flag("ReturnSamples", false)?,
     };
@@ -530,16 +565,26 @@ fn mcuve_from_json(value: &Value) -> Result<McuveSelector> {
     ])?;
     let d = McuveSelector::default();
     McuveSelector::new(
-        o.whole("TopK", 1)?,
-        o.number("Threshold")?,
-        o.whole("NumComponents", 1)?.unwrap_or(d.num_components),
+        count(checked(
+            &o,
+            "TopK",
+            &[Validator::Finite, Validator::Integer, Validator::Positive],
+        )?)?,
+        checked(
+            &o,
+            "Threshold",
+            &[Validator::Finite, Validator::Nonnegative],
+        )?,
+        count(checked(&o, "NumComponents", &POSITIVE_COUNT)?)?.unwrap_or(d.num_components),
         o.flag("Scale", false)?,
-        o.whole("NumResamples", 2)?.unwrap_or(d.num_resamples),
-        o.number("SampleFraction")?.unwrap_or(d.sample_fraction),
-        match o.number("Seed")? {
-            Some(v) => McuveSelector::seed_from(v)?,
-            None => d.seed,
-        },
+        count(checked(&o, "NumResamples", &AT_LEAST_TWO)?)?.unwrap_or(d.num_resamples),
+        checked(
+            &o,
+            "SampleFraction",
+            &[Validator::GreaterThan(0.0), Validator::LessThan(1.0)],
+        )?
+        .unwrap_or(d.sample_fraction),
+        checked(&o, "Seed", &SEED_RULES)?.map_or(d.seed, |s| s as u32),
         o.text("GroupField", "")?,
         o.flag("ReturnSamples", false)?,
     )
@@ -551,9 +596,19 @@ fn spa_from_json(value: &Value) -> Result<SpaSelector> {
         what: "SPASelector",
     };
     o.only(&["NumVariables", "StartIndex"])?;
+    // StartIndex is 0-based here: PATworks' 1-based value is StartIndex + 1,
+    // which must pass {mustBeInteger, mustBePositive, mustBeFinite}.
+    let start = o.number("StartIndex")?;
+    if let Some(s) = start {
+        validate_number(
+            "StartIndex + 1 (PATworks' 1-based StartIndex)",
+            s + 1.0,
+            &POSITIVE_COUNT,
+        )?;
+    }
     let selector = SpaSelector {
-        num_variables: o.whole("NumVariables", 1)?.unwrap_or(2),
-        start_index: o.whole("StartIndex", 0)?,
+        num_variables: count(checked(&o, "NumVariables", &POSITIVE_COUNT)?)?.unwrap_or(2),
+        start_index: count(start)?,
     };
     selector.validate()?;
     Ok(selector)
