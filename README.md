@@ -322,10 +322,12 @@ page then says that the model on screen does not include it yet and offers
 
 Negative numbers can be typed or pasted with the minus sign U+2212 (−, as
 the page and typeset text write them), an en dash or a full-width minus:
-the window ends, the variable ranges, the band and peak positions and the
-PLS-DA cut points take them as "-" (as do the monitoring view's window
-ends and set point). Without this a browser's number field dropped the sign
-(Chromium made a pasted "−500" 500) or the value (Safari). Text being
+every number field (the window ends, the variable ranges, the band and
+peak positions, also those of the cards and the monitoring view) and the
+PLS-DA cut points take them as "-". Without this a browser's number field
+dropped the sign (Chromium made a pasted "−500" 500, also in a field for
+positive numbers such as the folds, which then took 3 for "−3") or the
+value (Safari); now such a field gets the negative number and refuses it. Text being
 composed and text dragged onto a field are left as the browser takes them.
 An emptied or unreadable window field changes nothing (it is not 0).
 
@@ -440,7 +442,13 @@ record meanwhile; inside it the record is read again, merged and written.
 What a write stores is taken when it is asked for: when the lock is held
 only after the page has moved to another study (a Lock, then at once
 another file, *Back to beer* or a split applied or left), that record is
-still stored under its own study, not dropped.
+still stored under its own study, not dropped. Its entries are merged as
+always; its blind state is the stored one (another tab may have locked the
+study or blinded it again since, which a page does not take on while it
+shows the study), unless the write carries a change of the blind state
+made in this tab (Lock, blind mode on or off, *Blind again*) not stored
+yet. If storage is full then, the storage warning says that the entries of
+that study are only on this page, until going back to it stores them.
 Where Web Locks are missing, the page re-reads the record just before
 writing and builds the write again if another tab wrote meanwhile, which
 narrows but does not close the window: writes there are unions, so what one

@@ -536,8 +536,8 @@ const numberOf = (id) => {
   const value = $(id).value.trim();
   return value === "" || $(id).validity?.badInput ? NaN : Number(value);
 };
-// Every number field that takes negative values (no minimum of 0 or more: the window ends, the set point) takes U+2212 as "-".
-for (const field of document.querySelectorAll('input[type="number"]')) if (!(field.min !== "" && Number(field.min) >= 0)) acceptMinusSign(field);
+// Every number field takes U+2212 as "-" (where only positive values are meant, the field then refuses it rather than taking a positive number).
+acceptMinusSign(document);
 
 // ================================================================== 1. blend end point
 

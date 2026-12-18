@@ -74,17 +74,22 @@ const MINUS_SIGNS = /[\u2212\u2013\ufe63\uff0d]/g;
 export const asciiMinus = (text) => String(text ?? "").replace(MINUS_SIGNS, "-");
 
 /**
- * Let a number field (<input type="number">) take those minus signs, typed
+ * Let every number field (<input type="number">) under `root` (a field, or
+ * the document: fields added later count too) take those minus signs, typed
  * or pasted, as "-". Without this, Chromium drops the sign from the text
- * inserted (a pasted "−5" becomes 5) and Safari leaves the field's value
- * empty. The text is rewritten before the field sees it (beforeinput, then
- * insertText, which keeps the undo history). Text being composed (an input
- * method) and text dropped (whose drop point a number field does not give)
- * are left alone. Text fields keep what was typed: read them with asciiMinus.
+ * inserted (a pasted "−5" becomes 5, also where only positive values are
+ * meant, so a field with a minimum then takes a positive number silently)
+ * and Safari leaves the field's value empty. The text is rewritten before
+ * the field sees it (beforeinput, then insertText, which keeps the undo
+ * history); a value below a field's minimum is then the page's to refuse.
+ * Text being composed (an input method) and text dropped (whose drop point
+ * a number field does not give) are left alone. Text fields keep what was
+ * typed: read them with asciiMinus.
  */
-export function acceptMinusSign(input) {
-  input.addEventListener("beforeinput", (event) => {
-    if (input.type !== "number" || !["insertText", "insertFromPaste", "insertReplacementText"].includes(event.inputType)) return;
+export function acceptMinusSign(root) {
+  root.addEventListener("beforeinput", (event) => {
+    const input = event.target;
+    if (input?.tagName !== "INPUT" || input.type !== "number" || !["insertText", "insertFromPaste", "insertReplacementText"].includes(event.inputType)) return;
     const text = event.data ?? event.dataTransfer?.getData("text/plain") ?? null;
     if (!text || asciiMinus(text) === text) return;
     event.preventDefault();

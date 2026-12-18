@@ -744,7 +744,7 @@ function markOutdated() {
   updateOutdated();
 }
 /** Does this page hold own entries that are not stored? */
-const holdingUnstored = () => Boolean(study?.info) && (unstored || unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0);
+const holdingUnstored = () => Boolean(study?.info) && (unstored || heldElsewhere.size > 0 || unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0);
 /** The outdated bar: Reload, and Save analysis first while entries of models shown here are only on this page. */
 function updateOutdated() {
   if (!outdated || !study?.info) return;
@@ -1051,28 +1051,59 @@ const NO_LOCKS = "This browser lacks Web Locks; summarising and removing copied 
  * if another study is on screen by the time the study's lock is held (a
  * switch right after a Lock, an exclusion or a result shown), that record
  * is still stored, under its own key (saveHeld), never dropped.
+ * `blindChanged`: this write carries a change of the blind state made here
+ * (Lock, blind mode on or off, Blind again); only such a write may set the
+ * blind state of a study no longer on screen (see saveHeld).
  */
-function saveLogs() {
+function saveLogs({ blindChanged = false } = {}) {
   if (holdWrites || !study?.info) return Promise.resolve(false);
   const studyKey = info().key;
-  const held = { ...heldRecord(), exposures: state.exposures.slice(), curation: state.curationLog.slice() };
-  const name = info().recordName ?? info().name ?? null;
-  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, held, name)));
+  const capture = {
+    held: { ...heldRecord(), exposures: state.exposures.slice(), curation: state.curationLog.slice() },
+    name: info().recordName ?? info().name ?? null,
+    blindChanged,
+  };
+  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, capture)));
 }
+
+// Records of studies no longer on screen that could not be stored (storage
+// full): study key -> the latest capture. Said in the storage warning (their
+// entries are only on this page), tried again before the page is hidden, and
+// forgotten once that study's record is stored.
+const heldElsewhere = new Map();
 
 /**
  * Store a study's record as this page held it when its write was asked for,
- * once another study is on screen: merged with what is stored (a union, as
- * saveNow), under that study's key. Its blind state is the page's as it was
- * then. (Opening a saved analysis holds the writes of the study it opens,
- * not of one left before.) Call with that study's lock held.
+ * once another study is on screen: merged with what is stored (a union of
+ * entries, as saveNow), under that study's key. The blind state stays the
+ * stored one (another tab may have locked or blinded it since: this page
+ * never takes that on while it shows the study, so its own is stale), unless
+ * the capture carries a blind change made here and not stored yet; a stored
+ * record of a newer generation (a summary or removal elsewhere) keeps its
+ * own in any case. (Opening a saved analysis holds the writes of the study
+ * it opens, not of one left before.) Call with that study's lock held.
  */
-function saveHeld(studyKey, held, name) {
+function saveHeld(studyKey, { held, name, blindChanged }) {
+  const build = (latest) => {
+    const next = combine(latest, held, { studyKey, storedBlind: !blindChanged });
+    return { ...next, ...(latest && !blindChanged ? { blind: latest.blind, revealed: latest.revealed } : {}), ...(name ? { name } : {}) };
+  };
   const stored = readRecord(studyKey, { fresh: true });
-  if (!outdated && sameAsStored(stored, combine(stored, held, { studyKey }))) return true;
-  const next = writeMerged((latest) => ({ ...combine(latest, held, { studyKey }), ...(name ? { name } : {}) }), studyKey);
+  const done = (!outdated && sameAsStored(stored, build(stored))) || Boolean(writeMerged(build, studyKey));
+  if (done) heldElsewhere.delete(studyKey);
+  else {
+    // A blind change not stored stays owed by the later captures of this study.
+    const earlier = heldElsewhere.get(studyKey);
+    heldElsewhere.set(studyKey, { held, name, blindChanged: blindChanged || Boolean(earlier?.blindChanged) });
+  }
   showStorageWarning();
-  return Boolean(next);
+  return done;
+}
+/** Try again to store the records of studies left whose write failed (in each one's lock). */
+function retryHeldElsewhere() {
+  for (const [studyKey, capture] of heldElsewhere) {
+    if (studyKey !== study?.info?.key) withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, heldElsewhere.get(studyKey) ?? capture)));
+  }
 }
 
 function saveNow() {
@@ -1084,6 +1115,7 @@ function saveNow() {
     unstored = false;
     // All this page holds is stored: an earlier failed write of it no longer matters.
     failedWrites.delete(recordKey(info().key));
+    heldElsewhere.delete(info().key);
     showStorageWarning();
     return true;
   }
@@ -1091,6 +1123,7 @@ function saveNow() {
   if (next) {
     holdRecord(next);
     unstored = false;
+    heldElsewhere.delete(info().key);
   } else unstored = unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0;
   showStorageWarning();
   snapshot();
@@ -1198,7 +1231,7 @@ function showStorageWarning() {
   updateOutdated();
   const box = $("storage-warning");
   if (!box) return;
-  const full = failedWrites.size > 0 || refusedForSpace || unstored;
+  const full = failedWrites.size > 0 || refusedForSpace || unstored || heldElsewhere.size > 0;
   const show = full || roomWanted !== null;
   box.hidden = !show;
   if (!show) return;
@@ -1217,7 +1250,13 @@ function showStorageWarning() {
       ? " Nothing was changed."
       : unstored
         ? " Entries of models shown since are only on this page, and a reload would lose them; Save analysis keeps them (the file holds both logs and the exclusions)."
-        : " Nothing was lost: what could not be stored was refused.",
+        : heldElsewhere.size
+          ? ""
+          : " Nothing was lost: what could not be stored was refused.",
+    // Entries of a study left (a Lock, then another file at once) that could not be stored.
+    full && heldElsewhere.size
+      ? ` Entries of ${[...heldElsewhere].map(([key, c]) => studyName(key, c.name)).join(", ")}, which this page left, are only on this page, and closing or reloading it would lose them: go back to ${heldElsewhere.size > 1 ? "each" : "it"} (stored then, once there is room) and Save analysis there.`
+      : "",
     full ? " Until there is room, exclusions and restores, and opening a saved analysis that would change the curation or add to the logs, are refused." : "",
     ` This site's storage holds ${kB(site.total)}: this study's logs ${own ? kB(own.size) : "nothing yet"}${copied ? ` (${kB(copied)} of them copied from saved analyses)` : ""}` +
       `${others.length ? `, other studies' logs ${others.slice(0, 4).map((u) => `${studyName(u.study, u.name)} ${kB(u.size)}`).join(", ")}` : ""}` +
@@ -1461,10 +1500,10 @@ function checkShownModel(where) {
   return ok;
 }
 
-function logExposure(how) {
+function logExposure(how, { blindChanged = false } = {}) {
   if (!result || outdated) return; // nothing has been shown yet, or this page may not log
   state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: modelText(), key: modelKey() })];
-  saveExposures();
+  saveExposures({ blindChanged });
 }
 
 /**
@@ -1500,7 +1539,7 @@ function lockAndReveal() {
   if (outdated) return;
   const wasHidden = testHidden();
   state.revealed = true;
-  logExposure("locked");
+  logExposure("locked", { blindChanged: true });
   update();
   if (wasHidden) resumeSplitLater(); // split section
 }
@@ -1522,14 +1561,14 @@ function setBlind(on) {
     state.audit = true;
     state.revealed = false;
     if (state.selected?.set === "test") state.selected = null;
-    saveExposures();
+    saveExposures({ blindChanged: true });
     concealOutputs();
   } else {
     // Only a change that unblinds (logged here) can bring back a split that waited for it.
     wasHidden = testHidden();
     if (wasHidden) logExposure("blind mode switched off");
     state.blind = false;
-    saveExposures();
+    saveExposures({ blindChanged: true });
   }
   update();
   if (wasHidden) resumeSplitLater(); // split section
@@ -5081,8 +5120,8 @@ function bindControls() {
     compute();
   });
   bindClassControls();
-  // Number fields take the minus sign U+2212 as "-"; an empty or unreadable field changes nothing (it is not 0).
-  for (const id of ["window-from", "window-to", "range-from", "range-to", "pre-band-start", "pre-band-end", "pre-peak-point"]) acceptMinusSign($(id));
+  // Every number field (also those cards add later) takes the minus sign U+2212 as "-"; an empty or unreadable field changes nothing (it is not 0).
+  acceptMinusSign(document);
   const typedNumber = (id) => ($(id).validity?.badInput || $(id).value.trim() === "" ? NaN : Number($(id).value));
   const windowChanged = () => {
     const from = typedNumber("window-from");
@@ -5223,6 +5262,7 @@ function bindControls() {
   // Before the page is hidden or closed, try once more to store what could not be.
   const retry = () => {
     if (failedWrites.size && study?.info) saveLogs();
+    retryHeldElsewhere();
   };
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && retry());
   window.addEventListener("pagehide", retry);
@@ -5242,7 +5282,7 @@ function bindControls() {
   $("reblind").addEventListener("click", () => {
     state.revealed = false;
     if (state.selected?.set === "test") state.selected = null;
-    saveExposures();
+    saveExposures({ blindChanged: true });
     concealOutputs();
     update();
   });
@@ -7063,7 +7103,7 @@ async function start(saved) {
     state.revealed = state.blind && stored.revealed === true;
   }
   if (state.blind) state.audit = true;
-  if (new URLSearchParams(location.search).get("blind") === "1") saveExposures();
+  if (new URLSearchParams(location.search).get("blind") === "1") saveExposures({ blindChanged: true });
   // Curation: what is stored for beer, and the session's own if it has one.
   loadCuration();
   if (saved?.studyKey === info().key && Array.isArray(saved.curationLog)) {

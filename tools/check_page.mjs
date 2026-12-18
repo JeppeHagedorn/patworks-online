@@ -8018,6 +8018,157 @@ await broken.close();
   await bc.close();
 }
 
+// Housekeeping, second review: the record of a study left keeps the blind
+// state stored by another tab unless this tab changed it and had not stored
+// that yet; a record left that cannot be stored is said to be only on this
+// page; every number field takes U+2212.
+{
+  const go = async (target, url) => {
+    await target.goto(url);
+    await target.waitForFunction(() => globalThis.patworksPage && /\n\(\{ [^}]* \}\);$/.test(document.getElementById("code").textContent));
+    await idle(target);
+  };
+  const watch = (target, label) => {
+    target.on("console", (message) => message.type() === "error" && errors.push(`housekeeping blind ${label}: ${message.text()}`));
+    target.on("pageerror", (error) => errors.push(`housekeeping blind ${label}: ${error.message}`));
+    target.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+    return target;
+  };
+  const beerRecord = (target) => target.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4") ?? "null");
+    return record && { blind: record.blind, revealed: record.revealed, locked: record.exposures.filter((e) => e.how === "locked").length };
+  });
+  const csv = [
+    ["id", "role", "extract (% Plato)", ...beerJson.axis].join(","),
+    ...beerJson.calibration.X.map((row, i) => [`C${i + 1}`, "calibration", beerJson.calibration.y[i], ...row].join(",")),
+    ...beerJson.test.X.map((row, i) => [`T${i + 1}`, "test", beerJson.test.y[i], ...row].join(",")),
+  ].join("\n") + "\n";
+  // (Through the element handle: the page stays busy while another tab holds the record's lock, and the file is opened meanwhile.)
+  const openCsv = async (target, { wait = true } = {}) => {
+    await (await target.$("#spectra-open")).setInputFiles({ name: "copy.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await target.waitForFunction(() => /^Opened copy\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+    if (!wait) return;
+    await idle(target);
+    await target.waitForTimeout(500);
+  };
+  const fresh = () => browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true, serviceWorkers: "block" });
+
+  // 1. A locks beer; C blinds it again; A, idle, opens a file: beer stays blind (A's state is stale), and a new tab hides RMSEP.
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    const c = watch(await ctx.newPage(), "c");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await a.locator("#reveal").tap();
+    await go(c, `${origin}/?lv=4`);
+    await c.locator("#reblind").tap();
+    await a.waitForTimeout(500);
+    await openCsv(a);
+    const d = watch(await ctx.newPage(), "d");
+    await go(d, `${origin}/?lv=4`);
+    check("housekeeping blind: another tab blinds beer again; a tab still showing it as locked opens a file: beer stays blind", [await beerRecord(d), await d.textContent("#tile-rmsep")], [{ blind: true, revealed: false, locked: 1 }, "hidden"]);
+    await ctx.close();
+  }
+  // 2. The reverse: C locks beer while A still shows it blind; A opens a file: beer stays locked.
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    const c = watch(await ctx.newPage(), "c");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await go(c, `${origin}/?lv=4`);
+    await c.locator("#reveal").tap();
+    await a.waitForTimeout(500);
+    await openCsv(a);
+    const d = watch(await ctx.newPage(), "d");
+    await go(d, `${origin}/?lv=4`);
+    check("housekeeping blind: another tab locks beer; a tab still showing it blind opens a file: beer stays locked", [await beerRecord(d), (await d.textContent("#tile-rmsep")) !== "hidden"], [{ blind: true, revealed: true, locked: 1 }, true]);
+    await ctx.close();
+  }
+  // 3. Both writes wait for beer's lock: C's Lock first, then A's switch away (A still shows beer blind): C's Lock stays.
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    const c = watch(await ctx.newPage(), "c");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await go(c, `${origin}/?lv=4`);
+    const holder = await ctx.newPage();
+    await holder.goto(`${origin}/sw.js`);
+    await holder.evaluate(() => {
+      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => setTimeout(resolve, 3000)));
+    });
+    await a.waitForTimeout(100);
+    await c.evaluate(() => document.getElementById("reveal").click());
+    await a.waitForTimeout(100);
+    await openCsv(a);
+    await a.waitForTimeout(3500);
+    await idle(c);
+    check("housekeeping blind: a Lock waiting for the record's lock is not undone by another tab's switch queued after it", [await beerRecord(c), await c.textContent("#tile-rmsep") !== "hidden"], [{ blind: true, revealed: true, locked: 1 }, true]);
+    await ctx.close();
+  }
+  // 4. Storage full while the record left waits: the warning says its entries are only on this page; once there is room, going back stores them.
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    const holder = await ctx.newPage();
+    await holder.goto(`${origin}/sw.js`);
+    await holder.evaluate(() => {
+      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => (window.__release = resolve)));
+    });
+    await a.waitForTimeout(100);
+    await a.evaluate(() => document.getElementById("reveal").click());
+    await openCsv(a, { wait: false });
+    await holder.evaluate(() => {
+      let n = 0;
+      for (let size = 1 << 20; size >= 16; size >>= 1) {
+        for (;;) {
+          try {
+            localStorage.setItem(`filler${n++}`, "x".repeat(size));
+          } catch {
+            break;
+          }
+        }
+      }
+      window.__release();
+    });
+    await a.waitForTimeout(1000);
+    await idle(a);
+    const warning = await a.textContent("#storage-warning");
+    check(
+      "housekeeping blind: storage full: the Lock of the study left is said to be only on this page (not \"nothing was lost\")",
+      [await a.isVisible("#storage-warning"), /Entries of beer, which this page left, are only on this page/.test(warning), /Nothing was lost/.test(warning), (await beerRecord(a)).locked],
+      [true, true, false, 0],
+    );
+    await holder.evaluate(() => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith("filler")) localStorage.removeItem(key);
+    });
+    await a.locator("#study-beer").tap();
+    await a.waitForTimeout(1000);
+    await idle(a);
+    check("housekeeping blind: with room again, going back stores it and the warning goes", [(await beerRecord(a)).locked, (await beerRecord(a)).revealed, await a.isVisible("#storage-warning")], [1, true, false]);
+    await ctx.close();
+  }
+  // 5. A field for positive numbers (folds) refuses a minus sign rather than taking a positive number.
+  {
+    const ctx = await fresh();
+    const m = watch(await ctx.newPage(), "minus");
+    await go(m, `${origin}/?lv=4`);
+    await m.locator("#cv-folds").scrollIntoViewIfNeeded();
+    await m.focus("#cv-folds");
+    await m.evaluate(() => document.getElementById("cv-folds").select());
+    await m.keyboard.insertText("\u22123");
+    const typed = await m.inputValue("#cv-folds");
+    await m.locator("#cv-folds").press("Tab");
+    await idle(m);
+    check("housekeeping blind: −3 in the folds field is -3, not 3 (and 3 folds are not used)", [typed, (await m.evaluate(() => globalThis.patworksPage.state())).folds !== 3], ["-3", true]);
+    await ctx.close();
+  }
+}
+
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);

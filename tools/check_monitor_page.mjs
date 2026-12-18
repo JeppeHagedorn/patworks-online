@@ -822,6 +822,15 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
     typed.push(await mn.inputValue(`#${id}`));
   }
   check("minus: those fields take −5.5 (U+2212, en dash, full-width minus) as -5.5", typed, fields.map(() => "-5.5"));
+  // A field for positive numbers (block size, minimum 2) gets -3 (which it refuses), never a silent 3.
+  await mn.evaluate(() => {
+    const field = document.getElementById("blend-block");
+    field.closest("details")?.setAttribute("open", "");
+    field.value = "";
+    field.focus();
+  });
+  await mn.keyboard.insertText("\u22123");
+  check("minus: a field for positive numbers takes −3 as -3 (refused), not 3", [await mn.inputValue("#blend-block"), await mn.evaluate(() => document.getElementById("blend-block").validity.rangeUnderflow)], ["-3", true]);
   await mn.close();
 }
 
