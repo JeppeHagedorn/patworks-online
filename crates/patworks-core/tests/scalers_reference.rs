@@ -518,3 +518,197 @@ fn normalization_reports_match_patworks_cases() {
         }
     }
 }
+
+// ---------------------------------------------------------------- independent reference
+
+/// Beer: calibration rows (all 40) and the first five test rows, variables
+/// 300..360, with their axis; and the full calibration rows and responses.
+struct Beer {
+    cal: Mat,
+    test: Mat,
+    axis: Vec<f64>,
+    full: Mat,
+    y: Vec<f64>,
+}
+
+fn beer() -> Beer {
+    let path = format!("{}/../../web/data/beer.json", env!("CARGO_MANIFEST_DIR"));
+    let json = Value::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let part = |name: &str| matrix(json.get_ci(name).unwrap().get_ci("X").unwrap());
+    let window = |m: &Mat, rows: usize| {
+        let mut out = Mat::zeros(rows, 60);
+        for i in 0..rows {
+            out.row_mut(i).copy_from_slice(&m.row(i)[300..360]);
+        }
+        out
+    };
+    let full = part("calibration");
+    let test = part("test");
+    Beer {
+        cal: window(&full, 40),
+        test: window(&test, 5),
+        axis: numbers(json.get_ci("axis").unwrap())[300..360].to_vec(),
+        y: numbers(json.get_ci("calibration").unwrap().get_ci("y").unwrap()),
+        full,
+    }
+}
+
+/// `|a - e| <= 1e-12 max(1, |e|)` (see the fixture's `tolerance`).
+fn close_scaled(what: &str, actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len(), "{what}: length");
+    for (k, (a, e)) in actual.iter().zip(expected).enumerate() {
+        if e.is_nan() {
+            assert!(a.is_nan(), "{what}[{k}]: {a}, expected NaN");
+        } else {
+            let tol = 1e-12 * e.abs().max(1.0);
+            assert!((a - e).abs() <= tol, "{what}[{k}]: {a} vs {e}");
+        }
+    }
+}
+
+#[test]
+fn steps_match_the_independent_reference() {
+    let all = fixture("scalers_reference.json");
+    let b = beer();
+    let cases = all.get_ci("steps").unwrap().as_array().unwrap();
+    assert!(cases.len() >= 90);
+    for c in cases {
+        let name = c.get_ci("name").unwrap().as_str().unwrap();
+        let step = Step::from_json(c.get_ci("step").unwrap()).unwrap();
+        let axis =
+            (c.get_ci("axis").and_then(Value::as_bool) == Some(true)).then_some(b.axis.as_slice());
+        let fitted = step
+            .fit(&b.cal, axis)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let out = fitted.transform(&b.test).unwrap();
+        close_scaled(name, &out.data, &matrix(c.get_ci("expected").unwrap()).data);
+    }
+}
+
+#[test]
+fn reports_match_the_independent_reference() {
+    use patworks_core::pipeline::Preprocessing;
+    let all = fixture("scalers_reference.json");
+    let b = beer();
+    let x = matrix(all.get_ci("reportX").unwrap());
+    for c in all.get_ci("reports").unwrap().as_array().unwrap() {
+        let name = c.get_ci("name").unwrap().as_str().unwrap();
+        let steps = Preprocessing::from_json(c.get_ci("steps").unwrap()).unwrap();
+        let limits = c
+            .get_ci("absDivisorLimits")
+            .map_or([0.0, f64::INFINITY], |l| {
+                let l = numbers(l);
+                [l[0], if l[1].is_nan() { f64::INFINITY } else { l[1] }]
+            });
+        let (report, _, _) =
+            normalization::report_for_steps(&steps, &b.cal, None, 0, &x, None, limits)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let rows: Vec<usize> = c
+            .get_ci("rows")
+            .map_or_else(|| (0..x.rows).collect(), indices);
+        let divisor = numbers(c.get_ci("divisor").unwrap());
+        let raw = numbers(c.get_ci("rawDivisor").unwrap());
+        let y = matrix(c.get_ci("Y").unwrap());
+        let actions = c.get_ci("action").unwrap().as_array().unwrap();
+        let review = c.get_ci("needsReview").unwrap().as_array().unwrap();
+        let needs = report.needs_review();
+        for &i in &rows {
+            close_scaled(
+                &format!("{name} divisor {i}"),
+                &[report.divisor[i]],
+                &[divisor[i]],
+            );
+            close_scaled(
+                &format!("{name} raw {i}"),
+                &[report.raw_divisor[i]],
+                &[raw[i]],
+            );
+            close_scaled(&format!("{name} row {i}"), report.y.row(i), y.row(i));
+            assert_eq!(
+                report.action[i],
+                actions[i].as_str().unwrap(),
+                "{name} action {i}"
+            );
+            assert_eq!(Some(needs[i]), review[i].as_bool(), "{name} review {i}");
+        }
+        if let Some(sets) = c.get_ci("bandSetIndices") {
+            let want: Vec<Vec<usize>> = sets.as_array().unwrap().iter().map(indices).collect();
+            let got: Vec<Vec<usize>> = report.band_sets.iter().map(|s| s.indices.clone()).collect();
+            assert_eq!(got, want, "{name} band sets");
+        }
+    }
+}
+
+#[test]
+fn group_center_and_imputer_match_the_independent_reference() {
+    let all = fixture("scalers_reference.json");
+    let b = beer();
+    for c in all.get_ci("groupCenter").unwrap().as_array().unwrap() {
+        let name = c.get_ci("name").unwrap().as_str().unwrap();
+        let fitted = GroupCenter::from_json(c.get_ci("options").unwrap())
+            .unwrap()
+            .fit(
+                &b.cal,
+                &GroupLabels::from_json(c.get_ci("groups").unwrap()).unwrap(),
+            )
+            .unwrap();
+        close_scaled(
+            name,
+            &fitted.group_means.data,
+            &matrix(c.get_ci("groupMeans").unwrap()).data,
+        );
+        close_scaled(name, &fitted.scale, &numbers(c.get_ci("scale").unwrap()));
+        let labels = GroupLabels::from_json(c.get_ci("testGroups").unwrap()).unwrap();
+        let out = fitted.transform(&b.test, Some(&labels)).unwrap();
+        close_scaled(name, &out.data, &matrix(c.get_ci("expected").unwrap()).data);
+    }
+    for c in all.get_ci("imputer").unwrap().as_array().unwrap() {
+        let name = c.get_ci("name").unwrap().as_str().unwrap();
+        let options = ImputerOptions::from_json(c.get_ci("options").unwrap()).unwrap();
+        let axis =
+            (c.get_ci("axis").and_then(Value::as_bool) == Some(true)).then_some(b.axis.as_slice());
+        let fitted = FittedImputer::fit(&options, &matrix(c.get_ci("fit").unwrap()), axis).unwrap();
+        if let Some(stats) = c.get_ci("statistics") {
+            close_scaled(name, &fitted.statistics, &numbers(stats));
+        }
+        let out = fitted
+            .transform(&matrix(c.get_ci("test").unwrap()), axis)
+            .unwrap();
+        close_scaled(name, &out.data, &matrix(c.get_ci("expected").unwrap()).data);
+    }
+}
+
+#[test]
+fn cross_validation_refits_the_scalers_in_each_fold() {
+    use patworks_core::cv::CvModel;
+    use patworks_core::pipeline::{cross_validate_pipeline, Preprocessing};
+    let all = fixture("scalers_reference.json");
+    let b = beer();
+    let folds: Vec<usize> = (0..b.full.rows).map(|i| i % 5).collect();
+    for c in all.get_ci("crossValidation").unwrap().as_array().unwrap() {
+        let name = c.get_ci("name").unwrap().as_str().unwrap();
+        let steps = Preprocessing::from_json(c.get_ci("steps").unwrap()).unwrap();
+        let cv = cross_validate_pipeline(
+            &b.full,
+            &b.y,
+            None,
+            &steps,
+            &folds,
+            &CvModel::Pls { scale: false },
+            5,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        for (a, (got, want)) in cv
+            .rmsecv
+            .iter()
+            .zip(numbers(c.get_ci("rmsecv").unwrap()))
+            .enumerate()
+        {
+            assert!(
+                (got - want).abs() <= 1e-9 * want,
+                "{name} {} LV: {got} vs {want}",
+                a + 1
+            );
+        }
+    }
+}
