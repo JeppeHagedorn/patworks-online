@@ -62,6 +62,15 @@ function build(body) {
         "Kennard–Stone starts from the two most distant rows and adds the row farthest from those chosen; DUPLEX picks calibration and test rows in turn, so both span the data. " +
         "Excluded calibration rows are not candidates: they stay calibration, and excluded.",
     }),
+    element("p", {
+      class: "split-warning",
+      id: "split-first",
+      text:
+        "Choose the method and the number of test rows before looking at the model's residuals, and apply the first split you preview: every row's cross-validation residual is on screen, so a split chosen by comparing previews is not an independent test. " +
+        "Every distinct split previewed is counted, and the count goes into the log of the split applied.",
+    }),
+    element("p", { class: "hint", id: "split-previewed", "aria-live": "polite" }),
+    element("p", { class: "split-warning", id: "split-file-blind", hidden: true }),
     element("div", { id: "split-proposal", hidden: true }, [
       element("p", { id: "split-from" }),
       element("canvas", { class: "split-plot", id: "split-plot", role: "img", "aria-label": "PCA scores of every row, marked by the proposed role" }),
@@ -107,6 +116,7 @@ export function attachSplitCard(host) {
     $("split-test").value = String(Math.min(test, Math.max(1, n - s.minCalibration)));
     $("split-replace").checked = false;
     $("split-confirm").checked = false;
+    $("split-blind").checked = true;
     $("split-reason").value = "";
   }
 
@@ -245,11 +255,19 @@ export function attachSplitCard(host) {
     const seenBlock = s.seen && (Boolean(proposal) || Boolean(s.split));
     $("split-seen").hidden = !seenBlock;
     $("split-seen-text").textContent =
-      "Test results of this file have been seen in this browser (on screen, or in a blind-mode log of the file or one of its splits). Choosing the split again after seeing them flatters the model. " +
-      "It can still be done, on the record: the split's logs mark it as changed after test results were seen, and so does Calibration and test, in red.";
+      (s.resplit
+        ? "A split of this file was chosen here before, so its test results may have been seen. "
+        : "Test results of this file have been seen in this browser (on screen, here or in another tab, or in a blind-mode log of the file or one of its splits). ") +
+      "Choosing the split again after seeing test results flatters the model. It can still be done, on the record: the split's logs mark it as changed after test results were seen, and so does Calibration/test, in red.";
+    $("split-previewed").textContent = s.previewed ? `${s.previewed} distinct split${s.previewed > 1 ? "s" : ""} of this file previewed in this browser so far.` : "";
+    const fileBlind = $("split-file-blind");
+    fileBlind.hidden = !s.fileBlind;
+    fileBlind.textContent = s.fileBlind
+      ? "The file's own test set is blind. A split shows the references of its test rows (those it makes calibration, at once), so it is not applied until you lock and show test results, or switch blind mode off, with the file's roles (the file's blind-mode log records that)."
+      : "";
     if (!seenBlock) $("split-confirm").checked = false;
     const confirmed = !s.seen || $("split-confirm").checked;
-    $("split-apply").disabled = !proposal || locked || !confirmed || !s.ready || computing;
+    $("split-apply").disabled = !proposal || locked || !confirmed || !s.ready || computing || s.fileBlind;
     $("split-restore").disabled = !confirmed || !s.ready || computing;
     showProposal(s);
   }
@@ -268,6 +286,7 @@ export function attachSplitCard(host) {
     refresh();
     try {
       const out = await host.select(def);
+      host.previewed(out.testIds);
       proposal = { def: { ...def, testIds: out.testIds }, warnings: out.warnings ?? [], file: null, stamp: stampOf(s) };
       setStatus("");
     } catch (error) {
@@ -298,6 +317,7 @@ export function attachSplitCard(host) {
         setStatus(`The split saved in ${fileName} is not what selectSamples gives here with its options, so it is not offered.`, false);
         return;
       }
+      host.previewed(split.testIds);
       proposal = { def: split, warnings: out.warnings ?? [], file: fileName, stamp: s.key };
       setStatus(`The split saved in ${fileName} is offered below${gateNeeded(s) ? " (tick Replace the file's split first)" : ""}.`);
     } catch (error) {
@@ -349,6 +369,7 @@ export function attachSplitCard(host) {
       proposal: proposal && { ...proposal.def, warnings: proposal.warnings.slice(), file: proposal.file },
       gate: gateNeeded(now()),
       seenBlock: !$("split-seen").hidden,
+      fileBlind: !$("split-file-blind").hidden,
       previewEnabled: !$("split-preview").disabled,
       applyEnabled: !$("split-apply").disabled,
       restoreShown: !$("split-restore").hidden,

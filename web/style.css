@@ -375,6 +375,8 @@ footer strong { color: var(--ink); font-weight: 600; }
 .file-actions:has(.split-toggle) { align-items: center; }
 .split-card h2 { outline: none; }
 .split-late { color: var(--critical); }
+.split-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; border: 1px solid var(--critical); border-left-width: 4px; border-radius: 8px; background: var(--surface); padding: 6px 14px; font-size: 14px; }
+.split-banner button { height: 44px; }
 #split-state { font-size: 13px; }
 .split-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 4px; font-size: 13px; }
 .split-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }

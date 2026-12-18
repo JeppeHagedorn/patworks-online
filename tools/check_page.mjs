@@ -35,7 +35,8 @@ let serverDown = false;
 // The page of an earlier build (before the split card), served from git at
 // /old-page/ for the split section's checks: what an old page does with new
 // files and stored records. Null when git or that commit is not available.
-const OLD_PAGE_COMMIT = "f161d4a";
+// (The full hash: CI checks out with full history, and an old-page check that cannot run there fails.)
+const OLD_PAGE_COMMIT = "f161d4a98303005757e7670e7b647af7984d2b18";
 const oldPageFiles = new Map();
 const oldPageFile = (path) => {
   if (!oldPageFiles.has(path)) {
@@ -4465,7 +4466,8 @@ await broken.close();
   );
   const badModel = await openIn(reader, "bad-model.json", { ...pcrFile, settings: { ...pcrFile.settings, model: "mlr" } });
   check("prep: an unknown model in a file is ignored as invalid and named", /Ignored as invalid: model/.test(badModel), true);
-  const future = await openIn(reader, "version-4.json", { ...pcrFile, version: 4 });
+  // (Version 4 is read since the split card; the first version this page does not read is 5.)
+  const future = await openIn(reader, "version-5.json", { ...pcrFile, version: 5 });
   check("prep: a file of a later version is refused", /not a saved analysis of a version this page reads/.test(future), true);
   await reader.context().close();
 
@@ -5299,9 +5301,19 @@ await broken.close();
     [true, "duplex", duplex.proposal.testIds, duplex.proposal.testIds, "hidden", [true, false], [["split applied", true, false]], 0],
   );
   check(
-    "split: the card names the split chosen in the page",
-    [await sp.textContent("#split-line"), /^Chosen in this page, not the file's roles: DUPLEX on the spectra as the model saw them \(SNV, 400–2250\), 15 test of 60 candidates/.test(await sp.textContent("#split-state"))],
-    ["DUPLEX, 15 test, chosen here", true],
+    "split: the card names the split chosen in the page; the six distinct splits previewed are counted, signed in its entry and marked in red",
+    [
+      await sp.textContent("#split-line"),
+      /^Chosen in this page, not the file's roles: DUPLEX on the spectra as the model saw them \(SNV, 400–2250\), 15 test of 60 candidates.* 6 splits of this file had been previewed/.test(await sp.textContent("#split-state")),
+      dxEntries[0].previewed,
+      await sp.textContent("#split-line .split-late"),
+    ],
+    ["DUPLEX, 15 test, chosen here · 6 splits previewed", true, 6, "· 6 splits previewed"],
+  );
+  check(
+    "split: a banner says the numbers are of a split chosen in the page, with Restore",
+    await sp.evaluate(() => [document.getElementById("split-banner").hidden, document.getElementById("split-banner-text").textContent, document.getElementById("split-banner-restore").getBoundingClientRect().height >= 44]),
+    [false, "This is a split of roleless.csv chosen in this page, not the file's roles: every number below is of this split.", true],
   );
   check("split: the file's own record holds no split entry", JSON.stringify(await stored(baseKey) ?? {}).includes("split"), false);
   // The page's numbers are the API's for the same roles.
@@ -5371,6 +5383,8 @@ await broken.close();
   );
   await sp.locator("#split-confirm").check();
   check("split: confirmed, Apply is enabled", (await now()).card.applyEnabled, true);
+  // Not blind this time (and the box is ticked again for the next split).
+  await sp.locator("#split-blind").uncheck();
   await sp.locator("#split-apply").tap();
   await sp.waitForFunction((k) => globalThis.patworksPage.split().key !== k, dx.key);
   await idle(sp);
@@ -5397,12 +5411,12 @@ await broken.close();
       /Kennard–Stone on the spectra as in the file/.test(document.getElementById("split-state").textContent),
       document.querySelector("#split-state .split-late")?.textContent ?? "",
     ]),
-    ["Kennard–Stone, 15 test, chosen here · after seeing test results", true, " Chosen after test results of this file had been seen (logged)."],
+    ["Kennard–Stone, 15 test, chosen here · after seeing test results · 7 splits previewed", true, " Chosen after test results of this file had been seen (logged)."],
   );
   check("split: the blind-mode log shows it", (await sp.evaluate(() => globalThis.patworksPage.logLines("blind"))).some((line) => /^Kennard–Stone on the spectra as in the file.*replacing DUPLEX.*: split changed after test results were seen/.test(line)), true);
+  check("split: applied without blind, its results show, and Keep the new test set blind is ticked again", [(await sp.textContent("#tile-rmsep")) !== "hidden", await sp.isChecked("#split-blind")], [true, true]);
 
   // Save: version 4, with the split; the file's record and the logs travel with it.
-  await sp.locator("#reveal").tap();
   const save = async () => {
     const [file] = await Promise.all([sp.waitForEvent("download"), sp.locator("#analysis-save").tap()]);
     return JSON.parse(await readFile(await file.path(), "utf8"));
@@ -5437,15 +5451,55 @@ await broken.close();
     [await sp.textContent("#split-line"), /2 splits chosen in this page before[\s\S]*Changed after test results had been seen \(logged\)/.test(await sp.textContent("#split-state"))],
     ["no test set (60 calibration) · splits tried after seeing test results", true],
   );
+  // A crafted file cannot choose the candidates: one whose rows left out are the 12 with the largest
+  // cross-validation residuals on screen (none excluded here) is offered, but not applied.
+  {
+    const worst = await sp.evaluate(() => {
+      const n = globalThis.patworksPage.numbers();
+      const y = globalThis.patworksPage.details().y;
+      return n.ids.map((id, i) => [id, Math.abs(n.outOfFold[i] - y[i])]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id]) => id);
+    });
+    const testIds = await sp.evaluate(
+      async ([t, out]) => {
+        const pw = await import("./patworks.js");
+        const file = pw.datasets.fromCSV(t, { name: "roleless.csv" });
+        const included = file.ids.filter((id) => !out.includes(id));
+        return (await pw.selectSamples(file.window(400, 2250), { count: included.length - 15, method: "duplex", steps: [pw.snv()], included })).testIds;
+      },
+      [roleless, worst],
+    );
+    const crafted = { schema: ksFile.schema, version: 4, study: ksFile.study, split: { method: "duplex", space: "model", count: 33, testIds, notCandidates: worst, scale: false, preprocess: "snv", from: 400, to: 2250, ranges: null } };
+    await openFile("#analysis-open", "crafted.json", JSON.stringify(crafted), "application/json");
+    await sp.waitForFunction(() => globalThis.patworksPage.split().card?.proposal?.file === "crafted.json");
+    await sp.locator("#split-confirm").check();
+    await sp.locator("#split-apply").tap();
+    check(
+      "split: a crafted file whose non-candidates are the 12 largest CV residuals is offered but refused; nothing changes",
+      [/^Not applied: the split in crafted\.json leaves out [^.]+ as excluded, and none are excluded here/.test((await now()).card.status), (await now()).key, (await pageState()).excluded.length],
+      [true, baseKey, 0],
+    );
+  }
   // An analysis saved with a split does not open on the file's roles: its split is offered, checked against selectSamples.
   const refused = await openFile("#analysis-open", "ks-split.json", JSON.stringify(ksFile), "application/json");
   check("split: an analysis with another split is refused and its split offered", /was saved with a split chosen in the page \(Kennard–Stone[\s\S]*Nothing changed/.test(refused), true);
   await sp.waitForFunction(() => globalThis.patworksPage.split().card?.proposal?.file === "ks-split.json");
   check("split: the offered split is the file's", (await now()).card.proposal.testIds, ksFile.split.testIds);
   await sp.locator("#split-confirm").check();
+  // Its rows that were not candidates must be those excluded here: not yet, so it is refused.
+  await sp.locator("#split-apply").tap();
+  check(
+    "split: a file's split is not applied while its non-candidate rows differ from the exclusions here",
+    [/^Not applied: the split in ks-split\.json leaves out C1 as excluded, and none are excluded here\. Exclude exactly those rows here first/.test((await now()).card.status), (await now()).key],
+    [true, baseKey],
+  );
+  await sp.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  await sp.selectOption("#exclude-id", dropped);
+  await sp.locator("#exclude-id-button").tap();
+  await sp.locator("#split-confirm").check();
   await sp.locator("#split-apply").tap();
   await sp.waitForFunction((k) => globalThis.patworksPage.split().key === k, ksNow.key);
   await idle(sp);
+  check("split: applied again, the split keeps its own blind state (not blind: results shown)", (await sp.textContent("#tile-rmsep")) !== "hidden", true);
   const reopened = await openFile("#analysis-open", "ks-split.json", JSON.stringify(ksFile), "application/json");
   check("split: on that split the file opens, every prediction the same", [/^Opened ks-split\.json: all 60 saved predictions match/.test(reopened), (await pageState()).excluded.map((e) => e.id)], [true, [dropped]]);
   // A changed split entry no longer verifies: it is a copied entry, not this browser's.
@@ -5534,7 +5588,8 @@ await broken.close();
   const oldErrors = [];
   oldPage.on("pageerror", (error) => oldErrors.push(error.message));
   const oldReachable = (await oldPage.goto(`${origin}/old-page/`)).ok();
-  if (!oldReachable) console.log(`skip split: the page of commit ${OLD_PAGE_COMMIT} is not available from git here`);
+  if (!oldReachable && process.env.CI) check(`split: the page of commit ${OLD_PAGE_COMMIT} is available from git (CI needs the full history)`, false, true);
+  else if (!oldReachable) console.log(`skip split: the page of commit ${OLD_PAGE_COMMIT} is not available from git here`);
   else {
     const splitRaw = () => sp.evaluate((k) => localStorage.getItem(`patworks-online:${k}:logs:v4`), beerSplit.key);
     const rawBefore = await splitRaw();
@@ -5559,6 +5614,150 @@ await broken.close();
     check("split: after the earlier page, a reload of this page comes back to beer's split", (await now()).key, beerSplit.key);
   }
   await splitContext.close();
+}
+
+// ---------------------------------------------------------------- calibration and test split: review
+// Test results seen are remembered across a reload and in another tab (a
+// signed note in the file's split notes); a split of a file whose own test
+// set is blind is refused; a blind export withholds the file's test
+// references whatever split is in use; a banner says when a split replaces
+// beer's published one; a stale tab cannot restore; an earlier page never
+// rewrites a split's record (schema 5) and names it in its storage warning.
+{
+  const rv = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block", acceptDownloads: true });
+  const a = await rv.newPage();
+  a.on("console", (message) => message.type() === "error" && errors.push(`split review: ${message.text()}`));
+  a.on("pageerror", (error) => errors.push(`split review: ${error.message}`));
+  a.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  const go = async (target, url) => {
+    await target.goto(url);
+    await target.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+    await idle(target);
+  };
+  const splitOf = (target) => target.evaluate(() => globalThis.patworksPage.split());
+  const choose = async (target, { method = "duplex", test = 20 } = {}) => {
+    await target.selectOption("#split-method", method);
+    await target.selectOption("#split-space", "model");
+    await target.fill("#split-test", String(test));
+    await target.locator("#split-test").dispatchEvent("change");
+    await target.locator("#split-preview").tap();
+    await target.waitForFunction(() => globalThis.patworksPage.split().card.proposal);
+    return (await splitOf(target)).card;
+  };
+  // A2's results on screen, then Blind, then a reload: still seen (and in a second tab with ?blind=1).
+  await go(a, `${origin}/?lv=4`);
+  await a.locator("#blind").check();
+  await go(a, `${origin}/?lv=4`);
+  const b = await rv.newPage();
+  await go(b, `${origin}/?blind=1`);
+  const notes = await a.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:split-notes:v1") ?? "null"));
+  check(
+    "split review: A2's results shown, then blind and a reload: still on record as seen (a note in the file's split notes), here and in another tab",
+    [await a.textContent("#tile-rmsep"), (await splitOf(a)).seen, (await splitOf(b)).seen, notes?.shown?.map((n) => n.value)],
+    ["hidden", true, true, ["beer"]],
+  );
+  await b.close();
+  // While A2's test set is blind, a split (which would show its test rows' references) is refused.
+  await a.locator("#split-toggle").tap();
+  await a.waitForFunction(() => globalThis.patworksPage.split().card);
+  await a.locator("#split-replace").check();
+  const blocked = await choose(a);
+  await a.locator("#split-confirm").check();
+  check(
+    "split review: the file's own test set blind: Apply is unavailable, and says why",
+    [blocked.fileBlind, (await splitOf(a)).card.applyEnabled, /test set is blind[\s\S]*lock and show test results/.test((await splitOf(a)).card.text)],
+    [true, false, true],
+  );
+  // Locked (logged in A2's own log), the split can be applied; blind by default.
+  await a.locator("#reveal").tap();
+  const ready = await choose(a);
+  await a.locator("#split-confirm").check();
+  check("split review: once A2 is locked and shown, Apply is available", [ready.fileBlind, (await splitOf(a)).card.applyEnabled], [false, true]);
+  await a.locator("#split-apply").tap();
+  await a.waitForFunction(() => globalThis.patworksPage.split().key !== "beer");
+  await idle(a);
+  const beerSplit = await splitOf(a);
+  check(
+    "split review: beer's split carries a banner saying it is not Appendix A2's, with Restore",
+    await a.evaluate(() => [document.getElementById("split-banner").hidden, document.getElementById("split-banner-text").textContent]),
+    [false, "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number below is of this split."],
+  );
+  // The example beer CSV while the split is blind: neither A2's test rows nor the split's carry references.
+  const [example] = await Promise.all([a.waitForEvent("download"), a.locator("#script-example").tap()]);
+  const rows = (await readFile(await example.path(), "utf8")).trim().split("\n").slice(1).map((line) => line.split(","));
+  const withheld = new Set([...Array.from({ length: 20 }, (_, i) => `T${i + 1}`), ...beerSplit.split.testIds]);
+  check(
+    "split review: the blind example file withholds the references of A2's test rows and of the split's",
+    [example.suggestedFilename(), rows.filter((cells) => withheld.has(cells[0])).every((cells) => cells[2] === ""), rows.filter((cells) => !withheld.has(cells[0])).every((cells) => cells[2] !== ""), withheld.size > 20],
+    ["beer-blind.csv", true, true, true],
+  );
+  // The default address resumes the split, under its banner.
+  await go(a, `${origin}/`);
+  check("split review: the default address resumes beer's split, with the banner", [(await splitOf(a)).key, await a.isVisible("#split-banner")], [beerSplit.key, true]);
+  // Grow the split's log (results seen at several counts), then a stale tab cannot restore.
+  await a.locator("#reveal").tap();
+  for (const lv of ["3", "5", "6", "7", "8"]) await a.selectOption("#lv", lv);
+  const stale = await rv.newPage();
+  stale.on("pageerror", (error) => errors.push(`split review stale: ${error.message}`));
+  await go(stale, `${origin}/`);
+  for (const target of [a, stale]) {
+    await target.locator("#split-banner-restore").tap();
+    await target.waitForFunction(() => globalThis.patworksPage.split().card);
+    await target.locator("#split-confirm").check();
+  }
+  await a.locator("#split-restore").tap();
+  await a.waitForFunction(() => globalThis.patworksPage.split().key === "beer");
+  await idle(a);
+  const before = await a.evaluate((k) => localStorage.getItem(`patworks-online:${k}:logs:v4`), beerSplit.key);
+  await stale.locator("#split-restore").tap();
+  check(
+    "split review: a tab whose split was restored in another tab cannot restore it again (nothing written)",
+    [/changed in another tab/.test((await splitOf(stale)).card.status), await a.evaluate((k) => localStorage.getItem(`patworks-online:${k}:logs:v4`), beerSplit.key) === before, JSON.parse(before).schema],
+    [true, true, 5],
+  );
+  await stale.close();
+  // A page of the earlier build with full storage: it names the split's record as such, takes itself as outdated on reading it, and never rewrites it.
+  const old = await rv.newPage();
+  const reachable = (await old.goto(`${origin}/old-page/`)).ok();
+  if (!reachable && process.env.CI) check(`split review: the page of commit ${OLD_PAGE_COMMIT} is available from git`, false, true);
+  else if (reachable) {
+    await old.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
+    await idle(old);
+    await a.close();
+    await old.evaluate(() => {
+      let size = 1 << 20;
+      let i = 0;
+      while (size >= 16) {
+        try {
+          localStorage.setItem(`junk:${i++}`, "x".repeat(size));
+        } catch {
+          size >>= 1;
+        }
+      }
+    });
+    await old.locator("#blind").click();
+    await idle(old);
+    // (A model shown with the blind-mode log running is logged: that write does not fit, so the storage warning opens.)
+    await old.selectOption("#lv", "9");
+    await idle(old);
+    const buttons = await old.evaluate(() => [...document.querySelectorAll("#storage-warning button")].map((button) => button.textContent));
+    const label = buttons.find((text) => text.includes("beer, split chosen in the page (DUPLEX, 20 test)"));
+    await old.evaluate(() => [...document.querySelectorAll("#storage-warning button")].find((button) => button.textContent.includes("split chosen in the page"))?.click());
+    await old.waitForTimeout(500);
+    await idle(old);
+    const after = await old.evaluate((k) => localStorage.getItem(`patworks-online:${k}:logs:v4`), beerSplit.key);
+    check(
+      "split review: the earlier page names the split's record, is outdated by it, and leaves it whole",
+      [Boolean(label), await old.isVisible("#outdated"), after === before],
+      [true, true, true],
+    );
+    await old.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("junk:")).forEach((key) => localStorage.removeItem(key)));
+    await old.close();
+    const fresh = await rv.newPage();
+    await go(fresh, `${origin}/`);
+    check("split review: afterwards this page still has the split's history", /1 split chosen in this page before/.test(await fresh.textContent("#split-state")), true);
+  }
+  await rv.close();
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);
