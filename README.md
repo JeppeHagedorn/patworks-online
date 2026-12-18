@@ -1612,13 +1612,15 @@ Each pipeline's `crossValidate` equals fitting it on every fold's training
 rows and predicting the held-out rows (to the last bit), and changing the
 held-out rows' references leaves their predictions unchanged.
 
-Cost: on beer a fit takes 10–150 ms and a five-fold cross-validation
-15–65 ms. At the glucose study's shape (786 × 2729, WebAssembly under Node
-on the build VM) OPLS, DO, OSC Fearn and Sjöblom take 0.3–0.6 s per fit
-(their few leading directions come from PCA's fast routes); OSC Wold
-needs the full SVD for its generalised inverse (about 15 s per component),
-and so does GLSW on the calibration rows with all directions (about 15 s;
-`numComponents` makes it fast).
+Cost (WebAssembly under Node on the shared build VM): on beer a fit of
+filter and PLS takes 10–150 ms and a five-fold cross-validation 10–65 ms.
+At the glucose study's shape (786 × 2729, a 10-LV PLS after the filter)
+OPLS, DO, OSC Fearn and Sjöblom take 0.2–0.6 s per fit (their few leading
+directions come from PCA's fast routes); OSC Wold needs the full SVD of
+the spectra for its generalised inverse, 11–15 s per component, and so
+does GLSW on the calibration rows with all directions (about 15 s; a
+`numComponents` makes it fast). A cross-validation costs one fit per fold
+and one on all rows.
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
