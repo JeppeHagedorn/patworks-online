@@ -2596,6 +2596,30 @@ export function movingBlockStream({ ...options } = {}) {
 }
 
 /**
+ * The spectra of `dataset` through preprocessing `steps` (pw.snv(),
+ * pw.savgol(...), ...): a dataset of the same rows on the axis the steps
+ * keep. The steps are fitted on these rows, so a step that learns from the
+ * data (MSC, EMSC, the scalers) learns from them; row-wise steps (SNV, RNV,
+ * the baselines, the derivatives) treat each spectrum alone, so one scan
+ * gives the same numbers alone as in a run. For movingBlockSD and
+ * movingBlockStream, which take the scans as they are.
+ */
+export function preprocess(dataset, steps) {
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "preprocess needs a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).");
+  if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
+    throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps (pw.snv(), pw.savgol(...), ...), without a model.");
+  }
+  if (hasSelectorSteps(steps)) throw new PatworksError("INVALID_OPTION", "preprocess takes steps that do not need reference values; a PLS selector step does.");
+  requireFinite(dataset);
+  const prepared = fitPreprocessing(steps, dataset);
+  try {
+    return new Dataset({ ...dataset, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
+  } finally {
+    prepared.handle?.free();
+  }
+}
+
+/**
  * A versioned recipe: every parameter resolved, so a later change of default
  * cannot silently change an old analysis. It names the study and its source
  * digest but is not itself the data.

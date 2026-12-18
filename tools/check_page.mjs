@@ -3603,11 +3603,16 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   const protocols = JSON.parse(readFileSync(join(root, "tools/fixtures/sw_protocols.json"), "utf8"));
   const protocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
   const pageProtocol = Number(readFileSync(join(web, "app.js"), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)[1]);
+  // Every page that registers the worker (app.js, monitor.js, ...) asks for the same protocol.
+  const pageProtocols = listFiles(web)
+    .filter((file) => file.endsWith(".js") && !file.startsWith("pkg/"))
+    .map((file) => [file, readFileSync(join(web, file), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)?.[1]])
+    .filter(([, value]) => value !== undefined);
   const recorded = Object.keys(protocols).filter((k) => /^\d+$/.test(k)).map(Number);
   check(
-    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page asks for that protocol",
-    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol],
-    [true, true, true],
+    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page (and every file declaring OFFLINE_PROTOCOL) asks for that protocol",
+    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol, pageProtocols.filter(([, value]) => Number(value) !== protocol).map(([file]) => file)],
+    [true, true, true, []],
   );
 }
 // A refresh that gets the engine's two modules from different builds (a
@@ -5370,14 +5375,14 @@ await broken.close();
   const plsdaFile = await saveFile();
   check(
     "classes: a saved PLS-DA analysis is version 4 with the model, the classes and the class predictions",
-    [plsdaFile.version, plsdaFile.settings.model, plsdaFile.settings.classes, plsdaFile.settings.numComponents, plsdaFile.results.outOfFoldClasses.length, plsdaFile.results.testClasses.length, typeof plsdaFile.results.testBalancedAccuracy],
-    [4, "plsda", "cut:10.6,11.5", 3, 40, 20, "number"],
+    [plsdaFile.version, plsdaFile.requires, plsdaFile.settings.model, plsdaFile.settings.classes, plsdaFile.settings.numComponents, plsdaFile.results.outOfFoldClasses.length, plsdaFile.results.testClasses.length, typeof plsdaFile.results.testBalancedAccuracy],
+    [4, ["classes"], "plsda", "cut:10.6,11.5", 3, 40, 20, "number"],
   );
   const fresh = await (await browser.newContext({ ...devices["iPad (gen 7)"] })).newPage();
   fresh.on("pageerror", (error) => errors.push(`classes open: ${error.message}`));
   await open(`${origin}/?lv=4`, fresh);
   // Version 4 is a container of optional fields: a version 4 file without classes is a regression analysis.
-  const regressionV4 = { ...(await saveFile(fresh)), version: 4 };
+  const regressionV4 = { ...(await saveFile(fresh)), version: 4, requires: ["later-preprocessing"] };
   check("classes: a version 4 file without classes opens as regression, every prediction matching", [/all 60 saved predictions match/.test(await openFile(fresh, "regression-v4.json", regressionV4)), await fresh.evaluate(() => globalThis.patworksPage.state().model)], [true, "pls"]);
   const openedText = await openFile(fresh, "plsda.json", plsdaFile);
   check(
@@ -5387,7 +5392,8 @@ await broken.close();
   );
   const noClasses = structuredClone(plsdaFile);
   delete noClasses.settings.classes;
-  check("classes: a PLS-DA file without its classes fits PLS, naming classes and model as ignored", /Ignored as invalid: classes, model\./.test(await openFile(fresh, "no-classes.json", noClasses)), true);
+  // From version 4 on a model this page cannot fit refuses the file: PLS-DA without its classes is not opened.
+  check("classes: a PLS-DA file without its classes is refused (nothing changes)", /was not opened: this page cannot read its classes/.test(await openFile(fresh, "no-classes.json", noClasses)), true);
   check("classes: a file of version 5 is refused", /not a saved analysis of a version this page reads/.test(await openFile(fresh, "v5.json", { ...plsdaFile, version: 5 })), true);
   await fresh.context().close();
   // A page from before classification (the main line's parent of the commit that added it) refuses the file.
@@ -6517,6 +6523,41 @@ await broken.close();
     [/all 60 saved predictions match/.test(await ls.textContent("#file-status")), await token(), await ls.inputValue("#pre-spikes"), await ls.inputValue("#pre-band-start"), await ls.inputValue("#pre-band-end"), await ls.inputValue("#pre-whittaker-scope")],
     [true, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", "median", "1100", "1300", "calibration"],
   );
+
+  // Version 4 names the features it needs; a page refuses a file that needs one it does not know, one
+  // without the list, and one whose model or preprocessing it cannot read (an earlier build, such as an
+  // offline copy, must not fit another model in their place).
+  {
+    const before = await token();
+    const { requires: _requires, ...withoutRequires } = laterFile;
+    const statuses = [
+      // ("classes", PLS-DA, is a feature this page knows: an unknown one is named here instead.)
+      await openLater({ ...laterFile, requires: ["later-preprocessing", "spectral-unicorns"] }, "needs-more.json"),
+      await openLater(withoutRequires, "no-requires.json"),
+      await openLater({ ...laterFile, settings: { ...laterFile.settings, model: "kernel-pls" } }, "unknown-model.json"),
+      await openLater({ ...laterFile, settings: { ...laterFile.settings, preprocess: "median(5)>quantum(3)" } }, "unknown-step.json"),
+      // PLS-DA: settings that use it without "classes" among the features, or with classes this page cannot use, are refused.
+      await openLater({ ...laterFile, settings: { ...laterFile.settings, model: "plsda", classes: "cut:10.6,11.5" } }, "plsda-unlisted.json"),
+      await openLater({ ...laterFile, requires: ["later-preprocessing", "classes"], settings: { ...laterFile.settings, model: "plsda", classes: "cut:1,2,3,4,5" } }, "plsda-bad-classes.json"),
+      await openLater({ ...laterFile, requires: ["later-preprocessing", "classes"], settings: { ...laterFile.settings, model: "plsda" } }, "plsda-no-classes.json"),
+    ];
+    check(
+      "prep later: a version-4 file lists what it needs (requires), and a file needing an unknown feature, lacking the list, or with an unreadable model or chain, or using PLS-DA without \"classes\" listed or usable, is refused, nothing changed",
+      [
+        laterFile.requires,
+        Object.hasOwn(cardFile, "requires"),
+        /needs a newer version of this page: it uses spectral-unicorns\./.test(statuses[0]),
+        /without the list of features it needs/.test(statuses[1]),
+        /cannot read its model \("kernel-pls"\)/.test(statuses[2]),
+        /cannot read its preprocess/.test(statuses[3]),
+        /uses PLS-DA or classes but does not list "classes"/.test(statuses[4]),
+        /cannot read its classes \("cut:1,2,3,4,5"\)/.test(statuses[5]),
+        /cannot read its classes \("undefined"\)/.test(statuses[6]),
+        await token(),
+      ],
+      [["later-preprocessing"], false, true, true, true, true, true, true, true, before],
+    );
+  }
 
   // A band outside the window: refused with the reason, the card marks it, a wider window fits it again.
   const fitted = await ls.evaluate(() => globalThis.patworksPage.numbers().rmsecv);

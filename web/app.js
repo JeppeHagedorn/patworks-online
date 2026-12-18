@@ -2948,6 +2948,13 @@ function selectById(id) {
 // ---------------------------------------------------------------- save and open
 
 const ANALYSIS_SCHEMA = "patworks.analysis";
+// Saved analyses of version 4 and later name, in `requires`, every feature
+// they need beyond version 3 ("later-preprocessing": the spike filters,
+// linear baseline, normalisations, Whittaker and moving mean). A page opens
+// such a file only if it knows every name: an earlier build (an offline copy
+// on an iPad, say) refuses a file from a later one rather than fitting
+// another model.
+const KNOWN_FEATURES = new Set(["later-preprocessing", "classes"]);
 
 /** The study a saved analysis or recipe was made from: its name, SHA-256 and, for a set of files, their names. */
 const studyRecord = () => ({ name: info().name, sha256: info().digest, ...(info().files ? { files: info().files } : {}) });
@@ -2976,9 +2983,12 @@ function analysisFile() {
   // refuse the file. Version 4 is a container: each of these is optional.
   const laterSteps = !isFirstCardToken(shown.preprocess);
   const classifier = shown.model === "plsda";
+  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(classifier ? ["classes"] : [])];
   return {
     schema: ANALYSIS_SCHEMA,
-    version: laterSteps || classifier ? 4 : beyond ? 3 : curated ? 2 : 1,
+    version: requires.length ? 4 : beyond ? 3 : curated ? 2 : 1,
+    // From version 4 on, the features the file needs (KNOWN_FEATURES): a page that lacks one refuses it.
+    ...(requires.length ? { requires } : {}),
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
@@ -3075,6 +3085,17 @@ async function openAnalysis(file) {
   if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
+  }
+  if (saved.version >= 4) {
+    const requires = saved.requires;
+    const valid = Array.isArray(requires) && requires.length > 0 && requires.every((name) => typeof name === "string" && name.length <= 60);
+    const unknown = valid ? requires.filter((name) => !KNOWN_FEATURES.has(name)) : [];
+    if (!valid || unknown.length) {
+      status.textContent = valid
+        ? `${file.name} needs a newer version of this page: it uses ${unknown.slice(0, 5).join(", ")}. Open it with the page online, so that it updates; nothing changed.`
+        : `${file.name} is not a saved analysis this page reads (version ${saved.version} without the list of features it needs); nothing changed.`;
+      return;
+    }
   }
   if (saved.study?.sha256 !== info().digest) {
     status.textContent =
@@ -3173,6 +3194,22 @@ async function openAnalysis(file) {
     showTest: (v) => typeof v === "boolean",
     classes: classesUsable,
   };
+  // From version 4 on, a model or preprocessing this page cannot read refuses
+  // the file: fitting another one in their place would misreport it.
+  if (saved.version >= 4) {
+    // PLS-DA (or any classes) must be listed as needed ("classes"), and its classes must be usable here.
+    const classified = s.model === "plsda" || Object.hasOwn(s, "classes");
+    if (classified && !saved.requires.includes("classes")) {
+      status.textContent = `${file.name} was not opened: it uses PLS-DA or classes but does not list "classes" among the features it needs; nothing changed.`;
+      return;
+    }
+    const unreadable = ["preprocess", "model"].filter((key) => Object.hasOwn(s, key) && !rules[key]?.(s[key]));
+    if (s.model === "plsda" && !classesUsable(s.classes)) unreadable.push("classes");
+    if (unreadable.length) {
+      status.textContent = `${file.name} was not opened: this page cannot read its ${unreadable.join(" and ")} (${unreadable.map((key) => JSON.stringify(String(s[key])).slice(0, 80)).join(", ")}); nothing changed.`;
+      return;
+    }
+  }
   const ignored = [];
   const previous = structuredClone(state);
   // A file without a model (every file before the model choice) is PLS.

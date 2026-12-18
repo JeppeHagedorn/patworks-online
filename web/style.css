@@ -403,3 +403,5 @@ table.report tfoot td { white-space: normal; text-align: left; border-top: 1px s
 #transfer-table td.hidden-value { color: var(--ink-2); }
 #transfer-results.stale canvas, #transfer-results.stale .table-scroll, #transfer-results.stale .check-text { opacity: 0.5; }
 #transfer-interp-method { height: 44px; }
+/* Monitoring view: the link to it in the masthead (monitor.html has its own monitor.css). */
+.monitor-link a { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; font-weight: 600; }
