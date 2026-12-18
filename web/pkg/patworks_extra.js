@@ -2008,7 +2008,8 @@ export class McrModel {
     /**
      * The run as JSON: objectiveHistory, normalizedObjectiveHistory,
      * numIterations, converged, terminationReason, startObjectives,
-     * normalizedStartObjectives, selectedStart (0-based).
+     * normalizedStartObjectives, selectedStart (0-based), rejectedObjective
+     * (the normalised objective of the step the rule rejected, or null).
      * @returns {string}
      */
     get history() {

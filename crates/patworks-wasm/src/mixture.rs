@@ -493,7 +493,8 @@ impl McrModel {
 
     /// The run as JSON: objectiveHistory, normalizedObjectiveHistory,
     /// numIterations, converged, terminationReason, startObjectives,
-    /// normalizedStartObjectives, selectedStart (0-based).
+    /// normalizedStartObjectives, selectedStart (0-based), rejectedObjective
+    /// (the normalised objective of the step the rule rejected, or null).
     #[wasm_bindgen(getter)]
     pub fn history(&self) -> String {
         let m = &self.0;
@@ -515,6 +516,10 @@ impl McrModel {
                 numbers(&m.normalized_start_objectives),
             ),
             ("selectedStart", Value::Number(m.selected_start as f64)),
+            (
+                "rejectedObjective",
+                m.rejected_objective.map_or(Value::Null, Value::Number),
+            ),
         ])
         .to_json()
     }

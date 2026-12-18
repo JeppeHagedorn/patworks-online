@@ -1621,18 +1621,36 @@ Checked against two references, natively (`tests/mixture_patworks.rs`,
   enumeration for closure, `pinv`, F-test stepwise selection, PACLS from the
   augmented pseudoinverse, MCR-ALS with PATworks' start and stopping rules)
   on synthetic three-component data with interferent and drift: CLS and PACLS
-  agree to 1.4·10⁻¹⁴ (limit 10⁻¹¹), the span of the residual shapes too; six
-  MCR runs (nonnegative, closure, partly known spectra, signed components,
-  three random starts, seed 0) take the same number of iterations, end for the
-  same reason, keep the same start and agree in spectra, concentrations,
-  `C S` and every objective of the history to 2.3·10⁻¹⁴ relative (limit 10⁻⁹).
+  agree to 7.8·10⁻¹⁴ (limit 10⁻¹¹), the span of the residual shapes too,
+  including stepwise rows whose F statistic lies 3 % either side of the 0.95
+  critical value (the default confidence), IOT on a nearly dependent library
+  (cond(A N) about 4·10⁴) and `predictionMetrics` (RMSE, MAE, Bias, SEP, Syx,
+  R², slope, intercept) from its definitions; nine MCR runs (nonnegative,
+  closure, `closureTotal` 2.5, partly known spectra, signed components,
+  random starts with and without signed spectra, seed 0, every default) take
+  the same number of iterations, end for the same reason (`converged` too),
+  keep the same start and agree in spectra, concentrations, `C S`, every
+  objective of both histories and every start's objectives, absolute and
+  normalised, to 9.7·10⁻¹³ relative (limit 10⁻⁹). MCR.m's rule for a rising
+  objective (converged within `tolerance`, else rejected) acts only at the
+  round-off floor, where implementations differ; three runs that end on a
+  rise check it with the tolerance set to twice and half the rise they
+  measured, and Rust unit tests check the rule itself.
 
 On beer (SNV, 5 venetian folds) one-analyte PACLS with 4 residual shapes
 reaches RMSECV 1.34 and test RMSEP 0.756 % Plato (one-component CLS: 2.50);
 cross-validation takes about 30 ms, MCR with three components 200 iterations
-about 150 ms (closure, three starts: 0.5 s). At the glucose study's shape
+about 150 ms (closure, three starts: 0.5–1.5 s). At the glucose study's shape
 (786 × 2729) 50 MCR iterations take about 2.5 s in WebAssembly under Node on
 the build VM.
+
+PACLS's cost is CLS's (a fit at glucose size takes about 0.3–0.7 s) plus,
+with `numResidualComponents` r, the leading r singular vectors of the n × p
+calibration residuals. Where the residuals' singular values have a gap after
+the r-th, those come from PCA's leading-triplet routes (synthetic 786 × 2729,
+r = 2: 0.8 s per fit, where the full SVD took 39 s); without such a gap the
+route falls back to the exact SVD, which at that size takes 5–40 s per fit,
+and a pipeline refits it in every training fold of `crossValidate`.
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
@@ -3626,15 +3644,31 @@ identifiers. Indices and fold numbers are 0-based.
   (at 10⁻¹⁰) is the exact 1-norm value, where MATLAB uses LAPACK's estimate;
   `G \ h` is Cholesky (LU if that fails), as MATLAB's backslash for a
   symmetric matrix with a positive diagonal. A closure solve (IOT, MCR
-  `closure`) uses the normal equations of the null-space problem while they
-  are well conditioned (rcond > 10⁻¹⁰), and the SVD of `A N` otherwise, as
-  PATworks always does: the same solution up to round-off, about three times
-  faster. `NJobs` and the `Execution` records are not ported (one thread).
-  The IOT feature-axis guard (`FeatureSchema` from `Metadata.XAxis`) is the
-  dataset's axis check (`AXIS_MISMATCH`); matrix inputs have no axis. The
-  signs of PACLS's reduced and residual shapes (singular vectors) may differ
-  from MATLAB's, and with them the signs of `augmentationScores`;
-  concentrations and reconstructions do not depend on them. CLS's
+  `closure`) uses the normal equations of the null-space problem while their
+  rcond exceeds 10⁻⁶, and the SVD of `A N` otherwise, which PATworks always
+  uses. The normal equations err by about cond(A N)² eps against the SVD's
+  cond(A N) eps, so with that switch the two differ by at most about 10⁻¹⁰
+  relative (a switch at 10⁻¹⁰, as for the other solves, would allow about
+  10⁻⁷: 3·10⁻⁸ was measured on a nearly dependent IOT library, now 10⁻¹³);
+  on beer, MCR with closure takes about a third of the time of the SVD
+  route. `NJobs` and the `Execution` records are not ported (one thread).
+  Every mixture model checks that a dataset given to `predict()`,
+  `diagnostics()` or `score()` is on the fitted dataset's axis
+  (`AXIS_MISMATCH`), as fitted pipelines do; that is stricter than
+  PATworks, which checks an axis only for CLS with `Algorithm="iot"` and an
+  axis passed explicitly in `Metadata` (its `FeatureSchema`). Matrices of
+  the fitted width are accepted, as in PATworks. PACLS's residual shapes come
+  from PCA's leading-triplet routes when 4 r ≤ min(n, p) and min(n, p) ≥ 64
+  (Krylov or cross-product with a Ritz step on the data, each within its
+  error bound, else the exact SVD; the count of independent shapes is still
+  decided on s_r as PATworks does): `residualSingularValues` then holds the
+  leading r values only, not all of them. The signs of PACLS's reduced and
+  residual shapes (singular vectors) may differ from MATLAB's, and with them
+  the signs of `augmentationScores`; concentrations and reconstructions do
+  not depend on them. An empty `nonnegativeComponents` list is read as
+  CLS's default `false(0,1)` (no mask), where MATLAB refuses a double `[]`.
+  `mcr()` also returns `rejectedObjective` (not in PATworks): the normalised
+  objective of the step whose rise ended the run, else null. CLS's
   `ZeroScale` warning (EstimateScale rows with no positive fit) is a
   `warnings` entry of the prediction. MCR's
   `reconstruct` and `residuals` are those of the fit (`C S` of the last

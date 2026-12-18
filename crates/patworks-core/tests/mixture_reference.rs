@@ -2,15 +2,19 @@
 //! `mixture_reference.json` (tools/make_mixture_reference.py: scipy's nnls
 //! and bvls, support enumeration for closure, pinv, F-test stepwise
 //! selection, MCR-ALS from the same start with PATworks' stopping rules).
-//! Tolerances: 1e-11 absolute for CLS and PACLS on unit-scale data (observed
-//! about 1e-14), 1e-9 relative for MCR spectra, concentrations and every
-//! objective of the history (observed about 2e-14), and the same iteration
-//! counts, termination reasons and selected starts.
+//! Tolerances: 1e-11 absolute for CLS, PACLS and predictionMetrics on
+//! unit-scale data (observed about 1e-13), 1e-9 relative for MCR spectra,
+//! concentrations, both objective histories and the start objectives
+//! (observed about 1e-12), and the same iteration counts, termination
+//! reasons, convergence flags and selected starts. Runs that end on a rising
+//! objective check MCR.m's rule with the tolerance at twice and half the rise.
 
 mod common;
 
 use common::flat;
-use patworks_core::mixture::{Cls, ClsAlgorithm, ClsOptions, Mcr, McrOptions, Pacls, PaclsOptions};
+use patworks_core::mixture::{
+    prediction_metrics, Cls, ClsAlgorithm, ClsOptions, Mcr, McrOptions, Pacls, PaclsOptions,
+};
 use patworks_core::Mat;
 use serde_json::{Map, Value};
 
@@ -105,8 +109,33 @@ fn mixture_matches_numpy_reference() {
             .map(mat)
             .or_else(|| c.get("fitC").map(get));
         let model = Cls::fit(&x, cc.as_ref(), options).unwrap();
-        let out = model.diagnostics(&get(&c["predictX"])).unwrap();
+        let px = c
+            .get("predictXMatrix")
+            .map(mat)
+            .unwrap_or_else(|| get(&c["predictX"]));
+        let out = model.diagnostics(&px).unwrap();
         let mut d = max_diff(&out.concentrations.data, &flat(&c["concentrations"]));
+        if let Some(expected) = c.get("metrics") {
+            // predictionMetrics.m from its definitions (values of order one).
+            let truth = get(&c["metricsTruth"]);
+            let m = prediction_metrics(&truth, &out.concentrations).unwrap();
+            for (key, got) in [
+                ("RMSE", &m.rmse),
+                ("MAE", &m.mae),
+                ("Bias", &m.bias),
+                ("SEP", &m.sep),
+                ("Syx", &m.syx),
+                ("R2", &m.r2),
+                ("Slope", &m.slope),
+                ("Intercept", &m.intercept),
+            ] {
+                d = d.max(max_diff(got, &flat(&expected[key])));
+            }
+            assert_eq!(
+                m.num_samples as u64,
+                expected["NumSamples"].as_u64().unwrap()
+            );
+        }
         if let Some(s) = c.get("spectra") {
             d = d.max(max_diff(&model.spectra.data, &flat(s)));
         }
@@ -160,23 +189,12 @@ fn mixture_matches_numpy_reference() {
         let name = c["name"].as_str().unwrap();
         let o = &c["options"];
         let x = c.get("XMatrix").map(mat).unwrap_or_else(|| get(&c["X"]));
-        let options = McrOptions {
-            num_components: o["numComponents"].as_u64().unwrap() as usize,
-            initial_spectra: o.get("initialSpectra").map(mat),
-            known_spectra: o.get("knownSpectra").map(mat),
-            concentration_nonnegative: o.get("concentrationNonnegative").map_or(vec![true], bools),
-            spectrum_nonnegative: o.get("spectrumNonnegative").map_or(vec![true], bools),
-            closure: o.get("closure").map_or(false, |v| v.as_bool().unwrap()),
-            max_iterations: o
-                .get("maxIterations")
-                .map_or(200, |v| v.as_u64().unwrap() as usize),
-            seed: o.get("seed").map_or(0, |v| v.as_u64().unwrap() as u32),
-            num_starts: o
-                .get("numStarts")
-                .map_or(1, |v| v.as_u64().unwrap() as usize),
-            ..McrOptions::default()
-        };
-        let m = Mcr::fit(&x, options).unwrap();
+        let m = Mcr::fit(&x, mcr_options(o)).unwrap();
+        assert_eq!(
+            m.converged,
+            c["converged"].as_bool().unwrap(),
+            "MCR {name}: converged"
+        );
         assert_eq!(
             m.num_iterations,
             c["numIterations"].as_u64().unwrap() as usize,
@@ -197,7 +215,11 @@ fn mixture_matches_numpy_reference() {
                 &m.calibration_concentrations.data,
                 &flat(&c["concentrations"]),
             ))
-            .max(rel_diff(&m.start_objectives, &flat(&c["startObjectives"])));
+            .max(rel_diff(&m.start_objectives, &flat(&c["startObjectives"])))
+            .max(rel_diff(
+                &m.normalized_start_objectives,
+                &flat(&c["normalizedStartObjectives"]),
+            ));
         let history = flat(&c["objectiveHistory"]);
         assert_eq!(
             m.objective_history.len(),
@@ -209,6 +231,84 @@ fn mixture_matches_numpy_reference() {
             .iter()
             .zip(&history)
             .fold(0.0f64, |w, (a, e)| w.max((a - e).abs() / e.abs()));
-        assert!(d.max(dh) <= 1e-9, "MCR {name}: {d} {dh}");
+        let normalized = flat(&c["normalizedObjectiveHistory"]);
+        assert_eq!(
+            m.normalized_objective_history.len(),
+            normalized.len(),
+            "MCR {name}"
+        );
+        let dn = m
+            .normalized_objective_history
+            .iter()
+            .zip(&normalized)
+            .fold(0.0f64, |w, (a, e)| w.max((a - e).abs() / e.abs()));
+        assert!(d.max(dh).max(dn) <= 1e-9, "MCR {name}: {d} {dh} {dn}");
+    }
+
+    // Runs ending on MCR.m's rejection rule at the round-off floor (see
+    // make_mixture_reference.py): the rise rho that ended the run is within
+    // a Tolerance of 2 rho (converged) and beyond rho / 2 (rejected).
+    for c in r["roundingFloor"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let x = mat(&c["XMatrix"]);
+        let options = mcr_options(&c["options"]);
+        let first = Mcr::fit(&x, options.clone()).unwrap();
+        let rejected = first
+            .rejected_objective
+            .unwrap_or_else(|| panic!("{name}: no rise"));
+        let current = *first.normalized_objective_history.last().unwrap();
+        let rho = (rejected - current) / current.max(f64::EPSILON);
+        assert!(rho > 0.0, "{name}");
+        for (tolerance, reason) in [
+            (2.0 * rho, "numerical-stationarity"),
+            (rho / 2.0, "nondecreasing-step-rejected"),
+        ] {
+            let m = Mcr::fit(
+                &x,
+                McrOptions {
+                    tolerance,
+                    ..options.clone()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                m.termination_reason, reason,
+                "{name}: tolerance {tolerance:e}"
+            );
+            assert_eq!(m.num_iterations, first.num_iterations, "{name}");
+            assert_eq!(m.converged, reason == "numerical-stationarity", "{name}");
+            assert_eq!(m.rejected_objective, Some(rejected), "{name}");
+        }
+    }
+}
+
+/// MCR options of a fixture case; what it leaves out takes McrOptions' defaults.
+fn mcr_options(o: &Value) -> McrOptions {
+    let d = McrOptions::default();
+    McrOptions {
+        num_components: o["numComponents"].as_u64().unwrap() as usize,
+        initial_spectra: o.get("initialSpectra").map(mat),
+        known_spectra: o.get("knownSpectra").map(mat),
+        concentration_nonnegative: o
+            .get("concentrationNonnegative")
+            .map_or(d.concentration_nonnegative.clone(), bools),
+        spectrum_nonnegative: o
+            .get("spectrumNonnegative")
+            .map_or(d.spectrum_nonnegative.clone(), bools),
+        closure: o.get("closure").map_or(d.closure, |v| v.as_bool().unwrap()),
+        closure_total: o
+            .get("closureTotal")
+            .map_or(d.closure_total, |v| v.as_f64().unwrap()),
+        max_iterations: o
+            .get("maxIterations")
+            .map_or(d.max_iterations, |v| v.as_u64().unwrap() as usize),
+        tolerance: o
+            .get("tolerance")
+            .map_or(d.tolerance, |v| v.as_f64().unwrap()),
+        seed: o.get("seed").map_or(d.seed, |v| v.as_u64().unwrap() as u32),
+        num_starts: o
+            .get("numStarts")
+            .map_or(d.num_starts, |v| v.as_u64().unwrap() as usize),
+        ..d
     }
 }

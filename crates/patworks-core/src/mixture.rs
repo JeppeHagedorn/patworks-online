@@ -25,6 +25,7 @@ use crate::error::{Error, Result};
 use crate::linear::spacing;
 use crate::matrix::{dot, Mat};
 use crate::mt19937::Mt19937;
+use crate::pca::{decompose, Route};
 use crate::specfun::beta_inc_inv;
 use crate::svd::svd_econ;
 
@@ -656,6 +657,12 @@ fn active_solve(
     ))
 }
 
+/// rcond of `N'GN` above which a closure solve uses its normal equations
+/// (PATworks always takes the SVD of `A N`). At 1e-6 the normal equations
+/// differ from the SVD by at most about 1e-10 relative (cond(A N)^2 eps with
+/// cond(N'GN) < 1e6), where 1e-10 would allow about 1e-7.
+const CLOSURE_NORMAL_RCOND: f64 = 1e-6;
+
 /// Least squares on the passive variables (`passiveSolve`); the result is
 /// k long with the non-passive entries unused.
 fn passive_solve(
@@ -713,10 +720,11 @@ fn passive_solve(
                     }
                 }
                 // y minimises ||A N y - (b - A z)||. While N'GN is well
-                // conditioned (rcond > 1e-10, as for the unconstrained
-                // passive solves) its normal equations N'GN y = N'(h - G z)
-                // are solved; else the SVD of A N (PATworks always uses the
-                // SVD: the same y up to round-off, at a fraction of the cost).
+                // conditioned (rcond > CLOSURE_NORMAL_RCOND) its normal
+                // equations N'GN y = N'(h - G z) are solved; else the SVD of
+                // A N, which PATworks always uses. The normal equations err
+                // by about cond(A N)^2 eps against the SVD's cond(A N) eps,
+                // so the switch sits well above the 1e-10 of the other solves.
                 let gp = sub_matrix(g, &idx);
                 let hp: Vec<f64> = idx.iter().map(|&i| h[i]).collect();
                 let gz: Vec<f64> = (0..c).map(|i| dot(gp.row(i), &z)).collect();
@@ -737,7 +745,7 @@ fn passive_solve(
                     }
                 }
                 let factor = Factor::new(&ngn);
-                let y = if factor.rcond > 1e-10 {
+                let y = if factor.rcond > CLOSURE_NORMAL_RCOND {
                     let rhs: Vec<f64> = (0..c - 1)
                         .map(|a| (0..c).map(|i| n.get(i, a) * r[i]).sum())
                         .collect();
@@ -1004,7 +1012,8 @@ pub enum ClsAlgorithm {
 
 impl ClsAlgorithm {
     pub fn parse(name: &str) -> Result<Self> {
-        Ok(match name.to_ascii_lowercase().as_str() {
+        // Case-sensitive, as CLS.m's mustBeMember.
+        Ok(match name {
             "ls" => Self::Ls,
             "snnls" => Self::Snnls,
             "cnnls" => Self::Cnnls,
@@ -1480,6 +1489,9 @@ pub struct Pacls {
     pub residual_shapes: Mat,
     /// p x (k + m) least-squares projector of [spectra; augmentation].
     projection: Mat,
+    /// Singular values of the calibration residuals: all of them, or only
+    /// the leading `num_residual_components` when the leading-triplet route
+    /// computed the shapes (min(n, p) >= 64 and 4 r <= min(n, p)).
     pub residual_singular_values: Vec<f64>,
     pub condition_ratio: f64,
     /// PATworks warning ids raised by fit.
@@ -1529,6 +1541,23 @@ fn remove_row_space(m: &Mat, rows: &Mat) -> Mat {
 /// Leading right singular vectors of `m` as rows, with all singular values
 /// and the number above `max(size) * eps(s1)`.
 fn right_vectors(m: &Mat, keep: usize) -> (Mat, Vec<f64>, usize) {
+    // Few leading vectors of a large matrix: PCA's leading-triplet routes
+    // (Krylov, else the cross-product with Ritz on the data, else exact,
+    // each within its error bound; pca::decompose). Their s_keep decides
+    // `keep <= available` as the full count would (s_keep above the rank
+    // tolerance); only the leading `keep` singular values are returned.
+    let k = m.rows.min(m.cols);
+    if keep >= 1 && k >= 64 && 4 * keep <= k {
+        let d = decompose(m, keep, Route::Auto);
+        let tol = m.rows.max(m.cols) as f64 * spacing(d.s[0]);
+        if d.s[0] > 0.0 && d.s[keep - 1] > tol {
+            let mut out = Mat::zeros(keep, m.cols);
+            for c in 0..keep {
+                out.row_mut(c).copy_from_slice(&d.v.column(c));
+            }
+            return (out, d.s, keep);
+        }
+    }
     let svd = svd_econ(m);
     let available = if !svd.s.is_empty() && svd.s[0] > 0.0 {
         let tol = m.rows.max(m.cols) as f64 * spacing(svd.s[0]);
@@ -1827,6 +1856,8 @@ pub struct McrStart {
     pub iterations: usize,
     pub converged: bool,
     pub status: &'static str,
+    /// The normalised objective of the step MCR.m's rule rejected, if any.
+    pub rejected_objective: Option<f64>,
 }
 
 /// A fitted MCR model.
@@ -1848,6 +1879,9 @@ pub struct Mcr {
     pub normalized_start_objectives: Vec<f64>,
     /// 0-based index of the start kept (PATworks' SelectedStart minus 1).
     pub selected_start: usize,
+    /// The kept start's normalised objective of the step its rule rejected
+    /// (not in PATworks, which discards it), for checking that rule.
+    pub rejected_objective: Option<f64>,
     cmask: Vec<bool>,
 }
 
@@ -2041,6 +2075,7 @@ impl Mcr {
             start_objectives: objectives,
             normalized_start_objectives: normalized,
             selected_start: winner,
+            rejected_objective: chosen.rejected_objective,
             cmask,
         })
     }
@@ -2068,6 +2103,17 @@ impl Mcr {
             residuals,
             q_residuals: q,
         })
+    }
+}
+
+/// MCR.m's rule for an iteration whose normalised objective `next` rose
+/// above `current`: a rise within `tolerance` (relative, at least eps) is
+/// numerical stationarity (converged), a larger one rejects the step.
+pub fn rejected_step(next: f64, current: f64, tolerance: f64) -> &'static str {
+    if next - current <= tolerance * current.max(f64::EPSILON) {
+        "numerical-stationarity"
+    } else {
+        "nondecreasing-step-rejected"
     }
 }
 
@@ -2142,6 +2188,7 @@ fn run_start(
     let mut iterations = 0;
     let mut converged = false;
     let mut status = "maximum-iterations";
+    let mut rejected_objective = None;
     let has_known = known.data.iter().any(|v| !v.is_nan());
 
     for iteration in 1..=options.max_iterations {
@@ -2159,12 +2206,9 @@ fn run_start(
         let candidate_c = solve_rows(&candidate_s, x, cmask, None, total, settings)?;
         let (next, absolute) = objective(x, &candidate_c, &candidate_s, data_scale, reference)?;
         if next > current {
-            if next - current <= options.tolerance * current.max(f64::EPSILON) {
-                converged = true;
-                status = "numerical-stationarity";
-            } else {
-                status = "nondecreasing-step-rejected";
-            }
+            status = rejected_step(next, current, options.tolerance);
+            rejected_objective = Some(next);
+            converged = status == "numerical-stationarity";
             break;
         }
         iterations = iteration;
@@ -2189,6 +2233,7 @@ fn run_start(
         iterations,
         converged,
         status,
+        rejected_objective,
     })
 }
 
@@ -2264,5 +2309,55 @@ mod tests {
             assert!((d.concentrations.get(i, 0) - f).abs() < 1e-13);
             assert!((d.concentrations.get(i, 1) - (1.0 - f)).abs() < 1e-13);
         }
+    }
+
+    #[test]
+    fn a_rise_within_tolerance_is_stationary_and_a_larger_one_rejected() {
+        // MCR.m 330-335: next - current <= Tolerance * max(current, eps).
+        assert_eq!(
+            rejected_step(1.0 + 1e-9, 1.0, 1e-8),
+            "numerical-stationarity"
+        );
+        assert_eq!(
+            rejected_step(1.0 + 1e-7, 1.0, 1e-8),
+            "nondecreasing-step-rejected"
+        );
+        assert_eq!(rejected_step(2.0, 1.0, 1.0), "numerical-stationarity");
+        // At a zero objective the allowance is Tolerance * eps.
+        assert_eq!(rejected_step(1e-30, 0.0, 1e-8), "numerical-stationarity");
+        assert_eq!(
+            rejected_step(1e-20, 0.0, 1e-8),
+            "nondecreasing-step-rejected"
+        );
+    }
+
+    #[test]
+    fn residual_shapes_of_a_large_matrix_take_the_leading_triplet_route() {
+        // 80 x 300 residuals of rank 3 plus small noise: the leading-triplet
+        // route gives the same span and leading singular values as the full SVD.
+        let (n, p) = (80, 300);
+        let mut m = Mat::zeros(n, p);
+        for i in 0..n {
+            for j in 0..p {
+                let (fi, fj) = (i as f64, j as f64);
+                m.data[i * p + j] = (fi * 0.3).sin() * (fj * 0.05).cos() * 3.0
+                    + (fi * 0.7).cos() * (fj * 0.11).sin() * 2.0
+                    + (fi * 1.3 + 0.5).sin() * (fj * 0.023).sin()
+                    + 1e-6 * ((fi * 7.1 + fj * 3.3).sin());
+            }
+        }
+        let (fast, s_fast, available) = right_vectors(&m, 3);
+        assert_eq!((available, s_fast.len()), (3, 3));
+        let full = svd_econ(&m);
+        for a in 0..3 {
+            assert!((s_fast[a] - full.s[a]).abs() <= 1e-12 * full.s[0]);
+            let v = full.v.column(a);
+            let cos: f64 = fast.row(a).iter().zip(&v).map(|(x, y)| x * y).sum();
+            assert!((cos.abs() - 1.0).abs() < 1e-10, "component {a}: {cos}");
+        }
+        // Asking for more shapes than the rank falls back to the exact count.
+        let (_, s_all, available) = right_vectors(&m, 20);
+        assert_eq!(s_all.len(), n);
+        assert!(available >= 3);
     }
 }

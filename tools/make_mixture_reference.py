@@ -209,6 +209,76 @@ def stepwise_rows(S, X, nonneg, confidence=0.95):
     return C
 
 
+def prediction_metrics(truth, prediction):
+    """predictionMetrics.m: per column; SEP with n - 1, Syx with n - 2."""
+    n = truth.shape[0]
+    e = prediction - truth
+    dy = truth - truth.mean(0)
+    dp = prediction - prediction.mean(0)
+    slope = (dy * dp).sum(0) / (dy ** 2).sum(0)
+    return {
+        "RMSE": enc(np.sqrt((e ** 2).sum(0) / n)),
+        "MAE": enc(np.abs(e).sum(0) / n),
+        "Bias": enc(e.sum(0) / n),
+        "SEP": enc(e.std(0, ddof=1)),
+        "Syx": enc(np.sqrt(((dp - slope * dy) ** 2).sum(0) / (n - 2))),
+        "R2": enc(1 - (e ** 2).sum(0) / (dy ** 2).sum(0)),
+        "Slope": enc(slope),
+        "Intercept": enc(prediction.mean(0) - slope * truth.mean(0)),
+        "NumSamples": n,
+    }
+
+
+def iot_near_dependent_case():
+    """IOT on three nearly affinely dependent bands (singular-value ratio about
+    1e-5, cond(A N) about 4e4): interior fractions, so the closed form is the
+    null-space least squares z = z0 + N y with y from the SVD of A N (lstsq),
+    PATworks' own route, accurate to about cond(A N) eps."""
+    p = 60
+    x = np.linspace(0, 1, p)
+    g = lambda c, w: np.exp(-((x - c) / w) ** 2)  # noqa: E731
+    eps = 4e-5
+    S = np.vstack([g(0.3, 0.1), g(0.6, 0.1), 0.5 * g(0.3, 0.1) + 0.5 * g(0.6, 0.1) + eps * g(0.8, 0.05)])
+    c = np.array([[0.3, 0.3, 0.4], [0.5, 0.2, 0.3]])
+    X = c @ S + 0.05 * eps * np.sin(np.arange(2 * p).reshape(2, p))
+    A = (S - S[0]).T
+    N = np.linalg.qr(np.ones((3, 1)), mode="complete")[0][:, 1:]
+    z0 = np.ones(3) / 3
+    Z = np.array([z0 + N @ np.linalg.lstsq(A @ N, (xi - S[0]) - A @ z0, rcond=None)[0] for xi in X])
+    assert Z.min() > 0
+    return {"name": "iot_near_dependent", "options": {"pureSpectra": enc(S), "algorithm": "iot"}, "fitXMatrix": enc(S),
+            "predictXMatrix": enc(X), "concentrations": enc(Z)}
+
+
+def stepwise_margin_case(S):
+    p = S.shape[1]
+    noise = 0.01 * np.sin(0.37 * np.arange(p) ** 1.3)
+
+    def statistic(a):
+        x = S[0] + a * S[1] + noise
+        A = S[[0]].T
+        old = np.sum((x - A @ np.linalg.lstsq(A, x, rcond=None)[0]) ** 2)
+        A = S[[0, 1]].T
+        new = np.sum((x - A @ np.linalg.lstsq(A, x, rcond=None)[0]) ** 2)
+        return (old - new) / (new / (p - 2))
+
+    rows = []
+    for factor in (1.03, 0.97):
+        target = factor * fdist.ppf(0.95, 1, p - 2)
+        lo, hi = 0.0, 1.0
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if statistic(mid) < target else (lo, mid)
+        rows.append(S[0] + 0.5 * (lo + hi) * S[1] + noise)
+    X = np.vstack(rows)
+    at = {c: stepwise_rows(S, X, False, c) for c in (0.93, 0.95, 0.97)}
+    kept = lambda C: (C != 0).astype(int).tolist()  # noqa: E731
+    assert kept(at[0.95]) == [[1, 1, 0], [1, 0, 0]], kept(at[0.95])
+    assert kept(at[0.97]) == [[1, 0, 0], [1, 0, 0]] and kept(at[0.93]) == [[1, 1, 0], [1, 1, 0]]
+    return {"name": "stepwise_margin", "options": {"pureSpectra": enc(S), "algorithm": "stepwise"}, "fitX": "Xcal",
+            "predictXMatrix": enc(X), "concentrations": enc(at[0.95])}
+
+
 def cls_cases(d):
     S, Xtest = d["S"], d["Xtest"]
     out = []
@@ -217,6 +287,14 @@ def cls_cases(d):
                             ("stepwise", stepwise_rows(S, Xtest, False)), ("stepwisennls", stepwise_rows(S, Xtest, True))):
         out.append({"name": f"fixed_{algorithm}", "options": {**lib, "algorithm": algorithm}, "fitX": "Xcal",
                     "predictX": "Xtest", "concentrations": enc(pred)})
+    # predictionMetrics.m from its definitions, against the known test concentrations.
+    out[1]["metricsTruth"] = "Ctest"
+    out[1]["metrics"] = prediction_metrics(d["Ctest"], nnls_rows(S, Xtest))
+    # Stepwise rows whose F statistic for the second component lies 3 % above
+    # and 3 % below the 0.95 critical value: kept at 0.95 but not 0.97, and
+    # dropped at 0.95 but kept at 0.93 (pins the default StepwiseConfidence).
+    out.append(stepwise_margin_case(S))
+    out.append(iot_near_dependent_case())
     mask = [True, False, True]
     out.append({"name": "fixed_cnnls_mask", "options": {**lib, "algorithm": "cnnls", "nonnegativeComponents": mask},
                 "fitX": "Xcal", "predictX": "Xtest", "concentrations": enc(nnls_rows(S, Xtest, mask))})
@@ -373,7 +451,8 @@ def mcr_als(X, k, *, cmask=True, smask=True, closure=None, known=None, initial=N
     return dict(spectra=r["S"], concentrations=r["C"], objectiveHistory=r["history"],
                 normalizedObjectiveHistory=r["normalized"], numIterations=r["iterations"],
                 terminationReason=r["status"], converged=r["converged"],
-                startObjectives=[x["history"][-1] for x in runs], selectedStart=best)
+                startObjectives=[x["history"][-1] for x in runs],
+                normalizedStartObjectives=[x["normalized"][-1] for x in runs], selectedStart=best)
 
 
 def mcr_cases(d):
@@ -404,6 +483,45 @@ def mcr_cases(d):
     add("random_starts", "Xcal", {"numComponents": 3, "numStarts": 3, "seed": 17, "maxIterations": 25},
         seed=17, starts=3, max_iter=25)
     add("random_seed0", "Xcal", {"numComponents": 2, "maxIterations": 15}, seed=0, max_iter=15)
+    # Random starts with a signed spectrum: the -0.5 shift of MCR.m's start.
+    add("random_signed_starts", "Xcal", {"numComponents": 3, "spectrumNonnegative": [True, True, False], "numStarts": 2,
+                                         "seed": 5, "maxIterations": 20},
+        smask=[True, True, False], seed=5, starts=2, max_iter=20)
+    # Closure to a total other than one.
+    X25 = 2.5 * d["fractions"] @ S + 1e-3 * np.cos(np.arange(10 * S.shape[1]).reshape(10, -1))
+    r = mcr_als(X25, 3, closure=2.5, initial=fr_initial, max_iter=30)
+    out.append({"name": "closure_total", "XMatrix": enc(X25),
+                "options": {"numComponents": 3, "closure": True, "closureTotal": 2.5, "initialSpectra": enc(fr_initial), "maxIterations": 30},
+                **{k: enc(v) if isinstance(v, np.ndarray) else v for k, v in r.items()}})
+    # Every default (maxIterations 200, tolerance 1e-8, seed 0, one start).
+    add("defaults", "Xcal", {"numComponents": 3})
+    return out
+
+
+def rounding_floor_cases():
+    """MCR runs that end on MCR.m's rejection rule (lines 330-335).
+
+    ALS steps solve their subproblems exactly, so in exact arithmetic the
+    objective never rises; it rises only by round-off, at the floor of the
+    fit, and where and by how much depends on each implementation's
+    round-off (this reference, the native port and its WebAssembly build
+    each differ there). So these cases carry data only: the checks run each
+    with Tolerance 1e-14, which ends on a rejected rise rho (relative), then
+    rerun it with Tolerance 2 rho, which must call the same rise
+    numerical-stationarity (converged), and rho / 2, which must reject it,
+    at the same iteration. The rule is also unit-tested in Rust.
+    """
+    out = []
+    # Seeds where the run ends on a rise in the native and the WebAssembly build.
+    for seed in (5, 21, 34):
+        rng = np.random.RandomState(seed)
+        axis = np.arange(30)
+        S = np.vstack([np.exp(-0.5 * ((axis - 8) / 4) ** 2), np.exp(-0.5 * ((axis - 20) / 5) ** 2)])
+        C = rng.random_sample((8, 2)) + 0.1
+        X = C @ S + 1e-4 * rng.standard_normal((8, 30))
+        initial = np.abs(S * (1 + 0.3 * rng.random_sample(S.shape)))
+        out.append({"name": f"seed{seed}", "XMatrix": enc(X),
+                    "options": {"numComponents": 2, "initialSpectra": enc(initial), "maxIterations": 400, "tolerance": 1e-14}})
     return out
 
 
@@ -416,6 +534,7 @@ def main():
         "cls": cls_cases(d),
         "pacls": pacls_cases(d),
         "mcr": mcr_cases(d),
+        "roundingFloor": rounding_floor_cases(),
     }
     # Matrices of more than 40 values are stored once in "matrices", referenced as {"$m": key}.
     table, keys = {}, {}

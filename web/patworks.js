@@ -136,7 +136,7 @@ function extras() {
     if (globalThis.navigator?.onLine === false) {
       throw new PatworksError(
         "ENGINE_FAILED",
-        `The engine's extras module is not available offline here: this browser's offline copy does not hold it (a copy saved by an earlier version of the page). Open the page once with a network to update the copy; until then diagnostics, workflows, PLS-DA, interval searches, bias correction, transfer, the monitoring models, sample selection and regression statistics do not work offline (${error?.message ?? error}).`,
+        `The engine's extras module is not available offline here: this browser's offline copy does not hold it (a copy saved by an earlier version of the page). Open the page once with a network to update the copy; until then diagnostics, workflows, PLS-DA, interval searches, bias correction, transfer, the monitoring models, sample selection, regression statistics and mixture analysis do not work offline (${error?.message ?? error}).`,
       );
     }
     throw new PatworksError("ENGINE_FAILED", `The engine's extras module did not load (${error?.message ?? error}).`);
@@ -1080,7 +1080,7 @@ function onlyOptions(name, options, allowed, booleans = []) {
           : name === "pls()" && key === "fitIntercept"
             ? " PLS is always mean-centred."
             : "";
-      throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${name} (${allowed.join(", ")}).${hint}`);
+      throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${name} (${allowed.length ? allowed.join(", ") : "it takes none"}).${hint}`);
     }
   }
   for (const key of booleans) {
@@ -4364,7 +4364,7 @@ class ClassifierPipeline {
   constructor(steps) {
     checkModelOptions(steps[steps.length - 1]);
     for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step)) {
+      if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step) || isMixtureModel(step)) {
         throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
       }
     }
@@ -5968,24 +5968,54 @@ function mixtureOptionNames(factory, options, defaults, extra = []) {
  * typed array (one row), or a dataset (its spectra). null and undefined are
  * "not given". Values must be numbers (NaN allowed only with `nan`).
  */
-function mixtureMatrix(value, name, { nan = false } = {}) {
+function mixtureMatrix(value, name, { nan = false, infinite } = {}) {
   if (value === undefined || value === null) return null;
-  let m;
-  if (value instanceof Dataset) m = { X: value.X, rows: value.rows, cols: value.cols };
-  else if (Array.isArray(value) && value.length && value.every((row) => Array.isArray(row) || ArrayBuffer.isView(row))) m = matrixInput(value, name);
-  else if (Array.isArray(value) || ArrayBuffer.isView(value)) m = { X: Float64Array.from(value, (v) => (typeof v === "number" ? v : NaN)), rows: value.length ? 1 : 0, cols: value.length };
-  else m = matrixInput(value, name);
-  if (Array.isArray(value) || ArrayBuffer.isView(value)) {
-    const flat = Array.isArray(value) && !value.every((row) => Array.isArray(row) || ArrayBuffer.isView(row)) ? value : null;
-    if (flat && !flat.every((v) => typeof v === "number")) throw new PatworksError("INVALID_OPTION", `${name} must hold numbers.`);
+  // Every element a number; with `nan` (free entries), null reads as NaN.
+  const element = (v) => {
+    if (typeof v === "number") return v;
+    if (nan && v === null) return NaN;
+    throw new PatworksError("INVALID_OPTION", `${name} must hold numbers${nan ? " (null or NaN for a free entry)" : ""}; got ${shown(v)}.`);
+  };
+  const isRow = (row) => Array.isArray(row) || ArrayBuffer.isView(row);
+  let X;
+  let rows;
+  let cols;
+  if (value instanceof Dataset) {
+    [X, rows, cols] = [value.X, value.rows, value.cols];
+  } else if (Array.isArray(value) && value.length && value.every(isRow)) {
+    rows = value.length;
+    cols = value[0].length;
+    if (!value.every((row) => row.length === cols)) throw new PatworksError("SHAPE_MISMATCH", `${name} must be rows of equal length.`);
+    X = Float64Array.from(value.flatMap((row) => Array.from(row, element)));
+  } else if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+    X = Float64Array.from(Array.from(value, element));
+    [rows, cols] = [value.length ? 1 : 0, value.length];
+  } else if (value && typeof value === "object" && isRow(value.X)) {
+    rows = value.rows;
+    cols = value.cols ?? (Number.isInteger(rows) && rows ? value.X.length / rows : 0);
+    if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows * cols !== value.X.length) {
+      throw new PatworksError("SHAPE_MISMATCH", `${name}: X has ${value.X.length} values for ${shown(rows)} rows of ${shown(cols)} columns.`);
+    }
+    X = Float64Array.from(Array.from(value.X, element));
+  } else {
+    throw new PatworksError("INVALID_OPTION", `${name} must be { X, rows, cols }, an array of rows, a list of numbers or a dataset.`);
   }
-  if (!m.rows || !m.cols) throw new PatworksError("SHAPE_MISMATCH", `${name} must have at least one row and one column.`);
-  for (const v of m.X) {
-    if (typeof v !== "number" || (!nan && !Number.isFinite(v)) || (nan && (v === Infinity || v === -Infinity))) {
-      throw new PatworksError("NON_FINITE", `${name} must hold finite numbers${nan ? " (NaN marks a free entry)" : ""}. (MATLAB:validators:mustBeFinite)`, { id: "MATLAB:validators:mustBeFinite" });
+  if (!rows || !cols) throw new PatworksError("SHAPE_MISMATCH", `${name} must have at least one row and one column.`);
+  for (const v of X) {
+    if (nan ? v === Infinity || v === -Infinity : !Number.isFinite(v)) {
+      if (infinite) throw mixtureOptionError(`${name}: ${infinite.message}`, infinite.id);
+      throw new PatworksError("NON_FINITE", `${name} must hold finite numbers${nan ? " (null or NaN marks a free entry)" : ""}. (MATLAB:validators:mustBeFinite)`, { id: "MATLAB:validators:mustBeFinite" });
     }
   }
-  return { X: Float64Array.from(m.X), rows: m.rows, cols: m.cols };
+  return { X: Float64Array.from(X), rows, cols };
+}
+
+/**
+ * PATworks' responseMatrix rule: a vector (a flat list, one row or one
+ * column) of exactly `rows` values is a column; anything else keeps its shape.
+ */
+function responseShape(m, rows) {
+  return m && (m.rows === 1 || m.cols === 1) && m.rows * m.cols === rows ? { X: m.X, rows, cols: 1 } : m;
 }
 
 /** A matrix as a step records it: a list of rows (JSON, for a recipe). */
@@ -6005,10 +6035,10 @@ function booleanList(value, name) {
 function clsOptions(factory, options, { pipelineStep = false } = {}) {
   const given = mixtureOptionNames(factory, options, CLS_DEFAULTS, pipelineStep ? ["component"] : []);
   const o = { ...CLS_DEFAULTS, ...given };
-  if (typeof o.algorithm !== "string" || !CLS_ALGORITHMS.includes(o.algorithm.toLowerCase())) {
+  // Case-sensitive, as CLS.m's mustBeMember.
+  if (typeof o.algorithm !== "string" || !CLS_ALGORITHMS.includes(o.algorithm)) {
     throw mixtureOptionError(`algorithm of ${factory} must be one of ${CLS_ALGORITHMS.map((a) => `"${a}"`).join(", ")}; got ${shown(o.algorithm)}.`, "MATLAB:validators:mustBeMember");
   }
-  o.algorithm = o.algorithm.toLowerCase();
   if (!(isFiniteNumber(o.stepwiseConfidence) && o.stepwiseConfidence > 0 && o.stepwiseConfidence < 1)) {
     throw mixtureOptionError(`stepwiseConfidence must lie strictly between 0 and 1; got ${shown(o.stepwiseConfidence)}.`, "MATLAB:validators:mustBeLessThan");
   }
@@ -6021,7 +6051,10 @@ function clsOptions(factory, options, { pipelineStep = false } = {}) {
   if (o.estimateScale && o.algorithm !== "iot") throw mixtureOptionError('EstimateScale applies to Algorithm="iot" only.', "patworks:regression:ScaleNeedsClosure");
   const resolved = { algorithm: o.algorithm };
   if (o.pureSpectra !== undefined) resolved.pureSpectra = matrixRows(mixtureMatrix(o.pureSpectra, "pureSpectra"));
-  if (o.nonnegativeComponents !== undefined) resolved.nonnegativeComponents = booleanList(o.nonnegativeComponents, "nonnegativeComponents");
+  // An empty list is CLS's default, false(0,1): no mask.
+  if (o.nonnegativeComponents !== undefined && !(Array.isArray(o.nonnegativeComponents) && o.nonnegativeComponents.length === 0)) {
+    resolved.nonnegativeComponents = booleanList(o.nonnegativeComponents, "nonnegativeComponents");
+  }
   Object.assign(resolved, {
     stepwiseConfidence: o.stepwiseConfidence,
     tolerance: o.tolerance,
@@ -6037,8 +6070,16 @@ function clsOptions(factory, options, { pipelineStep = false } = {}) {
 function paclsOptions(factory, options, { pipelineStep = false } = {}) {
   const given = mixtureOptionNames(factory, options, PACLS_DEFAULTS, pipelineStep ? ["component"] : []);
   const o = { ...PACLS_DEFAULTS, ...given };
-  if (o.numAugmentationComponents !== undefined && !(Number.isInteger(o.numAugmentationComponents) && o.numAugmentationComponents >= 1)) {
-    throw mixtureOptionError(`numAugmentationComponents must be a whole number of at least 1 (or left out: every shape as given); got ${shown(o.numAugmentationComponents)}.`, "patworks:regression:ConstraintSize");
+  if (o.numAugmentationComponents !== undefined) {
+    // PACLS.m: mustBeNumeric, mustBeInteger, mustBePositive, then a scalar (ConstraintSize).
+    let n = o.numAugmentationComponents;
+    const list = Array.isArray(n) || ArrayBuffer.isView(n) ? Array.from(n) : [n];
+    const what = `numAugmentationComponents must be a whole number of at least 1 (or left out: every shape as given); got ${shown(Array.isArray(n) ? JSON.stringify(n) : n)}.`;
+    if (!list.every((v) => typeof v === "number")) throw mixtureOptionError(what, "MATLAB:validators:mustBeNumeric");
+    if (!list.every((v) => Number.isInteger(v))) throw mixtureOptionError(what, "MATLAB:validators:mustBeInteger");
+    if (!list.every((v) => v >= 1)) throw mixtureOptionError(what, "MATLAB:validators:mustBePositive");
+    if (list.length !== 1) throw mixtureOptionError("NumAugmentationComponents must be a scalar.", "patworks:regression:ConstraintSize");
+    o.numAugmentationComponents = list[0];
   }
   if (!(Number.isInteger(o.numResidualComponents) && o.numResidualComponents >= 0)) {
     throw mixtureOptionError(`numResidualComponents must be a whole number of at least 0; got ${shown(o.numResidualComponents)}.`, "MATLAB:validators:mustBeNonnegative");
@@ -6175,7 +6216,7 @@ function mixtureInput(data, cols, axis, what) {
 /** Concentration residuals and PATworks' predictionMetrics of a detail against `reference`. */
 function withMetrics(detail, reference, what) {
   const C = detail.concentrations;
-  const truth = mixtureMatrix(reference, what);
+  const truth = responseShape(mixtureMatrix(reference, what), C.rows);
   if (!truth) throw new PatworksError("INVALID_OPTION", `${what} needs reference concentrations.`);
   if (truth.rows !== C.rows || truth.cols !== C.cols) {
     throw new PatworksError("SHAPE_MISMATCH", `${what}: ${truth.rows} x ${truth.cols} reference concentrations for ${C.rows} x ${C.cols} predicted. (patworks:regression:ResponseSize)`, { id: "patworks:regression:ResponseSize" });
@@ -6205,7 +6246,7 @@ function withMetrics(detail, reference, what) {
  */
 function mixtureScore(detail, reference, sampleWeights, what) {
   if (reference === undefined || reference === null) {
-    throw new PatworksError("MISSING_RESPONSES", `${what} needs reference concentrations (or a dataset with reference values). (patworks:estimator:MissingResponses)`, { id: "patworks:estimator:MissingResponses" });
+    throw new PatworksError("MISSING_RESPONSES", `${what} needs reference concentrations: a matrix, or a dataset whose reference values are all finite. (patworks:estimator:MissingResponses)`, { id: "patworks:estimator:MissingResponses" });
   }
   const C = detail.concentrations;
   const truth = mixtureMatrix(reference, what);
@@ -6219,21 +6260,31 @@ function mixtureScore(detail, reference, sampleWeights, what) {
   return total / C.cols;
 }
 
-/** Calibration concentrations for fitCLS / fitPACLS: the given matrix, or a dataset's reference values. */
+/**
+ * Calibration concentrations for fitCLS / fitPACLS: the given matrix (a
+ * vector of one value per spectrum is a column, as PATworks'
+ * responseMatrix makes it), or a dataset's reference values (one component).
+ */
 function calibrationConcentrations(data, C, rows, name) {
   if (C !== undefined && C !== null) {
-    const m = mixtureMatrix(Array.isArray(C) && C.length && C.every((v) => typeof v === "number") ? C.map((v) => [v]) : ArrayBuffer.isView(C) ? Array.from(C, (v) => [v]) : C, name);
+    const m = responseShape(mixtureMatrix(C, name), rows);
     if (m.rows !== rows) {
       throw new PatworksError("SHAPE_MISMATCH", `${name}: ${m.rows} rows of concentrations for ${rows} spectra; one row per spectrum. (patworks:regression:ResponseSize)`, { id: "patworks:regression:ResponseSize" });
     }
     return m;
   }
   if (data instanceof Dataset) {
-    if (!Array.from(data.y).every(Number.isFinite)) return null;
+    const missing = data.ids.filter((_, i) => !Number.isFinite(data.y[i]));
+    if (missing.length) {
+      throw new PatworksError("NON_FINITE", `${name}: these rows have missing or infinite reference values: ${missing.join(", ")}. Give the concentrations, or leave those rows out.`, { ids: missing });
+    }
     return { X: Float64Array.from(data.y), rows: data.rows, cols: 1 };
   }
   return null;
 }
+
+/** A dataset's reference values as a one-column reference, when all are finite (PATworks' unwrapData). */
+const storedResponses = (data) => (data instanceof Dataset && Array.from(data.y).every(Number.isFinite) ? Array.from(data.y, (v) => [v]) : undefined);
 
 /** A fitted CLS or PACLS model (fitCLS, fitPACLS). */
 class FittedMixtureModel {
@@ -6283,14 +6334,16 @@ class FittedMixtureModel {
    */
   async predict(data, options = {}) {
     const handle = this.#live();
-    onlyOptions("predict()", options, this.method === "PACLS" ? ["augmentation"] : []);
+    onlyOptions(`predict() of a ${this.method} model`, options, this.method === "PACLS" ? ["augmentation"] : []);
     const x = mixtureInput(data, this.columns, this.axis, "predict()");
     let out;
     try {
       if (this.method === "CLS") out = handle.predict(x.X, x.rows);
       else {
-        const extra = mixtureMatrix(options.augmentation, "augmentation");
-        if (extra && extra.cols !== this.columns && !(extra.rows === 1 && extra.cols === this.columns)) {
+        let extra = mixtureMatrix(options.augmentation, "augmentation");
+        // PACLS.m shapes(): any vector of the spectral width is one shape.
+        if (extra && (extra.rows === 1 || extra.cols === 1) && extra.rows * extra.cols === this.columns) extra = { X: extra.X, rows: 1, cols: this.columns };
+        if (extra && extra.cols !== this.columns) {
           throw new PatworksError("AXIS_MISMATCH", `augmentation has ${extra.cols} variables; the model has ${this.columns}. (patworks:estimator:FeatureMismatch)`, { id: "patworks:estimator:FeatureMismatch" });
         }
         out = handle.predict(x.X, x.rows, extra?.X ?? new Float64Array(0), extra?.rows ?? 0);
@@ -6308,8 +6361,12 @@ class FittedMixtureModel {
    * component: RMSE, MAE, Bias, SEP, Syx, R2, Slope, Intercept, NumSamples.
    */
   async diagnostics(data, reference, options = {}) {
+    onlyOptions(`diagnostics() of a ${this.method} model`, options, this.method === "PACLS" ? ["augmentation"] : []);
     const detail = await this.predict(data, options);
-    const truth = reference ?? (data instanceof Dataset ? Array.from(data.y, (v) => [v]) : undefined);
+    const truth = reference ?? storedResponses(data);
+    if (truth === undefined) {
+      throw new PatworksError("MISSING_RESPONSES", "diagnostics() needs reference concentrations: a matrix, or a dataset whose reference values are all finite. (patworks:estimator:MissingResponses)", { id: "patworks:estimator:MissingResponses" });
+    }
     return withMetrics(detail, truth, "diagnostics()");
   }
 
@@ -6319,10 +6376,10 @@ class FittedMixtureModel {
    * component); options: { sampleWeights, augmentation (PACLS) }.
    */
   async score(data, reference, options = {}) {
+    onlyOptions(`score() of a ${this.method} model`, options, this.method === "PACLS" ? ["sampleWeights", "augmentation"] : ["sampleWeights"]);
     const { sampleWeights, ...rest } = options;
     const detail = await this.predict(data, rest);
-    const truth = reference ?? (data instanceof Dataset ? Array.from(data.y, (v) => [v]) : undefined);
-    return mixtureScore(detail, truth, sampleWeights, "score()");
+    return mixtureScore(detail, reference ?? storedResponses(data), sampleWeights, "score()");
   }
 
   /** The method and its resolved options (pure spectra and shapes as lists of rows). */
@@ -6418,7 +6475,10 @@ function mcrOptions(options) {
     masks[name] = list.length === 1 ? list[0] : list;
   }
   const resolved = { numComponents: o.numComponents, ...masks, closure: o.closure, closureTotal: o.closureTotal };
-  if (o.knownSpectra !== undefined) resolved.knownSpectra = matrixRows(mixtureMatrix(o.knownSpectra, "knownSpectra", { nan: true })).map((row) => row.map((v) => (Number.isNaN(v) ? null : v)));
+  if (o.knownSpectra !== undefined) {
+    const infinite = { id: "patworks:decomposition:KnownSpectraSize", message: "KnownSpectra must be finite/NaN with input width and at most NumComponents rows." };
+    resolved.knownSpectra = matrixRows(mixtureMatrix(o.knownSpectra, "knownSpectra", { nan: true, infinite })).map((row) => row.map((v) => (Number.isNaN(v) ? null : v)));
+  }
   if (o.initialSpectra !== undefined) resolved.initialSpectra = matrixRows(mixtureMatrix(o.initialSpectra, "initialSpectra"));
   Object.assign(resolved, { numStarts: o.numStarts, seed: o.seed, maxIterations: o.maxIterations, tolerance: o.tolerance });
   return resolved;
@@ -6443,7 +6503,9 @@ function mcrOptions(options) {
  * ||E||² / ||X||²)), objectiveHistory (sum of squared residuals at the
  * start and after each accepted iteration), normalizedObjectiveHistory,
  * numIterations, converged, terminationReason, startObjectives,
- * normalizedStartObjectives, selectedStart (0-based), options, ids, axis,
+ * normalizedStartObjectives, selectedStart (0-based), rejectedObjective
+ * (not in PATworks: the normalised objective of the step whose rise ended
+ * the run, else null), options, ids, axis,
  * predict(newData) (concentrations with S fixed), score(newData,
  * reference), describe(), dispose() }.
  * The solution is unique only up to each component's scale (moved between
@@ -6504,6 +6566,9 @@ export function mcr(...args) {
         startObjectives: Float64Array.from(history.startObjectives, (v) => v ?? NaN),
         normalizedStartObjectives: Float64Array.from(history.normalizedStartObjectives, (v) => v ?? NaN),
         selectedStart: history.selectedStart,
+        // Not in PATworks: the normalised objective of the step whose rise
+        // ended the run (numerical-stationarity or nondecreasing-step-rejected), else null.
+        rejectedObjective: history.rejectedObjective ?? null,
         /** Concentrations of new spectra with the resolved spectra fixed (PATworks' MCR.predict). */
         async predict(newData) {
           if (!live) throw new PatworksError("STALE_HANDLE", "This MCR result was disposed.");
@@ -6516,9 +6581,11 @@ export function mcr(...args) {
           }
           return readMixtureOutput(res, input.rows, cols, input.ids);
         },
-        /** R² of predict(newData)'s concentrations against known ones (PATworks' MCR.score); options { sampleWeights }. */
-        async score(newData, reference, { sampleWeights } = {}) {
-          return mixtureScore(await this.predict(newData), reference, sampleWeights, "score()");
+        /** R² of predict(newData)'s concentrations against `reference` (a dataset's reference values when left out; PATworks' MCR.score); options { sampleWeights }. */
+        async score(newData, reference, options = {}) {
+          onlyOptions("score() of an MCR result", options, ["sampleWeights"]);
+          // As PATworks' unwrapData: a dataset's reference values when no reference is given.
+          return mixtureScore(await this.predict(newData), reference ?? storedResponses(newData), options.sampleWeights, "score()");
         },
         /** The method and its resolved options. */
         describe() {
@@ -6639,6 +6706,9 @@ class FittedMixturePipeline {
   }
 }
 
+// What the selectors of a fitted mixture pipeline chose (as FittedPipeline's).
+Object.defineProperty(FittedMixturePipeline.prototype, "selectors", Object.getOwnPropertyDescriptor(FittedPipeline.prototype, "selectors"));
+
 class MixturePipeline {
   constructor(steps) {
     const last = steps[steps.length - 1];
@@ -6646,14 +6716,16 @@ class MixturePipeline {
     if (version !== undefined && version !== 1) {
       throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
     }
-    // A step rebuilt from a recipe's JSON is checked as the factory checks it.
-    (op === "cls" ? clsOptions : paclsOptions)(`${op}()`, options, { pipelineStep: true });
+    // A step rebuilt from a recipe's JSON (or written by hand) is checked as
+    // the factory checks it, and kept as the factory resolves it: canonical
+    // names, every default and the component filled in.
+    const resolved = Object.freeze({ op, version: 1, ...(op === "cls" ? clsOptions : paclsOptions)(`${op}()`, options, { pipelineStep: true }) });
     for (const step of steps.slice(0, -1)) {
       if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step) || isMixtureModel(step)) {
         throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
       }
     }
-    this.steps = Object.freeze(steps.slice());
+    this.steps = Object.freeze([...steps.slice(0, -1), resolved]);
     Object.freeze(this);
   }
 
