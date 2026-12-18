@@ -523,5 +523,44 @@ for (const [reader, names] of [
   check(`an SPC time 0.7 min (float32) after 09:37 and an OPUS TIM 09:37:41.99999928 both read ${spcTime}`, spcTime === "2026-11-15T09:37:41.999" && opusTime === spcTime, `SPC ${spcTime}, OPUS ${opusTime}`);
 }
 
+// Class labels (PLS-DA): a class column in a spectra CSV or a reference
+// table, or a lone response column of text labels; typed errors.
+{
+  const codeOf = (run) => {
+    try {
+      run();
+      return "no error";
+    } catch (error) {
+      return error.code;
+    }
+  };
+  const head = "id,role,class,extract (%P),400,402,404\n";
+  const both = pw.datasets.fromCSV(head + "a,cal,x,1,1,2,3\nb,test,y,2,2,3,4\n");
+  check("CSV: a column headed class is the class column, beside the response", JSON.stringify([both.classes, both.className, both.responseName, Array.from(both.y)]) === '[["x","y"],"class","extract",[1,2]]', JSON.stringify(both.classes));
+  const textOnly = pw.datasets.fromCSV("id,variety,400,402\na,red,1,2\nb,white,2,3\n");
+  check("CSV: a lone response column of text labels is the class column (no response)", JSON.stringify([textOnly.classes, textOnly.className, textOnly.responseName]) === '[["red","white"],"variety",""]' && Number.isNaN(textOnly.y[0]));
+  const numbers = pw.datasets.fromCSV("id,label,400,402\na,1,1,2\nb,2,2,3\n");
+  check("CSV: whole-number labels under a class header are numbers", JSON.stringify(numbers.classes) === "[1,2]");
+  check(
+    "CSV: class errors are typed (missing label, two class columns, one text label, mixed text and numbers)",
+    [
+      codeOf(() => pw.datasets.fromCSV("id,label,400,402\na,,1,2\nb,2,2,3\n")),
+      codeOf(() => pw.datasets.fromCSV("id,label,category,400,402\na,1,1,1,2\nb,2,2,2,3\n")),
+      codeOf(() => pw.datasets.fromCSV("id,variety,400,402\na,red,1,2\nb,red,2,3\n")),
+      codeOf(() => pw.datasets.fromCSV("id,variety,400,402\na,red,1,2\nb,2,2,3\n")),
+    ].join() === "MISSING_CLASS,AMBIGUOUS_CLASS,INVALID_NUMBER,INVALID_NUMBER",
+  );
+  const back = pw.datasets.fromCSV(pw.datasets.toCSV(both));
+  check("toCSV writes the classes in a column fromCSV reads back", JSON.stringify([back.classes, back.className, Array.from(back.y)]) === '[["x","y"],"class",[1,2]]');
+  const spectra = pw.datasets.fromCSV("id,400,402,404\na,1,2,3\nb,2,3,4\n");
+  const tableClasses = pw.datasets.withReferences(spectra, "id,y,category\na,1,u\nb,2,v\n");
+  const tableOnly = pw.datasets.withReferences(spectra, "id,class\na,u\nb,v\n");
+  check(
+    "withReferences: a class column gives the classes; a table of classes alone has no response",
+    JSON.stringify([tableClasses.classes, tableClasses.className, Array.from(tableClasses.y), tableOnly.classes, tableOnly.responseName]) === '[["u","v"],"category",[1,2],["u","v"],""]' && Number.isNaN(tableOnly.y[0]),
+  );
+  check("withReferences: still NO_RESPONSE without a response or class column, AMBIGUOUS_CLASS with two", [codeOf(() => pw.datasets.withReferences(spectra, "id,role\na,cal\nb,cal\n")), codeOf(() => pw.datasets.withReferences(spectra, "id,class,label\na,u,u\nb,v,v\n"))].join() === "NO_RESPONSE,AMBIGUOUS_CLASS");
+}
+
 console.log(failures ? `\n${failures} check(s) failed.` : "\nEvery JCAMP-DX and SPC check passed.");
 process.exit(failures ? 1 : 0);

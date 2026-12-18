@@ -115,7 +115,7 @@ export function showPreprocessing(token, model = "pls") {
   $("prep-summary").textContent = chainSummary(token, model);
 }
 
-const MODEL_WORDS = { pls: "PLS", pcr: "PCR" };
+const MODEL_WORDS = { pls: "PLS", pcr: "PCR", plsda: "PLS-DA" };
 
 const ORDINAL = { 1: "1st", 2: "2nd" };
 

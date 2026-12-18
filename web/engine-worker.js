@@ -9,6 +9,17 @@ import { analyze } from "./analysis.js";
 
 let study = null;
 const ready = init();
+// The engine's extras module (PLS-DA), loaded the first time a request needs it.
+let extra = null;
+function loadExtra() {
+  extra ??= import("./pkg/patworks_extra.js").then(async (glue) => {
+    await glue.default();
+    if (glue.sourceId() !== wasm.sourceId()) throw new Error("The engine's extras module comes from another build than its start module; reload the page while online.");
+    return glue;
+  });
+  extra.catch(() => (extra = null));
+  return extra;
+}
 
 self.onmessage = async ({ data }) => {
   try {
@@ -26,7 +37,7 @@ self.onmessage = async ({ data }) => {
     }
     if (data.type === "analyze") {
       if (!study) throw new Error("The study has not been sent to the worker.");
-      const result = analyze(wasm, study, data.settings);
+      const result = analyze(wasm, study, data.settings, data.settings.model === "plsda" ? await loadExtra() : null);
       result.where = "worker";
       self.postMessage({ type: "result", revision: data.revision, result });
     }

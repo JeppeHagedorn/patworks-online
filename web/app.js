@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind } from "./analysis.js";
+import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
@@ -23,7 +23,8 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   preprocess: "snv",
-  model: "pls", // the regression model: "pls" or "pcr" (analysis.js MODELS)
+  model: "pls", // the model: "pls" or "pcr" (regression), "plsda" (classification; analysis.js MODELS)
+  classes: null, // PLS-DA's class definition: null, "column" or "cut:a,b,..." (analysis.js parseClasses)
   from: 400,
   to: 2250,
   cvMethod: "venetian",
@@ -102,13 +103,62 @@ function apiSteps(token, ranges = null) {
 }
 /** The model step of the public API, as code and as a step. */
 function apiModel(kind, lv) {
+  if (kind === "plsda") return { code: `pw.plsda({ components: ${lv}, scale: false, algorithm: 1 })`, step: () => pw.plsda({ components: lv, scale: false, algorithm: 1 }) };
   return kind === "pcr"
     ? { code: `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })`, step: () => pw.pcr({ components: lv, scale: false, fitIntercept: true }) }
     : { code: `pw.pls({ components: ${lv}, scale: false })`, step: () => pw.pls({ components: lv, scale: false }) };
 }
-/** The model on screen ("pls" or "pcr"; result.pls holds either) and its words. */
+
+// ---------------------------------------------------------------- classification (PLS-DA)
+//
+// The classification view lives in classify.js, loaded the first time a
+// PLS-DA model is fitted (compute() awaits it before asking for the fit, so
+// it is there whenever a PLS-DA result is drawn). Classes come from the
+// study's class column (CSV or reference table) or from thresholds on the
+// numeric response (state.classes, see analysis.js parseClasses).
+let classView = null;
+let classViewLoading = null;
+const classMode = () => result?.pls?.model === "plsda" && Boolean(classView);
+/** The study has a numeric response (a study of class labels alone has none). */
+const hasResponse = () => study.cal.y.some(Number.isFinite);
+/** Whether a class definition can be used with the study on screen. */
+function classesUsable(token) {
+  const def = parseClasses(token);
+  return Boolean(def) && (def.kind === "column" ? Boolean(study.cal.classes) : hasResponse());
+}
+function loadClassView() {
+  if (classView) return Promise.resolve(classView);
+  classViewLoading ??= import("./classify.js")
+    .then(({ attachClassView }) => (classView = attachClassView(classHost())))
+    .finally(() => (classViewLoading = null));
+  return classViewLoading;
+}
+/** Cut points that split the calibration references in three about equally (3 significant digits), as a token. */
+function defaultCuts() {
+  const values = Array.from(study.cal.y).filter(Number.isFinite).sort((a, b) => a - b);
+  const at = (q) => Number(values[Math.min(values.length - 1, Math.floor(q * values.length))].toPrecision(3));
+  const cuts = [...new Set([at(1 / 3), at(2 / 3)])].filter((cut) => cut > values[0]);
+  return canonicalClasses(`cut:${(cuts.length ? cuts : [Number(values[Math.floor(values.length / 2)].toPrecision(3))]).join(",")}`);
+}
+/** The class counts of the calibration rows (never the test rows'), in words. */
+function classCounts(token) {
+  const def = parseClasses(token);
+  if (!def) return "";
+  if (def.kind === "column") {
+    const counts = new Map();
+    for (const label of study.cal.classes) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const names = [...counts.keys()].sort((a, b) => (typeof a === "number" ? a - b : a < b ? -1 : a > b ? 1 : 0));
+    const list = names.slice(0, 8).map((name) => `${name} (${counts.get(name)})`).join(", ") + (names.length > 8 ? `, and ${names.length - 8} more` : "");
+    return `${names.length} class${names.length === 1 ? "" : "es"} in the column "${info().className ?? "class"}", calibration ${info().nouns}: ${list}.`;
+  }
+  const ranges = thresholdRanges(def.cuts);
+  const counts = ranges.map(({ low, high }) => Array.from(study.cal.y).filter((v) => (low === null || v >= low) && (high === null || v < high)).length);
+  const text = ranges.map(({ name, low, high }, k) => `${name} ${low === null ? `< ${high}` : high === null ? `≥ ${low}` : `${low}–${high}`} (${counts[k]})`).join(", ");
+  return `${ranges.length} classes of ${info().responseName}${U() ? ` (${U()})` : ""}, calibration ${info().nouns}: ${text}. A value on a cut point goes to the class above.`;
+}
+/** The model on screen ("pls", "pcr" or "plsda"; result.pls holds it) and its words. */
 const modelOf = () => result?.pls?.model ?? state.model;
-const MODEL_NAMES = { pls: "PLS", pcr: "PCR" };
+const MODEL_NAMES = { pls: "PLS", pcr: "PCR", plsda: "PLS-DA" };
 /** "4 latent variables", "1 principal component". */
 const components = (count, kind = modelOf()) => `${count} ${kind === "pcr" ? "principal component" : "latent variable"}${count === 1 ? "" : "s"}`;
 /** "4 LV", "4 PCs"; with `hyphen`, "4-LV", "4-PC". */
@@ -147,9 +197,12 @@ const displayed = () => result?.request ?? state;
 const outcomeSets = () => (testHidden() ? ["cal"] : ["cal", "test"]);
 const extractOf = (set, index) => (set === "cal" ? study.cal.y[index] : testHidden() ? NaN : study.test.y[index]);
 const extractFraction = (value) => (value - extractRange[0]) / (extractRange[1] - extractRange[0]);
-const extractText = (set, index) => (Number.isFinite(extractOf(set, index)) ? withUnit(extractOf(set, index).toFixed(2)) : "hidden (blind)");
-/** Colour by original extract; grey where the extract is hidden. */
+const extractText = (set, index) => (classMode() ? classView.classText(set, index) : Number.isFinite(extractOf(set, index)) ? withUnit(extractOf(set, index).toFixed(2)) : "hidden (blind)");
+/** What samples are coloured by: the response, or (PLS-DA) the true class. */
+const outcomeName = () => (classMode() ? "True class" : capital(info().responseName));
+/** Colour by original extract (PLS-DA: by true class); grey where it is hidden. */
 const extractColour = (set, index, theme) => {
+  if (classMode()) return classView.colour(set, index, theme);
   const value = extractOf(set, index);
   return Number.isFinite(value) ? rampColor(extractFraction(value), theme.dark) : theme.ink2;
 };
@@ -272,8 +325,8 @@ function modelKey() {
   const { ids, ranges } = shownCuration();
   // Uncurated models keep the key they always had.
   const curation = [...(ids.length ? [`x${ids.length}:${digest32(ids.join("\n"))}`] : []), ...(ranges ? [`r:${digest32(JSON.stringify(ranges))}`] : [])];
-  // PLS models keep the key they always had; PCR adds "m:pcr".
-  const model = (shown.model ?? "pls") === "pls" ? [] : [`m:${shown.model}`];
+  // PLS models keep the key they always had; PCR adds "m:pcr", PLS-DA "m:plsda" and its classes ("c:cut:10.6,11.5", "c:column").
+  const model = (shown.model ?? "pls") === "pls" ? [] : shown.model === "plsda" ? ["m:plsda", `c:${shown.classes}`] : [`m:${shown.model}`];
   return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents, ...curation, ...model].join("|");
 }
 
@@ -299,7 +352,12 @@ function modelText() {
   const variables = ranges ? ` without ${rangesText(excludedRanges, shown.from, shown.to)}` : "";
   const samples = ids.length ? `, without ${idList(ids)}` : "";
   // Log entries hold at most 300 characters.
-  const model = (shown.model ?? "pls") === "pls" ? `${lv} LV` : `${MODEL_NAMES[shown.model]} with ${components(lv, shown.model)}`;
+  const model =
+    (shown.model ?? "pls") === "pls"
+      ? `${lv} LV`
+      : shown.model === "plsda"
+        ? `PLS-DA with ${lv} LV, classes ${classView?.definitionText(shown.classes) ?? shown.classes}`
+        : `${MODEL_NAMES[shown.model]} with ${components(lv, shown.model)}`;
   return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, ${design}${samples}`.slice(0, 300);
 }
 
@@ -2070,7 +2128,9 @@ function updateSelection() {
   const strong = document.createElement("strong");
   strong.textContent = beerName(item.set, item.index);
   let detail;
-  if (item.set === "test" && testHidden()) {
+  if (classMode()) {
+    detail = classView.selectionDetail(item);
+  } else if (item.set === "test" && testHidden()) {
     const predicted = result.pls.predicted[lv - 1];
     detail = ` (test source row ${item.index + 1}): predicted ${withUnit(predicted[item.index].toFixed(3))} with ${short(lv)}; measured value hidden (blind).`;
   } else if (item.set === "test") {
@@ -2191,13 +2251,8 @@ function abandonWorker() {
   if (!engine.waiting.size) return;
   const latest = Math.max(...engine.waiting.keys());
   for (const [key, waiting] of engine.waiting) {
-    if (key === latest) {
-      try {
-        waiting.resolve({ ...analyze(wasm, study, waiting.settings), where: "page" });
-      } catch (error) {
-        waiting.reject(error);
-      }
-    } else waiting.reject(new Superseded());
+    if (key === latest) analyzeHere(waiting.settings).then(waiting.resolve, waiting.reject);
+    else waiting.reject(new Superseded());
   }
   engine.waiting.clear();
 }
@@ -2233,9 +2288,26 @@ function onEngineMessage({ data }) {
   dispatchLatest();
 }
 
+/** The analysis on this page (no worker): PLS-DA loads the engine's extras module here first. */
+let pageExtra = null;
+function analyzeHere(settings) {
+  const extra =
+    settings.model === "plsda"
+      ? (pageExtra ??= import("./pkg/patworks_extra.js").then(async (glue) => {
+          await glue.default();
+          return glue;
+        })).catch((error) => {
+          pageExtra = null;
+          throw error;
+        })
+      : Promise.resolve(null);
+  const current = study;
+  return extra.then((glue) => ({ ...analyze(wasm, current, settings, glue), where: "page" }));
+}
+
 function runAnalysis(settings, mine) {
   // While a fresh worker starts after a timeout, requests wait for it.
-  if (!engine.worker && !engine.restarting) return Promise.resolve().then(() => ({ ...analyze(wasm, study, settings), where: "page" }));
+  if (!engine.worker && !engine.restarting) return analyzeHere(settings);
   return new Promise((resolve, reject) => {
     engine.waiting.set(mine, { resolve, reject, settings });
     dispatchLatest();
@@ -2272,11 +2344,15 @@ async function compute() {
   const excludedIds = excludedIdsOf(state.excluded);
   const ranges = keptRanges(study.axis.slice(first, last), state.excludedRanges);
   requestedCuration = curationKey(state.excluded, state.excludedRanges);
+  // PLS-DA needs classes the study can give (its class column, or a numeric response to cut).
+  if (state.model === "plsda") state.classes = canonicalClasses(state.classes);
+  const classes = state.model === "plsda" ? state.classes : null;
   const settings = {
     first,
     last,
     preprocess: state.preprocess,
     model: state.model,
+    classes,
     ranges,
     excluded: excludedIds.map((id) => study.cal.ids.indexOf(id)),
     cv: { method: state.cvMethod, folds: state.folds, blockSize: 1, seed: state.seed },
@@ -2290,6 +2366,7 @@ async function compute() {
   const request = {
     preprocess: state.preprocess,
     model: state.model,
+    classes,
     from: state.from,
     to: state.to,
     cvMethod: state.cvMethod,
@@ -2310,9 +2387,17 @@ async function compute() {
       return false;
     }
   }
+  if (state.model === "plsda" && !classesUsable(classes)) {
+    setBusy(false);
+    fitFailed(mine);
+    showError("The model could not be fitted.", ` PLS-DA needs classes: ${hasResponse() ? "choose the class column or thresholds on the reference values under Classes" : "this study has no class column"}.`);
+    return false;
+  }
   setBusy(true);
   let next;
   try {
+    // The classification view is loaded before its first result arrives.
+    if (state.model === "plsda") await loadClassView();
     next = await runAnalysis(settings, mine);
   } catch (error) {
     if (mine !== revision || error instanceof Superseded) return "superseded";
@@ -2322,6 +2407,7 @@ async function compute() {
       // The model on screen stays, and so do the controls that describe it.
       if (result?.request) {
         for (const key of ["preprocess", "model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
+        if (result.request.classes) state.classes = result.request.classes;
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.
@@ -2409,6 +2495,7 @@ function dataCode(shown, excludedIds) {
  * sits next to it); otherwise the absolute address (for a browser console).
  */
 function analysisCode({ relative = false } = {}) {
+  if (classMode()) return classView.code({ relative });
   const shown = displayed();
   const lv = result.pls.numComponents;
   const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
@@ -2518,7 +2605,8 @@ function cvOptions() {
  * fit.
  */
 function checkedModel() {
-  if (!result || !studyDataset) return null;
+  // The checks score regression models: none for PLS-DA (the card is hidden then).
+  if (!result || !studyDataset || classMode()) return null;
   const shown = displayed();
   const lv = result.pls.numComponents;
   const { ids, ranges } = shownCuration();
@@ -2644,6 +2732,7 @@ function curatedDataset(dataset) {
 
 /** The recipe of the model on screen: every parameter resolved, with its curation. */
 function currentRecipe() {
+  if (classMode()) return withConfirmation(classView.recipe());
   const shown = displayed();
   const windowed = curatedDataset(studyDataset.window(shown.from, shown.to));
   const lv = result.pls.numComponents;
@@ -2661,6 +2750,21 @@ function currentRecipe() {
     recipe.selection.excluded = ids.map((id) => ({ id, reason: exclusionOf(id, shown.excluded ?? [])?.reason ?? "" }));
     recipe.selection.excludedPrediction = "new samples, by the model fitted on the other calibration rows";
     recipe.input.excludedRanges = (shown.excludedRanges ?? []).map((r) => r.slice());
+  }
+  return withConfirmation(recipe);
+}
+
+/** The recipe with its curation and, while the blind-mode log runs, its entries. */
+function withConfirmation(recipe) {
+  const shown = displayed();
+  const { ids, ranges } = shownCuration();
+  if (classMode()) {
+    recipe.study = studyRecord();
+    if (ids.length || ranges) {
+      recipe.selection.excluded = ids.map((id) => ({ id, reason: exclusionOf(id, shown.excluded ?? [])?.reason ?? "" }));
+      recipe.selection.excludedPrediction = "new samples, by the model fitted on the other calibration rows";
+      recipe.input.excludedRanges = (shown.excludedRanges ?? []).map((r) => r.slice());
+    }
   }
   if (state.audit) {
     recipe.confirmation = {
@@ -2836,15 +2940,19 @@ function analysisFile() {
   // order-2 Savitzky-Golay derivative): such a page refuses the file rather
   // than fitting another model.
   const beyond = (shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess);
+  // Version 4 for PLS-DA: a page before classification would fit a regression model instead, so it must refuse the file.
+  const classifier = shown.model === "plsda";
   return {
     schema: ANALYSIS_SCHEMA,
-    version: beyond ? 3 : curated ? 2 : 1,
+    version: classifier ? 4 : beyond ? 3 : curated ? 2 : 1,
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
     settings: {
       preprocess: shown.preprocess,
       model: shown.model ?? "pls",
+      // PLS-DA's class definition ("column" or "cut:a,b,..."); only with model "plsda".
+      ...(classifier ? { classes: shown.classes } : {}),
       from: shown.from,
       to: shown.to,
       cvMethod: shown.cvMethod,
@@ -2869,7 +2977,7 @@ function analysisFile() {
     // while the test set is blind.
     // Cross-validation results are of the calibration rows in the model;
     // the excluded rows, predicted as new samples, follow in excludedIds order.
-    results: {
+    results: classifier ? classView.savedResults() : {
       rmsecv: result.cv.rmsecv[lv - 1],
       foldIds: includedValues(result.cv.foldIds),
       outOfFoldPredictions: includedValues(result.cv.outOfFold[lv - 1]),
@@ -2930,7 +3038,8 @@ async function openAnalysis(file) {
   }
   // Version 2 adds curation (exclusions), version 3 the preprocessing card's
   // steps and PCR; version 1 files open as always.
-  if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3].includes(saved.version)) {
+  // Version 4: PLS-DA.
+  if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
   }
@@ -3029,6 +3138,7 @@ async function openAnalysis(file) {
     pcY: isInteger(1, PCA_COMPONENTS),
     view: (v) => v === "raw" || v === "model",
     showTest: (v) => typeof v === "boolean",
+    classes: classesUsable,
   };
   const ignored = [];
   const previous = structuredClone(state);
@@ -3036,8 +3146,14 @@ async function openAnalysis(file) {
   if (!Object.hasOwn(s, "model")) state.model = "pls";
   for (const [key, ok] of Object.entries(rules)) {
     if (!Object.hasOwn(s, key)) continue;
-    if (ok(s[key])) state[key] = key === "preprocess" ? canonicalPreprocess(s[key]) : s[key];
+    if (ok(s[key])) state[key] = key === "preprocess" ? canonicalPreprocess(s[key]) : key === "classes" ? canonicalClasses(s[key]) : s[key];
     else ignored.push(key);
+  }
+  // PLS-DA needs its classes: without usable ones the model is not PLS-DA (and is named as ignored).
+  if (state.model === "plsda" && (!Object.hasOwn(s, "classes") || !classesUsable(s.classes))) {
+    if (!ignored.includes("classes")) ignored.push("classes");
+    ignored.push("model");
+    state.model = hasResponse() ? "pls" : previous.model;
   }
   // Curation: the file's exclusions become those on screen (a file without
   // any, such as one of version 1, had none). The starting point is the
@@ -3224,6 +3340,7 @@ async function openAnalysis(file) {
   // Same numbers? Compare every saved prediction with the recomputed one.
   const lv = result.pls.numComponents;
   const r = saved.results && typeof saved.results === "object" ? saved.results : {};
+  const savedClassifier = s.model === "plsda";
   let worst = 0;
   let compared = 0;
   let mismatchedShape = false;
@@ -3239,9 +3356,20 @@ async function openAnalysis(file) {
     for (let i = 0; i < now.length; i++) if (savedValues[i] !== null) worst = Math.max(worst, Math.abs(savedValues[i] - now[i]));
     compared += now.length;
   };
-  compare(r.outOfFoldPredictions, includedValues(result.cv.outOfFold[lv - 1]));
-  compare(r.excludedPredictions, excludedValues(result.pls.excludedPredicted[lv - 1]));
-  compare(r.testPredictions, result.pls.predicted[lv - 1]);
+  // PLS-DA: the class of every saved prediction, compared as labels.
+  let classDiffer = 0;
+  if (classMode() && savedClassifier) {
+    const labels = classView.compareSaved(r);
+    compared = labels.compared;
+    classDiffer = labels.differ;
+    mismatchedShape = labels.shape;
+  } else if (classMode() !== savedClassifier) {
+    mismatchedShape = true;
+  } else {
+    compare(r.outOfFoldPredictions, includedValues(result.cv.outOfFold[lv - 1]));
+    compare(r.excludedPredictions, excludedValues(result.pls.excludedPredicted[lv - 1]));
+    compare(r.testPredictions, result.pls.predicted[lv - 1]);
+  }
   const savedLv = Number.isInteger(s.numComponents) ? s.numComponents : null;
   const notes = [];
   if (ignored.length) notes.push(`Ignored as invalid: ${ignored.join(", ")}.`);
@@ -3261,6 +3389,7 @@ async function openAnalysis(file) {
   else if (mismatchedShape) verdict = "the saved predictions do not fit this model";
   else if (Array.isArray(r.excludedIds) && r.excludedIds.join("\n") !== excludedAfter.join("\n")) verdict = "its results were saved with other exclusions";
   else if (!compared) verdict = "it holds no predictions to compare";
+  else if (classMode()) verdict = classDiffer ? `${classDiffer} of the ${compared} saved class predictions differ` : `all ${compared} saved class predictions match`;
   else if (worst <= 1e-9) verdict = `all ${compared} saved predictions match, largest difference ${withUnit(worst.toExponential(1))}`;
   else verdict = `the predictions differ from the saved ones by up to ${withUnit(worst.toExponential(1))}`;
   status.textContent = [`Opened ${file.name}: ${verdict}.`, ...notes].join(" ");
@@ -3303,6 +3432,7 @@ function outlierRow(set, index) {
 
 /** Every prediction on screen, one row per sample, at full precision. */
 function predictionsCsv() {
+  if (classMode()) return classView.predictionsCsv();
   const lv = result.pls.numComponents;
   const { predicted, residual, share } = testShares();
   const oof = result.cv.outOfFold[lv - 1];
@@ -3395,7 +3525,7 @@ function exportName(kind, extension = "csv") {
   const design = shown.cvMethod === "loo" ? "loo" : `${shown.cvMethod}${result.cv.numFolds}${shown.cvMethod === "kfold" ? `-seed${shown.seed}` : ""}`;
   const { ids, ranges } = shownCuration();
   return (
-    `patworks-${slug(info().name)}-${slug(shown.preprocess)}-${(shown.model ?? "pls") === "pcr" ? `pcr-${result.pls.numComponents}pc` : `${result.pls.numComponents}lv`}-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
+    `patworks-${slug(info().name)}-${slug(shown.preprocess)}-${(shown.model ?? "pls") === "pcr" ? `pcr-${result.pls.numComponents}pc` : shown.model === "plsda" ? `plsda-${result.pls.numComponents}lv` : `${result.pls.numComponents}lv`}-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
     `${ids.length ? `-excluded${ids.length}` : ""}${ranges ? "-variables" : ""}${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}${kind ? `-${kind}` : ""}.${extension}`
   );
 }
@@ -3416,6 +3546,10 @@ function exportFile(kind) {
     return;
   }
   const what = EXPORTS[kind];
+  if (classMode() && ["outliers", "coefficients"].includes(kind)) {
+    status.textContent = "Not for PLS-DA: the library has no outlier statistics or regression coefficients of a PLS-DA model (see Not shown for PLS-DA).";
+    return;
+  }
   const name = exportName(what.name, what.extension);
   download(name, what.make(), what.type);
   status.textContent = `${name} offered for download, made on this device. On an iPad, Safari asks before saving it (by default to Downloads in Files).`;
@@ -3438,6 +3572,8 @@ function settingsFromAddress() {
   // Kept in its canonical spelling (sg(015,2,1) becomes sg(15,2,1)).
   if (isPreprocessToken(query.get("pre"))) out.preprocess = canonicalPreprocess(query.get("pre"));
   if (isModelKind(query.get("model"))) out.model = query.get("model");
+  // PLS-DA's classes: ?model=plsda&classes=cut:10.6,11.5 (or classes=column).
+  if (canonicalClasses(query.get("classes"))) out.classes = canonicalClasses(query.get("classes"));
   if (Object.hasOwn(CV_LABELS, query.get("cv") ?? "")) out.cvMethod = query.get("cv");
   if (Number.isInteger(number("folds")) && number("folds") >= 2 && number("folds") <= 20) out.folds = number("folds");
   if (query.get("blind") === "1") {
@@ -3457,6 +3593,15 @@ async function runCode() {
     return;
   }
   status.textContent = "Running…";
+  if (classMode()) {
+    try {
+      await classView.runCode(status);
+    } catch (error) {
+      status.className = "code-status fail";
+      status.textContent = `The API call failed: ${error.code ? `${error.code}: ` : ""}${error.message}`;
+    }
+    return;
+  }
   const model = displayed();
   const lv = result.pls.numComponents;
   const shown = result;
@@ -3553,8 +3698,19 @@ function update() {
   const lv = pls.numComponents;
   const t = (key) => timings[key].toFixed(1);
   $("engine").textContent =
-    `Computed in ${t("total")} ms ${result.where === "worker" ? "in a worker" : "on the page"}: CV ${t("crossValidation")}, PLS ${t("pls")}, PCA ${t("pca")} · patworks-wasm ${wasm.version()}` +
+    `Computed in ${t("total")} ms ${result.where === "worker" ? "in a worker" : "on the page"}: CV ${t("crossValidation")}, ${pls.model === "plsda" ? "PLS-DA" : "PLS"} ${t("pls")}, PCA ${t("pca")} · patworks-wasm ${wasm.version()}` +
     (buildId ? ` · build ${buildId}` : "");
+  // PLS-DA: the classification view replaces the regression-only parts (classify.js).
+  $("app").classList.toggle("class-mode", classMode());
+  if (classMode()) {
+    recordExposure();
+    updateBlind();
+    classView.update();
+    const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
+    $("pca-hint").textContent = `Coloured by true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}. These two components hold ${share.toFixed(1)} % of the variance of the ${shown.preprocess === "none" ? "raw" : "preprocessed"} spectra.`;
+    $("spectra-hint").textContent = spectraHint(shown);
+    return finishUpdate();
+  }
 
   $("tile-lv").textContent = String(lv);
   $("tile-lv-note").textContent =
@@ -3610,12 +3766,7 @@ function update() {
   $("coef-hint").textContent =
     `${capital(components(lv))}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.` +
     (pls.model === "pcr" ? " VIP is a PLS measure, so PCR shows coefficients only." : "");
-  $("spectra-hint").textContent =
-    state.dragMode === "exclude"
-      ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under Curation.`
-      : state.view === "raw"
-        ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}`
-        : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
+  $("spectra-hint").textContent = spectraHint(shown);
 
   $("share-card").hidden = !test;
   if (!test) {
@@ -3664,6 +3815,22 @@ function update() {
     `Predicted minus measured, ${components(lv)}; calibration ${info().nouns} from the models that did not see them.` +
     (hidden && test ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`);
 
+  finishUpdate();
+}
+
+/** The Spectra plot's hint. */
+function spectraHint(shown) {
+  const corrected = shown.preprocess === "none" ? "raw" : "preprocessed";
+  return state.dragMode === "exclude"
+    ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under Curation.`
+    : state.view === "raw"
+      ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}${classMode() ? " Coloured by true class." : ""}`
+      : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
+}
+
+/** What every redraw ends with, for every model. */
+function finishUpdate() {
+  const excludedCount = result.n - result.nIncluded;
   for (const item of document.querySelectorAll(".excluded-key")) item.hidden = !excludedCount;
 
   syncControls();
@@ -3717,9 +3884,10 @@ function syncControls() {
   $("cv-folds").disabled = state.cvMethod === "loo";
   $("cv-seed-label").hidden = state.cvMethod !== "kfold";
 
+  syncClassControls();
   const select = $("lv");
   select.setAttribute("aria-label", pls.model === "pcr" ? "Number of principal components" : "Number of latent variables");
-  select.replaceChildren(new Option(`Lowest RMSECV (${cv.best})`, "auto"));
+  select.replaceChildren(new Option(pls.model === "plsda" ? `Best balanced accuracy (${cv.best})` : `Lowest RMSECV (${cv.best})`, "auto"));
   for (let k = 1; k <= pls.maxComponents; k++) select.add(new Option(String(k), String(k)));
   select.value = state.lv === "auto" ? "auto" : String(pls.numComponents);
 
@@ -3735,6 +3903,134 @@ function syncControls() {
   $("ramp").style.background = rampGradient(dark);
   $("ramp-min").textContent = extractRange[0].toFixed(1);
   $("ramp-max").textContent = extractRange[1].toFixed(1);
+}
+
+/** The Classes controls and the Model list follow the state and the study. */
+function syncClassControls() {
+  const source = $("class-source");
+  const column = Boolean(study.cal.classes);
+  const response = hasResponse();
+  // Options a study cannot use are not offered (option.hidden does not work in Safari: rebuild the list).
+  const options = [
+    ...(response ? [["none", "None (regression)"]] : []),
+    ...(column ? [["column", `Class column "${info().className ?? "class"}"`]] : []),
+    ...(response ? [["cut", `Classify by thresholds on ${info().responseName}`]] : []),
+  ];
+  if (source.options.length !== options.length || options.some(([value, text], k) => source.options[k].value !== value || source.options[k].text !== text)) {
+    source.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+  }
+  const def = parseClasses(state.classes);
+  source.value = def && classesUsable(state.classes) ? def.kind : response ? "none" : "column";
+  const cuts = $("class-cuts");
+  $("class-cuts-label").hidden = source.value !== "cut";
+  if (def?.kind === "cut" && document.activeElement !== cuts) {
+    cuts.value = def.cuts.join(", ");
+    cuts.removeAttribute("aria-invalid");
+  }
+  if (!$("class-hint").classList.contains("fail") || document.activeElement !== cuts) {
+    $("class-hint").classList.remove("fail");
+    $("class-hint").textContent = def && classesUsable(state.classes) ? classCounts(state.classes) : response ? "PLS-DA needs classes: a class column, or thresholds on the reference values." : "";
+  }
+  // The Model list: PLS-DA once there are classes; PLS and PCR only with a numeric response.
+  const model = $("model");
+  const withPlsda = Boolean(def) && classesUsable(state.classes);
+  const plsdaOption = [...model.options].find((o) => o.value === "plsda");
+  if (withPlsda && !plsdaOption) model.add(new Option("PLS-DA", "plsda"));
+  if (!withPlsda && plsdaOption) plsdaOption.remove();
+  for (const option of model.options) if (option.value !== "plsda") option.disabled = !response;
+  model.setAttribute("aria-label", withPlsda ? "Model: PLS or PCR (regression), PLS-DA (classification)" : "Regression model");
+  model.value = state.model;
+}
+
+/** The Classes controls: the class column, or thresholds typed as numbers ("10.6, 11.5"). */
+function bindClassControls() {
+  const hint = $("class-hint");
+  const refuse = (text) => {
+    hint.textContent = text;
+    hint.classList.add("fail");
+    $("class-cuts").setAttribute("aria-invalid", "true");
+  };
+  const use = (token) => {
+    hint.classList.remove("fail");
+    $("class-cuts").removeAttribute("aria-invalid");
+    if (token === state.classes && state.model === "plsda") return syncControls();
+    state.classes = token;
+    state.model = "plsda";
+    compute();
+  };
+  $("class-source").addEventListener("change", (event) => {
+    const value = event.target.value;
+    if (value === "none") {
+      if (state.model === "plsda") {
+        state.model = "pls";
+        compute();
+      } else syncControls();
+      return;
+    }
+    if (value === "column") return use("column");
+    const current = parseClasses(state.classes);
+    use(current?.kind === "cut" ? state.classes : defaultCuts());
+  });
+  $("class-cuts").addEventListener("change", (event) => {
+    const parts = event.target.value.split(/[,;\s]+/).filter(Boolean);
+    const token = canonicalClasses(`cut:${parts.join(",")}`);
+    if (!parts.length || !token) {
+      refuse(`Type 1 to ${MAX_CUTS} cut points in increasing order, separated by commas (for example ${defaultCuts().slice(4).replace(/,/g, ", ")}); a decimal point, not a comma, inside a number.`);
+      return;
+    }
+    use(token);
+  });
+}
+
+/** What classify.js needs of the page. */
+function classHost() {
+  return {
+    $,
+    pw,
+    result: () => result,
+    state: () => state,
+    info,
+    U,
+    displayed,
+    testHidden,
+    hasTest,
+    withUnit,
+    idOf,
+    beerName,
+    isExcluded,
+    exclusionOf: (id) => exclusionOf(id, displayed().excluded ?? []),
+    select,
+    setLv: (lv) => {
+      state.lv = lv;
+      compute();
+    },
+    showTip,
+    clearHover,
+    setHover,
+    visibleSets,
+    nearestPoint,
+    ringMarked,
+    selectNearest,
+    drawCalibrationPoints,
+    excludedRows,
+    fillTable,
+    register: (name, chart) => (charts[name] = chart),
+    cvLabel: (method) => CV_LABELS[method],
+    shownCuration,
+    apiSteps,
+    dataCode,
+    cvCode,
+    cvOptions,
+    describePreprocess,
+    axisRange,
+    rangesText,
+    curatedDataset,
+    studyDataset: () => studyDataset,
+    templateFor,
+    allRows,
+    unitTag,
+    csv: { cell: csvCell, num, flag, text: csvText },
+  };
 }
 
 function fillTable(table, header, rows, selected = -1) {
@@ -3759,6 +4055,7 @@ function fillTable(table, header, rows, selected = -1) {
 }
 
 function updateTables() {
+  if (classMode()) return classView.updateTables();
   const { cv, pls } = result;
   const lv = pls.numComponents;
   let cumulativeX = 0;
@@ -3976,7 +4273,7 @@ function hoverSpectra(position, chart) {
   const value = source[best.set][best.index * source.cols + column];
   const modelled = state.view === "model" && displayed().preprocess !== "none";
   showTip(position, beerName(best.set, best.index), [
-    [capital(info().responseName), extractText(best.set, best.index)],
+    [outcomeName(), extractText(best.set, best.index)],
     [capital(info().axisName), axisValue(source.axis[column])],
     [modelled ? processedSignal(displayed().preprocess) ?? info().signal : info().signal, value.toFixed(4)],
     ...excludedRows(best),
@@ -4267,7 +4564,7 @@ function hoverScores(position, chart) {
   const t2 = best.set === "cal" ? result.pca.calT2 : result.pca.testT2;
   const q = best.set === "cal" ? result.pca.calQ : result.pca.testQ;
   showTip(position, beerName(best.set, best.index), [
-    [capital(info().responseName), extractText(best.set, best.index)],
+    [outcomeName(), extractText(best.set, best.index)],
     [`PC${state.pcX}`, points[best.set].x[best.index].toPrecision(4)],
     [`PC${state.pcY}`, points[best.set].y[best.index].toPrecision(4)],
     [`Hotelling T² (${result.pca.numComponents} PCs)`, t2[best.index].toFixed(2)],
@@ -4430,6 +4727,22 @@ function renderAll() {
   charts.spectra.setDomain([source.axis[0], source.axis[source.cols - 1]], padded(...extent(shown), 0.04));
 
   const { cv, pls } = result;
+  // The regression-only plots (hidden for PLS-DA, whose own charts classify.js sets up).
+  if (!classMode()) renderRegression(cv, pls);
+
+  const scores = scorePoints();
+  const sets = visibleSets();
+  charts.scores.setDomain(
+    padded(...extent(sets.map((set) => scores[set].x)), 0.08),
+    padded(...extent(sets.map((set) => scores[set].y)), 0.08),
+  );
+  // Measure every chart first, then draw: one layout of the page, not one per chart.
+  const all = Object.values(charts);
+  const boxes = all.map((chart) => chart.canvas.getBoundingClientRect());
+  all.forEach((chart, i) => chart.render(boxes[i]));
+}
+
+function renderRegression(cv, pls) {
   charts.rmse.setDomain([0.5, pls.maxComponents + 0.5], [0, extent([cv.rmsec, cv.rmsecv])[1] * 1.08]);
 
   // While the test set is blind its outcomes stay out of the axes too.
@@ -4441,13 +4754,7 @@ function renderAll() {
   const residuals = residualPoints();
   const reach = Math.max(...extent(outcomes.map((set) => residuals[set].y)).map(Math.abs)) * 1.1 || 1;
   charts.residuals.setDomain(padded(...extent(outcomes.map((set) => residuals[set].x)), 0.05), [-reach, reach]);
-
-  const scores = scorePoints();
   const sets = visibleSets();
-  charts.scores.setDomain(
-    padded(...extent(sets.map((set) => scores[set].x)), 0.08),
-    padded(...extent(sets.map((set) => scores[set].y)), 0.08),
-  );
 
   const flagged = outlierPoints();
   const o = result.outliers;
@@ -4457,10 +4764,6 @@ function renderAll() {
     [0, finiteMax([o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))]) * 1.08 || 1],
   );
   charts.coef.setDomain([result.axis[0], result.axis[result.p - 1]], padded(...extent([pls.coef, [0]]), 0.06));
-  // Measure every chart first, then draw: one layout of the page, not one per chart.
-  const all = Object.values(charts);
-  const boxes = all.map((chart) => chart.canvas.getBoundingClientRect());
-  all.forEach((chart, i) => chart.render(boxes[i]));
 }
 
 function createCharts() {
@@ -4470,11 +4773,13 @@ function createCharts() {
   const Chart = class extends BaseChart {
     constructor(canvas, options) {
       const guarded = { ...options };
+      // A regression-only plot draws nothing while a PLS-DA model is on screen (it is hidden then).
+      const ready = () => Boolean(result) && !(options.regression && classMode());
       for (const key of ["draw", "overlay", "onMove", "onClick"]) {
-        if (typeof options[key] === "function") guarded[key] = (...args) => (result ? options[key](...args) : undefined);
+        if (typeof options[key] === "function") guarded[key] = (...args) => (ready() ? options[key](...args) : undefined);
       }
       for (const key of ["xLabel", "yLabel"]) {
-        if (typeof options[key] === "function") guarded[key] = () => (result ? options[key]() : "");
+        if (typeof options[key] === "function") guarded[key] = () => (ready() ? options[key]() : "");
       }
       super(canvas, guarded);
     }
@@ -4495,6 +4800,7 @@ function createCharts() {
     onDoubleClick: () => setWindow(study.axis[0], study.axis[study.axis.length - 1]),
   });
   charts.rmse = new Chart($("chart-rmse"), {
+    regression: true,
     xLabel: () => (modelOf() === "pcr" ? "Principal components" : "Latent variables"),
     yLabel: () => inUnit("Error"),
     integerX: true,
@@ -4509,6 +4815,7 @@ function createCharts() {
     },
   });
   charts.predicted = new Chart($("chart-predicted"), {
+    regression: true,
     xLabel: measuredLabel,
     yLabel: () => inUnit("Predicted"),
     draw: drawPredicted,
@@ -4518,6 +4825,7 @@ function createCharts() {
     onClick: (position) => selectNearest(predictedPoints(), outcomeSets(), position, charts.predicted),
   });
   charts.residuals = new Chart($("chart-residuals"), {
+    regression: true,
     xLabel: measuredLabel,
     yLabel: () => inUnit("Residual"),
     draw: drawResiduals,
@@ -4537,6 +4845,7 @@ function createCharts() {
     onClick: (position) => selectNearest(scorePoints(), visibleSets(), position, charts.scores),
   });
   charts.outliers = new Chart($("chart-outliers"), {
+    regression: true,
     xLabel: () => `Hotelling T² (${short(result.outliers.components)})`,
     yLabel: () => "Q residual",
     draw: drawOutliers,
@@ -4546,6 +4855,7 @@ function createCharts() {
     onClick: (position) => selectNearest(outlierPoints(), visibleSets(), position, charts.outliers),
   });
   charts.coef = new Chart($("chart-coef"), {
+    regression: true,
     xLabel: axisLabel,
     yLabel: () => (U() ? `Coefficient (${U()} per unit)` : "Coefficient"),
     draw: drawCoef,
@@ -4568,8 +4878,10 @@ function bindControls() {
   $("model").addEventListener("change", (event) => {
     if (!isModelKind(event.target.value) || event.target.value === state.model) return;
     state.model = event.target.value;
+    if (state.model === "plsda" && !classesUsable(state.classes)) state.classes = study.cal.classes ? "column" : defaultCuts();
     compute();
   });
+  bindClassControls();
   const windowChanged = () => {
     const from = Number($("window-from").value);
     const to = Number($("window-to").value);
@@ -4888,6 +5200,7 @@ function clearDisplay() {
   $("code").textContent = "";
   $("recipe").textContent = "";
   $("code-status").textContent = "";
+  classView?.clear();
   updateSelection();
   diagnosticsCard?.update();
   for (const chart of Object.values(charts)) chart.render();
@@ -4921,7 +5234,7 @@ function setStudyText() {
   else {
     $("lede").textContent =
       `${i.name}: ${n} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
-      `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}. Computed in your browser; nothing is uploaded.`;
+      `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}. Computed in your browser; nothing is uploaded.`;
   }
   $("tile-rmsec-note").textContent = `${unitPrefix}calibration fit`;
   $("tile-rmsep-note").textContent = nTest ? `${unitPrefix}${nTest} test ${i.nouns}` : "no test set";
@@ -4984,6 +5297,11 @@ async function switchStudy(next, dataset, nextInfo) {
   state.revealed = state.blind && (record ? record.revealed : stored?.revealed === true);
   // Settings carried over must fit the new study: no more folds than rows.
   if (state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, study.cal.y.length));
+  // Classes are the study's own: its class column if it has one (thresholds belong to another response).
+  // A study of class labels alone (no numeric response) is classified.
+  state.classes = study.cal.classes ? "column" : null;
+  if (!hasResponse()) state.model = "plsda";
+  else if (state.model === "plsda" && !state.classes) state.model = "pls";
   loadCuration();
   $("curation-status").textContent = "";
   scriptCell?.clear("");
@@ -5012,12 +5330,14 @@ async function switchStudy(next, dataset, nextInfo) {
 function unfit(dataset) {
   const calibration = dataset.roles.filter((role) => role === "calibration").length;
   const missing = [];
+  // Class labels alone (no numeric response) are enough: the page then classifies (PLS-DA).
+  const labelsOnly = Boolean(dataset.classes) && !dataset.responseName && !dataset.y.some(Number.isFinite);
   for (let i = 0; i < dataset.rows; i++) {
-    let finite = Number.isFinite(dataset.y[i]);
+    let finite = labelsOnly || Number.isFinite(dataset.y[i]);
     for (let j = 0; finite && j < dataset.cols; j++) finite = Number.isFinite(dataset.X[i * dataset.cols + j]);
     if (!finite) missing.push(dataset.ids[i]);
   }
-  if (!dataset.responseName && !dataset.y.some(Number.isFinite)) return "it has no response column. The page needs reference values; spectra alone can be explored in the script cell.";
+  if (!labelsOnly && !dataset.responseName && !dataset.y.some(Number.isFinite)) return "it has no response column. The page needs reference values; spectra alone can be explored in the script cell.";
   if (missing.length) return `${missing.length} row${missing.length > 1 ? "s have" : " has"} missing or infinite values (${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ", …" : ""}).`;
   if (calibration < 6) return `it has ${calibration} calibration rows; cross-validation needs at least 6.`;
   if (dataset.cols < 10) return `its spectra have ${dataset.cols} points; the page needs at least 10.`;
@@ -5063,6 +5383,7 @@ async function openSpectra(file) {
     noun: "sample",
     nouns: "samples",
     responseName: dataset.responseName || "response",
+    className: dataset.className ?? null,
     unit: dataset.responseUnit,
     axisName: "axis",
     axisUnit: "",
@@ -5073,7 +5394,7 @@ async function openSpectra(file) {
   });
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
-    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}. It stays on this device.${note ? ` ${note}` : ""}`;
+    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}. It stays on this device.${note ? ` ${note}` : ""}`;
 }
 
 // Instrument files the page opens with a reference table, by extension;
@@ -5426,6 +5747,7 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
     noun: "sample",
     nouns: "samples",
     responseName: dataset.responseName || "response",
+    className: dataset.className ?? null,
     unit: dataset.responseUnit,
     // The page writes axis names in lower case ("wavelength"), names ("Raman shift") as they are.
     axisName: !dataset.axisName ? "axis" : /^Raman\b/.test(dataset.axisName) ? dataset.axisName : dataset.axisName.charAt(0).toLowerCase() + dataset.axisName.slice(1),
@@ -5467,7 +5789,7 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 5;
+const OFFLINE_PROTOCOL = 6;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -5518,7 +5840,8 @@ async function registerOffline() {
 /** What the Sample diagnostics card (diagnostics-card.js) reads from and does through the page. */
 function diagnosticsHost() {
   return {
-    result: () => result,
+    // No model for the card while PLS-DA is on screen (the library has no diagnostics of PLS-DA; the card is hidden).
+    result: () => (classMode() ? null : result),
     hidden: () => testHidden(),
     studyKey: () => info().key,
     dataset: () => studyDataset,
@@ -5627,6 +5950,11 @@ async function start(saved) {
       continue;
     }
     if (key === "model" && saved && !isModelKind(saved.model)) continue;
+    if (key === "classes") {
+      // Beer has no class column: only thresholds; PLS-DA without them is not restored.
+      if (saved && canonicalClasses(saved.classes)) state.classes = canonicalClasses(saved.classes);
+      continue;
+    }
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
   }
@@ -5649,6 +5977,7 @@ async function start(saved) {
     state.curationLog = mergeCurationLogs(state.curationLog, saved.curationLog);
     Object.assign(state, replayCuration(state.curationLog));
   }
+  if (state.model === "plsda" && !classesUsable(state.classes)) state.model = "pls";
   const pick = saved?.selected;
   const size = { cal: study.cal.y.length, test: study.test.y.length };
   if (pick && size[pick.set] && Number.isInteger(pick.index) && pick.index >= 0 && pick.index < size[pick.set]) {
@@ -5667,6 +5996,7 @@ async function start(saved) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
       state.preprocess = "snv";
       state.model = "pls";
+      state.classes = null;
       await setWindow(state.from, state.to);
     }
     let storedScript = null;
@@ -5745,13 +6075,15 @@ async function start(saved) {
     spectra: () => {
       if (!result) return null;
       const source = spectraSource();
-      return { view: state.view, cols: source.cols, axis: Array.from(source.axis), cal: Array.from(source.cal), test: Array.from(source.test), coef: Array.from(result.pls.coef), intercept: result.pls.intercept, model: result.pls.model };
+      return { view: state.view, cols: source.cols, axis: Array.from(source.axis), cal: Array.from(source.cal), test: Array.from(source.test), coef: result.pls.coef ? Array.from(result.pls.coef) : null, intercept: result.pls.intercept ?? null, model: result.pls.model };
     },
     // The Sample diagnostics card: what it shows, at full precision.
     diagnostics: () => diagnosticsCard?.inspect() ?? null,
     // The numbers on screen at full precision, and the study they belong to.
+    // PLS-DA: what the classification view shows, at full precision (null otherwise).
+    classes: () => (classMode() ? classView.inspect() : null),
     numbers: () => {
-      if (!result) return null;
+      if (!result || classMode()) return null;
       const lv = result.pls.numComponents;
       return {
         key: info().key,
@@ -5801,6 +6133,7 @@ async function start(saved) {
       return { x: rect.left + chart.sx(x), y: rect.top + p.y + p.h * yFraction };
     },
     point(chartName, set, index) {
+      if (chartName === "classScores" || chartName === "classCv") return classView.inspect().point(chartName, set, index);
       const chart = charts[chartName];
       const points = { predicted: predictedPoints, residuals: residualPoints, scores: scorePoints, outliers: outlierPoints }[chartName]?.();
       const rect = chart.canvas.getBoundingClientRect();

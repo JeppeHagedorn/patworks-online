@@ -50,6 +50,8 @@ export function studyFromDataset(dataset) {
       y: Float64Array.from(positions, (row) => dataset.y[row]),
       ids: positions.map((row) => dataset.ids[row]),
       groups: dataset.groups ? positions.map((row) => dataset.groups[row]) : null,
+      // Class labels of a class column (PLS-DA), or null.
+      classes: dataset.classes ? positions.map((row) => dataset.classes[row]) : null,
     };
   };
   return { meta: null, axis: Float64Array.from(dataset.axis), cal: part("calibration"), test: part("test") };
@@ -329,8 +331,12 @@ export function isFirstGrammarToken(token) {
   return !f || (f.method === "sg" && f.order === 2 && f.derivative >= 1);
 }
 
-/** The page's regression models: PLS1 (the default) and PCR, as patworks.js names them for crossValidateModel. */
-export const MODELS = Object.freeze(["pls", "pcr"]);
+/**
+ * The page's models: PLS1 (the default) and PCR, as patworks.js names them
+ * for crossValidateModel, and the classifier PLS-DA (pw.plsda(), with a
+ * class definition: see parseClasses).
+ */
+export const MODELS = Object.freeze(["pls", "pcr", "plsda"]);
 export const isModelKind = (value) => MODELS.includes(value);
 const modelKind = (value) => {
   if (value === undefined || value === null) return "pls";
@@ -342,6 +348,88 @@ const rankIn = (error) => {
   const m = /numerical rank \((\d+)\)/.exec(String(error?.message ?? error));
   return m ? Number(m[1]) : null;
 };
+
+// ------------------------------------------------------------ classes
+//
+// PLS-DA needs a class per row. The page's class definition is one token,
+// kept in the address, saved analyses and blind records:
+//   column                 the study's class column (a CSV or reference
+//                          table column headed class, classe, category or
+//                          label, or a response column of text labels)
+//   cut:a,b,...            thresholds on the numeric response: 1-4 cut
+//                          points, strictly increasing; a value equal to a
+//                          cut point goes to the class above it
+// Threshold classes are named, from the lowest: low, high (one cut); low,
+// medium, high (two, the README's beer example); low, medium-low,
+// medium-high, high (three); very low, low, medium, high, very high (four).
+
+/** At most this many cut points (five classes). */
+export const MAX_CUTS = 4;
+const CUT_NAMES = {
+  1: ["low", "high"],
+  2: ["low", "medium", "high"],
+  3: ["low", "medium-low", "medium-high", "high"],
+  4: ["very low", "low", "medium", "high", "very high"],
+};
+const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+/** { kind: "column" } or { kind: "cut", cuts: [...] }, or null if the token is invalid. */
+export function parseClasses(token) {
+  if (typeof token !== "string" || token.length > MAX_PREPROCESS_LENGTH) return null;
+  if (token === "column") return { kind: "column" };
+  const m = /^cut:(.+)$/.exec(token);
+  if (!m) return null;
+  const parts = m[1].split(",");
+  if (parts.length < 1 || parts.length > MAX_CUTS || !parts.every((part) => DECIMAL.test(part))) return null;
+  const cuts = parts.map(Number);
+  if (!cuts.every(Number.isFinite) || cuts.some((v, k) => k > 0 && !(v > cuts[k - 1]))) return null;
+  return { kind: "cut", cuts };
+}
+
+export const isClassesToken = (token) => parseClasses(token) !== null;
+
+/** The token in its canonical spelling ("cut:10.60,011.5" is "cut:10.6,11.5"), or null. */
+export function canonicalClasses(token) {
+  const def = parseClasses(token);
+  if (!def) return null;
+  return def.kind === "column" ? "column" : `cut:${def.cuts.map(String).join(",")}`;
+}
+
+/** Names of the classes of `cuts`, from the lowest. */
+export const thresholdNames = (cuts) => CUT_NAMES[cuts.length].slice();
+
+/** The class of a response value under `cuts` (null for a value that is not finite). */
+export function thresholdClass(cuts, value) {
+  if (!Number.isFinite(value)) return null;
+  let k = 0;
+  while (k < cuts.length && value >= cuts[k]) k++;
+  return CUT_NAMES[cuts.length][k];
+}
+
+/** Each threshold class with its range: [{ name, low, high }] (low inclusive, high exclusive; null: open). */
+export const thresholdRanges = (cuts) => CUT_NAMES[cuts.length].map((name, k) => ({ name, low: k ? cuts[k - 1] : null, high: k < cuts.length ? cuts[k] : null }));
+
+/**
+ * The class labels of a block of rows under a class definition: the
+ * thresholds applied to `y`, or the class column `labels`. Throws, naming the
+ * problem, when the rows have none.
+ */
+export function classLabelsOf(def, y, labels) {
+  if (def.kind === "column") {
+    if (!labels) throw new Error("This study has no class column: classify by thresholds on the response instead.");
+    return Array.from(labels);
+  }
+  return Array.from(y, (value, i) => {
+    const name = thresholdClass(def.cuts, value);
+    if (name === null) throw new Error(`Row ${i + 1} has no reference value to classify.`);
+    return name;
+  });
+}
+
+/** Labels as the engine reads them (JSON). */
+const labelsJson = (labels) => JSON.stringify(Array.from(labels));
+/** The engine's class order: numbers ascending, text by UTF-16 code units (as MATLAB sorts). */
+const sortClasses = (list) => [...new Set(list)].sort((a, b) => (typeof a === "number" ? a - b : a < b ? -1 : a > b ? 1 : 0));
 
 /** Confidence of the outlier limits shown in the page. */
 export const OUTLIER_CONFIDENCE = 0.95;
@@ -406,7 +494,7 @@ export function keptRanges(axis, excluded) {
  * ids exist only for the rows that were cross-validated (NaN and -1
  * elsewhere); excludedPredicted only for the excluded rows (NaN elsewhere).
  */
-export function analyze(wasm, study, settings) {
+export function analyze(wasm, study, settings, extra = null) {
   const timings = {};
   const start = now();
   let mark = start;
@@ -544,6 +632,12 @@ export function analyze(wasm, study, settings) {
   const limit = componentLimit(foldIds, p);
   let maxComponents = Math.min(settings.maxComponents, limit);
   const kind = modelKind(settings.model);
+  if (kind === "plsda") {
+    lap("crossValidation");
+    return classify(wasm, extra, study, settings, {
+      timings, lap, start, X, XTest, XOut, n, nAll, nTest, nOk, p, axis, kept, included, excludedRows, outOk, outNotes, curated, out, yAll, yTest, foldIds, cvInput, maxComponents, limit, spread,
+    });
+  }
 
   // The engine's fold loop, as patworks.js crossValidate calls it: steps
   // that learn from the data (MSC, EMSC, the scalers) and the model's
@@ -698,6 +792,188 @@ export function analyze(wasm, study, settings) {
     pca,
     outliers,
     componentLimit: limit,
+    timings,
+  };
+}
+
+/**
+ * The PLS-DA branch of analyze(): the classes of the rows, the engine's
+ * cross-validation over 1..maxComponents (plsdaPathSearch with one
+ * candidate, exactly as pw.crossValidate of a plsda() pipeline calls it:
+ * steps that learn from the data refitted in every training fold, scored by
+ * balanced accuracy on all held-out rows together, the highest score with
+ * the fewest components chosen), the model fitted on every calibration row
+ * of the model (PlsdaModel, as plsda().fit), its class of each test and
+ * excluded row for every count (predictClassPath: the components are
+ * nested, so the classes with k components are those of a k-component
+ * model), the classification metrics and report (the engine's), and the PCA.
+ */
+function classify(wasm, extra, study, settings, c) {
+  if (!extra) throw new Error("PLS-DA needs the engine's extras module, which is not loaded.");
+  const def = parseClasses(settings.classes);
+  if (!def) throw new Error(`Unknown class definition "${settings.classes}".`);
+  const { timings, lap, X, XTest, XOut, n, nAll, nTest, nOk, p, included, excludedRows, outOk, curated, foldIds, cvInput, spread } = c;
+  let maxComponents = c.maxComponents;
+  const calAll = classLabelsOf(def, study.cal.y, study.cal.classes);
+  const cal = curated ? included.map((i) => calAll[i]) : calAll;
+  const testTruth = nTest ? classLabelsOf(def, c.yTest, study.test.classes) : [];
+  const present = sortClasses(cal);
+  if (present.length < 2) {
+    throw new Error(`PLS-DA needs at least two classes among the calibration rows of the model; ${present.length ? `they are all "${present[0]}"` : "there are none"}.${def.kind === "cut" ? " Move the cut points inside the range of the calibration references." : ""}`);
+  }
+  // Display order: the thresholds from the lowest, or the engine's order.
+  const named = def.kind === "cut" ? thresholdNames(def.cuts) : null;
+  const ordered = (labels) => (named ? named.filter((name) => labels.includes(name)) : sortClasses(labels));
+  const cuts = def.kind === "cut" ? def.cuts : null;
+
+  // Cross-validation: plsdaPathSearch over 1..maxComponents, one candidate (the steps after the row-wise ones).
+  const components = Float64Array.from({ length: maxComponents }, (_, a) => a + 1);
+  const search = extra.plsdaPathSearch(`[${cvInput.stepsJson}]`, cvInput.X, n, cvInput.cols, cvInput.axis, labelsJson(cal), foldIds, components, false, 1, "balancedAccuracy", "auto", "pooled", NaN, new Float64Array(0), false);
+  let summary;
+  let outOfFold;
+  try {
+    summary = JSON.parse(search.summary);
+    outOfFold = Array.from(components, (_, a) => Array.from(search.predictions(a), (k) => summary.classes[k]));
+  } finally {
+    search.free();
+  }
+  const metric = (truth, predicted, name) => {
+    const value = JSON.parse(wasm.classificationMetric(labelsJson(truth), labelsJson(predicted), name, new Float64Array(0), "")).value;
+    return value ?? NaN;
+  };
+  const curve = (truth, path) => ({
+    accuracy: Float64Array.from(path, (labels) => metric(truth, labels, "accuracy")),
+    balancedAccuracy: Float64Array.from(path, (labels) => metric(truth, labels, "balancedAccuracy")),
+    mcc: Float64Array.from(path, (labels) => metric(truth, labels, "mcc")),
+  });
+  const cvCurve = curve(cal, outOfFold);
+  const best = summary.bestNumComponents;
+  lap("crossValidation");
+
+  const numComponents = settings.numComponents === "auto" ? best : Math.max(1, Math.min(settings.numComponents, maxComponents));
+  const model = extra.PlsdaModel.fit(X, n, p, labelsJson(cal), maxComponents, false, 1);
+  let classes;
+  let path;
+  let scores;
+  let centroids;
+  let maxStable;
+  let explainedX;
+  try {
+    classes = JSON.parse(model.classes);
+    const classPath = (x, rows) => {
+      if (!rows) return Array.from(components, () => []);
+      const flat = model.predictClassPath(x, rows);
+      return Array.from(components, (_, a) => Array.from(flat.subarray(a * rows, (a + 1) * rows), (k) => classes[k]));
+    };
+    path = { test: classPath(XTest, nTest), out: classPath(XOut, nOk) };
+    // Scores (rows x components) of the calibration rows of the model, then of the test and excluded rows.
+    scores = { cal: Float64Array.from(model.scores), test: nTest ? model.transform(XTest, nTest) : new Float64Array(0), out: nOk ? model.transform(XOut, nOk) : new Float64Array(0) };
+    centroids = Float64Array.from(model.centroids);
+    maxStable = model.maxStableComponents;
+    explainedX = Float64Array.from(model.explainedX);
+  } finally {
+    model.free();
+  }
+  const testCurve = nTest ? curve(testTruth, path.test) : { accuracy: new Float64Array(maxComponents).fill(NaN), balancedAccuracy: new Float64Array(maxComponents).fill(NaN), mcc: new Float64Array(maxComponents).fill(NaN) };
+  // The confusion matrix (true classes in rows) and the report of one count, over the classes present, in display order.
+  const scoreOf = (truth, predicted) => {
+    const order = ordered([...truth, ...predicted]);
+    const details = JSON.parse(wasm.classificationMetric(labelsJson(truth), labelsJson(predicted), "accuracy", new Float64Array(0), labelsJson(order)));
+    const report = JSON.parse(wasm.classificationReport(labelsJson(truth), labelsJson(predicted), labelsJson(order), new Uint8Array(0), 0));
+    return { classes: details.classOrder, confusion: details.confusionMatrix, report };
+  };
+  // Every calibration row in study order: out-of-fold (rows of the model) or as a new sample (excluded rows; null without one).
+  const calLabels = (a) => {
+    const all = new Array(nAll).fill(null);
+    included.forEach((row, k) => (all[row] = outOfFold[a][k]));
+    outOk.forEach((k, j) => (all[excludedRows[k]] = path.out[a][j]));
+    return all;
+  };
+  lap("pls");
+
+  // The PCA of the preprocessed calibration rows, as for the regression models.
+  const pcaComponents = Math.max(2, Math.min(settings.pcaComponents, n - 1, p));
+  const pcaModel = wasm.PcaModel.fit(X, n, p, pcaComponents, settings.pcaSolver ?? "auto");
+  const calDiagnostics = pcaModel.diagnostics(X, n);
+  const testDiagnostics = nTest ? pcaModel.diagnostics(XTest, nTest) : new Float64Array(0);
+  const outDiagnostics = nOk ? pcaModel.diagnostics(XOut, nOk) : new Float64Array(0);
+  const pca = {
+    numComponents: pcaComponents,
+    scores: spread(pcaModel.scores, nOk ? pcaModel.transform(XOut, nOk) : null, pcaComponents),
+    testScores: nTest ? pcaModel.transform(XTest, nTest) : new Float64Array(0),
+    explainedVariance: pcaModel.explainedVariance,
+    explainedVarianceRatio: pcaModel.explainedVarianceRatio,
+    components: pcaModel.components,
+    mean: pcaModel.mean,
+    calT2: spread(calDiagnostics.subarray(0, n), outDiagnostics.subarray(0, nOk)),
+    calQ: spread(calDiagnostics.subarray(n), outDiagnostics.subarray(nOk)),
+    testT2: testDiagnostics.subarray(0, nTest),
+    testQ: testDiagnostics.subarray(nTest),
+  };
+  pcaModel.free();
+  lap("pca");
+  timings.total = performance.now() - c.start;
+
+  const width = maxComponents;
+  return {
+    settings,
+    axis: c.axis,
+    kept: c.kept,
+    n: nAll,
+    nIncluded: n,
+    nTest,
+    p,
+    X: spread(X, XOut, p),
+    XTest,
+    y: c.yAll,
+    yTest: c.yTest,
+    excluded: Uint8Array.from({ length: nAll }, (_, i) => (c.out.has(i) ? 1 : 0)),
+    excludedNotes: c.outNotes,
+    cv: {
+      foldIds: curated ? (() => {
+        const all = new Int32Array(nAll).fill(-1);
+        included.forEach((row, k) => (all[row] = foldIds[k]));
+        return all;
+      })() : foldIds,
+      numFolds: summary.numFolds,
+      best,
+      // The curves over 1..maxComponents of the out-of-fold classes (rows of the model).
+      ...cvCurve,
+      // The selection score of the engine's search (balanced accuracy), as pw.crossValidate's `scores`.
+      scores: Float64Array.from(summary.rows, (r) => r.selectionScore ?? NaN),
+    },
+    // `pls` holds the model on screen (as for PLS and PCR): here the classifier.
+    pls: {
+      model: "plsda",
+      rankLimit: null,
+      maxComponents,
+      numComponents,
+      maxStableComponents: maxStable,
+      explainedX,
+    },
+    classes: {
+      definition: canonicalClasses(settings.classes),
+      cuts,
+      // Every class the model knows (the engine's order), and the display order of the calibration classes.
+      model: classes,
+      order: ordered(calAll),
+      // Every calibration row's true class (study order); the test rows' (hidden while blind on the page).
+      truth: calAll,
+      testTruth,
+      // Per count: every calibration row's class (out-of-fold, or as a new sample), the test rows' classes.
+      calibration: Array.from(components, (_, a) => calLabels(a)),
+      test: path.test,
+      testCurve,
+      // The confusion matrices and reports with the chosen count.
+      cvScore: scoreOf(cal, outOfFold[numComponents - 1]),
+      testScore: nTest ? scoreOf(testTruth, path.test[numComponents - 1]) : null,
+      // Scores of the model (rows x maxComponents): calibration rows of the model, test rows, excluded rows; and the class centroids.
+      scores: { columns: width, cal: spread(scores.cal, scores.out, width), test: scores.test },
+      centroids,
+    },
+    pca,
+    outliers: null,
+    componentLimit: c.limit,
     timings,
   };
 }

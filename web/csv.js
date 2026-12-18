@@ -6,8 +6,14 @@
 // Columns whose header is a number form the spectral axis, in file order
 // (strictly increasing or decreasing, next to each other). Of the other
 // columns, the id ("id", "sample", "sample id", "name"), "role"
-// (calibration/test) and one response column are optional; a column with an
-// empty header (a pandas or R row index) is ignored. Layout "columns" reads
+// (calibration/test), one response column and one class column are
+// optional; a column with an empty header (a pandas or R row index) is
+// ignored. The class column is headed class, classe, category or label (any
+// case); it is never the response. A response column picked because it is
+// the only candidate, in which no cell is a number and which holds at least
+// two different labels, is read as the class column instead (no numeric
+// response then). Class labels are text (trimmed, NFC), or whole numbers
+// when every label is one; a row without a label is MISSING_CLASS. Layout "columns" reads
 // the transposed export of many instruments: the first column is the axis,
 // every other column one spectrum, its header the spectrum's id.
 //
@@ -168,6 +174,40 @@ const ROLES = new Map([
 ]);
 const ID_NAMES = new Set(["id", "sample", "sample id", "sample_id", "sampleid", "name"]);
 const GROUP_NAMES = new Set(["group", "batch", "run", "lot"]);
+const CLASS_NAMES = new Set(["class", "classe", "category", "label"]);
+
+/** The class column among `columns` (headers in lower case), or undefined; two are AMBIGUOUS_CLASS. */
+function classColumnOf(columns, lower, header, quote = (list) => list.map((j) => `"${header[j]}"`).join(", ")) {
+  const found = columns.filter((j) => CLASS_NAMES.has(lower(j)));
+  if (found.length > 1) {
+    throw new CsvError("AMBIGUOUS_CLASS", `Several columns could hold the class labels (${quote(found)}); keep one of them, or rename the others.`, { columns: found.map((j) => header[j]) });
+  }
+  return found[0];
+}
+
+/**
+ * Class labels of column `j` (rows of cells): trimmed and NFC-normalised
+ * text, or whole numbers when every label is one (the labels PLS-DA
+ * accepts). An empty or NA cell is MISSING_CLASS.
+ */
+function classLabels(body, j, header) {
+  const labels = body.map(({ cells, line }) => {
+    const text = (cells[j] ?? "").trim().normalize("NFC");
+    if (MISSING.test(text)) {
+      throw new CsvError("MISSING_CLASS", `Line ${line}, column "${header[j]}": every row needs a class label${text ? ` ("${text}" means a missing value)` : ""}.`, { line, column: header[j] });
+    }
+    return text;
+  });
+  const whole = labels.every((text) => /^[+-]?\d+$/.test(text) && Number.isSafeInteger(Number(text)));
+  return whole ? labels.map(Number) : labels;
+}
+
+/** Whether a response column is class labels instead: no cell a number, two or more different labels. */
+function labelColumn(body, j, parse) {
+  const texts = body.map(({ cells }) => (cells[j] ?? "").trim());
+  const present = texts.filter((t) => !MISSING.test(t));
+  return present.length > 0 && present.every((t) => parse(t) === undefined) && new Set(present.map((t) => t.normalize("NFC"))).size >= 2;
+}
 
 /** "original extract (% Plato)" -> name and unit; "extract (orig) ()" keeps the parentheses in the name. */
 export function nameAndUnit(header) {
@@ -205,10 +245,11 @@ function readRows(rows, delimiter, options) {
   const lower = (j) => header[j].toLowerCase();
   const idColumn = otherColumns.find((j) => ID_NAMES.has(lower(j)));
   const roleColumn = otherColumns.find((j) => lower(j) === "role");
+  let classColumn = classColumnOf(otherColumns, lower, header);
   const unnamed = otherColumns.filter((j) => header[j] === "");
   const named = (j, name) => header[j] === name || nameAndUnit(header[j]).name === name;
   // A column named as the response is the response, whatever its name.
-  const explicitResponse = options.response !== undefined ? otherColumns.find((j) => j !== idColumn && j !== roleColumn && named(j, options.response)) : undefined;
+  const explicitResponse = options.response !== undefined ? otherColumns.find((j) => j !== idColumn && j !== roleColumn && j !== classColumn && named(j, options.response)) : undefined;
   if (options.response !== undefined && explicitResponse === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
   // Group columns (batch, run, lot, group): never a response. With several,
   // name the one that defines the groups.
@@ -223,7 +264,7 @@ function readRows(rows, delimiter, options) {
       `Several columns could define the groups (${groupCandidates.map((j) => `"${header[j]}"`).join(", ")}); name one with { group: "..." }.`,
     );
   } else groupColumn = groupCandidates[0];
-  const rest = otherColumns.filter((j) => j !== idColumn && j !== roleColumn && j !== groupColumn && !groupCandidates.includes(j) && header[j] !== "");
+  const rest = otherColumns.filter((j) => j !== idColumn && j !== roleColumn && j !== classColumn && j !== groupColumn && !groupCandidates.includes(j) && header[j] !== "");
   let responseColumn;
   if (explicitResponse !== undefined) {
     responseColumn = explicitResponse;
@@ -242,6 +283,11 @@ function readRows(rows, delimiter, options) {
     ...body.flatMap(({ cells }) => [...axisColumns.map((j) => cells[j] ?? ""), ...(responseColumn !== undefined ? [cells[responseColumn] ?? ""] : [])]),
   ]);
   const parse = numberParser(mark);
+  // The only response candidate holds labels, not numbers: it is the class column.
+  if (responseColumn !== undefined && explicitResponse === undefined && classColumn === undefined && labelColumn(body, responseColumn, parse)) {
+    classColumn = responseColumn;
+    responseColumn = undefined;
+  }
   const where = (line, j) => `Line ${line}, column "${header[j]}"`;
   const number = (cells, j, line) => {
     const value = parse(cells[j]);
@@ -327,6 +373,8 @@ function readRows(rows, delimiter, options) {
     roles,
     groups,
     groupName: groupColumn !== undefined ? header[groupColumn] : null,
+    classes: classColumn !== undefined ? classLabels(body, classColumn, header) : null,
+    className: classColumn !== undefined ? header[classColumn] : null,
     sourceRows,
     source: { file: options.name ?? null, layout: "rows", delimiter, decimalMark: mark, ignoredColumns: unnamed.length },
   };
@@ -406,7 +454,11 @@ export function readSpectraCsv(text, options = {}) {
 //             file, filename, file name or spectrum (exactly one of these)
 //   role      optional: calibration/test, as in a spectra file
 //   group     optional: group, batch, run or lot (one, or name it)
-//   response  required: the one other column with a header, "name (unit)"
+//   class     optional: class, classe, category or label (as in a spectra file)
+//   response  the one other column with a header, "name (unit)"; required
+//             unless the table has a class column. As in a spectra file, a
+//             response column in which no cell is a number and which holds
+//             two or more different labels is the class column instead.
 // Columns with an empty header are ignored. Response cells may be empty, NA
 // or NaN (missing, NaN); ids must be present and unique (after NFC). A
 // response that counts the rows is refused, as in readRows, and so is a
@@ -417,7 +469,8 @@ const REFERENCE_ID_NAMES = new Set([...ID_NAMES, "file", "filename", "file name"
 /**
  * Parse a reference table. options: { name (for messages), response,
  * group, delimiter }. Returns { ids, y, roles (or null), groups (or null),
- * groupName, responseName, responseUnit, lines, delimiter, decimalMark }.
+ * groupName, classes (or null), className, responseName, responseUnit,
+ * lines, delimiter, decimalMark }.
  */
 export function readReferenceTable(text, options = {}) {
   const delimiter = options.delimiter ?? detectDelimiter(text);
@@ -446,8 +499,9 @@ export function readReferenceTable(text, options = {}) {
   const roleColumns = columns.filter((j) => lower[j] === "role");
   if (roleColumns.length > 1) throw new CsvError("INVALID_CSV", "The table has more than one role column.");
   const roleColumn = roleColumns[0];
+  let classColumn = classColumnOf(columns.filter((j) => j !== idColumn && j !== roleColumn), (j) => lower[j], header, quoteList);
   const named = (j, name) => header[j].toLowerCase() === name.toLowerCase() || nameAndUnit(header[j]).name.toLowerCase() === name.toLowerCase();
-  const free = columns.filter((j) => j !== idColumn && j !== roleColumn);
+  const free = columns.filter((j) => j !== idColumn && j !== roleColumn && j !== classColumn);
   const explicitResponse = options.response !== undefined ? free.find((j) => named(j, options.response)) : undefined;
   if (options.response !== undefined && explicitResponse === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
   let groupColumn;
@@ -464,13 +518,20 @@ export function readReferenceTable(text, options = {}) {
     if (rest.length > 1) {
       throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`, { columns: rest.map((j) => header[j]) });
     }
-    if (!rest.length) throw new CsvError("NO_RESPONSE", "The reference table has no response column: besides the id (and role or group) it needs one column of reference values, headed with their name, e.g. \"moisture (%)\".");
+    if (!rest.length && classColumn === undefined) {
+      throw new CsvError("NO_RESPONSE", "The reference table has no response column: besides the id (and role or group) it needs one column of reference values, headed with their name, e.g. \"moisture (%)\", or a class column (class, category or label).");
+    }
     responseColumn = rest[0];
   }
 
   const body = rows.slice(1);
-  const mark = decimalMark(delimiter, body.map(({ cells }) => cells[responseColumn] ?? ""));
+  const mark = decimalMark(delimiter, responseColumn === undefined ? [] : body.map(({ cells }) => cells[responseColumn] ?? ""));
   const parse = numberParser(mark);
+  // The only response candidate holds labels, not numbers: it is the class column.
+  if (responseColumn !== undefined && explicitResponse === undefined && classColumn === undefined && labelColumn(body, responseColumn, parse)) {
+    classColumn = responseColumn;
+    responseColumn = undefined;
+  }
   const ids = [];
   const y = new Float64Array(body.length);
   const roles = roleColumn !== undefined ? [] : null;
@@ -485,7 +546,7 @@ export function readReferenceTable(text, options = {}) {
     if (seen.has(key)) throw new CsvError("DUPLICATE_ID", `The id "${id}" appears on line ${seen.get(key)} and line ${line}.`, { id });
     seen.set(key, line);
     ids.push(id);
-    const value = parse(cells[responseColumn]);
+    const value = responseColumn === undefined ? NaN : parse(cells[responseColumn]);
     if (value === undefined) {
       const raw = cells[responseColumn].trim();
       const hint = mark === "," && DOT_DECIMAL.test(raw) ? ' (this file uses "," as decimal mark)' : mark === "." && COMMA_DECIMAL.test(raw) ? ' (this file uses "." as decimal mark)' : "";
@@ -505,20 +566,22 @@ export function readReferenceTable(text, options = {}) {
     lines.push(line);
   });
   // A response that counts the rows (1, 2, 3, ...) is a sample number, as in readRows.
-  if (explicitResponse === undefined && isCounter(Array.from(y))) {
+  if (responseColumn !== undefined && explicitResponse === undefined && isCounter(Array.from(y))) {
     throw new CsvError(
       "AMBIGUOUS_RESPONSE",
       `The column "${header[responseColumn]}" counts the rows (${y[0]}, ${y[1]}, ${y[2]}, ...): is it a sample number? A reference table needs one column of reference values besides id, role and group.`,
       { columns: [header[responseColumn]], counter: true },
     );
   }
-  const response = nameAndUnit(header[responseColumn]);
+  const response = responseColumn !== undefined ? nameAndUnit(header[responseColumn]) : { name: "", unit: "" };
   return {
     ids,
     y,
     roles,
     groups,
     groupName: groupColumn !== undefined ? header[groupColumn] : null,
+    classes: classColumn !== undefined ? classLabels(body, classColumn, header) : null,
+    className: classColumn !== undefined ? header[classColumn] : null,
     responseName: response.name,
     responseUnit: response.unit,
     lines,

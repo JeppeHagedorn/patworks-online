@@ -456,7 +456,9 @@ export const datasets = {
   },
   /**
    * Spectra from CSV text: one row per spectrum, columns "id", "role"
-   * (calibration/test) and one response column (all optional), then one
+   * (calibration/test), one response column and one class column (headed
+   * class, classe, category or label; or a lone response column of text
+   * labels: dataset.classes, dataset.className), all optional, then one
    * column per wavelength with the wavelength as its header. Comma, semicolon
    * (with decimal comma) or tab. Missing values (empty, NA) are kept as NaN;
    * fitting refuses them by row id. See csv.js for every rule.
@@ -523,8 +525,9 @@ export const datasets = {
    * Spectra with their reference values from a table (CSV, TSV or TXT text):
    * one row per spectrum, an id column (id, sample, sample id, name, file,
    * filename or spectrum), one response column ("moisture (%)"), and
-   * optionally role (calibration/test) and group (group, batch, run or lot)
-   * columns; headers in any case. Delimiter and decimal mark as fromCSV.
+   * optionally role (calibration/test), group (group, batch, run or lot)
+   * and class (class, classe, category or label: the class labels, which
+   * may replace the response) columns; headers in any case. Delimiter and decimal mark as fromCSV.
    * A spectrum matches the row whose id equals its id (after Unicode NFC
    * normalisation, case and all); failing that, a spectrum that is the only
    * one in its file matches the row named after that file, with or without
@@ -560,13 +563,15 @@ export const datasets = {
           ? `${dataset.responseName} ()` // read back as this name, not as a group column
           : dataset.responseName;
     const groupHeader = dataset.groups ? [dataset.groupName && /^(group|batch|run|lot)$/i.test(dataset.groupName) ? dataset.groupName : "group"] : [];
-    const header = ["id", "role", ...groupHeader, ...(response ? [response] : []), ...Array.from(dataset.axis, String)].map(quote).join(",");
+    // Class labels go in a column fromCSV reads as such (its name if it is one of class, classe, category, label).
+    const classHeader = dataset.classes ? [dataset.className && /^(class|classe|category|label)$/i.test(dataset.className.trim()) ? dataset.className.trim() : "class"] : [];
+    const header = ["id", "role", ...groupHeader, ...classHeader, ...(response ? [response] : []), ...Array.from(dataset.axis, String)].map(quote).join(",");
     const lines = [header];
     for (let i = 0; i < dataset.rows; i++) {
       const cell = (v) => (Number.isNaN(v) ? "" : String(v)); // Infinity and -Infinity are written as such
       const values = Array.from(dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols), cell);
       const y = cell(dataset.y[i]);
-      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(response ? [y] : []), ...values].join(","));
+      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
     }
     return lines.join("\n") + "\n";
   },
@@ -1016,6 +1021,9 @@ function joinReferences(dataset, text, options) {
     roles: table.roles ? match.map((r) => table.roles[r]) : dataset.roles,
     groups: table.groups ? match.map((r) => table.groups[r]) : dataset.groups,
     groupName: table.groups ? table.groupName : dataset.groupName,
+    // A class column of the table gives the class labels (as fromCSV reads them).
+    classes: table.classes ? match.map((r) => table.classes[r]) : dataset.classes,
+    className: table.classes ? table.className : dataset.className,
     source: {
       ...dataset.source,
       references: {
@@ -4122,7 +4130,8 @@ export function randomizationTest(...args) {
 // pw.datasets.withClasses(dataset, labels or (row) => label), follow the
 // rows through role(), select(), take(), window() and assignRoles(), and are
 // what a pw.plsda() pipeline fits and what evaluate() scores its
-// predictions against. stack() and the importers do not carry them.
+// predictions against. fromCSV and withReferences read them from a class
+// column; stack() and the instrument-file importers do not carry them.
 
 /** Check a dataset's class labels (the Dataset constructor calls this). */
 function checkClasses(classes, rows) {
