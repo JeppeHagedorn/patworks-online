@@ -4445,7 +4445,8 @@ await broken.close();
   );
   const badModel = await openIn(reader, "bad-model.json", { ...pcrFile, settings: { ...pcrFile.settings, model: "mlr" } });
   check("prep: an unknown model in a file is ignored as invalid and named", /Ignored as invalid: model/.test(badModel), true);
-  const future = await openIn(reader, "version-4.json", { ...pcrFile, version: 4 });
+  // (Version 4 is the card's later steps, see "preprocessing card, later steps".)
+  const future = await openIn(reader, "version-5.json", { ...pcrFile, version: 5 });
   check("prep: a file of a later version is refused", /not a saved analysis of a version this page reads/.test(future), true);
   await reader.context().close();
 
@@ -5136,6 +5137,220 @@ await broken.close();
   check("checks blind: the card shows no test number (A2's RMSEP 0.792 appears nowhere; no RMSEP or test beer)", [/0\.792|RMSEP|T\d+\b/.test(cardText)], [false]);
   check("checks blind: the permutation result is the same as when not blind", blindResults.permutation.data.pValue, 0.005);
   await blindContext.close();
+}
+
+// ---------------------------------------------------------------- preprocessing card, later steps
+// The spike filters (Hampel, moving median), the linear baseline, band,
+// peak, vector and range normalisation, the Whittaker smoother and the
+// moving mean: each choice on the card with its options, links round-trip,
+// the numbers equal patworks.js, Run it here agrees, blind-mode keys and
+// words name them, Save / Open round-trips them (version 4, which a page
+// with the first card refuses), a band outside the window is refused with
+// the reason, and the card keeps one row on iPads.
+{
+  const lsContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const ls = await lsContext.newPage();
+  ls.on("pageerror", (error) => errors.push(`prep later: ${error.message}`));
+  ls.on("console", (message) => message.type() === "error" && errors.push(`prep later: ${message.text()}`));
+  const ready = async (url) => {
+    await ls.goto(url);
+    await ls.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+    await idle(ls);
+  };
+  const token = () => ls.evaluate(() => globalThis.patworksPage.state().preprocess);
+  const optionsShown = () => ls.evaluate(() => [...document.querySelectorAll("#prep-card .inline-field")].filter((field) => !field.hidden).map((field) => field.querySelector("select, input").id));
+  const saveFile = async () => {
+    const [file] = await Promise.all([ls.waitForEvent("download"), ls.locator("#analysis-save").tap()]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  await ready(`${origin}/?lv=4`);
+  check("prep later: the card has five slots, Spikes first; the default is still SNV (4 LV: RMSECV 1.186)", [await ls.locator(".prep-slot .prep-name").allTextContents(), await token(), await ls.textContent("#tile-rmsecv")], [["Spikes", "Baseline", "Scatter, normalise", "Smoothing, derivative", "Scaling"], "snv", "1.186"]);
+  // Each new choice with its options (the band and the peak start inside the window, 400-2250 nm).
+  const steps = [
+    ["#pre-spikes", "hampel", "hampel(7,3)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-spike-window", "11", "hampel(11,3)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-hampel-k", "5", "hampel(11,5)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-spikes", "median", "median(5)>snv", ["pre-spike-window"]],
+    ["#pre-spike-window", "3", "median(3)>snv", ["pre-spike-window"]],
+    ["#pre-spikes", "hampel", "hampel(11,5)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-baseline", "linear", "hampel(11,5)>linear>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-spikes", "none", "linear>snv", []],
+    ["#pre-scatter", "band", "linear>band(1232,1418)", ["pre-band-start", "pre-band-end"]],
+    ["#pre-scatter", "peak", "linear>peak(1326)", ["pre-peak-point"]],
+    ["#pre-scatter", "vector", "linear>vector(2)", ["pre-vector-norm"]],
+    ["#pre-vector-norm", "1", "linear>vector(1)", ["pre-vector-norm"]],
+    ["#pre-scatter", "range", "linear>range(minmax)", ["pre-range-to"]],
+    ["#pre-range-to", "max", "linear>range(max)", ["pre-range-to"]],
+    ["#pre-filter", "whittaker", "linear>range(max)>whittaker(1e3)", ["pre-range-to", "pre-whittaker-lambda"]],
+    ["#pre-whittaker-lambda", "6", "linear>range(max)>whittaker(1e6)", ["pre-range-to", "pre-whittaker-lambda"]],
+    ["#pre-whittaker-lambda", "gcv", "linear>range(max)>whittaker(gcv)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-whittaker-scope", "calibration", "linear>range(max)>whittaker(gcv,cal)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-whittaker-lambda", "cv", "linear>range(max)>whittaker(cv,cal)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-filter", "mean", "linear>range(max)>mean(5)", ["pre-range-to", "pre-mean-window"]],
+    ["#pre-mean-window", "9", "linear>range(max)>mean(9)", ["pre-range-to", "pre-mean-window"]],
+    ["#pre-filter", "whittaker", "linear>range(max)>whittaker(cv,cal)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-scatter", "snv", "linear>snv>whittaker(cv,cal)", ["pre-whittaker-lambda", "pre-whittaker-scope"]],
+  ];
+  const stepResults = [];
+  for (const [select, value, wanted, shown] of steps) {
+    await ls.selectOption(select, value);
+    const [got, options] = [await token(), await optionsShown()];
+    if (got !== wanted || JSON.stringify(options) !== JSON.stringify(shown)) stepResults.push(`${select}=${value}: ${got} ${JSON.stringify(options)}`);
+  }
+  check(`prep later: ${steps.length} choices on the card each give their token and show only their options`, stepResults, []);
+  check(
+    "prep later: the summary names the Whittaker λ chosen on the calibration rows as refitted in each fold",
+    await ls.textContent("#prep-summary"),
+    "Linear baseline (through the end points), then SNV, then Whittaker smoothing (one λ chosen by CV on the calibration rows), then mean-centring, then PLS. The Whittaker λ is refitted in each CV fold. SNV refuses flat spectra.",
+  );
+  // Typed band ends snap to the window's axis (2 nm on beer), in order.
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.fill("#pre-band-start", "1301");
+  await ls.locator("#pre-band-start").press("Tab");
+  await ls.fill("#pre-band-end", "1101.2");
+  await ls.locator("#pre-band-end").press("Tab");
+  check("prep later: typed band ends snap to axis values and come in order", [await token(), await ls.inputValue("#pre-band-start"), await ls.inputValue("#pre-band-end")], ["linear>band(1102,1300)>whittaker(cv,cal)", "1102", "1300"]);
+  check(
+    "prep later: every control of the card is at least 44 px tall on an iPad, with a label",
+    await ls.evaluate(() =>
+      [...document.querySelectorAll("#prep-card select, #prep-card input")]
+        .filter((control) => control.offsetParent !== null)
+        .filter((control) => control.getBoundingClientRect().height < 44 || control.getBoundingClientRect().width < 44 || !(control.labels?.length || control.getAttribute("aria-label")))
+        .map((control) => control.id),
+    ),
+    [],
+  );
+
+  // The numbers equal patworks.js for a few chains (cross-validation, test predictions).
+  const apiGap = (calls, lv) =>
+    ls.evaluate(
+      async ([calls, lv]) => {
+        const pw = await import("./patworks.js");
+        await pw.load();
+        const beer = await pw.datasets.load("beer");
+        const template = pw.pipeline(...calls.map(([fn, options]) => (options ? pw[fn](options) : pw[fn]())), pw.pls({ components: lv, scale: false }));
+        const cv = await pw.crossValidate(template, beer.role("calibration"), { method: "venetian", folds: 5 });
+        const fitted = await template.fit(beer.role("calibration"));
+        const test = (await fitted.predict(beer.role("test"))).values;
+        fitted.dispose();
+        const page = globalThis.patworksPage.numbers();
+        let worst = Math.abs(cv.rmse - page.rmsecv);
+        cv.predictions.values.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.outOfFold[i]))));
+        test.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.testPredictions[i]))));
+        return worst;
+      },
+      [calls, lv],
+    );
+  const chains = [
+    ["hampel(7,3)>snv", [["hampel", { window: 7, threshold: 3 }], ["snv"]]],
+    ["median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", [["medianFilter", { window: 5 }], ["linearBaseline"], ["bandNormalize", { start: 1100, end: 1300 }], ["whittaker", { lambda: "gcv", lambdaScope: "calibration" }], ["standardScale"]]],
+    ["peak(1200)>mean(7)", [["peakNormalize", { point: 1200 }], ["meanFilter", { window: 7 }]]],
+    ["vector(2)>whittaker(1e3)>pareto", [["vectorNormalize", { lNorm: 2 }], ["whittaker", { lambda: 1000 }], ["paretoScale"]]],
+  ];
+  const gaps = [];
+  for (const [chain, calls] of chains) {
+    await ready(`${origin}/?lv=4&pre=${encodeURIComponent(chain)}`);
+    gaps.push([await token(), (await apiGap(calls, 4)) <= 1e-9]);
+  }
+  check("prep later: links open their chain, and the cross-validation and test predictions equal pw.crossValidate and a fitted pipeline (≤ 1e-9)", gaps, chains.map(([chain]) => [chain, true]));
+  await ls.locator("#code-panel summary").tap();
+  check(
+    "prep later: the code writes the chain with patworks.js",
+    /pw\.pipeline\(pw\.vectorNormalize\(\{ lNorm: 2 \}\), pw\.whittaker\(\{ lambda: 1e3 \}\), pw\.paretoScale\(\), pw\.pls\(\{ components: 4, scale: false \}\)\)/.test(await ls.textContent("#code")),
+    true,
+  );
+  await ls.locator("#code-run").tap();
+  await ls.waitForFunction(() => /results|failed/.test(document.getElementById("code-status").textContent));
+  check("prep later: Run it here agrees with the page for that chain", /^Same results/.test(await ls.textContent("#code-status")), true);
+  const recipe = JSON.stringify(JSON.parse(await ls.textContent("#recipe")));
+  check("prep later: the recipe lists the resolved steps in order", ["VectorNormalizer", "WhittakerFilter", "ParetoScaler"].map((step) => recipe.indexOf(`"${step}"`)).every((at, k, all) => at > 0 && (k === 0 || at > all[k - 1])), true);
+
+  // Save and open: version 4 (the first card's page refuses it), every setting back, every prediction the same.
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale")}`);
+  const laterFile = await saveFile();
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("asls(1e5,0.01)>snv")}`);
+  const cardFile = await saveFile();
+  check("prep later: a file with a later step is version 4; one with only the first card's steps stays version 3", [laterFile.version, laterFile.settings.preprocess, cardFile.version], [4, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", 3]);
+  await ready(`${origin}/?lv=7`);
+  await ls.setInputFiles("#analysis-open", { name: "later.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(laterFile)) });
+  await ls.waitForFunction(() => /later\.json/.test(document.getElementById("file-status").textContent));
+  await idle(ls);
+  check(
+    "prep later: opening it restores the chain on the card, and every prediction matches",
+    [/all 60 saved predictions match/.test(await ls.textContent("#file-status")), await token(), await ls.inputValue("#pre-spikes"), await ls.inputValue("#pre-band-start"), await ls.inputValue("#pre-band-end"), await ls.inputValue("#pre-whittaker-scope")],
+    [true, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", "median", "1100", "1300", "calibration"],
+  );
+
+  // A band outside the window: refused with the reason, the card marks it, a wider window fits it again.
+  const fitted = await ls.evaluate(() => globalThis.patworksPage.numbers().rmsecv);
+  await ls.fill("#window-from", "1200");
+  await ls.locator("#window-from").press("Tab");
+  check(
+    "prep later: a window that leaves the band outside is not fitted: the page and the card say why, the band fields are marked, the model on screen stays",
+    await ls.evaluate(() => [
+      document.getElementById("error").hidden,
+      /^The model could not be fitted\. The normalisation band 1100–1300 nm reaches outside the window \(1200–2250 nm\)/.test(document.getElementById("error").textContent),
+      /^Not fitted: The normalisation band 1100–1300 nm reaches outside the window/.test(document.getElementById("prep-summary").textContent),
+      document.getElementById("pre-band-start").getAttribute("aria-invalid"),
+      globalThis.patworksPage.numbers().rmsecv,
+    ]),
+    [false, true, true, "true", fitted],
+  );
+  await ls.fill("#window-from", "1000");
+  await ls.locator("#window-from").press("Tab");
+  check("prep later: a window that holds the band fits it again; the marks go", await ls.evaluate(() => [document.getElementById("error").hidden, document.getElementById("pre-band-start").hasAttribute("aria-invalid"), /^Median spike filter/.test(document.getElementById("prep-summary").textContent), globalThis.patworksPage.state().from]), [true, false, true, 1000]);
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("peak(300)")}`);
+  check(
+    "prep later: a link with a peak outside the spectra starts with SNV and says why",
+    [await token(), /^The linked preprocessing was not fitted; the page starts with SNV and PLS\. The peak normalisation point, 300 nm, lies outside the window \(400–2250 nm\)/.test(await ls.textContent("#error"))],
+    ["snv", true],
+  );
+  for (const bad of ["hampel(8,3)", "band(1300,1100)", "whittaker(1e9)", "snv>median(5)"]) {
+    await ready(`${origin}/?lv=4&pre=${encodeURIComponent(bad)}`);
+    if ((await token()) !== "snv") errors.push(`prep later: the invalid link token ${bad} was not ignored`);
+  }
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("median(05)>peak(1200.50)")}`);
+  check("prep later: a link with median(05)>peak(1200.50) is kept canonical", await token(), "median(5)>peak(1200.5)");
+
+  // Blind mode: the log names the later steps, and their keys are their tokens.
+  await ready(`${origin}/?blind=1&lv=3&pre=${encodeURIComponent("hampel(7,3)>snv>whittaker(gcv)")}`);
+  check("prep later blind: the test results stay hidden", await ls.textContent("#tile-rmsep"), "hidden");
+  await ls.locator("#reveal").tap();
+  await ls.selectOption("#pre-scatter", "vector");
+  const entries = await ls.evaluate(() => globalThis.patworksPage.state().exposures.filter((entry) => !entry.imported).map((entry) => [entry.how, entry.model, entry.key]));
+  check(
+    "prep later blind: the lock and the next model are logged with their later steps in words and in the key",
+    entries,
+    [
+      ["locked", "Hampel despiking (window 7, k 3 robust SD), SNV, smoothing (Whittaker, λ by GCV per spectrum), 400–2250 nm, 3 LV, venetian blinds (5 folds)", "hampel(7,3)>snv>whittaker(gcv)|400|2250|venetian|5||3"],
+      ["seen after locking", "Hampel despiking (window 7, k 3 robust SD), vector-normalised (L2), smoothing (Whittaker, λ by GCV per spectrum), 400–2250 nm, 3 LV, venetian blinds (5 folds)", "hampel(7,3)>vector(2)>whittaker(gcv)|400|2250|venetian|5||3"],
+    ],
+  );
+  check("prep later blind: a key logged under hampel(07,3) names the same model", await ls.evaluate(() => globalThis.patworksPage.sameModelKey("hampel(07,3)>snv|400|2250|venetian|5||3", "hampel(7,3)>snv|400|2250|venetian|5||3")), true);
+  await lsContext.close();
+
+  // iPad layout: the five slots keep one row for the default chain and for
+  // the first card's heaviest chains from 1024 px up; the card's height is
+  // that of the four-slot card (63 px per slot).
+  const rows = [];
+  for (const [name, device] of [["iPad gen 7 landscape", devices["iPad (gen 7) landscape"]], ["iPad Mini landscape", devices["iPad Mini landscape"]], ["iPad gen 7 portrait", devices["iPad (gen 7)"]]]) {
+    const context = await browser.newContext({ ...device });
+    const p = await context.newPage();
+    p.on("pageerror", (error) => errors.push(`prep layout: ${error.message}`));
+    const chainsHere = name.endsWith("portrait") ? ["snv", "detrend(2)>snv"] : ["snv", "asls(1e5,0.01)>emsc(2)>sg(51,4,1)>autoscale", "asls(1e5,0.001)>rnv(25)>nw(31,31,2)>pareto", "hampel(7,3)>snv>whittaker(gcv,cal)"];
+    for (const chain of chainsHere) {
+      await p.goto(`${origin}/?lv=4&pre=${encodeURIComponent(chain)}`);
+      await p.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+      await idle(p);
+      const layout = await p.evaluate(() => {
+        const slots = [...document.querySelectorAll(".prep-slot")].map((s) => s.getBoundingClientRect());
+        return [new Set(slots.map((r) => Math.round(r.top))).size, slots.every((r) => Math.round(r.height) === 63), document.documentElement.scrollWidth <= innerWidth];
+      });
+      rows.push([name, chain, ...layout]);
+    }
+    await context.close();
+  }
+  check("prep later layout: five slots in one row, 63 px high, no sideways scrolling (iPad landscape: default and the first card's heaviest chains; portrait: default)", rows.filter((r) => r[2] !== 1 || !r[3] || !r[4]), []);
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);
