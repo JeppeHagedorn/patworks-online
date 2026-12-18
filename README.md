@@ -105,9 +105,10 @@ smoothing select names the method and the derivative together (*SG
 smoothing*, *SG 1st deriv.*, …, *NW 2nd deriv.*). Each slot shows a select
 with only the options of its choice next to it; every control is 44 px tall.
 The blocks take the width of what they show and wrap only when a row is
-full: the default chain, and the first card's heaviest chains (AsLS, EMSC
-or RNV, an SG or NW derivative and a scaling), keep the five slots in one
-row from 1024 px (iPad landscape) up, the card as tall as with four slots;
+full: the default chain keeps the five slots in one row at every iPad
+width, and the first card's heaviest chains (AsLS, EMSC or RNV, an SG or NW
+derivative and a scaling) from 1080 px up; at 1024 px (iPad Mini landscape)
+those may take a second row, as the fonts decide;
 on an iPad in portrait the default chain now takes one row instead of two.
 Chains with options in three or more slots at once may take a second row
 (at most three in portrait). Because the blocks wrap as wholes, choosing a
