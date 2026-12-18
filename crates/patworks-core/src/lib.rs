@@ -56,6 +56,7 @@ pub mod control_chart;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
+pub mod fitted_scalers;
 pub mod fold_pls_selector;
 pub mod influence;
 pub mod interpolate;
