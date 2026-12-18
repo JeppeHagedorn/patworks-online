@@ -182,6 +182,9 @@ await page.goto(`${origin}/?pre=none`);
 await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 
 // Drag across the spectra: the window inputs follow and the model is refitted.
+// The chart is scrolled into view first: how far down it sits depends on the
+// fonts (CI's wrap the controls above it onto more lines than this container's).
+await page.locator("#chart-spectra").scrollIntoViewIfNeeded();
 const spectra = await page.locator("#chart-spectra").boundingBox();
 await page.mouse.move(spectra.x + spectra.width * 0.3, spectra.y + 100);
 await page.mouse.down();
