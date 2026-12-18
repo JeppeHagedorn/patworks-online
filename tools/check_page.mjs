@@ -5285,7 +5285,7 @@ await broken.close();
   const recipe = JSON.parse(await cd.textContent("#recipe"));
   check(
     "classes: the code labels the classes with withClasses and the cut points, cross-validates plsda() over 1–10 LV and fixes k = 3; the recipe records plsda and the class definition",
-    [/pw\.datasets\.withClasses\(spectra, \(row\) => names\[cuts\.filter/.test(code), /const cuts = \[10\.6,11\.5\];/.test(code), /pw\.plsda\(\{ components: 10, scale: false, algorithm: 1 \}\)/.test(code), /const k = 3; \/\/ chosen by hand/.test(code), recipe.classDefinition?.token, JSON.stringify(recipe).includes('"plsda"')],
+    [/pw\.datasets\.withClasses\(unlabelled, \(row\) => names\[cuts\.filter/.test(code), /const cuts = \[10\.6,11\.5\];/.test(code), /pw\.plsda\(\{ components: 10, scale: false, algorithm: 1 \}\)/.test(code), /const k = 3; \/\/ chosen by hand/.test(code), recipe.classDefinition?.token, JSON.stringify(recipe).includes('"plsda"')],
     [true, true, true, true, "cut:10.6,11.5", true],
   );
   const predictions = await exported(cd, "predictions");
@@ -5314,9 +5314,50 @@ await broken.close();
     [await cd.getAttribute("#class-cuts", "aria-invalid"), /in increasing order/.test(await cd.textContent("#class-hint")), await cd.evaluate(() => globalThis.patworksPage.state().classes)],
     ["true", true, keyBefore],
   );
+  await cd.locator("#class-cuts").fill("10,6");
+  await cd.locator("#class-cuts").press("Enter");
+  check("classes: a decimal comma (10,6) is refused with a hint, not read as two cut points", [/decimals with a point/.test(await cd.textContent("#class-hint")), await cd.evaluate(() => globalThis.patworksPage.state().classes)], [true, keyBefore]);
   await cd.locator("#class-cuts").fill("10.6, 11.5");
   await cd.locator("#class-cuts").blur();
   await settled();
+  // Accessibility: the report's classes are row headers, the tables have captions, the matrix's columns name the classes as its rows do.
+  check(
+    "classes: report rows are headed by their class, the tables have captions, the matrix's column headers match its row headers; legends name test, excluded and centroid markers",
+    await cd.evaluate(() => {
+      const matrix = document.getElementById("class-confusion-cv");
+      const cols = [...matrix.querySelectorAll("thead th")].slice(1).map((th) => th.textContent);
+      const rows = [...matrix.querySelectorAll("tbody th[scope=row]")].map((th) => th.textContent);
+      const report = document.getElementById("class-report-cv");
+      return [
+        JSON.stringify(cols) === JSON.stringify(rows),
+        report.querySelectorAll("tbody th[scope=row]").length,
+        Boolean(report.caption?.textContent && matrix.caption?.textContent),
+        /Calibration \(filled\).*Test \(hollow\).*class centroid/.test(document.getElementById("class-legend").textContent),
+        document.querySelectorAll("#class-legend svg").length >= 4,
+        /coloured and shaped by true class/.test(document.getElementById("chart-scores").getAttribute("aria-label")),
+      ];
+    }),
+    [true, 3, true, true, true, true],
+  );
+  // The Classes select always shows the model's classes.
+  const sourceAndModel = () => cd.evaluate(() => [document.getElementById("class-source").value, globalThis.patworksPage.state().model]);
+  await cd.selectOption("#class-source", "none");
+  await settled();
+  const afterNone = await sourceAndModel();
+  await cd.selectOption("#model", "plsda");
+  await settled();
+  const afterPlsda = await sourceAndModel();
+  await cd.selectOption("#model", "pcr");
+  await settled();
+  const afterPcr = await sourceAndModel();
+  await cd.selectOption("#class-source", "cut");
+  await settled();
+  const backToCut = [...(await sourceAndModel()), await cd.evaluate(() => globalThis.patworksPage.state().classes)];
+  check(
+    "classes: the Classes select follows the model (None for PLS and PCR, Thresholds for PLS-DA) and switches to PLS-DA from it, keeping the cut points",
+    [afterNone, afterPlsda, afterPcr, backToCut],
+    [["none", "pls"], ["cut", "plsda"], ["none", "pcr"], ["cut", "plsda", "cut:10.6,11.5"]],
+  );
 
   // 2. Save and open: version 4, every class prediction matches; a later version and unusable classes are refused.
   const plsdaFile = await saveFile();
@@ -5328,6 +5369,9 @@ await broken.close();
   const fresh = await (await browser.newContext({ ...devices["iPad (gen 7)"] })).newPage();
   fresh.on("pageerror", (error) => errors.push(`classes open: ${error.message}`));
   await open(`${origin}/?lv=4`, fresh);
+  // Version 4 is a container of optional fields: a version 4 file without classes is a regression analysis.
+  const regressionV4 = { ...(await saveFile(fresh)), version: 4 };
+  check("classes: a version 4 file without classes opens as regression, every prediction matching", [/all 60 saved predictions match/.test(await openFile(fresh, "regression-v4.json", regressionV4)), await fresh.evaluate(() => globalThis.patworksPage.state().model)], [true, "pls"]);
   const openedText = await openFile(fresh, "plsda.json", plsdaFile);
   check(
     "classes: opening it on a fresh page restores PLS-DA, the classes and the window, and every class prediction matches",
@@ -5342,12 +5386,15 @@ await broken.close();
   // A page from before classification (the main line's parent of the commit that added it) refuses the file.
   let oldDir = null;
   try {
+    // The full id of the commit that added PLS-DA to the page; the page before it is its parent.
     const added = execFileSync("git", ["log", "--format=%H", "-S", 'plsda: "PLS-DA"', "--reverse", "--", "web/app.js"], { cwd: root, encoding: "utf8" }).trim().split("\n")[0];
-    if (added) {
+    if (/^[0-9a-f]{40}$/.test(added)) {
+      const parent = execFileSync("git", ["rev-parse", "--verify", `${added}^`], { cwd: root, encoding: "utf8" }).trim();
       oldDir = mkdtempSync(join(tmpdir(), "patworks-old-"));
-      execFileSync("sh", ["-c", `git archive ${added}^ web | tar -x -C "${oldDir}"`], { cwd: root });
+      execFileSync("sh", ["-c", `git archive ${parent} web | tar -x -C "${oldDir}"`], { cwd: root });
     }
   } catch {
+    if (oldDir) rmSync(oldDir, { recursive: true, force: true });
     oldDir = null;
   }
   if (oldDir) {
@@ -5375,6 +5422,8 @@ await broken.close();
     await old.context().close();
     oldServer.close();
     rmSync(oldDir, { recursive: true, force: true });
+  } else if (process.env.CI) {
+    check("classes: the page before classification is in the git history (CI needs fetch-depth: 0)", false, true);
   } else {
     console.log("note classes: no git history here, the old-page refusal was not checked");
   }
@@ -5421,6 +5470,10 @@ await broken.close();
   // A PLS-DA link without classes is PLS on beer (there is nothing to classify by).
   await open(`${origin}/?model=plsda&lv=4`);
   check("classes: a PLS-DA link without classes opens PLS (Appendix A2, 4 LV)", [await cd.evaluate(() => globalThis.patworksPage.state().model), await cd.textContent("#tile-rmsep")], ["pls", "0.792"]);
+  // An undefined MCC (a constant out-of-fold prediction) is NaN on the page and in the API: Run it here agrees.
+  await open(`${origin}/?pre=autoscale&from=1900&to=2198&model=plsda&classes=${encodeURIComponent("cut:15")}`);
+  check("classes: with an undefined CV MCC (NaN, as PATworks), Run it here still finds the same results", [(await view()).cv.mcc.some((v) => v === null || Number.isNaN(v)), /^Same results: /.test(await runHere())], [true, true]);
+  await open(`${origin}/?lv=4`); // SNV again for what follows
 
   // 4. A CSV of spectra with class labels alone (no numeric response): PLS-DA only, numbers as the API's.
   const beerJson = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
@@ -5457,6 +5510,56 @@ await broken.close();
   await settled();
   v = await view();
   check("classes CSV: an excluded sample leaves the CV and gets a class as a new sample", [v.excluded[4], v.cvConfusion.counts.flat().reduce((a, b) => a + b, 0), typeof v.calibration[4]], [1, 39, "string"]);
+
+  // Badly written numbers are not class labels; a blank class label beside a response leaves a regression study, saying why.
+  const percentCsv = [
+    ["id", "role", "extract", ...beerJson.axis].join(","),
+    ...beerJson.calibration.X.map((row, i) => [`C${i + 1}`, "calibration", `${beerJson.calibration.y[i]}%`, ...row].join(",")),
+    ...beerJson.test.X.map((row, i) => [`T${i + 1}`, "test", `${beerJson.test.y[i]}%`, ...row].join(",")),
+  ].join("\n") + "\n";
+  await cd.setInputFiles("#spectra-open", { name: "percent.csv", mimeType: "text/csv", buffer: Buffer.from(percentCsv) });
+  await cd.waitForFunction(() => document.getElementById("file-status").textContent.includes("percent.csv"));
+  check("classes CSV: a response written as 12.5% is refused (INVALID_NUMBER, with the hint for class labels), not read as classes", /^percent\.csv was not opened\. INVALID_NUMBER: .*is not a number\. If the column holds class labels, head it "class"/.test(await cd.textContent("#file-status")), true);
+  const blankCsv = [
+    ["id", "role", "category", "original extract (% Plato)", ...beerJson.axis].join(","),
+    ...beerJson.calibration.X.map((row, i) => [`C${i + 1}`, "calibration", i === 4 ? "" : names(beerJson.calibration.y[i]), beerJson.calibration.y[i], ...row].join(",")),
+    ...beerJson.test.X.map((row, i) => [`T${i + 1}`, "test", names(beerJson.test.y[i]), beerJson.test.y[i], ...row].join(",")),
+  ].join("\n") + "\n";
+  await cd.setInputFiles("#spectra-open", { name: "blank-category.csv", mimeType: "text/csv", buffer: Buffer.from(blankCsv) });
+  await cd.waitForFunction(() => document.getElementById("file-status").textContent.includes("blank-category.csv"));
+  await settled();
+  check(
+    "classes CSV: a blank category cell beside a response opens as regression; the class column is listed as unusable and the line says why",
+    await cd.evaluate(() => [
+      globalThis.patworksPage.state().model,
+      document.getElementById("tile-rmsecv").textContent !== "–",
+      [...document.getElementById("class-source").options].map((o) => `${o.value}${o.disabled ? " (off)" : ""}`),
+      /The class column "category" cannot be used: line 6 of column "category" has no class label/.test(document.getElementById("class-hint").textContent),
+    ]),
+    ["pls", true, ["none", "column (off)", "cut"], true],
+  );
+
+  // Thresholds on instrument files (JCAMP-DX and a table of moisture): the code shown runs, here and in the script cell.
+  await cd.setInputFiles("#spectra-open", fixtures.jcamp);
+  await cd.waitForFunction(() => globalThis.patworksPage.state().from === 1100 && !document.body.dataset.busy && document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
+  await settled();
+  await cd.selectOption("#class-source", "cut");
+  await settled();
+  v = await view();
+  check("classes instrument: thresholds on the moisture of JCAMP-DX files; Run it here runs the code shown and agrees", [v?.definition?.startsWith("cut:"), /^Same results: /.test(await runHere())], [true, true]);
+  await cd.locator("#script-insert").tap();
+  const shownScript = await cd.inputValue("#script");
+  await cd.fill("#script", `${shownScript}\nprint(JSON.stringify({ best: cv.bestComponents, test: evaluation.rows.map((row) => row.predicted) }));`);
+  await cd.locator("#script-run").tap();
+  await cd.waitForFunction(() => /^(Done|Stopped|Failed|Error)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+  const scriptOut = await cd.locator("#script-output pre").allTextContents();
+  let scriptResult = null;
+  try {
+    scriptResult = JSON.parse(scriptOut[scriptOut.length - 1]);
+  } catch {
+    scriptResult = { status: await cd.textContent("#script-status"), output: scriptOut.slice(-2) };
+  }
+  check("classes instrument: the code shown (const spectra, then unlabelled) runs in the script cell and gives the page's LV and test classes", [/^Done/.test(await cd.textContent("#script-status")), scriptResult], [true, { best: v.best, test: v.test }]);
 
   // 5. Instrument files with a reference table of classes.
   const refsText = fixtures.jcamp.find((f) => f.name === "refs.csv").buffer.toString("utf8");

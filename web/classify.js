@@ -15,8 +15,62 @@ const PALETTE = {
   dark: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
 };
 
+// A second encoding of the class besides its colour: a marker shape, in fixed order.
+const SHAPES = ["circle", "square", "triangle", "diamond", "triangle-down", "hexagon"];
+
+/** A marker of `shape` at (x, y): filled with `fill` (null: hollow, stroked with `stroke`). */
+export function shapeMarker(ctx, shape, x, y, r, fill, stroke, width = 1.5) {
+  ctx.beginPath();
+  const poly = (points) => points.forEach(([px, py], k) => (k ? ctx.lineTo(x + px, y + py) : ctx.moveTo(x + px, y + py)));
+  if (shape === "square") poly([[-r * 0.9, -r * 0.9], [r * 0.9, -r * 0.9], [r * 0.9, r * 0.9], [-r * 0.9, r * 0.9]]);
+  else if (shape === "triangle") poly([[0, -r * 1.2], [r * 1.1, r * 0.8], [-r * 1.1, r * 0.8]]);
+  else if (shape === "triangle-down") poly([[0, r * 1.2], [r * 1.1, -r * 0.8], [-r * 1.1, -r * 0.8]]);
+  else if (shape === "diamond") poly([[0, -r * 1.25], [r * 1.25, 0], [0, r * 1.25], [-r * 1.25, 0]]);
+  else if (shape === "hexagon") poly(Array.from({ length: 6 }, (_, k) => [r * 1.1 * Math.cos((Math.PI / 3) * k), r * 1.1 * Math.sin((Math.PI / 3) * k)]));
+  else ctx.arc(x, y, r, 0, 2 * Math.PI);
+  ctx.closePath();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  }
+}
+
+/** The same marker as a small inline SVG, for legends. */
+function shapeSvg(shape, colour, hollow = false) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("viewBox", "-6 -6 12 12");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("class-key");
+  const r = 4;
+  const points = {
+    square: [[-r, -r], [r, -r], [r, r], [-r, r]],
+    triangle: [[0, -5], [4.5, 3.5], [-4.5, 3.5]],
+    "triangle-down": [[0, 5], [4.5, -3.5], [-4.5, -3.5]],
+    diamond: [[0, -5], [5, 0], [0, 5], [-5, 0]],
+    hexagon: Array.from({ length: 6 }, (_, k) => [4.5 * Math.cos((Math.PI / 3) * k), 4.5 * Math.sin((Math.PI / 3) * k)]),
+  }[shape];
+  const el = points ? document.createElementNS(ns, "polygon") : document.createElementNS(ns, "circle");
+  if (points) el.setAttribute("points", points.map((p) => p.join(",")).join(" "));
+  else {
+    el.setAttribute("r", String(r));
+  }
+  el.setAttribute("fill", hollow ? "none" : colour);
+  el.setAttribute("stroke", colour);
+  el.setAttribute("stroke-width", hollow ? "1.6" : "0");
+  svg.append(el);
+  return svg;
+}
+
 const three = (value) => (Number.isFinite(value) ? value.toFixed(3) : "–");
-const same = (a, b) => a === b;
+const same = (a, b) => a === b || (Number.isNaN(a) && Number.isNaN(b));
 
 /**
  * host: the page's helpers (see classHost() in app.js). Returns the view:
@@ -63,6 +117,11 @@ export function attachClassView(host) {
     const k = C().order.findIndex((c) => same(c, name));
     return k >= 0 && k < 8 ? palette(theme)[k] : theme.ink2;
   }
+  /** Shape of a class (its second encoding): by its place in the display order; a class only in the test set is a diamond. */
+  function classShape(name) {
+    const k = C().order.findIndex((c) => same(c, name));
+    return k >= 0 ? SHAPES[k % SHAPES.length] : "diamond";
+  }
   /** True class of a row; null for a test row while blind. */
   const truthOf = (set, index) => (set === "cal" ? C().truth[index] : hidden() ? null : C().testTruth[index]);
   /** Predicted class of a row with the count in use (null: none). */
@@ -80,21 +139,59 @@ export function attachClassView(host) {
     return truth === null ? "hidden (blind)" : className(truth);
   }
 
-  function legend(element, theme) {
+  /** Legend: each class (colour and shape), and, with `keys`, what filled, hollow, grey and crosses mean. */
+  function legend(element, theme, keys = false) {
     const items = C().order.map((name) => {
       const span = document.createElement("span");
-      const key = document.createElement("i");
-      key.className = "class-key";
-      key.style.background = classColour(name, theme);
-      span.append(key, className(name));
+      span.append(shapeSvg(classShape(name), classColour(name, theme)), className(name));
       return span;
     });
     if (C().order.length > 8) {
       const more = document.createElement("span");
-      more.textContent = `${C().order.length - 8} more classes in grey`;
-      items.splice(8, Infinity, more);
+      more.textContent = `classes after the 8th are grey (their shapes repeat; tap a point to see its class)`;
+      items.push(more);
+    }
+    if (keys) {
+      const key = (svg, text) => {
+        const span = document.createElement("span");
+        span.append(svg, text);
+        return span;
+      };
+      items.push(key(shapeSvg("circle", theme.ink), "Calibration (filled)"));
+      if (host.hasTest()) items.push(key(shapeSvg("circle", theme.ink, true), hidden() ? "Test (hollow; grey diamond while blind)" : "Test (hollow)"));
+      if (R().n > R().nIncluded) items.push(key(shapeSvg("circle", theme.ink2, true), "Excluded (grey, hollow)"));
+      if (element.id === "class-legend") {
+        const cross = document.createElement("span");
+        cross.textContent = "× class centroid";
+        items.push(cross);
+      }
     }
     element.replaceChildren(...items);
+  }
+
+  /** Points of a scores plot by class: calibration filled, test hollow (grey diamonds while blind), excluded grey hollow circles. */
+  function drawClassPoints(ctx, chart, points) {
+    const theme = chart.theme;
+    const { x, y } = points.cal;
+    const r = 4.5;
+    for (let i = 0; i < x.length; i++) {
+      if (!Number.isFinite(x[i]) || !Number.isFinite(y[i])) continue;
+      const px = chart.sx(x[i]);
+      const py = chart.sy(y[i]);
+      if (host.isExcluded("cal", i)) shapeMarker(ctx, "circle", px, py, r, theme.surface, theme.ink2, 1.5);
+      else {
+        const truth = truthOf("cal", i);
+        shapeMarker(ctx, classShape(truth), px, py, r, classColour(truth, theme), theme.surface, 1);
+      }
+    }
+    if (!host.state().showTest) return;
+    for (let i = 0; i < points.test.x.length; i++) {
+      const truth = truthOf("test", i);
+      const px = chart.sx(points.test.x[i]);
+      const py = chart.sy(points.test.y[i]);
+      if (truth === null) shapeMarker(ctx, "diamond", px, py, r, theme.surface, theme.ink2, 2);
+      else shapeMarker(ctx, classShape(truth), px, py, r, theme.surface, classColour(truth, theme), 2);
+    }
   }
 
   // ------------------------------------------------------------ charts
@@ -219,12 +316,7 @@ export function attachClassView(host) {
     ctx.moveTo(p.x, Math.round(chart.sy(0)) + 0.5);
     ctx.lineTo(p.x + p.w, Math.round(chart.sy(0)) + 0.5);
     ctx.stroke();
-    const points = scorePoints();
-    host.drawCalibrationPoints(ctx, chart, points, 4.5, (i) => colour("cal", i, theme));
-    if (host.state().showTest) {
-      const { x, y } = points.test;
-      for (let i = 0; i < x.length; i++) marker(ctx, "diamond", chart.sx(x[i]), chart.sy(y[i]), 4.5, colour("test", i, theme), theme.surface);
-    }
+    drawClassPoints(ctx, chart, scorePoints());
     // Class centroids (the mean calibration score of each class): a cross in the class's colour.
     const { centroids, model, scores } = C();
     const w = scores.columns;
@@ -279,7 +371,7 @@ export function attachClassView(host) {
     for (const name of score.classes) {
       const th = document.createElement("th");
       th.scope = "col";
-      th.textContent = String(name);
+      th.textContent = className(name);
       head.append(th);
     }
     const body = table.createTBody();
@@ -299,9 +391,12 @@ export function attachClassView(host) {
   }
 
   /** The classification report (per class, then overall) as a table. */
-  function reportTable(table, report) {
+  function reportTable(table, report, caption = "") {
     table.replaceChildren();
     if (!report) return;
+    const cap = table.createCaption();
+    cap.className = "visually-hidden";
+    cap.textContent = caption;
     const header = ["Class", "Support", "Sensitivity", "Specificity", "Precision", "F1", "MCC"];
     const head = table.createTHead().insertRow();
     for (const text of header) {
@@ -312,8 +407,12 @@ export function attachClassView(host) {
     }
     const body = table.createTBody();
     for (const row of report.perClass) {
-      const cells = [String(row.class), String(row.support), three(row.sensitivity ?? NaN), three(row.specificity ?? NaN), three(row.precision ?? NaN), three(row.f1 ?? NaN), three(row.mcc ?? NaN)];
+      const cells = [String(row.support), three(row.sensitivity ?? NaN), three(row.specificity ?? NaN), three(row.precision ?? NaN), three(row.f1 ?? NaN), three(row.mcc ?? NaN)];
       const tr = body.insertRow();
+      const th = document.createElement("th");
+      th.scope = "row";
+      th.textContent = String(row.class);
+      tr.append(th);
       for (const text of cells) tr.insertCell().textContent = text;
     }
     // The overall figures under the table (they are not per-class columns).
@@ -393,7 +492,7 @@ export function attachClassView(host) {
       `Scores of the PLS-DA model fitted on the ${nIn} calibration ${info().nouns} (test${excluded ? " and excluded" : ""} ${info().nouns} projected), coloured by true class${test && blind ? " (test hidden: grey)" : ""}; crosses are the class centroids. ` +
       `A ${info().noun} is assigned to the nearest centroid over the first ${k} score${k === 1 ? "" : "s"}.${stable}`;
     confusionTable($("class-confusion-cv"), C().cvScore, `Cross-validation confusion matrix with ${k} latent variables`);
-    reportTable($("class-report-cv"), C().cvScore.report);
+    reportTable($("class-report-cv"), C().cvScore.report, `Classification report, cross-validation, ${k} latent variables`);
     $("class-cv-matrix-hint").textContent = `Calibration ${info().nouns} of the model, out of fold, ${k} LV: true class in rows, predicted in columns (excluded ${info().nouns} are not counted).`;
     const testHint = $("class-test-matrix-hint");
     if (!test) {
@@ -407,9 +506,9 @@ export function attachClassView(host) {
     } else {
       testHint.textContent = `${r.nTest} test ${info().nouns}, ${k} LV: true class in rows, predicted in columns.`;
       confusionTable($("class-confusion-test"), C().testScore, `Test confusion matrix with ${k} latent variables`);
-      reportTable($("class-report-test"), C().testScore.report);
+      reportTable($("class-report-test"), C().testScore.report, `Classification report, test set, ${k} latent variables`);
     }
-    legend($("class-legend"), theme);
+    legend($("class-legend"), theme, true);
     legend($("class-legend-spectra"), theme);
     updateTables();
     // Domains: the curve from 0 to 1, the scores from the points and centroids shown.
@@ -485,11 +584,12 @@ export function attachClassView(host) {
       def?.kind === "cut"
         ? [
             ...source.slice(0, -1),
-            source[source.length - 1].replace(/^const data = /, "const spectra = "),
+            // (A set of instrument files already has its "spectra": this name is free in every case.)
+            source[source.length - 1].replace(/^const data = /, "const unlabelled = "),
             `// Classes: ${definitionText(req.classes)}; a value equal to a cut point goes to the class above it.`,
             `const cuts = ${JSON.stringify(def.cuts)};`,
             `const names = ${JSON.stringify(thresholdRanges(def.cuts).map((r) => r.name))};`,
-            `const data = pw.datasets.withClasses(spectra, (row) => names[cuts.filter((cut) => row.reference >= cut).length], { name: ${JSON.stringify(`${info().responseName} class`)} });`,
+            `const data = pw.datasets.withClasses(unlabelled, (row) => names[cuts.filter((cut) => row.reference >= cut).length], { name: ${JSON.stringify(`${info().responseName} class`)} });`,
           ]
         : [...source, `// Classes: ${definitionText(req.classes)} (read with the data: data.classes).`];
     const test = host.hasTest();
@@ -553,38 +653,27 @@ export function attachClassView(host) {
   }
 
   /** Make the calls the code shows, through patworks.js, and compare every class and number with the page. */
+  /**
+   * Run the code shown, as it is shown (its last line returns its results
+   * instead of only showing them, and its console output is dropped), with
+   * the files the page attached, and compare what it computes with the page.
+   */
+  async function runShown() {
+    const source = code();
+    const lastLine = /\n\(\{ ([^}]*) \}\);$/;
+    if (!lastLine.test(source)) throw new Error("The code shown does not end with its results.");
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    const quiet = { log() {}, table() {}, warn() {}, info() {} };
+    return new AsyncFunction("files", "console", source.replace(lastLine, "\nreturn { $1 };"))(host.files(), quiet);
+  }
+
   async function runCode(status) {
-    const req = shown();
     const k = lv();
     const shownResult = R();
     const max = shownResult.pls.maxComponents;
-    const pw = host.pw;
     const startTime = performance.now();
-    const data = classed(host.studyDataset().window(req.from, req.to));
-    const calibration = data.role("calibration");
-    const cal = host.curatedDataset(calibration);
-    const excludedIds = host.shownCuration().ids;
-    const test = host.hasTest() ? data.role("test") : null;
-    const pre = host.apiSteps(req.preprocess, host.shownCuration().ranges).map((s) => s.step());
-    const cv = await pw.crossValidate(pw.pipeline(...pre, pw.plsda({ components: max, scale: false, algorithm: 1 })), cal, host.cvOptions());
-    const template = host.templateFor(k);
-    let evaluation = null;
-    let excludedLabels = null;
-    if (test || excludedIds.length) {
-      const fitted = await template.fit(cal);
-      if (test) evaluation = await pw.evaluate(test, await fitted.predict(test));
-      if (excludedIds.length) {
-        excludedLabels = [];
-        for (const id of excludedIds) {
-          try {
-            excludedLabels.push((await fitted.predict(calibration.select([id]))).labels[0]);
-          } catch {
-            excludedLabels.push(null);
-          }
-        }
-      }
-      fitted.dispose();
-    }
+    const { cv, evaluation = null, excludedPredictions = null } = await runShown();
+    const excludedLabels = excludedPredictions ? excludedPredictions.map((entry) => entry.predicted) : null;
     const elapsed = performance.now() - startTime;
     if (shownResult !== R()) return; // the settings changed meanwhile
     const C2 = shownResult.classes;
@@ -729,5 +818,5 @@ export function attachClassView(host) {
     };
   }
 
-  return { update, clear, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed };
+  return { update, clear, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, runShown, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
 }

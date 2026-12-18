@@ -2295,6 +2295,7 @@ function analyzeHere(settings) {
     settings.model === "plsda"
       ? (pageExtra ??= import("./pkg/patworks_extra.js").then(async (glue) => {
           await glue.default();
+          if (glue.sourceId() !== wasm.sourceId()) throw new Error("The engine's extras module comes from another build than its start module; reload the page while online.");
           return glue;
         })).catch((error) => {
           pageExtra = null;
@@ -2407,7 +2408,8 @@ async function compute() {
       // The model on screen stays, and so do the controls that describe it.
       if (result?.request) {
         for (const key of ["preprocess", "model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
-        if (result.request.classes) state.classes = result.request.classes;
+        // The classes go back with the model: none for a regression model.
+        state.classes = result.request.classes ?? null;
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.
@@ -2689,6 +2691,8 @@ let modelChecksLoading = null;
 let fitting = 0;
 function fitFailed(mine) {
   if (fitting === mine) fitting = 0;
+  // The Classes line counts the classes asked for, even when they could not be fitted.
+  if (study && result) syncClassControls();
   modelChecks?.refresh();
 }
 
@@ -3709,8 +3713,16 @@ function update() {
     const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
     $("pca-hint").textContent = `Coloured by true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}. These two components hold ${share.toFixed(1)} % of the variance of the ${shown.preprocess === "none" ? "raw" : "preprocessed"} spectra.`;
     $("spectra-hint").textContent = spectraHint(shown);
-    return finishUpdate();
+    classView.legend($("class-legend-pca"), readTheme(document.documentElement), true);
+    $("chart-spectra").setAttribute("aria-label", `Spectra of the calibration${hasTest() ? " and test" : ""} ${info().nouns}, coloured by true class${hasTest() && testHidden() ? " (test hidden)" : ""}`);
+    $("chart-scores").setAttribute("aria-label", `PCA score plot, coloured and shaped by true class${hasTest() && testHidden() ? " (test hidden)" : ""}`);
+    finishUpdate();
+    // The hidden Sample diagnostics card says nothing about a model it does not score.
+    $("diagnostics-status").textContent = "";
+    return;
   }
+  $("chart-spectra").setAttribute("aria-label", `Spectra of the calibration${hasTest() ? " and test" : ""} ${info().nouns}, coloured by ${info().responseName}`);
+  $("chart-scores").setAttribute("aria-label", `PCA score plot, coloured by ${info().responseName}`);
 
   $("tile-lv").textContent = String(lv);
   $("tile-lv-note").textContent =
@@ -3911,16 +3923,21 @@ function syncClassControls() {
   const column = Boolean(study.cal.classes);
   const response = hasResponse();
   // Options a study cannot use are not offered (option.hidden does not work in Safari: rebuild the list).
+  // A class column that cannot be used (a row without a label) is listed, unavailable; the line below says why.
+  const unusable = !column && info().classProblem;
   const options = [
     ...(response ? [["none", "None"]] : []),
-    ...(column ? [["column", `Column "${info().className ?? "class"}"`]] : []),
+    ...(column || unusable ? [["column", `Column "${info().className ?? "class"}"${unusable ? " (unusable)" : ""}`]] : []),
     ...(response ? [["cut", "Thresholds"]] : []),
   ];
   if (source.options.length !== options.length || options.some(([value, text], k) => source.options[k].value !== value || source.options[k].text !== text)) {
     source.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
   }
+  for (const option of source.options) option.disabled = option.value === "column" && Boolean(unusable);
   const def = parseClasses(state.classes);
-  source.value = def && classesUsable(state.classes) ? def.kind : response ? "none" : "column";
+  // The select shows the model's classes: None for PLS or PCR, whatever classes are kept for PLS-DA.
+  const classifying = state.model === "plsda" && Boolean(def) && classesUsable(state.classes);
+  source.value = classifying ? def.kind : response ? "none" : "column";
   const cuts = $("class-cuts");
   $("class-cuts-label").hidden = source.value !== "cut";
   if (def?.kind === "cut" && document.activeElement !== cuts) {
@@ -3929,8 +3946,8 @@ function syncClassControls() {
   }
   if (!$("class-hint").classList.contains("fail") || document.activeElement !== cuts) {
     $("class-hint").classList.remove("fail");
-    // Nothing to say until there are classes (the control's label says what it does).
-    $("class-hint").textContent = def && classesUsable(state.classes) ? classCounts(state.classes) : "";
+    // Nothing to say until there are classes (the control's label says what it does), unless the class column is unusable.
+    $("class-hint").textContent = classifying ? classCounts(state.classes) : unusable ? info().classProblem : "";
   }
   $("class-hint").hidden = !$("class-hint").textContent;
   // The Model list: PLS-DA once there are classes; PLS and PCR only with a numeric response.
@@ -3975,7 +3992,13 @@ function bindClassControls() {
     use(current?.kind === "cut" ? state.classes : defaultCuts());
   });
   $("class-cuts").addEventListener("change", (event) => {
-    const parts = event.target.value.split(/[,;\s]+/).filter(Boolean);
+    const typed = event.target.value;
+    // "1,5" could be one value with a decimal comma or two cut points: refused, asking for a point and ", ".
+    if (/\d,\d/.test(typed) && !typed.includes(".")) {
+      refuse(`"${typed.trim()}": write decimals with a point (1.5) and separate cut points with a comma and a space (1, 5).`);
+      return;
+    }
+    const parts = typed.split(/[,;\s]+/).filter(Boolean);
     const token = canonicalClasses(`cut:${parts.join(",")}`);
     if (!parts.length || !token) {
       refuse(`Type 1 to ${MAX_CUTS} cut points in increasing order, separated by commas (for example ${defaultCuts().slice(4).replace(/,/g, ", ")}); a decimal point, not a comma, inside a number.`);
@@ -4032,6 +4055,8 @@ function classHost() {
     templateFor,
     allRows,
     unitTag,
+    // The files Open spectra… attached (what the code shown reads).
+    files: () => Object.fromEntries(attachedFiles),
     csv: { cell: csvCell, num, flag, text: csvText },
   };
 }
@@ -4553,6 +4578,8 @@ function drawScores(ctx, chart) {
   ctx.lineTo(p.x + p.w, y0);
   ctx.stroke();
   const points = scorePoints();
+  // PLS-DA: by class, in colour and shape (classify.js).
+  if (classMode()) return classView.drawClassPoints(ctx, chart, points);
   drawCalibrationPoints(ctx, chart, points, 4.5, (i) => extractColour("cal", i, theme));
   if (state.showTest) {
     const { x, y } = points.test;
@@ -5387,6 +5414,7 @@ async function openSpectra(file) {
     nouns: "samples",
     responseName: dataset.responseName || "response",
     className: dataset.className ?? null,
+    classProblem: dataset.classProblem ?? null,
     unit: dataset.responseUnit,
     axisName: "axis",
     axisUnit: "",
@@ -5751,6 +5779,7 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
     nouns: "samples",
     responseName: dataset.responseName || "response",
     className: dataset.className ?? null,
+    classProblem: dataset.classProblem ?? null,
     unit: dataset.responseUnit,
     // The page writes axis names in lower case ("wavelength"), names ("Raman shift") as they are.
     axisName: !dataset.axisName ? "axis" : /^Raman\b/.test(dataset.axisName) ? dataset.axisName : dataset.axisName.charAt(0).toLowerCase() + dataset.axisName.slice(1),

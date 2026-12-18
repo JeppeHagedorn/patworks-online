@@ -457,12 +457,13 @@ export const datasets = {
   /**
    * Spectra from CSV text: one row per spectrum, columns "id", "role"
    * (calibration/test), one response column and one class column (headed
-   * class, classe, category or label; or a lone response column of text
-   * labels: dataset.classes, dataset.className), all optional, then one
+   * class, classe, category or label, or named with { classes }; see
+   * csv.js for when it is one: dataset.classes, dataset.className), all
+   * optional, then one
    * column per wavelength with the wavelength as its header. Comma, semicolon
    * (with decimal comma) or tab. Missing values (empty, NA) are kept as NaN;
    * fitting refuses them by row id. See csv.js for every rule.
-   * options: { name, response, axisName, axisUnit, delimiter }
+   * options: { name, response, classes, axisName, axisUnit, delimiter }
    */
   fromCSV(text, options = {}) {
     if (typeof text !== "string") {
@@ -543,7 +544,7 @@ export const datasets = {
    * column their groups. Missing response cells (empty, NA) become NaN. A
    * response column that counts the rows is refused (AMBIGUOUS_RESPONSE),
    * and so is a spectra file (SPECTRA_NOT_TABLE). See csv.js.
-   * options: { name (the table's file name, for messages), response, group,
+   * options: { name (the table's file name, for messages), response, classes, group,
    *            delimiter }
    */
   withReferences(dataset, text, options = {}) {
@@ -559,8 +560,8 @@ export const datasets = {
       ? ""
       : unit
         ? `${dataset.responseName} ${/[()]/.test(unit) ? `[${unit}]` : `(${unit})`}`
-        : /[)\]]\s*$/.test(dataset.responseName) || /^(group|batch|run|lot)$/i.test(dataset.responseName.trim())
-          ? `${dataset.responseName} ()` // read back as this name, not as a group column
+        : /[)\]]\s*$/.test(dataset.responseName) || /^(group|batch|run|lot|class|classe|category|label)$/i.test(dataset.responseName.trim())
+          ? `${dataset.responseName} ()` // read back as this name, not as a group or class column
           : dataset.responseName;
     const groupHeader = dataset.groups ? [dataset.groupName && /^(group|batch|run|lot)$/i.test(dataset.groupName) ? dataset.groupName : "group"] : [];
     // Class labels go in a column fromCSV reads as such (its name if it is one of class, classe, category, label).
@@ -906,10 +907,10 @@ function joinReferences(dataset, text, options) {
   }
   if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
   for (const key of Object.keys(options)) {
-    if (!["name", "response", "group", "delimiter"].includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of withReferences; the options are name, response, group, delimiter.`);
+    if (!["name", "response", "classes", "group", "delimiter"].includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of withReferences; the options are name, response, classes, group, delimiter.`);
   }
   checkImportOptions({ name: options.name });
-  for (const key of ["response", "group"]) {
+  for (const key of ["response", "classes", "group"]) {
     if (options[key] !== undefined && (typeof options[key] !== "string" || options[key].trim() === "")) throw new PatworksError("INVALID_OPTION", `${key} must be a column name (a non-empty string).`);
   }
   if (options.delimiter !== undefined && ![",", ";", "\t"].includes(options.delimiter)) throw new PatworksError("INVALID_OPTION", 'delimiter must be ",", ";" or "\\t".');
@@ -1021,9 +1022,10 @@ function joinReferences(dataset, text, options) {
     roles: table.roles ? match.map((r) => table.roles[r]) : dataset.roles,
     groups: table.groups ? match.map((r) => table.groups[r]) : dataset.groups,
     groupName: table.groups ? table.groupName : dataset.groupName,
-    // A class column of the table gives the class labels (as fromCSV reads them).
-    classes: table.classes ? match.map((r) => table.classes[r]) : dataset.classes,
-    className: table.classes ? table.className : dataset.className,
+    // A class column of the table gives the class labels (as fromCSV reads them), or says why it cannot.
+    ...(table.className !== undefined
+      ? { classes: table.classes ? match.map((r) => table.classes[r]) : null, className: table.className, classProblem: table.classProblem ?? null }
+      : {}),
     source: {
       ...dataset.source,
       references: {
@@ -4204,7 +4206,7 @@ function classError(error, fallback) {
 /** The dataset's labels, or NO_CLASSES. */
 function requireClasses(dataset, what) {
   if (!dataset.classes) {
-    throw new PatworksError("NO_CLASSES", `${what} needs a dataset with class labels: set them with pw.datasets.withClasses(dataset, labels).`);
+    throw new PatworksError("NO_CLASSES", `${what} needs a dataset with class labels: set them with pw.datasets.withClasses(dataset, labels).${dataset.classProblem ? ` ${dataset.classProblem}` : ""}`);
   }
   checkClasses(dataset.classes, dataset.rows);
   return dataset.classes;
@@ -4476,7 +4478,8 @@ async function crossValidateClasses(template, dataset, options) {
   try {
     const summary = JSON.parse(search.summary);
     const outOfFold = components.map((_, a) => Array.from(search.predictions(a), (k) => summary.classes[k]));
-    const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value)]));
+    // An undefined metric (MCC with a constant prediction) is NaN, as PATworks' matthewsCorrelation and evaluate() give it (the engine writes null).
+    const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),

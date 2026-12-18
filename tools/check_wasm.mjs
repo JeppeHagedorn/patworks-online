@@ -1701,6 +1701,8 @@ console.log("The page's PLS-DA (analysis.js) against pw.crossValidate and plsda(
     ["MSC, SG 2nd derivative, autoscaled, full range, two cuts", 400, 2250, "msc>sg(21,2,2)>autoscale", [10.6, 11.5], [], null, base.cv, "auto"],
     ["EMSC(2), Pareto, 400-1328 nm, one cut, contiguous blocks, 3 LV", 400, 1328, "emsc(2)>pareto", [11], [], null, { method: "contiguous", folds: 4, blockSize: 1, seed: 0 }, 3],
     ["AsLS, SNV, SG 1st deriv., three cuts, C4 and C18 and 1300-1400 nm excluded", 1100, 1800, "asls(1e5,0.01)>snv>sg(15,2,1)", [9, 11, 13], [3, 17], [[1300, 1400]], { method: "kfold", folds: 5, blockSize: 1, seed: 11 }, "auto"],
+    // Every out-of-fold class the same with some counts: the MCC is undefined (NaN, as PATworks and pw.evaluate say).
+    ["autoscaled, 1900-2198 nm, one cut at 15 (MCC undefined for some counts)", 1900, 2198, "autoscale", [15], [], null, base.cv, "auto"],
   ];
   for (const [label, from, to, token, cuts, excluded, outRanges, cv, numComponents] of cases) {
     const first = nearestIndex(study.axis, from);
@@ -1750,6 +1752,37 @@ console.log("The page's PLS-DA (analysis.js) against pw.crossValidate and plsda(
     check(`PLS-DA ${label}: scores and centroids of the model with ${max} LV`, Math.max(maxAbs(pageScores, full.scores), maxAbs(page.classes.centroids, full.centroids)), 0);
     full.dispose();
     fitted.dispose();
+  }
+  // The undefined MCC is NaN on the page and in pw.crossValidate's curve alike.
+  {
+    const first = nearestIndex(study.axis, 1900);
+    const last = nearestIndex(study.axis, 2198) + 1;
+    const page = A.analyze(wasm, study, { ...base, first, last, preprocess: "autoscale", model: "plsda", classes: "cut:15" }, extra);
+    const data = pw.datasets.withClasses(beer.window(1900, 2198), named([15]));
+    const api = await pw.crossValidate(pipe("autoscale", null, page.pls.maxComponents), data.role("calibration"), { method: "venetian", folds: 5 });
+    const nanAt = (values) => Array.from(values, (v, a) => (Number.isNaN(v) ? a : -1)).filter((a) => a >= 0).join();
+    check(
+      "PLS-DA undefined MCC: NaN on the page and in crossValidate's curve, at the same counts",
+      nanAt(page.cv.mcc) !== "" && nanAt(page.cv.mcc) === nanAt(api.curve.mcc) ? 0 : 1,
+      0,
+    );
+  }
+  // A class that only test rows have changes neither the calibration classes' order nor any calibration number.
+  {
+    const names = (y) => (y < 10.6 ? "1" : y < 11.5 ? "2" : "10");
+    const csv = (zebra) => {
+      const labelled = pw.datasets.withClasses(beer, (row) => (zebra && row.id === "T3" ? "zebra" : names(row.reference)), { name: "class" });
+      // Labels that look like numbers, with no response: the class column must be named ({ classes }).
+      return A.studyFromDataset(pw.datasets.fromCSV(pw.datasets.toCSV(new pw.Dataset({ ...labelled, y: new Float64Array(labelled.rows).fill(NaN), responseName: "", responseUnit: "" })), { classes: "class" }));
+    };
+    const settings = { ...base, first: 0, last: 926, preprocess: "snv", model: "plsda", classes: "column" };
+    const plain = A.analyze(wasm, csv(false), settings, extra);
+    const zebra = A.analyze(wasm, csv(true), settings, extra);
+    check(
+      "PLS-DA class order and calibration numbers do not depend on a class only test rows have (labels stay text)",
+      [same(plain.classes.order, zebra.classes.order), same(plain.classes.order, ["1", "10", "2"]), same(plain.classes.calibration, zebra.classes.calibration), same(plain.classes.cvScore, zebra.classes.cvScore), zebra.classes.testScore.classes.includes("zebra")].filter((ok) => !ok).length,
+      0,
+    );
   }
   // The README recipe's numbers (docs/SCRIPT_RECIPES.md): with at most 6 LV, test accuracy 0.700, balanced accuracy 0.667, MCC 0.599.
   {

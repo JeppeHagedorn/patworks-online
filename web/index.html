@@ -322,7 +322,8 @@
         <div class="card-tools">
           <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
           <label class="inline" for="pc-y">y <select id="pc-y"></select></label>
-          <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span></div>
+          <div class="legend" data-regression><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span></div>
+          <div class="legend" id="class-legend-pca" data-classes></div>
         </div>
       </div>
       <canvas id="chart-scores" class="chart" role="img" aria-label="PCA score plot of calibration and test spectra, coloured by original extract"></canvas>
