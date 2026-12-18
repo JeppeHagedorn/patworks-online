@@ -686,9 +686,10 @@ export function attachClassView(host) {
     const lastLine = /\n\(\{ ([^}]*) \}\);$/;
     if (!lastLine.test(source)) return Promise.reject(new Error("The code shown does not end with its results."));
     const marker = `patworks-run-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}:`;
-    const encode = `(key, value) => (ArrayBuffer.isView(value) ? Array.from(value) : typeof value === "number" && !Number.isFinite(value) ? String(value) : value)`;
+    // Non-finite numbers travel as tagged objects ({ "$num": "NaN" }), so that a class label written "NaN" or "Infinity" stays text.
+    const encode = `(key, value) => (ArrayBuffer.isView(value) ? Array.from(value) : typeof value === "number" && !Number.isFinite(value) ? { $num: String(value) } : value)`;
     const body = source.replace(lastLine, `\nprint(${JSON.stringify(marker)} + JSON.stringify({ $1 }, ${encode}));`);
-    const decode = (key, value) => (value === "NaN" ? NaN : value === "Infinity" ? Infinity : value === "-Infinity" ? -Infinity : value);
+    const decode = (key, value) => (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && typeof value.$num === "string" ? Number(value.$num) : value);
     return new Promise((resolve, reject) => {
       const worker = new Worker(new URL("script-worker.js", import.meta.url), { type: "module" });
       let found = null;

@@ -329,7 +329,9 @@ function modelKey() {
   const curation = [...(ids.length ? [`x${ids.length}:${digest32(ids.join("\n"))}`] : []), ...(ranges ? [`r:${digest32(JSON.stringify(ranges))}`] : [])];
   // PLS models keep the key they always had; PCR adds "m:pcr", PLS-DA "m:plsda" and its classes ("c:cut:10.6,11.5", "c:column").
   const model = (shown.model ?? "pls") === "pls" ? [] : shown.model === "plsda" ? ["m:plsda", `c:${shown.classes}`] : [`m:${shown.model}`];
-  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents, ...curation, ...model].join("|");
+  // A split chosen in the page adds "s:" and its test ids' digest (its logs are its own record too).
+  const split = info().split ? [`s:${info().split.key.slice(-16)}`] : [];
+  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, result.cv.numFolds, shown.cvMethod === "kfold" ? shown.seed : "", result.pls.numComponents, ...curation, ...model, ...split].join("|");
 }
 
 /** "C12, C30", or "14 calibration beers (C1, C2, C3, …)" when long. */
@@ -360,7 +362,8 @@ function modelText() {
       : shown.model === "plsda"
         ? `PLS-DA with ${lv} LV, classes ${classView?.definitionText(shown.classes) ?? shown.classes}`
         : `${MODEL_NAMES[shown.model]} with ${components(lv, shown.model)}`;
-  return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, ${design}${samples}`.slice(0, 300);
+  const split = info().split ? `, ${SPLIT_NAMES[info().split.method]} split (${info().split.testIds.length} test)` : "";
+  return `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, ${design}${split}${samples}`.slice(0, 300);
 }
 
 /** Range of the extract colour scale: calibration only while the test set is blind. */
@@ -385,6 +388,9 @@ const EXPOSURE_KINDS = new Set([
   // (this study, Save analysis) or a downloaded log file (another study).
   "earlier entries summarised (kept in full in a saved analysis)",
   "earlier entries summarised (kept in full in a downloaded log file)",
+  // A calibration/test split chosen (or left) in the page once test results
+  // of the file had been seen; only in a split's own record (see the split section).
+  "split changed after test results were seen",
 ]);
 const SUMMARY_HOW = "earlier entries summarised (kept in full in a saved analysis)";
 const SUMMARY_KINDS = new Set([SUMMARY_HOW, "earlier entries summarised (kept in full in a downloaded log file)"]);
@@ -451,7 +457,10 @@ const canonical = (entry, studyKey) =>
   JSON.stringify(
     entry.how !== undefined
       ? ["exposure", studyKey, entry.at, entry.seq ?? null, entry.how, entry.model, entry.key]
-      : [
+      : entry.split !== undefined
+        ? // A split chosen in the page (its own tag: no other entry has these fields; see the split section).
+          ["split", studyKey, entry.at, entry.seq ?? null, entry.action, entry.reason, entry.testSeen, entry.file ?? null, entry.split, entry.to ?? null, entry.previewed ?? null, entry.chosenAgain ?? null]
+        : [
           "curation", studyKey, entry.at, entry.seq ?? null, entry.action, entry.id ?? null, entry.range ?? null, entry.reason, entry.testSeen, entry.file ?? null,
           entry.excluded ?? null, entry.ranges ?? null, entry.covers ?? null,
         ],
@@ -660,7 +669,7 @@ function importLog(held, incoming, { clean, identity, from, what, ownMacs = null
   return { log: out, added, conflicts };
 }
 const exposureIdentity = (entry) => `${entry.at}|${entry.key}|${entry.how}`;
-const curationIdentity = (entry) => `${entry.at}|${entry.action}|${entry.id ?? entry.range?.join("-") ?? entry.covers?.seq}`;
+const curationIdentity = (entry) => `${entry.at}|${entry.action}|${entry.id ?? entry.range?.join("-") ?? entry.covers?.seq ?? (entry.split ? splitDigest(entry.split.testIds) : undefined)}`;
 
 /** The sequence number up to which this browser's own entries of a log are summarised (0: none). */
 function coveredUpTo(log) {
@@ -696,6 +705,11 @@ const recordKey = (studyKey) => `patworks-online:${studyKey}:logs:v4`;
 // (…:logs:v3, which an open tab of such a build may still write) are read,
 // never written: entries they add are taken, once each.
 const RECORD_SCHEMA = 4;
+// A split chosen in the page keeps its logs in a record of schema 5: entries a
+// page of an earlier build cannot read (it would drop them when it rewrote the
+// record), so such a page, finding one, takes itself as outdated and never
+// writes over it (see the split section). Files' own records stay schema 4.
+const schemaFor = (studyKey) => (isSplitKey(studyKey) ? 5 : RECORD_SCHEMA);
 // A summary in the previous build's record (…:logs:v3) is never taken as
 // this browser's own: its own entries replay from this build's summaries
 // only, so one written by a test build of other rules cannot set the
@@ -784,7 +798,7 @@ function readRecord(studyKey = info().key, { fresh = false } = {}) {
   } catch {
     v3 = null;
   }
-  if (parsed && typeof parsed === "object" && Number.isSafeInteger(parsed.schema) && parsed.schema > RECORD_SCHEMA) markOutdated();
+  if (parsed && typeof parsed === "object" && Number.isSafeInteger(parsed.schema) && parsed.schema > schemaFor(studyKey)) markOutdated();
   // Moved over from the record of the previous build when there is no current one.
   const migrating = !(parsed && typeof parsed === "object");
   if (migrating && v3 && typeof v3 === "object") parsed = v3;
@@ -928,8 +942,9 @@ function writeRecord(record, studyKey = info().key) {
     if (ok) rememberStored(studyKey, record);
     return ok;
   }
-  const name = studyKey === info().key ? info().name : record.name ?? null;
-  const raw = JSON.stringify({ v: 4, schema: RECORD_SCHEMA, name, ...record, ...(name ? { name } : {}) });
+  // (A split's record is named as such, so storage warnings tell it from its file's.)
+  const name = studyKey === info().key ? (info().recordName ?? info().name) : record.name ?? null;
+  const raw = JSON.stringify({ v: 4, schema: schemaFor(studyKey), name, ...record, ...(name ? { name } : {}) });
   const ok = writeStore(recordKey(studyKey), raw, studyKey === info().key ? "logs" : `logs of ${studyKey}`, { raw: true });
   if (ok) {
     recordCache.set(studyKey, { raw, legacy: readRaw(legacyKey(studyKey, "exposures")), v3: readRaw(legacyKey(studyKey, "logs:v3")), aside: readRaw(asideKey(studyKey)), record, trusted: true });
@@ -945,7 +960,7 @@ const asideKey = (studyKey) => `patworks-online:${studyKey}:held:v4`;
 function newerRecordStored(studyKey) {
   try {
     const schema = JSON.parse(readRaw(recordKey(studyKey)) ?? "null")?.schema;
-    return Number.isSafeInteger(schema) && schema > RECORD_SCHEMA;
+    return Number.isSafeInteger(schema) && schema > schemaFor(studyKey);
   } catch {
     return false;
   }
@@ -954,7 +969,7 @@ function keepAside(record, studyKey) {
   const aside = readJson(asideKey(studyKey)) ?? {};
   const exposures = mergeLogs(aside.exposures, record.exposures.filter(isOwn));
   const curation = mergeCurationLogs(aside.curation, record.curation.filter(isOwn));
-  return writeStore(asideKey(studyKey), JSON.stringify({ v: 4, schema: RECORD_SCHEMA, exposures, curation }), "logs", { raw: true });
+  return writeStore(asideKey(studyKey), JSON.stringify({ v: 4, schema: schemaFor(studyKey), exposures, curation }), "logs", { raw: true });
 }
 
 /**
@@ -1318,7 +1333,8 @@ function summarised(held, studyKey, fileName, keepCopied, at, { downloaded = fal
   return {
     ...held, generation: held.generation + 1, resetAt: at,
     exposures: [...(keepCopied ? held.exposures.filter((e) => !isOwn(e)) : []), ...(blindSummary ? [blindSummary] : [])],
-    curation: [...(keepCopied ? held.curation.filter((e) => !isOwn(e)) : []), curationSummary],
+    // This browser's split entries stay as they are: they say which split is in use (see the split section).
+    curation: [...(keepCopied ? held.curation.filter((e) => !isOwn(e)) : []), ...ownCuration.filter((e) => e.split), curationSummary],
   };
 }
 
@@ -1599,7 +1615,7 @@ function logCsv(which) {
           const summary = e.action === "summary";
           return [
             i + 1, e.at, e.action,
-            csvCell(summary ? curationLogText(e, shortTime) : e.id ?? `${e.range[0]}-${e.range[1]}`),
+            csvCell(summary ? curationLogText(e, shortTime) : e.split ? splitSubject(e) : e.id ?? `${e.range[0]}-${e.range[1]}`),
             csvCell(e.reason), e.testSeen ? "1" : "0",
             // A summary's file is where the entries it covers are kept; another entry's, the file whose opening made the change.
             summary ? "" : csvCell(e.file ?? ""), summary ? csvCell(e.file ?? "") : "",
@@ -1614,7 +1630,8 @@ function downloadLog(which) {
 
 // ---------------------------------------------------------------- curation
 
-const CURATION_ACTIONS = new Set(["excluded", "restored", "variables excluded", "variables restored", "summary"]);
+// "split applied" and "split left" are kept only in the record of a split chosen in the page (see the split section).
+const CURATION_ACTIONS = new Set(["excluded", "restored", "variables excluded", "variables restored", "summary", "split applied", "split left"]);
 const MAX_REASON = 200;
 /** Free text from a person or a file: one line, no control characters, at most 200 characters. */
 const cleanReason = (text) =>
@@ -1642,6 +1659,16 @@ function cleanCurationEntry(entry) {
     }
     clean.ranges = cleanRanges(entry.ranges);
     clean.covers = { seq: covers.seq, count: covers.count };
+  } else if (action.startsWith("split")) {
+    // The split itself (method, options, test ids), and for "split left" what replaced it.
+    const split = cleanSplit(entry.split);
+    if (!split) return null;
+    clean.split = split;
+    if (typeof entry.to === "string" && entry.to) clean.to = cleanReason(entry.to);
+    // How many distinct splits of the file this browser had previewed when it applied this one.
+    if (Number.isSafeInteger(entry.previewed) && entry.previewed >= 0) clean.previewed = entry.previewed;
+    // Chosen (or left) after an earlier split of the file, without test results seen: their results may have been seen.
+    if (entry.chosenAgain === true) clean.chosenAgain = true;
   } else if (action.startsWith("variables")) {
     if (!isRange(entry.range)) return null;
     clean.range = [Math.min(...entry.range), Math.max(...entry.range)];
@@ -1974,6 +2001,7 @@ function curationFromStorage(before = curationKey(state.excluded, state.excluded
 
 /** "C12 excluded (“drift”), 12/17/26, 11:26; test results had been seen", with where it came from. */
 function curationLogText(entry, time) {
+  if (entry.split) return splitLogText(entry, time);
   if (entry.action === "summary") {
     const ids = entry.excluded.map((e) => e.id);
     const now = [...(ids.length ? [`${idList(ids)} excluded`] : []), ...entry.ranges.map(([a, b]) => `${axisRange(a, b)} excluded`)];
@@ -2481,11 +2509,14 @@ function cvCode(shown = displayed()) {
 function dataCode(shown, excludedIds) {
   const curated = excludedIds.length > 0;
   const plan = info().plan;
-  const source = info().bundled
-    ? [`const data = (await pw.datasets.load("beer")).window(${shown.from}, ${shown.to});`]
-    : plan
-      ? spectraCode(plan, shown)
-      : [`const data = pw.datasets.fromCSV(files[${JSON.stringify(info().fileName)}]).window(${shown.from}, ${shown.to});`];
+  const source = splitSource(
+    info().bundled
+      ? [`const data = (await pw.datasets.load("beer")).window(${shown.from}, ${shown.to});`]
+      : plan
+        ? spectraCode(plan, shown)
+        : [`const data = pw.datasets.fromCSV(files[${JSON.stringify(info().fileName)}]).window(${shown.from}, ${shown.to});`],
+    shown,
+  );
   const needs = info().bundled
     ? []
     : plan
@@ -2773,6 +2804,8 @@ function currentRecipe() {
     validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} ${shown.model === "pcr" ? "PC" : "LV"}` : "fixed by hand" },
   });
   recipe.study = studyRecord();
+  // A split chosen in the page: how, and its test ids (the file's roles otherwise).
+  if (info().split) recipe.selection.split = splitRecord();
   if (ids.length || ranges) {
     // Calibration rows left out (predicted as new samples) and the variables
     // excluded inside the window (the RangeSelector step keeps the rest).
@@ -2950,11 +2983,12 @@ function selectById(id) {
 const ANALYSIS_SCHEMA = "patworks.analysis";
 // Saved analyses of version 4 and later name, in `requires`, every feature
 // they need beyond version 3 ("later-preprocessing": the spike filters,
-// linear baseline, normalisations, Whittaker and moving mean). A page opens
+// linear baseline, normalisations, Whittaker and moving mean; "split": a
+// calibration/test split chosen in the page). A page opens
 // such a file only if it knows every name: an earlier build (an offline copy
 // on an iPad, say) refuses a file from a later one rather than fitting
 // another model.
-const KNOWN_FEATURES = new Set(["later-preprocessing", "classes"]);
+const KNOWN_FEATURES = new Set(["later-preprocessing", "split", "classes"]);
 
 /** The study a saved analysis or recipe was made from: its name, SHA-256 and, for a set of files, their names. */
 const studyRecord = () => ({ name: info().name, sha256: info().digest, ...(info().files ? { files: info().files } : {}) });
@@ -2978,12 +3012,13 @@ function analysisFile() {
   const beyond = (shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess);
   // Version 4 when the chain uses a step the first preprocessing card did
   // not have (spike filters, linear baseline, normalisations, Whittaker,
-  // moving mean), or the model is PLS-DA: a page without them would not
-  // read the token or would fit a regression model instead, so it must
-  // refuse the file. Version 4 is a container: each of these is optional.
+  // moving mean), when the calibration/test split was chosen in the page,
+  // or when the model is PLS-DA: a page without them would fit another
+  // chain, the file's roles or a regression model, so it must refuse the
+  // file (`requires` names what it needs; each feature is optional).
   const laterSteps = !isFirstCardToken(shown.preprocess);
   const classifier = shown.model === "plsda";
-  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(classifier ? ["classes"] : [])];
+  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : []), ...(classifier ? ["classes"] : [])];
   return {
     schema: ANALYSIS_SCHEMA,
     version: requires.length ? 4 : beyond ? 3 : curated ? 2 : 1,
@@ -2992,6 +3027,7 @@ function analysisFile() {
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
+    ...(info().split ? { split: splitRecord() } : {}),
     settings: {
       preprocess: shown.preprocess,
       model: shown.model ?? "pls",
@@ -3081,7 +3117,8 @@ async function openAnalysis(file) {
     return;
   }
   // Version 2 adds curation (exclusions), version 3 the preprocessing card's
-  // steps and PCR, version 4 its later steps or PLS-DA (each optional); version 1 files open as always.
+  // steps and PCR, version 4 its later steps, a split chosen in the page or
+  // PLS-DA (checked below); version 1 files open as always.
   if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
@@ -3102,6 +3139,12 @@ async function openAnalysis(file) {
       saved.study?.name && saved.study.name !== info().name
         ? `${file.name} was made from ${saved.study.name}; open ${Array.isArray(saved.study.files) && saved.study.files.length > 1 ? "those files together" : "that"} with Open spectra… (or go back to beer) first.`
         : `${file.name} was made from a different revision of the ${saved.study?.name ?? "?"} data; not opened.`;
+    return;
+  }
+  // The file's calibration/test split must be the one on screen (see the split section).
+  const splitProblem = splitFileProblem(saved, file.name);
+  if (splitProblem) {
+    status.textContent = splitProblem;
     return;
   }
   // The file's logs are history from elsewhere: added beside this browser's
@@ -3194,6 +3237,12 @@ async function openAnalysis(file) {
     showTest: (v) => typeof v === "boolean",
     classes: classesUsable,
   };
+  // PLS-DA and classes exist only from version 4 on (with "classes" required):
+  // a file of version 1 to 3 that carries them is not one this page wrote.
+  if (saved.version < 4 && (s.model === "plsda" || Object.hasOwn(s, "classes"))) {
+    status.textContent = `${file.name} is not a saved analysis of a version this page reads: PLS-DA and classes are saved as version 4.`;
+    return;
+  }
   // From version 4 on, a model or preprocessing this page cannot read refuses
   // the file: fitting another one in their place would misreport it.
   if (saved.version >= 4) {
@@ -3706,6 +3755,10 @@ async function runCode() {
       }
       fitted.dispose();
     }
+    // A split chosen in the page: selectSamples, called as the code shows, gives its test ids again.
+    const split = info().split;
+    const splitAgain = split ? await splitSelection(split, split.base.dataset) : null;
+    const splitSame = !split || (JSON.stringify(splitAgain.testIds) === JSON.stringify(split.testIds) && JSON.stringify(study.test.ids) === JSON.stringify(split.testIds));
     const elapsed = performance.now() - start;
     if (shown !== result) return; // the settings changed meanwhile
     let worst = 0;
@@ -3723,10 +3776,10 @@ async function runCode() {
       compare(Float64Array.from(evaluation.rows, (row) => row.predicted), shown.pls.predicted[lv - 1]);
       compare([evaluation.rmse], [shown.pls.rmsep[lv - 1]]);
     }
-    const ok = worst <= 1e-9;
+    const ok = worst <= 1e-9 && splitSame;
     status.className = `code-status ${ok ? "ok" : "fail"}`;
     status.textContent =
-      `${ok ? "Same results" : "Different results"}: ${cv.predictions.values.length} cross-validation` +
+      `${ok ? "Same results" : "Different results"}: ${split ? `${splitSame ? "the same" : "another"} split from selectSamples (${split.testIds.length} test), ` : ""}${cv.predictions.values.length} cross-validation` +
       `${excludedPredictions ? `, ${excludedPredictions.values.length} excluded` : ""}` +
       `${evaluation ? ` and ${evaluation.n} test` : ""} predictions, ` +
       `largest difference from the plots ${withUnit(worst.toExponential(1))}. RMSECV ${cv.rmse.toFixed(4)}` +
@@ -3921,6 +3974,7 @@ function finishUpdate() {
   renderAll();
   diagnosticsCard?.update();
   modelChecks?.refresh();
+  splitShown();
   transferCard?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
@@ -5277,23 +5331,27 @@ function rememberStudy() {
 
 /** Is beer's test set hidden, whichever study is on screen? */
 function beerHidden() {
-  if (info().bundled) return testHidden();
-  const record = studyRecords.get("beer") ?? readStoreFor("beer");
-  return Boolean(record?.blind && !record?.revealed);
+  return hiddenBeerKeys().length > 0;
 }
+/** Beer's records whose test set is blind: its own (Appendix A2's) and that of the split chosen for it in the page, if any. */
+const hiddenBeerKeys = () => ["beer", activeSplit("beer")?.key].filter((key) => key && recordHidden(key));
 
-/** Log against beer while another study is on screen (a script can read beer). */
-function logToBeer(how) {
+/**
+ * Log against a study not on screen (beer, or the file of a split on screen):
+ * a script can read its test references.
+ */
+function logToBeer(how, key = "beer") {
   if (outdated) return;
-  const stored = readRecord("beer");
-  const memory = studyRecords.get("beer");
+  const stored = readRecord(key);
+  const memory = studyRecords.get(key);
   const held = mergeLogs(memory?.exposures, stored?.exposures);
-  const entry = signEntry({ at: new Date().toISOString(), seq: nextSeq(held), how, model: "beer, not on screen", key: "beer:offscreen" }, { studyKey: "beer" });
+  const what = key === "beer" ? "beer" : isSplitKey(key) ? (stored?.name ?? "a split chosen in the page") : (stored?.name ?? info().name);
+  const entry = signEntry({ at: new Date().toISOString(), seq: nextSeq(held), how, model: `${what}, not on screen`, key: key === "beer" ? "beer:offscreen" : `${key}:offscreen`.slice(0, 300) }, { studyKey: key });
   const blind = memory?.blind ?? stored?.blind ?? false;
   const revealed = memory?.revealed ?? stored?.revealed ?? false;
   const record = { generation: stored?.generation ?? 0, resetAt: stored?.resetAt ?? null, audit: true, blind, revealed, exposures: mergeLogs(held, [entry]), curation: stored?.curation ?? [] };
-  studyRecords.set("beer", { ...(memory ?? {}), blind, revealed, audit: true, exposures: record.exposures });
-  writeRecord(record, "beer");
+  studyRecords.set(key, { ...(memory ?? {}), blind, revealed, audit: true, exposures: record.exposures });
+  writeRecord(record, key);
 }
 
 /** Placeholders while a new study is fitted: nothing of the previous one stays. */
@@ -5378,23 +5436,32 @@ function setStudyText() {
 }
 
 /** Show another study: reset the settings, restore its stored state, refit. */
-async function switchStudy(next, dataset, nextInfo) {
+async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
+  // A file whose split was chosen in this page opens with that split (the latest of its split entries).
+  const resumed = activeSplitStudy({ study: next, dataset, info: nextInfo });
+  if (resumed) ({ study: next, dataset, info: nextInfo } = resumed);
   rememberStudy();
   study = next;
   study.info = nextInfo;
   studyDataset = dataset;
   result = null;
   hover = null;
-  Object.assign(state, {
-    from: study.axis[0],
-    to: study.axis[study.axis.length - 1],
-    lv: "auto",
-    selected: null,
-    pcX: 1,
-    pcY: 2,
-    view: "raw",
-    showTest: true,
-  });
+  // `keep`: the same file with other roles (a split chosen or left in the page) keeps the model's settings.
+  Object.assign(
+    state,
+    keep
+      ? { selected: null }
+      : {
+          from: study.axis[0],
+          to: study.axis[study.axis.length - 1],
+          lv: "auto",
+          selected: null,
+          pcX: 1,
+          pcY: 2,
+          view: "raw",
+          showTest: true,
+        },
+  );
   const stored = readStore();
   const record = studyRecords.get(nextInfo.key);
   state.exposures = mergeLogs(record?.exposures, stored?.exposures);
@@ -5915,7 +5982,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 8;
+const OFFLINE_PROTOCOL = 9;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -5959,6 +6026,672 @@ async function registerOffline() {
   } catch {
     status.textContent = "";
   }
+}
+
+// ---------------------------------------------------------------- calibration/test split (split-card.js)
+//
+// A split chosen in the page (Kennard-Stone or DUPLEX, pw.selectSamples) is
+// a study of its own: the file's rows with other roles, keyed
+// `<the file's key>~split-<16 hex digits of the test ids' SHA-256>`, with its
+// own blind state and logs in its own record (`…:logs:v4` of that key). So an
+// entry about one test set never counts for another: the file's record (and
+// any other split's) is not touched, and an entry signed for one record is a
+// copied entry in any other (the study key is in every signature). The file's
+// record never holds a split entry, so a page of an earlier build, which
+// reads only that record, never sees one.
+//
+// Its record starts with a signed "split applied" entry (method, options,
+// test ids, and whether test results of the file had been seen), followed by
+// the exclusions carried over from the study on screen; leaving it (another
+// split, or Restore the file's roles) adds "split left". The split in use is
+// the latest of these entries over every split of the file (by sequence
+// number): reopening the file, Back to beer and a reload return to it. Once
+// test results of the file have been seen (on screen in this tab, or any own
+// blind-mode entry or a lock in the file's record or a split's), a change of
+// split is made only when the person confirms it, and is logged as "split
+// changed after test results were seen" in the blind-mode log of the split
+// chosen (and of the split left).
+
+const SPLIT_NAMES = { "kennard-stone": "Kennard–Stone", duplex: "DUPLEX" };
+const SPLIT_SPACES = ["file", "model", "scores"];
+const SPLIT_SEEN = "split changed after test results were seen";
+// A change of split after an earlier split of the file, with no test results seen: said so, never as seen.
+const SPLIT_AGAIN = "split chosen again after an earlier split: results may have been seen";
+const SPLIT_MAX_IDS = 100000;
+/** The first 16 hex digits of the SHA-256 of the test ids (in the file's order). */
+const splitDigest = (testIds) => hexOf(sha256Sync(new TextEncoder().encode(JSON.stringify(testIds)))).slice(0, 16);
+const splitKeyOf = (baseKey, testIds) => `${baseKey}~split-${splitDigest(testIds)}`;
+const isSplitKey = (key) => /~split-[0-9a-f]{16}$/.test(key);
+const baseKeyOf = (key) => key.replace(/~split-[0-9a-f]{16}$/, "");
+
+/**
+ * A split as logged and saved, its fields in a fixed order (they are
+ * signed), or null when malformed: method, space ("file": the spectra as in
+ * the file; "model": as the model saw them, window and preprocessing;
+ * "scores": their PCA scores), count (rows selected for calibration), the
+ * test ids (in the file's order), the rows that were not candidates (the
+ * excluded ones), scale, and for "model" and "scores" the preprocessing,
+ * window and kept variable ranges; for "scores" components and solver.
+ */
+function cleanSplit(split) {
+  if (!split || typeof split !== "object") return null;
+  const ids = (list) =>
+    Array.isArray(list) && list.length <= SPLIT_MAX_IDS && list.every((id) => typeof id === "string" && id && id.length <= MAX_ID) && new Set(list).size === list.length ? list.slice() : null;
+  const testIds = ids(split.testIds);
+  const notCandidates = ids(split.notCandidates ?? []);
+  if (!testIds?.length || !notCandidates || !Object.hasOwn(SPLIT_NAMES, split.method) || !SPLIT_SPACES.includes(split.space)) return null;
+  if (!Number.isSafeInteger(split.count) || split.count < 1 || notCandidates.some((id) => testIds.includes(id))) return null;
+  const out = { method: split.method, space: split.space, count: split.count, testIds, notCandidates, scale: split.scale === true };
+  if (split.space !== "file") {
+    if (!isPreprocessToken(split.preprocess) || !Number.isFinite(split.from) || !Number.isFinite(split.to)) return null;
+    if (split.ranges !== null && split.ranges !== undefined && !(Array.isArray(split.ranges) && split.ranges.every(isRange))) return null;
+    Object.assign(out, { preprocess: canonicalPreprocess(split.preprocess), from: split.from, to: split.to, ranges: split.ranges ? cleanRanges(split.ranges) : null });
+  }
+  if (split.space === "scores") {
+    if (!Number.isInteger(split.components) || split.components < 1 || split.components > 50 || !["auto", "full"].includes(split.solver)) return null;
+    Object.assign(out, { components: split.components, solver: split.solver });
+  }
+  return out;
+}
+
+/** "DUPLEX on the spectra as the model saw them (SNV, 400–2250 nm), 15 test of 60 candidates". */
+function splitWords(split) {
+  const model = () => `${describePreprocess(split.preprocess)}, ${axisRange(split.from, split.to)}${split.ranges ? ", without excluded variables" : ""}`;
+  const space =
+    split.space === "file"
+      ? "the spectra as in the file"
+      : split.space === "model"
+        ? `the spectra as the model saw them (${model()})`
+        : `${split.components} PCA scores (${split.solver === "full" ? "full SVD" : "auto solver"}) of the spectra as the model saw them (${model()})`;
+  return `${SPLIT_NAMES[split.method]} on ${space}${split.scale ? ", each variable scaled" : ""}, ${split.testIds.length} test of ${split.count + split.testIds.length} candidates`;
+}
+function splitLogText(entry, time) {
+  const what =
+    entry.action === "split applied"
+      ? `Split applied: ${splitWords(entry.split)}; test ${idList(entry.split.testIds, `rows`)}`
+      : `Split left${entry.to ? ` for ${entry.to}` : ""}: ${SPLIT_NAMES[entry.split.method]}, ${entry.split.testIds.length} test`;
+  const previewed = entry.previewed > 1 ? `; ${entry.previewed} splits previewed` : "";
+  const late = entry.testSeen ? "; test results had been seen" : entry.chosenAgain ? `; ${SPLIT_AGAIN}` : "";
+  return `${what}${quoted(entry.reason)}${entry.file ? ` by opening ${entry.file}` : ""}, ${time(entry.at)}${previewed}${late}${provenanceText(entry)}`;
+}
+/** The subject column of the curation log's CSV for a split entry. */
+const splitSubject = (entry) => `${entry.split.method} split, ${entry.split.testIds.length} test (${splitDigest(entry.split.testIds)})${entry.to ? `, left for ${entry.to}` : ""}`;
+
+/** The split on screen as saved files, recipes and checks give it. */
+function splitRecord() {
+  const split = info().split;
+  return {
+    ...cleanSplit(split), chosenIn: "page", key: split.key, appliedAt: split.appliedAt, afterTestResultsSeen: split.testSeen, chosenAgain: split.chosenAgain, previewed: split.previewed,
+    ...(split.file ? { byOpening: split.file } : {}),
+  };
+}
+
+/** The file on screen with its own roles: { study, dataset, info }. */
+const splitBase = () => info().split?.base ?? { study, dataset: studyDataset, info: info() };
+
+/** The selectSamples call of a split: its dataset, options, and both as code (`file` is the file's dataset there). */
+function splitCall(split, file) {
+  const preprocessed = split.space !== "file";
+  const steps = preprocessed ? apiSteps(split.preprocess, split.ranges) : [];
+  const included = split.notCandidates.length ? file.ids.filter((id) => !split.notCandidates.includes(id)) : null;
+  const options = {
+    count: split.count,
+    method: split.method,
+    ...(steps.length ? { steps: steps.map((s) => s.step()) } : {}),
+    ...(split.space === "scores" ? { on: "scores", components: split.components, solver: split.solver } : {}),
+    ...(split.scale ? { scale: true } : {}),
+    ...(included ? { included } : {}),
+  };
+  const code =
+    `{ count: ${split.count}, method: "${split.method}"${steps.length ? `, steps: [${steps.map((s) => s.code).join(", ")}]` : ""}` +
+    `${split.space === "scores" ? `, on: "scores", components: ${split.components}, solver: "${split.solver}"` : ""}${split.scale ? ", scale: true" : ""}` +
+    `${included ? `, included: file.ids.filter((id) => !${JSON.stringify(split.notCandidates)}.includes(id))` : ""} }`;
+  return { data: preprocessed ? file.window(split.from, split.to) : file, dataCode: preprocessed ? `file.window(${split.from}, ${split.to})` : "file", options, code };
+}
+/** pw.selectSamples for a split's options (its test ids are not used). */
+function splitSelection(split, file) {
+  const { data, options } = splitCall(split, file);
+  return pw.selectSamples(data, options);
+}
+
+/** The generated code's source lines with the split: selectSamples, checked against the logged test ids, then assignRoles. */
+function splitSource(source, shown) {
+  const split = info().split;
+  const match = split && /^const data = ([\s\S]*)\.window\(([^()]*)\);$/.exec(source[source.length - 1]);
+  if (!match) return source;
+  const call = splitCall(split, split.base.dataset);
+  return [
+    ...source.slice(0, -1),
+    `const file = ${match[1]};`,
+    `// The calibration/test split chosen in this page, not the file's roles: ${oneLine(splitWords(split))}.`,
+    `// selectSamples measures distances between spectra (or their PCA scores) only; the reference values play no part.`,
+    ...(split.method === "kennard-stone" ? [`// Kennard-Stone puts the extreme rows in calibration, so the test rows are interior and the test error is optimistic.`] : []),
+    `const testIds = ${JSON.stringify(split.testIds)};`,
+    `const split = await pw.selectSamples(${call.dataCode}, ${call.code});`,
+    `if (JSON.stringify(split.testIds) !== JSON.stringify(testIds)) throw new Error("selectSamples gives another split than the one chosen in the page.");`,
+    `const data = file.assignRoles({ ids: file.ids.filter((id) => !testIds.includes(id)), testIds }).window(${match[2]});`,
+  ];
+}
+
+/**
+ * The file with a split's roles: test ids to test, every other row
+ * calibration (also an excluded row that the file calls test). Null when the
+ * split does not fit the file.
+ */
+function splitStudy(base, split, meta = {}) {
+  const ids = base.dataset.ids;
+  const known = new Set(ids);
+  if (!split || [...split.testIds, ...split.notCandidates].some((id) => !known.has(id))) return null;
+  if (ids.length - split.notCandidates.length - split.testIds.length !== split.count) return null;
+  const test = new Set(split.testIds);
+  const testIds = ids.filter((id) => test.has(id));
+  if (JSON.stringify(testIds) !== JSON.stringify(split.testIds)) return null;
+  const dataset = base.dataset.assignRoles({ ids: ids.filter((id) => !test.has(id)), testIds });
+  const key = splitKeyOf(base.info.key, testIds);
+  const next = studyFromDataset(dataset);
+  return {
+    study: next,
+    dataset,
+    info: {
+      ...base.info,
+      key,
+      // The record's name, so storage warnings (of any build) tell it from the file's.
+      recordName: `${base.info.name}, split chosen in the page (${SPLIT_NAMES[split.method]}, ${testIds.length} test)`,
+      split: { ...split, key, baseKey: base.info.key, appliedAt: meta.at ?? null, testSeen: meta.testSeen === true, chosenAgain: meta.chosenAgain === true, previewed: meta.previewed ?? 0, file: meta.file ?? null, base },
+    },
+  };
+}
+
+// Studies whose test results this tab has shown (blind mode off, or unlocked);
+// kept in storage too (the file's split notes), so a reload or another tab knows.
+const seenKeys = new Set();
+
+/**
+ * A file's split notes, beside its records (`…:split-notes:v1`; no page of an
+ * earlier build reads them): markers that test results of the file (or of one
+ * of its splits) were shown on screen, and the distinct splits previewed.
+ * Each is signed (an HMAC under this browser's secret) when the browser has
+ * one; a "shown" note does not make the secret (a page only looked at makes
+ * none). A note can only make the page more cautious (seen; more previews),
+ * so every well-formed note counts, signed or not. Writes are unions.
+ */
+const notesKey = (baseKey) => `patworks-online:${baseKey}:split-notes:v1`;
+const noteMac = (baseKey, kind, value, at, keyBytes) => hmacHex(JSON.stringify(["split-note", baseKey, kind, value, at]), keyBytes);
+function readNotes(baseKey) {
+  const raw = readJson(notesKey(baseKey)) ?? {};
+  const valid = (list) => (Array.isArray(list) ? list : []).filter((n, i, all) => n && typeof n.value === "string" && n.value.length <= 300 && cleanTime(n.at) && all.findIndex((m) => m?.value === n.value) === i);
+  return { shown: valid(raw.shown), previews: valid(raw.previews) };
+}
+/** Add a note (once per value); false when it cannot be stored. */
+function addNote(baseKey, kind, value) {
+  const field = kind === "shown" ? "shown" : "previews";
+  const held = readNotes(baseKey);
+  if (held[field].some((n) => n.value === value)) return true;
+  const key = secret({ create: kind !== "shown" });
+  const at = new Date().toISOString();
+  const next = { ...held, [field]: [...held[field], { value, at, ...(key ? { mac: noteMac(baseKey, kind, value, at, key) } : {}) }] };
+  try {
+    localStorage.setItem(notesKey(baseKey), JSON.stringify(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Distinct splits of a file previewed in this browser (by their test ids). */
+const previewCount = (baseKey) => readNotes(baseKey).previews.length;
+
+/** The keys of every split of a file this browser holds (in storage, in memory, on screen). */
+function splitFamily(baseKey) {
+  const keys = new Set();
+  const add = (key) => typeof key === "string" && isSplitKey(key) && baseKeyOf(key) === baseKey && keys.add(key);
+  try {
+    for (let i = 0; i < localStorage.length; i++) add(/^patworks-online:(.+):logs:v4$/.exec(localStorage.key(i) ?? "")?.[1]);
+  } catch {
+    // no storage
+  }
+  for (const key of [...studyRecords.keys(), ...curationRecords.keys(), ...seenKeys]) add(key);
+  if (study?.info) add(info().key);
+  return [...keys];
+}
+/** This browser's own split entries of a split's record (stored, read afresh with `fresh`, and what the page holds). */
+function splitEntriesOf(key, { fresh = false } = {}) {
+  const own = (log) => (log ?? []).filter((entry) => entry.split && isOwn(entry) && splitKeyOf(baseKeyOf(key), entry.split.testIds) === key);
+  const held = study?.info?.key === key ? state.curationLog : curationRecords.get(key)?.log;
+  return mergeCurationLogs(own(readRecord(key, { fresh })?.curation), own(held));
+}
+/** The latest own split entry over a file's splits ({ key, entry }), or null. */
+function latestSplitEntry(baseKey, options) {
+  let latest = null;
+  for (const key of splitFamily(baseKey)) for (const entry of splitEntriesOf(key, options)) if (!latest || byOrder(latest.entry, entry) < 0) latest = { key, entry };
+  return latest;
+}
+/** The split in use for a file: the latest own split entry over its splits, if it applies one. */
+function activeSplit(baseKey, options) {
+  const latest = latestSplitEntry(baseKey, options);
+  return latest?.entry.action === "split applied" ? latest : null;
+}
+/** Has this file had a split chosen in this browser before (whose results may have been seen)? */
+const splitBefore = (baseKey) => splitFamily(baseKey).some((key) => splitEntriesOf(key).some((entry) => entry.action === "split applied"));
+/** Is the split in use (in storage, read afresh) the one on screen? A tab whose split was changed in another tab is stale. */
+const splitInUseHere = () => (activeSplit(splitBase().info.key, { fresh: true })?.key ?? splitBase().info.key) === info().key;
+/** A file (with its own roles) as the split in use for it, or null. */
+function activeSplitStudy(base) {
+  if (base.info.split || isSplitKey(base.info.key)) return null;
+  // While the file's own test set is blind, its split is not resumed (it would show the references of the
+  // file's test rows, as B1 refuses): the file's roles are shown, and the card says the split waits.
+  if (fileRecordHidden(base.info.key)) return null;
+  const active = activeSplit(base.info.key);
+  const next = active && splitStudy(base, active.entry.split, { at: active.entry.at, testSeen: active.entry.testSeen, chosenAgain: active.entry.chosenAgain, previewed: active.entry.previewed, file: active.entry.file });
+  return next?.info.key === active?.key ? next : null;
+}
+/** Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record. */
+function fileRecordHidden(baseKey) {
+  const record = study?.info?.key === baseKey && result ? { blind: state.blind, revealed: state.revealed } : (studyRecords.get(baseKey) ?? readRecord(baseKey));
+  return Boolean(record?.blind && !record?.revealed);
+}
+/** A sequence number after every own curation entry of the file and its splits. */
+function familyNextSeq(baseKey) {
+  const keys = [baseKey, ...splitFamily(baseKey)];
+  return nextSeq(...keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log]));
+}
+
+/**
+ * Have test results of this file been seen, with any of its roles: on screen
+ * now, a signed "shown" note (written the first time they were on screen, in
+ * any tab, kept across reloads), or this browser's own blind-mode entries or
+ * a lock in the file's record or a split's? Copied entries never count.
+ */
+function familySeen() {
+  if (!study?.info) return false;
+  if (testSeen() || seenKeys.has(info().key)) return true;
+  const baseKey = splitBase().info.key;
+  if (readNotes(baseKey).shown.length) return true;
+  return [baseKey, ...splitFamily(baseKey)].some((key) => {
+    const record = readRecord(key);
+    return seenKeys.has(key) || record?.revealed === true || ownExposures(record?.exposures ?? []).length > 0 || ownExposures(studyRecords.get(key)?.exposures ?? []).length > 0;
+  });
+}
+/**
+ * Is a change of split now one made after (possibly) seeing test results?
+ * Yes once test results were seen, and for every change after the file's
+ * first split chosen here (the earlier split's results may have been seen).
+ */
+const splitLate = () => familySeen() || splitBefore(splitBase().info.key);
+
+/** Is a study's test set blind (hidden until locked)? From the page for the study on screen, else from its record. */
+function recordHidden(key) {
+  if (key === info().key) return hasTest() && testHidden();
+  const record = studyRecords.get(key) ?? readRecord(key);
+  return Boolean(record?.blind && !record?.revealed);
+}
+
+/** After every redraw: what was shown (noted, signed, for reloads and other tabs), the line, the banner, the card. */
+function splitShown() {
+  if (result && hasTest() && !testHidden()) {
+    seenKeys.add(info().key);
+    if (!outdated) addNote(splitBase().info.key, "shown", info().key);
+  }
+  updateSplitLine();
+  const banner = $("split-banner");
+  if (banner) {
+    banner.hidden = !info().split;
+    if (info().split) {
+      const text = info().bundled
+        ? "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number below is of this split."
+        : `This is a split of ${info().name} chosen in this page, not the file's roles: every number below is of this split.`;
+      // Written only when it changes (the banner is a live region: a redraw must not announce it again).
+      if ($("split-banner-text").textContent !== text) $("split-banner-text").textContent = text;
+    }
+  }
+  splitCard?.refresh();
+}
+
+/**
+ * Which roles are in use, always shown: briefly on the card's button (among
+ * the file actions), in full at the top of the card. A split chosen after test
+ * results had been seen (or, on the file's roles, splits tried after) is
+ * said in red in both.
+ */
+function updateSplitLine() {
+  const line = $("split-line");
+  if (!line || !study?.info) return;
+  const split = info().split;
+  const base = splitBase();
+  const [nCal, nTest] = [base.study.cal.ids.length, base.study.test.ids.length];
+  let brief;
+  let full;
+  let late = false;
+  let again = false;
+  if (split) {
+    brief = `${SPLIT_NAMES[split.method]}, ${split.testIds.length} test, chosen here`;
+    full = `Chosen in this page, not the file's roles: ${splitWords(split)}${split.appliedAt ? `, ${shortTime(split.appliedAt)}` : ""}.`;
+    late = split.testSeen;
+    again = !late && split.chosenAgain;
+    if (split.previewed > 1) full += ` ${split.previewed} splits of this file had been previewed before it was applied.`;
+  } else {
+    brief = nTest ? `the file's, ${nCal} / ${nTest}` : `no test set (${nCal} calibration)`;
+    full = nTest ? `As in the file: ${nCal} calibration, ${nTest} test${info().bundled ? " (the published split, Appendix A2)" : ""}.` : `The file assigns no test set: all ${nCal} ${info().nouns} are calibration.`;
+    const history = splitFamily(base.info.key).flatMap(splitEntriesOf).sort(byOrder);
+    if (history.length) {
+      const applied = history.filter((entry) => entry.action === "split applied").length;
+      late = history.some((entry) => entry.testSeen);
+      again = !late;
+      // A split still in use for the file but not shown: the file's own test set is blind (see activeSplitStudy).
+      const waiting = activeSplit(base.info.key);
+      const what = waiting && `A split chosen here (${SPLIT_NAMES[waiting.entry.split.method]}, ${waiting.entry.split.testIds.length} test) is in use for this file but not shown`;
+      full += waiting
+        ? fileRecordHidden(base.info.key)
+          ? ` ${what} while the file's own test set is blind: lock and show test results (or switch blind mode off) to return to it.`
+          : ` ${what}: it was chosen in another tab; reload to return to it.`
+        : ` ${applied} split${applied > 1 ? "s" : ""} chosen in this page before, the file's roles restored ${shortTime(history[history.length - 1].at)} (in the splits' logs).`;
+    }
+    const previewed = previewCount(base.info.key);
+    if (previewed) full += ` ${previewed} split${previewed > 1 ? "s" : ""} of this file previewed in this browser.`;
+  }
+  const warning = () => {
+    const strong = document.createElement("strong");
+    strong.className = "split-late";
+    strong.textContent = late
+      ? split
+        ? " Chosen after test results of this file had been seen (logged)."
+        : " Changed after test results had been seen (logged)."
+      : split
+        ? " Chosen again after an earlier split of this file: its results may have been seen (logged)."
+        : " Splits tried here: their results may have been seen (logged).";
+    return strong;
+  };
+  const short = document.createElement("strong");
+  short.className = "split-late";
+  const marks = [
+    ...(late ? [split ? "after seeing test results" : "splits tried after seeing test results"] : again ? [split ? "chosen again" : "splits tried"] : []),
+    ...(split?.previewed > 1 ? [`${split.previewed} splits previewed`] : []),
+  ];
+  short.textContent = marks.map((mark) => `· ${mark}`).join(" ");
+  line.replaceChildren(brief, ...(marks.length ? [" ", short] : []));
+  $("split-state").replaceChildren(full, ...(late || again ? [warning()] : []));
+}
+
+let splitBusy = false;
+const splitRefusal = (message) => ({ ok: false, message });
+const lateWhy = (seen) =>
+  seen
+    ? "test results of this file have been seen in this browser; tick the box to record that the split is changed after seeing test results."
+    : "a split of this file was chosen here before, so its results may have been seen; tick the box to record that the split is chosen again.";
+const FILE_BLIND =
+  "Not applied: the file's own test set is blind, and a split shows the references of its test rows (those it makes calibration, at once). Lock and show test results, or switch blind mode off, with the file's roles first: its blind-mode log records that. Nothing changed.";
+const SPLIT_STALE = "Not applied: the split in use was changed in another tab of this browser; reload this page to continue. Nothing changed.";
+
+/** The entries of leaving the split on screen (in its own record): "split left", and its blind-mode entry once test results were seen. */
+function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
+  const left = signEntry({ at, seq, action: "split left", reason, testSeen: seen, split: cleanSplit(from.split), to, ...(again ? { chosenAgain: true } : {}) });
+  if (!left?.mac) return null;
+  const exposure = seen
+    ? signEntry({ at, seq: nextSeq(state.exposures, readRecord()?.exposures), how: SPLIT_SEEN, model: `${capital(splitWords(from.split))}, left for ${to}`.slice(0, 300), key: `split|${splitDigest(from.split.testIds)}|left`.slice(0, 300) })
+    : null;
+  if (seen && !exposure?.mac) return null;
+  return { curation: [left], exposures: exposure ? [exposure] : [], audit: state.audit || seen };
+}
+
+/**
+ * Apply a split (from the card: { blind, reason, confirmSeen, file }). Its
+ * record is written first (its "split applied" entry, the exclusions carried
+ * over, its blind-mode entry once test results were seen, its blind state),
+ * then the split on screen, if any, is left (in its own record, ordered
+ * before), then the page shows it and fits. Refused (nothing stored) when the
+ * page is busy or outdated, when the split does not fit, when too few
+ * calibration rows would remain, when test results were seen and the person
+ * did not confirm, and when it cannot be stored.
+ */
+async function applySplit(def, { blind = true, reason = "", confirmSeen = false, file = null } = {}) {
+  if (outdated) return splitRefusal(`Not applied: ${OUTDATED}`);
+  if (!result || holdWrites || splitBusy) return splitRefusal("Not applied: the page is still computing or opening a file; try again in a moment.");
+  const split = cleanSplit(def);
+  const base = splitBase();
+  const target = split && splitStudy(base, split);
+  if (!target) return splitRefusal("Not applied: this split does not fit this file (rows it does not have, or counts that do not add up).");
+  if (target.info.key === info().key) return splitRefusal("This split is the one in use.");
+  const fileTest = base.study.test.ids;
+  if (fileTest.length === split.testIds.length && fileTest.every((id) => split.testIds.includes(id))) return splitRefusal("These are the file's own test rows: use Restore the file's roles.");
+  // Excluded rows are not candidates: the split's must be exactly those excluded now (a file's too: it cannot choose them).
+  if (JSON.stringify(excludedIdsOf(state.excluded).sort()) !== JSON.stringify(split.notCandidates.slice().sort())) {
+    return splitRefusal(
+      file
+        ? `Not applied: the split in ${file} leaves out ${split.notCandidates.length ? idList(split.notCandidates, "rows") : "no rows"} as excluded, and ${state.excluded.length ? idList(excludedIdsOf(state.excluded), "rows") : "none"} ${state.excluded.length === 1 ? "is" : "are"} excluded here. Exclude exactly those rows here first (each exclusion is logged), then open the file again.`
+        : "Not applied: the exclusions changed since the preview; preview again.",
+    );
+  }
+  // The file's own test set is blind: a split would show the references of its test rows (as calibration rows at once). Refused until they are locked and shown, or blind mode is off, which the file's own log records.
+  if (fileTest.length && recordHidden(base.info.key)) return splitRefusal(FILE_BLIND);
+  if (!splitInUseHere()) return splitRefusal(SPLIT_STALE);
+  const calibration = new Set(target.study.cal.ids);
+  const carried = state.excluded.filter((entry) => calibration.has(entry.id));
+  const rows = target.study.cal.ids.length - carried.length;
+  const minimum = Math.max(6, state.cvMethod === "loo" ? 2 : state.folds);
+  if (rows < minimum) return splitRefusal(`Not applied: it leaves ${rows} calibration rows in the model; the cross-validation needs at least ${minimum}.`);
+  // Test results seen (truly: on screen, a note, an exposure or a lock), or only a split chosen before: each said as it is.
+  const seen = familySeen();
+  const again = !seen && splitBefore(base.info.key);
+  if ((seen || again) && !confirmSeen) return splitRefusal(`Not applied: ${lateWhy(seen)}`);
+  if (!secret({ create: true })) {
+    refusedForSpace = true;
+    showStorageWarning();
+    return splitRefusal(`Not applied: ${NOT_STORED}`);
+  }
+  // This split counts as previewed (a file's split too), and the entry says how many were.
+  addNote(base.info.key, "preview", splitDigest(split.testIds));
+  const previewed = previewCount(base.info.key);
+  splitBusy = true;
+  operations++;
+  refreshBusy();
+  try {
+    const at = new Date().toISOString();
+    const from = info();
+    const leftSeq = familyNextSeq(base.info.key);
+    const words = splitWords(split);
+    const was = from.split ? `replacing ${splitWords(from.split)}` : fileTest.length ? `replacing the file's roles (${base.study.cal.ids.length} calibration, ${fileTest.length} test)` : "on a file without a test set";
+    const key = target.info.key;
+    const note = cleanReason(reason);
+    const written = await withStudyLock(key, () =>
+      writeMerged((stored) => {
+        const record = stored ?? { generation: 0, resetAt: null, audit: false, blind: false, revealed: false, exposures: [], curation: [] };
+        let seq = Math.max(leftSeq + 1, nextSeq(record.curation));
+        const entries = [signEntry({ at, seq: seq++, action: "split applied", reason: note, testSeen: seen, ...(again ? { chosenAgain: true } : {}), ...(file ? { file } : {}), split, previewed }, { studyKey: key })];
+        // The exclusions of the study on screen, carried over (each difference from this split's own log).
+        const replay = replayCuration(record.curation, target.study.cal.ids);
+        const stage = (entry) => entries.push(signEntry({ ...entry, at, seq: seq++, testSeen: seen }, { studyKey: key }));
+        for (const entry of carried) if (!replay.excluded.some((r) => r.id === entry.id)) stage({ action: "excluded", id: entry.id, reason: entry.reason });
+        for (const entry of replay.excluded) if (!carried.some((c) => c.id === entry.id)) stage({ action: "restored", id: entry.id, reason: "" });
+        for (const range of state.excludedRanges) if (!replay.excludedRanges.some((r) => sameRange(r, range))) stage({ action: "variables excluded", range, reason: "" });
+        for (const range of replay.excludedRanges) if (!state.excludedRanges.some((r) => sameRange(r, range))) stage({ action: "variables restored", range, reason: "" });
+        if (entries.some((entry) => !entry?.mac)) return null;
+        const exposure = seen
+          ? signEntry({ at, seq: nextSeq(record.exposures), how: SPLIT_SEEN, model: `${capital(words)}, ${was}`.slice(0, 300), key: `split|${splitDigest(split.testIds)}|applied`.slice(0, 300) }, { studyKey: key })
+          : null;
+        if (seen && !exposure?.mac) return null;
+        // The blind-mode log runs from the split on, so every later exposure of its test set is on record.
+        // A split applied again keeps its blind state and lock.
+        return {
+          ...record, name: target.info.recordName, audit: true, blind: stored ? record.blind : Boolean(blind), revealed: stored ? record.revealed : false,
+          exposures: exposure ? mergeLogs(record.exposures, [exposure]) : record.exposures, curation: mergeCurationLogs(record.curation, entries),
+        };
+      }, key),
+    );
+    if (!written) {
+      refusedForSpace = true;
+      showStorageWarning();
+      return splitRefusal(`Not applied: ${NOT_STORED}`);
+    }
+    const left = from.split ? await commitLogs(() => splitLeftEntries(from, leftSeq, at, seen, `another split (${SPLIT_NAMES[split.method]}, ${split.testIds.length} test)`, note, !seen)) : true;
+    // The stored record decides its blind state and logs, not this page's memory of an earlier visit.
+    studyRecords.delete(key);
+    const next = splitStudy(base, split, { at, testSeen: seen, chosenAgain: again, previewed, file });
+    await switchStudy(next.study, next.dataset, next.info, { keep: true });
+    return {
+      ok: true,
+      message:
+        `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
+        `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}`,
+    };
+  } finally {
+    splitBusy = false;
+    operations--;
+    refreshBusy();
+  }
+}
+
+/** Back to the file's own roles: "split left" in the split's record (and its blind-mode entry once test results were seen). */
+async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
+  const from = info();
+  if (!from.split) return splitRefusal("The file's roles are in use.");
+  if (outdated) return splitRefusal(`Not restored: ${OUTDATED}`);
+  if (!result || holdWrites || splitBusy) return splitRefusal("Not restored: the page is still computing or opening a file; try again in a moment.");
+  if (!splitInUseHere()) return splitRefusal(SPLIT_STALE.replace("Not applied", "Not restored"));
+  // Leaving a split is always a change after one: logged as seen only when results were seen.
+  const seen = familySeen();
+  if (!confirmSeen) return splitRefusal(`Not restored: ${lateWhy(seen)}`);
+  if (!secret({ create: true })) return splitRefusal(`Not restored: ${NOT_STORED}`);
+  splitBusy = true;
+  operations++;
+  refreshBusy();
+  try {
+    const base = from.split.base;
+    let stale = false;
+    // In the lock: the split in use must still be this one (another tab may have changed it meanwhile).
+    const ok = await commitLogs(() => ((stale = !splitInUseHere()) ? null : splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason), !seen)));
+    if (!ok) return splitRefusal(stale ? SPLIT_STALE.replace("Not applied", "Not restored") : `Not restored: ${notStored()}`);
+    await switchStudy(base.study, base.dataset, base.info, { keep: true });
+    return { ok: true, message: `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.` };
+  } finally {
+    splitBusy = false;
+    operations--;
+    refreshBusy();
+  }
+}
+
+/**
+ * Why a saved analysis cannot open on the roles on screen, or "". A file
+ * names its split (version 4 or later; such a file may also have none) or
+ * has the file's roles: it opens only on the same roles. A split the page
+ * does not show is offered in the card, once selectSamples gives its test
+ * ids again here.
+ */
+function splitFileProblem(saved, name) {
+  const fileSplit = saved.split === undefined ? null : cleanSplit(saved.split);
+  // A split only from version 4 on (a page that reads only 1-3 refuses such a file); a malformed one is refused.
+  if ((saved.split !== undefined && !fileSplit) || (fileSplit && !(saved.version >= 4))) return `${name} is not a saved analysis of a version this page reads.`;
+  // A split must be named in `requires` (and named only with a split): a file that does not say so is refused, not opened without it.
+  const named = Array.isArray(saved.requires) && saved.requires.includes("split");
+  if (Boolean(fileSplit) !== named) return `${name} was not opened: ${fileSplit ? "it carries a split but does not list it among what it requires" : "it requires a split but carries none"}. Nothing changed.`;
+  const here = info().split;
+  if (!fileSplit) {
+    if (here) return `${name} was saved with the file's own roles, and this page uses a split chosen here (${splitWords(here)}). Restore the file's roles (under Calibration and test), then open it again. Nothing changed.`;
+    const log = Array.isArray(saved.curation?.log) ? saved.curation.log : [];
+    const exposures = Array.isArray(saved.blind?.exposures) ? saved.blind.exposures : [];
+    if (log.some((entry) => String(entry?.action).startsWith("split")) || exposures.some((entry) => entry?.how === SPLIT_SEEN)) {
+      return `${name} was not opened: its logs hold entries of a split chosen in a page, which belong to that split's own record, but it names no split. Nothing changed.`;
+    }
+    return "";
+  }
+  if (splitKeyOf(baseKeyOf(info().key), fileSplit.testIds) === info().key) return "";
+  offerFileSplit(fileSplit, name);
+  return (
+    `${name} was saved with a split chosen in the page (${splitWords(fileSplit)}), not ${here ? "the split in use" : "the file's roles"}. ` +
+    "Calibration and test (opened above the settings) now offers that split, once selectSamples has given its test rows again here; apply it, then open the file again. Nothing changed."
+  );
+}
+
+let splitCard = null;
+let splitCardLoading = null;
+/** The card's module loads when the card is first opened (or a file offers its split). */
+function loadSplitCard() {
+  if (splitCard) return Promise.resolve(splitCard);
+  splitCardLoading ??= import("./split-card.js")
+    .then(({ attachSplitCard }) => (splitCard = attachSplitCard(splitHost())))
+    .catch((error) => {
+      $("split-body").textContent = `The split card could not load (${error?.message ?? error}). Reload the page while online.`;
+      return null;
+    })
+    .finally(() => {
+      splitCardLoading = null;
+    });
+  return splitCardLoading;
+}
+/** Open or close the card (above the settings); its button stays among the file actions. */
+function showSplitCard(open) {
+  $("split-card").hidden = !open;
+  $("split-toggle").setAttribute("aria-expanded", String(open));
+  return open ? loadSplitCard() : Promise.resolve(splitCard);
+}
+function offerFileSplit(split, name) {
+  showSplitCard(true).then((card) => card?.propose(split, name));
+}
+function bindSplitCard() {
+  $("split-toggle").addEventListener("click", () => {
+    const open = $("split-card").hidden;
+    showSplitCard(open);
+    if (open) focusLater($("split-title"));
+  });
+  // The banner over a split: open the card at its Restore (which asks for the confirmation when needed).
+  $("split-banner-restore").addEventListener("click", () => {
+    // Restore needs the confirmation first (always, on a split): the focus goes to it.
+    showSplitCard(true).then(() => {
+      splitCard?.refresh();
+      focusLater($("split-seen").hidden ? $("split-restore") : $("split-confirm"));
+    });
+  });
+  updateSplitLine();
+}
+
+/** What the split card (split-card.js) reads from and does through the page. */
+function splitHost() {
+  return {
+    now: () => {
+      const shown = displayed();
+      const base = splitBase();
+      const { ranges } = shownCuration();
+      return {
+        key: info().key,
+        name: info().name,
+        noun: info().noun,
+        nouns: info().nouns,
+        bundled: Boolean(info().bundled),
+        split: info().split ? splitRecord() : null,
+        splitWords: info().split ? splitWords(info().split) : "",
+        file: { cal: base.study.cal.ids.length, test: base.study.test.ids.length, rows: base.dataset.rows, cols: base.dataset.cols },
+        excluded: excludedIdsOf(state.excluded),
+        model: { preprocess: shown.preprocess, from: shown.from, to: shown.to, ranges, text: `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${ranges ? ", without excluded variables" : ""}` },
+        minCalibration: Math.max(6, state.cvMethod === "loo" ? 2 : state.folds),
+        hidden: testHidden(),
+        // A change of split now needs the confirmation: test results seen, or a split chosen before.
+        seen: splitLate(),
+        // The stronger reason, when it is true: test results were seen (not only a split chosen before).
+        seenTrue: familySeen(),
+        resplit: splitBefore(base.info.key),
+        // The file's own test set is blind: no split until it is locked (or blind mode is off).
+        fileBlind: base.study.test.ids.length > 0 && recordHidden(base.info.key),
+        previewed: previewCount(base.info.key),
+        ready: Boolean(result) && !holdWrites && !splitBusy && !outdated,
+      };
+    },
+    select: (def) => splitSelection(def, splitBase().dataset),
+    // Every distinct proposal shown is noted (signed), and counted in the entry of the split applied.
+    previewed: (testIds) => addNote(splitBase().info.key, "preview", splitDigest(testIds)),
+    clean: cleanSplit,
+    words: (def) => splitWords(def),
+    // The page's PCA scores (the Scores plot's components) of every row on screen, by id.
+    scores: () => {
+      if (!result) return null;
+      const count = result.pca.numComponents;
+      const at = (scores, i, pc) => scores[i * count + pc - 1];
+      const points = [
+        ...study.cal.ids.map((id, i) => ({ id, x: at(result.pca.scores, i, state.pcX), y: at(result.pca.scores, i, state.pcY) })),
+        ...study.test.ids.map((id, i) => ({ id, x: at(result.pca.testScores, i, state.pcX), y: at(result.pca.testScores, i, state.pcY) })),
+      ];
+      return { pcX: state.pcX, pcY: state.pcY, points };
+    },
+    apply: applySplit,
+    restore: restoreFileRoles,
+  };
 }
 
 // ---------------------------------------------------------------- calibration transfer card (transfer-card.js)
@@ -6196,6 +6929,13 @@ async function start(saved) {
     study.info = beerInfo(studyDataset);
     beer = { study, dataset: studyDataset };
     ledeHtml = $("lede").innerHTML;
+    // Beer with a split chosen in this page starts with that split (see the split section).
+    const resumed = activeSplitStudy({ study, dataset: studyDataset, info: study.info });
+    if (resumed) {
+      study = resumed.study;
+      study.info = resumed.info;
+      studyDataset = resumed.dataset;
+    }
   } catch (error) {
     $("engine").textContent = "Not running";
     $("app").hidden = true;
@@ -6207,7 +6947,7 @@ async function start(saved) {
   }
   // A snapshot taken while another study was on screen: keep only the
   // general settings (beer is what starts).
-  if (saved?.studyKey && saved.studyKey !== "beer") {
+  if (saved?.studyKey && saved.studyKey !== info().key) {
     const keep = ["preprocess", "model", "cvMethod", "folds", "seed", "pcX", "pcY", "view", "showTest"];
     saved = Object.fromEntries(Object.entries(saved).filter(([key]) => keep.includes(key)));
   }
@@ -6234,7 +6974,7 @@ async function start(saved) {
   // Blind mode survives a reload: an address with ?blind=1 starts blind and
   // hidden; otherwise the stored state (or the session's) is restored.
   const stored = readStore();
-  generations.set("beer", stored?.generation ?? 0);
+  generations.set(info().key, stored?.generation ?? 0);
   state.exposures = mergeLogs(saved?.exposures, stored?.exposures);
   state.audit = state.audit || Boolean(stored?.audit) || ownExposures().length > 0;
   if (!new URLSearchParams(location.search).has("blind") && stored && typeof stored.blind === "boolean") {
@@ -6245,7 +6985,7 @@ async function start(saved) {
   if (new URLSearchParams(location.search).get("blind") === "1") saveExposures();
   // Curation: what is stored for beer, and the session's own if it has one.
   loadCuration();
-  if (saved?.studyKey === "beer" && Array.isArray(saved.curationLog)) {
+  if (saved?.studyKey === info().key && Array.isArray(saved.curationLog)) {
     state.curationLog = mergeCurationLogs(state.curationLog, saved.curationLog);
     Object.assign(state, replayCuration(state.curationLog));
   }
@@ -6260,6 +7000,7 @@ async function start(saved) {
     attachDiagnostics();
     bindControls();
     bindModelChecks();
+    bindSplitCard();
     bindTransfer();
     // The worker starts in the background; the first fit runs here, so the
     // page shows results without waiting for it.
@@ -6300,7 +7041,9 @@ async function start(saved) {
           logExposure("script run while blind (a script can read test results)");
           updateBlind();
         }
-        if (!info().bundled && beerHidden()) logToBeer("script run while blind (a script can read test results)");
+        // Other blind records a script can read: beer's (its own, and its split's), and the file's own under a split.
+        const offscreen = new Set([...hiddenBeerKeys(), ...(info().split && recordHidden(info().split.baseKey) ? [info().split.baseKey] : [])]);
+        for (const key of offscreen) if (key !== info().key) logToBeer("script run while blind (a script can read test results)", key);
       },
     });
     scriptCell.setText(state.script);
@@ -6314,7 +7057,9 @@ async function start(saved) {
       // While blind, the example leaves the test references empty.
       const beerSet = beer.dataset;
       const hideTests = beerHidden();
-      const example = hideTests ? new pw.Dataset({ ...beerSet, y: beerSet.y.map((v, i) => (beerSet.roles[i] === "test" ? NaN : v)) }) : beerSet;
+      // Both Appendix A2's test rows and those of beer's split chosen in the page, while one is in use.
+      const hiddenIds = new Set([...beerSet.ids.filter((_, i) => beerSet.roles[i] === "test"), ...(activeSplit("beer")?.entry.split.testIds ?? [])]);
+      const example = hideTests ? new pw.Dataset({ ...beerSet, y: beerSet.y.map((v, i) => (hiddenIds.has(beerSet.ids[i]) ? NaN : v)) }) : beerSet;
       download(hideTests ? "beer-blind.csv" : "beer.csv", pw.datasets.toCSV(example), "text/csv");
     });
   } catch (error) {
@@ -6355,6 +7100,8 @@ async function start(saved) {
     },
     // The Sample diagnostics card: what it shows, at full precision.
     diagnostics: () => diagnosticsCard?.inspect() ?? null,
+    // The split chosen in the page (null: the file's roles), and what the split card proposes.
+    split: () => ({ key: info().key, split: info().split ? splitRecord() : null, card: splitCard?.inspect() ?? null, seen: familySeen() }),
     // The numbers on screen at full precision, and the study they belong to.
     // PLS-DA: what the classification view shows, at full precision (null otherwise).
     classes: () => (classMode() ? classView.inspect() : null),
