@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 21 later, 65 ported, 24 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -47,14 +47,14 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `BlockScaler` | not yet scheduled | medium | easy |  |
 | `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
 | `ConstantBaseline` | later | low | easy |  |
-| `DirectOrthogonalization` | later | medium | moderate |  |
+| `DirectOrthogonalization` | partly ported | medium | moderate | `pw.directOrthogonalization`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); not in PLS-DA, gridSearch, permutationTest or monitoring pipelines; directions beyond the residual's rank removed as zero (PATworks: arbitrary) |
 | `EISC` | not yet scheduled | low | moderate |  |
-| `EPO` | later | high | moderate |  |
+| `EPO` | partly ported | high | moderate | `pw.epo` with `xExternal` / `externalSampleIDs` as step options (PATworks' fit metadata; no legacy `SampleIDs` fallback); pipeline step refitted on every training fold, the external spectra whole in each; not in PLS-DA, gridSearch, permutationTest or monitoring pipelines |
 | `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `FeatureModeScaler` | not yet scheduled | low | easy |  |
 | `FittedImputer` | not yet scheduled | medium | easy |  |
 | `GaussianSmoother` | not yet scheduled | low | easy |  |
-| `GLSW` | later | high | moderate | external parameter orthogonalisation family, with EPO |
+| `GLSW` | partly ported | high | moderate | `pw.glsw`, every Mode/Normalization/Center/ApplyMean; `xExternal`, `externalSampleIDs`, `xReference` as step options, grouped mode on `dataset.groups`; pipeline step refitted on every training fold; not in PLS-DA, gridSearch, permutationTest or monitoring pipelines (PATworks' BatchMonitor takes it as a template) |
 | `GroupCenter` | not yet scheduled | medium | easy |  |
 | `IModPolyBaseline` | not yet scheduled | medium | easy |  |
 | `LOWESSSmoother` | not yet scheduled | low | easy |  |
@@ -62,8 +62,8 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `ModifiedSincFilter` | later | medium | easy |  |
 | `normalizationReport` | not yet scheduled | medium | easy |  |
 | `OPLEC` | not yet scheduled | medium | moderate |  |
-| `OPLSFilter` | later | medium | easy |  |
-| `OSC` | later | medium | moderate |  |
+| `OPLSFilter` | partly ported | medium | easy | `pw.oplsFilter`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); not in PLS-DA, gridSearch, permutationTest or monitoring pipelines |
+| `OSC` | partly ported | medium | moderate | `pw.osc`, wold / sjoblom / fearn; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); not in PLS-DA, gridSearch, permutationTest or monitoring pipelines; fearn beyond min(n, p) components refused |
 | `PoissonScaler` | not yet scheduled | medium | easy |  |
 | `PQN` | not yet scheduled | medium | easy |  |
 | `PSplineSmoother` | not yet scheduled | low | easy |  |

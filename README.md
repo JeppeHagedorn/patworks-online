@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 975 kB (350 kB gzipped) and 201 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
+| How big is it? | The page starts with 577 kB of WebAssembly (216 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1036 kB (369 kB gzipped) and 210 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, the orthogonal filters, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; the orthogonal filters, measured at opt-level "s", 61 kB in the extras module and 15 kB in the start module, which resolves their options for `describe()`.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1505,6 +1505,121 @@ under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
 combination up to three windows 1.4–5 s; a backward search over 20 windows
 fits about a thousand near-full-spectrum models and takes about 40 s.
 
+## Orthogonal filters: OSC, OPLS, EPO, GLSW, DO
+
+```js
+// Filters learned from the reference values: pipeline steps, refitted on the
+// training rows of every fold by crossValidate (with those rows' references only).
+const osc = pw.pipeline(pw.osc({ numComponents: 1 }), pw.pls({ components: 4 }));  // method: "wold" (default), "sjoblom", "fearn"
+await pw.crossValidate(osc, cal, { folds: 5 });
+pw.oplsFilter({ numComponents: 2 });           // OPLS orthogonal filter (Trygg and Wold 2002)
+pw.directOrthogonalization({ numComponents: 1 });
+
+// Filters learned from measured nuisance spectra, given with the step:
+// the same samples at several temperatures (or instruments, replicate scans).
+pw.epo({ numComponents: 2, xExternal: temperatureSeries, externalSampleIDs: sampleOfEachRow });
+pw.glsw({ alpha: 0.02, mode: "grouped", xExternal: temperatureSeries, externalSampleIDs: sampleOfEachRow });
+pw.glsw({ mode: "paired", xExternal: onSecondInstrument, xReference: onFirstInstrument, applyMean: true });
+pw.glsw({ mode: "grouped" });                  // within dataset.groups of the rows it is fitted on
+pw.step("OSC", { NumComponents: 1, Method: "fearn" });  // PATworks' names work too
+
+const fitted = await pw.pipeline(pw.epo({ xExternal, externalSampleIDs }), pw.pls({ components: 4 })).fit(cal);
+fitted.filters;   // [{ kind, columns, axis, numRemoved, retainedVarianceRatio, numIterations, weights, loadings, eigenvalues, attenuations, offset, warnings }]
+fitted.warnings;  // the filters' warnings (Convergence, SingletonGroups) with PATworks' ids
+```
+
+These port `patworks.preprocessing.OSC`, `OPLSFilter`,
+`DirectOrthogonalization`, `EPO` and `GLSW` with PATworks' options
+(camelCase, or PATworks' capitalisation), defaults, validation and error
+identifiers (in `error.details.id`; `TooManyComponents` is
+`COMPONENTS_UNAVAILABLE`, a nuisance block of the wrong shape
+`SHAPE_MISMATCH`, a missing `xReference` or group `INVALID_OPTION`, the
+others `INVALID_STEP`). They run in the extras module.
+
+- **OSC** removes `numComponents` (2) components of the centred spectra
+  that are (nearly) orthogonal to the references. `"wold"` follows Wold et
+  al. (1998) as PATworks does: from the first principal component score,
+  t* = t orthogonalised to y, w from the generalised inverse of X
+  (singular values above max(max(n, p) eps, 10⁻¹²) s₁), t = X w until the
+  score changes by less than `tolerance` (10⁻⁶, `maxIterations` 500); new
+  spectra lose the same t = x w, so `transform` repeats the fit's
+  correction, and with more variables than samples it stops after two
+  passes at the y-orthogonalised first score. `"sjoblom"` keeps Sjöblom et
+  al. (1998) as published (its component is not orthogonal to y);
+  `"fearn"` (Fearn 2000) takes the leading right singular vectors of X with
+  its part along X'Y removed. A component that has not converged warns
+  `patworks:preprocessing:Convergence`.
+- **OPLSFilter** finds one orthogonal component at a time (predictive weight
+  from X'Y, orthogonal weight from the loading minus its part along it) and
+  removes it; at most min(n − 1, p) components.
+- **DirectOrthogonalization** (Andersson 1999) removes the leading principal
+  directions of the centred spectra after their least-squares fit on the
+  references, with the scores of the spectra themselves.
+- **EPO** (Roger et al. 2003) projects the main directions of `xExternal`
+  out of every spectrum, about the mean of the rows it is fitted on: with
+  `externalSampleIDs`, each sample's deviations from its own mean (samples
+  of one row dropped; when every sample has one row it warns
+  `SingletonGroups` and removes nothing), otherwise the centred block; at
+  most the directions the block supports (singular values above
+  max(size) eps(s₁)). Without `xExternal` it removes nothing, as in
+  PATworks.
+- **GLSW** (Martens et al. 2003, the PLS_Toolbox form PATworks documents)
+  shrinks each spectrum along the main directions of a nuisance covariance
+  by 1/√(1 + d/α²): `mode` `"single"` (the covariance of `xExternal`, or of
+  the fitted rows), `"paired"` (of `xExternal − xReference` row by row;
+  `applyMean` also subtracts the mean difference), `"grouped"` (the plain
+  average of the group covariances, of `xExternal` by `externalSampleIDs`
+  or of the fitted rows by `dataset.groups`); `normalization`
+  `"relative"` (variances over the largest) or `"covariance"`; `center`;
+  `numComponents` (all; `Infinity` is all). It is not centred: it scales x
+  itself.
+
+**Nothing from the held-out rows reaches a fit.** OSC, OPLS and DO see
+only the training rows' spectra and references in each fold; GLSW grouped
+on `dataset.groups` sees only the training rows' groups. The nuisance
+spectra of EPO and GLSW are options of the step, never rows of the
+dataset: they reach every fold whole (as PATworks keeps
+`Metadata.XExternal` whole in `crossValidate`), so they must not be the
+spectra being validated. `describe()` records them, so a recipe refits the
+same filter. A selection before the filter (`selectRange`,
+`selectFeatures`, the PLS selectors) keeps the same variables of
+`xExternal` and `xReference`; other steps before it are not applied to
+them (as in PATworks): give nuisance spectra preprocessed as the step
+receives its input (for EPO after SNV, the SNV of the nuisance spectra).
+
+On beer with a simulated temperature effect (two bands and a slope growing
+with the temperature, six calibration beers at four temperatures as the
+external spectra, the test beers each at its own temperature), a 4-LV PLS
+predicts the warm test beers with RMSEP 1.0883 % Plato against 0.6551
+cold; EPO (2 directions) brings it to 0.6536, GLSW grouped to 0.6530 and
+GLSW paired to 0.6443, without seeing a test beer.
+
+Checked: every "projection_*" case of PATworks' `upstream_reference.json`
+(16 against the pinned numbers at `ReferenceTest`'s AbsTol 10⁻⁸ and RelTol
+10⁻⁸, largest difference 2·10⁻¹⁴; the two Wold cases as `ReferenceTest`
+checks them, by the fit's own deflation) and the cases of `ProjectionTest`,
+`GLSWExpansionTest`, `AuditNumericsFixesTest`, `CoreReviewFixesTest`,
+`ApiAliasTest` and `NativeReviewContractsTest` (values, closed forms,
+invariants, unit scaling, errors and warnings; 90 cases in all), natively
+(`tests/orthogonal_reference.rs`), through the module and, for one
+response, through pipelines with the typed codes (`tools/check_orthogonal.mjs`).
+An independent NumPy implementation written from the papers with PATworks'
+choices (pinv, eigh of the nuisance covariance instead of an SVD, NIPALS
+PLS) on beer, the temperature effect and replicate spectra agrees to
+8·10⁻¹³ on the filtered spectra (limit 10⁻⁹), and its cross-validations
+with every filter refitted per fold to 2·10⁻¹⁴ in RMSECV (limit 10⁻⁹).
+Each pipeline's `crossValidate` equals fitting it on every fold's training
+rows and predicting the held-out rows (to the last bit), and changing the
+held-out rows' references leaves their predictions unchanged.
+
+Cost: on beer a fit takes 10–150 ms and a five-fold cross-validation
+15–65 ms. At the glucose study's shape (786 × 2729, WebAssembly under Node
+on the build VM) OPLS, DO, OSC Fearn and Sjöblom take 0.3–0.6 s per fit
+(their few leading directions come from PCA's fast routes); OSC Wold
+needs the full SVD for its generalised inverse (about 15 s per component),
+and so does GLSW on the calibration rows with all directions (about 15 s;
+`numComponents` makes it fast).
+
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
 Ports of `patworks.monitoring.BatchMonitor`, `ResidualControlChart`,
@@ -2978,6 +3093,7 @@ node tools/check_workflows.mjs
 node tools/check_plsda.mjs
 node tools/check_diagnostics.mjs
 node tools/check_plsfam.mjs
+node tools/check_orthogonal.mjs
 node tools/check_monitoring.mjs
 node tools/check_readers.mjs
 ```
@@ -3079,6 +3195,13 @@ node tools/check_glucose.mjs
   the module and the public API against `plsfam_reference.json` and the
   cases of `plsfam_patworks.json`, with their typed errors; with
   `local-data/` it also times searches at the glucose study's shape.
+- `tools/check_orthogonal.mjs` runs OSC, OPLSFilter,
+  DirectOrthogonalization, EPO and GLSW through the module's
+  `OrthogonalFilter` binding and through pipelines against
+  `orthogonal_patworks.json` and `orthogonal_reference.json`, checks that
+  `crossValidate` refits them on every fold's training rows alone, and the
+  API's options, recipes, warnings and typed errors; with `local-data/` it
+  also times them at the glucose study's shape.
 - `tools/check_monitoring.mjs` runs `batchMonitor`, `residualControlChart`,
   `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
   against both monitoring fixtures, each streaming form against its batch
@@ -3147,7 +3270,8 @@ node tools/check_glucose.mjs
 | `bias_correction` | `regression.BiasCorrectedRegressor`, `regression.correctBias` | Least-squares and bisquare slope/bias per response, bias only, statistics; on the wrapped model's predictions. JS: `pw.biasCorrected`, `pw.correctBias`. |
 | `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
 | `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
-| `supervised_pipeline` | `Pipeline` with selector steps | Chains whose selectors learn from the responses, refitted in every training fold. |
+| `supervised_pipeline` | `Pipeline` with selector steps and orthogonal filters | Chains whose selectors and filters learn from the responses (and GLSW from the rows' groups), refitted in every training fold. |
+| `orthogonal` | `preprocessing.OSC`, `OPLSFilter`, `DirectOrthogonalization`, `EPO`, `GLSW` | Fitted on calibration rows (with their responses, nuisance spectra or groups), applied to any rows. JS: `pw.osc`, `pw.oplsFilter`, `pw.directOrthogonalization`, `pw.epo`, `pw.glsw` (pipeline steps); raw binding `OrthogonalFilter` (several responses). |
 | `batch_monitor` | `monitoring.BatchMonitor` | Every option; cross-validated and resubstitution limits with PATworks' fallbacks, PSI, mean shift; a stream of spectra equal to `compare`. JS: `pw.batchMonitor()`. |
 | `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
@@ -3480,6 +3604,30 @@ identifiers. Indices and fold numbers are 0-based.
   `CV_FAILED` from `crossValidate`); PATworks warns with that identifier and
   the next step fails. `intervalSteps` returns `selectFeatures` steps with
   0-based variables.
+- **Orthogonal filters** (OSC, OPLSFilter, DirectOrthogonalization, EPO,
+  GLSW). PATworks' fit metadata are options of the step: `xExternal`,
+  `externalSampleIDs` and `xReference` for `Metadata.XExternal`,
+  `ExternalSampleIDs` and `XReference`; GLSW's grouped mode on the fitted
+  rows takes `dataset.groups` for `Metadata.SampleIDs`. The old fallback that
+  read `SampleIDs` as labels of the external rows is not there (labels go in
+  `externalSampleIDs`; the fitted rows' groups never label external rows, as
+  in PATworks for SpectralData). A selection before the filter cuts
+  `xReference` as well as `xExternal` (PATworks cuts only `XExternal`, so
+  paired GLSW after a selection fails there with `PairedReferenceSize`).
+  Where PATworks' result depends on LAPACK's arbitrary vectors the port
+  differs: DirectOrthogonalization with more components than the rank of
+  the residual removes nothing along the extra directions (PATworks removes
+  arbitrary ones), OPLS with X'Y = 0 is refused (`ZeroNorm`), and OSC
+  `"fearn"` with more components than min(n, p) is refused at fit
+  (`TooManyComponents`; PATworks fits it and then fails in `transform`). The
+  few leading directions of DirectOrthogonalization, OSC Fearn, Sjöblom's
+  start and EPO or GLSW with a component count come from PCA's fast routes
+  on large matrices (see PCA above; exact SVD below 64 rows or variables), to
+  about 10⁻¹¹ of the exact SVD. Pipelines take one response (the raw
+  `OrthogonalFilter` binding several); the filters are not available in
+  PLS-DA pipelines, `gridSearch`, `permutationTest`, the influence refit, the
+  monitoring models or `preprocess()`, and `crossValidate` does not report
+  their warnings per fold.
 - **Bias correction** in JavaScript has one response (the Rust
   `BiasCorrection` takes any number); a slope on fewer than `minSamples`
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;

@@ -124,8 +124,8 @@ pub fn resolve_chain_steps(steps_json: &str) -> Result<String, JsError> {
 /// responses; the same interface as `Preprocessor`.
 #[wasm_bindgen]
 pub struct SupervisedPreprocessor {
-    fitted: FittedChain,
-    transformed: Vec<f64>,
+    pub(crate) fitted: FittedChain,
+    pub(crate) transformed: Vec<f64>,
 }
 
 #[cfg(feature = "extra")]

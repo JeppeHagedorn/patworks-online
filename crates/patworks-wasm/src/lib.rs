@@ -23,6 +23,8 @@ mod classification;
 #[cfg(feature = "extra")]
 mod diagnostics;
 mod monitoring;
+#[cfg(feature = "extra")]
+mod orthogonal;
 mod plsfam;
 mod state;
 mod transfer;
