@@ -613,7 +613,10 @@ def main():
                           "dense orthogonal filter bank, SURE from its definition",
                           {"step": "WaveletDenoiser", "Wavelet": name, **options}, W,
                           [apply(W, Z, 1e-11 * ws)], properties={"FittedLevel": level},
-                          noiseReduction={"clean": encode(clean)[0], "atMost": 0.8}))
+                          # waveletZeroThresholdIsIdentityAndDenoises: sym8 and db4 cut the RMS error
+                          # of noise SD 0.05 (row 0) below 0.8 of the input's.
+                          **({"noiseReduction": {"clean": encode(clean)[0], "atMost": 0.8, "rows": [0]}}
+                             if name in ("sym8", "db4") else {})))
     hb = np.array(filters["sym8"])
     level = int(np.floor(np.log2(926 / 15)))
     cases.append(case("wavelet_beer_sym8", "dense orthogonal filter bank on beer",

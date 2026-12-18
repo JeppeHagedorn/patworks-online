@@ -34,7 +34,7 @@ use crate::json::Value;
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
 use crate::preprocess::{PositionUnits, SmoothingLambda};
-use crate::svd::{jacobi, svd_econ, svd_partial};
+use crate::svd::{jacobi, svd_econ};
 
 const INVALID_OPTION: &str = "patworks:preprocessing:InvalidOption";
 
@@ -2736,7 +2736,9 @@ impl Smoother {
                         ),
                     ));
                 }
-                let svd = svd_partial(x, j);
+                // The leading right singular vectors of the (uncentred) rows,
+                // by PCA's routes (leading triplets when they are accurate).
+                let svd = crate::pca::decompose(x, j, crate::pca::Route::Auto);
                 let loadings: Vec<Vec<f64>> = (0..j).map(|c| svd.v.column(c)).collect();
                 let scores: Vec<Vec<f64>> = loadings
                     .iter()

@@ -2609,6 +2609,7 @@ export function preprocess(dataset, steps) {
   if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
     throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps (pw.snv(), pw.savgol(...), ...), without a model.");
   }
+  if (hasSmootherSteps(steps)) throw new PatworksError("INVALID_OPTION", "preprocess takes the steps of the start module; fit SNIPBaseline, EISC and the other steps of their section with await pw.fitStep(step, dataset).");
   if (hasSelectorSteps(steps)) throw new PatworksError("INVALID_OPTION", "preprocess takes steps that do not need reference values; a PLS selector step does.");
   requireFinite(dataset);
   const prepared = fitPreprocessing(steps, dataset);
@@ -2660,6 +2661,268 @@ export function recipe({ study, window, template, validation = {}, evaluation })
     },
     evaluation,
   };
+}
+
+// ================================================== baselines, smoothers, SIMCA derivative, EISC, OPLEC, band features
+//
+// Ports of patworks.preprocessing SplineBaseline, IModPolyBaseline,
+// SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother,
+// PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative,
+// EISC, OPLEC and SpectralBandFeatures (crate::smoothers, extras module).
+//
+//   const fit = await pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.pls({ components: 4 })).fit(cal);
+//   const cv = await pw.crossValidate(pw.pipeline(pw.eisc({ order: 1 }), pw.pls({ components: 4 })), cal);
+//   const snip = await pw.fitStep(pw.snipBaseline({ maxHalfWidth: 40 }), cal);
+//   const corrected = await snip.transform(test);        // a dataset
+//   const { baseline } = await snip.details(test);       // PATworks' decompose
+//
+// Options take PATworks' names in camelCase (MATLAB's capitalisation works
+// too); widths in axis units follow the dataset's axis unless
+// positionUnits: "index" (an index axis 0..p-1 counts as none). Indices are
+// 0-based. In a pipeline every step is fitted inside each training fold of
+// crossValidate (EISC and OPLEC with that fold's reference values), so
+// fitting and validation run in the extras module, as for the selector
+// steps. SpectralBandFeatures turns spectra into band measures: fit it with
+// pw.fitStep (its transform is a dataset of features); it is not a pipeline
+// step here. gridSearch, permutationTest, nestedValidate and the PLS-DA
+// searches do not take these steps yet.
+
+const SMOOTHER_STEPS = {
+  SplineBaseline: { factory: "splineBaseline", options: ["indices"] },
+  IModPolyBaseline: { factory: "imodpolyBaseline", options: ["order", "tolerance", "maxIterations"] },
+  SNIPBaseline: { factory: "snipBaseline", options: ["maxHalfWidth", "decreasing", "transform", "positionUnits", "axis"] },
+  TopHatBaseline: { factory: "topHatBaseline", options: ["halfWidth", "smoothBaseline", "positionUnits", "axis"] },
+  GaussianSmoother: { factory: "gaussianSmoother", options: ["sigma", "truncate", "positionUnits", "axis"] },
+  LOWESSSmoother: { factory: "lowessSmoother", options: ["span", "robustIterations", "positionUnits", "axis"] },
+  PSplineSmoother: {
+    factory: "psplineSmoother",
+    options: ["numKnots", "degree", "order", "lambda", "lambdaGrid", "lambdaScope", "positionUnits", "axis"],
+  },
+  ModifiedSincFilter: { factory: "modifiedSincFilter", options: ["window", "n", "alpha", "useCorrections", "paddingMode", "dimension"] },
+  WaveletDenoiser: { factory: "waveletDenoiser", options: ["wavelet", "level", "threshold", "thresholdRule", "extension", "noiseEstimate"] },
+  SIMCADerivative: { factory: "simcaDerivative", options: ["window", "paddingMode"] },
+  EISC: { factory: "eisc", options: ["order", "method", "reference", "constituentSpectra"] },
+  OPLEC: { factory: "oplec", options: ["numComponents"] },
+  SpectralBandFeatures: { factory: "spectralBandFeatures", options: ["bands", "bandNames", "measures", "baselineCorrection"] },
+};
+
+/** The class name of a step of this section, or null. */
+function smootherOp(step) {
+  const raw = String(step?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase();
+  return Object.keys(SMOOTHER_STEPS).find((name) => name.toLowerCase() === raw) ?? null;
+}
+
+/** Whether a list of steps holds a step of this section (they run in the extras module). */
+function hasSmootherSteps(steps) {
+  return steps.some((s) => smootherOp(s) !== null);
+}
+
+function smootherStep(name, options = {}) {
+  const { factory, options: allowed } = SMOOTHER_STEPS[name];
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `Options of ${factory}() must be an object.`);
+  }
+  for (const key of Object.keys(options)) {
+    if (!allowed.some((a) => a.toLowerCase() === key.toLowerCase())) {
+      throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${factory}(); the options are ${allowed.join(", ")}.`);
+    }
+  }
+  return step(name, options);
+}
+
+/** Spline baseline (SplineBaseline): a not-a-knot cubic spline through the values at { indices } (0-based; default the first and last variable) subtracted from each spectrum. */
+export const splineBaseline = (options) => smootherStep("SplineBaseline", options);
+/** I-ModPoly fluorescence baseline (Zhao et al. 2007): { order = 5, tolerance = 0.05, maxIterations = 100 }. */
+export const imodpolyBaseline = (options) => smootherStep("IModPolyBaseline", options);
+/** SNIP peak-clipping baseline (Ryan et al. 1988): { maxHalfWidth = 20 (axis units or variables), decreasing = false, transform: "none" | "lls", positionUnits, axis }. */
+export const snipBaseline = (options) => smootherStep("SNIPBaseline", options);
+/** Morphological top-hat baseline: { halfWidth = 25, smoothBaseline = false, positionUnits, axis }. */
+export const topHatBaseline = (options) => smootherStep("TopHatBaseline", options);
+/** Gaussian kernel smoother: { sigma = 2 (axis units or variables), truncate = 4, positionUnits, axis }. */
+export const gaussianSmoother = (options) => smootherStep("GaussianSmoother", options);
+/** LOWESS (Cleveland 1979): { span = 0.05, robustIterations = 0, positionUnits, axis }. */
+export const lowessSmoother = (options) => smootherStep("LOWESSSmoother", options);
+/** P-spline smoother (Eilers & Marx 1996): { numKnots = 101, degree = 3, order = 2, lambda = 1 | "gcv" | "cv", lambdaGrid, lambdaScope: "spectrum" | "calibration", positionUnits, axis }. */
+export const psplineSmoother = (options) => smootherStep("PSplineSmoother", options);
+/** Modified sinc smoother (Schmid et al. 2022): { window = 21 (odd), n = 6 (even), alpha = 4, useCorrections = true, paddingMode: "interp" | "nearest" | "mirror" | "constant" | "wrap", dimension = 2 }. */
+export const modifiedSincFilter = (options) => smootherStep("ModifiedSincFilter", options);
+/** Wavelet shrinkage (Donoho & Johnstone): { wavelet = "sym8" (haar, db1..db8, sym2..sym8), level = 0 (auto), threshold: "sure" | "visu", thresholdRule: "soft" | "hard", extension: "symmetric" | "periodic", noiseEstimate: "finest" | "level" }. */
+export const waveletDenoiser = (options) => smootherStep("WaveletDenoiser", options);
+/** SIMCA's quadratic first derivative: { window = 17 (an even width is rounded up), paddingMode: "crop" | "nan" }. "crop" drops (window-1)/2 variables at each end. */
+export const simcaDerivative = (options) => smootherStep("SIMCADerivative", options);
+/** Extended inverted signal correction (Pedersen et al. 2002): { order = 2, method: "mean" | "median", reference, constituentSpectra }. Learns its reference and, without constituentSpectra, the constituent spectrum from the calibration rows and their reference values. */
+export const eisc = (options) => smootherStep("EISC", options);
+/** Optical path-length estimation and correction (Chen et al. 2006): { numComponents = 3 }. Learns from the calibration rows and their reference values. */
+export const oplec = (options) => smootherStep("OPLEC", options);
+/** Area, height and peak position of bands: { bands: [[low, high], ...] (axis units), bandNames, measures: ["area", "height", "position"], baselineCorrection = true }. Fit it with pw.fitStep. */
+export const spectralBandFeatures = (options) => smootherStep("SpectralBandFeatures", options);
+
+function smootherError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) {
+    const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    return new PatworksError(trapped ? "ENGINE_FAILED" : fallback, trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
+  }
+  const option =
+    /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
+  return new PatworksError(option ? "INVALID_OPTION" : id === "patworks:preprocessing:MissingResponse" ? "MISSING_RESPONSE" : fallback, message, { id });
+}
+
+/** Details JSON as JS values: per-row matrices as arrays of Float64Array, per-row numbers as a Float64Array. */
+function smootherDetails(json) {
+  const out = {};
+  for (const [key, value] of Object.entries(JSON.parse(json))) {
+    const name = key[0].toLowerCase() + key.slice(1);
+    if (!Array.isArray(value)) out[name] = value;
+    else if (value.some((v) => Array.isArray(v))) {
+      out[name] = value.map((row) => (row.some((v) => typeof v === "boolean") ? row.slice() : Float64Array.from(row, (v) => v ?? NaN)));
+    } else out[name] = Float64Array.from(value, (v) => v ?? NaN);
+  }
+  return out;
+}
+
+class FittedStep {
+  #handle;
+
+  constructor(handle, op, dataset) {
+    this.#handle = handle;
+    this.op = op;
+    this.step = Object.freeze({ op, version: 1, ...Object.fromEntries(Object.entries(JSON.parse(handle.step)).filter(([k]) => k !== "step")) });
+    const properties = JSON.parse(handle.properties);
+    delete properties.step;
+    this.properties = Object.freeze(properties);
+    this.warnings = JSON.parse(handle.warnings);
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.trainIds = dataset.ids.slice();
+    if (op === "SpectralBandFeatures") {
+      this.featureNames = properties.OutputNames.slice();
+      const measures = this.step.Measures;
+      this.featureUnits = this.featureNames.map((_, k) => (measures[k % measures.length] === "position" ? dataset.axisUnit : ""));
+      this.keptColumns = null;
+      this.outputAxis = Float64Array.from(this.featureNames, (_, k) => k);
+    } else {
+      this.keptColumns = Array.from(handle.kept);
+      this.outputAxis = Float64Array.from(this.keptColumns, (j) => dataset.axis[j]);
+    }
+  }
+
+  #live() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted step was disposed.");
+    return this.#handle;
+  }
+
+  #input(dataset, what) {
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError("AXIS_MISMATCH", `The step was fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
+    }
+    requireFinite(dataset);
+  }
+
+  /**
+   * The step applied to `dataset` (same axis as at fit): a dataset with the
+   * same rows; its axis is the kept part of the axis (SIMCADerivative with
+   * "crop" drops the ends), or for SpectralBandFeatures 0..k-1 with the
+   * feature names in fitted.featureNames. OPLEC's warnings about
+   * non-positive path lengths (rows returned as NaN) are in fitted.warnings.
+   */
+  async transform(dataset) {
+    const handle = this.#live();
+    this.#input(dataset, "transform()");
+    let X;
+    try {
+      X = Float64Array.from(handle.transform(dataset.X, dataset.rows));
+    } catch (error) {
+      throw smootherError(error, "TRANSFORM_FAILED");
+    }
+    this.warnings = JSON.parse(handle.warnings);
+    const bands = this.op === "SpectralBandFeatures";
+    return new Dataset({
+      ...dataset,
+      axis: Float64Array.from(this.outputAxis),
+      ...(bands ? { axisName: "band feature", axisUnit: "" } : {}),
+      X,
+    });
+  }
+
+  /**
+   * What PATworks returns beside the result, for the rows of `dataset`:
+   * { baseline } of the four baselines (decompose), { sigma, thresholds }
+   * of WaveletDenoiser (denoise), { multiplicative, polynomial, constituent }
+   * of EISC (decompose), { pathLengths } of OPLEC, { lambdas, criteria } of
+   * PSplineSmoother (selectLambda), { features, peakDefined, atEdge } of
+   * SpectralBandFeatures (extract: undefined positions are NaN, not an
+   * error). Matrices are arrays of rows; `ids` names the rows.
+   */
+  async details(dataset) {
+    const handle = this.#live();
+    this.#input(dataset, "details()");
+    try {
+      return { ids: dataset.ids.slice(), ...smootherDetails(handle.details(dataset.X, dataset.rows)) };
+    } catch (error) {
+      throw smootherError(error, "TRANSFORM_FAILED");
+    }
+  }
+
+  /** The step with every option resolved, as a recipe records it. */
+  describe() {
+    return { ...this.step };
+  }
+
+  /** Release the engine's copy of the fitted step. */
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/**
+ * Fit one step of this section on `dataset` (PATworks' fit of one
+ * transformer) and return it fitted: transform(dataset), details(dataset)
+ * (decompose, denoise, pathLengths, selectLambda, extract), properties (what
+ * it learned, PATworks' names: FittedHalfWidth, Kernel, FittedLambda,
+ * NumBasis, FittedLevel, ActualWindow, OutputIndices, ReferenceSpectrum,
+ * FittedConstituents, Loadings, Alpha, Beta, PathLengths, OutputNames, ...),
+ * warnings, describe() and dispose(). EISC (without constituentSpectra) and
+ * OPLEC use the dataset's reference values.
+ */
+export function fitStep(...args) {
+  const run = async (stepValue, dataset) => {
+    const op = smootherOp(stepValue);
+    if (!op) {
+      throw new PatworksError(
+        "INVALID_OPTION",
+        `fitStep takes a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; for the other preprocessing steps use pw.preprocess.`,
+      );
+    }
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
+    const supervised = op === "OPLEC" || (op === "EISC" && !Object.keys(stepValue).some((k) => k.toLowerCase() === "constituentspectra" && stepValue[k]?.length));
+    if (supervised && dataset.y.every((v) => Number.isNaN(v))) {
+      throw new PatworksError("MISSING_RESPONSE", `${op} learns from the reference values, and this dataset has none (patworks:preprocessing:MissingResponse).`, {
+        id: "patworks:preprocessing:MissingResponse",
+      });
+    }
+    requireFinite(dataset, { response: supervised });
+    const { op: _op, version: _version, ...options } = stepValue;
+    let handle;
+    try {
+      handle = xengine().SmootherFit.fit(
+        JSON.stringify({ step: op, ...options }),
+        dataset.X,
+        supervised ? dataset.y : new Float64Array(0),
+        dataset.rows,
+        dataset.cols,
+        Float64Array.from(dataset.axis),
+      );
+    } catch (error) {
+      throw smootherError(error, "FIT_FAILED");
+    }
+    return new FittedStep(handle, op, dataset);
+  };
+  return viaExtras(run, this, args);
 }
 
 // ================================================== calibration transfer
@@ -5276,7 +5539,7 @@ const SELECTOR_OPS = ["FoldPLSSelector", "IntervalPLSSelector"];
 
 /** Whether a list of steps holds a selector that learns from the responses. */
 function hasSelectorSteps(steps) {
-  return steps.some((s) => SELECTOR_OPS.some((name) => name.toLowerCase() === String(s?.op ?? "").replace(/^patworks\.featureSelection\./, "").toLowerCase()));
+  return steps.some((s) => SELECTOR_OPS.some((name) => name.toLowerCase() === String(s?.op ?? "").replace(/^patworks\.featureSelection\./, "").toLowerCase())) || hasSmootherSteps(steps); // smoothers: chain items too
 }
 
 /**

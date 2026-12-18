@@ -85,6 +85,8 @@ jobs:
         run: node tools/check_plsfam.mjs
       - name: Process monitoring against its references
         run: node tools/check_monitoring.mjs
+      - name: Baselines, smoothers, EISC, OPLEC and band features against their references
+        run: node tools/check_smoothers.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script
