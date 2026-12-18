@@ -7542,8 +7542,9 @@ await broken.close();
     [
       /it carries a split but does not list it among what it requires/.test(await opened("no-split-required.json", { ...saved, requires: ["later-preprocessing"] })),
       /without the list of features it needs/.test(await opened("no-requires.json", (({ requires, ...rest }) => rest)(saved))),
-      /needs a newer version of this page: it uses classes\./.test(await opened("classes.json", { ...saved, requires: ["split", "classes"] })),
-      /cannot read its model \("plsda"\)/.test(await opened("bad-model.json", { ...saved, settings: { ...saved.settings, model: "plsda" } })),
+      // ("classes", PLS-DA, is known to this page: an unknown requirement and an unknown model are named instead.)
+      /needs a newer version of this page: it uses spectral-unicorns\./.test(await opened("unknown-feature.json", { ...saved, requires: ["split", "spectral-unicorns"] })),
+      /cannot read its model \("kernel-pls"\)/.test(await opened("bad-model.json", { ...saved, settings: { ...saved.settings, model: "kernel-pls" } })),
       (await splitOf(f)).key,
     ],
     [true, true, true, true, second.key],
