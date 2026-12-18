@@ -505,6 +505,10 @@ await guard("typed errors", async () => {
   check("no class labels: NO_CLASSES", r === true, r);
   r = await outcome(() => pw.pipeline(pw.simca()).fit(pw.datasets.withClasses(cal, (row) => (row.position < 2 ? "rare" : "common"))), "TOO_FEW_SAMPLES");
   check("a SIMCA class with two rows: TOO_FEW_SAMPLES (patworks:classification:ClassSamples)", r === true, r);
+  r = await outcome(() => pw.pipeline(pw.simca({ components: [1, 2] })).fit(cal), "INVALID_OPTION");
+  check("simca() with two counts for three classes: INVALID_OPTION (patworks:classification:Components)", r === true, r);
+  r = await outcome(() => pw.pipeline(pw.knnRegression()).fit(cal.take([0])), "TOO_FEW_SAMPLES");
+  check("knnRegression() on one row: TOO_FEW_SAMPLES (patworks:regression:TooFewSamples)", r === true, r);
   r = await outcome(() => pw.pipeline(pw.discriminantAnalysis()).fit(pw.datasets.withClasses(cal, () => "one")), "TOO_FEW_CLASSES");
   check("discriminant analysis of one class: TOO_FEW_CLASSES (patworks:classification:Classes)", r === true, r);
   const fitted = await pw.pipeline(pw.snv(), pw.knn()).fit(cal);
