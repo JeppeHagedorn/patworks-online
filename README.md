@@ -75,36 +75,124 @@ plot can be exported as CSV (see *Export*).
 ## Preprocessing and model in the page
 
 The *Preprocessing* card has one block per slot of a chain that is always
-applied in this order, each slot optional: a **baseline** (none, *Detrend*:
+applied in this order, each slot optional: **spikes** (none, *Hampel*: a
+point further than k robust standard deviations (1.4826 × MAD) from the
+median of its odd window of 3–21 points is replaced by that median, k 2–6,
+default window 7, k 3, `HampelFilter`; *Median*: a moving median of 3–21
+points, default 5, `MedianFilter`), a **baseline** (none, *Detrend*:
 a polynomial of order 1–3 over the spectrum, `PolynomialBaseline`; *AsLS*
 with λ 10²–10⁹ and asymmetry p 0.001–0.1, default λ 10⁵, p 0.01; *ArPLS* and
-*AirPLS* with λ 10²–10⁹, default 10⁵; *Rubber band*), a **scatter
-correction** (none, SNV, MSC, *EMSC* with a polynomial of order 0–3, default
-2, *RNV* at the 10th–50th percentile, default 25), **smoothing or a
-derivative** (none, *Savitzky–Golay* with an odd window of 5–51 points,
-polynomial order 2–4 and derivative 0 (smoothing), 1 or 2, `PaddingMode`
-`"nearest"`; *Norris–Williams* with an odd segment and gap of 3–31 and
-derivative 1 or 2), and the **scaling** of the variables that reach the
-model (*Mean-centre*, which is what PLS and PCR do anyway; *Autoscale*,
-`StandardScaler`; *Pareto*, `ParetoScaler`). The smoothing select names the
-method and the derivative together (*SG smoothing*, *SG 1st deriv.*, …,
-*NW 2nd deriv.*). Each slot shows a select with only the options of its
-choice next to it, the four slots in one row from iPad landscape widths up
-(two per row below); every control is 44 px tall. The line under the card
-names the steps in order and the model, which steps are refitted in every
-cross-validation fold, and, with SNV, MSC or EMSC, that it refuses flat
-spectra (a flat calibration or test spectrum stops the fit with its id; an
-excluded one gets no prediction). The default is SNV alone, as before.
+*AirPLS* with λ 10²–10⁹, default 10⁵; *Rubber band*; *Linear*: the
+straight line through the first and last points of the window,
+`LinearBaseline`), a **scatter correction or normalisation** (none, SNV,
+MSC, *EMSC* with a polynomial of order 0–3, default 2, *RNV* at the
+10th–50th percentile, default 25; under *Normalise*: *Band*, divide by the
+mean over a band given in axis units (nm on beer), `BandNormalizer`; *Peak*,
+divide by the value at the axis value nearest a point, `PeakNormalizer`;
+*Vector*, divide by the L1 or L2 norm, default L2, `VectorNormalizer`;
+*Range*, to 0–1 (min–max) or to a maximum of 1, `RangeNormalizer`),
+**smoothing or a derivative** (none, *Savitzky–Golay* with an odd window of
+5–51 points, polynomial order 2–4 and derivative 0 (smoothing), 1 or 2,
+`PaddingMode` `"nearest"`; *Norris–Williams* with an odd segment and gap of
+3–31 and derivative 1 or 2; *Whittaker*, `WhittakerFilter`, with λ
+10⁰–10⁸ (default 10³), or λ chosen by GCV or leave-one-out CV from
+PATworks' grid of 41 values (10⁻² to 10⁸), either for each spectrum on its
+own or once on the calibration rows (*per cal. set*); *Moving mean* over an
+odd 3–51 points, default 5, `MeanFilter`), and the **scaling** of the
+variables that reach the model (*Mean-centre*, which is what PLS and PCR do
+anyway; *Autoscale*, `StandardScaler`; *Pareto*, `ParetoScaler`). The
+smoothing select names the method and the derivative together (*SG
+smoothing*, *SG 1st deriv.*, …, *NW 2nd deriv.*). Each slot shows a select
+with only the options of its choice next to it; every control is 44 px tall.
+The blocks take the width of what they show and wrap only when a row is
+full: the default chain, and the first card's heaviest chains (AsLS, EMSC
+or RNV, an SG or NW derivative and a scaling), keep the five slots in one
+row from 1024 px (iPad landscape) up, the card as tall as with four slots;
+on an iPad in portrait the default chain now takes one row instead of two.
+Chains with options in three or more slots at once may take a second row
+(at most three in portrait). Because the blocks wrap as wholes, choosing a
+method with options can move that block, or the blocks after it, to the
+next row and the rest of the page down by one row (about 70 px), most often
+in portrait (on an iPad Mini portrait from one row for SNV to two or three
+for a chain with options in most slots). A fixed grid would avoid that only
+by always taking the larger height.
+The line under the card names the steps in order and the model, which steps
+are refitted in every cross-validation fold, and what a step refuses: SNV,
+MSC, EMSC and min–max range normalisation refuse flat spectra, vector
+normalisation an all-zero one, range normalisation to a maximum of 1 a
+spectrum whose maximum is 0 (a refused calibration or test spectrum stops
+the fit with its id; an excluded one gets no prediction); a spectrum whose
+band mean or peak value is 0 is left undivided, as in PATworks. The default
+is SNV alone, as before.
+
+Band and peak positions are axis values of the window the model uses. The
+card starts them inside the window (a band over its middle tenth, the point
+in its middle), again in another study (the positions of one study are not
+carried to another), and when Band or Peak is chosen anew while the
+remembered ones lie outside the window. A typed value goes, once the field
+is left or Enter pressed, to the nearest axis value of the window; a start
+beyond the end (or an end below the start) swaps the two; the fields then
+show exactly the band or point the model uses, and the line under the card
+says what was changed ("1001 nm is not a value of the axis; the nearest,
+1000 nm, is used. The two ends were swapped so that from is below to:
+1000–1100 nm."). Positions have four decimals at most: an axis value with
+more (such as 400.00004) is written rounded outwards, a band start down, its
+end up, a point to the nearest (400, 2250.0001), which names the same
+variables for any axis step of 0.0002 or more; one unit of the fourth
+decimal beyond the window (never more than half an axis step) is therefore
+allowed, and the line under the card says when a value was written so. The
+card checks, by the engine's rule, that the written band or point selects
+exactly the variables meant, and otherwise does not make the edit, saying
+why (so does an edit that would make from and to the same). An axis finer
+than that (a step below 0.0002 with values of more than four decimals,
+such as a high-resolution NMR axis in ppm) cannot take band or peak
+normalisation in the page: such a token is refused, from the card, a link
+or a file, with the reason, and the script cell, where `pw.bandNormalize`
+and `pw.peakNormalize` take positions as indices (`positionUnits:
+"index"`), does it. Only the band and point fields change the
+band and the point: a band or point outside the window is never moved, by
+a change of the window or of another slot. When the window no longer holds
+them (or a link or file names one outside it), the page does not fit, keeps
+the model on screen, marks the band or point fields and says why in the
+error box and under the card ("The normalisation band 1100–1300 nm reaches
+outside the window (1200–2250 nm): choose a band inside the window, or
+widen the window."); a window that holds them fits again. A link that opens
+with one starts with SNV and PLS and says why; a saved file with one is not
+opened, and the status line says why. Opening other spectra while a band or
+peak normalisation is in use, when the new spectra do not hold it, puts SNV
+in its place, keeps the rest of the chain and says why; a band or point
+edit begun before the switch is dropped. Excluded
+variables (*Curation*) inside the band still count for the normalisation,
+as they are taken out after it.
 
 Every step is the engine's PATworks port, with PATworks' option names and
 defaults for every option the card does not show (ArPLS's tolerance 0.01,
-100 iterations, the banded solver). The order is fixed: a baseline before
-the scatter correction (so detrend here precedes SNV, unlike Barnes' SNV +
-detrend), the derivative after it, as before, and the scaling last. MSC, EMSC
-and the scalers learn from the calibration rows and are refitted inside every
-training fold of the cross-validation, exactly as `pw.crossValidate` does it
-(the page calls the same engine function); the leading row-wise steps (the
-baselines, SNV, RNV, a derivative after them) are applied once. Variables
+100 iterations, the banded solver; Hampel's `MinDeviation` 0; the band's
+mean aggregation without baseline correction; `PaddingMode` `"nearest"` for
+the median and the moving mean). The order is fixed, and chemometric:
+spikes first, while a cosmic-ray spike or dead pixel is still a few points
+(every later step spreads it: a baseline bends towards it, SNV and the
+normalisations divide by statistics it inflates, a smoother smears it);
+then the baseline, an additive offset or curve, before the scatter
+correction or normalisation whose scale factors it would distort (so
+detrend here precedes SNV, unlike Barnes' SNV + detrend); the scatter
+correction or normalisation before smoothing and derivatives, as before
+(the derivative of a normalised spectrum is a normalised derivative, while
+the band, peak or vector norm of a derivative is near zero and
+meaningless); and the scaling last, on the variables that reach the model.
+Intensity conversion (transmittance or reflectance to absorbance), which
+would come before everything, is not offered: it describes the file rather
+than a choice to compare, and on data in another unit it gives no numbers
+(log of a negative transmittance) or wrong ones; `pw.convertIntensity` in
+a script does it. MSC, EMSC, the scalers and a Whittaker λ chosen on the
+calibration rows learn from the calibration rows and are refitted inside
+every training fold of the cross-validation, exactly as `pw.crossValidate`
+does it (the page calls the same engine function: the λ search is done once
+per cross-validation and the λ chosen per fold from the training rows'
+criteria); the leading row-wise steps (the spike filters, the baselines,
+SNV, RNV, the band, peak, vector and range normalisations, a derivative or
+a smoother with a fixed λ or a λ chosen per spectrum after them) are
+applied once. Variables
 excluded under *Curation* are taken out after the baseline, the scatter
 correction and the derivative, and before the scaling, which then learns from the variables that reach the model only (the
 same numbers either way, as scaling is per variable). *Autoscale* is the
@@ -138,18 +226,22 @@ token: `none`, or steps joined by `>` in slot order, each slot at most once:
 
 | Slot | Token |
 | --- | --- |
-| Baseline | `detrend(1)`–`detrend(3)`, `asls(1eK,p)` with K 2–9 and p one of 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, `arpls(1eK)`, `airpls(1eK)`, `rubberband` |
-| Scatter | `snv`, `msc`, `emsc(0)`–`emsc(3)`, `rnv(P)` with P one of 10, 20, 25, 30, 40, 50 |
-| Smoothing or derivative | `sg(window,order,derivative)`: odd window 5–51, order 2–4, derivative 0–2; `nw(segment,gap,derivative)`: odd segment and gap 3–31, derivative 1 or 2 |
+| Spikes | `hampel(window,k)`: odd window 3–21, k 2–6; `median(window)`: odd window 3–21 |
+| Baseline | `detrend(1)`–`detrend(3)`, `asls(1eK,p)` with K 2–9 and p one of 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, `arpls(1eK)`, `airpls(1eK)`, `rubberband`, `linear` |
+| Scatter or normalisation | `snv`, `msc`, `emsc(0)`–`emsc(3)`, `rnv(P)` with P one of 10, 20, 25, 30, 40, 50; `band(start,end)`, `peak(point)` in axis units (plain decimals below 10⁶ in magnitude, at most four decimals, start below end); `vector(1)`, `vector(2)`; `range(minmax)`, `range(max)` |
+| Smoothing or derivative | `sg(window,order,derivative)`: odd window 5–51, order 2–4, derivative 0–2; `nw(segment,gap,derivative)`: odd segment and gap 3–31, derivative 1 or 2; `whittaker(1eK)` with K 0–8, `whittaker(gcv)`, `whittaker(cv)` (λ per spectrum), `whittaker(gcv,cal)`, `whittaker(cv,cal)` (λ on the calibration rows); `mean(window)`: odd window 3–51 |
 | Scaling | `autoscale`, `pareto` |
 
 Every token of the first page (`none`, `snv`, `msc`, `sg(w,2,d)` with d 1 or
-2, a scatter correction then a derivative) means the same steps and the same
-numbers, bit for bit. Anything else (a slot twice or out of order, an option
+2, a scatter correction then a derivative), and every token of the first
+card (the four slots without the later steps), means the same steps and the
+same numbers, bit for bit. Anything else (a slot twice or out of order, an option
 the card cannot show) is refused: a link with it is ignored and the page
 starts with SNV, a saved file with it lists `preprocess` as ignored. Tokens
 are kept in their canonical spelling: a link or file with `sg(015,2,1)` opens
-`sg(15,2,1)` (the same numbers), and a token over 100 characters is refused,
+`sg(15,2,1)` and `band(1100.50,01300)` opens `band(1100.5,1300)` (the same
+numbers), and a token over 100 characters is refused (the longest canonical
+one has 89),
 so one model has one key in the blind-mode log; an entry an earlier page
 logged under the other spelling still counts as the same model. A
 page from before the card and the model choice refuses a saved file that
@@ -157,13 +249,26 @@ uses them (version 3, see *Save and open*) but cannot refuse a link, and
 says nothing: it ignores `model` (so `?pre=msc>sg(21,2,2)&model=pcr&lv=3`
 opens MSC and the derivative with a 3-LV PLS model, another model than the
 link names) and a `pre` it cannot read (it then keeps its own preprocessing,
-SNV on a fresh page), and applies the rest of the link.
+SNV on a fresh page), and applies the rest of the link. A page with the
+first card does the same with a link that uses a later step (`hampel`,
+`median`, `linear`, `band`, `peak`, `vector`, `range`, `whittaker`, `mean`):
+it starts with SNV, as checked by opening such links in that page; it
+refuses a saved file with one (version 4).
 `tools/check_wasm.mjs` holds every first-grammar token to the first parser,
-round-trips 3760 chains, refuses 58 invalid tokens and compares the page's
+round-trips 3760 chains of the first card and 2121 with the later steps,
+refuses 58 + 80 invalid tokens, checks band and peak positions against the
+window, and compares the page's
 numbers with `pw.crossValidate` and fitted pipelines for PLS and PCR with
 fitted steps, baselines, derivatives, scalings, excluded rows and variables
-(largest difference 3e-16 % Plato), and the outlier panel of PCR and of
-scaled chains with `fitted.diagnostics()`.
+(largest difference 3e-16 % Plato), every later step among them (spike
+filters, linear baseline, the four normalisations, Whittaker with a fixed λ
+and with λ by GCV and CV per spectrum and on the calibration rows, the
+moving mean, in a window with excluded rows and variables too), and the
+outlier panel of PCR and of scaled chains with `fitted.diagnostics()`.
+With noise added to the rows of one fold, so that the training folds choose
+different λ, the page's curve for a Whittaker λ chosen on the calibration
+rows is still the engine's per-fold cross-validation, and differs from the
+curve of a λ chosen once on all rows.
 
 Speed: the slowest chains are the reweighted baselines at their extremes.
 On beer (60 × 926, curves of 10 components), in headless Chromium on one
@@ -173,7 +278,15 @@ spectrum) followed by MSC or SNV, a derivative and a scaling, for PLS or
 PCR, and in about 0.17 s with AirPLS at λ 10⁹, EMSC, a derivative and
 autoscaling, against 0.03 s for SNV alone (0.04 s for PCR); from a change of
 setting to the new result on screen about 0.3–0.4 s, against 0.15 s for
-SNV. The work runs in the page's worker, so the page stays usable
+SNV. The later steps are lighter: SNV then Whittaker smoothing with λ
+chosen by CV on the calibration rows takes 0.08 s in the worker (0.2 s
+from the change to the result on screen), and the heaviest chain of later
+steps, Hampel (window 21), AsLS, band normalisation, Whittaker with λ by CV
+on the calibration rows and autoscaling, 0.16 s (0.3 s on screen). On the
+glucose study's shape under Node (600 × 2729, as below) that chain takes
+4.6 s for the whole PLS refit (2.0 s of it the preprocessing, 1.1 s the
+cross-validation with its per-fold λ), SNV then Whittaker by GCV or CV 2.4–2.9 s,
+against about 2 s for SNV alone on the same busy machine. The work runs in the page's worker, so the page stays usable
 meanwhile, and the baseline runs once per spectrum: the cross-validation
 takes the output of the leading row-wise steps (the engine would apply them
 once to all rows itself, so the numbers are the same bit for bit). Not yet
@@ -2165,7 +2278,8 @@ writing code:
   and the card says so.
 - **Compare preprocessing**: `pw.gridSearch` over none, SNV, MSC, SNV with
   a 1st or 2nd Savitzky–Golay derivative (window 15), MSC with a 1st
-  derivative, EMSC (order 2) and SNV with autoscaling, each without the
+  derivative, EMSC (order 2), SNV with autoscaling and SNV with Whittaker
+  smoothing (λ chosen by GCV for each spectrum), each without the
   excluded variables (as the page applies them), with the page's model
   (PLS, or PCR when that is chosen) and 1 to the largest count of
   components, on the same folds. Each chain shows its lowest
@@ -2331,7 +2445,7 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not. A page that does not know curation refuses a version 2 file, and a page that does not know the card or PCR a version 3 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log. This page reads all three. |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls` or `pcr`; a file without it is PLS), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored`; `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. |

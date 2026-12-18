@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind } from "./analysis.js";
+import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
@@ -86,7 +86,9 @@ function processedSignal(token) {
   if (parsed?.scaling) return parsed.scaling.method === "autoscale" ? "Autoscaled value" : "Pareto-scaled value";
   const f = parsed?.filter;
   if (f && (f.method === "nw" || f.derivative)) return `${f.derivative === 1 ? "1st" : "2nd"} derivative`;
-  const base = { snv: "SNV intensity", msc: "MSC-corrected intensity", emsc: "EMSC-corrected intensity", rnv: "RNV intensity" }[parsed?.scatter?.method] ?? (parsed?.baseline ? "Baseline-corrected intensity" : null);
+  const base =
+    { snv: "SNV intensity", msc: "MSC-corrected intensity", emsc: "EMSC-corrected intensity", rnv: "RNV intensity", band: "Normalised intensity", peak: "Normalised intensity", vector: "Normalised intensity", range: "Normalised intensity" }[parsed?.scatter?.method] ??
+    (parsed?.baseline ? "Baseline-corrected intensity" : parsed?.spikes ? "Despiked intensity" : null);
   if (f) return base ? `Smoothed ${base.charAt(0).toLowerCase()}${base.slice(1)}` : "Smoothed intensity";
   return base;
 }
@@ -2303,6 +2305,15 @@ async function compute() {
     ranges,
     revision: mine,
   };
+  // A band or peak normalisation outside the window is refused, not moved: the card marks it and says why.
+  const axisProblem = preprocessAxisProblem(state.preprocess, study.axis.slice(first, last), info().axisUnit ?? "");
+  if (axisProblem) {
+    setBusy(false);
+    fitFailed(mine);
+    showPreprocessing(state.preprocess, state.model, windowContext());
+    showError("The model could not be fitted.", ` ${axisProblem}`);
+    return false;
+  }
   if (ranges) {
     const left = study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length;
     if (left < MIN_WINDOW_COLUMNS) {
@@ -2589,7 +2600,10 @@ function checkedModel() {
 }
 
 /** The preprocessing chains the Model checks card compares: tokens of the page's grammar (extend here). */
-const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale"];
+// SNV then Whittaker smoothing with λ chosen by GCV for each spectrum: on
+// beer it has the lowest RMSECV of these (0.41 against 0.88 for the SG
+// derivative), so the comparison shows what smoothing does.
+const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale", "snv>whittaker(gcv)"];
 
 /**
  * Each candidate the page can represent, with its public-API steps (and the
@@ -2847,9 +2861,14 @@ function analysisFile() {
   // order-2 Savitzky-Golay derivative): such a page refuses the file rather
   // than fitting another model.
   const beyond = (shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess);
+  // Version 4 when the chain uses a step the first preprocessing card did
+  // not have (spike filters, linear baseline, normalisations, Whittaker,
+  // moving mean): a page with that card would not read the token, so it
+  // must refuse the file rather than fit another chain.
+  const laterSteps = !isFirstCardToken(shown.preprocess);
   return {
     schema: ANALYSIS_SCHEMA,
-    version: beyond ? 3 : curated ? 2 : 1,
+    version: laterSteps ? 4 : beyond ? 3 : curated ? 2 : 1,
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
@@ -2940,8 +2959,8 @@ async function openAnalysis(file) {
     return;
   }
   // Version 2 adds curation (exclusions), version 3 the preprocessing card's
-  // steps and PCR; version 1 files open as always.
-  if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3].includes(saved.version)) {
+  // steps and PCR, version 4 its later steps; version 1 files open as always.
+  if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
   }
@@ -3129,9 +3148,11 @@ async function openAnalysis(file) {
     updateCuration();
   };
   if (!fitted) {
-    // The saved settings could not be fitted: go back to what was on screen.
+    // The saved settings could not be fitted: go back to what was on screen
+    // (saying why when a band or peak normalisation lies outside the window).
+    const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
     await revert();
-    status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
+    status.textContent = `${file.name}: its settings could not be fitted${outside ? ` (${outside.replace(/\.$/, "")})` : ""}, so nothing was changed.`;
     return;
   }
   // The changes this file makes to the curation, one log entry each (and
@@ -3710,9 +3731,15 @@ function showModelLabels() {
   $("chart-diagnostics")?.setAttribute("aria-label", `Influence plot: studentized residual against leverage of each calibration sample of the ${pcr ? "PCR" : "PLS"} model, with Cook's distance marked and the reference lines of PATworks' sample diagnostics`);
 }
 
+/** The window the settings name, for the Preprocessing card: its axis values and unit (band and peak positions). */
+function windowContext() {
+  const [a, b] = [nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to)];
+  return { axis: study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), unit: info().axisUnit ?? "", study: info().key };
+}
+
 function syncControls() {
   const { cv, pls } = result;
-  showPreprocessing(state.preprocess, state.model);
+  showPreprocessing(state.preprocess, state.model, windowContext());
   $("model").value = state.model;
   $(`view-${state.view}`).checked = true;
   $(`drag-${state.dragMode}`).checked = true;
@@ -4576,7 +4603,7 @@ function bindControls() {
     if (token === state.preprocess) return syncControls();
     state.preprocess = token;
     compute();
-  });
+  }, windowContext);
   $("model").addEventListener("change", (event) => {
     if (!isModelKind(event.target.value) || event.target.value === state.model) return;
     state.model = event.target.value;
@@ -5002,7 +5029,13 @@ async function switchStudy(next, dataset, nextInfo) {
   clearDisplay();
   engine.worker?.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
   setStudyText();
+  // A band or peak normalisation the new study's spectra cannot take (its
+  // positions are another study's axis values): SNV takes its place and the
+  // rest of the chain is kept; the page says why, as for a link.
+  const outside = preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
+  if (outside) state.preprocess = preprocessToken({ ...parsePreprocess(state.preprocess), scatter: { method: "snv" } });
   const fitted = await setWindow(state.from, state.to);
+  if (outside && result) showError(`The band or peak normalisation does not fit ${info().name}; SNV takes its place.`, ` ${outside}`);
   let storedScript = null;
   try {
     storedScript = localStorage.getItem(storeKey("script"));
@@ -5833,9 +5866,12 @@ async function start(saved) {
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
     if (!result) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
+      const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
       state.preprocess = "snv";
       state.model = "pls";
       await setWindow(state.from, state.to);
+      // A band or peak normalisation outside the window: say why the page starts with SNV.
+      if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}`);
     }
     let storedScript = null;
     try {
