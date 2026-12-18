@@ -1,0 +1,36 @@
+/* The monitoring view (monitor.html), on top of style.css. Touch targets are
+   44 px tall (iPad); the controls wrap in portrait. */
+.key.critical { background: var(--critical); }
+.mon-nav { margin-top: 8px; }
+.mon-nav a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+.mon-note { padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--ink-2); max-width: none; }
+.mon-note strong { color: var(--ink); }
+.mon-card { gap: 10px; padding-bottom: 12px; }
+.mon-card h2 { font-size: 16px; }
+.mon-sub { font-size: 13px; font-weight: 600; margin: 8px 0 0; }
+.mon-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.mon-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.mon-card select, .mon-card input[type="number"], .mon-card button, .mon-card label.button { height: 44px; min-width: 44px; }
+.mon-card input[type="number"] { width: 92px; }
+.mon-card label.button { font-size: 14px; }
+.mon-check { min-height: 44px; }
+.mon-check input { width: 22px; height: 22px; }
+.mon-card details > summary { line-height: 44px; min-height: 44px; }
+.mon-card details { padding: 0 14px; }
+.mon-step { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 10px; gap: 8px; }
+.mon-step legend { font-size: 13px; font-weight: 600; color: var(--ink); padding: 0 4px; margin: 0; }
+.mon-group { display: inline-flex; gap: 6px; align-items: center; }
+.mon-text { font-size: 14px; max-width: 90ch; overflow-wrap: anywhere; }
+.mon-text strong { font-weight: 600; }
+.mon-text strong.alarm { font-weight: 700; }
+.mon-limits { margin: 0; padding-left: 20px; font-size: 13px; color: var(--ink-2); max-width: 100ch; }
+.mon-limits li { margin: 2px 0; }
+.mon-readout { min-height: 1.45em; }
+.mon-files .hint { flex: 1 1 260px; }
+#blend-table td, #blend-table th { padding-right: 18px; }
+.mon-details .table-scroll { max-height: 320px; overflow: auto; }
+.code-status, .hint { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .mon-controls { gap: 6px 10px; }
+  .mon-card input[type="number"] { width: 80px; }
+}

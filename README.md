@@ -77,36 +77,124 @@ plot can be exported as CSV (see *Export*).
 ## Preprocessing and model in the page
 
 The *Preprocessing* card has one block per slot of a chain that is always
-applied in this order, each slot optional: a **baseline** (none, *Detrend*:
+applied in this order, each slot optional: **spikes** (none, *Hampel*: a
+point further than k robust standard deviations (1.4826 × MAD) from the
+median of its odd window of 3–21 points is replaced by that median, k 2–6,
+default window 7, k 3, `HampelFilter`; *Median*: a moving median of 3–21
+points, default 5, `MedianFilter`), a **baseline** (none, *Detrend*:
 a polynomial of order 1–3 over the spectrum, `PolynomialBaseline`; *AsLS*
 with λ 10²–10⁹ and asymmetry p 0.001–0.1, default λ 10⁵, p 0.01; *ArPLS* and
-*AirPLS* with λ 10²–10⁹, default 10⁵; *Rubber band*), a **scatter
-correction** (none, SNV, MSC, *EMSC* with a polynomial of order 0–3, default
-2, *RNV* at the 10th–50th percentile, default 25), **smoothing or a
-derivative** (none, *Savitzky–Golay* with an odd window of 5–51 points,
-polynomial order 2–4 and derivative 0 (smoothing), 1 or 2, `PaddingMode`
-`"nearest"`; *Norris–Williams* with an odd segment and gap of 3–31 and
-derivative 1 or 2), and the **scaling** of the variables that reach the
-model (*Mean-centre*, which is what PLS and PCR do anyway; *Autoscale*,
-`StandardScaler`; *Pareto*, `ParetoScaler`). The smoothing select names the
-method and the derivative together (*SG smoothing*, *SG 1st deriv.*, …,
-*NW 2nd deriv.*). Each slot shows a select with only the options of its
-choice next to it, the four slots in one row from iPad landscape widths up
-(two per row below); every control is 44 px tall. The line under the card
-names the steps in order and the model, which steps are refitted in every
-cross-validation fold, and, with SNV, MSC or EMSC, that it refuses flat
-spectra (a flat calibration or test spectrum stops the fit with its id; an
-excluded one gets no prediction). The default is SNV alone, as before.
+*AirPLS* with λ 10²–10⁹, default 10⁵; *Rubber band*; *Linear*: the
+straight line through the first and last points of the window,
+`LinearBaseline`), a **scatter correction or normalisation** (none, SNV,
+MSC, *EMSC* with a polynomial of order 0–3, default 2, *RNV* at the
+10th–50th percentile, default 25; under *Normalise*: *Band*, divide by the
+mean over a band given in axis units (nm on beer), `BandNormalizer`; *Peak*,
+divide by the value at the axis value nearest a point, `PeakNormalizer`;
+*Vector*, divide by the L1 or L2 norm, default L2, `VectorNormalizer`;
+*Range*, to 0–1 (min–max) or to a maximum of 1, `RangeNormalizer`),
+**smoothing or a derivative** (none, *Savitzky–Golay* with an odd window of
+5–51 points, polynomial order 2–4 and derivative 0 (smoothing), 1 or 2,
+`PaddingMode` `"nearest"`; *Norris–Williams* with an odd segment and gap of
+3–31 and derivative 1 or 2; *Whittaker*, `WhittakerFilter`, with λ
+10⁰–10⁸ (default 10³), or λ chosen by GCV or leave-one-out CV from
+PATworks' grid of 41 values (10⁻² to 10⁸), either for each spectrum on its
+own or once on the calibration rows (*per cal. set*); *Moving mean* over an
+odd 3–51 points, default 5, `MeanFilter`), and the **scaling** of the
+variables that reach the model (*Mean-centre*, which is what PLS and PCR do
+anyway; *Autoscale*, `StandardScaler`; *Pareto*, `ParetoScaler`). The
+smoothing select names the method and the derivative together (*SG
+smoothing*, *SG 1st deriv.*, …, *NW 2nd deriv.*). Each slot shows a select
+with only the options of its choice next to it; every control is 44 px tall.
+The blocks take the width of what they show and wrap only when a row is
+full: the default chain, and the first card's heaviest chains (AsLS, EMSC
+or RNV, an SG or NW derivative and a scaling), keep the five slots in one
+row from 1024 px (iPad landscape) up, the card as tall as with four slots;
+on an iPad in portrait the default chain now takes one row instead of two.
+Chains with options in three or more slots at once may take a second row
+(at most three in portrait). Because the blocks wrap as wholes, choosing a
+method with options can move that block, or the blocks after it, to the
+next row and the rest of the page down by one row (about 70 px), most often
+in portrait (on an iPad Mini portrait from one row for SNV to two or three
+for a chain with options in most slots). A fixed grid would avoid that only
+by always taking the larger height.
+The line under the card names the steps in order and the model, which steps
+are refitted in every cross-validation fold, and what a step refuses: SNV,
+MSC, EMSC and min–max range normalisation refuse flat spectra, vector
+normalisation an all-zero one, range normalisation to a maximum of 1 a
+spectrum whose maximum is 0 (a refused calibration or test spectrum stops
+the fit with its id; an excluded one gets no prediction); a spectrum whose
+band mean or peak value is 0 is left undivided, as in PATworks. The default
+is SNV alone, as before.
+
+Band and peak positions are axis values of the window the model uses. The
+card starts them inside the window (a band over its middle tenth, the point
+in its middle), again in another study (the positions of one study are not
+carried to another), and when Band or Peak is chosen anew while the
+remembered ones lie outside the window. A typed value goes, once the field
+is left or Enter pressed, to the nearest axis value of the window; a start
+beyond the end (or an end below the start) swaps the two; the fields then
+show exactly the band or point the model uses, and the line under the card
+says what was changed ("1001 nm is not a value of the axis; the nearest,
+1000 nm, is used. The two ends were swapped so that from is below to:
+1000–1100 nm."). Positions have four decimals at most: an axis value with
+more (such as 400.00004) is written rounded outwards, a band start down, its
+end up, a point to the nearest (400, 2250.0001), which names the same
+variables for any axis step of 0.0002 or more; one unit of the fourth
+decimal beyond the window (never more than half an axis step) is therefore
+allowed, and the line under the card says when a value was written so. The
+card checks, by the engine's rule, that the written band or point selects
+exactly the variables meant, and otherwise does not make the edit, saying
+why (so does an edit that would make from and to the same). An axis finer
+than that (a step below 0.0002 with values of more than four decimals,
+such as a high-resolution NMR axis in ppm) cannot take band or peak
+normalisation in the page: such a token is refused, from the card, a link
+or a file, with the reason, and the script cell, where `pw.bandNormalize`
+and `pw.peakNormalize` take positions as indices (`positionUnits:
+"index"`), does it. Only the band and point fields change the
+band and the point: a band or point outside the window is never moved, by
+a change of the window or of another slot. When the window no longer holds
+them (or a link or file names one outside it), the page does not fit, keeps
+the model on screen, marks the band or point fields and says why in the
+error box and under the card ("The normalisation band 1100–1300 nm reaches
+outside the window (1200–2250 nm): choose a band inside the window, or
+widen the window."); a window that holds them fits again. A link that opens
+with one starts with SNV and PLS and says why; a saved file with one is not
+opened, and the status line says why. Opening other spectra while a band or
+peak normalisation is in use, when the new spectra do not hold it, puts SNV
+in its place, keeps the rest of the chain and says why; a band or point
+edit begun before the switch is dropped. Excluded
+variables (*Curation*) inside the band still count for the normalisation,
+as they are taken out after it.
 
 Every step is the engine's PATworks port, with PATworks' option names and
 defaults for every option the card does not show (ArPLS's tolerance 0.01,
-100 iterations, the banded solver). The order is fixed: a baseline before
-the scatter correction (so detrend here precedes SNV, unlike Barnes' SNV +
-detrend), the derivative after it, as before, and the scaling last. MSC, EMSC
-and the scalers learn from the calibration rows and are refitted inside every
-training fold of the cross-validation, exactly as `pw.crossValidate` does it
-(the page calls the same engine function); the leading row-wise steps (the
-baselines, SNV, RNV, a derivative after them) are applied once. Variables
+100 iterations, the banded solver; Hampel's `MinDeviation` 0; the band's
+mean aggregation without baseline correction; `PaddingMode` `"nearest"` for
+the median and the moving mean). The order is fixed, and chemometric:
+spikes first, while a cosmic-ray spike or dead pixel is still a few points
+(every later step spreads it: a baseline bends towards it, SNV and the
+normalisations divide by statistics it inflates, a smoother smears it);
+then the baseline, an additive offset or curve, before the scatter
+correction or normalisation whose scale factors it would distort (so
+detrend here precedes SNV, unlike Barnes' SNV + detrend); the scatter
+correction or normalisation before smoothing and derivatives, as before
+(the derivative of a normalised spectrum is a normalised derivative, while
+the band, peak or vector norm of a derivative is near zero and
+meaningless); and the scaling last, on the variables that reach the model.
+Intensity conversion (transmittance or reflectance to absorbance), which
+would come before everything, is not offered: it describes the file rather
+than a choice to compare, and on data in another unit it gives no numbers
+(log of a negative transmittance) or wrong ones; `pw.convertIntensity` in
+a script does it. MSC, EMSC, the scalers and a Whittaker λ chosen on the
+calibration rows learn from the calibration rows and are refitted inside
+every training fold of the cross-validation, exactly as `pw.crossValidate`
+does it (the page calls the same engine function: the λ search is done once
+per cross-validation and the λ chosen per fold from the training rows'
+criteria); the leading row-wise steps (the spike filters, the baselines,
+SNV, RNV, the band, peak, vector and range normalisations, a derivative or
+a smoother with a fixed λ or a λ chosen per spectrum after them) are
+applied once. Variables
 excluded under *Curation* are taken out after the baseline, the scatter
 correction and the derivative, and before the scaling, which then learns from the variables that reach the model only (the
 same numbers either way, as scaling is per variable). *Autoscale* is the
@@ -140,18 +228,22 @@ token: `none`, or steps joined by `>` in slot order, each slot at most once:
 
 | Slot | Token |
 | --- | --- |
-| Baseline | `detrend(1)`–`detrend(3)`, `asls(1eK,p)` with K 2–9 and p one of 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, `arpls(1eK)`, `airpls(1eK)`, `rubberband` |
-| Scatter | `snv`, `msc`, `emsc(0)`–`emsc(3)`, `rnv(P)` with P one of 10, 20, 25, 30, 40, 50 |
-| Smoothing or derivative | `sg(window,order,derivative)`: odd window 5–51, order 2–4, derivative 0–2; `nw(segment,gap,derivative)`: odd segment and gap 3–31, derivative 1 or 2 |
+| Spikes | `hampel(window,k)`: odd window 3–21, k 2–6; `median(window)`: odd window 3–21 |
+| Baseline | `detrend(1)`–`detrend(3)`, `asls(1eK,p)` with K 2–9 and p one of 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, `arpls(1eK)`, `airpls(1eK)`, `rubberband`, `linear` |
+| Scatter or normalisation | `snv`, `msc`, `emsc(0)`–`emsc(3)`, `rnv(P)` with P one of 10, 20, 25, 30, 40, 50; `band(start,end)`, `peak(point)` in axis units (plain decimals below 10⁶ in magnitude, at most four decimals, start below end); `vector(1)`, `vector(2)`; `range(minmax)`, `range(max)` |
+| Smoothing or derivative | `sg(window,order,derivative)`: odd window 5–51, order 2–4, derivative 0–2; `nw(segment,gap,derivative)`: odd segment and gap 3–31, derivative 1 or 2; `whittaker(1eK)` with K 0–8, `whittaker(gcv)`, `whittaker(cv)` (λ per spectrum), `whittaker(gcv,cal)`, `whittaker(cv,cal)` (λ on the calibration rows); `mean(window)`: odd window 3–51 |
 | Scaling | `autoscale`, `pareto` |
 
 Every token of the first page (`none`, `snv`, `msc`, `sg(w,2,d)` with d 1 or
-2, a scatter correction then a derivative) means the same steps and the same
-numbers, bit for bit. Anything else (a slot twice or out of order, an option
+2, a scatter correction then a derivative), and every token of the first
+card (the four slots without the later steps), means the same steps and the
+same numbers, bit for bit. Anything else (a slot twice or out of order, an option
 the card cannot show) is refused: a link with it is ignored and the page
 starts with SNV, a saved file with it lists `preprocess` as ignored. Tokens
 are kept in their canonical spelling: a link or file with `sg(015,2,1)` opens
-`sg(15,2,1)` (the same numbers), and a token over 100 characters is refused,
+`sg(15,2,1)` and `band(1100.50,01300)` opens `band(1100.5,1300)` (the same
+numbers), and a token over 100 characters is refused (the longest canonical
+one has 89),
 so one model has one key in the blind-mode log; an entry an earlier page
 logged under the other spelling still counts as the same model. A
 page from before the card and the model choice refuses a saved file that
@@ -159,13 +251,26 @@ uses them (version 3, see *Save and open*) but cannot refuse a link, and
 says nothing: it ignores `model` (so `?pre=msc>sg(21,2,2)&model=pcr&lv=3`
 opens MSC and the derivative with a 3-LV PLS model, another model than the
 link names) and a `pre` it cannot read (it then keeps its own preprocessing,
-SNV on a fresh page), and applies the rest of the link.
+SNV on a fresh page), and applies the rest of the link. A page with the
+first card does the same with a link that uses a later step (`hampel`,
+`median`, `linear`, `band`, `peak`, `vector`, `range`, `whittaker`, `mean`):
+it starts with SNV, as checked by opening such links in that page; it
+refuses a saved file with one (version 4).
 `tools/check_wasm.mjs` holds every first-grammar token to the first parser,
-round-trips 3760 chains, refuses 58 invalid tokens and compares the page's
+round-trips 3760 chains of the first card and 2121 with the later steps,
+refuses 58 + 80 invalid tokens, checks band and peak positions against the
+window, and compares the page's
 numbers with `pw.crossValidate` and fitted pipelines for PLS and PCR with
 fitted steps, baselines, derivatives, scalings, excluded rows and variables
-(largest difference 3e-16 % Plato), and the outlier panel of PCR and of
-scaled chains with `fitted.diagnostics()`.
+(largest difference 3e-16 % Plato), every later step among them (spike
+filters, linear baseline, the four normalisations, Whittaker with a fixed λ
+and with λ by GCV and CV per spectrum and on the calibration rows, the
+moving mean, in a window with excluded rows and variables too), and the
+outlier panel of PCR and of scaled chains with `fitted.diagnostics()`.
+With noise added to the rows of one fold, so that the training folds choose
+different λ, the page's curve for a Whittaker λ chosen on the calibration
+rows is still the engine's per-fold cross-validation, and differs from the
+curve of a λ chosen once on all rows.
 
 Speed: the slowest chains are the reweighted baselines at their extremes.
 On beer (60 × 926, curves of 10 components), in headless Chromium on one
@@ -175,7 +280,15 @@ spectrum) followed by MSC or SNV, a derivative and a scaling, for PLS or
 PCR, and in about 0.17 s with AirPLS at λ 10⁹, EMSC, a derivative and
 autoscaling, against 0.03 s for SNV alone (0.04 s for PCR); from a change of
 setting to the new result on screen about 0.3–0.4 s, against 0.15 s for
-SNV. The work runs in the page's worker, so the page stays usable
+SNV. The later steps are lighter: SNV then Whittaker smoothing with λ
+chosen by CV on the calibration rows takes 0.08 s in the worker (0.2 s
+from the change to the result on screen), and the heaviest chain of later
+steps, Hampel (window 21), AsLS, band normalisation, Whittaker with λ by CV
+on the calibration rows and autoscaling, 0.16 s (0.3 s on screen). On the
+glucose study's shape under Node (600 × 2729, as below) that chain takes
+4.6 s for the whole PLS refit (2.0 s of it the preprocessing, 1.1 s the
+cross-validation with its per-fold λ), SNV then Whittaker by GCV or CV 2.4–2.9 s,
+against about 2 s for SNV alone on the same busy machine. The work runs in the page's worker, so the page stays usable
 meanwhile, and the baseline runs once per spectrum: the cross-validation
 takes the output of the leading row-wise steps (the engine would apply them
 once to all rows itself, so the numbers are the same bit for bit). Not yet
@@ -446,12 +559,14 @@ merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
 The *Sample diagnostics* card withholds the test references from its
-computation while they are hidden (see *Outliers*). A calibration/test split
+computation while they are hidden (see *Outliers*). So does the *Calibration transfer* card,
+whose RMSEPs, once shown, are logged with the transfer (see *In the page:
+calibration transfer*). A calibration/test split
 chosen in the page has its own blind state and log, starts blind by default,
-and a change of split once test results were seen (or after an earlier
-split) is logged as "split changed after test results were seen"; no split
-is applied while the file's own test set is blind (see *In the page:
-choosing the split*).
+and a change of split once test results were seen is logged as "split
+changed after test results were seen" (one after an earlier split, as "split
+chosen again after an earlier split"); no split is applied while the file's
+own test set is blind (see *In the page: choosing the split*).
 
 This is a record, not a lock: the data, the script cell and the browser
 console can still be used to compute test results. The log lives in the
@@ -678,7 +793,10 @@ keep meaning Appendix A2. The page, though, resumes the split in use, also at
 the default address: then the banner says that the numbers are not A2's
 (resuming, rather than going back to A2 at every reload, keeps a split's
 blind-mode log the record of what was shown with it; the banner keeps the
-default address from passing for A2). While the file's own test set is blind
+default address from passing for A2). A split is not resumed while its
+file's own test set is blind (made blind in a tab opened before the split):
+the file's roles are shown, hidden, and the card says that the split waits
+until the test results are locked and shown. While the file's own test set is blind
 (hidden until locked), no split is applied: a split makes some of the file's
 test rows calibration rows, whose references are then on screen. Lock and
 show the test results, or switch blind mode off, with the file's roles first;
@@ -719,7 +837,9 @@ file cannot choose them (exclude those rows first, each exclusion logged).
 Choosing by the outcome. Every row's cross-validation residual is on screen,
 so comparing previews is a way of choosing the test set by its error. The
 card says to choose the method and the size first and apply the first split
-previewed; every distinct split previewed (by its test ids) is noted in the
+previewed; every distinct split previewed in the card (by its test ids; the
+card's previews only: selections made in the script cell or the browser
+console are not counted, so this is a record, not a lock) is noted in the
 file's split notes (`patworks-online:<file's key>:split-notes:v1`; each note
 signed when the browser has its secret, and counted either way, since a note
 can only make the page more cautious),
@@ -727,12 +847,16 @@ and the count goes into the `split applied` entry and, above one, onto the
 button in red ("· 7 splits previewed"). Once test results of the file have
 been seen in this browser, with any roles, or once a split of the file has
 been chosen here before (its results may have been seen), *Apply* and
-*Restore* wait for a ticked "Record that I change the split after seeing
-test results", and the change is logged as `split changed after test
-results were seen` in the blind-mode log of the split chosen (and of the
-split left), marked in its curation entries, and shown in red on the
-*Calibration/test* button and in the card, as curation decided after seeing
-test results is. Test results count as seen when they are on screen now, or
+*Restore* wait for a ticked confirmation, and the card gives the stronger
+reason that is true. Test results seen: the change is logged as `split
+changed after test results were seen` in the blind-mode log of the split
+chosen (and of the split left), marked `testSeen` in its curation entries,
+and shown in red on the *Calibration/test* button and in the card, as
+curation decided after seeing test results is. Only an earlier split: the
+entries say `chosenAgain` ("split chosen again after an earlier split:
+results may have been seen"), the button says "· chosen again" in red, and
+no blind-mode entry is written, so later decisions in that split are not
+marked as made after seeing test results unless they are. Test results count as seen when they are on screen now, or
 from a note the page writes in the file's split notes the first time
 they are on screen (it makes no secret for it: a page only looked at stores
 no secret) (with blind mode off, or locked), so a reload or another
@@ -753,7 +877,8 @@ Reproduced: the generated code (and the script cell's) calls
 test ids, and fits on `file.assignRoles({ ids, testIds })`; *Run it here*
 repeats the selection and says "the same split from selectSamples"; the
 recipe carries it under `selection.split`. Saved analyses carry it (`split`,
-from version 4; a version 4 file may have none); an analysis saved with
+from version 4, with `"split"` in the file's `requires`; a version 4 file
+may have none, and one whose `split` and `requires` disagree is refused); an analysis saved with
 another split (or with the file's roles while a split is in use) is refused,
 naming the split, and the card offers the file's split once `selectSamples`
 gives its test ids again here (so a split saved in a file is always one the
@@ -990,6 +1115,21 @@ PATworks' `MovingBlockSDTest` and the handoff's A1.4 (end point at the fifth
 scan; no end point across a 18 s gap with `maxGap: 5`; a threshold equal to a
 block's SD does not qualify) are checked in Rust and through the API.
 
+`movingBlockSD` takes the scans as they are. `pw.preprocess(dataset,
+steps)` gives a dataset of the same rows through preprocessing steps
+(`[pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })]`) on
+the axis they keep; row-wise steps (SNV, RNV, the baselines, the
+derivatives) treat each spectrum alone, so a scan preprocessed on its own
+as it arrives gives the same numbers as in the whole run. Every step is
+fitted to the dataset passed in, and to nothing else: MSC takes the mean of
+those rows as its reference, the scalers their means and SDs, so MSC of one
+row alone returns that row, and the same scan gives different numbers in
+different runs. To apply a calibration's fitted preprocessing to new
+spectra, use the fitted pipeline (`fitted.predict`, `fitted.diagnostics`),
+not `preprocess`. A model step, a selector that needs references or
+anything but a list of steps is refused (`INVALID_OPTION`), an unknown step
+is `INVALID_STEP`; the engine's preprocessor is freed after each call.
+
 ## Calibration transfer: DS, PDS, SST
 
 A model calibrated on one instrument (the *primary*) can predict spectra of
@@ -1110,6 +1250,136 @@ Predictions agree with the NumPy reference (NIPALS PLS there, IKPLS here) to
 7·10⁻¹³ % Plato. SST below the primary RMSEP is chance on 20 test beers, not
 a better model. The transfer code adds about 55 kB to the WebAssembly module
 (DS, PDS and SST about 45 kB, the interpolators 10 kB).
+
+### In the page: calibration transfer
+
+The *Calibration transfer* card (below *Model checks*, closed until tapped;
+its module, `transfer-card.js`, loads then) applies the model on screen to a
+second instrument without writing code:
+
+1. **Secondary spectra.** *Open secondary spectra…* reads the formats of
+   *Open spectra…* through the same readers and checks (one CSV file, or
+   JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table); the
+   study on screen does not change. The files are attached to the script
+   cell as `files["secondary/<name>"]` (`secondary-2/`, … when a different
+   file of that name is already there, so the code never reads the primary's
+   `references.csv`), within *Attach files…*'s limits, and the code below
+   reads exactly those. The card holds one secondary file at a time: a new
+   one (or the example, or another study) replaces the previous one's
+   attachments and result. Spectra must be finite where they are used (inside
+   the window; everywhere to interpolate). Reference values are optional
+   (without them nothing is scored). Their column is compared with the
+   model's response: units are compared without spaces or case. When only
+   the name differs (`Extract` against `Original extract`), the units are
+   written differently (`%Plato`, `% plato`) or one side has no unit, they
+   are scored with a warning. When both units are given and differ
+   (`Density (g/L)`, `°P`), nothing is scored unless *Score anyway: … are the
+   same quantity* is ticked (off by default; it names both columns). The
+   transfer and the spectra export work either way, and a warning or that
+   choice is written into the result, the code (a comment) and the
+   predictions file (`reference_note`). A file none of whose ids is a
+   calibration sample of the model (outside its own test rows) is refused:
+   standards are paired by id. For beer, *Example: simulated second
+   instrument* builds the README's instrument above (1.5 nm shift, Gaussian
+   blur SD 1.2 channels, gain 0.97→1.03, +0.02; the calls of
+   `docs/SCRIPT_RECIPES.md`) for all 60 beers and sets the standards to
+   C1, C5, …, C37. If the secondary file holds the model's points (the
+   window), they are used as they are; the same points in the opposite order
+   (a wavenumber axis written high to low) have their columns reversed, which
+   changes no value, and the card says so. Otherwise the card offers *Interpolate
+   the secondary spectra onto the model's axis* (`pw.interpolateAxis`:
+   cubic, pchip or linear), never on its own, and says that this changes
+   the secondary data. Spectra whose range does not overlap the window are
+   refused, and so is a window that reaches beyond them (nothing is
+   extrapolated: narrow the window). Different axis units are refused, and
+   no interpolation is offered across them.
+2. **Transfer standards.** The default is every calibration sample of the
+   model (the window's rows without the excluded ones) that the secondary
+   file also holds outside its test rows. *Kennard–Stone: k of them* runs
+   `pw.selectSamples(cal, { count: k, method: "kennard-stone", included })`
+   on the primary spectra of the window as measured, without the model's
+   excluded variable ranges (`steps: [pw.selectRange(…)]`) and without
+   preprocessing. This is the library's way of picking samples that span the
+   data. It takes the extreme samples first and uses no reference value.
+   *These ids* takes a typed list: one id per line when there are several
+   lines and none holds a comma, semicolon or tab (ids may hold spaces);
+   otherwise ids are separated by commas, semicolons, tabs (a row pasted
+   from a spreadsheet) or new lines, and a quoted id (`"C1, rerun"`) keeps
+   its comma. A refusal lists the ids as read, each quoted. The count is shown as the choice changes.
+3. **Method.** DS (`backgroundCorrection`), PDS (`windowLength`,
+   `numComponents`, `poolingWindow` for double-window PDS) or SST
+   (`numComponents`), with the library's names and defaults. Options and
+   standards are checked by the library, and its errors are shown as they
+   come (`COMPONENTS_UNAVAILABLE` for SST with 4 components on 3
+   standards, `INVALID_OPTION` for an even pooling window).
+4. **Results.** *Run the transfer* fits the page's model (preprocessing,
+   window, excluded variables, PLS or PCR and its count, as *Reproduce this
+   analysis from code* writes it) on the primary's calibration rows, the
+   transfer on the standards, and predicts every secondary spectrum before
+   and after the transfer. All of this runs in a worker (`transfer-worker.js`),
+   so the page stays usable, and *Stop* ends a run at once. The table gives
+   RMSEP and bias (`pw.evaluate`) for the page's test set on the primary,
+   the secondary as measured, and the secondary after the transfer. The
+   scored secondary samples are its test rows with a reference value, or,
+   if it has none, every row with one that is not a standard (the card says
+   when these are rows the model was fitted on, so not an independent test;
+   an excluded sample is not one of them). For beer's simulated instrument the table is the README's above:
+   0.7922; 4.7086; 0.7474 (DS with background correction), 0.7485
+   (PDS W = 7, 2 components), 0.3964 (SST, 4 components). The card labels
+   all of it as transfer on standards and repeats that a transferred RMSEP
+   below the primary's on 20 samples is chance, not a better model. A plot
+   shows one standard as the primary, the secondary and the transfer
+   (dashed) see it.
+5. **Code, staleness.** The equivalent `pw.*` code (*Copy code*) makes the
+   same calls with the ids resolved. A result is tied to the model, the
+   secondary file and the settings it was run with. When any of them
+   changes, the result is kept but marked stale and cannot be exported
+   until it is run again.
+6. **Export.** *Transferred secondary spectra (CSV)* writes every secondary
+   spectrum after the transfer, on the model's axis, in the layout
+   `pw.datasets.fromCSV` reads (`id`, `role`, a group column if any, the
+   reference column, then one column per axis value). Ids that a spreadsheet
+   would take for a formula get the leading apostrophe of *Export*.
+   *Secondary predictions (CSV)* has `id`, `role`, `standard`, `scored`
+   (1 or 0), `measured<unit>`, `predicted_untransferred<unit>`,
+   `predicted_transferred<unit>`, `residual_untransferred<unit>` and
+   `residual_transferred<unit>` (predicted − measured) and `reference_note`
+   (what the secondary's reference column is, when it is not plainly the
+   model's response). The file names are
+   those of *Export* with `-transfer-<method>-<n>std-spectra` or
+   `-predictions`. When the reference values are not scored (another unit,
+   not confirmed), the predictions file leaves `measured` and the residuals
+   empty; the spectra file always keeps the secondary's own reference column
+   under its own name.
+
+**Blind mode.** The worker never receives a test reference or any secondary
+reference value. The primary test rows and the secondary spectra are sent
+with their references replaced by NaN, and the worker only fits (on the
+calibration rows, whose references the fit needs) and predicts. The
+standards are calibration samples chosen by id, list or Kennard–Stone on
+spectra, so no reference value decides them. RMSEP is computed in the page
+only when it may be shown. A secondary row counts as a test row when its
+role is test or its id is not a calibration sample of the study. While the
+page hides test results, the primary test RMSEP and any secondary RMSEP over
+such a row show "hidden (blind)", and are not computed. The exports leave
+those rows' reference, measured and residual cells empty (predictions stay,
+as in the page's predictions file). Once shown (locked, or blind mode
+switched off while the log runs), the result is logged as the page logs its
+test results: "seen after locking" (or "seen without locking"), with the
+model and the transfer in the entry (`Calibration transfer to …, DS
+(background correction), 10 standards, RMSEP on 20: <model>`) and a key that
+is the model's key followed by `|transfer:` and a digest of the transfer. It
+is logged once per transfer after each lock. Such an entry does not make the
+page log the same model again; a page from before the card does, which only
+adds an entry. The entries use the log's existing kinds, so an older page
+keeps them.
+
+**Not saved.** The secondary spectra, the settings and the results are not
+written into saved analyses (*Save analysis* is unchanged, so files open as
+before in older and newer pages). After a reload, open the secondary file
+again and run the transfer. A secondary file is not part of the study's
+digest, so a saved analysis could not check that it is the same file, and
+adding it would need a new file version.
 
 `patworks.io.FeatureSchema` is not ported: it checks that new spectra have
 the calibration axis, column order and units (or reorders named columns) and
@@ -1328,6 +1598,116 @@ identifier agrees. The false-alarm design of `BatchMonitorTest` (3 factors,
 60 variables, 40 rows, 95 %) on the port's own random stream gives about
 3–5 % for cross-validated limits and 28 % (Q) and 12 % (T²) for
 resubstitution, inside the test's bands.
+
+## Monitoring view
+
+`web/monitor.html` (the link *Monitoring* in the workbench's masthead; *Back
+to the calibration workbench* returns) is a separate view for a time-ordered
+sequence of spectra, often live, rather than a calibration. Its three cards
+call the API above in workers of their own (`web/monitor-worker.js`, one per
+card), so the view stays usable. A card runs its jobs one at a time in the
+order asked (a file opened during a fit waits for it); *Stop* ends the
+running job at once, even while the engine is still loading, and drops the
+waiting ones; a worker that fails to load or crashes is replaced on the next
+run. The files opened are read in the worker and stay on the device. Each
+card has an example built from beer, a *Code* panel with the same `pw.*`
+calls (run it in the workbench's script cell with the same files attached),
+a table of the values behind its charts, and a CSV export (one header line,
+numbers at full precision, flags `1`/`0`, ids escaped as in *Export*). Text
+from files (ids, file names, response names and units, MRSpectra labels,
+study names, messages) is only ever shown as text, never as HTML. Blind
+mode does not apply (there is no test set) and the view says so; nothing
+here enters the blind-mode or curation logs.
+
+- **Blend end point.** Scans from one CSV (one spectrum per row, in
+  acquisition order) or instrument files (JCAMP-DX, SPC, OPUS, MRSpectra),
+  ordered by the acquisition time each file records (equal times by file
+  name, numbers compared as numbers, then position in the file) or by file
+  name; the summary names the order used. Times come from the files or from
+  a CSV's value column, in the unit its header gives (s, ms, min, h; none
+  means seconds), converted to seconds; with a largest gap a block spanning
+  a longer step is invalid. Options: block size, statistic (mean, pooled,
+  largest SD), % RSD (only without preprocessing: after SNV or a derivative
+  block means are near zero), threshold, consecutive blocks, window, and
+  row-wise preprocessing only (none, SNV, derivatives, detrend, RNV), so
+  live and batch see the same numbers. The chart shows each block's value
+  at its last scan (log scale optional), the threshold, invalid blocks and
+  the end point, with the definitions written out. *Replay scan by scan*
+  feeds the scans one at a time, each preprocessed on its own, through
+  `movingBlockStream` at a chosen pace, drawing the chart as it grows (at
+  most once per frame), then compares it with `movingBlockSD` on the whole
+  run and says whether every block and the end point agree. The example
+  (the recipe's simulated blend) ends at scan 21.
+- **Prediction control chart.** The calibration is the bundled beer study or
+  spectra with references fitted with simple settings (preprocessing, the
+  window, which opened spectra set to their whole axis and which is never
+  narrower than 10 variables, PLS or PCR, a number of components or the
+  lowest RMSECV of 1–10, venetian, contiguous or leave-one-out
+  cross-validation; calibration rows only), or a file from *Save analysis*:
+  its settings (window, preprocessing, model and components, folds,
+  excluded samples and variable ranges; excluded ids not in the study are
+  named as ignored) are fitted again on its study (beer, or the same spectra
+  files, recognised by the SHA-256 the file names; other files are refused),
+  and every saved cross-validated prediction is compared (a file whose
+  predictions are not all numbers is not compared). A refit that does not
+  reproduce the file is flagged on the calibration, on the chart and in the
+  chart's CSV. The sequence (a CSV, or instrument files with an optional
+  reference table) is predicted on the calibration's window and axis (never
+  resampled).
+  - With references, the residuals (prediction − reference) are charted:
+    EWMA and two-sided CUSUM (`residualControlChart`) referenced on the
+    cross-validated residuals of the calibration rows (target 0, their SD as
+    the scale), as the recipe does; the streaming chart is checked check by
+    check. The page notes that these residuals are optimistic when the
+    number of components was chosen by the lowest RMSECV, or when
+    replicates or neighbours in time fall on both sides of a fold (venetian
+    blinds), and the charts then alarm more often than nominal.
+  - Without references, no EWMA or CUSUM is drawn by default: the
+    cross-validated residuals measure the prediction error only, while
+    predictions also move with the real variation between samples, so a
+    chart of prediction − calibration mean on that scale alarms on an
+    unchanged process. Given the user's own set point and process SD (the
+    spread of the predicted value in a stable period), the view charts
+    (prediction − set point) / SD on a reference of SD exactly 1 and says
+    the scale is the user's.
+  - Hotelling T² and Q of every new spectrum (`fitted.diagnostics`) are drawn
+    as ratios to their limits: T² against the F limit for a new sample; Q
+    against the Jackson & Mudholkar limit, which comes from the
+    calibration's own (in-sample) residuals: new spectra of an unchanged
+    process exceed it more often than 1 − confidence (5 of the 20 unchanged
+    test beers at 95 %). The library has no cross-validated Q limit for a
+    fitted regression model (the batch monitor's cross-validated limits are
+    for its own PCA); the page and the CSV say which limit is which.
+
+  The examples: the test beers, then again with references 1.5 % Plato lower
+  (no alarm in the unchanged checks 1–20; both charts alarm at checks 22–24),
+  and the same spectra with a band added at 1200 nm and no references (every
+  one beyond the Q limit; no EWMA or CUSUM).
+- **Batch monitor.** Reference spectra (all their rows, any number of
+  batches) and a new batch, each from a CSV or instrument files, through
+  `batchMonitor` with preprocessing, window, components, confidence,
+  cross-validated or resubstitution limits, bins and the PSI and mean-shift
+  flags: Q and T² per spectrum against the limits, PSI and mean shift per
+  variable, the batch flags and the monitor's warnings, with the streaming
+  form checked against `compare`. Per-spectrum and per-variable CSV files.
+
+The worker keeps the last few files read and the last two calibrations
+fitted (older models are freed), and frees every chart and monitor when a
+job ends or fails. The view is in the offline copy (protocol 6), registers
+the service worker itself, and works offline after one visit. The Kalman
+filter and the alignment of offline samples to scans are not in the view
+(their inputs are process tables rather than spectra); they stay in the
+script cell. `tools/check_monitor_page.mjs` checks the view in Chromium:
+every number against the API on the same data (moving-block SD with and
+without preprocessing, times, units, ties and gaps, the chart, T² and Q, the
+batch monitor), stream against batch, the alarms at the expected checks, a
+saved analysis written by the workbench in the same run (of beer, and of a
+CSV study, and crafted ones), Stop while the engine loads, files opened in
+quick succession, a failed engine load and recovery, HTML in every kind of
+text a file can carry (nothing runs, the text shows literally), the
+exports, every code panel run as text, offline after one visit, the iPad
+layout in both orientations (44 px targets, labels, no overflow) and that
+nothing outside the page is requested.
 
 ## Where the work happens
 
@@ -2160,7 +2540,8 @@ writing code:
   and the card says so.
 - **Compare preprocessing**: `pw.gridSearch` over none, SNV, MSC, SNV with
   a 1st or 2nd Savitzky–Golay derivative (window 15), MSC with a 1st
-  derivative, EMSC (order 2) and SNV with autoscaling, each without the
+  derivative, EMSC (order 2), SNV with autoscaling and SNV with Whittaker
+  smoothing (λ chosen by GCV for each spectrum), each without the
   excluded variables (as the page applies them), with the page's model
   (PLS, or PCR when that is chosen) and 1 to the largest count of
   components, on the same folds. Each chain shows its lowest
@@ -2319,15 +2700,16 @@ R²). *Open analysis…* restores it, refits, and reports whether every saved
 prediction still matches, naming both builds if they differ, and lists any
 setting it ignored as invalid. A file made from another revision of the data
 is refused, and so is one whose settings cannot be fitted (nothing changes).
-An opened script is not run until you press *Run*. The blind-mode log and the
+An opened script is not run until you press *Run*. The *Calibration transfer* card's secondary spectra and results are not saved (see *In the page: calibration transfer*). The blind-mode log and the
 curation log of a file are merged with the browser's; they only grow.
 
 The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the calibration/test split was chosen in the page (`split`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page without the split card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log. This page reads all four; `split` is read from version 4 on (a version 4 file may have none), and a file of version 1–3 with one is refused. |
-| `split` | From version 4: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*). |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
+| `requires` | Version 4 and later: the features the file depends on, from `later-preprocessing` (a step of the card's later ones) and `split` (a split chosen in the page). A page refuses a version 4 file without `requires`, or whose `requires` names a feature it does not know, so a page of another build never opens it as something else; a file whose `split` is not named in `requires` is refused too. In a version 4 file an unreadable `model` or `preprocess` refuses the file instead of being ignored. |
+| `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls` or `pcr`; a file without it is PLS), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored` (and, in a split's log, `split applied` and `split left` with `split` and `to`); `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. |
@@ -2455,6 +2837,10 @@ NODE_PATH=$(npm root -g) node tools/check_page.mjs
 ```
 
 ```bash
+NODE_PATH=$(npm root -g) node tools/check_monitor_page.mjs
+```
+
+```bash
 node tools/check_io.mjs
 ```
 
@@ -2569,6 +2955,9 @@ node tools/check_glucose.mjs
   `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
   against both monitoring fixtures, each streaming form against its batch
   form, Dates and minutes against numeric seconds, and every error.
+- `tools/check_monitor_page.mjs` opens the monitoring view in headless
+  Chromium (see *Monitoring view*), desktop and emulated iPad, online and
+  offline.
 - `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
   module. It needs the PATworks checkout once, to write `local-data/` (not
   committed) with `tools/convert_glucose.py`.
@@ -2585,7 +2974,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |

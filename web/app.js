@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isModelKind } from "./analysis.js";
+import { oneLine, analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
@@ -86,7 +86,9 @@ function processedSignal(token) {
   if (parsed?.scaling) return parsed.scaling.method === "autoscale" ? "Autoscaled value" : "Pareto-scaled value";
   const f = parsed?.filter;
   if (f && (f.method === "nw" || f.derivative)) return `${f.derivative === 1 ? "1st" : "2nd"} derivative`;
-  const base = { snv: "SNV intensity", msc: "MSC-corrected intensity", emsc: "EMSC-corrected intensity", rnv: "RNV intensity" }[parsed?.scatter?.method] ?? (parsed?.baseline ? "Baseline-corrected intensity" : null);
+  const base =
+    { snv: "SNV intensity", msc: "MSC-corrected intensity", emsc: "EMSC-corrected intensity", rnv: "RNV intensity", band: "Normalised intensity", peak: "Normalised intensity", vector: "Normalised intensity", range: "Normalised intensity" }[parsed?.scatter?.method] ??
+    (parsed?.baseline ? "Baseline-corrected intensity" : parsed?.spikes ? "Despiked intensity" : null);
   if (f) return base ? `Smoothed ${base.charAt(0).toLowerCase()}${base.slice(1)}` : "Smoothed intensity";
   return base;
 }
@@ -399,7 +401,7 @@ const canonical = (entry, studyKey) =>
       ? ["exposure", studyKey, entry.at, entry.seq ?? null, entry.how, entry.model, entry.key]
       : entry.split !== undefined
         ? // A split chosen in the page (its own tag: no other entry has these fields; see the split section).
-          ["split", studyKey, entry.at, entry.seq ?? null, entry.action, entry.reason, entry.testSeen, entry.file ?? null, entry.split, entry.to ?? null, entry.previewed ?? null]
+          ["split", studyKey, entry.at, entry.seq ?? null, entry.action, entry.reason, entry.testSeen, entry.file ?? null, entry.split, entry.to ?? null, entry.previewed ?? null, entry.chosenAgain ?? null]
         : [
           "curation", studyKey, entry.at, entry.seq ?? null, entry.action, entry.id ?? null, entry.range ?? null, entry.reason, entry.testSeen, entry.file ?? null,
           entry.excluded ?? null, entry.ranges ?? null, entry.covers ?? null,
@@ -1402,7 +1404,8 @@ function recordExposure() {
   if (!state.audit || testHidden() || !hasTest()) return;
   // Only this browser's own newest entry counts: one copied from a file
   // (even for the same model) is not a record of what was shown here.
-  const last = state.exposures.findLast((entry) => !entry.imported);
+  // (Entries of the Calibration transfer card, keyed "…|transfer:…", are not the model's own.)
+  const last = state.exposures.findLast((entry) => !entry.imported && !isTransferKey(entry.key));
   if (last && sameModelKey(last.key, modelKey())) return;
   const reason = exposureReasons.get(result.request?.revision);
   // Locked here: this browser's own entries only (a file's "locked" is someone else's).
@@ -1606,6 +1609,8 @@ function cleanCurationEntry(entry) {
     if (typeof entry.to === "string" && entry.to) clean.to = cleanReason(entry.to);
     // How many distinct splits of the file this browser had previewed when it applied this one.
     if (Number.isSafeInteger(entry.previewed) && entry.previewed >= 0) clean.previewed = entry.previewed;
+    // Chosen (or left) after an earlier split of the file, without test results seen: their results may have been seen.
+    if (entry.chosenAgain === true) clean.chosenAgain = true;
   } else if (action.startsWith("variables")) {
     if (!isRange(entry.range)) return null;
     clean.range = [Math.min(...entry.range), Math.max(...entry.range)];
@@ -2313,6 +2318,7 @@ async function compute() {
   const mine = ++revision;
   fitting = mine;
   modelChecks?.refresh(); // the settings now differ from the model shown
+  transferCard?.refresh();
   const request = {
     preprocess: state.preprocess,
     model: state.model,
@@ -2327,6 +2333,15 @@ async function compute() {
     ranges,
     revision: mine,
   };
+  // A band or peak normalisation outside the window is refused, not moved: the card marks it and says why.
+  const axisProblem = preprocessAxisProblem(state.preprocess, study.axis.slice(first, last), info().axisUnit ?? "");
+  if (axisProblem) {
+    setBusy(false);
+    fitFailed(mine);
+    showPreprocessing(state.preprocess, state.model, windowContext());
+    showError("The model could not be fitted.", ` ${axisProblem}`);
+    return false;
+  }
   if (ranges) {
     const left = study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length;
     if (left < MIN_WINDOW_COLUMNS) {
@@ -2352,6 +2367,7 @@ async function compute() {
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.
         modelChecks?.refresh();
+        transferCard?.refresh();
       }
       // A curation decision stays logged (the log only grows), so the model on
       // screen may no longer be the one the log describes: the page says so,
@@ -2417,7 +2433,7 @@ function dataCode(shown, excludedIds) {
     ? []
     : plan
       ? [`// Needs the ${info().files.length} files named below attached (Attach files…; Open spectra… attaches them).`]
-      : [`// Needs ${info().fileName} attached (Attach files…; Open spectra… attaches it).`];
+      : [`// Needs ${oneLine(info().fileName)} attached (Attach files…; Open spectra… attaches it).`];
   const calibration = curated
     ? [
         `// Excluded from calibration: left out of the fit and the cross-validation, and predicted below as new samples.`,
@@ -2453,7 +2469,7 @@ function analysisCode({ relative = false } = {}) {
   const { needs, source, calibration } = dataCode(shown, excludedIds);
   const results = [...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
   return [
-    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${axisRange(shown.from, shown.to)}${ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
+    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${oneLine(axisRange(shown.from, shown.to))}${ranges ? ` without ${oneLine(rangesText(shown.excludedRanges ?? [], shown.from, shown.to))}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
     ...needs,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
@@ -2506,20 +2522,27 @@ function spectraDataset(plan, files) {
   return pw.datasets.withReferences(spectra, files[plan.table], { name: plan.table });
 }
 
-/** spectraDataset as code, then the window. */
-function spectraCode(plan, shown) {
+/**
+ * spectraDataset as code, then the window (none when `shown` is null);
+ * `vars` names the variables it defines and, with `prefix`, the files are
+ * read as files[prefix + name] (the Calibration transfer card's secondary
+ * files), each still read under its own name.
+ */
+function spectraCode(plan, shown, vars = { spectra: "spectra", data: "data", prefix: "" }) {
   const names = (list) => `[${list.map((name) => JSON.stringify(name)).join(", ")}]`;
   const pairs = (list) => `[${list.map((pair) => names(pair)).join(", ")}]`;
+  const file = (name) => (vars.prefix ? `files[${JSON.stringify(vars.prefix)} + ${name}]` : `files[${name}]`);
   const reads = [
-    ...(plan.jcamp.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: files[name] })))`] : []),
-    ...(plan.spc.length ? [`pw.datasets.fromSPC(${names(plan.spc)}.map((name) => ({ name, bytes: files[name] })))`] : []),
-    ...(plan.opus?.length ? [`pw.datasets.fromOPUS(${names(plan.opus)}.map((name) => ({ name, bytes: files[name] })))`] : []),
-    ...(plan.mrspectra?.length ? [`pw.datasets.fromMRSpectra(${pairs(plan.mrspectra)}.map(([name, json]) => ({ name, bytes: files[name], json: files[json] })))`] : []),
+    ...(plan.jcamp.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: ${file("name")} })))`] : []),
+    ...(plan.spc.length ? [`pw.datasets.fromSPC(${names(plan.spc)}.map((name) => ({ name, bytes: ${file("name")} })))`] : []),
+    ...(plan.opus?.length ? [`pw.datasets.fromOPUS(${names(plan.opus)}.map((name) => ({ name, bytes: ${file("name")} })))`] : []),
+    ...(plan.mrspectra?.length ? [`pw.datasets.fromMRSpectra(${pairs(plan.mrspectra)}.map(([name, json]) => ({ name, bytes: ${file("name")}, json: ${file("json")} })))`] : []),
   ];
   const table = JSON.stringify(plan.table);
+  const tableFile = `files[${JSON.stringify((vars.prefix ?? "") + plan.table)}]`;
   return [
-    reads.length > 1 ? `const spectra = pw.datasets.stack([\n  ${reads.join(",\n  ")},\n]);` : `const spectra = ${reads[0]};`,
-    `const data = pw.datasets.withReferences(spectra, files[${table}], { name: ${table} }).window(${shown.from}, ${shown.to});`,
+    reads.length > 1 ? `const ${vars.spectra} = pw.datasets.stack([\n  ${reads.join(",\n  ")},\n]);` : `const ${vars.spectra} = ${reads[0]};`,
+    `const ${vars.data} = pw.datasets.withReferences(${vars.spectra}, ${tableFile}, { name: ${table} })${shown ? `.window(${shown.from}, ${shown.to})` : ""};`,
   ];
 }
 
@@ -2608,7 +2631,10 @@ function checkedModel() {
 }
 
 /** The preprocessing chains the Model checks card compares: tokens of the page's grammar (extend here). */
-const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale"];
+// SNV then Whittaker smoothing with λ chosen by GCV for each spectrum: on
+// beer it has the lowest RMSECV of these (0.41 against 0.88 for the SG
+// derivative), so the comparison shows what smoothing does.
+const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale", "snv>whittaker(gcv)"];
 
 /**
  * Each candidate the page can represent, with its public-API steps (and the
@@ -2631,6 +2657,7 @@ let fitting = 0;
 function fitFailed(mine) {
   if (fitting === mine) fitting = 0;
   modelChecks?.refresh();
+  transferCard?.refresh();
 }
 
 /**
@@ -2846,6 +2873,19 @@ function selectById(id) {
 // ---------------------------------------------------------------- save and open
 
 const ANALYSIS_SCHEMA = "patworks.analysis";
+// Features a saved analysis of version 4 or later may need (its `requires`):
+// "later-preprocessing", the preprocessing card's later steps; "split", a
+// calibration/test split chosen in the page. A file that needs one this page
+// does not know (or names none) is refused, not opened as something else.
+const KNOWN_FEATURES = new Set(["later-preprocessing", "split"]);
+/** Why a saved analysis needs what this page cannot give, or "". */
+function requiresProblem(saved, name) {
+  if (!(saved.version >= 4)) return saved.requires === undefined ? "" : `${name} is not a saved analysis of a version this page reads.`;
+  const list = saved.requires;
+  if (!Array.isArray(list) || !list.every((feature) => typeof feature === "string")) return `${name} is not a saved analysis of a version this page reads (it does not say what it needs).`;
+  const unknown = list.filter((feature) => !KNOWN_FEATURES.has(feature));
+  return unknown.length ? `${name} needs ${unknown.map((f) => `“${oneLine(f).slice(0, 60)}”`).join(", ")}, which this page does not have; open it with a newer page. Nothing changed.` : "";
+}
 
 /** The study a saved analysis or recipe was made from: its name, SHA-256 and, for a set of files, their names. */
 const studyRecord = () => ({ name: info().name, sha256: info().digest, ...(info().files ? { files: info().files } : {}) });
@@ -2867,11 +2907,17 @@ function analysisFile() {
   // order-2 Savitzky-Golay derivative): such a page refuses the file rather
   // than fitting another model.
   const beyond = (shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess);
-  // Version 4 when the calibration/test split was chosen in the page: a page
-  // without the split card would fit the file's roles, so it must refuse it.
+  // Version 4 when the chain uses a step the first preprocessing card did
+  // not have (spike filters, linear baseline, normalisations, Whittaker,
+  // moving mean), or when the calibration/test split was chosen in the page:
+  // a page without them would fit another chain, or the file's roles, so it
+  // must refuse the file (`requires` names what it needs).
+  const laterSteps = !isFirstCardToken(shown.preprocess);
+  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : [])];
   return {
     schema: ANALYSIS_SCHEMA,
-    version: info().split ? 4 : beyond ? 3 : curated ? 2 : 1,
+    version: requires.length ? 4 : beyond ? 3 : curated ? 2 : 1,
+    ...(requires.length ? { requires } : {}),
     savedAt: new Date().toISOString(),
     app: { api: pw.API_VERSION, engine: wasm.version(), build: buildId || null },
     study: studyRecord(),
@@ -2963,8 +3009,8 @@ async function openAnalysis(file) {
     return;
   }
   // Version 2 adds curation (exclusions), version 3 the preprocessing card's
-  // steps and PCR; version 1 files open as always.
-  // Version 4 adds a split chosen in the page (checked below).
+  // steps and PCR, version 4 its later steps or a split chosen in the page
+  // (checked below); version 1 files open as always.
   if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
@@ -2974,6 +3020,12 @@ async function openAnalysis(file) {
       saved.study?.name && saved.study.name !== info().name
         ? `${file.name} was made from ${saved.study.name}; open ${Array.isArray(saved.study.files) && saved.study.files.length > 1 ? "those files together" : "that"} with Open spectra… (or go back to beer) first.`
         : `${file.name} was made from a different revision of the ${saved.study?.name ?? "?"} data; not opened.`;
+    return;
+  }
+  // A file of version 4 or later names the features it needs (`requires`): one this page does not know is refused.
+  const featureProblem = requiresProblem(saved, file.name);
+  if (featureProblem) {
+    status.textContent = featureProblem;
     return;
   }
   // The file's calibration/test split must be the one on screen (see the split section).
@@ -3071,6 +3123,12 @@ async function openAnalysis(file) {
     view: (v) => v === "raw" || v === "model",
     showTest: (v) => typeof v === "boolean",
   };
+  // From version 4 on, a model or chain this page cannot read refuses the file (an earlier version's is ignored, as always).
+  const unreadable = saved.version >= 4 ? ["model", "preprocess"].filter((key) => Object.hasOwn(s, key) && !rules[key](s[key])) : [];
+  if (unreadable.length) {
+    status.textContent = `${file.name} was not opened: its ${unreadable.join(" and ")} cannot be read by this page, so it would fit another model. Nothing changed.`;
+    return;
+  }
   const ignored = [];
   const previous = structuredClone(state);
   // A file without a model (every file before the model choice) is PLS.
@@ -3159,9 +3217,11 @@ async function openAnalysis(file) {
     updateCuration();
   };
   if (!fitted) {
-    // The saved settings could not be fitted: go back to what was on screen.
+    // The saved settings could not be fitted: go back to what was on screen
+    // (saying why when a band or peak normalisation lies outside the window).
+    const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
     await revert();
-    status.textContent = `${file.name}: its settings could not be fitted, so nothing was changed.`;
+    status.textContent = `${file.name}: its settings could not be fitted${outside ? ` (${outside.replace(/\.$/, "")})` : ""}, so nothing was changed.`;
     return;
   }
   // The changes this file makes to the curation, one log entry each (and
@@ -3720,6 +3780,7 @@ function update() {
   diagnosticsCard?.update();
   modelChecks?.refresh();
   splitShown();
+  transferCard?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -3744,9 +3805,15 @@ function showModelLabels() {
   $("chart-diagnostics")?.setAttribute("aria-label", `Influence plot: studentized residual against leverage of each calibration sample of the ${pcr ? "PCR" : "PLS"} model, with Cook's distance marked and the reference lines of PATworks' sample diagnostics`);
 }
 
+/** The window the settings name, for the Preprocessing card: its axis values and unit (band and peak positions). */
+function windowContext() {
+  const [a, b] = [nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to)];
+  return { axis: study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), unit: info().axisUnit ?? "", study: info().key };
+}
+
 function syncControls() {
   const { cv, pls } = result;
-  showPreprocessing(state.preprocess, state.model);
+  showPreprocessing(state.preprocess, state.model, windowContext());
   $("model").value = state.model;
   $(`view-${state.view}`).checked = true;
   $(`drag-${state.dragMode}`).checked = true;
@@ -4610,7 +4677,7 @@ function bindControls() {
     if (token === state.preprocess) return syncControls();
     state.preprocess = token;
     compute();
-  });
+  }, windowContext);
   $("model").addEventListener("change", (event) => {
     if (!isModelKind(event.target.value) || event.target.value === state.model) return;
     state.model = event.target.value;
@@ -5049,7 +5116,13 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   clearDisplay();
   engine.worker?.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
   setStudyText();
+  // A band or peak normalisation the new study's spectra cannot take (its
+  // positions are another study's axis values): SNV takes its place and the
+  // rest of the chain is kept; the page says why, as for a link.
+  const outside = preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
+  if (outside) state.preprocess = preprocessToken({ ...parsePreprocess(state.preprocess), scatter: { method: "snv" } });
   const fitted = await setWindow(state.from, state.to);
+  if (outside && result) showError(`The band or peak normalisation does not fit ${info().name}; SNV takes its place.`, ` ${outside}`);
   let storedScript = null;
   try {
     storedScript = localStorage.getItem(storeKey("script"));
@@ -5061,7 +5134,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
       ? storedScript
       : result
         ? analysisCode({ relative: true })
-        : `// ${info().name}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
+        : `// ${oneLine(info().name)}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
   );
   saveExposures();
   return fitted;
@@ -5083,9 +5156,13 @@ function unfit(dataset) {
   return "";
 }
 
-/** Open spectra from a CSV file in the page (they stay on this device). */
-async function openSpectra(file) {
-  const status = $("file-status");
+/**
+ * Open spectra from a CSV file in the page (they stay on this device). With
+ * a `sink` (the Calibration transfer card's secondary spectra), the same
+ * reading and checks, then the dataset goes to the sink instead of the page.
+ */
+async function openSpectra(file, sink = null) {
+  const status = sink?.status ?? $("file-status");
   if (file.size > MAX_FILE_BYTES) {
     status.textContent = `${file.name} is ${(file.size / 1e6).toFixed(1)} MB; files may be up to ${MAX_FILE_BYTES / 1e6} MB.`;
     return;
@@ -5107,12 +5184,13 @@ async function openSpectra(file) {
   }
   const calibration = dataset.roles.filter((role) => role === "calibration").length;
   const tests = dataset.rows - calibration;
-  const why = unfit(dataset);
+  const why = sink ? sink.check(dataset) : unfit(dataset);
   if (why) {
     status.textContent = `${file.name} was not opened: ${why}`;
     return;
   }
   const digest = await sha256Hex(new TextEncoder().encode(text));
+  if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
   attachedFiles.set(file.name, text);
   attachNotes = note ? [note] : [];
   showAttached();
@@ -5300,9 +5378,9 @@ async function kindsOf(list) {
  * (a numbered name such as beer.1 included, unless the file starts with the
  * OPUS signature), or instrument files and a reference table.
  */
-async function openSpectraFiles(list) {
+async function openSpectraFiles(list, sink = null) {
   if (outdated) {
-    $("file-status").textContent = `${list.map((f) => f.name).join(", ")} not opened: ${OUTDATED}`;
+    (sink?.status ?? $("file-status")).textContent = `${list.map((f) => f.name).join(", ")} not opened: ${OUTDATED}`;
     return;
   }
   const { kinds, heads } = await kindsOf(list);
@@ -5310,9 +5388,9 @@ async function openSpectraFiles(list) {
     const [file] = list;
     const kind = kinds.get(file);
     const unsignedNumber = kind === "opus" && /\.\d+$/.test(file.name) && heads.has(file) && !hasOpusSignature(heads.get(file));
-    if (kind === "table" || kind === "other" || unsignedNumber) return openSpectra(file);
+    if (kind === "table" || kind === "other" || unsignedNumber) return openSpectra(file, sink);
   }
-  return openSpectraSet(list, kinds, heads);
+  return openSpectraSet(list, kinds, heads, sink);
 }
 
 /**
@@ -5322,8 +5400,8 @@ async function openSpectraFiles(list) {
  * those values (spectraDataset), and the study is keyed by the SHA-256 of a
  * sha256sum-style listing of every file, sorted by name.
  */
-async function openSpectraSet(list, kinds, heads = new Map()) {
-  const status = $("file-status");
+async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
+  const status = sink?.status ?? $("file-status");
   const groups = { jcamp: [], spc: [], opus: [], mrspectra: [], sidecar: [], table: [], other: [] };
   for (const file of list) groups[kinds.get(file)].push(file);
   for (const files of Object.values(groups)) files.sort(byName);
@@ -5469,12 +5547,16 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
     }
     return refuse(`${error.code ? `${error.code}: ` : ""}${error.message}`);
   }
-  const why = unfit(dataset);
+  const why = sink ? sink.check(dataset) : unfit(dataset);
   if (why) return refuse(why.replace(/^it has (\d+) calibration rows/, "there are $1 calibration rows").replace(/^its spectra have /, "the spectra have "));
 
   const listing = [];
   for (const name of [...read.keys()].sort()) listing.push(`${await sha256Hex(read.get(name).bytes)}  ${name}\n`);
   const digest = await sha256Hex(new TextEncoder().encode(listing.join("")));
+  if (sink) {
+    const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
+    return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
+  }
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
   const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
   attachNotes = notes;
@@ -5526,7 +5608,7 @@ async function openSpectraSet(list, kinds, heads = new Map()) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 6;
+const OFFLINE_PROTOCOL = 8;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -5599,6 +5681,8 @@ async function registerOffline() {
 const SPLIT_NAMES = { "kennard-stone": "Kennard–Stone", duplex: "DUPLEX" };
 const SPLIT_SPACES = ["file", "model", "scores"];
 const SPLIT_SEEN = "split changed after test results were seen";
+// A change of split after an earlier split of the file, with no test results seen: said so, never as seen.
+const SPLIT_AGAIN = "split chosen again after an earlier split: results may have been seen";
 const SPLIT_MAX_IDS = 100000;
 /** The first 16 hex digits of the SHA-256 of the test ids (in the file's order). */
 const splitDigest = (testIds) => hexOf(sha256Sync(new TextEncoder().encode(JSON.stringify(testIds)))).slice(0, 16);
@@ -5653,7 +5737,8 @@ function splitLogText(entry, time) {
       ? `Split applied: ${splitWords(entry.split)}; test ${idList(entry.split.testIds, `rows`)}`
       : `Split left${entry.to ? ` for ${entry.to}` : ""}: ${SPLIT_NAMES[entry.split.method]}, ${entry.split.testIds.length} test`;
   const previewed = entry.previewed > 1 ? `; ${entry.previewed} splits previewed` : "";
-  return `${what}${quoted(entry.reason)}${entry.file ? ` by opening ${entry.file}` : ""}, ${time(entry.at)}${previewed}${entry.testSeen ? "; test results had been seen" : ""}${provenanceText(entry)}`;
+  const late = entry.testSeen ? "; test results had been seen" : entry.chosenAgain ? `; ${SPLIT_AGAIN}` : "";
+  return `${what}${quoted(entry.reason)}${entry.file ? ` by opening ${entry.file}` : ""}, ${time(entry.at)}${previewed}${late}${provenanceText(entry)}`;
 }
 /** The subject column of the curation log's CSV for a split entry. */
 const splitSubject = (entry) => `${entry.split.method} split, ${entry.split.testIds.length} test (${splitDigest(entry.split.testIds)})${entry.to ? `, left for ${entry.to}` : ""}`;
@@ -5662,7 +5747,7 @@ const splitSubject = (entry) => `${entry.split.method} split, ${entry.split.test
 function splitRecord() {
   const split = info().split;
   return {
-    ...cleanSplit(split), chosenIn: "page", key: split.key, appliedAt: split.appliedAt, afterTestResultsSeen: split.testSeen, previewed: split.previewed,
+    ...cleanSplit(split), chosenIn: "page", key: split.key, appliedAt: split.appliedAt, afterTestResultsSeen: split.testSeen, chosenAgain: split.chosenAgain, previewed: split.previewed,
     ...(split.file ? { byOpening: split.file } : {}),
   };
 }
@@ -5704,7 +5789,7 @@ function splitSource(source, shown) {
   return [
     ...source.slice(0, -1),
     `const file = ${match[1]};`,
-    `// The calibration/test split chosen in this page, not the file's roles: ${splitWords(split)}.`,
+    `// The calibration/test split chosen in this page, not the file's roles: ${oneLine(splitWords(split))}.`,
     `// selectSamples measures distances between spectra (or their PCA scores) only; the reference values play no part.`,
     ...(split.method === "kennard-stone" ? [`// Kennard-Stone puts the extreme rows in calibration, so the test rows are interior and the test error is optimistic.`] : []),
     `const testIds = ${JSON.stringify(split.testIds)};`,
@@ -5738,7 +5823,7 @@ function splitStudy(base, split, meta = {}) {
       key,
       // The record's name, so storage warnings (of any build) tell it from the file's.
       recordName: `${base.info.name}, split chosen in the page (${SPLIT_NAMES[split.method]}, ${testIds.length} test)`,
-      split: { ...split, key, baseKey: base.info.key, appliedAt: meta.at ?? null, testSeen: meta.testSeen === true, previewed: meta.previewed ?? 0, file: meta.file ?? null, base },
+      split: { ...split, key, baseKey: base.info.key, appliedAt: meta.at ?? null, testSeen: meta.testSeen === true, chosenAgain: meta.chosenAgain === true, previewed: meta.previewed ?? 0, file: meta.file ?? null, base },
     },
   };
 }
@@ -5818,9 +5903,17 @@ const splitInUseHere = () => (activeSplit(splitBase().info.key, { fresh: true })
 /** A file (with its own roles) as the split in use for it, or null. */
 function activeSplitStudy(base) {
   if (base.info.split || isSplitKey(base.info.key)) return null;
+  // While the file's own test set is blind, its split is not resumed (it would show the references of the
+  // file's test rows, as B1 refuses): the file's roles are shown, and the card says the split waits.
+  if (fileRecordHidden(base.info.key)) return null;
   const active = activeSplit(base.info.key);
-  const next = active && splitStudy(base, active.entry.split, { at: active.entry.at, testSeen: active.entry.testSeen, previewed: active.entry.previewed, file: active.entry.file });
+  const next = active && splitStudy(base, active.entry.split, { at: active.entry.at, testSeen: active.entry.testSeen, chosenAgain: active.entry.chosenAgain, previewed: active.entry.previewed, file: active.entry.file });
   return next?.info.key === active?.key ? next : null;
+}
+/** Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record. */
+function fileRecordHidden(baseKey) {
+  const record = study?.info?.key === baseKey && result ? { blind: state.blind, revealed: state.revealed } : (studyRecords.get(baseKey) ?? readRecord(baseKey));
+  return Boolean(record?.blind && !record?.revealed);
 }
 /** A sequence number after every own curation entry of the file and its splits. */
 function familyNextSeq(baseKey) {
@@ -5869,9 +5962,11 @@ function splitShown() {
   if (banner) {
     banner.hidden = !info().split;
     if (info().split) {
-      $("split-banner-text").textContent = info().bundled
+      const text = info().bundled
         ? "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number below is of this split."
         : `This is a split of ${info().name} chosen in this page, not the file's roles: every number below is of this split.`;
+      // Written only when it changes (the banner is a live region: a redraw must not announce it again).
+      if ($("split-banner-text").textContent !== text) $("split-banner-text").textContent = text;
     }
   }
   splitCard?.refresh();
@@ -5892,10 +5987,12 @@ function updateSplitLine() {
   let brief;
   let full;
   let late = false;
+  let again = false;
   if (split) {
     brief = `${SPLIT_NAMES[split.method]}, ${split.testIds.length} test, chosen here`;
     full = `Chosen in this page, not the file's roles: ${splitWords(split)}${split.appliedAt ? `, ${shortTime(split.appliedAt)}` : ""}.`;
     late = split.testSeen;
+    again = !late && split.chosenAgain;
     if (split.previewed > 1) full += ` ${split.previewed} splits of this file had been previewed before it was applied.`;
   } else {
     brief = nTest ? `the file's, ${nCal} / ${nTest}` : `no test set (${nCal} calibration)`;
@@ -5904,7 +6001,15 @@ function updateSplitLine() {
     if (history.length) {
       const applied = history.filter((entry) => entry.action === "split applied").length;
       late = history.some((entry) => entry.testSeen);
-      full += ` ${applied} split${applied > 1 ? "s" : ""} chosen in this page before, the file's roles restored ${shortTime(history[history.length - 1].at)} (in the splits' logs).`;
+      again = !late;
+      // A split still in use for the file but not shown: the file's own test set is blind (see activeSplitStudy).
+      const waiting = activeSplit(base.info.key);
+      const what = waiting && `A split chosen here (${SPLIT_NAMES[waiting.entry.split.method]}, ${waiting.entry.split.testIds.length} test) is in use for this file but not shown`;
+      full += waiting
+        ? fileRecordHidden(base.info.key)
+          ? ` ${what} while the file's own test set is blind: lock and show test results (or switch blind mode off) to return to it.`
+          : ` ${what}: it was chosen in another tab; reload to return to it.`
+        : ` ${applied} split${applied > 1 ? "s" : ""} chosen in this page before, the file's roles restored ${shortTime(history[history.length - 1].at)} (in the splits' logs).`;
     }
     const previewed = previewCount(base.info.key);
     if (previewed) full += ` ${previewed} split${previewed > 1 ? "s" : ""} of this file previewed in this browser.`;
@@ -5912,27 +6017,39 @@ function updateSplitLine() {
   const warning = () => {
     const strong = document.createElement("strong");
     strong.className = "split-late";
-    strong.textContent = split ? " Chosen after test results of this file had been seen (logged)." : " Changed after test results had been seen (logged).";
+    strong.textContent = late
+      ? split
+        ? " Chosen after test results of this file had been seen (logged)."
+        : " Changed after test results had been seen (logged)."
+      : split
+        ? " Chosen again after an earlier split of this file: its results may have been seen (logged)."
+        : " Splits tried here: their results may have been seen (logged).";
     return strong;
   };
   const short = document.createElement("strong");
   short.className = "split-late";
-  const marks = [...(late ? [split ? "after seeing test results" : "splits tried after seeing test results"] : []), ...(split?.previewed > 1 ? [`${split.previewed} splits previewed`] : [])];
+  const marks = [
+    ...(late ? [split ? "after seeing test results" : "splits tried after seeing test results"] : again ? [split ? "chosen again" : "splits tried"] : []),
+    ...(split?.previewed > 1 ? [`${split.previewed} splits previewed`] : []),
+  ];
   short.textContent = marks.map((mark) => `· ${mark}`).join(" ");
   line.replaceChildren(brief, ...(marks.length ? [" ", short] : []));
-  $("split-state").replaceChildren(full, ...(late ? [warning()] : []));
+  $("split-state").replaceChildren(full, ...(late || again ? [warning()] : []));
 }
 
 let splitBusy = false;
 const splitRefusal = (message) => ({ ok: false, message });
-const LATE_WHY = "test results of this file have been seen in this browser, or a split of it was chosen here before (its results may have been seen); tick the box to record that the split is changed after seeing test results.";
+const lateWhy = (seen) =>
+  seen
+    ? "test results of this file have been seen in this browser; tick the box to record that the split is changed after seeing test results."
+    : "a split of this file was chosen here before, so its results may have been seen; tick the box to record that the split is chosen again.";
 const FILE_BLIND =
   "Not applied: the file's own test set is blind, and a split shows the references of its test rows (those it makes calibration, at once). Lock and show test results, or switch blind mode off, with the file's roles first: its blind-mode log records that. Nothing changed.";
 const SPLIT_STALE = "Not applied: the split in use was changed in another tab of this browser; reload this page to continue. Nothing changed.";
 
 /** The entries of leaving the split on screen (in its own record): "split left", and its blind-mode entry once test results were seen. */
-function splitLeftEntries(from, seq, at, seen, to, reason) {
-  const left = signEntry({ at, seq, action: "split left", reason, testSeen: seen, split: cleanSplit(from.split), to });
+function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
+  const left = signEntry({ at, seq, action: "split left", reason, testSeen: seen, split: cleanSplit(from.split), to, ...(again ? { chosenAgain: true } : {}) });
   if (!left?.mac) return null;
   const exposure = seen
     ? signEntry({ at, seq: nextSeq(state.exposures, readRecord()?.exposures), how: SPLIT_SEEN, model: `${capital(splitWords(from.split))}, left for ${to}`.slice(0, 300), key: `split|${splitDigest(from.split.testIds)}|left`.slice(0, 300) })
@@ -5977,8 +6094,10 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   const rows = target.study.cal.ids.length - carried.length;
   const minimum = Math.max(6, state.cvMethod === "loo" ? 2 : state.folds);
   if (rows < minimum) return splitRefusal(`Not applied: it leaves ${rows} calibration rows in the model; the cross-validation needs at least ${minimum}.`);
-  const seen = splitLate();
-  if (seen && !confirmSeen) return splitRefusal(`Not applied: ${LATE_WHY}`);
+  // Test results seen (truly: on screen, a note, an exposure or a lock), or only a split chosen before: each said as it is.
+  const seen = familySeen();
+  const again = !seen && splitBefore(base.info.key);
+  if ((seen || again) && !confirmSeen) return splitRefusal(`Not applied: ${lateWhy(seen)}`);
   if (!secret({ create: true })) {
     refusedForSpace = true;
     showStorageWarning();
@@ -6002,7 +6121,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
       writeMerged((stored) => {
         const record = stored ?? { generation: 0, resetAt: null, audit: false, blind: false, revealed: false, exposures: [], curation: [] };
         let seq = Math.max(leftSeq + 1, nextSeq(record.curation));
-        const entries = [signEntry({ at, seq: seq++, action: "split applied", reason: note, testSeen: seen, ...(file ? { file } : {}), split, previewed }, { studyKey: key })];
+        const entries = [signEntry({ at, seq: seq++, action: "split applied", reason: note, testSeen: seen, ...(again ? { chosenAgain: true } : {}), ...(file ? { file } : {}), split, previewed }, { studyKey: key })];
         // The exclusions of the study on screen, carried over (each difference from this split's own log).
         const replay = replayCuration(record.curation, target.study.cal.ids);
         const stage = (entry) => entries.push(signEntry({ ...entry, at, seq: seq++, testSeen: seen }, { studyKey: key }));
@@ -6028,15 +6147,15 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
       showStorageWarning();
       return splitRefusal(`Not applied: ${NOT_STORED}`);
     }
-    const left = from.split ? await commitLogs(() => splitLeftEntries(from, leftSeq, at, seen, `another split (${SPLIT_NAMES[split.method]}, ${split.testIds.length} test)`, note)) : true;
+    const left = from.split ? await commitLogs(() => splitLeftEntries(from, leftSeq, at, seen, `another split (${SPLIT_NAMES[split.method]}, ${split.testIds.length} test)`, note, !seen)) : true;
     // The stored record decides its blind state and logs, not this page's memory of an earlier visit.
     studyRecords.delete(key);
-    const next = splitStudy(base, split, { at, testSeen: seen, previewed, file });
+    const next = splitStudy(base, split, { at, testSeen: seen, chosenAgain: again, previewed, file });
     await switchStudy(next.study, next.dataset, next.info, { keep: true });
     return {
       ok: true,
       message:
-        `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : ""}.` +
+        `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
         `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}`,
     };
   } finally {
@@ -6053,8 +6172,9 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
   if (outdated) return splitRefusal(`Not restored: ${OUTDATED}`);
   if (!result || holdWrites || splitBusy) return splitRefusal("Not restored: the page is still computing or opening a file; try again in a moment.");
   if (!splitInUseHere()) return splitRefusal(SPLIT_STALE.replace("Not applied", "Not restored"));
-  const seen = splitLate();
-  if (seen && !confirmSeen) return splitRefusal(`Not restored: ${LATE_WHY}`);
+  // Leaving a split is always a change after one: logged as seen only when results were seen.
+  const seen = familySeen();
+  if (!confirmSeen) return splitRefusal(`Not restored: ${lateWhy(seen)}`);
   if (!secret({ create: true })) return splitRefusal(`Not restored: ${NOT_STORED}`);
   splitBusy = true;
   operations++;
@@ -6063,10 +6183,10 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
     const base = from.split.base;
     let stale = false;
     // In the lock: the split in use must still be this one (another tab may have changed it meanwhile).
-    const ok = await commitLogs(() => ((stale = !splitInUseHere()) ? null : splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason))));
+    const ok = await commitLogs(() => ((stale = !splitInUseHere()) ? null : splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason), !seen)));
     if (!ok) return splitRefusal(stale ? SPLIT_STALE.replace("Not applied", "Not restored") : `Not restored: ${notStored()}`);
     await switchStudy(base.study, base.dataset, base.info, { keep: true });
-    return { ok: true, message: `The file's roles are back${seen ? "; logged as changed after test results were seen" : ""}.` };
+    return { ok: true, message: `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.` };
   } finally {
     splitBusy = false;
     operations--;
@@ -6085,6 +6205,9 @@ function splitFileProblem(saved, name) {
   const fileSplit = saved.split === undefined ? null : cleanSplit(saved.split);
   // A split only from version 4 on (a page that reads only 1-3 refuses such a file); a malformed one is refused.
   if ((saved.split !== undefined && !fileSplit) || (fileSplit && !(saved.version >= 4))) return `${name} is not a saved analysis of a version this page reads.`;
+  // A split must be named in `requires` (and named only with a split): a file that does not say so is refused, not opened without it.
+  const named = Array.isArray(saved.requires) && saved.requires.includes("split");
+  if (Boolean(fileSplit) !== named) return `${name} was not opened: ${fileSplit ? "it carries a split but does not list it among what it requires" : "it requires a split but carries none"}. Nothing changed.`;
   const here = info().split;
   if (!fileSplit) {
     if (here) return `${name} was saved with the file's own roles, and this page uses a split chosen here (${splitWords(here)}). Restore the file's roles (under Calibration and test), then open it again. Nothing changed.`;
@@ -6136,7 +6259,11 @@ function bindSplitCard() {
   });
   // The banner over a split: open the card at its Restore (which asks for the confirmation when needed).
   $("split-banner-restore").addEventListener("click", () => {
-    showSplitCard(true).then(() => focusLater($("split-restore")));
+    // Restore needs the confirmation first (always, on a split): the focus goes to it.
+    showSplitCard(true).then(() => {
+      splitCard?.refresh();
+      focusLater($("split-seen").hidden ? $("split-restore") : $("split-confirm"));
+    });
   });
   updateSplitLine();
 }
@@ -6163,6 +6290,8 @@ function splitHost() {
         hidden: testHidden(),
         // A change of split now needs the confirmation: test results seen, or a split chosen before.
         seen: splitLate(),
+        // The stronger reason, when it is true: test results were seen (not only a split chosen before).
+        seenTrue: familySeen(),
         resplit: splitBefore(base.info.key),
         // The file's own test set is blind: no split until it is locked (or blind mode is off).
         fileBlind: base.study.test.ids.length > 0 && recordHidden(base.info.key),
@@ -6189,6 +6318,152 @@ function splitHost() {
     apply: applySplit,
     restore: restoreFileRoles,
   };
+}
+
+// ---------------------------------------------------------------- calibration transfer card (transfer-card.js)
+
+let transferCard = null;
+let transferLoading = null;
+
+/** A blind-mode key of the Calibration transfer card: the model's key, then "|transfer:" and a digest of the transfer. */
+function isTransferKey(key) {
+  return typeof key === "string" && key.includes("|transfer:");
+}
+
+/**
+ * Log that the Calibration transfer card showed results that use test
+ * references (or secondary references outside the model's calibration
+ * samples), as the page logs its own test results: once blind mode has
+ * been used, while the results may be shown, as "seen after locking" (or
+ * "seen without locking"), naming the model and the transfer. Once per
+ * transfer key since this browser last locked. Returns whether it logged.
+ */
+function logTransferExposure(text, key) {
+  if (!state.audit || testHidden() || !result || outdated) return false;
+  const own = state.exposures.filter(isOwn);
+  const lockedAt = own.findLastIndex((entry) => entry.how === "locked");
+  if (own.slice(lockedAt + 1).some((entry) => entry.key === key)) return false;
+  const how = lockedHere() ? "seen after locking" : "seen without locking";
+  state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: text.slice(0, 300), key: key.slice(0, 300) })];
+  saveExposures();
+  updateBlind();
+  return true;
+}
+
+/** The model on screen for the Calibration transfer card: checkedModel() and what the card needs besides. */
+function transferModel() {
+  const model = checkedModel();
+  if (!model) return null;
+  const shown = displayed();
+  const excluded = new Set(shownCuration().ids);
+  let windowAxis = null;
+  Object.defineProperties(model, {
+    // The test rows of the window (references included: the card withholds them while hidden); copied when asked for.
+    test: { get: () => (hasTest() ? studyDataset.window(shown.from, shown.to).role("test") : null) },
+    // The window's axis values, picked as Dataset.window picks them (nearest points), without copying any spectrum.
+    windowAxis: {
+      get: () => {
+        if (windowAxis) return windowAxis;
+        const axis = studyDataset.axis;
+        const nearest = (value) => {
+          let best = 0;
+          for (let j = 1; j < axis.length; j++) if (Math.abs(axis[j] - value) < Math.abs(axis[best] - value)) best = j;
+          return best;
+        };
+        const a = nearest(Math.min(shown.from, shown.to));
+        const b = nearest(Math.max(shown.from, shown.to));
+        return (windowAxis = axis.slice(Math.min(a, b), Math.max(a, b) + 1));
+      },
+    },
+  });
+  return Object.assign(model, {
+    modelKey: modelKey(),
+    studyName: info().name,
+    bundled: Boolean(info().bundled),
+    studyAxis: { first: study.axis[0], last: study.axis[study.axis.length - 1], unit: info().axisUnit ?? "" },
+    calibrationIds: study.cal.ids.slice(),
+    // The model's calibration rows (without the excluded ones), in study order.
+    modelIds: study.cal.ids.filter((id) => !excluded.has(id)),
+    testIds: study.test.ids.slice(),
+    hasTest: hasTest(),
+    signal: info().signal ?? "Signal",
+    // What the model predicts: the study's reference column.
+    response: { name: studyDataset.responseName ?? "", unit: studyDataset.responseUnit ?? "" },
+  });
+}
+
+/** What the Calibration transfer card (transfer-card.js) reads from and does through the page. */
+function transferHost() {
+  return {
+    current: transferModel,
+    studyKey: () => info().key,
+    hidden: () => testHidden(),
+    log: logTransferExposure,
+    digest: digest32,
+    // Secondary spectra through the page's own readers ("Open spectra…"), to the card instead of the page.
+    open: (list, sink) => openSpectraFiles(list, sink),
+    // The secondary files read, attached to the script cell under "secondary/<name>" (or
+    // "secondary-2/<name>", … when a different file has that name), so the code reads exactly
+    // them, within the limits of Attach files…; `replace`: the card's previous attachments,
+    // removed first (the card holds one secondary file at a time). Returns { prefix, names } or { refused }.
+    attach: (files, notes = [], replace = []) => {
+      for (const name of replace) attachedFiles.delete(name);
+      const same = (a, b) =>
+        typeof a === "string" || typeof b === "string" ? a === b : a.byteLength === b.byteLength && a.every((value, k) => value === b[k]);
+      const names = Object.keys(files);
+      let prefix = "secondary/";
+      for (let k = 2; names.some((name) => attachedFiles.has(prefix + name) && !same(attachedFiles.get(prefix + name), files[name])); k++) prefix = `secondary-${k}/`;
+      const added = names.filter((name) => !attachedFiles.has(prefix + name));
+      const total = [...attachedFiles.values(), ...added.map((name) => files[name])].reduce((sum, value) => sum + attachedSize(value), 0);
+      if (total > MAX_ATTACHED_BYTES) {
+        attachNotes = [`The secondary files were not attached: with them the attached files would be ${(total / 1e6).toFixed(1)} MB, and they may be ${MAX_ATTACHED_BYTES / 1e6} MB in all.`];
+        showAttached();
+        return { refused: attachNotes[0] };
+      }
+      for (const name of added) attachedFiles.set(prefix + name, files[name]);
+      attachNotes = notes.map((note) => `Secondary spectra: ${note}`);
+      showAttached();
+      return { prefix, names: names.map((name) => prefix + name) };
+    },
+    // The card's attachments of a secondary file it no longer holds.
+    detach: (names) => {
+      if (!names.some((name) => attachedFiles.has(name))) return;
+      for (const name of names) attachedFiles.delete(name);
+      showAttached();
+    },
+    // The secondary file read as code, defining `secondary` (the whole axis), from files[prefix + name].
+    readCode: ({ plan, fileName }, prefix) =>
+      plan
+        ? spectraCode(plan, null, { spectra: "secondarySpectra", data: "secondary", prefix })
+        : [`const secondary = pw.datasets.fromCSV(files[${JSON.stringify(prefix + fileName)}]);`],
+    base: () => new URL("patworks.js", location.href).href,
+    csv: { cell: csvCell, num, text: csvText, unitTag },
+    exportName: (kind) => exportName(kind),
+    download,
+  };
+}
+
+/**
+ * The Calibration transfer card loads its module (transfer-card.js) when
+ * first opened, as the Model checks card does; from then on every redraw
+ * tells it the model on screen.
+ */
+function bindTransfer() {
+  const panel = $("transfer-panel");
+  panel.addEventListener("toggle", () => {
+    if (!panel.open || transferCard || transferLoading) return;
+    $("transfer-model").textContent = "Loading the transfer card…";
+    transferLoading = import("./transfer-card.js")
+      .then(({ attachTransferCard }) => {
+        transferCard = attachTransferCard(transferHost());
+      })
+      .catch((error) => {
+        $("transfer-model").textContent = `The transfer card could not load (${error?.message ?? error}). Reload the page while online.`;
+      })
+      .finally(() => {
+        transferLoading = null;
+      });
+  });
 }
 
 // ---------------------------------------------------------------- sample diagnostics card
@@ -6345,15 +6620,19 @@ async function start(saved) {
     bindControls();
     bindModelChecks();
     bindSplitCard();
+    bindTransfer();
     // The worker starts in the background; the first fit runs here, so the
     // page shows results without waiting for it.
     startEngine();
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
     if (!result) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
+      const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
       state.preprocess = "snv";
       state.model = "pls";
       await setWindow(state.from, state.to);
+      // A band or peak normalisation outside the window: say why the page starts with SNV.
+      if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}`);
     }
     let storedScript = null;
     try {

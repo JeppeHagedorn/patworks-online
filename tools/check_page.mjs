@@ -3624,11 +3624,16 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   const protocols = JSON.parse(readFileSync(join(root, "tools/fixtures/sw_protocols.json"), "utf8"));
   const protocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
   const pageProtocol = Number(readFileSync(join(web, "app.js"), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)[1]);
+  // Every page that registers the worker (app.js, monitor.js, ...) asks for the same protocol.
+  const pageProtocols = listFiles(web)
+    .filter((file) => file.endsWith(".js") && !file.startsWith("pkg/"))
+    .map((file) => [file, readFileSync(join(web, file), "utf8").match(/const OFFLINE_PROTOCOL = (\d+);/)?.[1]])
+    .filter(([, value]) => value !== undefined);
   const recorded = Object.keys(protocols).filter((k) => /^\d+$/.test(k)).map(Number);
   check(
-    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page asks for that protocol",
-    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol],
-    [true, true, true],
+    "offline: the file list is the one recorded for sw.js's protocol (a new list needs a new protocol), and the page (and every file declaring OFFLINE_PROTOCOL) asks for that protocol",
+    [JSON.stringify(protocols[protocol]) === JSON.stringify(assets), protocol === Math.max(...recorded), pageProtocol === protocol, pageProtocols.filter(([, value]) => Number(value) !== protocol).map(([file]) => file)],
+    [true, true, true, []],
   );
 }
 // A refresh that gets the engine's two modules from different builds (a
@@ -4466,7 +4471,7 @@ await broken.close();
   );
   const badModel = await openIn(reader, "bad-model.json", { ...pcrFile, settings: { ...pcrFile.settings, model: "mlr" } });
   check("prep: an unknown model in a file is ignored as invalid and named", /Ignored as invalid: model/.test(badModel), true);
-  // (Version 4 is read since the split card; the first version this page does not read is 5.)
+  // (Version 4 is the card's later steps or a split chosen in the page; the first version this page does not read is 5.)
   const future = await openIn(reader, "version-5.json", { ...pcrFile, version: 5 });
   check("prep: a file of a later version is refused", /not a saved analysis of a version this page reads/.test(future), true);
   await reader.context().close();
@@ -4820,11 +4825,11 @@ await broken.close();
   const grid = (await checks(mc)).grid.data;
   const gridApi = await api(
     mc,
-    `const recipes = [[], [pw.snv()], [pw.msc()], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })], [pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.emsc({ order: 2 })], [pw.snv(), pw.standardScale()]];
-     const s = await pw.gridSearch(({ recipe, components }) => pw.pipeline(...recipes[recipe], pw.pls({ components, scale: false })), pw.parameterGrid({ components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], recipe: [0, 1, 2, 3, 4, 5, 6, 7] }), cal, { method: "venetian", folds: 5, blockSize: 1, refit: false });
+    `const recipes = [[], [pw.snv()], [pw.msc()], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })], [pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.emsc({ order: 2 })], [pw.snv(), pw.standardScale()], [pw.snv(), pw.whittaker({ lambda: "gcv", lambdaScope: "spectrum" })]];
+     const s = await pw.gridSearch(({ recipe, components }) => pw.pipeline(...recipes[recipe], pw.pls({ components, scale: false })), pw.parameterGrid({ components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], recipe: [0, 1, 2, 3, 4, 5, 6, 7, 8] }), cal, { method: "venetian", folds: 5, blockSize: 1, refit: false });
      return s.results.map((r) => [r.parameters.recipe, r.parameters.components, r.score]);`,
   );
-  check("checks: the preprocessing comparison = pw.gridSearch (8 chains x 1-10 LV)", [same(grid.results.map((r) => [r.recipe, r.components, r.score]), gridApi), grid.results.length], [true, 80]);
+  check("checks: the preprocessing comparison = pw.gridSearch (9 chains x 1-10 LV)", [same(grid.results.map((r) => [r.recipe, r.components, r.score]), gridApi), grid.results.length], [true, 90]);
   const lowestOf = (recipe) => gridApi.filter((r) => r[0] === recipe).reduce((a, b) => (b[2] < a[2] ? b : a));
   const d1 = lowestOf(3);
   const row = mc.locator('#grid-table tr[data-token="snv>sg(15,2,1)"]');
@@ -4838,7 +4843,14 @@ await broken.close();
   check(
     "checks: the comparison stays current after Apply (it does not depend on the preprocessing in use); the in-use row moved",
     [(await checks(mc)).grid.stale, await row.locator("td").first().textContent(), await row.locator("button").isDisabled(), await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled()],
-    [false, "SNV, 1st derivative (SG 15, order 2) (in use) · lowest", true, false],
+    // (The lowest RMSECV is SNV with Whittaker smoothing, the last chain.)
+    [false, "SNV, 1st derivative (SG 15, order 2) (in use)", true, false],
+  );
+  const lowestRow = gridApi.reduce((a, b) => (b[2] < a[2] ? b : a));
+  check(
+    "checks: the row with the lowest RMSECV of all is marked · lowest, and only it (on beer: SNV with Whittaker smoothing)",
+    [lowestRow[0], await mc.locator("#grid-table td:first-child", { hasText: "· lowest" }).allTextContents()],
+    [8, ["SNV, smoothing (Whittaker, λ by GCV per spectrum) · lowest"]],
   );
   // While a newer fit is pending, nothing may be applied; an LV-only change leaves the comparison current.
   const pendingButtons = await mc.evaluate(() => {
@@ -4851,7 +4863,7 @@ await broken.close();
   check(
     "checks: Apply is disabled while the page refits newer settings, and back once the LV-only change is drawn",
     [pendingButtons, await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled(), (await checks(mc)).grid.stale],
-    [[true, true, true, true, true, true, true, true], false, false],
+    [[true, true, true, true, true, true, true, true, true], false, false],
   );
   await mc.selectOption("#lv", "auto");
 
@@ -5157,6 +5169,1084 @@ await broken.close();
   check("checks blind: the card shows no test number (A2's RMSEP 0.792 appears nowhere; no RMSEP or test beer)", [/0\.792|RMSEP|T\d+\b/.test(cardText)], [false]);
   check("checks blind: the permutation result is the same as when not blind", blindResults.permutation.data.pValue, 0.005);
   await blindContext.close();
+}
+
+// ------------------------------------------------------------------
+// Calibration transfer card (web/transfer-card.js, transfer-worker.js): the
+// model on screen applied to a secondary instrument through DS, PDS and SST,
+// against the same patworks.js calls made here; the README's table for
+// beer's simulated second instrument; a secondary CSV file generated here
+// on another axis (interpolation, refusals); blind mode; staleness; the code;
+// the exports; the iPad layout. (Each of these failed before the card existed.)
+{
+  const transferDone = (target) => target.waitForFunction(() => !document.body.dataset.transfer && !globalThis.patworksTransfer.running(), null, { timeout: 120000 });
+  const runTransfer = async (target) => {
+    await target.locator("#transfer-run").tap();
+    await transferDone(target);
+    await target.evaluate(() => globalThis.patworksTransfer.scored());
+    await target.waitForTimeout(50);
+    await target.evaluate(() => globalThis.patworksTransfer.scored());
+  };
+  const tr = (target) => target.evaluate(() => globalThis.patworksTransfer.result());
+  const openCard = async (target) => {
+    await target.locator("#transfer-panel > summary").tap();
+    await target.waitForFunction(() => globalThis.patworksTransfer);
+  };
+  const example = async (target) => {
+    await target.locator("#transfer-example").tap();
+    await transferDone(target);
+    await target.waitForFunction(() => globalThis.patworksTransfer.secondary());
+  };
+  const setMethod = async (target, method, fields = {}) => {
+    await target.selectOption("#transfer-method", method);
+    for (const [id, value] of Object.entries(fields)) {
+      if (typeof value === "boolean") await target.setChecked(id, value);
+      else await target.fill(id, String(value));
+    }
+  };
+  // The README's computation in the page's own patworks.js: SNV + 4-LV PLS on C1-C40, the simulated second
+  // instrument (docs/SCRIPT_RECIPES.md), standards C1, C5, ..., C37; `body` gets pw, cal, test, second (on the axis), ids.
+  const SIM = `
+    const ax = Array.from(beer.axis), p = ax.length;
+    const kern = Array.from({ length: 13 }, (_, k) => Math.exp(-((k - 6) ** 2) / (2 * 1.2 ** 2)));
+    const ksum = kern.reduce((a, b) => a + b);
+    const s = pw.interpolateAxis({ X: beer.X, rows: beer.rows, cols: p, axis: ax }, { commonXAxis: ax.map((a) => a - 1.5), method: "linear", left: null, right: null });
+    const blur = Array.from({ length: beer.rows }, (_, i) => ax.map((_, j) => kern.reduce((v, w, k) => v + (w / ksum) * s.X[i * p + Math.min(p - 1, Math.max(0, j + k - 6))], 0)));
+    const gain = ax.map((a) => 0.97 + (0.06 * (a - ax[0])) / (ax[p - 1] - ax[0]));
+    const delta = blur.map((r, i) => r.map((v, j) => v - beer.X[i * p + j]));
+    const second = pw.addOffset(pw.scaleByFactor(pw.addOffset(beer, delta), gain), 0.02);`;
+  const api = (target, body, arg) =>
+    target.evaluate(
+      async ([code, a]) => {
+        const pw = await import(new URL("patworks.js", location.href).href);
+        await pw.load();
+        const beer = await pw.datasets.load("beer");
+        return new Function("pw", "beer", "arg", `return (async () => { ${code} })();`)(pw, beer, a);
+      },
+      [SIM + body, arg],
+    );
+  const close = (a, b, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+  const AsyncRun = (target, code, files = {}) =>
+    target.evaluate(
+      async ([text, f]) => {
+        const AsyncFunction = (async () => {}).constructor;
+        const out = await new AsyncFunction("files", text.replace(/\n\(\{ rmsep, transfer: transfer\.describe\(\) \}\);$/, "\nreturn { rmsep, transfer: transfer.describe() };"))(f);
+        return { rmsep: out.rmsep, standards: out.transfer.standards.primary.ids };
+      },
+      [code, files],
+    );
+
+  // The card's code run in the page's script cell, with the files attached there: its RMSEPs.
+  const runInCell = async (target, code) => {
+    await target.fill("#script", code.replace(/\n\(\{ rmsep, transfer: transfer\.describe\(\) \}\);$/, "\nprint(JSON.stringify(rmsep));"));
+    await target.locator("#script-run").tap();
+    await target.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+    const error = await target.locator("#script-output pre.error").count();
+    return error ? { error: await target.locator("#script-output pre.error").first().textContent() } : JSON.parse(await target.locator("#script-output pre").last().textContent());
+  };
+  // A JCAMP-DX file of one spectrum, (X++(Y..Y)) with one value per line.
+  const jcamp = (title, axis, y, xunits) =>
+    [`##TITLE=${title}`, "##JCAMP-DX=4.24", "##DATA TYPE=NEAR INFRARED SPECTRUM", `##XUNITS=${xunits}`, "##YUNITS=ABSORBANCE", "##XFACTOR=1", "##YFACTOR=1", `##FIRSTX=${axis[0]}`, `##LASTX=${axis[axis.length - 1]}`, `##NPOINTS=${axis.length}`, `##FIRSTY=${y[0]}`, "##XYDATA=(X++(Y..Y))", ...axis.map((x, j) => `${x} ${y[j]}`), "##END="].join("\n");
+  const tc = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const tp = await tc.newPage();
+  tp.on("console", (message) => message.type() === "error" && errors.push(`transfer: ${message.text()}`));
+  tp.on("pageerror", (error) => errors.push(`transfer: ${error.message}`));
+  tp.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  await ready(tp, `${origin}/?lv=4`);
+  check("transfer: the card's module loads only when the card is first opened", await tp.evaluate(() => Boolean(globalThis.patworksTransfer)), false);
+  await openCard(tp);
+  check("transfer: the card names the model it transfers", await tp.textContent("#transfer-model"), "Transfers the model on screen: SNV, 400–2250 nm, 4 LV, venetian blinds (5 folds); fitted on 40 calibration beers of the primary instrument.");
+  check("transfer: nothing to run before secondary spectra are open; beer offers the example", [await tp.isEnabled("#transfer-run"), await tp.isVisible("#transfer-example")], [false, true]);
+  await example(tp);
+  check(
+    "transfer: the example is beer's 60 spectra on the simulated second instrument, with the README's standards",
+    [(await tp.evaluate(() => globalThis.patworksTransfer.secondary())).ids.length, await tp.inputValue("#transfer-std-mode"), await tp.inputValue("#transfer-std-ids"), await tp.textContent("#transfer-std-note")],
+    [60, "list", "C1, C5, C9, C13, C17, C21, C25, C29, C33, C37", "10 standards: C1, C5, C9, C13, C17, …, C37 (of 40 common ids)."],
+  );
+  const smallControls = (target) =>
+    target.evaluate(() =>
+      [...document.querySelectorAll("#transfer-card button, #transfer-card select, #transfer-card textarea, #transfer-card input:not([type=file]):not([type=checkbox]), #transfer-card label.button, #transfer-card summary, #transfer-card .check-option")]
+        .filter((e) => e.offsetParent)
+        .map((e) => [e.id || e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)])
+        .filter(([, h]) => h < 44),
+    );
+  check("transfer: every control of the card is at least 44 px tall on an iPad", await smallControls(tp), []);
+
+  // 1. The README's table, live: DS with background correction, PDS W = 7 with 2 LV, SST with 4 components.
+  const readme = {};
+  for (const [name, method, fields] of [
+    ["DS", "DirectStandardization", { "#transfer-ds-bg": true }],
+    ["PDS", "PiecewiseDirectStandardization", { "#transfer-pds-window": 7, "#transfer-pds-components": 2 }],
+    ["SST", "SpectralSpaceTransform", { "#transfer-sst-components": 4 }],
+  ]) {
+    await setMethod(tp, method, fields);
+    await runTransfer(tp);
+    readme[name] = await tr(tp);
+  }
+  const fmt = (r) => [r.rmsep.primary.rmse.toFixed(4), r.rmsep.untransferred.rmse.toFixed(4), r.rmsep.transferred.rmse.toFixed(4)];
+  check(
+    "transfer: beer reproduces the README (primary 0.7922; secondary 4.7086; DS 0.7474, PDS 0.7485, SST 0.3964) on 20 secondary test beers",
+    [fmt(readme.DS), fmt(readme.PDS)[2], fmt(readme.SST)[2], readme.SST.scored.length, readme.SST.scored[0], readme.SST.standards],
+    [["0.7922", "4.7086", "0.7474"], "0.7485", "0.3964", 20, "T1", ["C1", "C5", "C9", "C13", "C17", "C21", "C25", "C29", "C33", "C37"]],
+  );
+  const readmeApi = await api(
+    tp,
+    `const cal = beer.role("calibration"), test = beer.role("test");
+     const cal2 = second.role("calibration"), test2 = second.role("test");
+     const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(cal);
+     const ids = Array.from({ length: 10 }, (_, k) => "C" + (4 * k + 1));
+     const std = { primary: cal.select(ids), secondary: cal2.select(ids) };
+     const rmse = async (d) => (await pw.evaluate(test, await model.predict(d))).rmse;
+     const out = { primary: await rmse(test), untransferred: await rmse(test2) };
+     for (const [name, m] of [["DS", pw.directStandardization({ backgroundCorrection: true })], ["PDS", pw.piecewiseDirectStandardization({ windowLength: 7, numComponents: 2 })], ["SST", pw.spectralSpaceTransform({ numComponents: 4 })]]) {
+       const t = await m.fit(std);
+       out[name] = await rmse(await t.transform(test2));
+       if (name === "SST") out.transformed = Array.from((await t.transform(second)).X);
+     }
+     return out;`,
+  );
+  check(
+    "transfer: the card's numbers equal the README's computation through patworks.js (RMSEP to 1e-12, every transferred value)",
+    [
+      close(readme.SST.rmsep.primary.rmse, readmeApi.primary),
+      close(readme.SST.rmsep.untransferred.rmse, readmeApi.untransferred),
+      close(readme.DS.rmsep.transferred.rmse, readmeApi.DS),
+      close(readme.PDS.rmsep.transferred.rmse, readmeApi.PDS),
+      close(readme.SST.rmsep.transferred.rmse, readmeApi.SST),
+      readme.SST.transformedX.length === readmeApi.transformed.length && readme.SST.transformedX.every((v, k) => close(v, readmeApi.transformed[k], 1e-11)),
+      close(readme.SST.rmsep.primary.rmse, (await tp.evaluate(() => globalThis.patworksPage.numbers())).rmsep, 1e-9),
+    ],
+    [true, true, true, true, true, true, true],
+  );
+  const table = await tp.textContent("#transfer-table");
+  check(
+    "transfer: the table and text say transfer on standards, and the README caveat",
+    [
+      /the secondary after SST \(4 components\)20 secondary test beers0\.3964/.test(table),
+      /^Transfer on standards: the map was learnt from 10 transfer standards/.test(await tp.textContent("#transfer-text")),
+      /is chance, not a better model/.test(await tp.textContent("#transfer-caveat")),
+    ],
+    [true, true, true],
+  );
+  // The code the card shows runs and gives the same numbers.
+  const ran = await AsyncRun(tp, readme.SST.code);
+  check(
+    "transfer: the card's code runs (pw.spectralSpaceTransform … withModel) and gives its numbers",
+    [close(ran.rmsep.primaryTest, readme.SST.rmsep.primary.rmse), close(ran.rmsep.secondaryAsMeasured, readme.SST.rmsep.untransferred.rmse), close(ran.rmsep.secondaryTransferred, readme.SST.rmsep.transferred.rmse), ran.standards.length],
+    [true, true, true, 10],
+  );
+  // The plot: one standard on the three instruments' terms.
+  check("transfer: the plot offers the 10 standards", await tp.locator("#transfer-standard option").count(), 10);
+  await tp.selectOption("#transfer-standard", "C9");
+  check("transfer: the plot names the standard shown", /^Transfer standard C9 on the model's axis/.test(await tp.getAttribute("#chart-transfer", "aria-label")), true);
+
+  // 2. Exports: the transferred spectra in the layout fromCSV reads; the predictions.
+  const csvBack = await tp.evaluate(async () => {
+    const pw = await import(new URL("patworks.js", location.href).href);
+    const r = globalThis.patworksTransfer.result();
+    const back = pw.datasets.fromCSV(r.spectraCsv);
+    return { ids: back.ids, rows: back.rows, cols: back.cols, same: Array.from(back.X).every((v, k) => v === r.transformedX[k]), y: back.y[0], predictionsHead: r.predictionsCsv.split("\n")[0], predictionsT1: r.predictionsCsv.split("\n").find((line) => line.startsWith("T1,")) };
+  });
+  check(
+    "transfer: the transferred spectra CSV reads back with fromCSV (60 rows, 926 values, every value the same); the predictions CSV has its columns",
+    [csvBack.rows, csvBack.cols, csvBack.same, Number.isFinite(csvBack.y), csvBack.predictionsHead, csvBack.predictionsT1.split(",").length, csvBack.predictionsT1.split(",")[2]],
+    [60, 926, true, true, "id,role,standard,scored,measured_pct_plato,predicted_untransferred_pct_plato,predicted_transferred_pct_plato,residual_untransferred_pct_plato,residual_transferred_pct_plato,reference_note", 10, "0"],
+  );
+  const [download] = await Promise.all([tp.waitForEvent("download"), tp.locator("#transfer-download-predictions").tap()]);
+  check("transfer: the predictions download is named for the model and the transfer", /^patworks-beer-snv-4lv-400-2250nm-venetian5-.*transfer-sst-10std-predictions\.csv$/.test(download.suggestedFilename()), true);
+
+  // 3. Stale: a change of the model or of a setting marks the result stale and blocks the exports; back again, current.
+  await tp.selectOption("#lv", "5");
+  check("transfer: a new model marks the result stale; exports disabled", [(await tr(tp)).stale, await tp.isVisible("#transfer-stale"), await tp.isEnabled("#transfer-download-spectra")], [true, true, false]);
+  await tp.selectOption("#lv", "4");
+  check("transfer: back to the model it was run with, current again", (await tr(tp)).stale, false);
+  await tp.fill("#transfer-sst-components", "3");
+  check("transfer: a changed transfer setting marks it stale", [(await tr(tp)).stale, /^Stale: computed for SNV, 400–2250 nm, 4 LV/.test(await tp.textContent("#transfer-stale"))], [true, true]);
+  await tp.fill("#transfer-sst-components", "4");
+
+  // Stop: a run ends at once, the page stays usable, the earlier result is kept, and the next run works.
+  await tp.evaluate(() => globalThis.patworksTransfer.slowWorker(60000));
+  await tp.locator("#transfer-run").tap();
+  await tp.waitForFunction(() => globalThis.patworksTransfer.running() === "transfer");
+  await tp.selectOption("#lv", "5"); // the page keeps fitting while the transfer runs
+  const lvWhileRunning = await tp.textContent("#tile-lv");
+  await tp.locator("#transfer-stop").tap();
+  await transferDone(tp);
+  check(
+    "transfer: Stop ends a run at once; the page refits meanwhile; the earlier result is kept (now stale)",
+    [lvWhileRunning, /^Stopped after .*; the result below is from an earlier run\.$/.test(await tp.textContent("#transfer-status")), (await tr(tp)).label, (await tr(tp)).stale],
+    ["5", true, "SST (4 components)", true],
+  );
+  await tp.evaluate(() => globalThis.patworksTransfer.slowWorker(0));
+  await tp.selectOption("#lv", "4");
+  await runTransfer(tp);
+  check("transfer: after Stop, a new run works", [(await tr(tp)).stale, (await tr(tp)).rmsep.transferred.rmse.toFixed(4)], [false, "0.3964"]);
+
+  // 4. Standards by Kennard-Stone (pw.selectSamples on the primary spectra), and the library's refusals.
+  await tp.selectOption("#transfer-std-mode", "ks");
+  await tp.fill("#transfer-std-count", "8");
+  await runTransfer(tp);
+  const ks = await tr(tp);
+  const ksApi = await api(tp, `const cal = beer.role("calibration"); return (await pw.selectSamples(cal, { count: 8, method: "kennard-stone", included: cal.ids })).ids;`);
+  check("transfer: Kennard-Stone standards = pw.selectSamples(cal, { count: 8, method: \"kennard-stone\" })", [ks.standards, /pw\.selectSamples\(cal, \{ count: 8, method: "kennard-stone", included: \[/.test(ks.code)], [ksApi, true]);
+  await tp.fill("#transfer-std-count", "3");
+  await tp.locator("#transfer-run").tap();
+  await transferDone(tp);
+  check(
+    "transfer: too few standards for SST with 4 components is refused with the library's error",
+    await tp.textContent("#transfer-status"),
+    "The transfer could not be run: COMPONENTS_UNAVAILABLE: NumComponents cannot exceed min(samples, twice spectral width) = 3. (patworks:adaptation:TooManyComponents)",
+  );
+  await setMethod(tp, "PiecewiseDirectStandardization", { "#transfer-pds-pooling": 2 });
+  await tp.locator("#transfer-run").tap();
+  check("transfer: an even pooling window is refused with the library's error", /^INVALID_OPTION: poolingWindow must be an odd full window width/.test(await tp.textContent("#transfer-status")), true);
+  await tp.fill("#transfer-pds-pooling", "1");
+  await tp.selectOption("#transfer-std-mode", "list");
+  await tp.fill("#transfer-std-ids", "C1, C99, T3");
+  check(
+    "transfer: listed ids that are not calibration samples in both are refused before running, the ids read listed",
+    [await tp.isEnabled("#transfer-run"), await tp.textContent("#transfer-std-note")],
+    [false, 'Read 3 ids: "C1", "C99", "T3". "C99", "T3" are not calibration samples of the model in the secondary file (outside its test rows); standards must be both.'],
+  );
+  // Ids typed in other ways: a comma list wrapped over lines, a tab-separated row (pasted from a spreadsheet), a quoted id with a comma.
+  await tp.fill("#transfer-std-ids", "C1, C5, C9,\nC13, C17");
+  const wrapped = await tp.textContent("#transfer-std-note");
+  await tp.fill("#transfer-std-ids", "C1\tC5\tC9");
+  const tabbed = await tp.textContent("#transfer-std-note");
+  await tp.fill("#transfer-std-ids", '"C1, rerun", C5');
+  const quotedNote = await tp.textContent("#transfer-std-note");
+  check(
+    "transfer: ids as a wrapped comma list, a tab-separated row, one per line (with spaces) and a quoted id with a comma",
+    [
+      wrapped,
+      tabbed,
+      quotedNote,
+      await tp.evaluate(() => [globalThis.patworksTransfer.parseIds("C1 a\nC5 b"), globalThis.patworksTransfer.parseIds('"C1, rerun"\tC5;C9'), globalThis.patworksTransfer.parseIds("C1\nC5,C9")]),
+    ],
+    [
+      "5 standards: C1, C5, C9, C13, C17 (of 40 common ids).",
+      "3 standards: C1, C5, C9 (of 40 common ids).",
+      'Read 2 ids: "C1, rerun", "C5". "C1, rerun" is not a calibration sample of the model in the secondary file (outside its test rows); standards must be both.',
+      [["C1 a", "C5 b"], ["C1, rerun", "C5", "C9"], ["C1", "C5", "C9"]],
+    ],
+  );
+  await tp.selectOption("#transfer-std-mode", "all");
+  check("transfer: every common id: 40 standards", await tp.textContent("#transfer-std-note"), "40 standards: C1, C2, C3, C4, C5, …, C40, every calibration sample of the model in both files.");
+
+  // 5. A secondary CSV file generated here: the simulated instrument resampled onto 401, 405, …, 2249 nm.
+  const fixture = await api(
+    tp,
+    `const grid = Array.from({ length: 463 }, (_, k) => 401 + 4 * k);
+     const resampled = pw.interpolateAxis(second, { commonXAxis: grid, method: "linear" });
+     const far = pw.interpolateAxis(second, { commonXAxis: grid, method: "linear" });
+     const shifted = new pw.Dataset({ ...far, axis: Float64Array.from(grid, (v) => v + 3000) });
+     const strangers = new pw.Dataset({ ...resampled, ids: resampled.ids.map((id) => "X" + id) });
+     return { csv: pw.datasets.toCSV(resampled), far: pw.datasets.toCSV(shifted), strangers: pw.datasets.toCSV(strangers) };`,
+  );
+  const openSecondary = async (name, text) => {
+    await tp.locator("#transfer-open").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+    await tp.waitForFunction((n) => document.getElementById("transfer-file-status").textContent.includes(n), name);
+  };
+  await openSecondary("strangers.csv", fixture.strangers);
+  check("transfer: a file without one of the model's ids is refused", /^strangers\.csv was not opened: none of its ids \(XC1, XC2, XC3, …, XT20\) is a calibration beer of the model/.test(await tp.textContent("#transfer-file-status")), true);
+  await openSecondary("far.csv", fixture.far);
+  check("transfer: spectra whose axis does not overlap the model's are refused", [await tp.isEnabled("#transfer-run"), /their ranges do not overlap: there is nothing to transfer/.test(await tp.textContent("#transfer-axis-note"))], [false, true]);
+  await openSecondary("second-instrument.csv", fixture.csv);
+  check(
+    "transfer: a secondary CSV on another axis: opened through the page's reader, attached to the script cell; interpolation offered, not done unasked",
+    [(await tp.evaluate(() => globalThis.patworksTransfer.secondary())).axis.length, /second-instrument\.csv/.test(await tp.textContent("#script-files")), await tp.isVisible("#transfer-axis"), await tp.isChecked("#transfer-interpolate"), await tp.isEnabled("#transfer-run")],
+    [463, true, true, false, false],
+  );
+  await tp.setChecked("#transfer-interpolate", true);
+  check("transfer: the window 400–2250 nm reaches beyond 401–2249 nm: refused (nothing is extrapolated)", [await tp.isEnabled("#transfer-run"), /the window reaches beyond them \(401–2249\): nothing is extrapolated/.test(await tp.textContent("#transfer-axis-note"))], [false, true]);
+  await tp.fill("#window-from", "410");
+  await tp.locator("#window-from").press("Tab");
+  await tp.fill("#window-to", "2240");
+  await tp.locator("#window-to").press("Tab");
+  await setMethod(tp, "PiecewiseDirectStandardization", { "#transfer-pds-window": 7, "#transfer-pds-components": 2, "#transfer-pds-pooling": 3 });
+  await runTransfer(tp);
+  const fileResult = await tr(tp);
+  const fileApi = await tp.evaluate(async (text) => {
+    const pw = await import(new URL("patworks.js", location.href).href);
+    const s = globalThis.patworksPage.state();
+    const data = (await pw.datasets.load("beer")).window(s.from, s.to);
+    const cal = data.role("calibration");
+    const secondary = pw.interpolateAxis(pw.datasets.fromCSV(text), { commonXAxis: Array.from(cal.axis), method: "cubic" });
+    const t = await pw.piecewiseDirectStandardization({ windowLength: 7, numComponents: 2, poolingWindow: 3 }).fit({ primary: cal, secondary: secondary.select(cal.ids) });
+    const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(cal);
+    const test = secondary.role("test");
+    return { window: [s.from, s.to], transferred: (await pw.evaluate(test, await t.withModel(model).predict(test))).rmse, untransferred: (await pw.evaluate(test, await model.predict(test))).rmse };
+  }, fixture.csv);
+  check(
+    "transfer: the CSV, cubic-interpolated onto 410–2240 nm, double-window PDS on all 40 standards = the same patworks.js calls",
+    [fileApi.window, fileResult.standards.length, close(fileResult.rmsep.transferred.rmse, fileApi.transferred), close(fileResult.rmsep.untransferred.rmse, fileApi.untransferred), /pw\.interpolateAxis\(secondary, \{ commonXAxis: Array\.from\(cal\.axis\), method: "cubic" \}\)/.test(fileResult.code)],
+    [[410, 2240], 40, true, true, true],
+  );
+  const fileRan = await AsyncRun(tp, fileResult.code, { "secondary/second-instrument.csv": fixture.csv });
+  check("transfer: its code (reading files[\"secondary/second-instrument.csv\"]) runs and agrees", close(fileRan.rmsep.secondaryTransferred, fileResult.rmsep.transferred.rmse), true);
+  await tp.locator("#transfer-results .check-code > summary").tap();
+  check("transfer: with interpolation, the standard, the code and the exports in view, every control is at least 44 px tall", [await tp.isVisible("#transfer-interp-method"), await tp.isVisible("#transfer-standard"), await tp.isVisible("#transfer-copy"), await tp.isVisible("#transfer-download-spectra"), await smallControls(tp)], [true, true, true, true, []]);
+  // pchip and linear interpolation: the same calls.
+  for (const method of ["pchip", "linear"]) {
+    await tp.selectOption("#transfer-interp-method", method);
+    check(`transfer: another interpolation (${method}) makes the result stale`, (await tr(tp)).stale, true);
+    await runTransfer(tp);
+    const mine = await tr(tp);
+    const theirs = await tp.evaluate(async ([text, how]) => {
+      const pw = await import(new URL("patworks.js", location.href).href);
+      const s = globalThis.patworksPage.state();
+      const cal = (await pw.datasets.load("beer")).window(s.from, s.to).role("calibration");
+      const secondary = pw.interpolateAxis(pw.datasets.fromCSV(text), { commonXAxis: Array.from(cal.axis), method: how });
+      const t = await pw.piecewiseDirectStandardization({ windowLength: 7, numComponents: 2, poolingWindow: 3 }).fit({ primary: cal, secondary: secondary.select(cal.ids) });
+      const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(cal);
+      const test = secondary.role("test");
+      return (await pw.evaluate(test, await t.withModel(model).predict(test))).rmse;
+    }, [fixture.csv, method]);
+    check(`transfer: ${method} interpolation = pw.interpolateAxis(…, { method: "${method}" }) and the same transfer`, [close(mine.rmsep.transferred.rmse, theirs), mine.code.includes(`method: "${method}"`)], [true, true]);
+  }
+
+  // Another response: not scored, said why; the transfer and the spectra export still work, each labelled as it is.
+  const density = await api(tp, `const d = new pw.Dataset({ ...second, responseName: "Density", responseUnit: "g/L", y: second.y.map((v) => v * 10) }); return pw.datasets.toCSV(d);`);
+  await openSecondary("density.csv", density);
+  check(
+    "transfer: a secondary file of another unit says it will not be scored unless confirmed; Score anyway is offered, off, naming both",
+    [
+      /Nothing will be scored unless you confirm below that they are the same quantity: the secondary file's reference values are Density \(g\/L\), and the model predicts Original extract \(% Plato\)/.test(await tp.textContent("#transfer-file-status")),
+      await tp.isVisible("#transfer-same-response"),
+      await tp.isChecked("#transfer-same-response"),
+      await tp.textContent("#transfer-same-response-text"),
+    ],
+    [true, true, false, "Score anyway: the secondary's Density (g/L) and the model's Original extract (% Plato) are the same quantity"],
+  );
+  await runTransfer(tp);
+  const dens = await tr(tp);
+  check(
+    "transfer: another response: nothing scored (no RMSEP), the transfer runs; the spectra CSV keeps Density (g/L), the predictions CSV leaves measured and residuals empty",
+    [
+      dens.scored.length,
+      dens.rmsep.untransferred,
+      dens.transferred.every(Number.isFinite),
+      /\(another response\)/.test(await tp.textContent("#transfer-table")),
+      /Not scored: the secondary file's reference values are Density \(g\/L\)/.test(await tp.textContent("#transfer-text")),
+      dens.spectraCsv.split("\n")[0].split(",")[2],
+      dens.predictionsCsv.split("\n").slice(1, -1).every((line) => { const c = line.split(","); return c[4] === "" && c[7] === "" && c[8] === "" && c[6] !== ""; }),
+    ],
+    [0, null, true, true, true, "Density (g/L)", true],
+  );
+  // Score anyway: an explicit choice, in the code and in the predictions file.
+  await tp.setChecked("#transfer-same-response", true);
+  check("transfer: ticking Score anyway makes the result stale", (await tr(tp)).stale, true);
+  await runTransfer(tp);
+  const forced = await tr(tp);
+  const forcedNote = forced.predictionsCsv.split("\n")[0].split(",").pop();
+  check(
+    "transfer: Score anyway scores the 20 test rows, says so in the text, the code (a comment) and the predictions CSV's reference_note",
+    [
+      forced.scored.length,
+      Number.isFinite(forced.rmsep.transferred.rmse),
+      /Reference values: scored although the units differ, confirmed by the user as the same quantity: the secondary file's Density \(g\/L\) as the model's Original extract \(% Plato\)/.test(await tp.textContent("#transfer-text")),
+      /\/\/ Reference values: scored although the units differ, confirmed by the user/.test(forced.code),
+      forcedNote,
+      forced.predictionsCsv.split("\n").find((line) => line.startsWith("T1,")).includes("confirmed by the user as the same quantity"),
+    ],
+    [20, true, true, true, "reference_note", true],
+  );
+  // Only the name differs and the unit is written differently: scored, with a warning (no confirmation asked).
+  const extract = await api(tp, `const d = new pw.Dataset({ ...second, responseName: "Extract", responseUnit: "%Plato" }); return pw.datasets.toCSV(d);`);
+  await openSecondary("extract.csv", extract);
+  check(
+    "transfer: another secondary replaces the previous one's attachments; the option is reset",
+    [/secondary\/extract\.csv/.test(await tp.textContent("#script-files")), /density\.csv|second-instrument\.csv|secondary-2/.test(await tp.textContent("#script-files")), await tp.isChecked("#transfer-same-response"), await tp.isVisible("#transfer-same-response"), await tr(tp)],
+    [true, false, false, false, null],
+  );
+  await runTransfer(tp);
+  const warned = await tr(tp);
+  check(
+    "transfer: Extract (%Plato) against Original extract (% Plato): scored with a warning, noted in the text and the predictions CSV",
+    [
+      /Note: the secondary file's reference values are Extract \(%Plato\) and the model predicts Original extract \(% Plato\): scored as the same quantity \(the same unit, written differently\)/.test(await tp.textContent("#transfer-file-status")),
+      warned.scored.length,
+      Number.isFinite(warned.rmsep.transferred.rmse),
+      /Reference values: the secondary file's reference values are Extract/.test(await tp.textContent("#transfer-text")),
+      warned.predictionsCsv.split("\n").find((line) => line.startsWith("T1,")).includes("scored as the same quantity"),
+    ],
+    [true, 20, true, true, true],
+  );
+
+  // JCAMP-DX secondary files with a reference table: on another axis unit (refused), and in nm (the code reads files["secondary/" + name]).
+  const jdx = await api(tp, `const ids = ["C1","C2","C3","C4","C5","C6","C7","C8","C9","C10","T1","T2","T3","T4"];
+     const w = second.window(410, 2240);
+     return { axis: Array.from(w.axis), rows: ids.map((id) => ({ id, role: id[0] === "T" ? "test" : "calibration", y: w.row(id).reference, x: Array.from(w.row(id).spectrum) })) };`);
+  const jdxTable = ["id,role,Original extract (% Plato)", ...jdx.rows.map((r) => `${r.id},${r.role},${r.y}`)].join("\n") + "\n";
+  const jdxFiles = (units) => [...jdx.rows.map((r) => ({ name: `${r.id}.jdx`, mimeType: "chemical/x-jcamp-dx", buffer: Buffer.from(jcamp(r.id, jdx.axis, r.x, units)) })), { name: "references.csv", mimeType: "text/csv", buffer: Buffer.from(jdxTable) }];
+  await tp.locator("#transfer-open").setInputFiles(jdxFiles("1/CM"));
+  await tp.waitForFunction(() => /^Secondary spectra: 14 JCAMP-DX files/.test(document.getElementById("transfer-file-status").textContent));
+  check(
+    "transfer: secondary spectra in cm^-1 against a model in nm are refused, and Interpolate is not offered",
+    [await tp.isEnabled("#transfer-run"), await tp.isVisible("#transfer-axis-note"), await tp.isVisible("#transfer-interpolate"), /The secondary axis is in cm\^-1 and the model's in nm/.test(await tp.textContent("#transfer-axis-note"))],
+    [false, true, false, true],
+  );
+  const cmDigest = (await tp.evaluate(() => globalThis.patworksTransfer.secondary())).digest;
+  await tp.locator("#transfer-open").setInputFiles(jdxFiles("NANOMETERS"));
+  await tp.waitForFunction((d) => globalThis.patworksTransfer.secondary().digest !== d, cmDigest);
+  await setMethod(tp, "DirectStandardization", { "#transfer-ds-bg": true });
+  await runTransfer(tp);
+  const jres = await tr(tp);
+  check("transfer: JCAMP-DX secondary on the model's points: no interpolation, 10 standards, the 4 test spectra scored", [await tp.isVisible("#transfer-axis"), jres.standards.length, jres.scored], [false, 10, ["T1", "T2", "T3", "T4"]]);
+  const jran = await runInCell(tp, jres.code);
+  check(
+    "transfer: the nm files replace the cm^-1 ones under secondary/ (no copies pile up); the code, run in the script cell, reads them as files[\"secondary/\" + name] and agrees",
+    [(await tp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix, (await tp.textContent("#script-files")).match(/secondary(-\d+)?\/C1\.jdx/g), /files\["secondary\/" \+ name\]/.test(jres.code), /files\["secondary\/references\.csv"\]/.test(jres.code), close(jran.secondaryTransferred, jres.rmsep.transferred.rmse), close(jran.primaryTest, jres.rmsep.primary.rmse)],
+    ["secondary/", ["secondary/C1.jdx"], true, true, true, true],
+  );
+
+  // 6. Another model: MSC + 1st derivative (SG 15) with 5-PC PCR, DS on the example: page = API.
+  await ready(tp, `${origin}/?pre=${encodeURIComponent("msc>sg(15,2,1)")}&model=pcr&lv=5`);
+  await openCard(tp);
+  await example(tp);
+  await setMethod(tp, "DirectStandardization", { "#transfer-ds-bg": true });
+  await runTransfer(tp);
+  const pcr = await tr(tp);
+  const pcrApi = await api(
+    tp,
+    `const cal = beer.role("calibration"), test = beer.role("test"), test2 = second.role("test");
+     const model = await pw.pipeline(pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pcr({ components: 5, scale: false, fitIntercept: true })).fit(cal);
+     const ids = Array.from({ length: 10 }, (_, k) => "C" + (4 * k + 1));
+     const t = await pw.directStandardization({ backgroundCorrection: true }).fit({ primary: cal.select(ids), secondary: second.select(ids) });
+     const rmse = async (d) => (await pw.evaluate(test, await model.predict(d))).rmse;
+     return { primary: await rmse(test), untransferred: await rmse(test2), transferred: await rmse(await t.transform(test2)) };`,
+  );
+  check(
+    "transfer: MSC + SG(15, 2, 1) with 5-PC PCR, DS: the card's RMSEPs = patworks.js",
+    [close(pcr.rmsep.primary.rmse, pcrApi.primary), close(pcr.rmsep.untransferred.rmse, pcrApi.untransferred), close(pcr.rmsep.transferred.rmse, pcrApi.transferred), /pw\.pcr\(\{ components: 5, scale: false, fitIntercept: true \}\)/.test(pcr.code)],
+    [true, true, true, true],
+  );
+  await tc.close();
+
+  // 6b. Exclusions: a sample (C5) and a variable range (1330-1400 nm). Standards and Kennard-Stone use the model's
+  // calibration rows and kept variables; an excluded sample is not counted as fitted.
+  {
+    const xc = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+    const xp = await xc.newPage();
+    xp.on("pageerror", (error) => errors.push(`transfer exclusions: ${error.message}`));
+    xp.on("console", (message) => message.type() === "error" && errors.push(`transfer exclusions: ${message.text()}`));
+    await ready(xp, `${origin}/?lv=4`);
+    await xp.locator("#curation-form-panel summary").tap();
+    await xp.selectOption("#exclude-id", "C5");
+    await xp.locator("#exclude-id-button").tap();
+    await xp.fill("#range-from", "1330");
+    await xp.fill("#range-to", "1400");
+    await xp.locator("#exclude-range-button").tap();
+    await openCard(xp);
+    await example(xp);
+    check(
+      "transfer exclusions: the README's list holds C5, now excluded: refused; every common id: 39",
+      [await xp.isEnabled("#transfer-run"), await xp.textContent("#transfer-std-note")],
+      [false, 'Read 10 ids: "C1", "C5", "C9", "C13", "C17", "C21", "C25", …, "C37". "C5" is not a calibration sample of the model in the secondary file (outside its test rows); standards must be both.'],
+    );
+    await xp.selectOption("#transfer-std-mode", "ks");
+    await xp.fill("#transfer-std-count", "8");
+    await setMethod(xp, "SpectralSpaceTransform", { "#transfer-sst-components": 4 });
+    await runTransfer(xp);
+    const ex = await tr(xp);
+    const exApi = await xp.evaluate(async () => {
+      const pw = await import(new URL("patworks.js", location.href).href);
+      const cal = (await pw.datasets.load("beer")).role("calibration");
+      const ids = cal.ids.filter((id) => id !== "C5");
+      // The kept variables, cut by hand: Kennard-Stone on them is the card's choice.
+      const keep = [...cal.axis.keys()].filter((j) => cal.axis[j] < 1330 || cal.axis[j] > 1400);
+      const X = new Float64Array(cal.rows * keep.length);
+      for (let i = 0; i < cal.rows; i++) keep.forEach((j, k) => (X[i * keep.length + k] = cal.X[i * cal.cols + j]));
+      const kept = new pw.Dataset({ ...cal, axis: Float64Array.from(keep, (j) => cal.axis[j]), X });
+      return (await pw.selectSamples(kept, { count: 8, method: "kennard-stone", included: ids })).ids;
+    });
+    const exRan = await AsyncRun(xp, ex.code);
+    check(
+      "transfer exclusions: Kennard-Stone on the 39 model rows and the kept variables (= selectSamples on them); the code uses selectRange and agrees",
+      [ex.standards, ex.standards.includes("C5"), /steps: \[pw\.selectRange\(\{ ranges: /.test(ex.code), /without the excluded variables/.test(await xp.textContent("#transfer-std-note")), close(exRan.rmsep.secondaryTransferred, ex.rmsep.transferred.rmse), exRan.standards],
+      [exApi, false, true, true, true, exApi],
+    );
+    // A secondary file of calibration beers only: the scored rows are the non-standards, C5 among them but not counted as fitted.
+    const conly = await api(xp, `return pw.datasets.toCSV(second.role("calibration"));`);
+    await xp.locator("#transfer-open").setInputFiles({ name: "calibration-only.csv", mimeType: "text/csv", buffer: Buffer.from(conly) });
+    await xp.waitForFunction(() => /calibration-only\.csv/.test(document.getElementById("transfer-file-status").textContent));
+    await xp.selectOption("#transfer-std-mode", "list");
+    await xp.fill("#transfer-std-ids", "C1\nC9\nC13\nC17\nC21\nC25\nC29\nC33\nC37");
+    await runTransfer(xp);
+    const co = await tr(xp);
+    check(
+      "transfer exclusions: one id per line; 31 scored (C5 included), 30 of them counted as the model's calibration samples",
+      [co.standards.length, co.scored.length, co.scored.includes("C5"), /30 of the 31 scored beers are calibration samples of the model/.test(await xp.textContent("#transfer-text"))],
+      [9, 31, true, true],
+    );
+    await xc.close();
+  }
+
+  // 6c. A study switch with a secondary loaded: mid-run, then idle. Then, in a CSV study, a secondary file of the
+  // same name as the primary file is attached under "secondary/", and the code run in the script cell reads it.
+  {
+    const sc = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+    const sp = await sc.newPage();
+    sp.on("pageerror", (error) => errors.push(`transfer switch: ${error.message}`));
+    sp.on("console", (message) => message.type() === "error" && errors.push(`transfer switch: ${message.text()}`));
+    await ready(sp, `${origin}/?lv=4`);
+    await openCard(sp);
+    await example(sp);
+    await runTransfer(sp);
+    const fx = await api(sp, `return { beer: pw.datasets.toCSV(beer), second: pw.datasets.toCSV(second), other: pw.datasets.toCSV(beer.window(400, 2000)) };`);
+    const openStudy = async (name, text) => {
+      await sp.locator("#spectra-open").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+      await sp.waitForFunction((n) => document.getElementById("file-status").textContent.startsWith(`Opened ${n}`), name, { timeout: 30000 });
+      await idle(sp);
+    };
+    await sp.evaluate(() => globalThis.patworksTransfer.slowWorker(60000));
+    await sp.locator("#transfer-run").tap();
+    await sp.waitForFunction(() => globalThis.patworksTransfer.running() === "transfer");
+    await openStudy("primary.csv", fx.beer);
+    check(
+      "transfer switch: a study opened mid-run stops the run and drops the secondary spectra and the result, and says so",
+      [
+        await sp.evaluate(() => [globalThis.patworksTransfer.running(), globalThis.patworksTransfer.secondary(), globalThis.patworksTransfer.result()]),
+        /^Stopped after .*: another study was opened, so the secondary spectra and the results were dropped\.$/.test(await sp.textContent("#transfer-status")),
+        await sp.isVisible("#transfer-result"),
+        await sp.textContent("#transfer-file-status"),
+        await sp.isVisible("#transfer-example"),
+        await sp.textContent("#transfer-code"),
+      ],
+      [[null, null, null], true, false, "The secondary spectra were for another study and were dropped; open them again for this one.", false, ""],
+    );
+    await sp.evaluate(() => globalThis.patworksTransfer.slowWorker(0));
+    await sp.locator("#transfer-open").setInputFiles({ name: "primary.csv", mimeType: "text/csv", buffer: Buffer.from(fx.second) });
+    await sp.waitForFunction(() => /^Secondary spectra: primary\.csv/.test(document.getElementById("transfer-file-status").textContent));
+    await sp.selectOption("#lv", "4");
+    await sp.selectOption("#transfer-std-mode", "all");
+    await runTransfer(sp);
+    const same = await tr(sp);
+    const sameRan = await runInCell(sp, same.code);
+    check(
+      "transfer switch: a secondary named like the primary file is attached as files[\"secondary/primary.csv\"]; the code reads it and gives the card's numbers",
+      [
+        (await sp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix,
+        /files\["secondary\/primary\.csv"\]/.test(same.code),
+        /secondary\/primary\.csv/.test(await sp.textContent("#script-files")),
+        close(sameRan.secondaryTransferred, same.rmsep.transferred.rmse),
+        close(sameRan.secondaryAsMeasured, same.rmsep.untransferred.rmse),
+        same.rmsep.untransferred.rmse.toFixed(4),
+      ],
+      ["secondary/", true, true, true, true, "4.7086"],
+    );
+    // The same file again: the same attachment (bytes compared), no second copy.
+    await sp.locator("#transfer-open").setInputFiles({ name: "primary.csv", mimeType: "text/csv", buffer: Buffer.from(fx.second) });
+    await sp.waitForFunction(() => /^Secondary spectra: primary\.csv/.test(document.getElementById("transfer-file-status").textContent));
+    check("transfer switch: opening the same secondary file again reuses its attachment", [(await sp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix, (await sp.textContent("#script-files")).match(/secondary(-\d+)?\/primary\.csv/g).length], ["secondary/", 1]);
+    await openStudy("other.csv", fx.other);
+    check(
+      "transfer switch: a study opened while idle drops the result without a stale \"Done\"",
+      [await sp.textContent("#transfer-status"), await sp.isVisible("#transfer-result"), await sp.evaluate(() => globalThis.patworksTransfer.secondary())],
+      ["", false, null],
+    );
+    await sc.close();
+  }
+
+  // 7. Blind mode: the worker gets no test or secondary reference; RMSEP hidden, no log, no test number;
+  // exports without test references; locking shows the numbers and logs the transfer once.
+  const bc = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const bp = await bc.newPage();
+  bp.on("pageerror", (error) => errors.push(`transfer blind: ${error.message}`));
+  bp.on("console", (message) => message.type() === "error" && errors.push(`transfer blind: ${message.text()}`));
+  await ready(bp, `${origin}/?blind=1&lv=4`);
+  await openCard(bp);
+  await example(bp);
+  const exposures = async () => (await bp.evaluate(() => globalThis.patworksPage.state())).exposures;
+  const before = (await exposures()).length;
+  await setMethod(bp, "DirectStandardization", { "#transfer-ds-bg": true });
+  await runTransfer(bp);
+  const sent = await bp.evaluate(() => globalThis.patworksTransfer.lastSent());
+  const hiddenResult = await tr(bp);
+  const blindCard = await bp.textContent("#transfer-card");
+  check(
+    "transfer blind: the worker gets the 40 calibration rows' references only (no test or secondary reference); RMSEP not computed, hidden; nothing logged",
+    [sent.primaryIds.length, sent.primaryRoles.every((r) => r === "calibration"), sent.primaryTestIds.length, sent.primaryTestReferences, sent.secondaryIds.length, sent.secondaryReferences, hiddenResult.rmsep, (await exposures()).length - before, await bp.textContent("#tile-rmsep")],
+    [40, true, 20, 0, 60, 0, null, 0, "hidden"],
+  );
+  check("transfer blind: the card shows no test number (0.7922, 4.7086, 0.7474 nowhere) and says why", [/0\.792|4\.708|0\.747/.test(blindCard), (await bp.locator("#transfer-table td.hidden-value").count()), /Blind: RMSEP over test reference values/.test(blindCard)], [false, 6, true]);
+  const blindCsv = { spectra: hiddenResult.spectraCsv.split("\n"), predictions: hiddenResult.predictionsCsv.split("\n") };
+  check(
+    "transfer blind: the exports leave test references empty (T rows) and keep calibration ones",
+    [blindCsv.spectra.find((l) => l.startsWith("T1,")).split(",")[2], blindCsv.spectra.find((l) => l.startsWith("C2,")).split(",")[2] !== "", blindCsv.predictions.find((l) => l.startsWith("T1,")).split(",").slice(4, 9).map((c) => c !== ""), blindCsv.predictions.find((l) => l.startsWith("C2,")).split(",")[4] !== ""],
+    ["", true, [false, true, true, false, false], true],
+  );
+  // A secondary file whose test beers are marked calibration: still test references (their ids are the page's test set).
+  const roles = await bp.evaluate(async () => {
+    const pw = await import(new URL("patworks.js", location.href).href);
+    await pw.load();
+    const beer = await pw.datasets.load("beer");
+    return { relabelled: pw.datasets.toCSV(new pw.Dataset({ ...beer, roles: beer.roles.map(() => "calibration") })), conly: pw.datasets.toCSV(beer.role("calibration")) };
+  });
+  const openBlind = async (name, text) => {
+    await bp.locator("#transfer-open").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+    await bp.waitForFunction((n) => document.getElementById("transfer-file-status").textContent.includes(n), name);
+  };
+  await openBlind("relabelled.csv", roles.relabelled);
+  await bp.selectOption("#transfer-std-mode", "list");
+  await bp.fill("#transfer-std-ids", "C1, C5, C9, C13, C17, C21, C25, C29, C33, C37");
+  await runTransfer(bp);
+  const relabelled = await tr(bp);
+  check(
+    "transfer blind: T beers marked calibration in the secondary file are scored but count as test: RMSEP hidden, not computed, nothing logged",
+    [relabelled.scored.length, relabelled.scored.filter((id) => id.startsWith("T")).length, relabelled.rmsep, await bp.locator("#transfer-table td.hidden-value").count(), (await exposures()).length - before, (await bp.evaluate(() => globalThis.patworksTransfer.lastSent())).secondaryReferences],
+    [50, 20, null, 6, 0, 0],
+  );
+  await openBlind("calibration-only.csv", roles.conly);
+  await runTransfer(bp);
+  const conlyBlind = await tr(bp);
+  check(
+    "transfer blind: a scored set of calibration beers only is shown while blind (calibration references), the primary test RMSEP hidden; nothing logged",
+    [conlyBlind.scored.every((id) => id.startsWith("C")), conlyBlind.rmsep.primary, Number.isFinite(conlyBlind.rmsep.transferred.rmse), await bp.locator("#transfer-table td.hidden-value").count(), (await exposures()).length - before],
+    [true, undefined, true, 2, 0],
+  );
+  // Back to the example for the lock below.
+  await example(bp);
+  await setMethod(bp, "DirectStandardization", { "#transfer-ds-bg": true });
+  await runTransfer(bp);
+  await bp.locator("#reveal").tap();
+  await bp.evaluate(() => globalThis.patworksTransfer.scored());
+  await bp.waitForFunction(() => /0\.7474/.test(document.getElementById("transfer-table").textContent));
+  const log = await exposures();
+  const transferEntries = log.filter((e) => e.key.includes("|transfer:"));
+  check(
+    "transfer blind: locking shows the RMSEPs and logs the transfer as seen after locking, naming model and transfer",
+    [(await tr(bp)).rmsep.transferred.rmse.toFixed(4), log.slice(before).map((e) => e.how), transferEntries.length, /^Calibration transfer to the simulated second instrument, DS \(background correction\), 10 standards, RMSEP on 20: SNV, 400–2250 nm, 4 LV/.test(transferEntries[0]?.model ?? "")],
+    ["0.7474", ["locked", "seen after locking"], 1, true],
+  );
+  // A redraw of the same model (the Test set box) after the transfer's entry: the page does not log its model again.
+  await bp.setChecked("#show-test", false);
+  await bp.setChecked("#show-test", true);
+  check("transfer blind: the transfer's entry does not make the page log the same model again", (await exposures()).slice(before).map((e) => e.how), ["locked", "seen after locking"]);
+  await bp.selectOption("#lv", "5");
+  await bp.selectOption("#lv", "4");
+  const after = await exposures();
+  check(
+    "transfer blind: redrawing does not log the transfer again; the page logs its own models as before",
+    [after.filter((e) => e.key.includes("|transfer:")).length, after.slice(before).map((e) => e.how)],
+    [1, ["locked", "seen after locking", "seen after locking", "seen after locking"]],
+  );
+  await bc.close();
+
+  // 8. iPad portrait: the card fits the width.
+  const pc = await browser.newContext({ ...devices["iPad (gen 7)"] });
+  const pp = await pc.newPage();
+  pp.on("pageerror", (error) => errors.push(`transfer portrait: ${error.message}`));
+  await ready(pp, `${origin}/?lv=4`);
+  await openCard(pp);
+  await example(pp);
+  await runTransfer(pp);
+  check(
+    "transfer: in iPad portrait the card fits its width (no sideways scrolling) and shows its result",
+    await pp.evaluate(() => {
+      const card = document.getElementById("transfer-card");
+      return [card.scrollWidth <= card.clientWidth + 1, document.documentElement.scrollWidth <= window.innerWidth + 1, !document.getElementById("transfer-result").hidden];
+    }),
+    [true, true, true],
+  );
+  await pc.close();
+}
+
+// ---------------------------------------------------------------- preprocessing card, later steps
+// The spike filters (Hampel, moving median), the linear baseline, band,
+// peak, vector and range normalisation, the Whittaker smoother and the
+// moving mean: each choice on the card with its options, links round-trip,
+// the numbers equal patworks.js, Run it here agrees, blind-mode keys and
+// words name them, Save / Open round-trips them (version 4, which a page
+// with the first card refuses), a band outside the window is refused with
+// the reason, and the card keeps one row on iPads.
+{
+  const lsContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const ls = await lsContext.newPage();
+  ls.on("pageerror", (error) => errors.push(`prep later: ${error.message}`));
+  ls.on("console", (message) => message.type() === "error" && errors.push(`prep later: ${message.text()}`));
+  const ready = async (url) => {
+    await ls.goto(url);
+    await ls.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+    await idle(ls);
+  };
+  const token = () => ls.evaluate(() => globalThis.patworksPage.state().preprocess);
+  const optionsShown = () => ls.evaluate(() => [...document.querySelectorAll("#prep-card .inline-field")].filter((field) => !field.hidden).map((field) => field.querySelector("select, input").id));
+  const saveFile = async () => {
+    const [file] = await Promise.all([ls.waitForEvent("download"), ls.locator("#analysis-save").tap()]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  await ready(`${origin}/?lv=4`);
+  check("prep later: the card has five slots, Spikes first; the default is still SNV (4 LV: RMSECV 1.186)", [await ls.locator(".prep-slot .prep-name").allTextContents(), await token(), await ls.textContent("#tile-rmsecv")], [["Spikes", "Baseline", "Scatter, normalise", "Smoothing, derivative", "Scaling"], "snv", "1.186"]);
+  // Each new choice with its options (the band and the peak start inside the window, 400-2250 nm).
+  const steps = [
+    ["#pre-spikes", "hampel", "hampel(7,3)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-spike-window", "11", "hampel(11,3)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-hampel-k", "5", "hampel(11,5)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-spikes", "median", "median(5)>snv", ["pre-spike-window"]],
+    ["#pre-spike-window", "3", "median(3)>snv", ["pre-spike-window"]],
+    ["#pre-spikes", "hampel", "hampel(11,5)>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-baseline", "linear", "hampel(11,5)>linear>snv", ["pre-spike-window", "pre-hampel-k"]],
+    ["#pre-spikes", "none", "linear>snv", []],
+    ["#pre-scatter", "band", "linear>band(1232,1418)", ["pre-band-start", "pre-band-end"]],
+    ["#pre-scatter", "peak", "linear>peak(1326)", ["pre-peak-point"]],
+    ["#pre-scatter", "vector", "linear>vector(2)", ["pre-vector-norm"]],
+    ["#pre-vector-norm", "1", "linear>vector(1)", ["pre-vector-norm"]],
+    ["#pre-scatter", "range", "linear>range(minmax)", ["pre-range-to"]],
+    ["#pre-range-to", "max", "linear>range(max)", ["pre-range-to"]],
+    ["#pre-filter", "whittaker", "linear>range(max)>whittaker(1e3)", ["pre-range-to", "pre-whittaker-lambda"]],
+    ["#pre-whittaker-lambda", "6", "linear>range(max)>whittaker(1e6)", ["pre-range-to", "pre-whittaker-lambda"]],
+    ["#pre-whittaker-lambda", "gcv", "linear>range(max)>whittaker(gcv)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-whittaker-scope", "calibration", "linear>range(max)>whittaker(gcv,cal)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-whittaker-lambda", "cv", "linear>range(max)>whittaker(cv,cal)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-filter", "mean", "linear>range(max)>mean(5)", ["pre-range-to", "pre-mean-window"]],
+    ["#pre-mean-window", "9", "linear>range(max)>mean(9)", ["pre-range-to", "pre-mean-window"]],
+    ["#pre-filter", "whittaker", "linear>range(max)>whittaker(cv,cal)", ["pre-range-to", "pre-whittaker-lambda", "pre-whittaker-scope"]],
+    ["#pre-scatter", "snv", "linear>snv>whittaker(cv,cal)", ["pre-whittaker-lambda", "pre-whittaker-scope"]],
+  ];
+  const stepResults = [];
+  for (const [select, value, wanted, shown] of steps) {
+    await ls.selectOption(select, value);
+    const [got, options] = [await token(), await optionsShown()];
+    if (got !== wanted || JSON.stringify(options) !== JSON.stringify(shown)) stepResults.push(`${select}=${value}: ${got} ${JSON.stringify(options)}`);
+  }
+  check(`prep later: ${steps.length} choices on the card each give their token and show only their options`, stepResults, []);
+  check(
+    "prep later: the summary names the Whittaker λ chosen on the calibration rows as refitted in each fold",
+    await ls.textContent("#prep-summary"),
+    "Linear baseline (through the end points), then SNV, then Whittaker smoothing (one λ chosen by CV on the calibration rows), then mean-centring, then PLS. The Whittaker λ is refitted in each CV fold. SNV refuses flat spectra.",
+  );
+  // Typed band ends snap to the window's axis (2 nm on beer), in order.
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.fill("#pre-band-start", "1301");
+  await ls.locator("#pre-band-start").press("Tab");
+  await ls.fill("#pre-band-end", "1101.2");
+  await ls.locator("#pre-band-end").press("Tab");
+  check("prep later: typed band ends snap to axis values and come in order", [await token(), await ls.inputValue("#pre-band-start"), await ls.inputValue("#pre-band-end")], ["linear>band(1102,1300)>whittaker(cv,cal)", "1102", "1300"]);
+  // The fields show exactly the token's values once an edit is done, and the line under the card says what was changed.
+  const fields = () => ls.evaluate(() => [globalThis.patworksPage.state().preprocess, document.getElementById("pre-band-start").value, document.getElementById("pre-band-end").value, document.getElementById("prep-summary").textContent]);
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("band(1100,1300)")}`);
+  await ls.fill("#pre-band-end", "1001");
+  await ls.locator("#pre-band-end").press("Enter");
+  const endFirst = await fields();
+  check(
+    "prep later: typing the end first, below the start (1001, Enter): the ends swap and snap, the fields show the token's band, the line says so",
+    [endFirst[0], endFirst[1], endFirst[2], /1001 nm is not a value of the axis; the nearest, 1000 nm, is used\. The two ends were swapped so that from is below to: 1000–1100 nm\.$/.test(endFirst[3])],
+    ["band(1000,1100)", "1000", "1100", true],
+  );
+  await ls.fill("#pre-band-start", "1500");
+  await ls.locator("#pre-band-end").tap();
+  const startBeyond = await fields();
+  check("prep later: typing a start beyond the end, then tapping the end field: the fields read the swapped band at once", startBeyond.slice(0, 3), ["band(1100,1500)", "1100", "1500"]);
+  await ls.locator("#tile-rmsecv").tap();
+  await ls.fill("#pre-band-start", "0");
+  await ls.locator("#pre-band-start").press("Enter");
+  const snapped = await fields();
+  check(
+    "prep later: a typed 0 (outside the window) snaps to the window's first wavelength, shown in the field while it still has the focus",
+    [snapped[0], snapped[1], await ls.evaluate(() => document.activeElement.id), /0 nm is outside the window \(400–2250 nm\); its nearest end, 400 nm, is used\.$/.test(snapped[3])],
+    ["band(400,1500)", "400", "pre-band-start", true],
+  );
+  check(
+    "prep later: every control of the card is at least 44 px tall on an iPad, with a label",
+    await ls.evaluate(() =>
+      [...document.querySelectorAll("#prep-card select, #prep-card input")]
+        .filter((control) => control.offsetParent !== null)
+        .filter((control) => control.getBoundingClientRect().height < 44 || control.getBoundingClientRect().width < 44 || !(control.labels?.length || control.getAttribute("aria-label")))
+        .map((control) => control.id),
+    ),
+    [],
+  );
+
+  // The numbers equal patworks.js for a few chains (cross-validation, test predictions).
+  const apiGap = (calls, lv) =>
+    ls.evaluate(
+      async ([calls, lv]) => {
+        const pw = await import("./patworks.js");
+        await pw.load();
+        const beer = await pw.datasets.load("beer");
+        const template = pw.pipeline(...calls.map(([fn, options]) => (options ? pw[fn](options) : pw[fn]())), pw.pls({ components: lv, scale: false }));
+        const cv = await pw.crossValidate(template, beer.role("calibration"), { method: "venetian", folds: 5 });
+        const fitted = await template.fit(beer.role("calibration"));
+        const test = (await fitted.predict(beer.role("test"))).values;
+        fitted.dispose();
+        const page = globalThis.patworksPage.numbers();
+        let worst = Math.abs(cv.rmse - page.rmsecv);
+        cv.predictions.values.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.outOfFold[i]))));
+        test.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.testPredictions[i]))));
+        return worst;
+      },
+      [calls, lv],
+    );
+  const chains = [
+    ["hampel(7,3)>snv", [["hampel", { window: 7, threshold: 3 }], ["snv"]]],
+    ["median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", [["medianFilter", { window: 5 }], ["linearBaseline"], ["bandNormalize", { start: 1100, end: 1300 }], ["whittaker", { lambda: "gcv", lambdaScope: "calibration" }], ["standardScale"]]],
+    ["peak(1200)>mean(7)", [["peakNormalize", { point: 1200 }], ["meanFilter", { window: 7 }]]],
+    ["vector(2)>whittaker(1e3)>pareto", [["vectorNormalize", { lNorm: 2 }], ["whittaker", { lambda: 1000 }], ["paretoScale"]]],
+  ];
+  const gaps = [];
+  for (const [chain, calls] of chains) {
+    await ready(`${origin}/?lv=4&pre=${encodeURIComponent(chain)}`);
+    gaps.push([await token(), (await apiGap(calls, 4)) <= 1e-9]);
+  }
+  check("prep later: links open their chain, and the cross-validation and test predictions equal pw.crossValidate and a fitted pipeline (≤ 1e-9)", gaps, chains.map(([chain]) => [chain, true]));
+  await ls.locator("#code-panel summary").tap();
+  check(
+    "prep later: the code writes the chain with patworks.js",
+    /pw\.pipeline\(pw\.vectorNormalize\(\{ lNorm: 2 \}\), pw\.whittaker\(\{ lambda: 1e3 \}\), pw\.paretoScale\(\), pw\.pls\(\{ components: 4, scale: false \}\)\)/.test(await ls.textContent("#code")),
+    true,
+  );
+  await ls.locator("#code-run").tap();
+  await ls.waitForFunction(() => /results|failed/.test(document.getElementById("code-status").textContent));
+  check("prep later: Run it here agrees with the page for that chain", /^Same results/.test(await ls.textContent("#code-status")), true);
+  const recipe = JSON.stringify(JSON.parse(await ls.textContent("#recipe")));
+  check("prep later: the recipe lists the resolved steps in order", ["VectorNormalizer", "WhittakerFilter", "ParetoScaler"].map((step) => recipe.indexOf(`"${step}"`)).every((at, k, all) => at > 0 && (k === 0 || at > all[k - 1])), true);
+
+  // Save and open: version 4 (the first card's page refuses it), every setting back, every prediction the same.
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale")}`);
+  const laterFile = await saveFile();
+  const openLater = async (json, name) => {
+    await ls.setInputFiles("#analysis-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)) });
+    await ls.waitForFunction((n) => document.getElementById("file-status").textContent.includes(n), name);
+    await idle(ls);
+    return ls.textContent("#file-status");
+  };
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("asls(1e5,0.01)>snv")}`);
+  const cardFile = await saveFile();
+  check("prep later: a file with a later step is version 4; one with only the first card's steps stays version 3", [laterFile.version, laterFile.settings.preprocess, cardFile.version], [4, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", 3]);
+  await ready(`${origin}/?lv=7`);
+  await ls.setInputFiles("#analysis-open", { name: "later.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(laterFile)) });
+  await ls.waitForFunction(() => /later\.json/.test(document.getElementById("file-status").textContent));
+  await idle(ls);
+  check(
+    "prep later: opening it restores the chain on the card, and every prediction matches",
+    [/all 60 saved predictions match/.test(await ls.textContent("#file-status")), await token(), await ls.inputValue("#pre-spikes"), await ls.inputValue("#pre-band-start"), await ls.inputValue("#pre-band-end"), await ls.inputValue("#pre-whittaker-scope")],
+    [true, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", "median", "1100", "1300", "calibration"],
+  );
+
+  // A band outside the window: refused with the reason, the card marks it, a wider window fits it again.
+  const fitted = await ls.evaluate(() => globalThis.patworksPage.numbers().rmsecv);
+  await ls.fill("#window-from", "1200");
+  await ls.locator("#window-from").press("Tab");
+  check(
+    "prep later: a window that leaves the band outside is not fitted: the page and the card say why, the band fields are marked, the model on screen stays",
+    await ls.evaluate(() => [
+      document.getElementById("error").hidden,
+      /^The model could not be fitted\. The normalisation band 1100–1300 nm reaches outside the window \(1200–2250 nm\)/.test(document.getElementById("error").textContent),
+      /^Not fitted: The normalisation band 1100–1300 nm reaches outside the window/.test(document.getElementById("prep-summary").textContent),
+      document.getElementById("pre-band-start").getAttribute("aria-invalid"),
+      globalThis.patworksPage.numbers().rmsecv,
+    ]),
+    [false, true, true, "true", fitted],
+  );
+  await ls.fill("#window-from", "1000");
+  await ls.locator("#window-from").press("Tab");
+  // A refused band or point is never moved by a change elsewhere on the card.
+  await ls.fill("#window-from", "1200");
+  await ls.locator("#window-from").press("Tab");
+  await ls.selectOption("#pre-scaling", "pareto");
+  check(
+    "prep later: with the band refused, another slot's change keeps the band as it is (still refused, the reason shown)",
+    [await token(), await ls.isVisible("#error"), /^Not fitted: The normalisation band 1100–1300 nm reaches outside/.test(await ls.textContent("#prep-summary"))],
+    ["median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>pareto", true, true],
+  );
+  await ls.selectOption("#pre-scaling", "autoscale");
+  await ls.fill("#window-from", "1000");
+  await ls.locator("#window-from").press("Tab");
+  check("prep later: a window that holds the band fits it again; the marks go", await ls.evaluate(() => [document.getElementById("error").hidden, document.getElementById("pre-band-start").hasAttribute("aria-invalid"), /^Median spike filter/.test(document.getElementById("prep-summary").textContent), globalThis.patworksPage.state().from]), [true, false, true, 1000]);
+  // A saved file whose band lies outside its window: refused, saying why.
+  const outsideFile = await openLater({ ...laterFile, settings: { ...laterFile.settings, from: 1200 } }, "outside.json");
+  check(
+    "prep later: a saved file whose band lies outside its window is not opened, and the status line says why",
+    [/^outside\.json: its settings could not be fitted \(The normalisation band 1100–1300 nm reaches outside the window \(1200–2250 nm\)/.test(outsideFile), await token()],
+    [true, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale"],
+  );
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("peak(1150)")}`);
+  await ls.fill("#window-from", "1200");
+  await ls.locator("#window-from").press("Tab");
+  await ls.selectOption("#pre-filter", "sg1");
+  check("prep later: a refused peak stays where it was when a derivative is chosen", [await token(), await ls.isVisible("#error"), await ls.inputValue("#pre-peak-point")], ["peak(1150)>sg(15,2,1)", true, "1150"]);
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("peak(300)")}`);
+  check(
+    "prep later: a link with a peak outside the spectra starts with SNV and says why",
+    [await token(), /^The linked preprocessing was not fitted; the page starts with SNV and PLS\. The peak normalisation point, 300 nm, lies outside the window \(400–2250 nm\)/.test(await ls.textContent("#error"))],
+    ["snv", true],
+  );
+  for (const bad of ["hampel(8,3)", "band(1300,1100)", "whittaker(1e9)", "snv>median(5)"]) {
+    await ready(`${origin}/?lv=4&pre=${encodeURIComponent(bad)}`);
+    if ((await token()) !== "snv") errors.push(`prep later: the invalid link token ${bad} was not ignored`);
+  }
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("median(05)>peak(1200.50)")}`);
+  check("prep later: a link with median(05)>peak(1200.50) is kept canonical", await token(), "median(5)>peak(1200.5)");
+
+  // Another study: the band and point remembered from beer do not carry over
+  // (an axis 5400-7250); an axis with five decimals (beer's + 0.00004 nm):
+  // the window's edges and written positions fit, the numbers equal the API.
+  const [example] = await Promise.all([ls.waitForEvent("download"), ls.locator("#script-example").tap()]);
+  const exampleRows = (await readFile(await example.path(), "utf8")).trim().split("\n").map((line) => line.split(","));
+  const shiftedCsv = (shift) => {
+    const rows = exampleRows.map((row) => row.slice());
+    const first = rows[0].findIndex((cell) => /^\d/.test(cell));
+    rows[0] = rows[0].map((cell, i) => (i >= first ? String(Number(cell) + shift) : cell));
+    return Buffer.from(rows.map((row) => row.join(",")).join("\n"));
+  };
+  await ready(`${origin}/?lv=4`);
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.selectOption("#pre-scatter", "peak");
+  await ls.selectOption("#pre-scatter", "snv");
+  await ls.setInputFiles("#spectra-open", { name: "shifted.csv", mimeType: "text/csv", buffer: shiftedCsv(5000) });
+  await ls.waitForFunction(() => /^Opened shifted\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.selectOption("#pre-scatter", "band");
+  const bandThere = [await token(), await ls.isHidden("#error")];
+  await ls.selectOption("#pre-scatter", "peak");
+  check("prep later: in another study (5400–7250) Band and Peak start from its window, not from beer's", [...bandThere, await token(), await ls.isHidden("#error")], ["band(6232,6418)", true, "peak(6326)", true]);
+  await ls.setInputFiles("#spectra-open", { name: "fine.csv", mimeType: "text/csv", buffer: shiftedCsv(0.00004) });
+  await ls.waitForFunction(() => /^Opened fine\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.fill("#pre-band-start", "0");
+  await ls.locator("#pre-band-start").press("Enter");
+  await ls.fill("#pre-band-end", "3000");
+  await ls.locator("#pre-band-end").press("Enter");
+  const fineState = [await token(), await ls.isHidden("#error"), await ls.inputValue("#pre-band-end"), /is written 2250\.0001 \(four decimals\); the band holds the same variables\./.test(await ls.textContent("#prep-summary"))];
+  const fineGap = await ls.evaluate(async (csv) => {
+    const pw = await import("./patworks.js");
+    await pw.load();
+    const data = pw.datasets.fromCSV(csv);
+    const axis = data.axis;
+    const page = globalThis.patworksPage.numbers();
+    const template = pw.pipeline(pw.bandNormalize({ start: axis[0], end: axis[axis.length - 1] }), pw.pls({ components: page.lv, scale: false }));
+    const cv = await pw.crossValidate(template, data.role("calibration"), { method: "venetian", folds: 5 });
+    return Math.max(Math.abs(cv.rmse - page.rmsecv), ...cv.predictions.values.map((v, i) => Math.abs(v - page.outOfFold[i])));
+  }, shiftedCsv(0.00004).toString("utf8"));
+  check(
+    "prep later: an axis with five decimals: the window's edges are written 400 and 2250.0001 and fit; the numbers equal the API with the exact axis values (≤ 1e-9)",
+    [...fineState, fineGap <= 1e-9],
+    ["band(400,2250.0001)", true, "2250.0001", true, true],
+  );
+
+  // Switching study with a band or peak in the chain: SNV takes its place,
+  // the rest of the chain stays, and the page says why (as for a link).
+  await ready(`${origin}/?lv=4&pre=${encodeURIComponent("hampel(7,3)>peak(1200)>sg(15,2,1)")}`);
+  await ls.setInputFiles("#spectra-open", { name: "shifted.csv", mimeType: "text/csv", buffer: shiftedCsv(5000) });
+  await ls.waitForFunction(() => /^Opened shifted\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  check(
+    "prep later: opening another study while peak(1200) is in use: SNV takes its place, the rest stays, a model is fitted, and the page says why",
+    [await token(), (await ls.textContent("#tile-rmsecv")) !== "–", /^The band or peak normalisation does not fit shifted\.csv; SNV takes its place\. The peak normalisation point, 1200, lies outside the window \(5400–7250\)/.test(await ls.textContent("#error"))],
+    ["hampel(7,3)>snv>sg(15,2,1)", true, true],
+  );
+  // An edit begun before a study switch is dropped.
+  await ls.selectOption("#pre-scatter", "band");
+  await ls.fill("#pre-band-start", "6300");
+  await ls.setInputFiles("#spectra-open", { name: "beer-again.csv", mimeType: "text/csv", buffer: shiftedCsv(0) });
+  await ls.waitForFunction(() => /^Opened beer-again\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.locator("#tile-rmsecv").tap();
+  const afterSwitch = await token();
+  await ls.selectOption("#pre-scatter", "band");
+  check(
+    "prep later: a band edit typed before a study switch is dropped; Band then starts from the new study's window",
+    [afterSwitch, await token(), await ls.inputValue("#pre-band-start"), await ls.isHidden("#error")],
+    ["hampel(7,3)>snv>sg(15,2,1)", "hampel(7,3)>band(1232,1418)>sg(15,2,1)", "1232", true],
+  );
+  // An axis finer than positions can be written (step 0.00005, five decimals): Band is refused, saying why.
+  const fineRows = exampleRows.map((row) => row.slice());
+  const firstColumn = fineRows[0].findIndex((cell) => /^\d/.test(cell));
+  fineRows[0] = fineRows[0].map((cell, i) => (i >= firstColumn ? String(1000.12344 + (i - firstColumn) * 0.00005) : cell));
+  await ls.setInputFiles("#spectra-open", { name: "ppm.csv", mimeType: "text/csv", buffer: Buffer.from(fineRows.map((row) => row.join(",")).join("\n")) });
+  await ls.waitForFunction(() => /^Opened ppm\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(ls);
+  await ls.selectOption("#pre-scatter", "band");
+  check(
+    "prep later: on an axis finer than four decimals (step 0.00005) a band is refused, and the card says why and where to go",
+    [/^Not fitted: This axis is finer than band and peak positions can be written \(four decimals; its step is 0\.00005\): use the script cell/.test(await ls.textContent("#prep-summary")), await ls.isVisible("#error")],
+    [true, true],
+  );
+
+  // Blind mode: the log names the later steps, and their keys are their tokens.
+  await ready(`${origin}/?blind=1&lv=3&pre=${encodeURIComponent("hampel(7,3)>snv>whittaker(gcv)")}`);
+  check("prep later blind: the test results stay hidden", await ls.textContent("#tile-rmsep"), "hidden");
+  await ls.locator("#reveal").tap();
+  await ls.selectOption("#pre-scatter", "vector");
+  const entries = await ls.evaluate(() => globalThis.patworksPage.state().exposures.filter((entry) => !entry.imported).map((entry) => [entry.how, entry.model, entry.key]));
+  check(
+    "prep later blind: the lock and the next model are logged with their later steps in words and in the key",
+    entries,
+    [
+      ["locked", "Hampel despiking (window 7, k 3 robust SD), SNV, smoothing (Whittaker, λ by GCV per spectrum), 400–2250 nm, 3 LV, venetian blinds (5 folds)", "hampel(7,3)>snv>whittaker(gcv)|400|2250|venetian|5||3"],
+      ["seen after locking", "Hampel despiking (window 7, k 3 robust SD), vector-normalised (L2), smoothing (Whittaker, λ by GCV per spectrum), 400–2250 nm, 3 LV, venetian blinds (5 folds)", "hampel(7,3)>vector(2)>whittaker(gcv)|400|2250|venetian|5||3"],
+    ],
+  );
+  check("prep later blind: a key logged under hampel(07,3) names the same model", await ls.evaluate(() => globalThis.patworksPage.sameModelKey("hampel(07,3)>snv|400|2250|venetian|5||3", "hampel(7,3)>snv|400|2250|venetian|5||3")), true);
+  await lsContext.close();
+
+  // iPad layout: the five slots keep one row for the default chain and for
+  // the first card's heaviest chains from 1024 px up; the card's height is
+  // that of the four-slot card (63 px per slot).
+  const rows = [];
+  for (const [name, device] of [["iPad gen 7 landscape", devices["iPad (gen 7) landscape"]], ["iPad Mini landscape", devices["iPad Mini landscape"]], ["iPad gen 7 portrait", devices["iPad (gen 7)"]]]) {
+    const context = await browser.newContext({ ...device });
+    const p = await context.newPage();
+    p.on("pageerror", (error) => errors.push(`prep layout: ${error.message}`));
+    const chainsHere = name.endsWith("portrait") ? ["snv", "detrend(2)>snv"] : ["snv", "asls(1e5,0.01)>emsc(2)>sg(51,4,1)>autoscale", "asls(1e5,0.001)>rnv(25)>nw(31,31,2)>pareto", "hampel(7,3)>snv>whittaker(gcv,cal)"];
+    // Portrait: a heavy chain takes at most three rows, without sideways scrolling, every control 44 px.
+    if (name.endsWith("portrait")) {
+      await p.goto(`${origin}/?lv=4&pre=${encodeURIComponent("hampel(7,3)>asls(1e5,0.01)>band(1100,1300)>sg(15,2,1)>autoscale")}`);
+      await p.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+      await idle(p);
+      const heavy = await p.evaluate(() => {
+        const slots = [...document.querySelectorAll(".prep-slot")].map((s) => s.getBoundingClientRect());
+        const small = [...document.querySelectorAll("#prep-card select, #prep-card input")].filter((c) => c.offsetParent !== null && c.getBoundingClientRect().height < 44);
+        return [new Set(slots.map((r) => Math.round(r.top))).size <= 3, document.documentElement.scrollWidth <= innerWidth, small.length];
+      });
+      if (JSON.stringify(heavy) !== JSON.stringify([true, true, 0])) rows.push([name, "heavy", ...heavy, "rows<=3, no sideways, 44 px"]);
+    }
+    for (const chain of chainsHere) {
+      await p.goto(`${origin}/?lv=4&pre=${encodeURIComponent(chain)}`);
+      await p.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+      await idle(p);
+      const layout = await p.evaluate(() => {
+        const slots = [...document.querySelectorAll(".prep-slot")].map((s) => s.getBoundingClientRect());
+        return [new Set(slots.map((r) => Math.round(r.top))).size, slots.every((r) => Math.round(r.height) === 63), document.documentElement.scrollWidth <= innerWidth];
+      });
+      rows.push([name, chain, ...layout]);
+    }
+    await context.close();
+  }
+  check("prep later layout: five slots in one row, 63 px high, no sideways scrolling (iPad landscape: default and the first card's heaviest chains; portrait: default); a heavy chain in portrait in at most three rows", rows.filter((r) => r[1] === "heavy" || r[2] !== 1 || !r[3] || !r[4]), []);
+}
+
+// Text from a file goes into comments of the generated code (file names,
+// axis units): a line terminator in it must not end the comment and make the
+// rest of the name code that runs with the script. A CSV whose file name
+// carries a U+2028 payload is opened; the code panel's script, run in the
+// script cell, must not run it.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`code comments: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4`);
+  const [example] = await Promise.all([tab.waitForEvent("download"), tab.locator("#script-example").tap()]);
+  const csvText = await readFile(await example.path(), "utf8");
+  const payload = 'print("INJECTED") //';
+  const name = `beer\u2028${payload}\n${payload}.csv`;
+  await tab.setInputFiles("#spectra-open", { name, mimeType: "text/csv", buffer: Buffer.from(csvText) });
+  await tab.waitForFunction(() => /^Opened beer/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  const code = await tab.textContent("#code");
+  const live = code.split(/\r\n|[\n\r\u2028\u2029]/).filter((line) => line.trimStart().startsWith("print(\"INJECTED\")"));
+  await tab.locator("#script-insert").tap();
+  await tab.locator("#script-run").tap();
+  await tab.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+  const output = (await tab.locator("#script-output pre").allTextContents()).join("\n");
+  check(
+    "code comments: a file name with line terminators stays inside its comment, and the generated script runs without running it",
+    [live.length, /^Done/.test(await tab.textContent("#script-status")), output.includes("INJECTED")],
+    [0, true, false],
+  );
+  await context.close();
 }
 
 // ---------------------------------------------------------------- calibration and test split (split-card.js)
@@ -5468,7 +6558,7 @@ await broken.close();
       },
       [roleless, worst],
     );
-    const crafted = { schema: ksFile.schema, version: 4, study: ksFile.study, split: { method: "duplex", space: "model", count: 33, testIds, notCandidates: worst, scale: false, preprocess: "snv", from: 400, to: 2250, ranges: null } };
+    const crafted = { schema: ksFile.schema, version: 4, requires: ["split"], study: ksFile.study, split: { method: "duplex", space: "model", count: 33, testIds, notCandidates: worst, scale: false, preprocess: "snv", from: 400, to: 2250, ranges: null } };
     await openFile("#analysis-open", "crafted.json", JSON.stringify(crafted), "application/json");
     await sp.waitForFunction(() => globalThis.patworksPage.split().card?.proposal?.file === "crafted.json");
     await sp.locator("#split-confirm").check();
@@ -5516,6 +6606,7 @@ await broken.close();
   const plain = await (async () => {
     const copy = structuredClone(ksFile);
     delete copy.split;
+    delete copy.requires;
     copy.version = 2;
     return openFile("#analysis-open", "plain.json", JSON.stringify(copy), "application/json");
   })();
@@ -5758,6 +6849,154 @@ await broken.close();
     check("split review: afterwards this page still has the split's history", /1 split chosen in this page before/.test(await fresh.textContent("#split-state")), true);
   }
   await rv.close();
+}
+
+// ---------------------------------------------------------------- calibration and test split: final review
+// A split chosen again without test results seen is said as such (never as
+// seen); saved files name what they require; the banner's Restore moves the
+// focus to the confirmation; a split is not resumed while its file's own
+// test set is blind.
+{
+  const fc = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block", acceptDownloads: true });
+  const f = await fc.newPage();
+  f.on("console", (message) => message.type() === "error" && errors.push(`split final: ${message.text()}`));
+  f.on("pageerror", (error) => errors.push(`split final: ${error.message}`));
+  f.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+  const go = async (target, url) => {
+    await target.goto(url);
+    await target.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
+    await idle(target);
+  };
+  const splitOf = (target) => target.evaluate(() => globalThis.patworksPage.split());
+  const stateOf = (target) => target.evaluate(() => globalThis.patworksPage.state());
+  const choose = async (target, { method = "duplex", space = "model", test = 15 } = {}) => {
+    await target.selectOption("#split-method", method);
+    await target.selectOption("#split-space", space);
+    await target.fill("#split-test", String(test));
+    await target.locator("#split-test").dispatchEvent("change");
+    await target.locator("#split-preview").tap();
+    await target.waitForFunction(() => globalThis.patworksPage.split().card.proposal);
+    return (await splitOf(target)).card;
+  };
+  const apply = async (target) => {
+    const before = (await splitOf(target)).key;
+    await target.locator("#split-apply").tap();
+    await target.waitForFunction((k) => globalThis.patworksPage.split().key !== k, before);
+    await idle(target);
+    return splitOf(target);
+  };
+  await go(f, `${origin}/`);
+  const roleless = await f.evaluate(async () => {
+    const pw = await import("./patworks.js");
+    const beer = await pw.datasets.load("beer");
+    const lines = [["id", "extract (% Plato)", ...Array.from(beer.axis, String)].join(",")];
+    for (let i = 0; i < beer.rows; i++) lines.push([beer.ids[i], beer.y[i], ...Array.from(beer.X.subarray(i * beer.cols, (i + 1) * beer.cols), String)].join(","));
+    return lines.join("\n") + "\n";
+  });
+  const openFile = async (selector, name, text, type = "text/csv") => {
+    await f.setInputFiles(selector, { name, mimeType: type, buffer: Buffer.from(text) });
+    await f.waitForFunction((n) => document.getElementById("file-status").textContent.includes(n), name, { timeout: 30000 });
+    await idle(f);
+    return f.textContent("#file-status");
+  };
+  await openFile("#spectra-open", "roleless.csv", roleless);
+  await f.locator("#split-toggle").tap();
+  await f.waitForFunction(() => globalThis.patworksPage.split().card);
+  await choose(f, { method: "duplex" });
+  const first = await apply(f);
+  // A second split, nothing seen (the first is blind and never locked): confirmation asked, said as "chosen again".
+  const again = await choose(f, { method: "kennard-stone", space: "file" });
+  check(
+    "split final: a second split with no test results seen asks for the confirmation, naming an earlier split (not results seen)",
+    [again.seenBlock, again.applyEnabled, /A split of this file was chosen here before, so its test results may have been seen/.test(again.text), /have been seen in this browser/.test(again.text)],
+    [true, false, true, false],
+  );
+  await f.locator("#split-confirm").check();
+  const second = await apply(f);
+  const secondState = await stateOf(f);
+  const ownCuration = secondState.curationLog.filter((e) => !e.imported);
+  check(
+    "split final: it is logged as chosen again, not as seen: no 'seen' blind-mode entry, the red mark says 'chosen again'",
+    [
+      ownCuration.map((e) => [e.action, e.testSeen, e.chosenAgain ?? false]),
+      secondState.exposures.filter((e) => !e.imported).map((e) => e.how),
+      await f.textContent("#split-line"),
+      /Chosen again after an earlier split of this file: its results may have been seen \(logged\)\./.test(await f.textContent("#split-state")),
+      second.split.chosenAgain,
+      second.split.afterTestResultsSeen,
+    ],
+    [[["split applied", false, true]], [], "Kennard–Stone, 15 test, chosen here · chosen again · 2 splits previewed", true, true, false],
+  );
+  // A later exclusion there is not "after test results were seen".
+  await f.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  const calId = (await f.evaluate(() => globalThis.patworksPage.numbers().ids))[0];
+  await f.selectOption("#exclude-id", calId);
+  await f.locator("#exclude-id-button").tap();
+  check(
+    "split final: an exclusion in that split is not logged as after seeing test results",
+    (await stateOf(f)).curationLog.filter((e) => !e.imported && e.id === calId).map((e) => [e.action, e.testSeen]),
+    [["excluded", false]],
+  );
+  // The first split's record says it was left, chosen again, and holds no seen entry either.
+  const firstRecord = await f.evaluate((k) => JSON.parse(localStorage.getItem(`patworks-online:${k}:logs:v4`)), first.key);
+  check(
+    "split final: the split left says the same (chosen again, not seen)",
+    [firstRecord.curation.filter((e) => e.action === "split left").map((e) => [e.testSeen, e.chosenAgain]), firstRecord.exposures.map((e) => e.how)],
+    [[[false, true]], []],
+  );
+  // The banner's Restore opens the card with the focus on the confirmation.
+  await f.locator("#split-toggle").tap();
+  await f.locator("#split-banner-restore").tap();
+  await f.waitForFunction(() => document.activeElement?.id === "split-confirm", null, { timeout: 5000 }).catch(() => {});
+  check("split final: Restore the file's roles… moves the focus to the confirmation", await f.evaluate(() => document.activeElement?.id), "split-confirm");
+
+  // Saved files name what they require; a file that does not is refused.
+  const [download] = await Promise.all([f.waitForEvent("download"), f.locator("#analysis-save").tap()]);
+  const saved = JSON.parse(await readFile(await download.path(), "utf8"));
+  check("split final: a saved analysis with a split is version 4 and requires it", [saved.version, saved.requires], [4, ["split"]]);
+  const opened = async (name, json) => openFile("#analysis-open", name, JSON.stringify(json), "application/json");
+  check(
+    "split final: refused: a split not listed in requires, a version 4 file without requires, an unknown requirement, an unreadable model",
+    [
+      /it carries a split but does not list it among what it requires/.test(await opened("no-split-required.json", { ...saved, requires: [] })),
+      /does not say what it needs/.test(await opened("no-requires.json", (({ requires, ...rest }) => rest)(saved))),
+      /needs “classes”, which this page does not have/.test(await opened("classes.json", { ...saved, requires: ["split", "classes"] })),
+      /its model cannot be read by this page/.test(await opened("bad-model.json", { ...saved, settings: { ...saved.settings, model: "plsda" } })),
+      (await splitOf(f)).key,
+    ],
+    [true, true, true, true, second.key],
+  );
+  check("split final: the file itself opens, every prediction the same", /all 60 saved predictions match/.test(await opened("saved.json", saved)), true);
+  await fc.close();
+
+  // A split is not resumed while its file's own test set is blind (made blind in a tab opened before the split).
+  const bc = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+  const t1 = await bc.newPage();
+  t1.on("pageerror", (error) => errors.push(`split final blind: ${error.message}`));
+  const t2 = await bc.newPage();
+  t2.on("pageerror", (error) => errors.push(`split final blind: ${error.message}`));
+  await go(t1, `${origin}/?lv=4`);
+  await go(t2, `${origin}/?lv=4`);
+  await t2.locator("#split-toggle").tap();
+  await t2.waitForFunction(() => globalThis.patworksPage.split().card);
+  await t2.locator("#split-replace").check();
+  await choose(t2, { method: "duplex", test: 20 });
+  await t2.locator("#split-confirm").check();
+  const beerSplit = await apply(t2);
+  await t1.locator("#blind").check();
+  await idle(t1);
+  const t3 = await bc.newPage();
+  t3.on("pageerror", (error) => errors.push(`split final blind: ${error.message}`));
+  await go(t3, `${origin}/`);
+  check(
+    "split final: with beer's own test set blind, its split is not resumed: A2's roles, hidden, and a note saying why",
+    [(await splitOf(t3)).key, await t3.textContent("#tile-rmsep"), /is in use for this file but not shown while the file's own test set is blind/.test(await t3.textContent("#split-state")), await t3.isVisible("#split-banner")],
+    ["beer", "hidden", true, false],
+  );
+  await t3.locator("#reveal").tap();
+  await go(t3, `${origin}/`);
+  check("split final: locked, beer's split is resumed again", (await splitOf(t3)).key, beerSplit.key);
+  await bc.close();
 }
 
 check("every action left the page idle within 30 s", idleTimeouts, 0);

@@ -304,25 +304,29 @@ footer strong { color: var(--ink); font-weight: 600; }
 .log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .log-pages button { height: 44px; }
 
-/* Preprocessing card: one block per slot of the chain (baseline, scatter,
-   smoothing/derivative, scaling), its name above a select with that slot's
-   options inline; 44 px targets for touch. Four slots in one row from iPad
-   landscape widths up, two per row below. */
+/* Preprocessing card: one block per slot of the chain (spikes, baseline,
+   scatter/normalisation, smoothing/derivative, scaling), its name above a
+   select with that slot's options inline; 44 px targets for touch. The
+   blocks take the width of what they show and wrap as whole blocks only
+   when a row is full: the default chain and most chains keep one row from
+   iPad portrait widths up; one column on phones. */
 .prep-card { flex: 1 1 100%; }
-.prep-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; align-items: start; }
-@media (min-width: 1000px) { .prep-slots { grid-template-columns: minmax(0, 30fr) minmax(0, 18fr) minmax(0, 34fr) minmax(0, 14fr); } }
-@media (max-width: 560px) { .prep-slots { grid-template-columns: minmax(0, 1fr); } }
-.prep-slot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.prep-slots { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: flex-start; }
+@media (max-width: 560px) { .prep-slots { display: grid; grid-template-columns: minmax(0, 1fr); } }
+.prep-slot { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 0 1 auto; }
 .prep-name { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prep-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.prep-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .prep-card select, .prep-card input[type="number"], #model, #lv { height: 44px; }
-.prep-card select, .prep-card input[type="number"] { padding: 0 6px; min-width: 44px; }
+.prep-card select, .prep-card input[type="number"] { padding: 0 4px; min-width: 44px; }
 .prep-card .inline-field { gap: 3px; font-size: 12px; }
 /* Option fields: a smaller font, so that a slot and its options keep one line. */
 .prep-card .inline-field select, .prep-card .inline-field input { font-size: 13px; padding: 0 4px; min-width: 48px; }
 .prep-card .inline-field input { width: 48px; }
 .prep-card .inline-field[hidden] { display: none; }
 .prep-summary { margin: 0; max-width: none; }
+.prep-card .prep-position input { width: 64px; }
+.prep-card input[aria-invalid="true"] { border-color: var(--critical); outline: 2px solid var(--critical); outline-offset: -1px; }
+.prep-card.prep-invalid .prep-summary { color: var(--critical); }
 /* Sample diagnostics card (diagnostics-card.js): a closed details panel until opened. */
 .diagnostics-card > details { border: 0; padding: 0; background: none; }
 .diagnostics-card summary { display: flex; align-items: center; gap: 8px; min-height: 44px; list-style: none; }
@@ -391,3 +395,15 @@ footer strong { color: var(--ink); font-weight: 600; }
 .split-card details.split-ids { padding: 0 10px; }
 .split-card details.split-ids > summary { line-height: 44px; min-height: 44px; }
 .split-card details.split-ids p { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+/* Calibration transfer (transfer-card.js): the Model checks card's layout; fields at least 44 px tall for touch. */
+.transfer-card .check-controls input[type="number"], .transfer-card .check-controls input[type="text"], .transfer-card .check-controls label.button { height: 44px; }
+.transfer-card .check-controls input[type="number"] { width: 64px; }
+.transfer-card .transfer-ids textarea { width: min(360px, 60vw); min-height: 44px; padding: 6px 8px; box-sizing: border-box; resize: vertical; font: inherit; border: 1px solid var(--grid); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.transfer-card [hidden] { display: none !important; }
+.transfer-card label.button { display: inline-flex; align-items: center; }
+.transfer-card .check-text strong { font-weight: 600; }
+#transfer-table td.hidden-value { color: var(--ink-2); }
+#transfer-results.stale canvas, #transfer-results.stale .table-scroll, #transfer-results.stale .check-text { opacity: 0.5; }
+#transfer-interp-method { height: 44px; }
+/* Monitoring view: the link to it in the masthead (monitor.html has its own monitor.css). */
+.monitor-link a { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; font-weight: 600; }

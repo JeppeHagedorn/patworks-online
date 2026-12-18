@@ -37,6 +37,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history: the page checks serve earlier releases from git to
+          # test that old pages refuse new files and leave new logs alone.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -90,6 +94,8 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps chromium
           node tools/check_page.mjs
+      - name: Monitoring view in Chromium, desktop, emulated iPad and offline
+        run: node tools/check_monitor_page.mjs
       - name: Script-cell recipes run in the page and print their expected numbers
         run: node tools/check_recipes.mjs
       - uses: actions/upload-artifact@v7

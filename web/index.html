@@ -34,6 +34,8 @@
     <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc), OPUS (.0, .1, … or .opus) and MRSpectra (.mrspectra with its .json sidecar) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
     <p class="code-status" id="file-status" aria-live="polite"></p>
     <p class="code-status" id="offline-status" aria-live="polite"></p>
+    <!-- Monitoring view (monitor.html) -->
+    <p class="monitor-link"><a href="monitor.html" id="monitor-link">Monitoring: blend end point, control charts, batch monitor →</a></p>
   </div>
 </header>
 
@@ -51,6 +53,18 @@
       <legend>Preprocessing</legend>
       <div class="prep-slots">
         <div class="prep-slot">
+          <label class="prep-name" for="pre-spikes" title="Spike removal: Hampel filter or moving median">Spikes</label>
+          <div class="prep-controls">
+            <select id="pre-spikes">
+              <option value="none">None</option>
+              <option value="hampel">Hampel</option>
+              <option value="median">Median</option>
+            </select>
+            <label class="inline-field" for="pre-spike-window" hidden>win. <select id="pre-spike-window" aria-label="Spike filter window, odd number of points"></select></label>
+            <label class="inline-field" for="pre-hampel-k" title="A point further than k robust standard deviations from its window's median is replaced by the median" hidden>k <select id="pre-hampel-k" aria-label="Hampel threshold k, in robust standard deviations"></select></label>
+          </div>
+        </div>
+        <div class="prep-slot">
           <label class="prep-name" for="pre-baseline">Baseline</label>
           <div class="prep-controls">
             <select id="pre-baseline">
@@ -60,14 +74,15 @@
               <option value="arpls">ArPLS</option>
               <option value="airpls">AirPLS</option>
               <option value="rubberband">Rubber band</option>
+              <option value="linear">Linear</option>
             </select>
-            <label class="inline-field" for="pre-detrend-order" hidden>order <select id="pre-detrend-order" aria-label="Detrend polynomial order"></select></label>
+            <label class="inline-field" for="pre-detrend-order" hidden>ord. <select id="pre-detrend-order" aria-label="Detrend polynomial order"></select></label>
             <label class="inline-field" for="pre-lambda" hidden>λ <select id="pre-lambda" aria-label="Baseline smoothness lambda"></select></label>
             <label class="inline-field" for="pre-asls-p" hidden>p <select id="pre-asls-p" aria-label="AsLS asymmetry p"></select></label>
           </div>
         </div>
         <div class="prep-slot">
-          <label class="prep-name" for="pre-scatter">Scatter</label>
+          <label class="prep-name" for="pre-scatter" title="Scatter correction or normalisation">Scatter, normalise</label>
           <div class="prep-controls">
             <select id="pre-scatter">
               <option value="none">None</option>
@@ -75,13 +90,24 @@
               <option value="msc">MSC</option>
               <option value="emsc">EMSC</option>
               <option value="rnv">RNV</option>
+              <optgroup label="Normalise">
+                <option value="band">Band</option>
+                <option value="peak">Peak</option>
+                <option value="vector">Vector</option>
+                <option value="range">Range</option>
+              </optgroup>
             </select>
-            <label class="inline-field" for="pre-emsc-order" hidden>order <select id="pre-emsc-order" aria-label="EMSC polynomial order"></select></label>
+            <label class="inline-field" for="pre-emsc-order" hidden>ord. <select id="pre-emsc-order" aria-label="EMSC polynomial order"></select></label>
             <label class="inline-field" for="pre-rnv-percentile" hidden>pct. <select id="pre-rnv-percentile" aria-label="RNV percentile"></select></label>
+            <label class="inline-field prep-position" for="pre-band-start" hidden>from <input type="number" id="pre-band-start" step="any" aria-label="Normalisation band start, in axis units (inside the window)" disabled></label>
+            <label class="inline-field prep-position" for="pre-band-end" hidden>to <input type="number" id="pre-band-end" step="any" aria-label="Normalisation band end, in axis units (inside the window)" disabled></label>
+            <label class="inline-field prep-position" for="pre-peak-point" hidden>at <input type="number" id="pre-peak-point" step="any" aria-label="Peak normalisation point, in axis units (inside the window)" disabled></label>
+            <label class="inline-field" for="pre-vector-norm" hidden>norm <select id="pre-vector-norm" aria-label="Vector normalisation norm"></select></label>
+            <label class="inline-field" for="pre-range-to" hidden>to <select id="pre-range-to" aria-label="Range normalisation: to 0 to 1, or maximum 1"><option value="minmax">0–1</option><option value="max">max 1</option></select></label>
           </div>
         </div>
         <div class="prep-slot">
-          <label class="prep-name" for="pre-filter" title="Savitzky–Golay (SG) or Norris–Williams (NW)">Smoothing, derivative</label>
+          <label class="prep-name" for="pre-filter" title="Savitzky–Golay (SG), Norris–Williams (NW), Whittaker or moving-mean">Smoothing, derivative</label>
           <div class="prep-controls">
             <select id="pre-filter">
               <option value="none">None</option>
@@ -90,11 +116,16 @@
               <option value="sg2">SG 2nd deriv.</option>
               <option value="nw1">NW 1st deriv.</option>
               <option value="nw2">NW 2nd deriv.</option>
+              <option value="whittaker">Whittaker</option>
+              <option value="mean">Moving mean</option>
             </select>
-            <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points" hidden>window <input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-label="Savitzky–Golay window, odd, 5 to 51 points" disabled></label>
-            <label class="inline-field" for="pre-sg-order" hidden>order <select id="pre-sg-order" aria-label="Savitzky–Golay polynomial order"></select></label>
+            <label class="inline-field" for="sg-window" title="Savitzky–Golay window, odd, 5–51 points" hidden>win. <input type="number" id="sg-window" min="5" max="51" step="2" value="15" inputmode="numeric" aria-label="Savitzky–Golay window, odd, 5 to 51 points" disabled></label>
+            <label class="inline-field" for="pre-sg-order" hidden>ord. <select id="pre-sg-order" aria-label="Savitzky–Golay polynomial order"></select></label>
             <label class="inline-field" for="pre-nw-segment" hidden>seg. <select id="pre-nw-segment" aria-label="Norris–Williams segment (smoothing window)"></select></label>
             <label class="inline-field" for="pre-nw-gap" hidden>gap <select id="pre-nw-gap" aria-label="Norris–Williams gap"></select></label>
+            <label class="inline-field" for="pre-whittaker-lambda" hidden>λ <select id="pre-whittaker-lambda" aria-label="Whittaker smoothness lambda, or chosen by GCV or leave-one-out CV"></select></label>
+            <label class="inline-field" for="pre-whittaker-scope" title="Choose λ for each spectrum on its own, or one λ on the calibration rows (refitted in every CV fold)" hidden>per <select id="pre-whittaker-scope" aria-label="Whittaker lambda chosen per spectrum or on the calibration rows"><option value="spectrum">spectrum</option><option value="calibration">cal. set</option></select></label>
+            <label class="inline-field" for="pre-mean-window" hidden>win. <select id="pre-mean-window" aria-label="Moving-mean window, odd number of points"></select></label>
           </div>
         </div>
         <div class="prep-slot">
@@ -387,7 +418,7 @@
 
         <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
           <h3 id="grid-title">Compare preprocessing</h3>
-          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
+          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15, SNV with Whittaker smoothing), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
           <div class="row check-controls">
             <button type="button" id="grid-run" class="primary">Compare preprocessing</button>
             <button type="button" id="grid-stop" disabled>Stop</button>
@@ -400,6 +431,89 @@
             <p class="check-text" id="grid-text"></p>
           </div>
           <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="grid-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="grid-code"></code></pre></details>
+        </section>
+      </div>
+    </details>
+  </section>
+
+  <!-- Calibration transfer card (transfer-card.js, loaded when first opened) -->
+  <section class="card wide checks-card transfer-card" id="transfer-card" aria-labelledby="transfer-title">
+    <details id="transfer-panel">
+      <summary><span class="checks-title" id="transfer-title">Calibration transfer</span> <span class="checks-sub">the model on a second instrument · DS · PDS · SST</span></summary>
+      <div class="checks-body">
+        <p class="hint">The model on screen, calibrated on this study's instrument (the <em>primary</em>), predicting spectra of a <em>secondary</em> instrument once they are mapped into the primary's space. The map is learnt from <strong>transfer standards</strong>: calibration samples measured on both instruments, paired by id. Every number comes from <code>patworks.js</code> in a worker (the code below makes the same calls); a result stays tied to the model and settings it was run with and is marked stale when they change. Not kept in saved analyses: open the secondary file again after reloading.</p>
+        <p class="checks-model" id="transfer-model" aria-live="polite"></p>
+
+        <section class="mcheck" aria-labelledby="transfer-secondary-title">
+          <h3 id="transfer-secondary-title">1. Secondary spectra</h3>
+          <div class="row check-controls">
+            <input type="file" id="transfer-open" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream" aria-describedby="transfer-open-hint">
+            <label class="button" for="transfer-open" id="transfer-open-label">Open secondary spectra…</label>
+            <button type="button" id="transfer-example" hidden>Example: simulated second instrument</button>
+          </div>
+          <p class="hint" id="transfer-open-hint">The formats of Open spectra… (a CSV file, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table), read the same way. Ids must be the primary's ids for the transfer standards (C1, C2, … for beer); reference values are optional (without them nothing is scored).</p>
+          <p class="code-status" id="transfer-file-status" aria-live="polite"></p>
+          <label class="check check-option" for="transfer-same-response" id="transfer-same-response-label" hidden><input type="checkbox" id="transfer-same-response"> <span id="transfer-same-response-text">Score anyway: these are the same quantity</span></label>
+          <div id="transfer-axis" hidden>
+            <label class="check check-option" for="transfer-interpolate" id="transfer-interpolate-label"><input type="checkbox" id="transfer-interpolate" aria-describedby="transfer-axis-note"> Interpolate the secondary spectra onto the model's axis</label>
+            <label class="inline" for="transfer-interp-method" id="transfer-interp-method-label">Interpolation
+              <select id="transfer-interp-method"><option value="cubic" selected>cubic spline (not-a-knot)</option><option value="pchip">pchip</option><option value="linear">linear</option></select>
+            </label>
+            <p class="hint" id="transfer-axis-note"></p>
+          </div>
+        </section>
+
+        <section class="mcheck" aria-labelledby="transfer-standards-title">
+          <h3 id="transfer-standards-title">2. Transfer standards</h3>
+          <div class="row check-controls">
+            <label class="inline" for="transfer-std-mode">Standards
+              <select id="transfer-std-mode"><option value="all" selected>Every common id</option><option value="ks">Kennard–Stone: k of them</option><option value="list">These ids</option></select>
+            </label>
+            <label class="inline" for="transfer-std-count" id="transfer-std-count-label" hidden>k <input type="number" id="transfer-std-count" min="1" step="1" value="10" inputmode="numeric"></label>
+            <label class="inline transfer-ids" for="transfer-std-ids" id="transfer-std-ids-label" hidden>Ids <textarea id="transfer-std-ids" rows="2" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="C1, C5, C9 (or one id per line)"></textarea></label>
+          </div>
+          <p class="hint" id="transfer-std-note"></p>
+        </section>
+
+        <section class="mcheck" aria-labelledby="transfer-method-title">
+          <h3 id="transfer-method-title">3. Method</h3>
+          <div class="row check-controls">
+            <label class="inline" for="transfer-method">Method
+              <select id="transfer-method"><option value="DirectStandardization">DS: direct standardization</option><option value="PiecewiseDirectStandardization" selected>PDS: piecewise direct standardization</option><option value="SpectralSpaceTransform">SST: spectral space transformation</option></select>
+            </label>
+            <label class="check check-option" for="transfer-ds-bg" data-method="DirectStandardization"><input type="checkbox" id="transfer-ds-bg"> backgroundCorrection</label>
+            <label class="inline" for="transfer-pds-window" data-method="PiecewiseDirectStandardization">windowLength (half-width) <input type="number" id="transfer-pds-window" min="1" step="1" value="25" inputmode="numeric"></label>
+            <label class="inline" for="transfer-pds-components" data-method="PiecewiseDirectStandardization">numComponents <input type="number" id="transfer-pds-components" min="1" step="1" value="2" inputmode="numeric"></label>
+            <label class="inline" for="transfer-pds-pooling" data-method="PiecewiseDirectStandardization">poolingWindow (odd; 1: none) <input type="number" id="transfer-pds-pooling" min="1" step="2" value="1" inputmode="numeric"></label>
+            <label class="inline" for="transfer-sst-components" data-method="SpectralSpaceTransform">numComponents <input type="number" id="transfer-sst-components" min="1" step="1" value="2" inputmode="numeric"></label>
+          </div>
+          <p class="hint" id="transfer-method-note"></p>
+          <div class="row check-controls">
+            <button type="button" id="transfer-run" class="primary" disabled>Run the transfer</button>
+            <button type="button" id="transfer-stop" disabled>Stop</button>
+          </div>
+          <p class="code-status" id="transfer-status" aria-live="polite"></p>
+          <p class="code-status" id="transfer-progress"></p>
+        </section>
+
+        <section class="mcheck" id="transfer-results" aria-labelledby="transfer-results-title">
+          <h3 id="transfer-results-title">4. Results: transfer on standards</h3>
+          <p class="check-stale" id="transfer-stale" role="status" hidden></p>
+          <div id="transfer-result" hidden>
+            <div class="table-scroll"><table id="transfer-table"></table></div>
+            <p class="check-text" id="transfer-text" aria-live="polite"></p>
+            <p class="hint" id="transfer-caveat"></p>
+            <div class="row check-controls">
+              <label class="inline" for="transfer-standard">Standard
+                <select id="transfer-standard"></select>
+              </label>
+            </div>
+            <canvas id="chart-transfer" class="chart short" role="img" aria-label="One transfer standard measured on the primary, on the secondary, and the secondary after the transfer"></canvas>
+            <p class="legend"><span><i class="key key-1"></i>Primary</span><span><i class="key key-2"></i>Secondary, as measured</span><span><i class="key key-3"></i>Secondary after the transfer (dashed)</span></p>
+            <p class="row export check-controls"><button type="button" id="transfer-download-spectra">Transferred secondary spectra (CSV)</button><button type="button" id="transfer-download-predictions">Secondary predictions (CSV)</button></p>
+            <p class="code-status" id="transfer-export-status" aria-live="polite"></p>
+          </div>
+          <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="transfer-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="transfer-code"></code></pre></details>
         </section>
       </div>
     </details>

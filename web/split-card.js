@@ -86,7 +86,7 @@ function build(body) {
     // Asked before Apply or Restore, once test results have been seen.
     element("div", { class: "split-warning", id: "split-seen", hidden: true }, [
       element("p", { id: "split-seen-text" }),
-      check("split-confirm", "Record that I change the split after seeing test results"),
+      check("split-confirm", "Record that I change the split after an earlier split or after seeing test results"),
     ]),
     element("p", { class: "row", id: "split-actions", hidden: true }, [
       element("button", { type: "button", id: "split-apply", text: "Apply this split", hidden: true }),
@@ -255,10 +255,11 @@ export function attachSplitCard(host) {
     const seenBlock = s.seen && (Boolean(proposal) || Boolean(s.split));
     $("split-seen").hidden = !seenBlock;
     $("split-seen-text").textContent =
-      (s.resplit
-        ? "A split of this file was chosen here before, so its test results may have been seen. "
-        : "Test results of this file have been seen in this browser (on screen, here or in another tab, or in a blind-mode log of the file or one of its splits). ") +
-      "Choosing the split again after seeing test results flatters the model. It can still be done, on the record: the split's logs mark it as changed after test results were seen, and so does Calibration/test, in red.";
+      (s.seenTrue
+        ? "Test results of this file have been seen in this browser (on screen, here or in another tab, or in a blind-mode log of the file or one of its splits). " +
+          "Choosing the split again after seeing them flatters the model. It can still be done, on the record: the split's logs mark it as changed after test results were seen, and so does Calibration/test, in red."
+        : "A split of this file was chosen here before, so its test results may have been seen. Choosing again can still be done, on the record: " +
+          "the split's log marks it as chosen again after an earlier split, and so does Calibration/test, in red.");
     $("split-previewed").textContent = s.previewed ? `${s.previewed} distinct split${s.previewed > 1 ? "s" : ""} of this file previewed in this browser so far.` : "";
     const fileBlind = $("split-file-blind");
     fileBlind.hidden = !s.fileBlind;
