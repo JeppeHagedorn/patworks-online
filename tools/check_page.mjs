@@ -6003,6 +6003,33 @@ await broken.close();
     [true, "median(5)>linear>band(1100,1300)>whittaker(gcv,cal)>autoscale", "median", "1100", "1300", "calibration"],
   );
 
+  // Version 4 names the features it needs; a page refuses a file that needs one it does not know, one
+  // without the list, and one whose model or preprocessing it cannot read (an earlier build, such as an
+  // offline copy, must not fit another model in their place).
+  {
+    const before = await token();
+    const { requires: _requires, ...withoutRequires } = laterFile;
+    const statuses = [
+      await openLater({ ...laterFile, requires: ["later-preprocessing", "classes"] }, "needs-more.json"),
+      await openLater(withoutRequires, "no-requires.json"),
+      await openLater({ ...laterFile, settings: { ...laterFile.settings, model: "plsda" } }, "unknown-model.json"),
+      await openLater({ ...laterFile, settings: { ...laterFile.settings, preprocess: "median(5)>quantum(3)" } }, "unknown-step.json"),
+    ];
+    check(
+      "prep later: a version-4 file lists what it needs (requires), and a file needing an unknown feature, lacking the list, or with an unreadable model or chain is refused, nothing changed",
+      [
+        laterFile.requires,
+        Object.hasOwn(cardFile, "requires"),
+        /needs a newer version of this page: it uses classes\./.test(statuses[0]),
+        /without the list of features it needs/.test(statuses[1]),
+        /cannot read its model \("plsda"\)/.test(statuses[2]),
+        /cannot read its preprocess/.test(statuses[3]),
+        await token(),
+      ],
+      [["later-preprocessing"], false, true, true, true, true, before],
+    );
+  }
+
   // A band outside the window: refused with the reason, the card marks it, a wider window fits it again.
   const fitted = await ls.evaluate(() => globalThis.patworksPage.numbers().rmsecv);
   await ls.fill("#window-from", "1200");
