@@ -288,6 +288,8 @@ check("blend: times in seconds from the first scan, with the 120 s gap", [timedR
 check("blend: values and gap flags equal the API on the same order and times", [timedRun.blocks.map((b) => b.value), timedRun.blocks.map((b) => b.gap)], [timedApi.value, timedApi.gap]);
 check("blend: the three blocks across the gap are invalid", timedRun.blocks.filter((b) => b.gap).map((b) => b.last + 1), [26, 27, 28]);
 check("blend: the end point equals the API's", timedRun.endPoint, timedApi.end);
+const timedPrinted = await runCode("blend-code", Object.fromEntries(jcampFiles.map((f) => [f.name, f.buffer.toString()])));
+check("blend: the code in time order, with the files' times and the gap rule, prints the page's end point", timedPrinted[0], `end point: scan ${timedRun.endPoint.scan + 1} (${timedRun.endPoint.id}), block ${timedRun.endPoint.block + 1}`);
 await page.selectOption("#blend-pace", "0");
 await act(page, () => page.click("#blend-replay"));
 const timedReplay = await page.evaluate(() => window.patworksMonitor.blend);

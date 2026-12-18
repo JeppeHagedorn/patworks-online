@@ -442,7 +442,7 @@ function blendJob(kind) {
     relative: $("blend-relative").checked,
     threshold: numberOf("blend-threshold"),
     consecutive: Math.round(numberOf("blend-consecutive")),
-    maxGap: $("blend-time").value === "none" ? NaN : numberOf("blend-gap"),
+    maxGap: $("blend-time").value === "none" ? NaN : numberOf("blend-gap"), // the gap rule needs times
     pace: Number($("blend-pace").value),
   };
 }
@@ -509,7 +509,7 @@ async function runBlend(kind) {
       blocks: [],
       endPoint: null,
       ids: [],
-      timed: job.timeSource !== "none" && job.maxGap > 0,
+      timed: job.timeSource !== "none",
       options: { blockSize: job.blockSize, statistic: job.statistic, relative: job.relative, threshold: job.threshold > 0 ? job.threshold : undefined },
     };
     const out = await runners.blend.run(job, (progress) => {
@@ -600,7 +600,8 @@ function blendCode() {
   const { needs, lines } = sourceCode(blend.summary.plan, "scans", job.order);
   const steps = stepsCode(job.preprocess);
   const pre = job.preprocess !== "none";
-  const timed = job.timeSource !== "none" && job.maxGap > 0;
+  const timed = job.timeSource !== "none";
+  const gap = timed && job.maxGap > 0;
   const options = [
     `blockSize: ${job.blockSize}`,
     `statistic: ${JSON.stringify(job.statistic)}`,
@@ -627,10 +628,10 @@ function blendCode() {
           ]
         : []),
       `const options = { ${options.join(", ")} };`,
-      `const run = await pw.movingBlockSD(prepared, { ...options${timed ? `, time, maxGap: ${job.maxGap}` : ""} });`,
+      `const run = await pw.movingBlockSD(prepared, { ...options${timed ? `, time${gap ? `, maxGap: ${job.maxGap}` : ""}` : ""} });`,
       `print(run.endPoint ? \`end point: scan \${run.endPoint.scan + 1} (\${run.endPoint.id}), block \${run.endPoint.block + 1}\` : "no end point");`,
       `// The same rule live: one scan at a time through the stream.`,
-      `const live = pw.movingBlockStream(${timed ? `{ ...options, maxGap: ${job.maxGap} }` : "options"});`,
+      `const live = pw.movingBlockStream(${gap ? `{ ...options, maxGap: ${job.maxGap} }` : "options"});`,
       `for (let i = 0; i < raw.rows; i++) live.push(${pre ? "pw.preprocess(raw.take([i]), steps).X" : "raw.X.subarray(i * raw.cols, (i + 1) * raw.cols)"}${timed ? ", time[i]" : ""});`,
       `print(\`stream end point: \${live.endPoint === null ? "none" : \`scan \${live.endPoint + 1}\`}\`);`,
       `live.dispose();`,

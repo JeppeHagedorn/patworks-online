@@ -319,7 +319,8 @@ function mbsdOptions(job, times) {
     relative: job.relative,
     consecutive: job.consecutive,
     ...(job.threshold > 0 ? { threshold: job.threshold } : {}),
-    ...(times && job.maxGap > 0 ? { time: times, maxGap: job.maxGap } : {}),
+    ...(times ? { time: times } : {}),
+    ...(times && job.maxGap > 0 ? { maxGap: job.maxGap } : {}),
   };
 }
 
