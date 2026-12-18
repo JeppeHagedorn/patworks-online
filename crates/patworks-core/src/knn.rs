@@ -279,25 +279,52 @@ pub fn neighbor_search(q: &Mat, r: &Mat, k: usize, cosine: bool) -> Neighbors {
     }
     let mut index = Vec::with_capacity(m * k);
     let mut distance = Vec::with_capacity(m * k);
+    // Queries in blocks, so that each calibration row is read from memory
+    // once per block rather than once per query.
+    const BLOCK: usize = 8;
+    let mut cross = vec![0.0; BLOCK * n];
     let mut d = vec![0.0; n];
-    for i in 0..m {
-        let row = qq.row(i);
-        if cosine {
-            for (j, dj) in d.iter_mut().enumerate() {
-                *dj = (1.0 - dot(row, rr.row(j))).clamp(0.0, 2.0);
+    for first in (0..m).step_by(BLOCK) {
+        let rows = BLOCK.min(m - first);
+        for j in 0..n {
+            let r_j = rr.row(j);
+            let mut b = 0;
+            // Four queries at a time: each value of r_j loaded once for four products.
+            while b + 4 <= rows {
+                let [q0, q1, q2, q3] = [0, 1, 2, 3].map(|t| qq.row(first + b + t));
+                let mut acc = [0.0f64; 4];
+                for (t, r) in r_j.iter().enumerate() {
+                    acc[0] += q0[t] * r;
+                    acc[1] += q1[t] * r;
+                    acc[2] += q2[t] * r;
+                    acc[3] += q3[t] * r;
+                }
+                for (t, a) in acc.iter().enumerate() {
+                    cross[(b + t) * n + j] = *a;
+                }
+                b += 4;
             }
-        } else {
-            let own = row.iter().fold(0.0, |t, v| t + v * v);
-            for (j, dj) in d.iter_mut().enumerate() {
-                *dj = (own + squares[j] - 2.0 * dot(row, rr.row(j)))
-                    .max(0.0)
-                    .sqrt();
+            for b in b..rows {
+                cross[b * n + j] = dot(qq.row(first + b), r_j);
             }
         }
-        let order = crate::sort::order_by_f64_keys(&d);
-        for &j in &order[..k] {
-            index.push(j);
-            distance.push(d[j]);
+        for b in 0..rows {
+            let products = &cross[b * n..(b + 1) * n];
+            if cosine {
+                for (dj, c) in d.iter_mut().zip(products) {
+                    *dj = (1.0 - c).clamp(0.0, 2.0);
+                }
+            } else {
+                let own = qq.row(first + b).iter().fold(0.0, |t, v| t + v * v);
+                for ((dj, c), s) in d.iter_mut().zip(products).zip(&squares) {
+                    *dj = (own + s - 2.0 * c).max(0.0).sqrt();
+                }
+            }
+            let order = crate::sort::order_by_f64_keys(&d);
+            for &j in &order[..k] {
+                index.push(j);
+                distance.push(d[j]);
+            }
         }
     }
     Neighbors { k, index, distance }

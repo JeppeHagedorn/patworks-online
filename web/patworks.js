@@ -161,7 +161,7 @@ function viaExtras(run, self, args) {
 /** crossValidate() needs the extras module for PLS-DA and selector steps. */
 function crossValidateUsesExtras(template) {
   try {
-    return template instanceof ClassifierPipeline || hasSelectorSteps(template.steps.slice(0, -1));
+    return template instanceof ClassifierPipeline || template instanceof NeighborRegressionPipeline || hasSelectorSteps(template.steps.slice(0, -1));
   } catch {
     return false;
   }
@@ -192,7 +192,7 @@ function stable(value, seen = new Map()) {
     } catch {
       copy = value;
     }
-  } else if (value instanceof Pipeline || value instanceof ClassifierPipeline) {
+  } else if (value instanceof Pipeline || value instanceof ClassifierPipeline || value instanceof NeighborRegressionPipeline) {
     try {
       copy = pipeline(...value.steps.map((step) => stable(step, seen)));
     } catch {
@@ -1642,12 +1642,12 @@ class FittedPipeline {
 class Pipeline {
   constructor(steps) {
     if (!steps.length || !isModel(steps[steps.length - 1])) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with a model: pls(), pcr(), mlr() or plsda().");
+      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with a model: pls(), pcr(), mlr(), knnRegression(), plsda(), simca(), knn() or discriminantAnalysis().");
     }
     checkModelStep(steps[steps.length - 1]);
     for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr(), mlr() or plsda()); the others must be preprocessing steps.");
+      if (!step || typeof step.op !== "string" || isAnyModel(step)) {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr(), mlr(), knnRegression(), plsda(), simca(), knn() or discriminantAnalysis()); the others must be preprocessing steps.");
       }
     }
     this.steps = Object.freeze(steps.slice());
@@ -1689,9 +1689,11 @@ class Pipeline {
   }
 }
 
-/** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr() or plsda(). */
+/** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr(), knnRegression(), or a classifier: plsda(), simca(), knn(), discriminantAnalysis(). */
 export function pipeline(...steps) {
-  return isClassifier(steps[steps.length - 1]) ? new ClassifierPipeline(steps) : new Pipeline(steps);
+  const last = steps[steps.length - 1];
+  if (last?.op === "knnRegression") return new NeighborRegressionPipeline(steps);
+  return isClassifier(last) ? new ClassifierPipeline(steps) : new Pipeline(steps);
 }
 
 // ------------------------------------------------------------------ validation
@@ -1738,7 +1740,10 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  */
 export function crossValidate(...args) {
   const run = async (template, dataset, options = {}) => {
-    if (template instanceof ClassifierPipeline) return crossValidateClasses(template, dataset, options);
+    if (template instanceof ClassifierPipeline) {
+      return template.steps[template.steps.length - 1].op === "plsda" ? crossValidateClasses(template, dataset, options) : crossValidateNative(template, dataset, options);
+    }
+    if (template instanceof NeighborRegressionPipeline) return crossValidateNeighbors(template, dataset, options);
     const last = template.steps[template.steps.length - 1];
     const names = dataset.groupNames();
     const split = resolveSplit(dataset.rows, options, names.length);
@@ -2606,7 +2611,7 @@ export function movingBlockStream({ ...options } = {}) {
  */
 export function preprocess(dataset, steps) {
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "preprocess needs a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).");
-  if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
+  if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isAnyModel(s))) {
     throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps (pw.snv(), pw.savgol(...), ...), without a model.");
   }
   if (hasSelectorSteps(steps)) throw new PatworksError("INVALID_OPTION", "preprocess takes steps that do not need reference values; a PLS selector step does.");
@@ -4257,7 +4262,8 @@ export function plsda(options = {}) {
   return Object.freeze({ op: "plsda", version: 1, components, scale, algorithm });
 }
 
-const isClassifier = (step) => step?.op === "plsda";
+// SIMCA, k-NN and discriminant analysis: see the section after this one.
+const isClassifier = (step) => step?.op === "plsda" || NATIVE_CLASSIFIERS.includes(step?.op);
 
 /** One label per row, with the class pseudo-probabilities and the scores. */
 class ClassPredictions {
@@ -4359,7 +4365,7 @@ class ClassifierPipeline {
   constructor(steps) {
     checkModelOptions(steps[steps.length - 1]);
     for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isModel(step) || isClassifier(step)) {
+      if (!step || typeof step.op !== "string" || isAnyModel(step)) {
         throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
       }
     }
@@ -4371,6 +4377,7 @@ class ClassifierPipeline {
   fit(...args) {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
+      if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset);
       const classes = requireClasses(dataset, "plsda()");
       requireFinite(dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
@@ -4406,7 +4413,7 @@ function checkModelOptions(step) {
   if (version !== undefined && version !== 1) {
     throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
   }
-  plsda(options);
+  (NATIVE_FACTORIES[op] ?? plsda)(options);
 }
 
 const SCORINGS = ["accuracy", "balancedAccuracy", "mcc"];
@@ -4561,7 +4568,7 @@ export function plsdaPathSearch(...args) {
       throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
     }
     for (const steps of candidates) {
-      if (steps.some((s) => !s || typeof s.op !== "string" || isModel(s) || isClassifier(s))) {
+      if (steps.some((s) => !s || typeof s.op !== "string" || isAnyModel(s))) {
         throw new PatworksError("INVALID_OPTION", "A candidate holds preprocessing steps only; the model is plsda() with modelOptions.");
       }
     }
@@ -4759,14 +4766,18 @@ export function classificationReport(truth, predicted, options = {}) {
 }
 
 /**
- * evaluate() for class predictions (of a plsda() pipeline): the labels of
+ * evaluate() for class predictions (of a classifier pipeline): the labels of
  * `predictions` against dataset.classes, matched by row id. Returns n,
  * accuracy, balancedAccuracy, mcc, the confusion matrix (counts, true
  * classes in rows) with its classes, classRecall, classMcc, the
  * classification report and one row per prediction { id, reference,
  * predicted, correct }. options: weights (one per prediction, in
  * predictions.ids order: every metric but the report is weighted),
- * classOrder.
+ * classOrder. A label null (or "", NaN) is "not assigned" (a strict SIMCA
+ * prediction): the metrics then compare the labels as text with "" as one
+ * more class, as PATworks scores SIMCA's string labels, and `notAssigned`
+ * counts them; predictions with a SIMCA `membership` also get
+ * `membershipReport` (every class model judged on its own).
  */
 async function evaluateClasses(dataset, predictions, options) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
@@ -4786,12 +4797,18 @@ async function evaluateClasses(dataset, predictions, options) {
   const weightKeys = Object.keys(options).filter((key) => ["weights", "sampleweights"].includes(key.toLowerCase()) && options[key] !== undefined);
   if (weightKeys.length > 1) throw new PatworksError("INVALID_OPTION", `Give the weights once, not as ${weightKeys.join(" and ")}.`);
   const weights = weightKeys.length ? options[weightKeys[0]] : undefined;
+  // Not assigned (a strict SIMCA label): scored as PATworks scores SIMCA's
+  // string labels, every label as text and "" one more (always wrong) class.
+  const unassigned = labels.filter(isUnassigned).length;
+  const [t, p, order] = unassigned ? unassignedAsText(truth, labels, options.classOrder) : [truth, labels, options.classOrder];
   const scored = Object.fromEntries(
-    SCORINGS.map((metric) => [metric, classificationScore(truth, labels, { metric, weights, classOrder: options.classOrder })]),
+    SCORINGS.map((metric) => [metric, classificationScore(t, p, { metric, weights, classOrder: order })]),
   );
   const details = scored.accuracy;
+  const membership = Array.isArray(predictions.membership) && Array.isArray(predictions.classes) && predictions.membership.length === labels.length;
   return {
     n: truth.length,
+    ...(unassigned || membership ? { notAssigned: unassigned } : {}),
     accuracy: details.value,
     balancedAccuracy: scored.balancedAccuracy.value,
     mcc: scored.mcc.value,
@@ -4801,7 +4818,626 @@ async function evaluateClasses(dataset, predictions, options) {
     classMcc: details.classMcc,
     ...(weights !== undefined ? { totalWeight: details.totalWeight, positiveWeightCount: details.positiveWeightCount } : {}),
     report: classificationReport(truth, labels),
+    // SIMCA: every class model judged on its own (sensitivity = acceptance by the own class).
+    ...(membership ? { membershipReport: classificationReport(truth, predictions.membership, { classes: predictions.classes }) } : {}),
     rows: predictions.ids.map((id, k) => ({ id, reference: truth[k], predicted: labels[k], correct: truth[k] === labels[k] })),
+  };
+}
+
+// ------------------------------------------------------------------ classification: SIMCA, k-NN, discriminant analysis
+//
+// patworks.classification.SIMCA, KNN and DiscriminantAnalysis, and
+// patworks.regression.KNN (Rust: patworks_core::{simca, knn, discriminant};
+// bindings: crates/patworks-wasm/src/classifiers.rs, in the extras module).
+//
+// The three classifiers end a pipeline as plsda() does, fit the class labels
+// of dataset.classes, and their predictions are scored by evaluate() and
+// the classification metrics above; crossValidate refits the whole pipeline
+// (preprocessing that learns included) in every training fold, as PATworks'
+// crossValidate does, and scores the held-out rows together (accuracy by
+// default, PATworks' default for classifiers). knnRegression() ends a
+// regression pipeline of its own kind: predictions, crossValidate and
+// evaluate as for pls(), but no coefficients, diagnostics or VIP.
+//
+// SIMCA can accept a row into no class or into several: its predictions
+// keep the membership of every row in every class model, and the strict
+// label is null when not exactly one class accepts (PATworks writes ""),
+// which evaluate() and the metrics count as wrong.
+
+const NATIVE_CLASSIFIERS = ["simca", "knn", "discriminantAnalysis"];
+/** Any model step, regression or classification. */
+const isAnyModel = (step) => isModel(step) || isClassifier(step) || step?.op === "knnRegression";
+
+const SIMCA_RULES = ["both", "q", "t2", "combined"];
+const SIMCA_PREDICTION_RULES = ["strict", "mostprobable"];
+const KNN_DISTANCES = ["euclidean", "cosine", "mahalanobis"];
+const KNN_WEIGHTS = ["equal", "inverse", "squaredinverse"];
+const DA_TYPES = ["linear", "quadratic"];
+
+function optionOf(name, key, value, allowed) {
+  if (!allowed.includes(value)) throw new PatworksError("INVALID_OPTION", `${key} of ${name} must be ${allowed.map((v) => `"${v}"`).join(", ")}; got ${shown(value)}.`);
+  return value;
+}
+
+function fromZeroToOne(name, key, value) {
+  if (typeof value !== "number" || !(value >= 0 && value <= 1)) {
+    throw new PatworksError("INVALID_OPTION", `${key} of ${name} must be a number from 0 to 1; got ${shown(value)}.`);
+  }
+  return value;
+}
+
+/**
+ * SIMCA (patworks.classification.SIMCA): one PCA per class (centred, or
+ * with `scale: true` autoscaled within the class) with limits on its Q
+ * residual (Jackson–Mudholkar) and Hotelling T² (F quantile) at
+ * `confidence`. A row is accepted by every class whose limits it meets
+ * under `rule`: "both" (default), "q", "t2" or "combined"
+ * (hypot(Q/Qlim, T²/T²lim) <= √2), so it can fit one class, several or
+ * none. `predictionRule`: "strict" (default; the label is the one
+ * accepting class, null when none or several accept) or "mostprobable"
+ * (always the nearest class, the smallest hypot of the reduced distances).
+ * `components`: one count (default 2) or one per class in sorted order;
+ * each is capped at the class's rank, its rows - 2 and the variables - 1.
+ * Every class needs at least three calibration rows.
+ */
+export function simca(options = {}) {
+  onlyOptions("simca()", options, ["components", "scale", "confidence", "rule", "predictionRule"], ["scale"]);
+  const { components = 2, scale = false, confidence = 0.95, rule = "both", predictionRule = "strict" } = options;
+  const counts = Array.isArray(components) ? components : [components];
+  if (!counts.length || !counts.every((c) => Number.isInteger(c) && c >= 1)) {
+    throw new PatworksError("INVALID_OPTION", `components of simca() must be a whole number of at least 1, or a list of them (one per class); got ${shown(components)}.`);
+  }
+  if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) {
+    throw new PatworksError("INVALID_OPTION", `confidence of simca() must be a number between 0 and 1 (exclusive); got ${shown(confidence)}.`);
+  }
+  optionOf("simca()", "rule", rule, SIMCA_RULES);
+  optionOf("simca()", "predictionRule", predictionRule, SIMCA_PREDICTION_RULES);
+  return Object.freeze({ op: "simca", version: 1, components: Array.isArray(components) ? Object.freeze(components.slice()) : components, scale, confidence, rule, predictionRule });
+}
+
+function knnOptions(name, options) {
+  onlyOptions(name, options, ["neighbors", "distance", "distanceWeight", "scale", "regularization"], ["scale"]);
+  const { neighbors = 5, distance = "euclidean", distanceWeight = "equal", scale = false, regularization = 0 } = options;
+  if (!Number.isInteger(neighbors) || neighbors < 1) throw new PatworksError("INVALID_OPTION", `neighbors of ${name} must be a whole number of at least 1; got ${shown(neighbors)}.`);
+  optionOf(name, "distance", distance, KNN_DISTANCES);
+  optionOf(name, "distanceWeight", distanceWeight, KNN_WEIGHTS);
+  fromZeroToOne(name, "regularization", regularization);
+  return { neighbors, distance, distanceWeight, scale, regularization };
+}
+
+/**
+ * k nearest neighbours (patworks.classification.KNN): the class most
+ * common (or most heavily weighted) among the `neighbors` (default 5)
+ * nearest calibration rows. `distance`: "euclidean" (default), "cosine" (1 -
+ * cosine similarity) or "mahalanobis" (the calibration covariance, shrunk
+ * towards trace/p·I by `regularization`, raised along 1e-10, 1e-8, …, 1
+ * until well conditioned); `distanceWeight`: "equal" (default), "inverse"
+ * (1/d) or "squaredinverse" (1/d²; a neighbour at distance 0 takes all the
+ * weight); `scale: true` divides every variable by its calibration SD
+ * first. Neighbours at equal distance keep calibration-row order; tied
+ * votes go to the class with the nearest neighbour. `probabilities` are the
+ * weighted vote shares.
+ */
+export function knn(options = {}) {
+  return Object.freeze({ op: "knn", version: 1, ...knnOptions("knn()", options) });
+}
+
+/**
+ * k-NN regression (patworks.regression.KNN): the (weighted) mean response
+ * of the nearest calibration rows, with the options of knn(). Ends a
+ * regression pipeline: pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3 })).
+ */
+export function knnRegression(options = {}) {
+  return Object.freeze({ op: "knnRegression", version: 1, ...knnOptions("knnRegression()", options) });
+}
+
+/**
+ * Discriminant analysis (patworks.classification.DiscriminantAnalysis):
+ * every class a normal distribution, with the pooled covariance for `type`
+ * "linear" (default, LDA) or its own for "quadratic" (QDA), blended with the
+ * pooled one by `pooling` (quadratic only; 1 is LDA) and shrunk towards
+ * trace/p·I by `regularization` (Friedman's RDA; raised along 1e-10, …, 1
+ * when a covariance is singular). `priors`: "empirical" (default, class
+ * shares), "uniform" or one positive number per class in sorted order.
+ * Predicts the largest posterior; `probabilities` are the posteriors and
+ * `decision` the log posterior up to a common constant. Needs two classes.
+ */
+export function discriminantAnalysis(options = {}) {
+  onlyOptions("discriminantAnalysis()", options, ["type", "pooling", "regularization", "priors"]);
+  const { type = "linear", pooling = 0, regularization = 0, priors = "empirical" } = options;
+  optionOf("discriminantAnalysis()", "type", type, DA_TYPES);
+  fromZeroToOne("discriminantAnalysis()", "pooling", pooling);
+  fromZeroToOne("discriminantAnalysis()", "regularization", regularization);
+  const list = Array.isArray(priors) && priors.length && priors.every((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+  if (!(priors === "empirical" || priors === "uniform" || list)) {
+    throw new PatworksError("INVALID_OPTION", `priors of discriminantAnalysis() must be "empirical", "uniform" or positive numbers, one per class; got ${shown(priors)}. (patworks:classification:Priors)`, { id: "patworks:classification:Priors" });
+  }
+  return Object.freeze({ op: "discriminantAnalysis", version: 1, type, pooling, regularization, priors: list ? Object.freeze(priors.slice()) : priors });
+}
+
+const NATIVE_FACTORIES = { simca, knn, discriminantAnalysis };
+
+/** An engine error of these models, typed by its PATworks identifier. */
+function nativeError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  const code = {
+    "patworks:classification:ClassSamples": "TOO_FEW_SAMPLES",
+    "patworks:regression:TooFewSamples": "TOO_FEW_SAMPLES",
+    "patworks:classification:Classes": "TOO_FEW_CLASSES",
+    "patworks:classification:Components": "INVALID_OPTION",
+    "patworks:classification:Priors": "INVALID_OPTION",
+    "patworks:classification:NumericalRange": "NUMERICAL_RANGE",
+    "patworks:estimator:FeatureMismatch": "AXIS_MISMATCH",
+    "MATLAB:validators:mustBeFinite": "NON_FINITE",
+  }[id];
+  return code ? new PatworksError(code, message, { id }) : classError(error, fallback);
+}
+
+/** A label "not assigned": null, undefined, "" or NaN. */
+const isUnassigned = (v) => v === null || v === undefined || v === "" || (typeof v === "number" && Number.isNaN(v));
+const labelText = (v) => (typeof v === "number" ? matlabNumberLabel(v) : String(v));
+
+/** Truth, predictions (not assigned as "") and a class order as text. */
+function unassignedAsText(truth, labels, classOrder) {
+  const order = classOrder === undefined || classOrder === null ? undefined : [...Array.from(classOrder, labelText).filter((v) => v !== ""), ""];
+  return [truth.map(labelText), labels.map((v) => (isUnassigned(v) ? "" : labelText(v))), order];
+}
+
+/** The spectra of `dataset` through the fitted preprocessing of a model. */
+function preparedRows(fitted, dataset) {
+  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "Pass a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).");
+  if (!sameAxis(dataset.axis, fitted.axis)) {
+    throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${fitted.axis.length} variables; these data have ${dataset.cols}.`);
+  }
+  requireFinite(dataset);
+  if (!fitted.preprocessor) return dataset.X;
+  checkFlat(fitted.steps.slice(0, -1), dataset);
+  try {
+    return fitted.preprocessor.transform(dataset.X, dataset.rows);
+  } catch (error) {
+    throw preprocessError(error, dataset);
+  }
+}
+
+/** Rows x columns of a flat row-major array, as lists. */
+const rowLists = (flat, rows, map = (v) => v) => Array.from({ length: rows }, (_, i) => Array.from(flat.subarray(i * (flat.length / rows), (i + 1) * (flat.length / rows)), map));
+
+/** Fit a simca(), knn() or discriminantAnalysis() pipeline (ClassifierPipeline.fit). */
+function fitNativeClassifier(steps, dataset) {
+  const last = steps[steps.length - 1];
+  const classes = requireClasses(dataset, `${last.op}()`);
+  requireFinite(dataset);
+  const prepared = fitPreprocessing(steps.slice(0, -1), dataset);
+  let model;
+  try {
+    const [X, n, p, labels] = [prepared.X, dataset.rows, prepared.cols, labelJSON(classes)];
+    if (last.op === "simca") {
+      model = xengine().SimcaModel.fit(X, n, p, labels, Float64Array.from([last.components].flat()), last.scale, last.confidence, last.rule);
+    } else if (last.op === "knn") {
+      model = xengine().KnnModel.fit(X, n, p, labels, last.neighbors, last.distance, last.distanceWeight, last.scale, last.regularization);
+    } else {
+      model = xengine().DiscriminantModel.fit(X, n, p, labels, last.type, last.pooling, last.regularization, JSON.stringify(last.priors));
+    }
+  } catch (error) {
+    prepared.handle?.free();
+    throw nativeError(error, "FIT_FAILED");
+  }
+  return new FittedNativeClassifier(steps, model, dataset, prepared);
+}
+
+/** A fitted simca(), knn() or discriminantAnalysis() pipeline. */
+class FittedNativeClassifier {
+  constructor(steps, model, dataset, prepared) {
+    const last = steps[steps.length - 1];
+    this.steps = steps;
+    this.modelType = last.op;
+    this.classes = JSON.parse(model.classes);
+    this.className = dataset.className;
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.trainIds = dataset.ids.slice();
+    this.warnings = [];
+    const n = dataset.rows;
+    const p = prepared.cols;
+    if (last.op === "simca") {
+      // PATworks' ClassModels, one per class in sorted order.
+      this.classModels = JSON.parse(model.models).map((m, k) => ({
+        class: this.classes[k],
+        numComponents: m.numComponents,
+        requestedComponents: m.requestedComponents,
+        numericalRank: m.numericalRank,
+        numSamples: m.numSamples,
+        qLimit: m.qLimit,
+        t2Limit: m.t2Limit,
+        qLimitMethod: m.qLimitMethod,
+        mean: Float64Array.from(m.mean),
+        scale: Float64Array.from(m.scale),
+        eigenvalues: Float64Array.from(m.eigenvalues),
+        loadings: Float64Array.from(m.loadings),
+        xScores: Float64Array.from(m.xScores),
+        trainingQ: Float64Array.from(m.trainingQ),
+      }));
+      this.numComponentsFitted = this.classModels.map((m) => m.numComponents);
+      for (const m of this.classModels) {
+        if (m.numComponents < m.requestedComponents) {
+          this.warnings.push(`Class ${shown(m.class)}: ${m.numComponents} of ${m.requestedComponents} components (capped by its rank ${m.numericalRank}, its ${m.numSamples} rows - 2 and the ${p} variables - 1).`);
+        }
+      }
+    } else if (last.op === "knn") {
+      this.numNeighbors = Math.min(last.neighbors, n);
+      this.appliedRegularization = model.appliedRegularization;
+      if (last.neighbors > n) this.warnings.push(`${last.neighbors} neighbours asked for, ${n} calibration rows: every row votes.`);
+      if (last.distance === "mahalanobis" && this.appliedRegularization > last.regularization) {
+        this.warnings.push(`The covariance of the ${n} calibration rows is singular or ill conditioned: it was shrunk with regularization ${this.appliedRegularization} (asked ${last.regularization}). Prefer fewer variables (PCA or PLS scores).`);
+      }
+    } else {
+      this.priors = Float64Array.from(model.priors);
+      this.means = Float64Array.from(model.means);
+      this.appliedRegularization = Float64Array.from(model.appliedRegularization);
+      this.logDeterminants = Float64Array.from(model.logDeterminants);
+      const coefficients = model.coefficients;
+      this.coefficients = coefficients.length ? Float64Array.from(coefficients) : null;
+      this.constants = coefficients.length ? Float64Array.from(model.constants) : null;
+      const raised = this.classes.filter((_, k) => this.appliedRegularization[k] > last.regularization);
+      if (raised.length) {
+        this.warnings.push(`Singular or ill-conditioned covariance (${p} variables, ${n} rows) for ${raised.map(shown).join(", ")}: shrunk with regularization up to ${Math.max(...this.appliedRegularization)} (asked ${last.regularization}). Prefer fewer variables (PCA or PLS scores).`);
+      }
+    }
+    this.model = model;
+    this.preprocessor = prepared.handle;
+    this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
+    this.outputAxis = prepared.axis;
+  }
+
+  /** SIMCA's distances, limits and membership of the rows of X. */
+  #simca(X, rows) {
+    const out = engineCall("PREDICT_FAILED", () => this.model.diagnostics(X, rows));
+    try {
+      const membership = rowLists(out.membership, rows, (v) => v === 1);
+      const accepted = membership.map((row) => row.filter(Boolean).length);
+      const strict = Array.from(out.strict, (k) => (k < 0 ? null : this.classes[k]));
+      const nearest = Array.from(out.nearest, (k) => this.classes[k]);
+      return {
+        strict,
+        nearest,
+        membership,
+        rejected: accepted.map((c) => c === 0),
+        ambiguous: accepted.map((c) => c > 1),
+        q: Float64Array.from(out.q),
+        t2: Float64Array.from(out.t2),
+        reducedQ: Float64Array.from(out.reducedQ),
+        reducedT2: Float64Array.from(out.reducedT2),
+        qLimits: Float64Array.from(out.qLimits),
+        t2Limits: Float64Array.from(out.t2Limits),
+        rule: this.steps[this.steps.length - 1].rule,
+        confidence: this.steps[this.steps.length - 1].confidence,
+      };
+    } finally {
+      out.free();
+    }
+  }
+
+  /**
+   * Classify every row of `dataset` (on the training axis). Every model:
+   * ids, labels, classes, className, model. simca(): the labels of its
+   * predictionRule (strict: null when no class or several accept),
+   * `strict` and `nearest` labels, `membership` (one list of true/false per
+   * row, one entry per class: pw.classificationReport(truth, membership, {
+   * classes }) judges every class model), `rejected`, `ambiguous`, `q`,
+   * `t2`, `reducedQ`, `reducedT2` (rows x classes, row-major), `qLimits`,
+   * `t2Limits`. knn(): `probabilities` (vote shares). discriminantAnalysis():
+   * `probabilities` (posteriors), `decision` (log posterior up to a
+   * constant) and `squaredMahalanobis` (to every class mean), rows x
+   * classes, row-major.
+   */
+  async predict(dataset) {
+    const X = preparedRows(this, dataset);
+    const n = dataset.rows;
+    const base = { ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType };
+    const run = (f) => engineCall("PREDICT_FAILED", () => f(X, n));
+    if (this.modelType === "simca") {
+      const s = this.#simca(X, n);
+      const rule = this.steps[this.steps.length - 1].predictionRule;
+      return new ClassPredictions({ ...base, labels: rule === "strict" ? s.strict.slice() : s.nearest.slice(), predictionRule: rule, ...s });
+    }
+    const labels = Array.from(run((x, rows) => this.model.predict(x, rows)), (k) => this.classes[k]);
+    const probabilities = Float64Array.from(run((x, rows) => this.model.predictProba(x, rows)));
+    if (this.modelType === "knn") return new ClassPredictions({ ...base, labels, probabilities });
+    return new ClassPredictions({
+      ...base,
+      labels,
+      probabilities,
+      decision: Float64Array.from(run((x, rows) => this.model.decisionFunction(x, rows))),
+      decisionColumns: this.classes.length,
+      squaredMahalanobis: Float64Array.from(run((x, rows) => this.model.squaredMahalanobis(x, rows))),
+    });
+  }
+
+  /**
+   * simca() / discriminantAnalysis() diagnostics of the rows of `dataset`
+   * (PATworks' diagnostics): for SIMCA the membership, distances and
+   * limits of predict(); for discriminant analysis the posteriors, the
+   * squared Mahalanobis distances and the scores. Without a dataset, the
+   * calibration rows are not kept: pass them.
+   */
+  async diagnostics(dataset) {
+    if (this.modelType === "knn") throw new PatworksError("UNSUPPORTED_MODEL", "diagnostics() of a knn() pipeline: use neighbors(dataset) for the nearest calibration rows.");
+    if (!dataset) throw new PatworksError("INVALID_OPTION", "diagnostics() needs the rows to diagnose (a dataset).");
+    const p = await this.predict(dataset);
+    if (this.modelType === "simca") {
+      const { ids, classes, membership, rejected, ambiguous, q, t2, reducedQ, reducedT2, qLimits, t2Limits, nearest, strict, rule, confidence } = p;
+      return { ids, classes, membership, rejected, ambiguous, q, t2, reducedQ, reducedT2, qLimits, t2Limits, nearest, strict, rule, confidence };
+    }
+    return { ids: p.ids, classes: p.classes, labels: p.labels, posteriors: p.probabilities, squaredMahalanobis: p.squaredMahalanobis, scores: p.decision };
+  }
+
+  /**
+   * knn(): the nearest calibration rows of every row of `dataset` (PATworks'
+   * findNeighbors): `neighbors` (calibration ids, nearest first), `index`
+   * (0-based calibration rows) and `distance` (rows x k, row-major), `k`.
+   */
+  async neighbors(dataset) {
+    if (this.modelType !== "knn") throw new PatworksError("UNSUPPORTED_MODEL", `neighbors() needs a pipeline ending with knn(); this one ends with ${this.modelType}().`);
+    return neighborsOf(this, dataset);
+  }
+
+  async vip() {
+    throw new PatworksError("UNSUPPORTED_MODEL", `vip() needs a pipeline ending with pls(); this one ends with ${this.modelType}().`);
+  }
+
+  async selectivityRatio() {
+    throw new PatworksError("UNSUPPORTED_MODEL", `selectivityRatio() needs a pipeline ending with pls(); this one ends with ${this.modelType}().`);
+  }
+
+  /** Release the engine's copy of the model. */
+  dispose() {
+    this.model?.free();
+    this.preprocessor?.free();
+    this.model = null;
+    this.preprocessor = null;
+  }
+}
+
+/** findNeighbors of a fitted knn() or knnRegression() pipeline. */
+function neighborsOf(fitted, dataset) {
+  const X = preparedRows(fitted, dataset);
+  const out = engineCall("PREDICT_FAILED", () => fitted.model.findNeighbors(X, dataset.rows));
+  try {
+    const index = Uint32Array.from(out.index);
+    const k = out.k;
+    return {
+      ids: dataset.ids.slice(),
+      k,
+      neighbors: Array.from({ length: dataset.rows }, (_, i) => Array.from(index.subarray(i * k, (i + 1) * k), (j) => fitted.trainIds[j])),
+      index,
+      distance: Float64Array.from(out.distance),
+    };
+  } finally {
+    out.free();
+  }
+}
+
+/** How an error message names the training rows of fold `k`. */
+function foldWhat(dataset, split, foldIds, names, k) {
+  const held = dataset.ids.filter((_, i) => foldIds[i] === k);
+  const numFolds = Math.max(...foldIds) + 1;
+  return split.method === "groups"
+    ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
+    : held.length === 1
+      ? `without ${held[0]}`
+      : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
+}
+
+/**
+ * Fit `template` on every training fold and predict the held-out rows:
+ * `onFold(predictions, testPositions)` per fold. Errors name the fold.
+ */
+async function refitFolds(template, dataset, split, foldIds, names, onFold) {
+  const numFolds = Math.max(...foldIds) + 1;
+  for (let k = 0; k < numFolds; k++) {
+    const test = [];
+    const train = [];
+    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
+    if (!test.length) continue;
+    let fitted;
+    try {
+      fitted = await template.fit(dataset.take(train));
+      onFold(await fitted.predict(dataset.take(test)), test);
+    } catch (error) {
+      if (!(error instanceof PatworksError)) throw error;
+      throw new PatworksError(error.code, `Training rows ${foldWhat(dataset, split, foldIds, names, k)}: ${error.message}`, error.details);
+    } finally {
+      fitted?.dispose();
+    }
+  }
+}
+
+/** Accuracy, balanced accuracy and MCC of labels that may be "not assigned". */
+function nativeScores(truth, labels) {
+  const [t, p] = labels.some(isUnassigned) ? unassignedAsText(truth, labels) : [truth, labels];
+  return Object.fromEntries(SCORINGS.map((m) => [m, classMetric(t, p, m).value ?? NaN]));
+}
+
+/**
+ * crossValidate for a simca(), knn() or discriminantAnalysis() pipeline,
+ * as PATworks' crossValidate: the whole pipeline refitted on the training
+ * rows of every fold, the held-out rows predicted. options: the split
+ * options of crossValidate and `scoring` ("accuracy", PATworks' default for
+ * classifiers; "balancedAccuracy", "mcc"). Returns the resolved split,
+ * `predictions` (out-of-fold labels; for SIMCA also strict, nearest,
+ * membership, rejected and ambiguous, in the classes of all rows), `score`
+ * (pooled over all held-out rows), `foldScores` and `meanScore`, and
+ * `metrics` (pooled accuracy, balancedAccuracy, mcc). A strict SIMCA label
+ * null counts as wrong.
+ */
+async function crossValidateNative(template, dataset, options) {
+  const scoring = classScoring(options.scoring ?? "accuracy");
+  const names = dataset.groupNames();
+  const split = resolveSplit(dataset.rows, options, names.length);
+  const truth = requireClasses(dataset, `crossValidate of ${template.steps[template.steps.length - 1].op}()`);
+  requireFinite(dataset);
+  const foldIds = classFolds(dataset, split, names);
+  const classes = classMetric(truth, truth, "accuracy").classOrder;
+  const labels = new Array(dataset.rows).fill(null);
+  const simcaParts = template.steps[template.steps.length - 1].op === "simca" ? { strict: [], nearest: [], membership: [], rejected: [], ambiguous: [] } : null;
+  for (const key of Object.keys(simcaParts ?? {})) simcaParts[key] = new Array(dataset.rows).fill(null);
+  const foldScores = [];
+  await refitFolds(template, dataset, split, foldIds, names, (p, test) => {
+    test.forEach((row, j) => {
+      labels[row] = p.labels[j];
+      if (simcaParts) {
+        simcaParts.strict[row] = p.strict[j];
+        simcaParts.nearest[row] = p.nearest[j];
+        // In the classes of all rows: a class the fold did not model accepts nothing.
+        simcaParts.membership[row] = classes.map((c) => {
+          const k = p.classes.indexOf(c);
+          return k >= 0 && p.membership[j][k];
+        });
+        simcaParts.rejected[row] = p.rejected[j];
+        simcaParts.ambiguous[row] = p.ambiguous[j];
+      }
+    });
+    foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
+  });
+  const metrics = nativeScores(truth, labels);
+  return {
+    ...split,
+    ...(split.method === "groups" ? { foldNames: names } : {}),
+    warnings: groupWarnings(dataset, split, foldIds, names),
+    numFolds: Math.max(...foldIds) + 1,
+    foldIds: Array.from(foldIds),
+    scoring,
+    model: template.steps[template.steps.length - 1].op,
+    predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels, classes, className: dataset.className, model: template.steps[template.steps.length - 1].op, ...simcaParts }),
+    score: metrics[scoring],
+    foldScores: Float64Array.from(foldScores),
+    meanScore: foldScores.reduce((s, v) => s + v, 0) / foldScores.length,
+    metrics,
+  };
+}
+
+/** A pipeline template ending with knnRegression(). */
+class NeighborRegressionPipeline {
+  constructor(steps) {
+    const { op, version, ...options } = steps[steps.length - 1];
+    if (version !== undefined && version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
+    knnRegression(options);
+    for (const step of steps.slice(0, -1)) {
+      if (!step || typeof step.op !== "string" || isAnyModel(step)) {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
+      }
+    }
+    this.steps = Object.freeze(steps.slice());
+    Object.freeze(this);
+  }
+
+  /** Fit on the rows of `dataset` (its spectra and reference values y). */
+  fit(...args) {
+    const run = async function (dataset) {
+      const last = this.steps[this.steps.length - 1];
+      requireFinite(dataset, { response: true });
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      let model;
+      try {
+        model = xengine().KnnRegressorModel.fit(prepared.X, dataset.y, dataset.rows, prepared.cols, 1, last.neighbors, last.distance, last.distanceWeight, last.scale, last.regularization);
+      } catch (error) {
+        prepared.handle?.free();
+        throw nativeError(error, "FIT_FAILED");
+      }
+      return new FittedNeighborRegression(this.steps, model, dataset, prepared);
+    };
+    return viaExtras(run, this, args);
+  }
+
+  /** The steps with every parameter resolved, for a recipe. */
+  describe() {
+    const pre = this.steps.slice(0, -1);
+    return [...(pre.length ? resolveSteps(pre) : []), { ...this.steps[this.steps.length - 1] }];
+  }
+}
+
+/** A fitted knnRegression() pipeline. */
+class FittedNeighborRegression {
+  constructor(steps, model, dataset, prepared) {
+    const last = steps[steps.length - 1];
+    this.steps = steps;
+    this.modelType = "knnRegression";
+    this.components = null;
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.responseName = dataset.responseName;
+    this.responseUnit = dataset.responseUnit;
+    this.trainIds = dataset.ids.slice();
+    this.numNeighbors = Math.min(last.neighbors, dataset.rows);
+    this.appliedRegularization = model.appliedRegularization;
+    this.warnings = [];
+    if (last.neighbors > dataset.rows) this.warnings.push(`${last.neighbors} neighbours asked for, ${dataset.rows} calibration rows: every row is averaged.`);
+    if (last.distance === "mahalanobis" && this.appliedRegularization > last.regularization) {
+      this.warnings.push(`The covariance of the ${dataset.rows} calibration rows is singular or ill conditioned: it was shrunk with regularization ${this.appliedRegularization} (asked ${last.regularization}).`);
+    }
+    this.model = model;
+    this.preprocessor = prepared.handle;
+    this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
+    this.outputAxis = prepared.axis;
+  }
+
+  /** Predictions for every row of `dataset`: the weighted mean response of its neighbours. */
+  async predict(dataset) {
+    const X = preparedRows(this, dataset);
+    const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)));
+    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+  }
+
+  /** The nearest calibration rows (see the knn() pipeline's neighbors()). */
+  async neighbors(dataset) {
+    return neighborsOf(this, dataset);
+  }
+
+  async diagnostics() {
+    throw new PatworksError("UNSUPPORTED_MODEL", "diagnostics() of a knnRegression() pipeline: k-NN has no latent model; neighbors(dataset) gives the nearest calibration rows.");
+  }
+
+  async vip() {
+    throw new PatworksError("UNSUPPORTED_MODEL", "vip() needs a pipeline ending with pls(); this one ends with knnRegression().");
+  }
+
+  async selectivityRatio() {
+    throw new PatworksError("UNSUPPORTED_MODEL", "selectivityRatio() needs a pipeline ending with pls(); this one ends with knnRegression().");
+  }
+
+  dispose() {
+    this.model?.free();
+    this.preprocessor?.free();
+    this.model = null;
+    this.preprocessor = null;
+  }
+}
+
+/**
+ * crossValidate for a knnRegression() pipeline: refitted on every training
+ * fold (PATworks' crossValidate); returns the resolved split,
+ * `predictions` (out of fold) and `rmse` (the pooled RMSECV).
+ */
+async function crossValidateNeighbors(template, dataset, options) {
+  const names = dataset.groupNames();
+  const split = resolveSplit(dataset.rows, options, names.length);
+  requireFinite(dataset, { response: true });
+  const foldIds = classFolds(dataset, split, names);
+  const values = new Float64Array(dataset.rows);
+  await refitFolds(template, dataset, split, foldIds, names, (p, test) => test.forEach((row, j) => (values[row] = p.values[j])));
+  const rmse = Math.sqrt(values.reduce((s, v, i) => s + (dataset.y[i] - v) ** 2, 0) / dataset.rows);
+  return {
+    ...split,
+    ...(split.method === "groups" ? { foldNames: names } : {}),
+    warnings: groupWarnings(dataset, split, foldIds, names),
+    numFolds: Math.max(...foldIds) + 1,
+    foldIds: Array.from(foldIds),
+    predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
+    rmse,
+    components: null,
   };
 }
 
