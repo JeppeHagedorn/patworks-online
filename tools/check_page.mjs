@@ -6192,6 +6192,37 @@ await broken.close();
   check("prep later layout: five slots in one row, 63 px high, no sideways scrolling (iPad landscape: default and the first card's heaviest chains; portrait: default); a heavy chain in portrait in at most three rows", rows.filter((r) => r[1] === "heavy" || r[2] !== 1 || !r[3] || !r[4]), []);
 }
 
+// Text from a file goes into comments of the generated code (file names,
+// axis units): a line terminator in it must not end the comment and make the
+// rest of the name code that runs with the script. A CSV whose file name
+// carries a U+2028 payload is opened; the code panel's script, run in the
+// script cell, must not run it.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  tab.on("pageerror", (error) => errors.push(`code comments: ${error.message}`));
+  await ready(tab, `${origin}/?lv=4`);
+  const [example] = await Promise.all([tab.waitForEvent("download"), tab.locator("#script-example").tap()]);
+  const csvText = await readFile(await example.path(), "utf8");
+  const payload = 'print("INJECTED") //';
+  const name = `beer\u2028${payload}\n${payload}.csv`;
+  await tab.setInputFiles("#spectra-open", { name, mimeType: "text/csv", buffer: Buffer.from(csvText) });
+  await tab.waitForFunction(() => /^Opened beer/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  const code = await tab.textContent("#code");
+  const live = code.split(/\r\n|[\n\r\u2028\u2029]/).filter((line) => line.trimStart().startsWith("print(\"INJECTED\")"));
+  await tab.locator("#script-insert").tap();
+  await tab.locator("#script-run").tap();
+  await tab.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+  const output = (await tab.locator("#script-output pre").allTextContents()).join("\n");
+  check(
+    "code comments: a file name with line terminators stays inside its comment, and the generated script runs without running it",
+    [live.length, /^Done/.test(await tab.textContent("#script-status")), output.includes("INJECTED")],
+    [0, true, false],
+  );
+  await context.close();
+}
+
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);

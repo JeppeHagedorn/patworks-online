@@ -55,6 +55,13 @@ export function studyFromDataset(dataset) {
   return { meta: null, axis: Float64Array.from(dataset.axis), cal: part("calibration"), test: part("test") };
 }
 
+/**
+ * Text from a file (a name, a header, a unit, an id) made safe for a comment
+ * in generated code: a line terminator there would end the comment and turn
+ * the rest into code that runs when the script is.
+ */
+export const oneLine = (text) => String(text ?? "").replace(/[\r\n\u2028\u2029\u0085\u000b\u000c]+/g, " ");
+
 /** Index of the axis value nearest to `value`. */
 export function nearestIndex(axis, value) {
   let best = 0;

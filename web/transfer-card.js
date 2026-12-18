@@ -32,6 +32,7 @@
 
 import * as pw from "./patworks.js";
 import { Chart, padded } from "./plot.js";
+import { oneLine } from "./analysis.js";
 
 const $ = (id) => document.getElementById(id);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
@@ -610,20 +611,20 @@ export function attachTransferCard(host) {
         : s.align.mode === "window"
         ? [`const secondaryOnAxis = secondary.window(${s.align.from}, ${s.align.to}); // the model's window, the same points`]
         : [
-            `// Resampled onto the model's axis (pw.interpolateAxis, ${s.align.method}); nothing is extrapolated.`,
+            oneLine(`// Resampled onto the model's axis (pw.interpolateAxis, ${s.align.method}); nothing is extrapolated.`),
             `const secondaryOnAxis = pw.interpolateAxis(secondary, { commonXAxis: Array.from(cal.axis), method: ${JSON.stringify(s.align.method)} });`,
           ];
     const quoted = (ids) => `[${ids.map((id) => JSON.stringify(id)).join(", ")}]`;
     const standards =
       s.standards.mode === "ks"
         ? [
-            `// Transfer standards: Kennard-Stone picks ${s.standards.count} of the ${s.standards.common.length} calibration ${m.nouns} in both files, on the primary spectra of the window`,
-            `// as measured${m.keptRanges ? ", without the excluded variables" : ""} (no preprocessing; no reference value is used).`,
+            oneLine(`// Transfer standards: Kennard-Stone picks ${s.standards.count} of the ${s.standards.common.length} calibration ${m.nouns} in both files, on the primary spectra of the window`),
+            oneLine(`// as measured${m.keptRanges ? ", without the excluded variables" : ""} (no preprocessing; no reference value is used).`),
             `const ks = await pw.selectSamples(cal, { count: ${s.standards.count}, method: "kennard-stone", included: ${quoted(s.standards.common)}${m.keptRanges ? `, steps: [pw.selectRange({ ranges: ${JSON.stringify(m.keptRanges)} })]` : ""} });`,
-            `const ids = ks.ids; // ${idsText(r.standards, 12)}`,
+            `const ids = ks.ids; // ${oneLine(idsText(r.standards, 12))}`,
           ]
         : [
-            `// Transfer standards: ${s.standards.mode === "all" ? `every calibration ${m.noun} of the model in both files` : "the ids listed"} (${r.standards.length}).`,
+            oneLine(`// Transfer standards: ${s.standards.mode === "all" ? `every calibration ${m.noun} of the model in both files` : "the ids listed"} (${r.standards.length}).`),
             `const ids = ${quoted(r.standards)};`,
           ];
     const attachedAs = (names) => names.map((name) => `files["${sec.prefix}${name}"]`).join(", ");
@@ -631,11 +632,11 @@ export function attachTransferCard(host) {
     const needs = sec.simulated
       ? []
       : sec.plan
-        ? [`// Needs the secondary files attached as ${attachedAs([...sec.plan.jcamp, ...sec.plan.spc, ...(sec.plan.opus ?? []), ...(sec.plan.mrspectra ?? []).flat(), sec.plan.table])} (${how}).`]
-        : [`// Needs ${sec.fileName} attached as ${attachedAs([sec.fileName])}, the secondary file (${how}).`];
+        ? [oneLine(`// Needs the secondary files attached as ${attachedAs([...sec.plan.jcamp, ...sec.plan.spc, ...(sec.plan.opus ?? []), ...(sec.plan.mrspectra ?? []).flat(), sec.plan.table])} (${how}).`)]
+        : [oneLine(`// Needs ${sec.fileName} attached as ${attachedAs([sec.fileName])}, the secondary file (${how}).`)];
     return [
-      `// Calibration transfer: the model on screen (${m.text}), fitted on the primary's calibration rows,`,
-      `// applied to ${sec.name} through ${methodLabel(s.method, s.options)} learnt from ${plural(r.standards.length, "transfer standard")}.`,
+      oneLine(`// Calibration transfer: the model on screen (${m.text}), fitted on the primary's calibration rows,`),
+      oneLine(`// applied to ${sec.name} through ${methodLabel(s.method, s.options)} learnt from ${plural(r.standards.length, "transfer standard")}.`),
       ...needs,
       ...m.prelude,
       ...(m.hasTest ? [`const test = data.role("test");`] : []),
@@ -649,13 +650,13 @@ export function attachTransferCard(host) {
       ``,
       ...(r.scored.length
         ? [
-            ...(r.responseNote ? [`// Reference values: ${r.responseNote}.`] : []),
-            `// Scored: ${r.scoredFrom === "test" ? "the secondary test rows" : "the secondary rows that are not standards"} with a reference value (${r.scored.length}).`,
+            ...(r.responseNote ? [oneLine(`// Reference values: ${r.responseNote}.`)] : []),
+            oneLine(`// Scored: ${r.scoredFrom === "test" ? "the secondary test rows" : "the secondary rows that are not standards"} with a reference value (${r.scored.length}).`),
             `const scored = secondaryOnAxis.select(${quoted(r.scored)});`,
             `const untransferred = await model.predict(scored);`,
             `const transferred = await transfer.withModel(model).predict(scored);`,
           ]
-        : [`// Nothing scored: ${r.mismatch || "no secondary row outside the standards has a reference value"}.`, `const transferred = await transfer.transform(secondaryOnAxis);`]),
+        : [oneLine(`// Nothing scored: ${r.mismatch || "no secondary row outside the standards has a reference value"}.`), `const transferred = await transfer.transform(secondaryOnAxis);`]),
       `const rmsep = {`,
       ...(m.hasTest ? [`  primaryTest: (await pw.evaluate(test, await model.predict(test))).rmse,`] : []),
       ...(r.scored.length

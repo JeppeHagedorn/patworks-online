@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind } from "./analysis.js";
+import { oneLine, analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell } from "./script-cell.js";
@@ -2402,7 +2402,7 @@ function dataCode(shown, excludedIds) {
     ? []
     : plan
       ? [`// Needs the ${info().files.length} files named below attached (Attach files…; Open spectra… attaches them).`]
-      : [`// Needs ${info().fileName} attached (Attach files…; Open spectra… attaches it).`];
+      : [`// Needs ${oneLine(info().fileName)} attached (Attach files…; Open spectra… attaches it).`];
   const calibration = curated
     ? [
         `// Excluded from calibration: left out of the fit and the cross-validation, and predicted below as new samples.`,
@@ -2438,7 +2438,7 @@ function analysisCode({ relative = false } = {}) {
   const { needs, source, calibration } = dataCode(shown, excludedIds);
   const results = [...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
   return [
-    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${axisRange(shown.from, shown.to)}${ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
+    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${oneLine(axisRange(shown.from, shown.to))}${ranges ? ` without ${oneLine(rangesText(shown.excludedRanges ?? [], shown.from, shown.to))}` : ""}, ${CV_LABELS[shown.cvMethod]} cross-validation.`,
     ...needs,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
@@ -5047,7 +5047,7 @@ async function switchStudy(next, dataset, nextInfo) {
       ? storedScript
       : result
         ? analysisCode({ relative: true })
-        : `// ${info().name}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
+        : `// ${oneLine(info().name)}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
   );
   saveExposures();
   return fitted;
