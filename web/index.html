@@ -413,6 +413,7 @@
           </div>
           <p class="hint" id="transfer-open-hint">The formats of Open spectra… (a CSV file, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table), read the same way. Ids must be the primary's ids for the transfer standards (C1, C2, … for beer); reference values are optional (without them nothing is scored).</p>
           <p class="code-status" id="transfer-file-status" aria-live="polite"></p>
+          <label class="check check-option" for="transfer-same-response" id="transfer-same-response-label" hidden><input type="checkbox" id="transfer-same-response"> <span id="transfer-same-response-text">Score anyway: these are the same quantity</span></label>
           <div id="transfer-axis" hidden>
             <label class="check check-option" for="transfer-interpolate" id="transfer-interpolate-label"><input type="checkbox" id="transfer-interpolate" aria-describedby="transfer-axis-note"> Interpolate the secondary spectra onto the model's axis</label>
             <label class="inline" for="transfer-interp-method" id="transfer-interp-method-label">Interpolation

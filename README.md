@@ -999,12 +999,20 @@ second instrument without writing code:
    cell as `files["secondary/<name>"]` (`secondary-2/`, … when a different
    file of that name is already there, so the code never reads the primary's
    `references.csv`), within *Attach files…*'s limits, and the code below
-   reads exactly those. Spectra must be finite where they are used (inside
+   reads exactly those. The card holds one secondary file at a time: a new
+   one (or the example, or another study) replaces the previous one's
+   attachments and result. Spectra must be finite where they are used (inside
    the window; everywhere to interpolate). Reference values are optional
-   (without them nothing is scored), and are scored only when they are the
-   model's response: a file whose reference column has another name or unit
-   (`Density (g/L)` against `Original extract (% Plato)`) is transferred and
-   exported but not scored, and the card says why. A file none of whose ids is a
+   (without them nothing is scored). Their column is compared with the
+   model's response: units are compared without spaces or case. When only
+   the name differs (`Extract` against `Original extract`), the units are
+   written differently (`%Plato`, `% plato`) or one side has no unit, they
+   are scored with a warning. When both units are given and differ
+   (`Density (g/L)`, `°P`), nothing is scored unless *Score anyway: … are the
+   same quantity* is ticked (off by default; it names both columns). The
+   transfer and the spectra export work either way, and a warning or that
+   choice is written into the result, the code (a comment) and the
+   predictions file (`reference_note`). A file none of whose ids is a
    calibration sample of the model (outside its own test rows) is refused:
    standards are paired by id. For beer, *Example: simulated second
    instrument* builds the README's instrument above (1.5 nm shift, Gaussian
@@ -1028,8 +1036,11 @@ second instrument without writing code:
    excluded variable ranges (`steps: [pw.selectRange(…)]`) and without
    preprocessing. This is the library's way of picking samples that span the
    data. It takes the extreme samples first and uses no reference value.
-   *These ids* takes a typed list, separated by commas, or one id per line
-   for ids that hold commas (ids that are not in both are refused). The count is shown as the choice changes.
+   *These ids* takes a typed list: one id per line when there are several
+   lines and none holds a comma, semicolon or tab (ids may hold spaces);
+   otherwise ids are separated by commas, semicolons, tabs (a row pasted
+   from a spreadsheet) or new lines, and a quoted id (`"C1, rerun"`) keeps
+   its comma. A refusal lists the ids as read, each quoted. The count is shown as the choice changes.
 3. **Method.** DS (`backgroundCorrection`), PDS (`windowLength`,
    `numComponents`, `poolingWindow` for double-window PDS) or SST
    (`numComponents`), with the library's names and defaults. Options and
@@ -1067,11 +1078,14 @@ second instrument without writing code:
    *Secondary predictions (CSV)* has `id`, `role`, `standard`, `scored`
    (1 or 0), `measured<unit>`, `predicted_untransferred<unit>`,
    `predicted_transferred<unit>`, `residual_untransferred<unit>` and
-   `residual_transferred<unit>` (predicted − measured). The file names are
+   `residual_transferred<unit>` (predicted − measured) and `reference_note`
+   (what the secondary's reference column is, when it is not plainly the
+   model's response). The file names are
    those of *Export* with `-transfer-<method>-<n>std-spectra` or
-   `-predictions`. With another response, the predictions file leaves
-   `measured` and the residuals empty, and the spectra file keeps the
-   secondary's own reference column under its own name.
+   `-predictions`. When the reference values are not scored (another unit,
+   not confirmed), the predictions file leaves `measured` and the residuals
+   empty; the spectra file always keeps the secondary's own reference column
+   under its own name.
 
 **Blind mode.** The worker never receives a test reference or any secondary
 reference value. The primary test rows and the secondary spectra are sent

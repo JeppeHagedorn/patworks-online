@@ -5618,8 +5618,10 @@ function transferHost() {
     open: (list, sink) => openSpectraFiles(list, sink),
     // The secondary files read, attached to the script cell under "secondary/<name>" (or
     // "secondary-2/<name>", … when a different file has that name), so the code reads exactly
-    // them, within the limits of Attach files…. Returns { prefix } or { refused }.
-    attach: (files, notes = []) => {
+    // them, within the limits of Attach files…; `replace`: the card's previous attachments,
+    // removed first (the card holds one secondary file at a time). Returns { prefix, names } or { refused }.
+    attach: (files, notes = [], replace = []) => {
+      for (const name of replace) attachedFiles.delete(name);
       const same = (a, b) =>
         typeof a === "string" || typeof b === "string" ? a === b : a.byteLength === b.byteLength && a.every((value, k) => value === b[k]);
       const names = Object.keys(files);
@@ -5635,7 +5637,13 @@ function transferHost() {
       for (const name of added) attachedFiles.set(prefix + name, files[name]);
       attachNotes = notes.map((note) => `Secondary spectra: ${note}`);
       showAttached();
-      return { prefix };
+      return { prefix, names: names.map((name) => prefix + name) };
+    },
+    // The card's attachments of a secondary file it no longer holds.
+    detach: (names) => {
+      if (!names.some((name) => attachedFiles.has(name))) return;
+      for (const name of names) attachedFiles.delete(name);
+      showAttached();
     },
     // The secondary file read as code, defining `secondary` (the whole axis), from files[prefix + name].
     readCode: ({ plan, fileName }, prefix) =>

@@ -89,15 +89,38 @@ export function methodLabel(method, options) {
 const optionsCode = (options) => `{ ${Object.entries(options).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join(", ")} }`;
 
 /**
- * Ids typed in the list field: one per line when there is more than one
- * line (so an id may hold spaces, commas or semicolons), else separated by
- * commas or semicolons; each trimmed.
+ * Ids typed in the list field. One id per line when there are several
+ * lines and no line holds a comma, semicolon or tab (so an id may hold
+ * spaces); otherwise ids are separated by commas, semicolons, tabs and new
+ * lines. A quoted id ("C1, rerun") keeps its separators; "" inside quotes is
+ * a quote. Each id is trimmed; empty ones are dropped.
  */
-export const parseIds = (text) =>
-  String(text ?? "")
-    .split(/\r?\n/.test(String(text ?? "").trim()) ? /\r?\n/ : /[,;]/)
-    .map((id) => id.trim())
-    .filter(Boolean);
+export function parseIds(text) {
+  const raw = String(text ?? "").replace(/\r\n?/g, "\n");
+  const lines = raw.split("\n").filter((line) => line.trim());
+  const separators = lines.length > 1 && !lines.some((line) => /[,;\t]/.test(line)) ? "\n" : ",;\t\n";
+  const ids = [];
+  let current = "";
+  let quoted = false;
+  let wasQuoted = false;
+  for (let k = 0; k < raw.length; k++) {
+    const c = raw[k];
+    if (quoted) {
+      if (c === '"' && raw[k + 1] === '"') (current += '"'), k++;
+      else if (c === '"') quoted = false;
+      else current += c;
+    } else if (c === '"' && !current.trim()) {
+      quoted = wasQuoted = true;
+      current = "";
+    } else if (separators.includes(c)) {
+      ids.push(wasQuoted ? current : current.trim());
+      current = "";
+      wasQuoted = false;
+    } else if (!(wasQuoted && /\s/.test(c))) current += c;
+  }
+  ids.push(wasQuoted ? current : current.trim());
+  return ids.filter((id) => id !== "");
+}
 
 /** Write a text only when it changes (live regions announce every write). */
 const say = (element, text) => {
@@ -105,18 +128,29 @@ const say = (element, text) => {
 };
 
 const words = (t) => String(t ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-const responseText = ({ name, unit }) => (name ? (unit ? `${name} (${unit})` : name) : "an unnamed column");
+/** A unit compared without any whitespace or case: "%Plato" is "% Plato". */
+const unitKey = (u) => String(u ?? "").replace(/\s+/g, "").toLowerCase();
+const responseText = ({ name, unit }) => (name ? (unit ? `${name} (${unit})` : name) : unit ? `an unnamed column (${unit})` : "an unnamed column");
 
 /**
- * Why a secondary file's reference values cannot be scored against the
- * model's predictions ("" when they can, or when it has none): another
- * response (name or unit).
+ * Whether a secondary file's reference values can be scored against the
+ * model's predictions: { level: "same" } (same name and unit, or no
+ * reference values), { level: "warn", text } (the units agree, or one is
+ * missing, but the names differ: scored, with a warning), or
+ * { level: "differ", text, theirs, ours } (both units given and different:
+ * not scored unless the user confirms they are the same quantity).
  */
-export function responseMismatch(dataset, response) {
-  if (!dataset.y.some(Number.isFinite)) return "";
+export function compareResponse(dataset, response) {
+  if (!dataset.y.some(Number.isFinite)) return { level: "same" };
   const theirs = { name: dataset.responseName ?? "", unit: dataset.responseUnit ?? "" };
-  if (words(theirs.name) === words(response.name) && words(theirs.unit) === words(response.unit)) return "";
-  return `the secondary file's reference values are ${responseText(theirs)}, and the model predicts ${responseText(response)}`;
+  const ours = { name: response.name ?? "", unit: response.unit ?? "" };
+  const a = unitKey(theirs.unit);
+  const b = unitKey(ours.unit);
+  const names = words(theirs.name) === words(ours.name);
+  if (a && b && a !== b) return { level: "differ", theirs, ours, text: `the secondary file's reference values are ${responseText(theirs)}, and the model predicts ${responseText(ours)}` };
+  if (names && theirs.unit.trim() === ours.unit.trim()) return { level: "same" };
+  const why = a === b ? (theirs.unit.trim() === ours.unit.trim() ? "the same unit" : "the same unit, written differently") : `no unit on ${a ? "the model's" : "the secondary's"} side`;
+  return { level: "warn", theirs, ours, text: `the secondary file's reference values are ${responseText(theirs)} and the model predicts ${responseText(ours)}: scored as the same quantity (${why})` };
 }
 
 export function attachTransferCard(host) {
@@ -203,6 +237,7 @@ export function attachTransferCard(host) {
           studyKey: job.studyKey,
           prefix: "",
           attachRefused: "",
+          attachedNames: [],
         });
         status.textContent = `Simulated in ${seconds(ms)}.`;
         $("transfer-file-status").textContent =
@@ -254,8 +289,19 @@ export function attachTransferCard(host) {
     return "";
   }
 
+  /**
+   * The card holds one secondary file at a time: a new one replaces it, its
+   * attachments (detached unless the new file took them over) and its result,
+   * whose code read those files.
+   */
   function useSecondary(next) {
+    if (secondary?.attachedNames?.length) host.detach(secondary.attachedNames.filter((name) => !next.attachedNames?.includes(name)));
     secondary = next;
+    result = null;
+    finiteCache = null;
+    $("transfer-standard").replaceChildren();
+    $("transfer-same-response").checked = false;
+    say($("transfer-status"), "");
     refresh(true);
   }
 
@@ -275,10 +321,11 @@ export function attachTransferCard(host) {
           status.textContent = `${name} was not opened: another study was opened meanwhile.`;
           return;
         }
-        const attached = host.attach(files, notes ?? []);
-        useSecondary({ dataset, digest, name, fileName, plan, simulated: false, studyKey, prefix: attached.prefix ?? "secondary/", attachRefused: attached.refused ?? "" });
+        // Replaces the previous secondary's attachments.
+        const attached = host.attach(files, notes ?? [], secondary?.attachedNames ?? []);
+        useSecondary({ dataset, digest, name, fileName, plan, simulated: false, studyKey, prefix: attached.prefix ?? "secondary/", attachRefused: attached.refused ?? "", attachedNames: attached.names ?? [] });
         const model = shown;
-        const mismatch = model ? responseMismatch(dataset, model.response) : "";
+        const response = model ? compareResponse(dataset, model.response) : { level: "same" };
         const axis = dataset.axis;
         const tests = dataset.roles.filter((r) => r === "test").length;
         const references = dataset.y.filter(Number.isFinite).length;
@@ -286,7 +333,8 @@ export function attachTransferCard(host) {
           `Secondary spectra: ${name}, ${dataset.rows} spectra of ${dataset.cols} points (${axis[0]}–${axis[axis.length - 1]}${dataset.axisUnit ? ` ${dataset.axisUnit}` : ""}), ` +
           `${tests ? `${tests} test rows, ` : ""}${references ? `${references} with reference values` : "no reference values (nothing can be scored)"}; ` +
           `${plural(pool().length, "id")} in common with the model's calibration ${model?.nouns ?? "samples"}. ` +
-          (mismatch ? `Nothing will be scored: ${mismatch}. ` : "") +
+          (response.level === "differ" ? `Nothing will be scored unless you confirm below that they are the same quantity: ${response.text}. ` : "") +
+          (response.level === "warn" ? `Note: ${response.text}. ` : "") +
           (attached.refused
             ? `${attached.refused} The code below needs them attached under ${JSON.stringify(attached.prefix ?? "secondary/")} names. `
             : `Attached to the script cell as ${listed(Object.keys(files).slice(0, 3).map((n) => `files["${attached.prefix}${n}"]`))}${Object.keys(files).length > 3 ? ", …" : ""} for the code below. `) +
@@ -372,14 +420,20 @@ export function attachTransferCard(host) {
     if (mode === "all") return { mode, ids: common, common };
     if (mode === "ks") return { mode, count: Number($("transfer-std-count").value), common };
     const ids = parseIds($("transfer-std-ids").value);
-    if (!ids.length) return { refused: "Type the ids of the standards (for example C1, C5, C9).", mode, common };
-    const twice = ids.filter((id, k) => ids.indexOf(id) !== k);
-    if (twice.length) return { refused: `${idsText([...new Set(twice)], 4)} ${twice.length > 1 ? "are" : "is"} listed twice.`, mode, common };
+    if (!ids.length) return { refused: "Type the ids of the standards (for example C1, C5, C9; or one per line; quote an id that holds a comma).", mode, common };
+    // The ids as read, each quoted, so a separator read wrongly shows.
+    const quotedList = (list, max = 8) => {
+      const q = list.map((id) => JSON.stringify(id));
+      return (q.length <= max ? q : [...q.slice(0, max - 1), "…", q[q.length - 1]]).join(", ");
+    };
+    const read = `Read ${plural(ids.length, "id")}: ${quotedList(ids)}. `;
+    const twice = [...new Set(ids.filter((id, k) => ids.indexOf(id) !== k))];
+    if (twice.length) return { refused: `${read}${quotedList(twice, 4)} ${twice.length > 1 ? "are" : "is"} listed twice.`, mode, common };
     const known = new Set(common);
     const unknown = ids.filter((id) => !known.has(id));
     if (unknown.length) {
       return {
-        refused: `${idsText(unknown, 4)} ${unknown.length > 1 ? "are not calibration samples" : "is not a calibration sample"} of the model in the secondary file (outside its test rows); standards must be both.`,
+        refused: `${read}${quotedList(unknown, 4)} ${unknown.length > 1 ? "are not calibration samples" : "is not a calibration sample"} of the model in the secondary file (outside its test rows); standards must be both.`,
         mode,
         common,
       };
@@ -393,13 +447,26 @@ export function attachTransferCard(host) {
     const options = methodOptions(method);
     const align = alignment();
     const standards = standardsChoice();
+    // "Score anyway": only for reference values whose unit clearly differs from the model's.
+    const sameResponse = Boolean(secondary && shown && responseOf().level === "differ" && $("transfer-same-response").checked);
     return {
       method,
       options,
       align,
       standards,
-      key: JSON.stringify([method, options, align.mode ?? null, align.method ?? null, Boolean(align.reverse), standards.mode, standards.ids ?? null, standards.count ?? null]),
+      sameResponse,
+      key: JSON.stringify([method, options, align.mode ?? null, align.method ?? null, Boolean(align.reverse), standards.mode, standards.ids ?? null, standards.count ?? null, sameResponse]),
     };
+  }
+
+  /** compareResponse for the secondary file and the model on screen (cached). */
+  let responseCache = null;
+  function responseOf() {
+    if (!secondary || !shown) return { level: "same" };
+    if (responseCache?.secondary !== secondary || responseCache.key !== JSON.stringify(shown.response)) {
+      responseCache = { secondary, key: JSON.stringify(shown.response), value: compareResponse(secondary.dataset, shown.response) };
+    }
+    return responseCache.value;
   }
 
   const keyOf = (model, s) => JSON.stringify([model?.studyKey, model?.modelKey, secondary?.digest ?? null, s.key]);
@@ -476,7 +543,16 @@ export function attachTransferCard(host) {
     const roleOf = new Map(sec.ids.map((id, i) => [id, sec.roles[i]]));
     const testRows = withReference.filter((id) => roleOf.get(id) === "test");
     // Another response (name or unit) is not scored against the model's predictions.
-    const mismatch = responseMismatch(sec, job.model.response);
+    const response = compareResponse(sec, job.model.response);
+    const confirmed = response.level === "differ" && job.settings.sameResponse;
+    const mismatch = response.level === "differ" && !confirmed ? response.text : "";
+    // Scored with a note: names that differ (warn), or units confirmed by the user as the same quantity.
+    const responseNote =
+      response.level === "warn"
+        ? response.text
+        : confirmed
+          ? `scored although the units differ, confirmed by the user as the same quantity: the secondary file's ${responseText(response.theirs)} as the model's ${responseText(response.ours)}`
+          : "";
     const scored = mismatch ? [] : testRows.length ? testRows : withReference.filter((id) => !standards.has(id));
     // A row "counts as test" for blind mode when the secondary file calls it test or the primary study has no calibration sample of its id.
     const testLike = (id) => roleOf.get(id) === "test" || !job.model.calibrationIds.has(id);
@@ -498,6 +574,7 @@ export function attachTransferCard(host) {
       // Scored rows that are rows of the model (fitted on their primary spectra); excluded ones are not.
       scoredCalibration: scored.filter((id) => job.model.modelIds.has(id)).length,
       mismatch,
+      responseNote,
       position,
       primaryStandards: new Map(data.ids.map((id) => [id, Array.from(job.calibration.X.subarray(calPosition.get(id) * p, (calPosition.get(id) + 1) * p))])),
       rmsep: null, // { primary, untransferred, transferred }: computed when they may be shown
@@ -572,6 +649,7 @@ export function attachTransferCard(host) {
       ``,
       ...(r.scored.length
         ? [
+            ...(r.responseNote ? [`// Reference values: ${r.responseNote}.`] : []),
             `// Scored: ${r.scoredFrom === "test" ? "the secondary test rows" : "the secondary rows that are not standards"} with a reference value (${r.scored.length}).`,
             `const scored = secondaryOnAxis.select(${quoted(r.scored)});`,
             `const untransferred = await model.predict(scored);`,
@@ -712,7 +790,8 @@ export function attachTransferCard(host) {
         ? ` Blind: RMSEP over test reference values (the page's test set; secondary rows that are test rows or not calibration samples of this study) stays hidden until you lock the model (Lock and show test results); the predictions were computed without any reference value.`
         : "") +
       (r.rmsep?.error ? ` RMSEP could not be computed: ${r.rmsep.error}` : "") +
-      (r.mismatch ? ` Not scored: ${r.mismatch}; the transfer and the transferred spectra do not depend on them.` : "") +
+      (r.mismatch ? ` Not scored: ${r.mismatch}; the transfer and the transferred spectra do not depend on them. If they are the same quantity, tick Score anyway above and run again.` : "") +
+      (r.responseNote ? ` Reference values: ${r.responseNote}.` : "") +
       (warnings.length ? ` Warnings: ${warnings.join(" ")}` : "") +
       ` ${seconds(r.ms)} in a worker.`,
     );
@@ -793,7 +872,9 @@ export function attachTransferCard(host) {
     const at = new Map(sec.ids.map((id, i) => [id, i]));
     const standards = new Set(r.standards);
     const scored = new Set(r.scored);
-    const header = ["id", "role", "standard", "scored", `measured${tag}`, `predicted_untransferred${tag}`, `predicted_transferred${tag}`, `residual_untransferred${tag}`, `residual_transferred${tag}`];
+    // reference_note: what the secondary's reference values are, when they are not plainly the model's response.
+    const header = ["id", "role", "standard", "scored", `measured${tag}`, `predicted_untransferred${tag}`, `predicted_transferred${tag}`, `residual_untransferred${tag}`, `residual_transferred${tag}`, "reference_note"];
+    const note = csv.cell(r.responseNote || (r.mismatch ? `not scored: ${r.mismatch}` : ""));
     const rows = r.data.secondaryIds.map((id, i) => {
       const k = at.get(id);
       // Withheld while blind; never written when the file's reference values are another response.
@@ -801,7 +882,7 @@ export function attachTransferCard(host) {
       const y = sec.y[k];
       const u = r.data.untransferred[i];
       const t = r.data.transferred[i];
-      return [csv.cell(id), sec.roles[k], standards.has(id) ? "1" : "0", scored.has(id) ? "1" : "0", withheld ? "" : csv.num(y), csv.num(u), csv.num(t), withheld ? "" : csv.num(u - y), withheld ? "" : csv.num(t - y)];
+      return [csv.cell(id), sec.roles[k], standards.has(id) ? "1" : "0", scored.has(id) ? "1" : "0", withheld ? "" : csv.num(y), csv.num(u), csv.num(t), withheld ? "" : csv.num(u - y), withheld ? "" : csv.num(t - y), note];
     });
     return csv.text(header, rows);
   }
@@ -818,7 +899,8 @@ export function attachTransferCard(host) {
     host.download(name, kind === "spectra" ? spectraCsv(r) : predictionsCsv(r), "text/csv");
     status.textContent =
       `${name} offered for download, made on this device.${hidden() ? " Blind: the reference values of test rows are left empty." : ""}` +
-      (r.mismatch && kind === "predictions" ? ` The measured values and residuals are empty: ${r.mismatch}.` : "");
+      (r.mismatch && kind === "predictions" ? ` The measured values and residuals are empty: ${r.mismatch}.` : "") +
+      (r.responseNote && kind === "predictions" ? ` Its reference_note column says: ${r.responseNote}.` : "");
   }
 
   // ------------------------------------------------------------ the card
@@ -870,6 +952,7 @@ export function attachTransferCard(host) {
     // Another study: the secondary spectra, a run and the result were for the old one (dropped first, so nothing says otherwise).
     if ((secondary && secondary.studyKey !== studyKey) || (running && running.studyKey !== studyKey)) {
       const had = Boolean(secondary);
+      if (secondary?.attachedNames?.length) host.detach(secondary.attachedNames);
       secondary = null;
       result = null;
       finiteCache = null;
@@ -879,6 +962,11 @@ export function attachTransferCard(host) {
       if (had) $("transfer-file-status").textContent = "The secondary spectra were for another study and were dropped; open them again for this one.";
     }
     $("transfer-example").hidden = !model?.bundled;
+    const response = responseOf();
+    $("transfer-same-response-label").hidden = response.level !== "differ";
+    if (response.level === "differ") {
+      say($("transfer-same-response-text"), `Score anyway: the secondary's ${responseText(response.theirs)} and the model's ${responseText(response.ours)} are the same quantity`);
+    }
     say(
       $("transfer-model"),
       model
@@ -930,7 +1018,7 @@ export function attachTransferCard(host) {
     }
   });
   $("transfer-stop").addEventListener("click", () => stop());
-  for (const id of ["transfer-method", "transfer-std-mode", "transfer-interp-method", "transfer-interpolate", "transfer-ds-bg"]) {
+  for (const id of ["transfer-method", "transfer-std-mode", "transfer-interp-method", "transfer-interpolate", "transfer-ds-bg", "transfer-same-response"]) {
     $(id).addEventListener("change", () => {
       syncControls();
       refresh(true);
@@ -985,6 +1073,7 @@ export function attachTransferCard(host) {
         spectraCsv: spectraCsv(result),
         predictionsCsv: predictionsCsv(result),
       },
+    parseIds: (text) => parseIds(text),
     slowWorker: (ms) => {
       testDelay = ms;
     },

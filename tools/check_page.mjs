@@ -5316,7 +5316,7 @@ await broken.close();
   check(
     "transfer: the transferred spectra CSV reads back with fromCSV (60 rows, 926 values, every value the same); the predictions CSV has its columns",
     [csvBack.rows, csvBack.cols, csvBack.same, Number.isFinite(csvBack.y), csvBack.predictionsHead, csvBack.predictionsT1.split(",").length, csvBack.predictionsT1.split(",")[2]],
-    [60, 926, true, true, "id,role,standard,scored,measured_pct_plato,predicted_untransferred_pct_plato,predicted_transferred_pct_plato,residual_untransferred_pct_plato,residual_transferred_pct_plato", 9, "0"],
+    [60, 926, true, true, "id,role,standard,scored,measured_pct_plato,predicted_untransferred_pct_plato,predicted_transferred_pct_plato,residual_untransferred_pct_plato,residual_transferred_pct_plato,reference_note", 10, "0"],
   );
   const [download] = await Promise.all([tp.waitForEvent("download"), tp.locator("#transfer-download-predictions").tap()]);
   check("transfer: the predictions download is named for the model and the transfer", /^patworks-beer-snv-4lv-400-2250nm-venetian5-.*transfer-sst-10std-predictions\.csv$/.test(download.suggestedFilename()), true);
@@ -5369,7 +5369,33 @@ await broken.close();
   await tp.fill("#transfer-pds-pooling", "1");
   await tp.selectOption("#transfer-std-mode", "list");
   await tp.fill("#transfer-std-ids", "C1, C99, T3");
-  check("transfer: listed ids that are not calibration samples in both are refused before running", [await tp.isEnabled("#transfer-run"), await tp.textContent("#transfer-std-note")], [false, "C99, T3 are not calibration samples of the model in the secondary file (outside its test rows); standards must be both."]);
+  check(
+    "transfer: listed ids that are not calibration samples in both are refused before running, the ids read listed",
+    [await tp.isEnabled("#transfer-run"), await tp.textContent("#transfer-std-note")],
+    [false, 'Read 3 ids: "C1", "C99", "T3". "C99", "T3" are not calibration samples of the model in the secondary file (outside its test rows); standards must be both.'],
+  );
+  // Ids typed in other ways: a comma list wrapped over lines, a tab-separated row (pasted from a spreadsheet), a quoted id with a comma.
+  await tp.fill("#transfer-std-ids", "C1, C5, C9,\nC13, C17");
+  const wrapped = await tp.textContent("#transfer-std-note");
+  await tp.fill("#transfer-std-ids", "C1\tC5\tC9");
+  const tabbed = await tp.textContent("#transfer-std-note");
+  await tp.fill("#transfer-std-ids", '"C1, rerun", C5');
+  const quotedNote = await tp.textContent("#transfer-std-note");
+  check(
+    "transfer: ids as a wrapped comma list, a tab-separated row, one per line (with spaces) and a quoted id with a comma",
+    [
+      wrapped,
+      tabbed,
+      quotedNote,
+      await tp.evaluate(() => [globalThis.patworksTransfer.parseIds("C1 a\nC5 b"), globalThis.patworksTransfer.parseIds('"C1, rerun"\tC5;C9'), globalThis.patworksTransfer.parseIds("C1\nC5,C9")]),
+    ],
+    [
+      "5 standards: C1, C5, C9, C13, C17 (of 40 common ids).",
+      "3 standards: C1, C5, C9 (of 40 common ids).",
+      'Read 2 ids: "C1, rerun", "C5". "C1, rerun" is not a calibration sample of the model in the secondary file (outside its test rows); standards must be both.',
+      [["C1 a", "C5 b"], ["C1, rerun", "C5", "C9"], ["C1", "C5", "C9"]],
+    ],
+  );
   await tp.selectOption("#transfer-std-mode", "all");
   check("transfer: every common id: 40 standards", await tp.textContent("#transfer-std-note"), "40 standards: C1, C2, C3, C4, C5, …, C40, every calibration sample of the model in both files.");
 
@@ -5448,7 +5474,16 @@ await broken.close();
   // Another response: not scored, said why; the transfer and the spectra export still work, each labelled as it is.
   const density = await api(tp, `const d = new pw.Dataset({ ...second, responseName: "Density", responseUnit: "g/L", y: second.y.map((v) => v * 10) }); return pw.datasets.toCSV(d);`);
   await openSecondary("density.csv", density);
-  check("transfer: a secondary file of another response says it will not be scored", /Nothing will be scored: the secondary file's reference values are Density \(g\/L\), and the model predicts Original extract \(% Plato\)/.test(await tp.textContent("#transfer-file-status")), true);
+  check(
+    "transfer: a secondary file of another unit says it will not be scored unless confirmed; Score anyway is offered, off, naming both",
+    [
+      /Nothing will be scored unless you confirm below that they are the same quantity: the secondary file's reference values are Density \(g\/L\), and the model predicts Original extract \(% Plato\)/.test(await tp.textContent("#transfer-file-status")),
+      await tp.isVisible("#transfer-same-response"),
+      await tp.isChecked("#transfer-same-response"),
+      await tp.textContent("#transfer-same-response-text"),
+    ],
+    [true, true, false, "Score anyway: the secondary's Density (g/L) and the model's Original extract (% Plato) are the same quantity"],
+  );
   await runTransfer(tp);
   const dens = await tr(tp);
   check(
@@ -5463,6 +5498,45 @@ await broken.close();
       dens.predictionsCsv.split("\n").slice(1, -1).every((line) => { const c = line.split(","); return c[4] === "" && c[7] === "" && c[8] === "" && c[6] !== ""; }),
     ],
     [0, null, true, true, true, "Density (g/L)", true],
+  );
+  // Score anyway: an explicit choice, in the code and in the predictions file.
+  await tp.setChecked("#transfer-same-response", true);
+  check("transfer: ticking Score anyway makes the result stale", (await tr(tp)).stale, true);
+  await runTransfer(tp);
+  const forced = await tr(tp);
+  const forcedNote = forced.predictionsCsv.split("\n")[0].split(",").pop();
+  check(
+    "transfer: Score anyway scores the 20 test rows, says so in the text, the code (a comment) and the predictions CSV's reference_note",
+    [
+      forced.scored.length,
+      Number.isFinite(forced.rmsep.transferred.rmse),
+      /Reference values: scored although the units differ, confirmed by the user as the same quantity: the secondary file's Density \(g\/L\) as the model's Original extract \(% Plato\)/.test(await tp.textContent("#transfer-text")),
+      /\/\/ Reference values: scored although the units differ, confirmed by the user/.test(forced.code),
+      forcedNote,
+      forced.predictionsCsv.split("\n").find((line) => line.startsWith("T1,")).includes("confirmed by the user as the same quantity"),
+    ],
+    [20, true, true, true, "reference_note", true],
+  );
+  // Only the name differs and the unit is written differently: scored, with a warning (no confirmation asked).
+  const extract = await api(tp, `const d = new pw.Dataset({ ...second, responseName: "Extract", responseUnit: "%Plato" }); return pw.datasets.toCSV(d);`);
+  await openSecondary("extract.csv", extract);
+  check(
+    "transfer: another secondary replaces the previous one's attachments; the option is reset",
+    [/secondary\/extract\.csv/.test(await tp.textContent("#script-files")), /density\.csv|second-instrument\.csv|secondary-2/.test(await tp.textContent("#script-files")), await tp.isChecked("#transfer-same-response"), await tp.isVisible("#transfer-same-response"), await tr(tp)],
+    [true, false, false, false, null],
+  );
+  await runTransfer(tp);
+  const warned = await tr(tp);
+  check(
+    "transfer: Extract (%Plato) against Original extract (% Plato): scored with a warning, noted in the text and the predictions CSV",
+    [
+      /Note: the secondary file's reference values are Extract \(%Plato\) and the model predicts Original extract \(% Plato\): scored as the same quantity \(the same unit, written differently\)/.test(await tp.textContent("#transfer-file-status")),
+      warned.scored.length,
+      Number.isFinite(warned.rmsep.transferred.rmse),
+      /Reference values: the secondary file's reference values are Extract/.test(await tp.textContent("#transfer-text")),
+      warned.predictionsCsv.split("\n").find((line) => line.startsWith("T1,")).includes("scored as the same quantity"),
+    ],
+    [true, 20, true, true, true],
   );
 
   // JCAMP-DX secondary files with a reference table: on another axis unit (refused), and in nm (the code reads files["secondary/" + name]).
@@ -5487,9 +5561,9 @@ await broken.close();
   check("transfer: JCAMP-DX secondary on the model's points: no interpolation, 10 standards, the 4 test spectra scored", [await tp.isVisible("#transfer-axis"), jres.standards.length, jres.scored], [false, 10, ["T1", "T2", "T3", "T4"]]);
   const jran = await runInCell(tp, jres.code);
   check(
-    "transfer: other files of the same names are attached under secondary-2/; the code, run in the script cell, reads them as files[\"secondary-2/\" + name] and agrees",
-    [(await tp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix, /files\["secondary-2\/" \+ name\]/.test(jres.code), /files\["secondary-2\/references\.csv"\]/.test(jres.code), close(jran.secondaryTransferred, jres.rmsep.transferred.rmse), close(jran.primaryTest, jres.rmsep.primary.rmse)],
-    ["secondary-2/", true, true, true, true],
+    "transfer: the nm files replace the cm^-1 ones under secondary/ (no copies pile up); the code, run in the script cell, reads them as files[\"secondary/\" + name] and agrees",
+    [(await tp.evaluate(() => globalThis.patworksTransfer.secondary())).prefix, (await tp.textContent("#script-files")).match(/secondary(-\d+)?\/C1\.jdx/g), /files\["secondary\/" \+ name\]/.test(jres.code), /files\["secondary\/references\.csv"\]/.test(jres.code), close(jran.secondaryTransferred, jres.rmsep.transferred.rmse), close(jran.primaryTest, jres.rmsep.primary.rmse)],
+    ["secondary/", ["secondary/C1.jdx"], true, true, true, true],
   );
 
   // 6. Another model: MSC + 1st derivative (SG 15) with 5-PC PCR, DS on the example: page = API.
@@ -5534,7 +5608,7 @@ await broken.close();
     check(
       "transfer exclusions: the README's list holds C5, now excluded: refused; every common id: 39",
       [await xp.isEnabled("#transfer-run"), await xp.textContent("#transfer-std-note")],
-      [false, "C5 is not a calibration sample of the model in the secondary file (outside its test rows); standards must be both."],
+      [false, 'Read 10 ids: "C1", "C5", "C9", "C13", "C17", "C21", "C25", …, "C37". "C5" is not a calibration sample of the model in the secondary file (outside its test rows); standards must be both.'],
     );
     await xp.selectOption("#transfer-std-mode", "ks");
     await xp.fill("#transfer-std-count", "8");
