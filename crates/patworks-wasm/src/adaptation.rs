@@ -14,7 +14,9 @@ use patworks_core::lss::{Extrapolation, Lss, LssOptions};
 use patworks_core::registration::{
     PiecewiseOptions, PiecewiseRegistration, Polarity, RegistrationOptions, SpectralRegistration,
 };
-use patworks_core::transfer_projection::{CanonicalCorrelationTransfer, OrthogonalProjection, TopBasis};
+use patworks_core::transfer_projection::{
+    CanonicalCorrelationTransfer, OrthogonalProjection, TopBasis,
+};
 use patworks_core::{Error, Mat};
 use wasm_bindgen::prelude::*;
 
@@ -24,7 +26,12 @@ fn shaped(x: &[f64], rows: f64, cols: f64) -> Result<Mat, JsError> {
     if rows * cols != x.len() as f64 || r.checked_mul(c) != Some(x.len()) {
         return Err(js_error(Error::new(
             "patworks:arguments:Size",
-            format!("Expected {} x {} values, received {}.", number(rows), number(cols), x.len()),
+            format!(
+                "Expected {} x {} values, received {}.",
+                number(rows),
+                number(cols),
+                x.len()
+            ),
         )));
     }
     Mat::new(r, c, x.to_vec()).map_err(js_error)
@@ -52,7 +59,12 @@ fn flags(values: &[bool]) -> Value {
 }
 
 fn texts<S: AsRef<str>>(values: &[S]) -> Value {
-    Value::Array(values.iter().map(|v| Value::String(v.as_ref().to_string())).collect())
+    Value::Array(
+        values
+            .iter()
+            .map(|v| Value::String(v.as_ref().to_string()))
+            .collect(),
+    )
 }
 
 /// A matrix as a list of rows.
@@ -61,7 +73,13 @@ fn rows_of(m: &Mat) -> Value {
 }
 
 fn object(members: Vec<(&str, Value)>) -> String {
-    Value::Object(members.into_iter().map(|(k, v)| (k.to_string(), v)).collect()).to_json()
+    Value::Object(
+        members
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    )
+    .to_json()
 }
 
 // --------------------------------------------------- TOP, DOP and CCA
@@ -123,7 +141,11 @@ impl ProjectionTransfer {
             &shaped(source, source_rows, cols)?,
             source_y,
             whole("NumComponents", num_components, 1)?,
-            if kernel_scale.is_nan() { None } else { Some(kernel_scale) },
+            if kernel_scale.is_nan() {
+                None
+            } else {
+                Some(kernel_scale)
+            },
         )
         .map(|p| ProjectionTransfer(Projection::Orthogonal(p)))
         .map_err(js_error)
@@ -174,7 +196,11 @@ impl ProjectionTransfer {
         if (p as f64) * (p as f64) > core::transfer::MAX_MAP_VALUES as f64 {
             return Err(js_error(Error::new(
                 "patworks:adaptation:TooLarge",
-                format!("The dense map would hold {} values; at most {} are allowed.", p * p, core::transfer::MAX_MAP_VALUES),
+                format!(
+                    "The dense map would hold {} values; at most {} are allowed.",
+                    p * p,
+                    core::transfer::MAX_MAP_VALUES
+                ),
             )));
         }
         let mut identity = Mat::zeros(p, p);
@@ -303,7 +329,11 @@ impl LssModel {
         let options = LssOptions {
             num_components: whole("NumComponents", num_components, 1)?,
             polynomial_order: whole("PolynomialOrder", polynomial_order, 1)?,
-            reference_temperature: if reference.is_nan() { None } else { Some(reference) },
+            reference_temperature: if reference.is_nan() {
+                None
+            } else {
+                Some(reference)
+            },
             extrapolation: Extrapolation::parse(extrapolation).map_err(js_error)?,
             level_tolerance,
         };
@@ -314,10 +344,18 @@ impl LssModel {
     }
 
     /// Standardise rows measured at `temperature` (one per row, or one).
-    pub fn transform(&self, x: &[f64], rows: f64, temperature: &[f64]) -> Result<LssOutput, JsError> {
+    pub fn transform(
+        &self,
+        x: &[f64],
+        rows: f64,
+        temperature: &[f64],
+    ) -> Result<LssOutput, JsError> {
         let x = shaped(x, rows, self.0.columns as f64)?;
         let (out, warnings) = self.0.transform(&x, temperature).map_err(js_error)?;
-        Ok(LssOutput { x: out.data, warnings })
+        Ok(LssOutput {
+            x: out.data,
+            warnings,
+        })
     }
 
     #[wasm_bindgen(getter)]
@@ -337,13 +375,22 @@ impl LssModel {
         object(vec![
             ("temperatureLevels", numbers(&m.levels)),
             ("temperatureRange", numbers(&m.range)),
-            ("effectiveReferenceTemperature", Value::Number(m.reference_temperature)),
+            (
+                "effectiveReferenceTemperature",
+                Value::Number(m.reference_temperature),
+            ),
             ("temperatureCenter", Value::Number(m.center)),
             ("temperatureScale", Value::Number(m.half_width)),
-            ("coefficients", Value::Array(m.coefficients.iter().map(rows_of).collect())),
+            (
+                "coefficients",
+                Value::Array(m.coefficients.iter().map(rows_of).collect()),
+            ),
             ("referenceLoadings", rows_of(&m.reference_loadings)),
             ("singularValues", numbers(&m.singular_values)),
-            ("numDesignSamples", Value::Number(m.num_design_samples as f64)),
+            (
+                "numDesignSamples",
+                Value::Number(m.num_design_samples as f64),
+            ),
         ])
     }
 }
@@ -391,7 +438,11 @@ impl RegistrationModel {
     ) -> Result<RegistrationModel, JsError> {
         let options = RegistrationOptions {
             max_shift,
-            reference: if reference.is_empty() { None } else { Some(reference.to_vec()) },
+            reference: if reference.is_empty() {
+                None
+            } else {
+                Some(reference.to_vec())
+            },
             search_points: whole("SearchPoints", search_points, 3)?,
             shift_tolerance,
         };
@@ -480,29 +531,49 @@ impl PiecewiseRegistrationModel {
         names: &str,
     ) -> Result<PiecewiseRegistrationModel, JsError> {
         let options = PiecewiseOptions {
-            windows: windows.chunks(2).filter(|c| c.len() == 2).map(|c| [c[0], c[1]]).collect(),
+            windows: windows
+                .chunks(2)
+                .filter(|c| c.len() == 2)
+                .map(|c| [c[0], c[1]])
+                .collect(),
             max_shift,
             polarity: polarities(polarity)?,
             min_prominence: min_prominence.to_vec(),
-            reference: if reference.is_empty() { None } else { Some(reference.to_vec()) },
+            reference: if reference.is_empty() {
+                None
+            } else {
+                Some(reference.to_vec())
+            },
         };
         let names = names_of(names)?;
-        let model = PiecewiseRegistration::fit(&shaped(x, rows, cols)?, axis, options, &names).map_err(js_error)?;
+        let model = PiecewiseRegistration::fit(&shaped(x, rows, cols)?, axis, options, &names)
+            .map_err(js_error)?;
         Ok(PiecewiseRegistrationModel { model, names })
     }
 
     /// Register rows; `strict` raises UnresolvedAnchor (transform), else
     /// unresolved rows are NaN (register).
-    pub fn register(&self, x: &[f64], rows: f64, strict: bool) -> Result<RegistrationOutput, JsError> {
+    pub fn register(
+        &self,
+        x: &[f64],
+        rows: f64,
+        strict: bool,
+    ) -> Result<RegistrationOutput, JsError> {
         let x = shaped(x, rows, self.model.input_axis.len() as f64)?;
-        let r = self.model.register(&x, strict, &self.names).map_err(js_error)?;
+        let r = self
+            .model
+            .register(&x, strict, &self.names)
+            .map_err(js_error)?;
         let status: Vec<&str> = r.status.iter().map(|s| s.name()).collect();
         Ok(RegistrationOutput {
             x: r.output.data,
             json: object(vec![
                 ("positions", rows_of(&r.positions)),
                 ("status", texts(&status)),
-                ("candidates", Value::Array(r.candidates.iter().map(|c| numbers(c)).collect())),
+                (
+                    "candidates",
+                    Value::Array(r.candidates.iter().map(|c| numbers(c)).collect()),
+                ),
             ]),
         })
     }
@@ -548,7 +619,11 @@ pub fn variogram(
     let options = core::variogram::VariogramOptions {
         max_lag: optional_count("MaxLag", max_lag, 1)?,
         relative,
-        mass: if mass.is_empty() { None } else { Some(mass.to_vec()) },
+        mass: if mass.is_empty() {
+            None
+        } else {
+            Some(mass.to_vec())
+        },
         nugget_lags: whole("NuggetLags", nugget_lags, 2)?,
         spacing,
         num_increments: whole("NumIncrements", num_increments, 1)?,
@@ -600,7 +675,11 @@ pub fn kernel_two_sample_test(
     }
     let options = core::kernel_two_sample::KernelTestOptions {
         num_permutations: whole("NumPermutations", num_permutations, 0)?,
-        kernel_scale: if kernel_scale.is_nan() { None } else { Some(kernel_scale) },
+        kernel_scale: if kernel_scale.is_nan() {
+            None
+        } else {
+            Some(kernel_scale)
+        },
         seed: seed as u32,
         max_kernel_bytes,
     };
@@ -619,7 +698,10 @@ pub fn kernel_two_sample_test(
         ("pValue", Value::Number(r.p_value)),
         ("extremeCount", Value::Number(r.extreme_count as f64)),
         ("bandwidth", Value::Number(r.bandwidth)),
-        ("bandwidthMethod", Value::String(r.bandwidth_method.to_string())),
+        (
+            "bandwidthMethod",
+            Value::String(r.bandwidth_method.to_string()),
+        ),
         ("nullStatistics", numbers(&r.null_statistics)),
         ("referenceUnits", Value::Number(r.reference_units as f64)),
         ("newUnits", Value::Number(r.new_units as f64)),
@@ -657,11 +739,17 @@ pub fn fit_net_analyte_signal(
     Ok(object(vec![
         ("backgroundBasis", rows_of(&m.background_basis)),
         ("backgroundRank", Value::Number(m.background_rank as f64)),
-        ("backgroundNumericalRank", Value::Number(m.background_numerical_rank as f64)),
+        (
+            "backgroundNumericalRank",
+            Value::Number(m.background_numerical_rank as f64),
+        ),
         ("referenceSpectrum", numbers(&m.reference_spectrum)),
         ("netReferenceSpectrum", numbers(&m.net_reference_spectrum)),
         ("coefficients", numbers(&m.coefficients)),
-        ("referenceNetFraction", Value::Number(m.reference_net_fraction)),
+        (
+            "referenceNetFraction",
+            Value::Number(m.reference_net_fraction),
+        ),
         ("evaluationBlankScores", numbers(&m.evaluation_blank_scores)),
         ("blankRMS", Value::Number(m.blank_rms)),
         ("signalToErrorStatus", Value::String(m.status.to_string())),
@@ -695,10 +783,19 @@ pub fn apply_net_analyte_signal(
         reference_net_fraction: f64::NAN,
         evaluation_blank_scores: Vec::new(),
         blank_rms,
-        status: if available { "available" } else { "unavailable" },
+        status: if available {
+            "available"
+        } else {
+            "unavailable"
+        },
     };
-    let (signal, ratio, net) = model.apply(&shaped(x, rows, cols)?, net_spectra).map_err(js_error)?;
-    let mut members = vec![("signal", numbers(&signal)), ("signalToError", numbers(&ratio))];
+    let (signal, ratio, net) = model
+        .apply(&shaped(x, rows, cols)?, net_spectra)
+        .map_err(js_error)?;
+    let mut members = vec![
+        ("signal", numbers(&signal)),
+        ("signalToError", numbers(&ratio)),
+    ];
     if let Some(net) = net {
         members.push(("netSpectra", rows_of(&net)));
     }

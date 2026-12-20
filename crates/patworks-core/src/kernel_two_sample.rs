@@ -72,7 +72,11 @@ fn unit_means(x: &Mat, groups: Option<&[usize]>) -> Result<(Mat, Vec<usize>)> {
     if groups.len() != x.rows {
         return Err(invalid(
             "patworks:monitoring:KernelSpecimens",
-            format!("Supply one specimen ID per row ({} rows, {} IDs).", x.rows, groups.len()),
+            format!(
+                "Supply one specimen ID per row ({} rows, {} IDs).",
+                x.rows,
+                groups.len()
+            ),
         ));
     }
     let count = groups.iter().copied().max().map_or(0, |m| m + 1);
@@ -107,7 +111,9 @@ fn pair_distances(x: &Mat) -> Result<(Vec<f64>, Vec<f64>)> {
         return Ok((vec![0.0; n * n], vec![0.0; n * (n - 1) / 2]));
     }
     xc.data.iter_mut().for_each(|v| *v /= max_abs);
-    let sq: Vec<f64> = (0..n).map(|i| xc.row(i).iter().map(|v| v * v).sum()).collect();
+    let sq: Vec<f64> = (0..n)
+        .map(|i| xc.row(i).iter().map(|v| v * v).sum())
+        .collect();
     let range = || {
         invalid(
             "patworks:monitoring:KernelScale",
@@ -124,7 +130,12 @@ fn pair_distances(x: &Mat) -> Result<(Vec<f64>, Vec<f64>)> {
             let d2 = (sq[i] + sq[j] - 2.0 * gram).max(0.0);
             let value = if d2 <= 1e-11 * (sq[i] + sq[j]) {
                 // Cancellation-prone: the exact difference.
-                let exact: f64 = xc.row(i).iter().zip(xc.row(j)).map(|(a, b)| (a - b) * (a - b)).sum();
+                let exact: f64 = xc
+                    .row(i)
+                    .iter()
+                    .zip(xc.row(j))
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum();
                 exact.sqrt() * max_abs
             } else {
                 max_abs * d2.sqrt()
@@ -172,7 +183,10 @@ pub fn kernel_two_sample_test(
 ) -> Result<KernelTestResult> {
     for x in [reference, incoming] {
         if !x.is_finite() {
-            return Err(invalid("MATLAB:validators:mustBeFinite", "The spectra must be finite (no NaN or Inf)."));
+            return Err(invalid(
+                "MATLAB:validators:mustBeFinite",
+                "The spectra must be finite (no NaN or Inf).",
+            ));
         }
     }
     if reference.cols != incoming.cols {
@@ -183,11 +197,17 @@ pub fn kernel_two_sample_test(
     }
     if let Some(s) = options.kernel_scale {
         if !(s.is_finite() && s > 0.0) {
-            return Err(invalid("MATLAB:validators:mustBePositive", "KernelScale must be a positive finite number."));
+            return Err(invalid(
+                "MATLAB:validators:mustBePositive",
+                "KernelScale must be a positive finite number.",
+            ));
         }
     }
     if !(options.max_kernel_bytes.is_finite() && options.max_kernel_bytes > 0.0) {
-        return Err(invalid("MATLAB:validators:mustBePositive", "MaxKernelBytes must be a positive whole number."));
+        return Err(invalid(
+            "MATLAB:validators:mustBePositive",
+            "MaxKernelBytes must be a positive whole number.",
+        ));
     }
     if reference_groups.is_some() != new_groups.is_some() {
         return Err(invalid(
@@ -241,21 +261,31 @@ pub fn kernel_two_sample_test(
                 let mut value = crate::bias_correction::median(&distances);
                 method = "pooled median";
                 if value == 0.0 {
-                    let positive: Vec<f64> = distances.iter().copied().filter(|&v| v > 0.0).collect();
+                    let positive: Vec<f64> =
+                        distances.iter().copied().filter(|&v| v > 0.0).collect();
                     value = crate::bias_correction::median(&positive);
                     method = "pooled positive median";
                 }
                 value
             }
         };
-        let mut k: Vec<f64> = d.iter().map(|v| (-0.5 * (v / bandwidth) * (v / bandwidth)).exp()).collect();
+        let mut k: Vec<f64> = d
+            .iter()
+            .map(|v| (-0.5 * (v / bandwidth) * (v / bandwidth)).exp())
+            .collect();
         for i in 0..total_units {
             k[i * total_units + i] = 0.0;
         }
-        let row_sums: Vec<f64> = (0..total_units).map(|i| k[i * total_units..(i + 1) * total_units].iter().sum()).collect();
+        let row_sums: Vec<f64> = (0..total_units)
+            .map(|i| k[i * total_units..(i + 1) * total_units].iter().sum())
+            .collect();
         let total: f64 = row_sums.iter().sum();
         let small = n.min(m);
-        let selected: Vec<usize> = if m < n { (n..n + m).collect() } else { (0..n).collect() };
+        let selected: Vec<usize> = if m < n {
+            (n..n + m).collect()
+        } else {
+            (0..n).collect()
+        };
         let statistic = mmd(&k, total_units, &row_sums, total, &selected);
         let mut stream = Mt19937::matlab(options.seed);
         let mut null = Vec::with_capacity(b);
@@ -264,7 +294,9 @@ pub fn kernel_two_sample_test(
             pool.clear();
             pool.extend(0..total_units);
             for i in 0..small {
-                let j = i + ((stream.rand() * (total_units - i) as f64).floor() as usize).min(total_units - i - 1);
+                let j = i
+                    + ((stream.rand() * (total_units - i) as f64).floor() as usize)
+                        .min(total_units - i - 1);
                 pool.swap(i, j);
             }
             let mut indices = pool[..small].to_vec();

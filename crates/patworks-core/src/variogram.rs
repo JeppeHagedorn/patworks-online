@@ -65,10 +65,16 @@ pub struct Variogram {
 pub fn variogram(a: &Mat, options: &VariogramOptions) -> Result<Variogram> {
     let (n, p) = (a.rows, a.cols);
     if n == 0 || p == 0 {
-        return Err(invalid("MATLAB:validators:mustBeNonempty", "The series must not be empty."));
+        return Err(invalid(
+            "MATLAB:validators:mustBeNonempty",
+            "The series must not be empty.",
+        ));
     }
     if !a.is_finite() {
-        return Err(invalid("MATLAB:validators:mustBeFinite", "The series must be finite (no NaN or Inf)."));
+        return Err(invalid(
+            "MATLAB:validators:mustBeFinite",
+            "The series must be finite (no NaN or Inf).",
+        ));
     }
     if options.nugget_lags < 2 {
         return Err(invalid(
@@ -77,10 +83,16 @@ pub fn variogram(a: &Mat, options: &VariogramOptions) -> Result<Variogram> {
         ));
     }
     if !(options.spacing.is_finite() && options.spacing > 0.0) {
-        return Err(invalid("MATLAB:validators:mustBePositive", "Spacing must be a positive finite number."));
+        return Err(invalid(
+            "MATLAB:validators:mustBePositive",
+            "Spacing must be a positive finite number.",
+        ));
     }
     if options.num_increments == 0 {
-        return Err(invalid("MATLAB:validators:mustBePositive", "NumIncrements must be a positive whole number."));
+        return Err(invalid(
+            "MATLAB:validators:mustBePositive",
+            "NumIncrements must be a positive whole number.",
+        ));
     }
     if n < 4 {
         return Err(invalid(
@@ -99,7 +111,10 @@ pub fn variogram(a: &Mat, options: &VariogramOptions) -> Result<Variogram> {
         None => vec![1.0; n],
         Some(m) => {
             if m.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
-                return Err(invalid("MATLAB:validators:mustBePositive", "Mass must hold positive finite values."));
+                return Err(invalid(
+                    "MATLAB:validators:mustBePositive",
+                    "Mass must hold positive finite values.",
+                ));
             }
             if m.len() != n {
                 return Err(invalid(
@@ -155,7 +170,9 @@ pub fn variogram(a: &Mat, options: &VariogramOptions) -> Result<Variogram> {
     let sxx: f64 = (1..=l).map(|j| (j as f64 - xbar) * (j as f64 - xbar)).sum();
     for j in 0..p {
         let ybar = (0..l).map(|k| v.get(k, j)).sum::<f64>() / l as f64;
-        let sxy: f64 = (0..l).map(|k| ((k + 1) as f64 - xbar) * (v.get(k, j) - ybar)).sum();
+        let sxy: f64 = (0..l)
+            .map(|k| ((k + 1) as f64 - xbar) * (v.get(k, j) - ybar))
+            .sum();
         let intercept = ybar - sxy / sxx * xbar;
         truncated[j] = intercept < 0.0;
         nugget[j] = intercept.max(0.0);
@@ -179,7 +196,9 @@ pub fn variogram(a: &Mat, options: &VariogramOptions) -> Result<Variogram> {
     let mut stratified = Mat::zeros(max_lag, p);
     for j in 0..p {
         // nodes(0) = nugget, nodes(k) = V(k).
-        let nodes: Vec<f64> = std::iter::once(nugget[j]).chain((0..max_lag).map(|k| v.get(k, j))).collect();
+        let nodes: Vec<f64> = std::iter::once(nugget[j])
+            .chain((0..max_lag).map(|k| v.get(k, j)))
+            .collect();
         let mut s = vec![0.0; max_lag + 1];
         for k in 0..max_lag {
             s[k + 1] = s[k] + (nodes[k] + nodes[k + 1]) / 2.0;

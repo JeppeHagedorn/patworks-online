@@ -3352,6 +3352,9 @@ class DopTemplate extends TransferTemplate {
       }
       requireFiniteSpectra(primary, "calibration spectra");
       requireFiniteSpectra(secondary, "new-condition spectra");
+      // No reference values at all is PATworks' missing y / YSource.
+      if (secondary.y.every(Number.isNaN)) throw adaptationFail("patworks:adaptation:MissingResponses", "The new-condition samples (secondary) need reference values.");
+      if (primary.y.every(Number.isNaN)) throw adaptationFail("patworks:adaptation:MissingSourceResponses", "The calibration spectra (primary) need reference values (PATworks' Metadata.YSource).");
       const o = this.options;
       let handle;
       try {

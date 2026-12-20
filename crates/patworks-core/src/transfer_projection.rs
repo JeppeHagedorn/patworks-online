@@ -556,11 +556,15 @@ mod tests {
     #[test]
     fn affine_standards_map_exactly() {
         // AdvancedTransferTest affineStandards: X = (1:6)'*(1:5) + (2:6).
-        let x = mat(6, 5, |i, j| (i + 1) as f64 * (j + 1) as f64 + (j + 2) as f64);
+        let x = mat(6, 5, |i, j| {
+            (i + 1) as f64 * (j + 1) as f64 + (j + 2) as f64
+        });
         let source = mat(6, 5, |i, j| 1.5 * x.get(i, j) + 0.1 * (j + 1) as f64);
         let cca = CanonicalCorrelationTransfer::fit(&x, &source, 1, None).unwrap();
         assert!((cca.correlations[0] - 1.0).abs() < 1e-12);
-        let test = mat(2, 5, |i, j| (i + 7) as f64 * (j + 1) as f64 + (j + 2) as f64);
+        let test = mat(2, 5, |i, j| {
+            (i + 7) as f64 * (j + 1) as f64 + (j + 2) as f64
+        });
         let out = cca.transform(&test).unwrap();
         for i in 0..2 {
             for j in 0..5 {
@@ -573,8 +577,11 @@ mod tests {
     #[test]
     fn top_projection_is_idempotent() {
         let primary = mat(8, 12, |i, j| ((i * 7 + j * 3) as f64).sin());
-        let secondary = mat(8, 12, |i, j| 0.9 * primary.get(i, j) + 0.05 + 0.01 * ((i + j) as f64).cos());
-        let top = OrthogonalProjection::top(&secondary, &primary, TopBasis::Differences, Some(3)).unwrap();
+        let secondary = mat(8, 12, |i, j| {
+            0.9 * primary.get(i, j) + 0.05 + 0.01 * ((i + j) as f64).cos()
+        });
+        let top = OrthogonalProjection::top(&secondary, &primary, TopBasis::Differences, Some(3))
+            .unwrap();
         let once = top.transform(&secondary).unwrap();
         let twice = top.transform(&once).unwrap();
         for (a, b) in once.data.iter().zip(&twice.data) {

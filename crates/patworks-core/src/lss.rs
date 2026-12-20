@@ -180,7 +180,12 @@ fn loadings_at(coefficients: &[Mat], z: f64) -> Mat {
 impl Lss {
     /// `fitWithContextCore` on the designed set: `design` (rows), each row's
     /// 0-based sample index and temperature.
-    pub fn fit(design: &Mat, samples: &[usize], temperature: &[f64], options: LssOptions) -> Result<Lss> {
+    pub fn fit(
+        design: &Mat,
+        samples: &[usize],
+        temperature: &[f64],
+        options: LssOptions,
+    ) -> Result<Lss> {
         let rows = design.rows;
         if options.num_components == 0 || options.polynomial_order == 0 {
             return Err(invalid(
@@ -259,7 +264,10 @@ impl Lss {
         for row in 0..rows {
             let cell = samples[row] + level_index[row] * sample_count;
             counts[cell] += 1;
-            for (m, v) in means[cell * p..(cell + 1) * p].iter_mut().zip(design.row(row)) {
+            for (m, v) in means[cell * p..(cell + 1) * p]
+                .iter_mut()
+                .zip(design.row(row))
+            {
                 *m += v;
             }
         }
@@ -399,7 +407,10 @@ impl Lss {
 
     /// The p x A loadings at a temperature.
     pub fn loadings(&self, temperature: f64) -> Mat {
-        loadings_at(&self.coefficients, (temperature - self.center) / self.half_width)
+        loadings_at(
+            &self.coefficients,
+            (temperature - self.center) / self.half_width,
+        )
     }
 
     /// `transformWithContextCore`: standardise each row of `x`, measured at
@@ -475,7 +486,7 @@ impl Lss {
         for &t in &distinct {
             let current = self.loadings(t); // p x A
             let inverse = pinv(&current); // A x p
-            // change = (Pref - P(t))' : A x p.
+                                          // change = (Pref - P(t))' : A x p.
             let p = self.columns;
             for (row, _) in expanded.iter().enumerate().filter(|(_, &v)| v == t) {
                 let values = x.row(row);

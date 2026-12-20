@@ -66,7 +66,12 @@ pub(crate) fn interp_linear(axis: &[f64], values: &[f64], q: f64) -> f64 {
 
 /// MATLAB `fminbnd(f, ax, bx, optimset('TolX', tol))`: the minimiser and
 /// its value.
-pub(crate) fn fminbnd(f: &mut dyn FnMut(f64) -> Result<f64>, ax: f64, bx: f64, tol: f64) -> Result<(f64, f64)> {
+pub(crate) fn fminbnd(
+    f: &mut dyn FnMut(f64) -> Result<f64>,
+    ax: f64,
+    bx: f64,
+    tol: f64,
+) -> Result<(f64, f64)> {
     let max_fun = 500usize;
     let max_iter = 500usize;
     let seps = f64::EPSILON.sqrt();
@@ -272,7 +277,10 @@ pub struct Registered {
 
 fn check_registration_options(o: &RegistrationOptions) -> Result<()> {
     if !(o.max_shift.is_finite() && o.max_shift > 0.0) {
-        return Err(invalid("MATLAB:validators:mustBePositive", "MaxShift must be a positive finite number."));
+        return Err(invalid(
+            "MATLAB:validators:mustBePositive",
+            "MaxShift must be a positive finite number.",
+        ));
     }
     if o.search_points < 3 {
         return Err(invalid(
@@ -281,18 +289,29 @@ fn check_registration_options(o: &RegistrationOptions) -> Result<()> {
         ));
     }
     if !(o.shift_tolerance.is_finite() && o.shift_tolerance > 0.0) {
-        return Err(invalid("MATLAB:validators:mustBePositive", "ShiftTolerance must be a positive finite number."));
+        return Err(invalid(
+            "MATLAB:validators:mustBePositive",
+            "ShiftTolerance must be a positive finite number.",
+        ));
     }
     Ok(())
 }
 
 impl SpectralRegistration {
     /// `fitWithContextCore`.
-    pub fn fit(x: &Mat, axis: &[f64], options: RegistrationOptions) -> Result<SpectralRegistration> {
+    pub fn fit(
+        x: &Mat,
+        axis: &[f64],
+        options: RegistrationOptions,
+    ) -> Result<SpectralRegistration> {
         check_registration_options(&options)?;
         check_axis(axis, x.cols)?;
         check_spectra(x, x.cols)?;
-        let (low, high) = axis.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+        let (low, high) = axis
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| {
+                (l.min(v), h.max(v))
+            });
         let support: Vec<bool> = axis
             .iter()
             .map(|&v| v >= low + options.max_shift && v <= high - options.max_shift)
@@ -303,7 +322,12 @@ impl SpectralRegistration {
                 "MaxShift leaves fewer than three supported output channels.",
             ));
         }
-        let output_axis: Vec<f64> = axis.iter().zip(&support).filter(|(_, &s)| s).map(|(&v, _)| v).collect();
+        let output_axis: Vec<f64> = axis
+            .iter()
+            .zip(&support)
+            .filter(|(_, &s)| s)
+            .map(|(&v, _)| v)
+            .collect();
         let reference_spectrum = match &options.reference {
             None => mean_spectrum(x),
             Some(r) => {
@@ -314,7 +338,10 @@ impl SpectralRegistration {
                     ));
                 }
                 if r.iter().any(|v| !v.is_finite()) {
-                    return Err(invalid("MATLAB:validators:mustBeFinite", "Reference must be finite."));
+                    return Err(invalid(
+                        "MATLAB:validators:mustBeFinite",
+                        "Reference must be finite.",
+                    ));
                 }
                 r.clone()
             }
@@ -380,7 +407,11 @@ impl SpectralRegistration {
             let lower = grid[best.saturating_sub(1)];
             let upper = grid[(best + 1).min(grid.len() - 1)];
             let (refined, score) = fminbnd(&mut objective, lower, upper, tol)?;
-            let (value, shift) = if score < coarse[best] { (score, refined) } else { (coarse[best], grid[best]) };
+            let (value, shift) = if score < coarse[best] {
+                (score, refined)
+            } else {
+                (coarse[best], grid[best])
+            };
             objectives[row] = value;
             shifts[row] = shift;
             output.row_mut(row).copy_from_slice(&read(shift));
@@ -510,7 +541,12 @@ fn local_maxima(values: &[f64], min_prominence: f64) -> Vec<bool> {
 }
 
 /// `peaksInWindow`: candidate positions and whether each is on a plateau.
-fn peaks_in_window(axis: &[f64], spectrum: &[f64], polarity: Polarity, min_prominence: f64) -> (Vec<f64>, Vec<bool>) {
+fn peaks_in_window(
+    axis: &[f64],
+    spectrum: &[f64],
+    polarity: Polarity,
+    min_prominence: f64,
+) -> (Vec<f64>, Vec<bool>) {
     let values: Vec<f64> = match polarity {
         Polarity::Max => spectrum.to_vec(),
         Polarity::Min => spectrum.iter().map(|v| -v).collect(),
@@ -562,7 +598,8 @@ impl PiecewiseRegistration {
         let w = &options.windows;
         let n = w.len();
         if n < 2
-            || w.iter().any(|r| !(r[0].is_finite() && r[1].is_finite()) || r[0] >= r[1])
+            || w.iter()
+                .any(|r| !(r[0].is_finite() && r[1].is_finite()) || r[0] >= r[1])
             || w.windows(2).any(|p| p[1][0] <= p[0][1])
         {
             return Err(invalid(
@@ -576,20 +613,32 @@ impl PiecewiseRegistration {
                 "Supply a scalar or one value per anchor.",
             ));
         }
-        if options.min_prominence.iter().any(|v| !(v.is_finite() && *v >= 0.0)) {
+        if options
+            .min_prominence
+            .iter()
+            .any(|v| !(v.is_finite() && *v >= 0.0))
+        {
             return Err(invalid(
                 "MATLAB:validators:mustBeNonnegative",
                 "MinProminence must be finite and at least 0.",
             ));
         }
         if !(options.max_shift.is_finite() && options.max_shift > 0.0) {
-            return Err(invalid("MATLAB:validators:mustBePositive", "MaxShift must be a positive finite number."));
+            return Err(invalid(
+                "MATLAB:validators:mustBePositive",
+                "MaxShift must be a positive finite number.",
+            ));
         }
         Ok(())
     }
 
     /// `fitWithContextCore`; `names` label the anchors in messages.
-    pub fn fit(x: &Mat, axis: &[f64], options: PiecewiseOptions, names: &[String]) -> Result<PiecewiseRegistration> {
+    pub fn fit(
+        x: &Mat,
+        axis: &[f64],
+        options: PiecewiseOptions,
+        names: &[String],
+    ) -> Result<PiecewiseRegistration> {
         Self::check_options(&options)?;
         check_axis(axis, x.cols)?;
         check_spectra(x, x.cols)?;
@@ -599,7 +648,12 @@ impl PiecewiseRegistration {
             .iter()
             .map(|&v| v >= first + options.max_shift && v <= last - options.max_shift)
             .collect();
-        let output_axis: Vec<f64> = axis.iter().zip(&support).filter(|(_, &s)| s).map(|(&v, _)| v).collect();
+        let output_axis: Vec<f64> = axis
+            .iter()
+            .zip(&support)
+            .filter(|(_, &s)| s)
+            .map(|(&v, _)| v)
+            .collect();
         if output_axis.len() < 3 {
             return Err(invalid(
                 "patworks:adaptation:RegistrationSupport",
@@ -625,7 +679,10 @@ impl PiecewiseRegistration {
             let ix: Vec<usize> = (0..sorted.len())
                 .filter(|&j| sorted[j] >= window[0] && sorted[j] <= window[1])
                 .collect();
-            let name = names.get(k).cloned().unwrap_or_else(|| format!("Anchor {}", k + 1));
+            let name = names
+                .get(k)
+                .cloned()
+                .unwrap_or_else(|| format!("Anchor {}", k + 1));
             if ix.len() < 3 || window[0] < first || window[1] > last {
                 return Err(invalid(
                     "patworks:adaptation:AnchorWindows",
@@ -634,7 +691,8 @@ impl PiecewiseRegistration {
             }
             let a: Vec<f64> = ix.iter().map(|&j| sorted[j]).collect();
             let s: Vec<f64> = ix.iter().map(|&j| reference[j]).collect();
-            let (locations, plateau) = peaks_in_window(&a, &s, options.polarity[k], options.min_prominence[k]);
+            let (locations, plateau) =
+                peaks_in_window(&a, &s, options.polarity[k], options.min_prominence[k]);
             let allowed = vec![true; locations.len()];
             let (position, status) = match_peak(&locations, &plateau, &allowed);
             if status != AnchorStatus::Matched {
@@ -672,8 +730,15 @@ impl PiecewiseRegistration {
         positions.data.iter_mut().for_each(|v| *v = f64::NAN);
         let mut status = Vec::with_capacity(x.rows * na);
         let mut candidates = Vec::with_capacity(x.rows * na);
-        let (r0, r1) = (self.reference_positions[0], self.reference_positions[na - 1]);
-        let interpolation_axis: Vec<f64> = self.output_axis.iter().map(|&a| a.max(r0).min(r1)).collect();
+        let (r0, r1) = (
+            self.reference_positions[0],
+            self.reference_positions[na - 1],
+        );
+        let interpolation_axis: Vec<f64> = self
+            .output_axis
+            .iter()
+            .map(|&a| a.max(r0).min(r1))
+            .collect();
         for row in 0..x.rows {
             let spectrum: Vec<f64> = self.order.iter().map(|&j| x.get(row, j)).collect();
             let mut row_positions = vec![f64::NAN; na];
@@ -681,15 +746,22 @@ impl PiecewiseRegistration {
                 let ix = &self.window_indices[k];
                 let a: Vec<f64> = ix.iter().map(|&j| axis[j]).collect();
                 let s: Vec<f64> = ix.iter().map(|&j| spectrum[j]).collect();
-                let (locations, plateau) =
-                    peaks_in_window(&a, &s, self.options.polarity[k], self.options.min_prominence[k]);
+                let (locations, plateau) = peaks_in_window(
+                    &a,
+                    &s,
+                    self.options.polarity[k],
+                    self.options.min_prominence[k],
+                );
                 let allowed: Vec<bool> = locations
                     .iter()
                     .map(|l| (l - self.reference_positions[k]).abs() <= self.options.max_shift)
                     .collect();
                 let (position, st) = match_peak(&locations, &plateau, &allowed);
                 if strict && st != AnchorStatus::Matched {
-                    let name = names.get(k).cloned().unwrap_or_else(|| format!("Anchor {}", k + 1));
+                    let name = names
+                        .get(k)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Anchor {}", k + 1));
                     return Err(invalid(
                         "patworks:adaptation:UnresolvedAnchor",
                         format!("Row {}, anchor \"{name}\": {}.", row + 1, st.name()),
@@ -709,7 +781,10 @@ impl PiecewiseRegistration {
                 .map(|(p, r)| p - r)
                 .collect();
             let target = output.row_mut(row);
-            for (t, (&q, &out_axis)) in target.iter_mut().zip(interpolation_axis.iter().zip(&self.output_axis)) {
+            for (t, (&q, &out_axis)) in target
+                .iter_mut()
+                .zip(interpolation_axis.iter().zip(&self.output_axis))
+            {
                 let d = interp_linear(&self.reference_positions, &displacement, q);
                 *t = interp_linear(&axis, &spectrum, out_axis + d);
             }
@@ -738,8 +813,14 @@ mod tests {
     #[test]
     fn local_maxima_flags_plateaus_and_prominence() {
         let v = [0.0, 1.0, 1.0, 0.0, 0.5, 0.4, 2.0, 0.0];
-        assert_eq!(local_maxima(&v, 0.0), vec![false, true, true, false, true, false, true, false]);
+        assert_eq!(
+            local_maxima(&v, 0.0),
+            vec![false, true, true, false, true, false, true, false]
+        );
         // The bump at 0.5 rises 0.1 above its right base and 0.5 above its left one: prominence 0.1.
-        assert_eq!(local_maxima(&v, 0.2), vec![false, true, true, false, false, false, true, false]);
+        assert_eq!(
+            local_maxima(&v, 0.2),
+            vec![false, true, true, false, false, false, true, false]
+        );
     }
 }

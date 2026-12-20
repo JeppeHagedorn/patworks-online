@@ -43,7 +43,10 @@ fn norm(v: &[f64]) -> f64 {
 
 fn check_finite(x: &Mat, what: &str) -> Result<()> {
     if !x.is_finite() {
-        return Err(invalid("MATLAB:validators:mustBeFinite", format!("{what} must be finite (no NaN or Inf).")));
+        return Err(invalid(
+            "MATLAB:validators:mustBeFinite",
+            format!("{what} must be finite (no NaN or Inf)."),
+        ));
     }
     Ok(())
 }
@@ -59,7 +62,13 @@ fn remove(x: &[f64], basis: &Mat) -> Vec<f64> {
     }
     x.iter()
         .enumerate()
-        .map(|(j, v)| v - scores.iter().zip(basis.row(j)).map(|(s, b)| s * b).sum::<f64>())
+        .map(|(j, v)| {
+            v - scores
+                .iter()
+                .zip(basis.row(j))
+                .map(|(s, b)| s * b)
+                .sum::<f64>()
+        })
         .collect()
 }
 
@@ -76,7 +85,10 @@ impl NetAnalyteSignal {
         check_finite(reference, "The reference spectra")?;
         check_finite(background, "The background spectra")?;
         if reference.rows == 0 || reference.cols == 0 {
-            return Err(invalid("MATLAB:validators:mustBeNonempty", "The reference spectra must not be empty."));
+            return Err(invalid(
+                "MATLAB:validators:mustBeNonempty",
+                "The reference spectra must not be empty.",
+            ));
         }
         let width = reference.cols;
         if background.cols != width {
@@ -104,7 +116,9 @@ impl NetAnalyteSignal {
                 if c > numerical_rank {
                     return Err(invalid(
                         "patworks:detection:NASRank",
-                        format!("Choose a scalar background rank between zero and {numerical_rank}."),
+                        format!(
+                            "Choose a scalar background rank between zero and {numerical_rank}."
+                        ),
                     ));
                 }
                 c
@@ -120,7 +134,9 @@ impl NetAnalyteSignal {
         let net = remove(&remove(&target, &basis), &basis);
         let net_norm = norm(&net);
         let target_norm = norm(&target);
-        if net_norm <= background.rows.max(background.cols) as f64 * eps_of(target_norm) || !net_norm.is_finite() {
+        if net_norm <= background.rows.max(background.cols) as f64 * eps_of(target_norm)
+            || !net_norm.is_finite()
+        {
             return Err(invalid(
                 "patworks:detection:UnresolvedNAS",
                 "The reference has no distinguishable net analyte direction.",
@@ -145,7 +161,14 @@ impl NetAnalyteSignal {
                 ));
             }
             scores = (0..blanks.rows)
-                .map(|i| blanks.row(i).iter().zip(&coefficients).map(|(a, b)| a * b).sum())
+                .map(|i| {
+                    blanks
+                        .row(i)
+                        .iter()
+                        .zip(&coefficients)
+                        .map(|(a, b)| a * b)
+                        .sum()
+                })
                 .collect();
             let rows = (blanks.rows as f64).sqrt();
             blank_rms = norm(&scores) / rows;
@@ -187,19 +210,35 @@ impl NetAnalyteSignal {
             ));
         }
         let signal: Vec<f64> = (0..x.rows)
-            .map(|i| x.row(i).iter().zip(&self.coefficients).map(|(a, b)| a * b).sum())
+            .map(|i| {
+                x.row(i)
+                    .iter()
+                    .zip(&self.coefficients)
+                    .map(|(a, b)| a * b)
+                    .sum()
+            })
             .collect();
         if signal.iter().any(|v: &f64| !v.is_finite()) {
-            return Err(invalid("patworks:detection:NASRange", "Projected signals exceed numeric range."));
+            return Err(invalid(
+                "patworks:detection:NASRange",
+                "Projected signals exceed numeric range.",
+            ));
         }
         let ratio = signal
             .iter()
-            .map(|s| if self.status == "available" { s / self.blank_rms } else { f64::NAN })
+            .map(|s| {
+                if self.status == "available" {
+                    s / self.blank_rms
+                } else {
+                    f64::NAN
+                }
+            })
             .collect();
         let net = net_spectra.then(|| {
             let mut out = Mat::zeros(x.rows, x.cols);
             for i in 0..x.rows {
-                out.row_mut(i).copy_from_slice(&remove(x.row(i), &self.background_basis));
+                out.row_mut(i)
+                    .copy_from_slice(&remove(x.row(i), &self.background_basis));
             }
             out
         });
