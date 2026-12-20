@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 584 kB of WebAssembly (216 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1084 kB (381 kB gzipped) and 205 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, fitting the scaler steps and normalisation reports). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": the scalers, PQN, normalisation reports, GroupCenter and FittedImputer add 22 kB to the start module, which only parses and resolves the new steps, and 109 kB to the extras module, which fits them.) |
+| How big is it? | The page starts with 584 kB of WebAssembly (216 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1085 kB (381 kB gzipped) and 205 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, fitting the scaler steps and normalisation reports). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": the scalers, PQN, normalisation reports, GroupCenter and FittedImputer add 22 kB to the start module, which only parses and resolves the new steps, and 110 kB to the extras module, which fits them.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1578,15 +1578,17 @@ identifiers:
   reference scaled to each spectrum by least squares over `start`..`end`
   (axis values inclusive; 0-based index `start` and exclusive `end`, -1 = to
   the end; default all); a near-zero reference norm there is an error.
-- Rows: MinMax, Vast, Poisson, Block, FeatureMode with a scaling, and PQN
-  without a given reference learn from the calibration rows (refitted per
-  fold); the others treat each spectrum alone. Their fitting code is in the
-  extras module, so a pipeline, `crossValidate` or `fitSteps` with one of them
-  loads it first (`pw.preprocess` returns a promise until it is loaded).
+- Fitting: MinMax, Vast, Poisson, Block, FeatureMode with a scaling, and
+  PQN without a given reference learn from the calibration rows (refitted
+  per fold); the others treat each spectrum alone. Their fitting code is in
+  the extras module, so a pipeline, `crossValidate` or `fitSteps` with one of
+  them loads it first, and `pw.preprocess` with one of them returns a
+  promise.
 - **normalizationReport(steps, scans, { step, fitOn, scanIds,
-  absDivisorLimits })** fits `steps` (a step, a list or a pipeline) on
-  `fitOn` (default the scans' finite rows), carries the scans through the steps before
-  the 0-based `step`, and reports each scan's raw and applied divisor,
+  absDivisorLimits })** fits `steps` (a step, a list, a pipeline template,
+  or a fitted pipeline or `fitSteps`) on `fitOn`, carries the scans through
+  the steps before the 0-based `step` (their axis too: a step's own `axis`
+  is compared after a `selectRange`), and reports each scan's raw and applied divisor,
   action ("divide", "use unit divisor", "return zeros", "reject"), reason and
   band set (RNV: one per distinct lower tail), plus the normalised scans
   (NaN where rejected). Scans with NaN or infinite values are rejected and
@@ -1595,7 +1597,14 @@ identifiers:
   vectorNormalize, rangeNormalize, snv, rnv, msc, emsc, bandNormalize,
   peakNormalize, subsetSNV, centeredVectorNormalize, pqn and
   poissonScale({ dimension: "samples" }); others are refused
-  (`NormalizationMethod`).
+  (`NormalizationMethod`). Unfitted steps are fitted on `fitOn`, by default
+  the scans' own finite rows. A fitted source is reported with its fitted
+  state: when a step up to `step` learns from the calibration rows (PQN,
+  MSC, EMSC, the column scalers), `fitOn` is required and must be exactly
+  those rows (same ids in the same order, same axis, and the fitted steps
+  map them to the stored calibration output bit for bit; refitting on them
+  gives the same state, as fitting is deterministic). With row-wise steps
+  only, `fitOn` is not needed.
 - **groupCenter({ mode, pooledScale, unseenGroup })** subtracts from each row
   its group's calibration mean ("within") or the centroid of the group means
   ("centroid"), optionally divided by the pooled within-group standard
@@ -1625,15 +1634,18 @@ identifiers), the 11 chemotools cases of `ConstantBaseline` and
 `ReferenceBaseline` in `upstream_reference.json` and scikit-learn's
 MinMaxScaler numbers in `ecosystem_reference.json` (worst difference
 2.8·10⁻¹⁴); and an independent NumPy reference written from the
-definitions on beer spectra: 96 step configurations, 12 reports with a flat
-and a NaN scan, GroupCenter, the imputer, and the RMSECV of five scaler +
+definitions on beer spectra: 101 step configurations (among them
+VastScaler "level" and "vast" on columns with a negative mean, and a MinMax
+column whose range, 4 eps, is below the 10-eps floor), 14 reports with a
+flat and a NaN scan (reasons compared, "zero divisor, nonfinite normalized
+output" included; one after a `RangeSelector`, one on index-axis scans),
+GroupCenter, the imputer, and the RMSECV of five scaler +
 PLS pipelines refitted per fold (NIPALS there), to 6·10⁻¹⁴ of max(1, |value|)
 (limit 10⁻¹²) and 3·10⁻¹⁴ relative for the RMSECV (limit 10⁻⁹), natively
 (`tests/scalers_reference.rs`) and through the module and the API
 (`tools/check_scalers.mjs`).
 
-Cost: a scaler adds one pass over the calibration rows per fold. On beer
-(40 × 926) a 5-fold cross-validation with 1–10 LV takes 10–20 ms with
+Timings: on beer (40 × 926) a 5-fold cross-validation with 1–10 LV takes 10–20 ms with
 MinMax or Vast scaling and about 40 ms with PQN (a median per spectrum); at
 the glucose study's shape (786 × 2729) about 1.0–1.4 s with MinMax and 3.4–3.7 s
 with PQN, and a PQN report of all 786 scans 0.7–0.8 s (WebAssembly under
@@ -3643,7 +3655,7 @@ identifiers. Indices and fold numbers are 0-based.
     is the 1-based pipeline position) and its band-set `indices`.
     FeatureModeScaler's `mode` stays a 1-based dimension number.
   - The ten steps' fitting code is in the extras module: `pw.preprocess`
-    with one of them returns a promise until that module is loaded.
+    with one of them returns a promise (other steps: a dataset).
   - Not ported: the `inverseTransform` of the scalers (GroupCenter's is),
     PQN's `dilutionFactors` and PoissonScaler's `scaleFactors` as methods (the
     report's divisors give them, natively `normalization::dilution_factors`),
@@ -3654,8 +3666,12 @@ identifiers. Indices and fold numbers are 0-based.
     a pipeline cannot carry per-row group labels or missing values, so
     `crossValidate` of a pipeline starting with either (PATworks'
     `SampleMetadata` slicing, `imputedCrossValidate`) is not available.
-  - normalizationReport takes steps and refits them on `fitOn` (the same
-    numbers as a fitted pipeline: fitting is deterministic); it returns an
+  - normalizationReport refits the steps on `fitOn` rather than reading a
+    fitted pipeline's state (the fitted preprocessing lives in the start
+    module, the report in the extras module); for a fitted source with a
+    learned step it requires `fitOn` and checks that it is the calibration
+    rows, so the numbers are the fitted pipeline's. `scanIds` defaults to the
+    dataset's ids (PATworks: the row numbers). It returns an
     array of scan objects for PATworks' `Scans` table, has no
     `FeatureNames` column (datasets carry no feature names), and checks the
     axis only for BandNormalizer and PeakNormalizer (the steps with a
