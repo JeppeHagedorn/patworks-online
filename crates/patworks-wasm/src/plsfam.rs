@@ -10,7 +10,7 @@ use patworks_core::interval_pls::{
     self as ipls, Aggregation, Direction, MultiOptions, PathOptions, PathRow, Strategy, WindowSpec,
 };
 use patworks_core::json::Value;
-use patworks_core::supervised_pipeline::{cross_validate_chain, Chain, FittedChain, Opts};
+use patworks_core::supervised_pipeline::{cross_validate_chain_grouped, Chain, FittedChain, Opts};
 use wasm_bindgen::prelude::*;
 
 fn invalid(message: impl Into<String>) -> JsError {
@@ -138,10 +138,17 @@ impl SupervisedPreprocessor {
         rows: f64,
         cols: f64,
         axis: &[f64],
+        groups: Option<Vec<u32>>,
     ) -> Result<SupervisedPreprocessor, JsError> {
         let chain = parse_chain(steps_json)?;
+        let labels = group_labels(groups);
         let (fitted, out) = chain
-            .fit_transform(&matrix_of(x, rows, cols)?, y, axis_of(axis))
+            .fit_transform_grouped(
+                &matrix_of(x, rows, cols)?,
+                y,
+                axis_of(axis),
+                labels.as_deref(),
+            )
             .map_err(js_error)?;
         Ok(SupervisedPreprocessor {
             fitted,
@@ -175,7 +182,9 @@ impl SupervisedPreprocessor {
     }
 
     /// What every selector chose, as JSON: kind, inputColumns, support,
-    /// scores, selectedIntervals, bestComponents.
+    /// scores, selectedIntervals, bestComponents, details (CARS, MC-UVE and
+    /// SPA: their fitted properties; non-finite numbers as null, "Infinity"
+    /// or "-Infinity").
     #[wasm_bindgen(getter)]
     pub fn selectors(&self) -> String {
         Value::Array(
@@ -196,6 +205,7 @@ impl SupervisedPreprocessor {
                             "bestComponents",
                             s.best_components.map_or(Value::Null, count),
                         ),
+                        ("details", s.details.clone()),
                     ])
                 })
                 .collect(),
@@ -222,6 +232,7 @@ pub fn cross_validate_chain_binding(
     max_components: f64,
     fit_intercept: bool,
     scale: bool,
+    groups: Option<Vec<u32>>,
 ) -> Result<CvOutput, JsError> {
     let model = match model {
         "pls" => core::CvModel::Pls { scale },
@@ -236,7 +247,8 @@ pub fn cross_validate_chain_binding(
     let max_components = whole("max_components", max_components, 1)?;
     let chain = parse_chain(steps_json)?;
     let ids: Vec<usize> = fold_ids.iter().map(|id| *id as usize).collect();
-    cross_validate_chain(
+    let labels = group_labels(groups);
+    cross_validate_chain_grouped(
         &matrix_of(x, rows, cols)?,
         y,
         axis_of(axis),
@@ -244,9 +256,15 @@ pub fn cross_validate_chain_binding(
         &ids,
         &model,
         max_components,
+        labels.as_deref(),
     )
     .map(CvOutput)
     .map_err(js_error)
+}
+
+/// Group codes (one per row) for selectors with a GroupField.
+fn group_labels(groups: Option<Vec<u32>>) -> Option<Vec<u64>> {
+    groups.map(|g| g.into_iter().map(u64::from).collect())
 }
 
 // ------------------------------------------------------------------ JSON helpers

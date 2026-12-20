@@ -1,6 +1,11 @@
 //! Preprocessing chains whose steps may learn from the responses:
-//! `FoldPLSSelector` and `IntervalPLSSelector` as pipeline steps, as in
-//! `patworks.Pipeline`. The other steps are [`crate::preprocess`] steps.
+//! `FoldPLSSelector`, `IntervalPLSSelector`, `CARSSelector`, `MCUVESelector`
+//! and `SPASelector` as pipeline steps, as in `patworks.Pipeline`. The other
+//! steps are [`crate::preprocess`] steps. CARS and MC-UVE with a
+//! `GroupField` draw whole groups: the chain is then fitted with one group
+//! label per row ([`Chain::fit_transform_grouped`],
+//! [`cross_validate_chain_grouped`]), and each selector codes the labels of
+//! the rows it is fitted on, as PATworks passes the training rows' Metadata.
 //!
 //! A chain is fitted step by step; a selector is fitted on the rows it
 //! receives (after the steps before it) together with their responses, and
@@ -24,12 +29,18 @@ use crate::json::Value;
 use crate::matrix::Mat;
 use crate::pipeline::{remap_row, FittedPreprocessing, Preprocessing};
 use crate::preprocess::Step;
+use crate::variable_selection::{
+    validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
+};
 
 /// A step that learns from the responses.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Selector {
     FoldPls(FoldPlsSelector),
     IntervalPls(IntervalPlsSelector),
+    Cars(CarsSelector),
+    Mcuve(McuveSelector),
+    Spa(SpaSelector),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -198,9 +209,15 @@ fn selector_name(value: &Value) -> Option<&'static str> {
     let name = raw
         .strip_prefix("patworks.featureSelection.")
         .unwrap_or(raw);
-    ["FoldPLSSelector", "IntervalPLSSelector"]
-        .into_iter()
-        .find(|n| n.eq_ignore_ascii_case(name))
+    [
+        "FoldPLSSelector",
+        "IntervalPLSSelector",
+        "CARSSelector",
+        "MCUVESelector",
+        "SPASelector",
+    ]
+    .into_iter()
+    .find(|n| n.eq_ignore_ascii_case(name))
 }
 
 /// The supporting PLS of a FoldPLSSelector: `{ components | NumComponents,
@@ -261,6 +278,9 @@ impl Selector {
                     method, threshold, top_k, components, scale,
                 )?))
             }
+            Some("CARSSelector") => cars_from_json(value).map(Selector::Cars),
+            Some("MCUVESelector") => mcuve_from_json(value).map(Selector::Mcuve),
+            Some("SPASelector") => spa_from_json(value).map(Selector::Spa),
             Some(_) => {
                 let o = Opts {
                     value,
@@ -350,8 +370,248 @@ impl Selector {
                     Value::Object(vec![("Scale".to_string(), Value::Bool(i.scale))]),
                 ),
             ]),
+            Selector::Cars(c) => Value::Object(vec![
+                ("step".to_string(), s("CARSSelector")),
+                ("NumIterations".to_string(), num(c.num_iterations)),
+                ("StopIteration".to_string(), opt(c.stop_iteration)),
+                ("NumComponents".to_string(), num(c.num_components)),
+                ("NumFolds".to_string(), num(c.num_folds)),
+                (
+                    "SampleFraction".to_string(),
+                    Value::Number(c.sample_fraction),
+                ),
+                ("Seed".to_string(), Value::Number(c.seed as f64)),
+                ("GroupField".to_string(), s(&c.group_field)),
+                ("ReturnSamples".to_string(), Value::Bool(c.return_samples)),
+            ]),
+            Selector::Mcuve(m) => {
+                let mut members = vec![("step".to_string(), s("MCUVESelector"))];
+                match m.top_k {
+                    Some(k) => members.push(("TopK".to_string(), num(k))),
+                    None => members.push(("Threshold".to_string(), Value::Number(m.threshold))),
+                }
+                members.extend([
+                    ("NumComponents".to_string(), num(m.num_components)),
+                    ("Scale".to_string(), Value::Bool(m.scale)),
+                    ("NumResamples".to_string(), num(m.num_resamples)),
+                    (
+                        "SampleFraction".to_string(),
+                        Value::Number(m.sample_fraction),
+                    ),
+                    ("Seed".to_string(), Value::Number(m.seed as f64)),
+                    ("GroupField".to_string(), s(&m.group_field)),
+                    ("ReturnSamples".to_string(), Value::Bool(m.return_samples)),
+                ]);
+                Value::Object(members)
+            }
+            Selector::Spa(p) => Value::Object(vec![
+                ("step".to_string(), s("SPASelector")),
+                ("NumVariables".to_string(), num(p.num_variables)),
+                ("StartIndex".to_string(), opt(p.start_index)),
+            ]),
         }
     }
+
+    /// The selector's `GroupField` ("" for none).
+    pub fn group_field(&self) -> &str {
+        match self {
+            Selector::Cars(c) => &c.group_field,
+            Selector::Mcuve(m) => &m.group_field,
+            _ => "",
+        }
+    }
+
+    /// Fit on the selector's input rows: what it chose.
+    pub fn fit(
+        &self,
+        input: &Mat,
+        y: &[f64],
+        groups: Option<&[u64]>,
+        input_columns: Vec<usize>,
+    ) -> Result<SelectorFit> {
+        let base = |kind: &'static str, mask: Vec<bool>| SelectorFit {
+            kind,
+            input_columns: input_columns.clone(),
+            mask,
+            scores: Vec::new(),
+            selected_intervals: Vec::new(),
+            best_components: None,
+            details: Value::Null,
+        };
+        Ok(match self {
+            Selector::FoldPls(f) => {
+                let fitted = f.fit(input, y)?;
+                SelectorFit {
+                    scores: fitted.scores,
+                    ..base("FoldPLSSelector", fitted.mask)
+                }
+            }
+            Selector::IntervalPls(i) => {
+                let fitted = i.fit(input, y)?;
+                SelectorFit {
+                    selected_intervals: fitted.selected_intervals,
+                    best_components: Some(fitted.best_components),
+                    ..base("IntervalPLSSelector", fitted.mask)
+                }
+            }
+            Selector::Cars(c) => {
+                let fitted = c.fit(input, y, groups)?;
+                SelectorFit {
+                    details: fitted.details(),
+                    ..base("CARSSelector", fitted.mask)
+                }
+            }
+            Selector::Mcuve(m) => {
+                let ym = Mat::new(y.len(), 1, y.to_vec())?;
+                let fitted = m.fit(input, &ym, groups)?;
+                SelectorFit {
+                    details: fitted.details(),
+                    scores: fitted.feature_scores,
+                    ..base("MCUVESelector", fitted.mask)
+                }
+            }
+            Selector::Spa(p) => {
+                let fitted = p.fit(input)?;
+                SelectorFit {
+                    details: fitted.details(),
+                    ..base("SPASelector", fitted.mask)
+                }
+            }
+        })
+    }
+}
+
+/// An option of a CARS, MC-UVE or SPA step with the MATLAB validators of its
+/// `arguments` block (their identifiers, as PATworks raises them).
+fn checked(o: &Opts, key: &str, rules: &[Validator]) -> Result<Option<f64>> {
+    match o.number(key)? {
+        None => Ok(None),
+        Some(v) => validate_number(key, v, rules).map(|_| Some(v)),
+    }
+}
+
+/// `{mustBeInteger, mustBePositive, mustBeFinite}` counts.
+const POSITIVE_COUNT: [Validator; 3] = [Validator::Integer, Validator::Positive, Validator::Finite];
+/// `{mustBeInteger, mustBeFinite, mustBeGreaterThanOrEqual(x, 2)}` counts.
+const AT_LEAST_TWO: [Validator; 3] = [
+    Validator::Integer,
+    Validator::Finite,
+    Validator::GreaterThanOrEqual(2.0),
+];
+
+/// A validated count; above 1e9 (the bound of the other steps' counts) it is
+/// refused, so that a count cannot run the engine for ever.
+fn count(v: Option<f64>) -> Result<Option<usize>> {
+    match v {
+        Some(x) if x > 1e9 => Err(option_error(format!(
+            "Counts above 1e9 are not supported; got {x}."
+        ))),
+        other => Ok(other.map(|x| x as usize)),
+    }
+}
+
+fn cars_from_json(value: &Value) -> Result<CarsSelector> {
+    let o = Opts {
+        value,
+        what: "CARSSelector",
+    };
+    o.only(&[
+        "NumIterations",
+        "StopIteration",
+        "NumComponents",
+        "NumFolds",
+        "SampleFraction",
+        "Seed",
+        "GroupField",
+        "ReturnSamples",
+    ])?;
+    let d = CarsSelector::default();
+    let selector = CarsSelector {
+        num_iterations: count(checked(&o, "NumIterations", &AT_LEAST_TWO)?)?
+            .unwrap_or(d.num_iterations),
+        stop_iteration: count(checked(&o, "StopIteration", &POSITIVE_COUNT)?)?,
+        num_components: count(checked(&o, "NumComponents", &POSITIVE_COUNT)?)?
+            .unwrap_or(d.num_components),
+        num_folds: count(checked(&o, "NumFolds", &AT_LEAST_TWO)?)?.unwrap_or(d.num_folds),
+        sample_fraction: checked(
+            &o,
+            "SampleFraction",
+            &[Validator::GreaterThan(0.0), Validator::LessThanOrEqual(1.0)],
+        )?
+        .unwrap_or(d.sample_fraction),
+        seed: checked(&o, "Seed", &SEED_RULES)?.map_or(d.seed, |s| s as u32),
+        group_field: o.text("GroupField", "")?,
+        return_samples: o.flag("ReturnSamples", false)?,
+    };
+    selector.validate()?;
+    Ok(selector)
+}
+
+fn mcuve_from_json(value: &Value) -> Result<McuveSelector> {
+    let o = Opts {
+        value,
+        what: "MCUVESelector",
+    };
+    o.only(&[
+        "TopK",
+        "Threshold",
+        "NumComponents",
+        "Scale",
+        "NumResamples",
+        "SampleFraction",
+        "Seed",
+        "GroupField",
+        "ReturnSamples",
+    ])?;
+    let d = McuveSelector::default();
+    McuveSelector::new(
+        count(checked(
+            &o,
+            "TopK",
+            &[Validator::Finite, Validator::Integer, Validator::Positive],
+        )?)?,
+        checked(
+            &o,
+            "Threshold",
+            &[Validator::Finite, Validator::Nonnegative],
+        )?,
+        count(checked(&o, "NumComponents", &POSITIVE_COUNT)?)?.unwrap_or(d.num_components),
+        o.flag("Scale", false)?,
+        count(checked(&o, "NumResamples", &AT_LEAST_TWO)?)?.unwrap_or(d.num_resamples),
+        checked(
+            &o,
+            "SampleFraction",
+            &[Validator::GreaterThan(0.0), Validator::LessThan(1.0)],
+        )?
+        .unwrap_or(d.sample_fraction),
+        checked(&o, "Seed", &SEED_RULES)?.map_or(d.seed, |s| s as u32),
+        o.text("GroupField", "")?,
+        o.flag("ReturnSamples", false)?,
+    )
+}
+
+fn spa_from_json(value: &Value) -> Result<SpaSelector> {
+    let o = Opts {
+        value,
+        what: "SPASelector",
+    };
+    o.only(&["NumVariables", "StartIndex"])?;
+    // StartIndex is 0-based here: PATworks' 1-based value is StartIndex + 1,
+    // which must pass {mustBeInteger, mustBePositive, mustBeFinite}.
+    let start = o.number("StartIndex")?;
+    if let Some(s) = start {
+        validate_number(
+            "StartIndex + 1 (PATworks' 1-based StartIndex)",
+            s + 1.0,
+            &POSITIVE_COUNT,
+        )?;
+    }
+    let selector = SpaSelector {
+        num_variables: count(checked(&o, "NumVariables", &POSITIVE_COUNT)?)?.unwrap_or(2),
+        start_index: count(start)?,
+    };
+    selector.validate()?;
+    Ok(selector)
 }
 
 /// Whether a JSON list of steps holds a selector.
@@ -376,6 +636,10 @@ pub struct SelectorFit {
     pub selected_intervals: Vec<usize>,
     /// IntervalPLSSelector: `BestNumComponents`.
     pub best_components: Option<usize>,
+    /// CARSSelector, MCUVESelector, SPASelector: their fitted properties
+    /// (Path, BestIteration, coefficient moments, ProjectionOrder, ...) as
+    /// JSON, indices among the selector's input variables; Null otherwise.
+    pub details: Value,
 }
 
 #[derive(Clone, Debug)]
@@ -450,6 +714,30 @@ impl Chain {
         y: &[f64],
         axis: Option<&[f64]>,
     ) -> Result<(FittedChain, Mat)> {
+        self.fit_transform_grouped(x, y, axis, None)
+    }
+
+    /// [`Chain::fit_transform`] with one group label per row, for selectors
+    /// with a `GroupField` (without labels they raise their Groups error).
+    pub fn fit_transform_grouped(
+        &self,
+        x: &Mat,
+        y: &[f64],
+        axis: Option<&[f64]>,
+        groups: Option<&[u64]>,
+    ) -> Result<(FittedChain, Mat)> {
+        if let Some(g) = groups {
+            if g.len() != x.rows {
+                return Err(Error::new(
+                    "patworks:featureSelection:InvalidOption",
+                    format!(
+                        "Supply one group label per row: {} rows, {} labels.",
+                        x.rows,
+                        g.len()
+                    ),
+                ));
+            }
+        }
         if y.len() != x.rows {
             return Err(Error::new(
                 "patworks:regression:ResponseSize",
@@ -476,30 +764,7 @@ impl Chain {
                     current = Some(out);
                 }
                 ChainItem::Selector(s) => {
-                    let fit = match s {
-                        Selector::FoldPls(f) => {
-                            let fitted = f.fit(input, y)?;
-                            SelectorFit {
-                                kind: "FoldPLSSelector",
-                                input_columns: kept.clone(),
-                                mask: fitted.mask,
-                                scores: fitted.scores,
-                                selected_intervals: Vec::new(),
-                                best_components: None,
-                            }
-                        }
-                        Selector::IntervalPls(i) => {
-                            let fitted = i.fit(input, y)?;
-                            SelectorFit {
-                                kind: "IntervalPLSSelector",
-                                input_columns: kept.clone(),
-                                mask: fitted.mask,
-                                scores: Vec::new(),
-                                selected_intervals: fitted.selected_intervals,
-                                best_components: Some(fitted.best_components),
-                            }
-                        }
-                    };
+                    let fit = s.fit(input, y, groups, kept.clone())?;
                     let positions: Vec<usize> =
                         (0..fit.mask.len()).filter(|&j| fit.mask[j]).collect();
                     if positions.is_empty() {
@@ -576,6 +841,28 @@ pub fn cross_validate_chain(
     model: &CvModel,
     max_components: usize,
 ) -> Result<CvResult> {
+    cross_validate_chain_grouped(x, y, axis, chain, fold_ids, model, max_components, None)
+}
+
+/// [`cross_validate_chain`] with one group label per row for selectors with
+/// a `GroupField`: each fold's selectors see the labels of its training rows.
+#[allow(clippy::too_many_arguments)]
+pub fn cross_validate_chain_grouped(
+    x: &Mat,
+    y: &[f64],
+    axis: Option<&[f64]>,
+    chain: &Chain,
+    fold_ids: &[usize],
+    model: &CvModel,
+    max_components: usize,
+    groups: Option<&[u64]>,
+) -> Result<CvResult> {
+    if groups.is_some_and(|g| g.len() != x.rows) {
+        return Err(Error::new(
+            "patworks:featureSelection:InvalidOption",
+            "Supply one group label per row.",
+        ));
+    }
     if y.len() != x.rows {
         return Err(Error::new(
             "patworks:modelSelection:InvalidSplits",
@@ -608,8 +895,14 @@ pub fn cross_validate_chain(
         &mut |train, test| {
             let train_rows = x_prefixed.select_rows(train);
             let y_train: Vec<f64> = train.iter().map(|&i| y[i]).collect();
+            let g_train: Option<Vec<u64>> = groups.map(|g| train.iter().map(|&i| g[i]).collect());
             let (fitted, train_out) = rest
-                .fit_transform(&train_rows, &y_train, prefix_axis.as_deref())
+                .fit_transform_grouped(
+                    &train_rows,
+                    &y_train,
+                    prefix_axis.as_deref(),
+                    g_train.as_deref(),
+                )
                 .map_err(|e| remap_row(e, train))?;
             let test_out = fitted
                 .transform(&x_prefixed.select_rows(test))
@@ -622,7 +915,9 @@ pub fn cross_validate_chain(
     // PATworks' cross-validation, so it never fails the run. Counts the
     // all-rows selection cannot fit (narrower than in the folds), or a
     // refit that fails, give NaN.
-    if let Ok((_, full)) = rest.fit_transform(&x_prefixed, y, prefix_axis.as_deref()) {
+    if let Ok((_, full)) =
+        rest.fit_transform_grouped(&x_prefixed, y, prefix_axis.as_deref(), groups)
+    {
         let feasible = max_components.min(full.cols).min(full.rows);
         if feasible >= 1 {
             if let Ok(fitted) = model.fit_predict_all(&full, y, feasible, &full) {

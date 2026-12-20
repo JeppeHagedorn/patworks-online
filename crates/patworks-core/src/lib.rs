@@ -45,6 +45,7 @@
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
+//! | [`variable_selection`] | `+featureSelection/{CARSSelector,MCUVESelector,SPASelector}.m` |
 
 pub mod align;
 pub mod banded;
@@ -93,6 +94,7 @@ pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
 pub mod transfer;
+pub mod variable_selection;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
