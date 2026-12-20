@@ -45,15 +45,27 @@
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
+//! | [`challenge`] | `+patworks/+validation/{challengeModel,compareChallenges}.m` |
+//! | [`spectral_distance`] | `+patworks/+metrics/spectralDistance.m`          |
+//! | [`detection`] | `+patworks/+metrics/detectionPerformance.m`             |
+//! | [`classifier_comparison`] | `+patworks/+metrics/pairedClassifierComparison.m` |
+//! | [`contributions`] | `+patworks/+diagnostics/{modelContributions,plsInnerRelations}.m` |
+//! | [`mccv_outliers`] | `+patworks/+outliers/mccvOutlierMap.m`              |
+//! | [`erfc`](mod@erfc) | MATLAB `erfc`                                       |
 
 pub mod align;
 pub mod banded;
 pub mod baselines;
 pub mod batch_monitor;
 pub mod bias_correction;
+pub mod challenge;
 pub mod class_metrics;
+pub mod classifier_comparison;
+pub mod contributions;
 pub mod control_chart;
 pub mod cv;
+pub mod detection;
+pub mod erfc;
 pub mod error;
 pub mod feature_selection;
 pub mod fold_pls_selector;
@@ -68,6 +80,7 @@ pub mod linear;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
+pub mod mccv_outliers;
 pub mod metrics;
 pub mod mlr;
 pub mod mt19937;
@@ -88,6 +101,7 @@ pub mod selection;
 pub mod snv;
 pub mod sort;
 pub mod specfun;
+pub mod spectral_distance;
 pub mod splits;
 pub mod supervised_pipeline;
 pub mod svd;
