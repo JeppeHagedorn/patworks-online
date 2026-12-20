@@ -6070,6 +6070,9 @@ function clsOptions(factory, options, { pipelineStep = false } = {}) {
 function paclsOptions(factory, options, { pipelineStep = false } = {}) {
   const given = mixtureOptionNames(factory, options, PACLS_DEFAULTS, pipelineStep ? ["component"] : []);
   const o = { ...PACLS_DEFAULTS, ...given };
+  // An empty list is the default, as PACLS.m's ~isempty guard reads [].
+  const emptyCount = (Array.isArray(o.numAugmentationComponents) || ArrayBuffer.isView(o.numAugmentationComponents)) && o.numAugmentationComponents.length === 0;
+  if (emptyCount) o.numAugmentationComponents = undefined;
   if (o.numAugmentationComponents !== undefined) {
     // PACLS.m: mustBeNumeric, mustBeInteger, mustBePositive, then a scalar (ConstraintSize).
     let n = o.numAugmentationComponents;
@@ -6249,7 +6252,8 @@ function mixtureScore(detail, reference, sampleWeights, what) {
     throw new PatworksError("MISSING_RESPONSES", `${what} needs reference concentrations: a matrix, or a dataset whose reference values are all finite. (patworks:estimator:MissingResponses)`, { id: "patworks:estimator:MissingResponses" });
   }
   const C = detail.concentrations;
-  const truth = mixtureMatrix(reference, what);
+  // The responseMatrix vector rule, as diagnostics() (PATworks' r2 itself would refuse a flat list).
+  const truth = responseShape(mixtureMatrix(reference, what), C.rows);
   if (truth.rows !== C.rows || truth.cols !== C.cols) {
     throw new PatworksError("SHAPE_MISMATCH", `${what}: ${truth.rows} x ${truth.cols} reference concentrations for ${C.rows} x ${C.cols} predicted.`);
   }
@@ -6310,6 +6314,8 @@ class FittedMixtureModel {
       const all = [...this.suppliedAugmentation.X, ...this.residualShapes.X];
       this.augmentationSpectra = matrixOf(all, all.length / this.columns, this.columns);
       this.residualSingularValues = Float64Array.from(handle.residualSingularValues);
+      // False when only the leading numResidualComponents values were computed (large residuals; see the README).
+      this.residualSingularValuesComplete = handle.residualSingularValuesComplete;
       for (const id of JSON.parse(handle.warnings)) {
         if (id === "patworks:regression:ResidualShapesNoEffect") {
           this.warnings.push(
@@ -6431,7 +6437,9 @@ export function fitCLS(...args) {
  * augmentation), numResidualComponents (0: add the leading right singular
  * vectors of the calibration residuals), conditionTolerance (1e-8).
  * Returns a fitted model like fitCLS's, with suppliedAugmentation,
- * residualShapes, augmentationSpectra, residualSingularValues, and
+ * residualShapes, augmentationSpectra, residualSingularValues (all of
+ * them, or only the leading numResidualComponents for large residuals:
+ * residualSingularValuesComplete says which), and
  * augmentationScores in every prediction.
  */
 export function fitPACLS(...args) {

@@ -2679,6 +2679,14 @@ export class PaclsModel {
         }
     }
     /**
+     * Whether residualSingularValues holds all min(n, p) values.
+     * @returns {boolean}
+     */
+    get residualSingularValuesComplete() {
+        const ret = wasm.paclsmodel_residualSingularValuesComplete(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * Fit with calibration spectra `x` (rows 0 = none), concentrations `c`
      * (cCols 0 = none), the fixed library `pure` (pureRows 0 = none) and
      * the shapes `augmentation` (augRows 0 = none). Options:

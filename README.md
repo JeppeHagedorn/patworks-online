@@ -1521,7 +1521,7 @@ await pw.fitCLS(library, null, { algorithm: "iot", pureSpectra: library, estimat
 // Prediction-augmented CLS: interferent or drift shapes get their own coefficients.
 const pacls = await pw.fitPACLS(cal, C, { augmentation: [waterSpectrum], numResidualComponents: 2 });
 (await pacls.predict(test, { augmentation: [newDrift] })).augmentationScores;
-pacls.residualShapes; pacls.augmentationSpectra; pacls.residualSingularValues;
+pacls.residualShapes; pacls.augmentationSpectra; pacls.residualSingularValues;  // residualSingularValuesComplete: all, or the leading r (large residuals)
 
 // In a pipeline (one response per row): a fixed library reports one component,
 // or one analyte's spectrum is estimated from the reference values.
@@ -3662,11 +3662,17 @@ identifiers. Indices and fold numbers are 0-based.
   (Krylov or cross-product with a Ritz step on the data, each within its
   error bound, else the exact SVD; the count of independent shapes is still
   decided on s_r as PATworks does): `residualSingularValues` then holds the
-  leading r values only, not all of them. The signs of PACLS's reduced and
+  leading r values only, not all of them, and `residualSingularValuesComplete`
+  is false (true whenever all min(n, p) values are there). The signs of PACLS's reduced and
   residual shapes (singular vectors) may differ from MATLAB's, and with them
   the signs of `augmentationScores`; concentrations and reconstructions do
   not depend on them. An empty `nonnegativeComponents` list is read as
-  CLS's default `false(0,1)` (no mask), where MATLAB refuses a double `[]`.
+  CLS's default `false(0,1)` (no mask), where MATLAB refuses a double `[]`;
+  an empty `numAugmentationComponents` is the default, as PACLS.m's
+  `~isempty` guard reads it. `score()` takes a vector of one concentration
+  per row as a column, as `diagnostics()` does (PATworks' `responseMatrix`
+  rule); PATworks' `score` passes the reference to `metrics.r2` unchanged,
+  which refuses a flat list for a one-component model.
   `mcr()` also returns `rejectedObjective` (not in PATworks): the normalised
   objective of the step whose rise ended the run, else null. CLS's
   `ZeroScale` warning (EstimateScale rows with no positive fit) is a

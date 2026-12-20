@@ -1493,6 +1493,9 @@ pub struct Pacls {
     /// the leading `num_residual_components` when the leading-triplet route
     /// computed the shapes (min(n, p) >= 64 and 4 r <= min(n, p)).
     pub residual_singular_values: Vec<f64>,
+    /// Whether `residual_singular_values` holds all min(n, p) values (false
+    /// when only the leading ones were computed; true without residual shapes).
+    pub residual_singular_values_complete: bool,
     pub condition_ratio: f64,
     /// PATworks warning ids raised by fit.
     pub warnings: Vec<&'static str>,
@@ -1708,6 +1711,7 @@ impl Pacls {
 
         let mut q_shapes = Mat::zeros(0, p);
         let mut residual_sv = vec![];
+        let mut residual_sv_complete = true;
         let mut warnings = vec![];
         let r = options.num_residual_components;
         if r > 0 {
@@ -1726,6 +1730,7 @@ impl Pacls {
                 Some(res) => res,
             };
             let (v, s, available) = right_vectors(&res, r);
+            residual_sv_complete = s.len() == res.rows.min(res.cols);
             residual_sv = s;
             if r > available {
                 return Err(Error::new(
@@ -1744,6 +1749,7 @@ impl Pacls {
             residual_shapes: q_shapes,
             projection,
             residual_singular_values: residual_sv,
+            residual_singular_values_complete: residual_sv_complete,
             condition_ratio,
             warnings,
         })
@@ -2329,6 +2335,9 @@ mod tests {
             rejected_step(1e-20, 0.0, 1e-8),
             "nondecreasing-step-rejected"
         );
+        // The allowance scales with the current objective, not the rising one:
+        // a rise of 2 is beyond 1 * current (1) though within 1 * next (3).
+        assert_eq!(rejected_step(3.0, 1.0, 1.0), "nondecreasing-step-rejected");
     }
 
     #[test]

@@ -381,6 +381,12 @@ impl PaclsModel {
         self.0.residual_singular_values.clone()
     }
 
+    /// Whether residualSingularValues holds all min(n, p) values.
+    #[wasm_bindgen(getter, js_name = residualSingularValuesComplete)]
+    pub fn residual_singular_values_complete(&self) -> bool {
+        self.0.residual_singular_values_complete
+    }
+
     #[wasm_bindgen(getter, js_name = conditionRatio)]
     pub fn condition_ratio(&self) -> f64 {
         self.0.condition_ratio
