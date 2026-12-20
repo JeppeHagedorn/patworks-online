@@ -4830,7 +4830,7 @@ export class SmootherFit {
     }
     /**
      * Apply to `rows` spectra of the calibration width; the warnings it
-     * raised are in `warnings` until the next call.
+     * raised follow the fit's in `warnings` until the next call.
      * @param {Float64Array} x
      * @param {number} rows
      * @returns {Float64Array}

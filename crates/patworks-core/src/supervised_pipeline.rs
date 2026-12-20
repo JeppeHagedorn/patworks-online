@@ -376,10 +376,34 @@ fn smoother_item(item: &Value) -> Result<crate::smoothers::Smoother> {
     ) {
         return Err(Error::new(
             "patworks:preprocessing:InvalidOption",
-            "SpectralBandFeatures turns spectra into band measures, so it cannot be a step of this pipeline; fit it on its own (pw.spectralBandFeatures).",
+            "SpectralBandFeatures turns spectra into band measures, so it cannot be a step of this pipeline; fit it on its own with pw.fitStep(pw.spectralBandFeatures(...), dataset).",
         ));
     }
     Ok(step)
+}
+
+/// A smoother's calibration output must be finite for the steps after it
+/// (OPLEC returns NaN rows for non-positive path lengths, SIMCADerivative
+/// "nan" pads with NaN): an error naming the first such row, with the
+/// step's fit warnings (OPLEC's NonPositivePathLength) as the cause.
+fn smoother_output_finite(fitted: &crate::smoothers::FittedSmoother, out: &Mat) -> Result<()> {
+    if let Some(i) = (0..out.rows).find(|&i| out.row(i).iter().any(|v| !v.is_finite())) {
+        let mut message = format!(
+            "{} gave NaN or infinite values in row {i} (0-based)",
+            fitted.step.name()
+        );
+        if fitted.warnings.is_empty() {
+            message.push('.');
+        } else {
+            message.push_str(": ");
+            message.push_str(&fitted.warnings.join(" "));
+        }
+        return Err(Error::new(
+            "patworks:preprocessing:NonFiniteOutput",
+            message,
+        ));
+    }
+    Ok(())
 }
 
 /// What a fitted selector chose.
@@ -514,6 +538,7 @@ impl Chain {
                 ChainItem::Smoother(s) => {
                     let fitted = s.fit(input, Some(y), current_axis.as_deref())?;
                     let out = fitted.transform(input)?;
+                    smoother_output_finite(&fitted, &out)?;
                     let positions = fitted.kept().expect("chain smoothers keep input columns");
                     kept = positions.iter().map(|&j| kept[j]).collect();
                     current_axis = current_axis.map(|a| positions.iter().map(|&j| a[j]).collect());

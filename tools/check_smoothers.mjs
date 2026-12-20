@@ -387,7 +387,55 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     (nanRows === 0 && oplecFit.warnings.length === 0) || oplecFit.warnings.some((w) => w.includes("patworks:preprocessing:NonPositivePathLength")),
     JSON.stringify(oplecFit.warnings),
   );
+  // Review round 1: the fit's warnings stay after a transform (fit's first, then the transform's).
+  const fitWarnings = JSON.parse(JSON.stringify((await pw.fitStep(pw.oplec({ numComponents: 3 }), cal)).warnings));
+  check(
+    `OPLEC: fitted.warnings keeps the fit's ${fitWarnings.length} warning(s) after a transform, then the transform's`,
+    fitWarnings.length > 0 && fitWarnings.every((w, k) => oplecFit.warnings[k] === w) && oplecFit.warnings.length > fitWarnings.length,
+    JSON.stringify(oplecFit.warnings),
+  );
   oplecFit.dispose();
+  // In a pipeline the NaN rows stop the fit; the error says why (PATworks' warning text).
+  const chain = await outcome(() => pw.pipeline(pw.oplec(), pw.pls({ components: 2 })).fit(cal));
+  check(
+    "OPLEC + PLS on raw beer: NON_FINITE_OUTPUT naming a calibration row and the non-positive path lengths",
+    chain.error?.code === "NON_FINITE_OUTPUT" && /OPLEC gave NaN/.test(chain.error.message) && /row \w+/.test(chain.error.message) && chain.error.message.includes("patworks:preprocessing:NonPositivePathLength"),
+    chain.error?.message,
+  );
+  const chainCv = await outcome(() => pw.crossValidate(pw.pipeline(pw.oplec(), pw.pls({ components: 2 })), cal, { method: "venetian", folds: 5 }));
+  check(
+    "OPLEC + PLS crossValidate on raw beer: the fold error names the non-positive path lengths",
+    !!chainCv.error && chainCv.error.message.includes("patworks:preprocessing:NonPositivePathLength"),
+    `${chainCv.error?.code}: ${chainCv.error?.message}`,
+  );
+}
+{
+  // Review round 1: refusals outside the supported paths, and FittedAxis without an axis.
+  const classed = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (i < 20 ? "low" : "high")) });
+  const template = pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.plsda({ components: 2 }));
+  const fittedDa = await outcome(() => template.fit(classed));
+  check("a plsda() pipeline with SNIPBaseline fits", !!fittedDa.value, fittedDa.error?.message);
+  fittedDa.value?.dispose();
+  const cvDa = await outcome(() => pw.crossValidate(template, classed, { method: "venetian", folds: 5 }));
+  check(
+    "crossValidate of a plsda() pipeline with SNIPBaseline: INVALID_STEP saying it is not supported there yet",
+    cvDa.error?.code === "INVALID_STEP" && /PLS-DA cross-validation .* does not take SNIPBaseline yet/.test(cvDa.error.message),
+    cvDa.error?.message,
+  );
+  const interval = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.snipBaseline()] }));
+  check(
+    "intervalPLSSearch with SNIPBaseline: INVALID_OPTION naming the step (not 'no selector')",
+    interval.error?.code === "INVALID_OPTION" && /do not take SNIPBaseline yet/.test(interval.error.message),
+    interval.error?.message,
+  );
+  const bands = await outcome(() => pw.pipeline(pw.spectralBandFeatures({ bands: [[1150, 1250]] }), pw.mlr()).describe());
+  check("SpectralBandFeatures in a pipeline: the refusal points to pw.fitStep", bands.error?.code === "INVALID_STEP" && bands.error.message.includes("pw.fitStep("), bands.error?.message);
+  for (const make of [() => pw.gaussianSmoother({ positionUnits: "index" }), () => pw.lowessSmoother({ positionUnits: "index" }), () => pw.psplineSmoother({ numKnots: 30, positionUnits: "index" })]) {
+    const fitted = await pw.fitStep(make(), cal);
+    const axis = fitted.properties.FittedAxis;
+    check(`${fitted.op} with positionUnits "index": FittedAxis is 0..p-1 (0-based)`, axis.length === 926 && axis.every((v, j) => v === j), JSON.stringify(axis.slice(0, 3)));
+    fitted.dispose();
+  }
 }
 
 // ------------------------------------------------------------ 4. timings

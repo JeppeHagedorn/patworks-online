@@ -2684,8 +2684,9 @@ export function recipe({ study, window, template, validation = {}, evaluation })
 // fitting and validation run in the extras module, as for the selector
 // steps. SpectralBandFeatures turns spectra into band measures: fit it with
 // pw.fitStep (its transform is a dataset of features); it is not a pipeline
-// step here. gridSearch, permutationTest, nestedValidate and the PLS-DA
-// searches do not take these steps yet.
+// step here. gridSearch, permutationTest, nestedValidate, the interval
+// searches, crossValidate of plsda() pipelines and the PLS-DA searches do
+// not take these steps yet (plsda() pipelines with them fit and predict).
 
 const SMOOTHER_STEPS = {
   SplineBaseline: { factory: "splineBaseline", options: ["indices"] },
@@ -2826,8 +2827,9 @@ class FittedStep {
    * The step applied to `dataset` (same axis as at fit): a dataset with the
    * same rows; its axis is the kept part of the axis (SIMCADerivative with
    * "crop" drops the ends), or for SpectralBandFeatures 0..k-1 with the
-   * feature names in fitted.featureNames. OPLEC's warnings about
-   * non-positive path lengths (rows returned as NaN) are in fitted.warnings.
+   * feature names in fitted.featureNames. fitted.warnings holds the fit's
+   * warnings, then this transform's (OPLEC's non-positive path lengths:
+   * rows returned as NaN).
    */
   async transform(dataset) {
     const handle = this.#live();
@@ -4703,6 +4705,8 @@ function groupWarnings(dataset, split, foldIds, names) {
 
 /** Run the engine's path search; `search.free()` is the caller's. */
 function runClassSearch(dataset, candidates, components, foldIds, model, settings) {
+  const smoother = candidates.flat().map(smootherOp).find((op) => op !== null); // smoothers section
+  if (smoother) throw new PatworksError("INVALID_STEP", `PLS-DA cross-validation (crossValidate of a plsda() pipeline and the PLS-DA searches) does not take ${smoother} yet; a plsda() pipeline with it can be fitted (fit, predict), and regression pipelines with it cross-validated.`);
   const classes = requireClasses(dataset, "PLS-DA cross-validation");
   requireFinite(dataset);
   for (const steps of candidates) checkFlat(steps, dataset);
@@ -5865,6 +5869,8 @@ function searchRequest(kind, options, extra) {
     throw new PatworksError("INVALID_OPTION", "preprocessingCandidates must be a nonempty list of step lists.");
   }
   for (const recipe of recipes) {
+    const smoother = recipe.map(smootherOp).find((op) => op !== null); // smoothers section
+    if (smoother) throw new PatworksError("INVALID_OPTION", `Interval searches do not take ${smoother} yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep).`);
     if (recipe.some((s) => isModel(s) || hasSelectorSteps([s]))) {
       throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
     }

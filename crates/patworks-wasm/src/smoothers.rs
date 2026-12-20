@@ -12,7 +12,8 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct SmootherFit {
     fitted: FittedSmoother,
-    warnings: Vec<String>,
+    /// Warnings of the last transform (the fit's are in `fitted.warnings`).
+    transform_warnings: Vec<String>,
 }
 
 #[wasm_bindgen]
@@ -27,8 +28,8 @@ impl SmootherFit {
         cols: f64,
         axis: &[f64],
     ) -> Result<SmootherFit, JsError> {
-        let step = Smoother::from_json(&Value::parse(step_json).map_err(js_error)?)
-            .map_err(js_error)?;
+        let step =
+            Smoother::from_json(&Value::parse(step_json).map_err(js_error)?).map_err(js_error)?;
         let x = matrix_of(x, rows, cols)?;
         let fitted = step
             .fit(
@@ -38,17 +39,17 @@ impl SmootherFit {
             )
             .map_err(js_error)?;
         Ok(SmootherFit {
-            warnings: fitted.warnings.clone(),
             fitted,
+            transform_warnings: Vec::new(),
         })
     }
 
     /// Apply to `rows` spectra of the calibration width; the warnings it
-    /// raised are in `warnings` until the next call.
+    /// raised follow the fit's in `warnings` until the next call.
     pub fn transform(&mut self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         let x = matrix_of(x, rows, self.fitted.columns_in as f64)?;
         let (z, warnings) = self.fitted.transform_with_warnings(&x).map_err(js_error)?;
-        self.warnings = warnings;
+        self.transform_warnings = warnings;
         Ok(z.data)
     }
 
@@ -92,8 +93,10 @@ impl SmootherFit {
     #[wasm_bindgen(getter)]
     pub fn warnings(&self) -> String {
         Value::Array(
-            self.warnings
+            self.fitted
+                .warnings
                 .iter()
+                .chain(&self.transform_warnings)
                 .map(|w| Value::String(w.clone()))
                 .collect(),
         )
