@@ -47,7 +47,8 @@ fn strings(value: &Value) -> Vec<String> {
 fn data(f: &Value, case: &Value) -> (Mat, Labels, Mat) {
     let name = case["data"].as_str().unwrap();
     let d = &f["data"][name];
-    if name == "beer" {
+    if name.starts_with("beer") {
+        let snv = case["prep"] == "snv";
         let beer = load_beer();
         let columns: Vec<usize> = flat(&d["columns"]).iter().map(|v| *v as usize).collect();
         let pick = |part: &Value| {
@@ -56,7 +57,12 @@ fn data(f: &Value, case: &Value) -> (Mat, Labels, Mat) {
                 .iter()
                 .flat_map(|r| columns.iter().map(move |&j| r[j].as_f64().unwrap()))
                 .collect();
-            patworks_core::snv(&Mat::new(rows.len(), columns.len(), values).unwrap()).unwrap()
+            let x = Mat::new(rows.len(), columns.len(), values).unwrap();
+            if snv {
+                patworks_core::snv(&x).unwrap()
+            } else {
+                x
+            }
         };
         (
             pick(&beer["calibration"]),

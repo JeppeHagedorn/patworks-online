@@ -16,7 +16,7 @@
 
 use crate::class_metrics::Labels;
 use crate::error::{Error, Result};
-use crate::matrix::Mat;
+use crate::matrix::{dot, Mat};
 
 /// `nativeClassLabels.m`: one label per row, numbers finite, text not
 /// empty; the sorted classes and each row's class index.
@@ -62,10 +62,12 @@ pub(crate) fn check_finite(x: &Mat) -> Result<()> {
     Ok(())
 }
 
-/// Upper Cholesky factor of a shrunk covariance (`shrinkCovariance.m`).
+/// Cholesky factor of a shrunk covariance (`shrinkCovariance.m`).
 #[derive(Clone, Debug)]
 pub struct ShrunkCovariance {
-    /// Upper triangular `R` with `R'R` the shrunk covariance (p x p).
+    /// Lower triangular `L = R'` with `L L'` the shrunk covariance (p x p),
+    /// the transpose of MATLAB's upper factor `R`, kept lower so that every
+    /// solve runs along rows.
     pub factor: Mat,
     /// The shrinkage actually used.
     pub applied: f64,
@@ -73,7 +75,7 @@ pub struct ShrunkCovariance {
     pub log_determinant: f64,
 }
 
-/// `shrinkCovariance(S, gamma, fallbackScale)`: the upper Cholesky factor
+/// `shrinkCovariance(S, gamma, fallbackScale)`: the Cholesky factor
 /// of `(1-g) S + g (trace(S)/p) I` (Friedman 1989) for the smallest `g` of
 /// `[gamma 1e-10 1e-8 1e-6 1e-4 1e-3 1e-2 0.1 0.5 1]` not below `gamma`
 /// whose factor exists and has `(min diag / max diag)^2 > 1e-12`. The
@@ -102,7 +104,7 @@ pub fn shrink_covariance(s: &Mat, gamma: f64, fallback_scale: f64) -> ShrunkCova
         for i in 0..p {
             shrunk.data[i * p + i] += g * target;
         }
-        if let Some(r) = crate::kalman::cholesky_upper(&shrunk) {
+        if let Some(r) = cholesky_lower(&shrunk) {
             let diag: Vec<f64> = (0..p).map(|i| r.data[i * p + i].abs()).collect();
             let low = diag.iter().fold(f64::INFINITY, |m, d| m.min(*d));
             let high = diag.iter().fold(0.0f64, |m, d| m.max(*d));
@@ -126,22 +128,49 @@ pub fn shrink_covariance(s: &Mat, gamma: f64, fallback_scale: f64) -> ShrunkCova
     }
 }
 
+/// Lower Cholesky factor `L` with `S = L L'` (`chol(S)'`), row by row so that
+/// every inner product runs over contiguous memory; `None` when a pivot is
+/// not positive (or not finite), where MATLAB's `chol` reports failure.
+pub(crate) fn cholesky_lower(s: &Mat) -> Option<Mat> {
+    let n = s.rows;
+    let mut l = Mat::zeros(n, n);
+    for i in 0..n {
+        for j in 0..=i {
+            let (upper, lower) = l.data.split_at_mut(i * n);
+            let row_i = &lower[..j];
+            let row_j = if j == i {
+                row_i
+            } else {
+                &upper[j * n..j * n + j]
+            };
+            let v = s.data[i * n + j] - dot(row_i, row_j);
+            if j == i {
+                if !(v > 0.0 && v.is_finite()) {
+                    return None;
+                }
+                lower[i] = v.sqrt();
+            } else {
+                lower[j] = v / upper[j * n + j];
+            }
+        }
+    }
+    Some(l)
+}
+
 fn log_determinant(r: &Mat) -> f64 {
     2.0 * (0..r.rows).fold(0.0, |s, i| s + r.data[i * r.cols + i].abs().ln())
 }
 
-/// MATLAB's `Z / R` for upper triangular `R`: every row `z` replaced by the
-/// `w` with `w R = z` (forward substitution on `R'`).
-pub(crate) fn right_divide_upper(z: &mut Mat, r: &Mat) {
-    let p = r.rows;
+/// MATLAB's `Z / R` with `R = L'` upper triangular: every row `z` replaced
+/// by the `w` with `w R = z`, i.e. forward substitution `L w' = z'` along
+/// the rows of `L` (contiguous).
+pub(crate) fn right_divide_upper(z: &mut Mat, l: &Mat) {
+    let p = l.rows;
     for i in 0..z.rows {
         let row = z.row_mut(i);
         for j in 0..p {
-            let mut v = row[j];
-            for k in 0..j {
-                v -= row[k] * r.data[k * p + j];
-            }
-            row[j] = v / r.data[j * p + j];
+            let lj = &l.data[j * p..j * p + j];
+            row[j] = (row[j] - dot(&row[..j], lj)) / l.data[j * p + j];
         }
     }
 }
@@ -257,7 +286,8 @@ pub struct DiscriminantAnalysis {
     pub means: Mat,
     /// Prior probabilities used (1 x K).
     pub priors: Vec<f64>,
-    /// One upper Cholesky factor per class (the same one K times for LDA).
+    /// Lower Cholesky factors `L = R'` of the covariances: one per class
+    /// for QDA, one shared for LDA.
     pub factors: Vec<Mat>,
     /// `log det` of each class covariance.
     pub log_determinants: Vec<f64>,
@@ -333,30 +363,21 @@ impl DiscriminantAnalysis {
         };
         let mut means = Mat::zeros(k_count, p);
         let mut scatter = Mat::zeros(p, p);
-        let mut class_cov = Vec::with_capacity(k_count);
+        let quadratic = options.kind == DaType::Quadratic;
+        let mut class_cov = Vec::with_capacity(if quadratic { k_count } else { 0 });
         for (k, rows) in members.iter().enumerate() {
             let mean = mean_of_rows(x, rows);
             means.row_mut(k).copy_from_slice(&mean);
-            let mut cross = Mat::zeros(p, p);
-            let mut centred = vec![0.0; p];
-            for &i in rows {
-                for (c, (v, m)) in centred.iter_mut().zip(x.row(i).iter().zip(&mean)) {
-                    *c = v - m;
-                }
-                for a in 0..p {
-                    let ca = centred[a];
-                    let out = &mut cross.data[a * p..(a + 1) * p];
-                    for (o, cb) in out.iter_mut().zip(&centred) {
-                        *o += ca * cb;
-                    }
-                }
-            }
+            let cross = cross_products(x, rows, &mean);
             for (s, c) in scatter.data.iter_mut().zip(&cross.data) {
                 *s += c;
             }
-            let divisor = (counts[k] - 1.0).max(1.0);
-            cross.data.iter_mut().for_each(|v| *v /= divisor);
-            class_cov.push(cross);
+            if quadratic {
+                let mut cov = cross;
+                let divisor = (counts[k] - 1.0).max(1.0);
+                cov.data.iter_mut().for_each(|v| *v /= divisor);
+                class_cov.push(cov);
+            }
         }
         let mut pooled = scatter;
         let pooled_divisor = (n as f64 - k_count as f64).max(1.0);
@@ -370,20 +391,19 @@ impl DiscriminantAnalysis {
                 let mut whitened = means.clone();
                 right_divide_upper(&mut whitened, &shrunk.factor);
                 let mut coefficients = Mat::zeros(p, k_count);
+                let l = &shrunk.factor;
                 for k in 0..k_count {
-                    // Solve R c = w' (back substitution).
-                    let w = whitened.row(k);
-                    let r = &shrunk.factor;
-                    let mut c = vec![0.0; p];
+                    // Solve R c = w' with R = L' (back substitution by rows of L).
+                    let mut c = whitened.row(k).to_vec();
                     for a in (0..p).rev() {
-                        let mut v = w[a];
-                        for b in a + 1..p {
-                            v -= r.data[a * p + b] * c[b];
+                        c[a] /= l.data[a * p + a];
+                        let ca = c[a];
+                        for (cb, lab) in c[..a].iter_mut().zip(&l.data[a * p..a * p + a]) {
+                            *cb -= lab * ca;
                         }
-                        c[a] = v / r.data[a * p + a];
                     }
-                    for a in 0..p {
-                        coefficients.data[a * k_count + k] = c[a];
+                    for (a, v) in c.iter().enumerate() {
+                        coefficients.data[a * k_count + k] = *v;
                     }
                 }
                 let constants = (0..k_count)
@@ -392,7 +412,7 @@ impl DiscriminantAnalysis {
                     })
                     .collect::<Vec<f64>>();
                 (
-                    vec![shrunk.factor; k_count],
+                    vec![shrunk.factor],
                     vec![shrunk.log_determinant; k_count],
                     vec![shrunk.applied; k_count],
                     Some(coefficients),
@@ -439,6 +459,7 @@ impl DiscriminantAnalysis {
     /// Mahalanobis distances to every class mean (n x K).
     pub fn discriminants(&self, x: &Mat) -> Result<(Mat, Mat)> {
         check_width(x, self.num_features)?;
+        check_finite(x)?;
         let (m, k_count, p) = (x.rows, self.num_classes(), self.num_features);
         let mut distances = Mat::zeros(m, k_count);
         for k in 0..k_count {
@@ -449,7 +470,7 @@ impl DiscriminantAnalysis {
                     *v -= mu;
                 }
             }
-            right_divide_upper(&mut z, &self.factors[k]);
+            right_divide_upper(&mut z, &self.factors[k.min(self.factors.len() - 1)]);
             for i in 0..m {
                 distances.data[i * k_count + k] = z.data[i * p..(i + 1) * p]
                     .iter()
@@ -476,6 +497,54 @@ impl DiscriminantAnalysis {
     pub fn predict_indices(&self, x: &Mat) -> Result<Vec<usize>> {
         Ok(argmax_rows(&self.predict_proba(x)?))
     }
+
+    /// Everything a prediction reports, from one pass: labels, posteriors,
+    /// scores and squared Mahalanobis distances.
+    pub fn classify(&self, x: &Mat) -> Result<DaPrediction> {
+        let (scores, distances) = self.discriminants(x)?;
+        let posteriors = softmax_rows(&scores);
+        Ok(DaPrediction {
+            labels: argmax_rows(&posteriors),
+            posteriors,
+            scores,
+            distances,
+        })
+    }
+}
+
+/// One pass of [`DiscriminantAnalysis::classify`].
+#[derive(Clone, Debug)]
+pub struct DaPrediction {
+    /// Class of the largest posterior (the first on ties).
+    pub labels: Vec<usize>,
+    pub posteriors: Mat,
+    /// Log posterior up to a common constant (`decisionFunction`).
+    pub scores: Mat,
+    /// Squared Mahalanobis distances to the class means.
+    pub distances: Mat,
+}
+
+/// `C'C` of the rows `rows` of `x` centred by `mean` (p x p): the centred
+/// columns stored contiguously, one inner product per pair, symmetric.
+fn cross_products(x: &Mat, rows: &[usize], mean: &[f64]) -> Mat {
+    let p = x.cols;
+    let n = rows.len();
+    let mut columns = vec![0.0; p * n];
+    for (t, &i) in rows.iter().enumerate() {
+        for (j, (v, m)) in x.row(i).iter().zip(mean).enumerate() {
+            columns[j * n + t] = v - m;
+        }
+    }
+    let mut out = Mat::zeros(p, p);
+    for a in 0..p {
+        let ca = &columns[a * n..(a + 1) * n];
+        for b in a..p {
+            let v = dot(ca, &columns[b * n..(b + 1) * n]);
+            out.data[a * p + b] = v;
+            out.data[b * p + a] = v;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

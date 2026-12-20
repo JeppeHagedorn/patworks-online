@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1037 kB (370 kB gzipped) and 237 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA, k-NN and discriminant analysis, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; SIMCA, k-NN and discriminant analysis 62 kB at opt-level "s", 20 kB gzipped, plus 37 kB of bindings.) |
+| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1040 kB (371 kB gzipped) and 242 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA, k-NN and discriminant analysis, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; SIMCA, k-NN and discriminant analysis 65 kB at opt-level "s", 21 kB gzipped, plus 42 kB of bindings.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -2874,9 +2874,15 @@ cv.score; cv.metrics; cv.predictions;   // pooled accuracy; accuracy, balancedAc
 `crossValidate` of these pipelines follows PATworks' `crossValidate`: the
 whole pipeline (scaling, MSC and the model) is refitted on the training
 rows of every fold and the held-out rows are scored together, by accuracy
-unless `scoring` says `"balancedAccuracy"` or `"mcc"`; it returns `score`,
-`foldScores`, `meanScore`, `metrics` and the out-of-fold `predictions`
-(for SIMCA with the membership in the classes of all rows). A fold whose
+unless `scoring` says `"balancedAccuracy"` or `"mcc"`. Note the default
+differs from a `plsda()` pipeline's, which follows `plsdaPathSearch` and
+scores balanced accuracy: every result names its metric in `cv.scoring`,
+and `recipe()` records it as `validation.scoring` (with that metric first
+in `evaluation.metrics`). It returns `score`, `foldScores`, `meanScore`,
+`metrics` and the out-of-fold `predictions` (for SIMCA with the membership
+in the classes of all rows, and the counts `notAssigned`, `ambiguous` and
+`rejected`; when most rows are not assigned a warning points to
+`predictionRule: "mostprobable"` and the membership report). A fold whose
 training rows cannot fit the model fails naming the fold. For
 `knnRegression()` it returns the out-of-fold `predictions` and `rmse`.
 `evaluate` of predictions with a label not assigned compares the labels as
@@ -2905,22 +2911,38 @@ reference (`tools/make_classifiers_reference.py`, from the definitions;
 k-NN cross-checked with scikit-learn's `KNeighborsClassifier` and
 `KNeighborsRegressor`, QDA with `QuadraticDiscriminantAnalysis` and
 `scipy.stats.multivariate_normal`) on iris, a synthetic set with an
-unknown class and beer: 7 SIMCA, 10 k-NN, 3 k-NN regression and 9
-discriminant cases, and 6 cross-validations with autoscaling refitted in
-every fold. Labels, memberships, components, neighbours, shrinkage and
+unknown class and beer: 10 SIMCA, 10 k-NN, 3 k-NN regression and 11
+discriminant cases (among them the scaled chi-square Q-limit fallback on
+the full beer spectrum, the n − 2 component cap, exact ties between two
+identical classes, which go to the first, and QDA with a one-row class),
+and 6 cross-validations with autoscaling refitted in every fold; k-NN's
+1e-12 vote-tie tolerance is pinned by votes equal in exact arithmetic but
+one ulp apart after rounding. Labels, memberships, components, neighbours, shrinkage and
 out-of-fold labels are identical; SIMCA limits, Q and T² agree to 5·10⁻¹⁴
 relative, k-NN distances and vote shares to 2·10⁻¹¹ (scipy does not
 expand the square), discriminant scores and posteriors to 2·10⁻¹⁴, and to
 3·10⁻⁵ where a 115-variable covariance was shrunk by only 10⁻¹⁰ (condition
 near 10¹², PATworks' limit), cross-validated metrics to 10⁻¹⁶.
 
-Timings (Node, shared VM): on beer (40 × 115, SNV) each fit or prediction
-takes about 1 ms and a 5-fold cross-validation about 10 ms. At the glucose
-study's size (786 × 2729, classes by tertile) SIMCA with 3 components fits
-in 1.1 s and cross-validates in 3.4 s; k-NN predicts all 786 rows in 2.1 s
-(about 1.7·10⁹ multiply-adds) and cross-validates in 2.2 s. Discriminant
-analysis on thousands of variables is O(p³) per class: use a window or PCA
-scores (QDA on 200 variables of glucose fits in 30 ms).
+SIMCA's strict rule can leave most rows unassigned when classes overlap:
+on glucose cut into tertiles (below), 3-component class models accept 608
+of 786 rows into several classes and 28 into none out of fold, so the
+strict accuracy is 0.149 (117 of the 150 assigned rows are right), while
+the nearest class (`"mostprobable"`) is right for 0.682.
+
+Timings (Node, shared VM, through the pipeline with SNV unless said):
+on beer (40 × 115) each fit or prediction takes under 1 ms and a 5-fold
+cross-validation 2–8 ms. At the glucose study's size (786 × 2729, classes
+by tertile), SIMCA with 3 components fits in 1.3 s, predicts all rows in
+0.16 s and cross-validates (5 folds, refitted per fold) in 3.7 s; k-NN fits
+in 0.1 s, predicts all 786 rows in 1.2 s (one neighbour search, about
+1.7·10⁹ multiply-adds) and cross-validates in 1.4 s. Discriminant analysis
+costs O(n p²) to form the covariances, O(p³) per Cholesky attempt of the
+shrinkage ladder and O(m p²) per class to predict, so it is slow on full
+spectra: at 2729 variables LDA fits in about 9 s, predicts the 786 rows in
+12–13 s and cross-validates in 46 s; QDA (one covariance per class) fits
+in 16 s and predicts in 11 s. Both need shrinkage there (p > n), so use a
+window or PCA/PLS scores: QDA on 200 variables of glucose fits in 30 ms.
 
 ## Save and open
 
@@ -3549,8 +3571,13 @@ identifiers. Indices and fold numbers are 0-based.
 - **SIMCA, k-NN and discriminant analysis.** A strict SIMCA label that is
   not assigned is `null`, and numeric classes stay numbers; PATworks'
   strict labels are strings, `""` when not assigned, with numbers turned
-  into text. `evaluate` and `crossValidate` score them as PATworks scores
-  those strings (text, `""` one more class). Labels are numbers or strings
+  into text. `evaluate` and `crossValidate` score them as `SIMCA.score`
+  does (`accuracy(string(y), string(predict(X)))`: both as text, `""` one
+  more class, always wrong). That is a deviation for `crossValidate`:
+  PATworks' `crossValidate` passes the labels to its metrics unconverted,
+  so a strict SIMCA with numeric classes there raises
+  `patworks:metrics:InvalidLabels` (numbers against strings); the port
+  converts both to text and scores. Labels are numbers or strings
   (no categorical or logical types, so `"mostprobable"` cannot keep a
   categorical type). There is no `NJobs` (SIMCA fits its classes in turn),
   `Metadata`, `score` method (`pw.evaluate` gives the accuracy, and R² for

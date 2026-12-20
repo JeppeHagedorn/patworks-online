@@ -530,3 +530,80 @@ fn singular_covariances_are_shrunk() {
     .unwrap_err();
     assert_eq!(err.id, "patworks:classification:Priors");
 }
+
+#[test]
+fn simca_and_discriminant_exact_ties_go_to_the_first_class() {
+    // One class fitted under two names: SIMCA's nearest class (MATLAB min)
+    // and the largest DA posterior (MATLAB max) are the first of the two.
+    let f = load("classifiers_patworks.json");
+    let a = &f["simca"]["ambiguous"];
+    let x = matrix(&a["X"]);
+    let y = labels(&a["labels"]);
+    let model = Simca::fit(&x, &y, &simca(1)).unwrap();
+    let d = model.diagnostics(&x).unwrap();
+    assert!(
+        d.nearest.iter().all(|k| *k == 0),
+        "SIMCA nearest: {:?}",
+        d.nearest
+    );
+    let da = DiscriminantAnalysis::fit(&x, &y, &DaOptions::default()).unwrap();
+    let p = da.classify(&x).unwrap();
+    assert!(p.posteriors.data.chunks(2).all(|r| r[0] == r[1]));
+    assert!(
+        p.labels.iter().all(|k| *k == 0),
+        "DA labels: {:?}",
+        p.labels
+    );
+}
+
+#[test]
+fn discriminant_knn_simca_refuse_non_finite_predictors() {
+    // MATLAB's mustBeFinite: no class for a NaN or infinite row.
+    let (x, y) = iris();
+    let mut bad = Mat::new(1, 4, x.row(0).to_vec()).unwrap();
+    for v in [f64::NAN, f64::INFINITY] {
+        bad.data[2] = v;
+        for kind in [DaType::Linear, DaType::Quadratic] {
+            let da = DiscriminantAnalysis::fit(
+                &x,
+                &y,
+                &DaOptions {
+                    kind,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            for err in [
+                da.predict_indices(&bad).unwrap_err(),
+                da.classify(&bad).unwrap_err(),
+                da.discriminants(&bad).unwrap_err(),
+            ] {
+                assert_eq!(err.id, "MATLAB:validators:mustBeFinite");
+            }
+        }
+        let knn = KnnClassifier::fit(&x, &y, &KnnOptions::default()).unwrap();
+        assert_eq!(
+            knn.classify(&bad).unwrap_err().id,
+            "MATLAB:validators:mustBeFinite"
+        );
+        let simca = Simca::fit(&x, &y, &simca(2)).unwrap();
+        assert_eq!(
+            simca.diagnostics(&bad).unwrap_err().id,
+            "MATLAB:validators:mustBeFinite"
+        );
+    }
+}
+
+#[test]
+fn knn_votes_equal_up_to_rounding_are_tied() {
+    // KNN.m: classes within 1e-12 * max(best, 1) of the most votes are tied.
+    // Inverse weights at distances 0.3 and 1.2 (class A) and 0.4 and 0.6
+    // (class B) give 1/0.3 + 1/1.2 = 1/0.4 + 1/0.6 exactly, but the rounded
+    // sums put B ahead by one ulp; the tie goes to A, the nearest neighbour.
+    let x = Mat::new(4, 1, vec![0.3, 0.4, 0.6, 1.2]).unwrap();
+    let y = Labels::Text(["A", "B", "B", "A"].map(String::from).to_vec());
+    let model = KnnClassifier::fit(&x, &y, &knn(4, "inverse")).unwrap();
+    let (labels, shares) = model.classify(&Mat::new(1, 1, vec![0.0]).unwrap()).unwrap();
+    assert!(shares.data[0] < shares.data[1], "B ahead after rounding: {:?}", shares.data);
+    assert_eq!(labels, vec![0]);
+}

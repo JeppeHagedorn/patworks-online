@@ -140,7 +140,7 @@ impl KnnOptions {
 pub struct NeighborSpace {
     pub mean: Vec<f64>,
     pub scale: Vec<f64>,
-    /// Upper Cholesky factor of the shrunk covariance (Mahalanobis only).
+    /// Lower Cholesky factor `L = R'` of the shrunk covariance (Mahalanobis only).
     pub whitening: Option<Mat>,
     pub applied_regularization: f64,
     pub cosine: bool,
@@ -428,22 +428,20 @@ impl KnnClassifier {
 
     /// Vote shares (m x K), `predictProba`.
     pub fn predict_proba(&self, x: &Mat) -> Result<Mat> {
-        let (mut votes, _) = self.tally(&self.find_neighbors(x)?);
-        let c = votes.cols;
-        for i in 0..votes.rows {
-            let row = &mut votes.data[i * c..(i + 1) * c];
-            let total = row.iter().fold(0.0, |s, v| s + v);
-            row.iter_mut().for_each(|v| *v /= total);
-        }
-        Ok(votes)
+        Ok(self.classify(x)?.1)
     }
 
     /// The class of every row (index into `classes`): the most votes, ties
     /// (within 1e-12 relative) to the class with the nearest neighbour.
     pub fn predict_indices(&self, x: &Mat) -> Result<Vec<usize>> {
-        let (votes, first) = self.tally(&self.find_neighbors(x)?);
+        Ok(self.classify(x)?.0)
+    }
+
+    /// Labels and vote shares from one neighbour search.
+    pub fn classify(&self, x: &Mat) -> Result<(Vec<usize>, Mat)> {
+        let (mut votes, first) = self.tally(&self.find_neighbors(x)?);
         let c = votes.cols;
-        Ok((0..votes.rows)
+        let labels = (0..votes.rows)
             .map(|i| {
                 let row = votes.row(i);
                 let best = row.iter().fold(f64::NEG_INFINITY, |m, v| m.max(*v));
@@ -463,7 +461,13 @@ impl KnnClassifier {
                 }
                 chosen
             })
-            .collect())
+            .collect();
+        for i in 0..votes.rows {
+            let row = &mut votes.data[i * c..(i + 1) * c];
+            let total = row.iter().fold(0.0, |s, v| s + v);
+            row.iter_mut().for_each(|v| *v /= total);
+        }
+        Ok((labels, votes))
     }
 }
 

@@ -293,8 +293,55 @@ impl KnnModel {
             .map_err(js_error)
     }
 
+    /// Labels and vote shares from one neighbour search.
+    pub fn classify(&self, x: &[f64], rows: f64) -> Result<ClassOutput, JsError> {
+        let x = self.input(x, rows)?;
+        let (labels, proba) = self.0.classify(&x).map_err(js_error)?;
+        Ok(ClassOutput {
+            labels: indices(&labels),
+            probabilities: proba.data,
+            decision: Vec::new(),
+            distances: Vec::new(),
+        })
+    }
+
     fn input(&self, x: &[f64], rows: f64) -> Result<Mat, JsError> {
         matrix_of(x, rows, self.0.num_features as f64)
+    }
+}
+
+/// One prediction pass of k-NN or discriminant analysis: `labels` (indices
+/// into the classes), `probabilities` (rows x classes), and for discriminant
+/// analysis `decision` (log posterior up to a constant) and `distances`
+/// (squared Mahalanobis), rows x classes.
+#[wasm_bindgen]
+pub struct ClassOutput {
+    labels: Vec<u32>,
+    probabilities: Vec<f64>,
+    decision: Vec<f64>,
+    distances: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl ClassOutput {
+    #[wasm_bindgen(getter)]
+    pub fn labels(&self) -> Vec<u32> {
+        self.labels.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn probabilities(&self) -> Vec<f64> {
+        self.probabilities.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn decision(&self) -> Vec<f64> {
+        self.decision.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn distances(&self) -> Vec<f64> {
+        self.distances.clone()
     }
 }
 
@@ -470,6 +517,19 @@ impl DiscriminantModel {
             .discriminants(&x)
             .map(|(s, _)| s.data)
             .map_err(js_error)
+    }
+
+    /// Labels, posteriors, decision values and squared Mahalanobis
+    /// distances from one pass.
+    pub fn classify(&self, x: &[f64], rows: f64) -> Result<ClassOutput, JsError> {
+        let x = self.input(x, rows)?;
+        let p = self.0.classify(&x).map_err(js_error)?;
+        Ok(ClassOutput {
+            labels: indices(&p.labels),
+            probabilities: p.posteriors.data,
+            decision: p.scores.data,
+            distances: p.distances.data,
+        })
     }
 
     /// Rows x classes squared Mahalanobis distances to the class means.

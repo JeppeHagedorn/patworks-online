@@ -242,7 +242,12 @@ console.log("PATworks KNNAndDiscriminantTest: votes, weights and ties (raw bindi
     "pw.knn(): tie to the nearer neighbour, neighbors() ids nearest first; pw.knnRegression(): 1.5 and 4",
     same(tied.labels, ["b", "a"]) && same(nb.neighbors[0], ["V2", "V1", "V3"]) && Math.abs(rv.values[0] - 1.5) <= 1e-12 && rv.values[1] === 4,
   );
-  for (const f of [tie, inverse, reg]) f.dispose();
+  // KNN.m's tie tolerance (1e-12 relative): 1/0.3 + 1/1.2 = 1/0.4 + 1/0.6 exactly,
+  // but the rounded vote sums put B one ulp ahead; the nearest neighbour's class A wins.
+  const ulp = await pw.pipeline(pw.knn({ neighbors: 4, distanceWeight: "inverse" })).fit(dataset("ulp", [[0.3], [0.4], [0.6], [1.2]], ["A", "B", "B", "A"]));
+  const up = await ulp.predict(dataset("q", [[0]], ["A"]));
+  check("votes equal up to rounding are tied: the class of the nearest neighbour", up.probabilities[0] < up.probabilities[1] && up.labels[0] === "A");
+  for (const f of [tie, inverse, reg, ulp]) f.dispose();
 }
 
 console.log("PATworks KNNAndDiscriminantTest properties (on iris and deterministic stand-ins for its randn data)");
@@ -342,7 +347,16 @@ const sets = {
   iris: [dataset("iris", python.data.iris.X, python.data.iris.labels, python.data.iris.X.map((r) => r[3])), dataset("query", python.data.iris.test, python.data.iris.labels)],
   synthetic: [dataset("synthetic", python.data.synthetic.X, python.data.synthetic.labels), dataset("query", python.data.synthetic.test, python.data.synthetic.testLabels)],
   beer: [cal, test],
+  // The full spectrum, without SNV: SIMCA's scaled chi-square Q-limit fallback.
+  beerFull: [beer.role("calibration"), beer.role("test")],
 };
+// Edge sets: four rows per class (n - 2 caps the components), setosa under
+// two names (exact ties go to the first class), a class of one row (QDA's
+// fallback shrinkage target).
+for (const name of ["irisSmall", "twins", "irisLone"]) {
+  const d = python.data[name];
+  sets[name] = [dataset(name, d.X, d.labels), dataset("query", d.test, d.testLabels)];
+}
 const setOf = (c) => {
   const [train, query] = sets[c.data];
   return [train, c.testRows ? query.take(Array.from({ length: c.testRows }, (_, i) => i)) : query];
@@ -556,8 +570,60 @@ await guard("evaluate and metrics of strict SIMCA labels", async () => {
 await guard("recipes", async () => {
   const r = pw.recipe({ study: beer, window: python.data.beer.window, template: pw.pipeline(pw.snv(), pw.simca({ components: 2 })), validation: { method: "venetian", folds: 5 } });
   check("recipe() of a simca() template records the classes, the class metrics and the step", r.input.response === null && same(r.input.classes.order, ["high", "low", "medium"]) && same(r.steps.at(-1), { op: "simca", version: 1, components: 2, scale: false, confidence: 0.95, rule: "both", predictionRule: "strict" }));
+  const plsda = pw.recipe({ study: beer, window: python.data.beer.window, template: pw.pipeline(pw.snv(), pw.plsda({ components: 2 })) });
+  const knn = pw.recipe({ study: beer, window: python.data.beer.window, template: pw.pipeline(pw.snv(), pw.knn()) });
+  const mcc = pw.recipe({ study: beer, window: python.data.beer.window, template: pw.pipeline(pw.snv(), pw.knn()), validation: { scoring: "mcc" } });
+  check(
+    "recipe() records the scoring crossValidate uses: balancedAccuracy for plsda(), accuracy for simca()/knn()/discriminantAnalysis(), or validation.scoring",
+    r.validation.scoring === "accuracy" && same(r.evaluation.metrics, ["accuracy", "balancedAccuracy", "mcc"]) &&
+      plsda.validation.scoring === "balancedAccuracy" && same(plsda.evaluation.metrics, ["balancedAccuracy", "accuracy", "mcc"]) &&
+      knn.validation.scoring === "accuracy" && mcc.validation.scoring === "mcc" && mcc.evaluation.metrics[0] === "mcc",
+  );
+  const cvPlsda = await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components: 2 })), cal, { folds: 5 });
+  const cvKnn = await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn()), cal, { folds: 5 });
+  check("crossValidate names its scoring (cv.scoring): balancedAccuracy for plsda(), accuracy for knn()", cvPlsda.scoring === plsda.validation.scoring && cvKnn.scoring === knn.validation.scoring);
+  let message = "";
+  try {
+    pw.recipe({ study: pw.datasets.withClasses(beer, null), window: python.data.beer.window, template: pw.pipeline(pw.knn()) });
+  } catch (error) {
+    message = error.message;
+  }
+  check("a knn() recipe without classes names knn()", /A knn\(\) recipe needs/.test(message), message);
   const k = pw.recipe({ study: beer, window: python.data.beer.window, template: pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3 })) });
   check("recipe() of a knnRegression() template is a regression recipe", k.input.response === beer.responseName && same(k.evaluation.metrics, ["rmse", "bias", "r2"]));
+});
+await guard("SIMCA crossValidate counts, priors as a typed array, quoted ids, group spellings, NaN in the raw binding", async () => {
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.simca({ components: 2 })), cal, { folds: 5 });
+  // Beer, strict: 26 of 40 not assigned out of fold (21 ambiguous, 5 rejected); hence the 0.275 accuracy.
+  check(
+    `beer SIMCA out of fold: ${cv.notAssigned} not assigned (${cv.ambiguous} ambiguous, ${cv.rejected} rejected) = the null labels, and the warning`,
+    cv.notAssigned === cv.predictions.labels.filter((l) => l === null).length && cv.ambiguous === cv.predictions.ambiguous.filter(Boolean).length &&
+      cv.rejected === cv.predictions.rejected.filter(Boolean).length && cv.warnings.some((w) => /mostprobable/.test(w)),
+  );
+  const typed = await pw.pipeline(pw.discriminantAnalysis({ priors: Float64Array.of(1, 2, 3) })).fit(sets.iris[0]);
+  check("priors as a Float64Array", relGap(typed.priors, [1 / 6, 2 / 6, 3 / 6]) < 1e-15 && same(typed.steps.at(-1).priors, [1, 2, 3]));
+  typed.dispose();
+  const odd = new pw.Dataset({ ...cal, ids: cal.ids.map((id, i) => (i < 3 ? `${id}, x` : id)) });
+  let message = "";
+  try {
+    await pw.crossValidate(pw.pipeline(pw.simca({ components: 2 })), pw.datasets.withClasses(odd, (row) => (row.position < 3 ? "rare" : "common")), { folds: 5 });
+  } catch (error) {
+    message = error.message;
+  }
+  check("an id with a comma is quoted in a fold's error message", /without "C1, x"/.test(message), message);
+  const grouped = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => ["B1", "b1", "B01", "B2"][i % 4]), groupName: "batch" });
+  const reg = await pw.crossValidate(pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3 })), grouped, { method: "groups" });
+  check("knnRegression() crossValidate warns about group names that differ only in case or leading zeros", reg.warnings.some((w) => /differ only in case or leading zeros/.test(w)), JSON.stringify(reg.warnings));
+  const X = Float64Array.from([0, 0, 1, 0.2, 0.1, 1, 5, 5, 6, 5.3, 5.2, 6.1]);
+  const raw = extra.DiscriminantModel.fit(X, 6, 2, '["a","a","a","b","b","b"]', "linear", 0, 0, '"empirical"');
+  let id = "no error";
+  try {
+    raw.predict(Float64Array.from([NaN, 5]), 1);
+  } catch (error) {
+    id = /\(([\w:]+)\)$/.exec(error.message)?.[1];
+  }
+  raw.free();
+  check("raw DiscriminantModel refuses a NaN row (MATLAB:validators:mustBeFinite)", id === "MATLAB:validators:mustBeFinite", id);
 });
 await guard("k-NN regression crossValidate", async () => {
   const template = pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3 }));
@@ -615,7 +681,22 @@ console.log("Timings (wall time on a shared VM)");
       await time(`  glucose ${name}: predict ${n} rows`, () => fitted.predict(glucose));
       fitted.dispose();
       const cv = await time(`  glucose ${name}: crossValidate, 5 folds`, () => pw.crossValidate(template, glucose, { folds: 5 }));
-      console.log(`      out-of-fold accuracy ${cv.score.toFixed(3)}`);
+      console.log(`      out-of-fold accuracy ${cv.score.toFixed(3)}${cv.notAssigned === undefined ? "" : `; not assigned ${cv.notAssigned} (ambiguous ${cv.ambiguous}, rejected ${cv.rejected})`}`);
+      if (cv.notAssigned !== undefined) {
+        // The tertile classes overlap: 3-PC class models accept most rows
+        // into two or three classes (608 of 786 ambiguous, 28 rejected out
+        // of fold), and a strict label not assigned counts as wrong, hence
+        // an accuracy of 0.149 (117 of the 150 assigned rows are right).
+        // The nearest class ("mostprobable") is right for about two thirds.
+        const assigned = cv.predictions.labels.filter((l) => l !== null);
+        const right = cv.predictions.labels.filter((l, i) => l !== null && l === glucose.classes[i]).length;
+        check(
+          `glucose SIMCA out of fold: notAssigned = ambiguous + rejected = ${cv.notAssigned}, ${right} of ${assigned.length} assigned right, a warning naming predictionRule "mostprobable"`,
+          cv.notAssigned === cv.ambiguous + cv.rejected && cv.notAssigned + assigned.length === n && Math.abs(cv.score - right / n) < 1e-15 && cv.warnings.some((w) => /mostprobable/.test(w) && /membershipReport/.test(w)),
+        );
+        const nearest = await time(`  glucose simca(3 PCs, mostprobable): crossValidate, 5 folds`, () => pw.crossValidate(pw.pipeline(pw.snv(), pw.simca({ components: 3, predictionRule: "mostprobable" })), glucose, { folds: 5 }));
+        console.log(`      out-of-fold accuracy ${nearest.score.toFixed(3)} (the nearest class; no warning: ${nearest.warnings.length === 0})`);
+      }
     }
     const narrow = glucose.take(Array.from({ length: n }, (_, i) => i));
     const window = new pw.Dataset({ ...narrow, axis: narrow.axis.slice(0, 200), X: Float64Array.from({ length: n * 200 }, (_, t) => narrow.X[Math.floor(t / 200) * p + (t % 200)]) });

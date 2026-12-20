@@ -62,12 +62,20 @@ from the Rust port:
 Data:
   iris       Fisher's iris (scikit-learn; identical to PATworks' iris.mat);
              queries are iris rows moved by 0.013 sin(7i + 3j) so that no
-             two calibration rows are at the same distance
+             two calibration rows are at the same distance; three edge sets
+             from it: four rows per class (SIMCA's n - 2 cap binds), setosa
+             under two names (exact ties: SIMCA's nearest class and DA's
+             largest posterior go to the first), and a class of one row
+             (QDA's shrinkage target falls back to the pooled trace / p)
   synthetic  three classes of 12-variable band spectra (20, 16 and 12
              rows), test rows of each and of a fourth class SIMCA must
              reject
   beer       web/data/beer.json, 1100-1328 nm, SNV; classes from the
-             extract ("low" below 10.6, "medium" below 11.5, "high")
+             extract ("low" below 10.6, "medium" below 11.5, "high"); with
+             the full spectrum (400-2250 nm, no SNV), autoscaled, and one
+             SIMCA component, two classes' Q limits take the scaled
+             chi-square fallback (scipy.stats.chi2.ppf) and one
+             Jackson-Mudholkar, asserted here
 """
 import json
 import math
@@ -473,6 +481,7 @@ def main() -> None:
     window = (axis_b >= BEER_WINDOW[0]) & (axis_b <= BEER_WINDOW[1])
     Xb, Xbt = np.array(beer["calibration"]["X"])[:, window], np.array(beer["test"]["X"])[:, window]
     Sb, Sbt = snv(Xb), snv(Xbt)
+    Xbf, Xbft = np.array(beer["calibration"]["X"]), np.array(beer["test"]["X"])
 
     def beer_class(v):
         return "low" if v < 10.6 else "medium" if v < 11.5 else "high"
@@ -480,6 +489,16 @@ def main() -> None:
     ybt = [beer_class(v) for v in beer["test"]["y"]]
 
     checks = sklearn_checks(Xi, names, Qi, Xi[:, 3] * 2 + Xi[:, 0])
+
+    # Edge cases: four rows per class (the n - 2 cap binds), one class under
+    # two names (exact ties: the first class wins), a class of one row (QDA's
+    # fallback target, the pooled trace / p).
+    small_rows = [0, 1, 2, 3, 50, 51, 52, 53, 100, 101, 102, 103]
+    Xsmall, ysmall = Xi[small_rows], [names[i] for i in small_rows]
+    Xtwins = np.vstack([Xi[:50], Xi[:50], Xi[50:100]])
+    ytwins = ["a"] * 50 + ["b"] * 50 + ["c"] * 50
+    Xlone = np.vstack([Xi, [[7.0, 3.0, 5.0, 1.0]]])
+    ylone = names + ["lone"]
 
     simca = [
         simca_case("iris, 2 PCs, centred", "iris", "none", Xi, names, Qi),
@@ -492,7 +511,15 @@ def main() -> None:
         simca_case("synthetic with an unknown class, 3 PCs", "synthetic", "none", Xs, ys, Xst, components=3),
         simca_case("beer SNV, 2 PCs", "beer", "snv", Sb, yb, Sbt, components=2),
         simca_case("beer SNV, 4 PCs, autoscaled", "beer", "snv", Sb, yb, Sbt, components=4, scale=True),
+        simca_case("beer full spectrum, 1 PC, autoscaled (scaled chi-square fallback)", "beerFull", "none",
+                   Xbf, yb, Xbft, components=1, scale=True),
+        simca_case("iris, 4 rows per class, 3 PCs (capped at n - 2)", "irisSmall", "none", Xsmall, ysmall, Qi,
+                   components=3),
+        simca_case("iris setosa under two names (ties to the first)", "twins", "none", Xtwins, ytwins, Qi),
     ]
+    assert simca[-3]["qLimitMethods"].count("scaled-chi-square-moment-fallback") == 2, simca[-3]["qLimitMethods"]
+    assert simca[-2]["numComponents"] == [2, 2, 2], simca[-2]["numComponents"]
+    assert "b" not in simca[-1]["nearest"]
     knn = [
         knn_case("iris, k 5", "iris", "none", Xi, names, Qi),
         knn_case("iris, k 4, inverse", "iris", "none", Xi, names, Qi, neighbors=4, weight="inverse"),
@@ -528,7 +555,10 @@ def main() -> None:
         da_case("synthetic, quadratic (shrunk)", "synthetic", "none", Xs, ys, Xst, kind="quadratic"),
         da_case("beer SNV, linear (shrunk)", "beer", "snv", Sb, yb, Sbt),
         da_case("beer SNV, quadratic, gamma 0.1", "beer", "snv", Sb, yb, Sbt, kind="quadratic", regularization=0.1),
+        da_case("iris setosa under two names, linear (ties to the first)", "twins", "none", Xtwins, ytwins, Qi),
+        da_case("iris and a class of one row, quadratic", "irisLone", "none", Xlone, ylone, Qi, kind="quadratic"),
     ]
+    assert "b" not in da[-2]["labels"] and "a" in da[-2]["labels"]
     cv = [
         cv_case("iris SIMCA 2 PCs, autoscaled in folds", "iris", "simca", {"components": 2}, Xi, names, 5,
                 "standardScale"),
@@ -543,9 +573,13 @@ def main() -> None:
         "crossChecks": checks,
         "data": {
             "iris": {"X": Xi.tolist(), "labels": names, "test": Qi.tolist()},
+            "irisSmall": {"X": Xsmall.tolist(), "labels": ysmall, "test": Qi.tolist(), "testLabels": names},
+            "twins": {"X": Xtwins.tolist(), "labels": ytwins, "test": Qi.tolist(), "testLabels": names},
+            "irisLone": {"X": Xlone.tolist(), "labels": ylone, "test": Qi.tolist(), "testLabels": names},
             "synthetic": {"X": Xs.tolist(), "labels": ys, "test": Xst.tolist(), "testLabels": yst},
             "beer": {"window": list(BEER_WINDOW), "columns": np.flatnonzero(window).tolist(), "labels": yb,
                      "testLabels": ybt, "thresholds": [10.6, 11.5]},
+            "beerFull": {"window": None, "columns": list(range(len(axis_b))), "labels": yb, "testLabels": ybt},
         },
         "simca": simca,
         "knn": knn,

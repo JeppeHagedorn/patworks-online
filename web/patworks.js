@@ -1689,6 +1689,15 @@ class Pipeline {
   }
 }
 
+/** The warning of crossValidate about group names that differ only in case or leading zeros. */
+function groupSpellingWarnings(dataset, names) {
+  const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
+  const byKey = new Map();
+  for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
+  const alike = [...byKey.values()].filter((list) => list.length > 1);
+  return alike.length ? [`Groups that differ only in case or leading zeros: ${alike.map((list) => list.join(" / ")).join("; ")}. Are they the same ${dataset.groupName ?? "group"}?`] : [];
+}
+
 /** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr(), knnRegression(), or a classifier: plsda(), simca(), knn(), discriminantAnalysis(). */
 export function pipeline(...steps) {
   const last = steps[steps.length - 1];
@@ -1822,13 +1831,7 @@ export function crossValidate(...args) {
           warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
         }
       }
-      const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
-      const byKey = new Map();
-      for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
-      const alike = [...byKey.values()].filter((list) => list.length > 1);
-      if (alike.length) {
-        warnings.push(`Groups that differ only in case or leading zeros: ${alike.map((list) => list.join(" / ")).join("; ")}. Are they the same ${dataset.groupName ?? "group"}?`);
-      }
+      warnings.push(...groupSpellingWarnings(dataset, names));
       return {
         ...split,
         ...(split.method === "groups" ? { foldNames: names } : {}),
@@ -2632,11 +2635,16 @@ export function preprocess(dataset, steps) {
 export function recipe({ study, window, template, validation = {}, evaluation }) {
   const fitting = study.role("calibration");
   const fitRows = fitting.rows;
-  // A classifier records its classes and is scored by class metrics.
+  // A classifier records its classes and is scored by class metrics: the
+  // scoring its crossValidate uses (balanced accuracy for plsda(), as
+  // plsdaPathSearch; accuracy for simca(), knn() and discriminantAnalysis(),
+  // as PATworks' crossValidate) unless validation.scoring says otherwise.
   const classifier = template instanceof ClassifierPipeline;
-  evaluation ??= classifier ? { metrics: ["balancedAccuracy", "accuracy", "mcc"], weighting: "equal-row" } : { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" };
+  const model = template.steps[template.steps.length - 1].op;
+  const scoring = classifier ? classScoring(validation.scoring ?? (model === "plsda" ? "balancedAccuracy" : "accuracy")) : null;
+  evaluation ??= classifier ? { metrics: [scoring, ...SCORINGS.filter((m) => m !== scoring)], weighting: "equal-row" } : { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" };
   const classes = classifier
-    ? { response: null, responseUnit: null, classes: { name: fitting.className, order: classMetric(requireClasses(fitting, "A plsda() recipe"), fitting.classes, "accuracy").classOrder } }
+    ? { response: null, responseUnit: null, classes: { name: fitting.className, order: classMetric(requireClasses(fitting, `A ${model}() recipe`), fitting.classes, "accuracy").classOrder } }
     : null;
   return {
     schema: "patworks.recipe",
@@ -2662,6 +2670,7 @@ export function recipe({ study, window, template, validation = {}, evaluation })
       ...validation,
       ...resolveSplit(fitRows, validation, fitting.groupNames().length),
       ...(validation.method === "groups" ? { groupColumn: fitting.groupName, groups: fitting.groupNames() } : {}),
+      ...(classifier ? { scoring } : {}),
     },
     evaluation,
   };
@@ -4944,7 +4953,8 @@ export function knnRegression(options = {}) {
  */
 export function discriminantAnalysis(options = {}) {
   onlyOptions("discriminantAnalysis()", options, ["type", "pooling", "regularization", "priors"]);
-  const { type = "linear", pooling = 0, regularization = 0, priors = "empirical" } = options;
+  const { type = "linear", pooling = 0, regularization = 0 } = options;
+  const priors = ArrayBuffer.isView(options.priors) ? Array.from(options.priors) : (options.priors ?? "empirical");
   optionOf("discriminantAnalysis()", "type", type, DA_TYPES);
   fromZeroToOne("discriminantAnalysis()", "pooling", pooling);
   fromZeroToOne("discriminantAnalysis()", "regularization", regularization);
@@ -5143,17 +5153,23 @@ class FittedNativeClassifier {
       const rule = this.steps[this.steps.length - 1].predictionRule;
       return new ClassPredictions({ ...base, labels: rule === "strict" ? s.strict.slice() : s.nearest.slice(), predictionRule: rule, ...s });
     }
-    const labels = Array.from(run((x, rows) => this.model.predict(x, rows)), (k) => this.classes[k]);
-    const probabilities = Float64Array.from(run((x, rows) => this.model.predictProba(x, rows)));
-    if (this.modelType === "knn") return new ClassPredictions({ ...base, labels, probabilities });
-    return new ClassPredictions({
-      ...base,
-      labels,
-      probabilities,
-      decision: Float64Array.from(run((x, rows) => this.model.decisionFunction(x, rows))),
-      decisionColumns: this.classes.length,
-      squaredMahalanobis: Float64Array.from(run((x, rows) => this.model.squaredMahalanobis(x, rows))),
-    });
+    // One engine pass: one neighbour search, or one set of discriminants.
+    const out = run((x, rows) => this.model.classify(x, rows));
+    try {
+      const labels = Array.from(out.labels, (k) => this.classes[k]);
+      const probabilities = Float64Array.from(out.probabilities);
+      if (this.modelType === "knn") return new ClassPredictions({ ...base, labels, probabilities });
+      return new ClassPredictions({
+        ...base,
+        labels,
+        probabilities,
+        decision: Float64Array.from(out.decision),
+        decisionColumns: this.classes.length,
+        squaredMahalanobis: Float64Array.from(out.distances),
+      });
+    } finally {
+      out.free();
+    }
   }
 
   /**
@@ -5220,9 +5236,9 @@ function neighborsOf(fitted, dataset) {
   }
 }
 
-/** How an error message names the training rows of fold `k`. */
+/** How an error message names the training rows of fold `k` (ids quoted when not plain words). */
 function foldWhat(dataset, split, foldIds, names, k) {
-  const held = dataset.ids.filter((_, i) => foldIds[i] === k);
+  const held = dataset.ids.filter((_, i) => foldIds[i] === k).map((id) => (/^[\w.-]+$/.test(id) ? id : JSON.stringify(id)));
   const numFolds = Math.max(...foldIds) + 1;
   return split.method === "groups"
     ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
@@ -5270,8 +5286,11 @@ function nativeScores(truth, labels) {
  * `predictions` (out-of-fold labels; for SIMCA also strict, nearest,
  * membership, rejected and ambiguous, in the classes of all rows), `score`
  * (pooled over all held-out rows), `foldScores` and `meanScore`, and
- * `metrics` (pooled accuracy, balancedAccuracy, mcc). A strict SIMCA label
- * null counts as wrong.
+ * `metrics` (pooled accuracy, balancedAccuracy, mcc), and `scoring` (the
+ * metric of `score`). A strict SIMCA label null counts as wrong; for SIMCA
+ * the result also counts `notAssigned`, `rejected` (no class model accepts)
+ * and `ambiguous` (several do) out of fold, and warns when most rows are
+ * not assigned.
  */
 async function crossValidateNative(template, dataset, options) {
   const scoring = classScoring(options.scoring ?? "accuracy");
@@ -5303,14 +5322,28 @@ async function crossValidateNative(template, dataset, options) {
     foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
   });
   const metrics = nativeScores(truth, labels);
+  const warnings = groupWarnings(dataset, split, foldIds, names);
+  let simcaCounts = {};
+  if (simcaParts) {
+    const notAssigned = labels.filter((l) => l === null).length;
+    const rejected = simcaParts.rejected.filter(Boolean).length;
+    const ambiguous = simcaParts.ambiguous.filter(Boolean).length;
+    simcaCounts = { notAssigned, rejected, ambiguous };
+    if (template.steps[template.steps.length - 1].predictionRule === "strict" && notAssigned > dataset.rows / 2) {
+      warnings.push(
+        `${notAssigned} of ${dataset.rows} rows are not assigned out of fold (${ambiguous} accepted by several class models, ${rejected} by none), and a strict SIMCA label that is not assigned counts as wrong. predictionRule: "mostprobable" gives the nearest class instead; evaluate(...).membershipReport, or pw.classificationReport(truth, predictions.membership, { classes }), judges every class model on its own.`,
+      );
+    }
+  }
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: groupWarnings(dataset, split, foldIds, names),
+    warnings,
     numFolds: Math.max(...foldIds) + 1,
     foldIds: Array.from(foldIds),
     scoring,
     model: template.steps[template.steps.length - 1].op,
+    ...simcaCounts,
     predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels, classes, className: dataset.className, model: template.steps[template.steps.length - 1].op, ...simcaParts }),
     score: metrics[scoring],
     foldScores: Float64Array.from(foldScores),
@@ -5432,7 +5465,7 @@ async function crossValidateNeighbors(template, dataset, options) {
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: groupWarnings(dataset, split, foldIds, names),
+    warnings: [...groupWarnings(dataset, split, foldIds, names), ...groupSpellingWarnings(dataset, names)],
     numFolds: Math.max(...foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
