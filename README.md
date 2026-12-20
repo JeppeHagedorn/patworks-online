@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 606 kB of WebAssembly (224 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1126 kB (398 kB gzipped) and 208 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep`). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; then, at opt-level "s", the baselines, smoothers, EISC, OPLEC and band features 151 kB in the extras module (51 kB gzipped) and 44 kB in the start module (14 kB gzipped; their options are read there).) |
+| How big is it? | The page starts with 606 kB of WebAssembly (224 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1129 kB (400 kB gzipped) and 208 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep`). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; then, at opt-level "s", the baselines, smoothers, EISC, OPLEC and band features 154 kB in the extras module (52 kB gzipped) and 44 kB in the start module (14 kB gzipped; their options are read there).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1583,9 +1583,11 @@ and error identifiers. They run in the extras module (crate module
 `Kernel`, `FittedLambda`, `NumBasis`, `FittedLevel`, `ActualWindow`,
 `OutputIndices`, `ReferenceSpectrum`, `FittedConstituents`, `Loadings`,
 `Alpha`, `Beta`, `PathLengths`, `OutputNames`, …), `warnings`,
-`describe()`, `dispose()`. All but SpectralBandFeatures are pipeline steps
-(`fit`, `predict`, `crossValidate`, `describe`); they make the pipeline run in
-the extras module, as the selector steps do.
+`describe()`, `dispose()`; its `warnings` are the fit's, then the last
+transform's. All but SpectralBandFeatures are pipeline steps (`fit`,
+`predict`, `crossValidate`, `describe`; a `plsda()` pipeline fits and
+predicts with them, but its `crossValidate` refuses them for now); they make
+the pipeline run in the extras module, as the selector steps do.
 
 Checked (`tools/check_smoothers.mjs`, `tests/smoothers_patworks.rs`): the 24
 SplineBaseline and ModifiedSincFilter cases of PATworks'
@@ -1598,8 +1600,9 @@ own tolerances and error identifiers, all within half of them; PATworks'
 wavelet table bit for bit. An independent NumPy/SciPy implementation from the
 papers and SciPy's own routines (`CubicSpline`, `ndimage`, `BSpline` design
 matrices with dense solves and hat matrices, `savgol_coeffs`, dense filter
-banks, `lstsq`; `tools/make_smoothers_reference.py`) agrees on 44 cases on
-beer, Raman-like and unevenly sampled spectra to at most 1 % of tolerances
+banks, `lstsq`; `tools/make_smoothers_reference.py`) agrees on 47 cases on
+beer (LOWESS also on its evenly spaced axis with an even window), Raman-like
+and unevenly sampled spectra to at most 1 % of tolerances
 of 10⁻¹² of the data scale (filters, baselines, morphology), 10⁻¹⁰ to 10⁻⁹
 (LOWESS, P-splines, EISC; 10⁻⁸ relative for OPLEC), with the same GCV and CV
 lambdas, and three venetian 5-fold PLS pipelines on beer (EISC refitted per
@@ -1612,10 +1615,13 @@ checked through the API.
 Cost (fit and transform, WebAssembly under Node on the build VM): beer's 40
 calibration rows take 1–16 ms per step (P-splines with GCV 36 ms); the
 glucose study's shape, 786 × 2729, 0.1–0.7 s, I-ModPoly 1.1 s, P-splines with
-a GCV lambda per spectrum 2 s. The extras module grows by 151 kB (51 kB
+a GCV lambda per spectrum 2 s. The extras module grows by 154 kB (52 kB
 gzipped); the start module by 44 kB (14 kB gzipped), for reading and
 resolving these steps' options there, so that a pipeline's `describe()`
-stays synchronous.
+stays synchronous and checks every option value at once, as for the other
+steps (the page does not use these steps; moving the option code to the
+extras module would need an asynchronous `describe()` or a second copy of
+the option rules in JavaScript).
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
@@ -3601,9 +3607,14 @@ identifiers. Indices and fold numbers are 0-based.
 - **Baselines, smoothers, EISC, OPLEC, band features** (`smoothers`).
   SplineBaseline's `Indices` and SIMCADerivative's `OutputIndices` are
   0-based, and an index axis `0..p-1` from the data counts as no axis
-  (PATworks' `1:p`), so widths are then in variables. In JavaScript they are
-  pipeline steps of `fit`, `predict` and `crossValidate`, but not yet of
-  `gridSearch`, `permutationTest`, `nestedValidate` or the PLS-DA searches;
+  (PATworks' `1:p`), so widths are then in variables; without an axis,
+  `FittedAxis` (GaussianSmoother, LOWESSSmoother, PSplineSmoother) is
+  `0..p-1` (PATworks' `1:p`; only differences enter the fit). In JavaScript
+  they are pipeline steps of `fit`, `predict` and `crossValidate`, but not
+  yet of `gridSearch`, `permutationTest`, `nestedValidate`, the interval
+  searches (`INVALID_OPTION`), `crossValidate` of a `plsda()` pipeline or
+  the PLS-DA searches (`INVALID_STEP`; a `plsda()` pipeline with them fits
+  and predicts);
   SpectralBandFeatures is fitted with `pw.fitStep` only (its outputs are
   band measures), its transform is a dataset on the axis 0..k-1 with the
   names in `featureNames`, and its units are the axis unit for positions
@@ -3614,13 +3625,18 @@ identifiers. Indices and fold numbers are 0-based.
   singular vectors (leading ones by PCA's routes on large data); the path
   lengths and corrected spectra do not depend on them. EISC's
   `FittedConstituents` is one row per constituent (PATworks: p × r).
-  PSplineSmoother with `Lambda=0` on a singular system (empty knot
-  segments) falls back to a dense pivoted LU, as PATworks falls back to
+  PSplineSmoother takes at most 10,000 `LambdaGrid` values (PATworks has no
+  limit; its default has 41). PSplineSmoother with `Lambda=0` on a singular
+  system (empty knot segments) falls back to a dense pivoted LU, as PATworks falls back to
   `\`: such systems give arbitrary numbers that differ between codes.
   ModifiedSincFilter with `dimension: 1` smooths across the rows it is given,
   as PATworks does, so a cross-validation smooths each held-out fold among
   itself. PATworks' warnings (OPLEC's non-positive path lengths) are in
-  `fitted.warnings`.
+  `fitted.warnings` of `pw.fitStep` (the fit's, then the last transform's).
+  In a pipeline, calibration rows that OPLEC returns as NaN stop the fit
+  (and a fold of `crossValidate`) with `NON_FINITE_OUTPUT`, whose message
+  carries PATworks' warning (PATworks warns, then the model's fit fails);
+  at `predict` such rows predict NaN, without a warning.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a

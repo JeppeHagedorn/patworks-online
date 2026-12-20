@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 62 not yet scheduled, 11 planned, 48 not planned for the browser, 25 later, 78 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 62 not yet scheduled, 11 planned, 48 not planned for the browser, 25 later, 77 ported, 20 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -71,7 +71,7 @@ Summary: 62 not yet scheduled, 11 planned, 48 not planned for the browser, 25 la
 | `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `SIMCADerivative` | ported | medium | easy |  |
 | `SNIPBaseline` | ported | medium | easy |  |
-| `SpectralBandFeatures` | ported | medium | easy | pw.fitStep only (not a pipeline step); no intensity units |
+| `SpectralBandFeatures` | partly ported | medium | easy | pw.fitStep only: not a pipeline step (PATworks' is a Pipeline transformer); no intensity units, so no FeatureUnits on the output and no BandUnits check (mixed units in a band) |
 | `SplineBaseline` | ported | low | easy | Indices 0-based |
 | `SubsetSNV` | not yet scheduled | medium | easy |  |
 | `TopHatBaseline` | ported | low | easy |  |
