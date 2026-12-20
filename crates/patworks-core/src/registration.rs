@@ -64,6 +64,51 @@ pub(crate) fn interp_linear(axis: &[f64], values: &[f64], q: f64) -> f64 {
     values[lo] + t * (values[hi] - values[lo])
 }
 
+/// [`interp_linear`] at every point of `queries`, into `out`: the same
+/// numbers, found by walking the axis when the queries are monotone (as an
+/// output axis plus a shift is) instead of a binary search per point.
+pub(crate) fn interp_linear_many(axis: &[f64], values: &[f64], queries: &[f64], out: &mut [f64]) {
+    let n = axis.len();
+    let ascending = queries.windows(2).all(|w| w[1] >= w[0]);
+    let descending = !ascending && queries.windows(2).all(|w| w[1] <= w[0]);
+    if n < 2 || !(ascending || descending) {
+        for (o, &q) in out.iter_mut().zip(queries) {
+            *o = interp_linear(axis, values, q);
+        }
+        return;
+    }
+    // lo: the largest index with axis[lo] <= q, at most n - 2 (interp_linear's interval).
+    let at = |lo: usize, q: f64| -> f64 {
+        let (x0, x1) = (axis[lo], axis[lo + 1]);
+        if q == x0 {
+            values[lo]
+        } else if q == x1 {
+            values[lo + 1]
+        } else {
+            let t = (q - x0) / (x1 - x0);
+            values[lo] + t * (values[lo + 1] - values[lo])
+        }
+    };
+    let inside = |q: f64| q >= axis[0] && q <= axis[n - 1];
+    let mut lo = 0usize;
+    let order: Box<dyn Iterator<Item = usize>> = if ascending {
+        Box::new(0..queries.len())
+    } else {
+        Box::new((0..queries.len()).rev())
+    };
+    for k in order {
+        let q = queries[k];
+        if !inside(q) {
+            out[k] = f64::NAN;
+            continue;
+        }
+        while lo + 2 < n && axis[lo + 1] <= q {
+            lo += 1;
+        }
+        out[k] = at(lo, q);
+    }
+}
+
 /// MATLAB `fminbnd(f, ax, bx, optimset('TolX', tol))`: the minimiser and
 /// its value.
 pub(crate) fn fminbnd(
@@ -380,10 +425,14 @@ impl SpectralRegistration {
             let values: Vec<f64> = order.iter().map(|&j| x.get(row, j)).collect();
             unit_profile(&values)?;
             let read = |shift: f64| -> Vec<f64> {
-                self.output_axis
+                let queries: Vec<f64> = self
+                    .output_axis
                     .iter()
-                    .map(|&a| interp_linear(&axis, &values, inside(a + shift)))
-                    .collect()
+                    .map(|&a| inside(a + shift))
+                    .collect();
+                let mut out = vec![0.0; queries.len()];
+                interp_linear_many(&axis, &values, &queries, &mut out);
+                out
             };
             let mut objective = |shift: f64| -> Result<f64> {
                 let profile = unit_profile(&read(shift))?;
@@ -780,14 +829,20 @@ impl PiecewiseRegistration {
                 .zip(&self.reference_positions)
                 .map(|(p, r)| p - r)
                 .collect();
-            let target = output.row_mut(row);
-            for (t, (&q, &out_axis)) in target
-                .iter_mut()
-                .zip(interpolation_axis.iter().zip(&self.output_axis))
-            {
-                let d = interp_linear(&self.reference_positions, &displacement, q);
-                *t = interp_linear(&axis, &spectrum, out_axis + d);
-            }
+            let mut shifts = vec![0.0; n_out];
+            interp_linear_many(
+                &self.reference_positions,
+                &displacement,
+                &interpolation_axis,
+                &mut shifts,
+            );
+            let queries: Vec<f64> = self
+                .output_axis
+                .iter()
+                .zip(&shifts)
+                .map(|(a, d)| a + d)
+                .collect();
+            interp_linear_many(&axis, &spectrum, &queries, output.row_mut(row));
         }
         Ok(PiecewiseRegistered {
             output,

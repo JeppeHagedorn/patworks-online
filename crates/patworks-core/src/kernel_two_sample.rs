@@ -112,7 +112,7 @@ fn pair_distances(x: &Mat) -> Result<(Vec<f64>, Vec<f64>)> {
     }
     xc.data.iter_mut().for_each(|v| *v /= max_abs);
     let sq: Vec<f64> = (0..n)
-        .map(|i| xc.row(i).iter().map(|v| v * v).sum())
+        .map(|i| crate::matrix::dot(xc.row(i), xc.row(i)))
         .collect();
     let range = || {
         invalid(
@@ -126,7 +126,7 @@ fn pair_distances(x: &Mat) -> Result<(Vec<f64>, Vec<f64>)> {
     let mut d = vec![0.0; n * n];
     for i in 0..n {
         for j in i + 1..n {
-            let gram: f64 = xc.row(i).iter().zip(xc.row(j)).map(|(a, b)| a * b).sum();
+            let gram = crate::matrix::dot(xc.row(i), xc.row(j));
             let d2 = (sq[i] + sq[j] - 2.0 * gram).max(0.0);
             let value = if d2 <= 1e-11 * (sq[i] + sq[j]) {
                 // Cancellation-prone: the exact difference.
