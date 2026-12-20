@@ -437,3 +437,64 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 //   pw.datasets.fromSPC({ name: "run1.spc", bytes: files["run1.spc"] })
 //   pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "a" })
 ```
+
+## Augmentation, design of experiments, ASCA, multiway PCA, FeatureSchema
+
+- Three seeded, perturbed copies of every calibration beer (noise and scatter), each with its own id and grouped with its original; the model refitted on the 160 rows.
+- A 2 × 2 factorial run twice with an exact interaction model, the Student-t interval of a straight-line fit (PATworks' own test case) and candidates ranked by desirability.
+- ASCA of eight beers under a made-up Lot × Day design, MultiwayPCA of the calibration spectra read as a batch array, and FeatureSchema putting reversed columns back (or refusing them).
+
+<!-- expect: augmented: 160 rows \(C1, C1~aug1, \.\.\., C40~aug3\), grouped by origin -->
+<!-- expect: calibration only 0\.7922, augmented 0\.\d{4} -->
+<!-- expect: rng default; rand: 0\.8147236863931789 -->
+<!-- expect: Temperature:pH: 2 3 -4 5 \(expect 2 3 -4 5\), DFE 4 -->
+<!-- expect: 95 % mean interval -0\.3882 to 2\.3882 -->
+<!-- expect: ASCA shares sum to 100\.000000 % -->
+<!-- expect: reorder: restored exactly true -->
+<!-- expect: strict: AXIS_MISMATCH \(patworks:io:FeatureAxis\) -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const A = pw.augmentation;
+
+// 1) Augmentation: 3 perturbed copies of every calibration beer (seeded: the same numbers every run)
+const bigger = await A.augment(cal, [A.addNoise({ scale: 0.002, seed: 1 }), A.scatterShift({ multiplicativeScale: 0.02, additiveScale: 0.005, seed: 2 })], { copies: 3 });
+print(`augmented: ${bigger.rows} rows (${bigger.ids[0]}, ${bigger.ids[40]}, ..., ${bigger.ids[159]}), grouped by ${bigger.groupName}`);
+const rmsep = async (d) => (await pw.evaluate(test, await (await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(d)).predict(test))).rmse.toFixed(4);
+print(`SNV + PLS4 RMSEP: calibration only ${await rmsep(cal)}, augmented ${await rmsep(bigger)}`);
+const s = A.randomState(0);
+print(`rng default; rand: ${(await s.uniform(0, 1, 1))[0]} (expect 0.8147236863931789, MATLAB's)`);
+
+// 2) A designed experiment: 2 x 2 factorial, twice; an exact interaction model; candidates ranked by desirability
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const runs = { Temperature: [20, 80, 20, 80, 20, 80, 20, 80], pH: [4, 4, 8, 8, 4, 4, 8, 8] };
+const y = factors.encode(runs).map(({ Temperature: a, pH: b }) => 2 + 3 * a - 4 * b + 5 * a * b);
+const rsm = await pw.doe.fitResponseSurface(factors, runs, y, { model: "interactions" });
+print(`${rsm.termNames.join(", ")}: ${Array.from(rsm.coefficients.X, (v) => +v.toFixed(6)).join(" ")} (expect 2 3 -4 5), DFE ${rsm.dfe}`);
+const dose = await pw.doe.fitResponseSurface(pw.doe.factorSchema("Dose"), { Dose: [-1, -1, 0, 0, 1, 1] }, [-2, 0, 0, 2, 2, 4]);
+const at0 = await dose.predict([{ Dose: 0 }]);
+print(`Dose 0: ${at0.prediction.X[0].toFixed(4)}, 95 % mean interval ${at0.lower.X[0].toFixed(4)} to ${at0.upper.X[0].toFixed(4)} (expect -0.3882 to 2.3882, t = ${at0.details.criticalValue.toFixed(4)})`);
+const candidates = [];
+for (let t = 20; t <= 80; t += 10) for (let ph = 4; ph <= 8; ph += 1) candidates.push({ Temperature: t, pH: ph });
+const best = await pw.doe.optimizeCandidates(rsm, candidates, { goals: "maximize", bounds: [[-10, 10]], topK: 3 });
+table(best.physicalRuns.map((r, k) => ({ ...r, predicted: +best.prediction.X[k].toFixed(3), desirability: +best.desirability[k].toFixed(3) })));
+
+// 3) ASCA of eight test beers under a made-up 2 x 2 design (Lot x Day, 2 replicates)
+const asca = await pw.doe.asca(test.take([0, 1, 2, 3, 4, 5, 6, 7]), { Lot: ["a", "a", "a", "a", "b", "b", "b", "b"], Day: [1, 1, 2, 2, 1, 1, 2, 2] });
+table(asca.summary.map((e) => ({ effect: e.name, df: e.df, "share %": +(100 * e.fractionOfTotal).toFixed(2), components: e.numComponents })));
+print(`ASCA shares sum to ${(100 * asca.summary.reduce((t, e) => t + e.fractionOfTotal, 0)).toFixed(6)} %`);
+
+// 4) MultiwayPCA: the 40 calibration spectra as 10 "batches" x 4 "times" x 926 wavelengths
+const mpca = await pw.multiwayPCA({ numComponents: 2 }).fit({ data: cal.X, shape: [10, 4, 926] });
+print(`MultiwayPCA: ${mpca.loadings.rows} unfolded variables, explained ${Array.from(mpca.explainedVarianceRatio, (v) => (100 * v).toFixed(2)).join(" % and ")} %`);
+
+// 5) FeatureSchema: spectra arriving with the axis reversed are put back, or refused
+const fs = await pw.featureSchema({ alignment: "reorder" }).fit(cal);
+const p = test.cols;
+const reversed = new pw.Dataset({ ...test, axis: test.axis.slice().reverse(), X: test.X.map((_, k) => test.X[k - (k % p) + p - 1 - (k % p)]) });
+const back = await fs.transform(reversed);
+print(`reorder: restored exactly ${back.X.every((v, k) => v === test.X[k])}`);
+try { await (await pw.featureSchema().fit(cal)).transform(reversed); } catch (e) { print(`strict: ${e.code} (${e.details.id})`); }
+```

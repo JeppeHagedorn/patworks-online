@@ -85,6 +85,8 @@ jobs:
         run: node tools/check_plsfam.mjs
       - name: Process monitoring against its references
         run: node tools/check_monitoring.mjs
+      - name: Augmentation, multiway PCA, design of experiments and FeatureSchema against their references
+        run: node tools/check_augment.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script
