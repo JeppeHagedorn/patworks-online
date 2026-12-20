@@ -44,9 +44,13 @@
 //! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
+//! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
+//! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
+//! | [`doe`]   | `+patworks/+doe/{modelMatrix,diagnostics,ResponseSurfaceModel,desirability,asca}.m` |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 
 pub mod align;
+pub mod augment;
 pub mod banded;
 pub mod baselines;
 pub mod batch_monitor;
@@ -54,6 +58,7 @@ pub mod bias_correction;
 pub mod class_metrics;
 pub mod control_chart;
 pub mod cv;
+pub mod doe;
 pub mod error;
 pub mod feature_selection;
 pub mod fold_pls_selector;
@@ -71,6 +76,7 @@ pub mod mbsd;
 pub mod metrics;
 pub mod mlr;
 pub mod mt19937;
+pub mod multiway;
 pub mod outliers;
 pub mod pca;
 pub mod pcr;

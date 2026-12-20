@@ -354,6 +354,30 @@ fn pchip_end(h1: f64, h2: f64, del1: f64, del2: f64) -> f64 {
     }
 }
 
+// ---- augmentation (patworks.augmentation.FractionalShift): MATLAB
+// `spline(x, y, q)` at points inside the knots, in any order.
+
+/// MATLAB `spline(x, y, q)` (not-a-knot) for ascending knots `x` (at least
+/// two) and query points `q` with `x[0] <= q <= x[n-1]`, in any order. A
+/// point outside the knots is evaluated on the end piece (as `ppval`
+/// extrapolates).
+pub fn spline_at(x: &[f64], y: &[f64], q: &[f64]) -> Vec<f64> {
+    let n = x.len();
+    debug_assert!(n >= 2 && y.len() == n);
+    let d = spline_slopes(x, y);
+    q.iter()
+        .map(|&v| {
+            let k = x.partition_point(|&knot| knot <= v).clamp(1, n - 1) - 1;
+            let h = x[k + 1] - x[k];
+            let t = v - x[k];
+            let delta = (y[k + 1] - y[k]) / h;
+            let c2 = (3.0 * delta - 2.0 * d[k] - d[k + 1]) / h;
+            let c3 = (d[k] - 2.0 * delta + d[k + 1]) / (h * h);
+            ((c3 * t + c2) * t + d[k]) * t + y[k]
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -19,6 +19,8 @@
     allow(dead_code, unused_imports)
 )]
 
+#[cfg(feature = "extra")]
+mod augment;
 mod classification;
 #[cfg(feature = "extra")]
 mod diagnostics;
