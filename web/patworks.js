@@ -3480,7 +3480,7 @@ class FittedAugmenter {
   /**
    * A perturbed copy with new random values (the stream advances): a
    * dataset gives a dataset with the same rows, ids and references (its
-   * source records the augmenter); a matrix a matrix.
+   * source.augmentation.steps records the augmenter); a matrix a matrix.
    */
   transform(...args) {
     const run = async (data) => {
@@ -3489,7 +3489,8 @@ class FittedAugmenter {
       const X = Float64Array.from(this.#stream._draw((words) => xengine().augmentTransform(this.#json, m.X, m.rows, m.cols, words)));
       if (!(data instanceof Dataset)) return { X, rows: m.rows, cols: m.cols };
       const step = { op: this.op, ...this.options, seed: this.seed instanceof RandomState ? "randomState" : this.seed };
-      return new Dataset({ ...data, X, source: { ...(data.source ?? {}), augmentation: [...(data.source?.augmentation ?? []), step] } });
+      const before = data.source?.augmentation;
+      return new Dataset({ ...data, X, source: { ...(data.source ?? {}), augmentation: { ...(before ?? {}), steps: [...(before?.steps ?? []), step] } } });
     };
     return viaExtras(run, this, args);
   }
@@ -3511,8 +3512,9 @@ const augmenter = (op) => (options = {}) => new AugmenterTemplate(op, options);
  * once on `dataset`). Copy k of row "C1" is "C1~aug<k>" (idSuffix "~aug"),
  * with C1's reference value, role, class and group; without groups, rows
  * are grouped by their original (groupName "origin") unless groupByOrigin
- * is false. source.augmentation records the augmenters, the copies and
- * each row's original id.
+ * is false. source.augmentation records the augmenters (steps), the copies
+ * and each row's original id (origins); an earlier record is kept in
+ * previous.
  */
 async function augmentDataset(dataset, augmenters, options = {}) {
   checkDataset(dataset, "augment()");
@@ -3551,7 +3553,14 @@ async function augmentDataset(dataset, augmenters, options = {}) {
     classes: repeat(dataset.classes),
     source: {
       ...(dataset.source ?? {}),
-      augmentation: { steps: fitted.map((f) => f.describe()), copies: o.copies, keepOriginal: o.keepOriginal, idSuffix: o.idSuffix, origins },
+      augmentation: {
+        steps: fitted.map((f) => f.describe()),
+        copies: o.copies,
+        keepOriginal: o.keepOriginal,
+        idSuffix: o.idSuffix,
+        origins,
+        ...(dataset.source?.augmentation ? { previous: dataset.source.augmentation } : {}),
+      },
     },
   });
 }

@@ -1732,7 +1732,7 @@ const scatter = pw.augmentation.scatterShift({ multiplicativeScale: 0.02, additi
 const bigger = await pw.augmentation.augment(cal, [noise, scatter], { copies: 3 });  // 40 -> 160 rows: "C1", ..., "C1~aug1", ...
 const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(bigger);
 const fitted = await noise.fit(cal);                  // or one augmenter on its own
-const noisy = await fitted.transform(cal);            // same ids; source.augmentation records it
+const noisy = await fitted.transform(cal);            // same ids; source.augmentation.steps records it
 fitted.getRandomState();                              // { generator: "mt19937ar", state, spare }
 
 // Batch data (batch x variable x time), each batch unfolded to one row
