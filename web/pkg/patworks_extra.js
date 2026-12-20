@@ -4470,6 +4470,438 @@ export class PreparedCvRun {
     }
 }
 
+const RegressorModelFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_regressormodel_free(ptr >>> 0, 1));
+/**
+ * A fitted regressor of this group.
+ */
+export class RegressorModel {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(RegressorModel.prototype);
+        obj.__wbg_ptr = ptr;
+        RegressorModelFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        RegressorModelFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_regressormodel_free(ptr, 0);
+    }
+    /**
+     * DomainInvariantPLS on source rows (with responses) and target rows.
+     * @param {Float64Array} source
+     * @param {Float64Array} y
+     * @param {number} source_rows
+     * @param {number} cols
+     * @param {Float64Array} target
+     * @param {number} target_rows
+     * @param {number} components
+     * @param {number} regularization
+     * @returns {RegressorModel}
+     */
+    static fitDiPls(source, y, source_rows, cols, target, target_rows, components, regularization) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(source, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArrayF64ToWasm0(target, wasm.__wbindgen_export_1);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.regressormodel_fitDiPls(retptr, ptr0, len0, ptr1, len1, source_rows, cols, ptr2, len2, target_rows, components, regularization);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return RegressorModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * LocallyWeightedPLS; `neighbors` and `localization` may be Infinity,
+     * `global_components` NaN is "as components".
+     * @param {Float64Array} x
+     * @param {Float64Array} y
+     * @param {number} rows
+     * @param {number} cols
+     * @param {number} components
+     * @param {number} neighbors
+     * @param {number} localization
+     * @param {string} distance_space
+     * @param {string} distance
+     * @param {number} global_components
+     * @param {boolean} scale
+     * @returns {RegressorModel}
+     */
+    static fitLwPls(x, y, rows, cols, components, neighbors, localization, distance_space, distance, global_components, scale) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(distance_space, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(distance, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.regressormodel_fitLwPls(retptr, ptr0, len0, ptr1, len1, rows, cols, components, neighbors, localization, ptr2, len2, ptr3, len3, global_components, scale);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return RegressorModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * SPORT: each view's contribution, row-major rows x views.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {Float64Array}
+     */
+    contributions(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.regressormodel_contributions(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * LocallyWeightedPLS: predictions with the neighbours (0-based), their
+     * weights, the effective number of neighbours and the components used.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {string}
+     */
+    localDetails(x, rows) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.regressormodel_localDetails(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr2 = r0;
+            var len2 = r1;
+            if (r3) {
+                ptr2 = 0; len2 = 0;
+                throw takeObject(r2);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * KernelPLS; `kernel_scale` NaN is "auto".
+     * @param {Float64Array} x
+     * @param {Float64Array} y
+     * @param {number} rows
+     * @param {number} cols
+     * @param {number} components
+     * @param {string} kernel
+     * @param {number} kernel_scale
+     * @param {number} degree_value
+     * @param {number} offset
+     * @param {boolean} scale
+     * @returns {RegressorModel}
+     */
+    static fitKernelPls(x, y, rows, cols, components, kernel, kernel_scale, degree_value, offset, scale) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(kernel, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.regressormodel_fitKernelPls(retptr, ptr0, len0, ptr1, len1, rows, cols, components, ptr2, len2, kernel_scale, degree_value, offset, scale);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return RegressorModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * DomainInvariantPLS: predictions centred on the target (or source) mean.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {boolean} target
+     * @returns {Float64Array}
+     */
+    predictDomain(x, rows, target) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.regressormodel_predictDomain(retptr, this.__wbg_ptr, ptr0, len0, rows, target);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The fitted model's properties as JSON (PATworks' names, camelCase).
+     * @returns {string}
+     */
+    details() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.regressormodel_details(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * SBC on noise spectra (no responses).
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} cols
+     * @param {Float64Array} analyte_spectrum
+     * @param {number} num_noise_components
+     * @param {number} regularization
+     * @param {boolean} center
+     * @param {boolean} scale
+     * @param {number} concentration_offset
+     * @returns {RegressorModel}
+     */
+    static fitSbc(x, rows, cols, analyte_spectrum, num_noise_components, regularization, center, scale, concentration_offset) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(analyte_spectrum, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.regressormodel_fitSbc(retptr, ptr0, len0, rows, cols, ptr1, len1, num_noise_components, regularization, center, scale, concentration_offset);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return RegressorModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Predictions for row-major rows of the fitted width.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {Float64Array}
+     */
+    predict(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.regressormodel_predict(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * HuberPLS on rows x cols spectra and one response.
+     * @param {Float64Array} x
+     * @param {Float64Array} y
+     * @param {number} rows
+     * @param {number} cols
+     * @param {number} components
+     * @param {boolean} scale
+     * @param {number} tuning_constant
+     * @param {number} max_iterations
+     * @param {number} tolerance
+     * @returns {RegressorModel}
+     */
+    static fitHuber(x, y, rows, cols, components, scale, tuning_constant, max_iterations, tolerance) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.regressormodel_fitHuber(retptr, ptr0, len0, ptr1, len1, rows, cols, components, scale, tuning_constant, max_iterations, tolerance);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return RegressorModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * LSSVM; `kernel_scale` NaN is "auto".
+     * @param {Float64Array} x
+     * @param {Float64Array} y
+     * @param {number} rows
+     * @param {number} cols
+     * @param {number} gamma
+     * @param {string} kernel
+     * @param {number} kernel_scale
+     * @param {number} degree_value
+     * @param {number} coef0
+     * @param {boolean} scale
+     * @param {number} cache_size_mb
+     * @returns {RegressorModel}
+     */
+    static fitLssvm(x, y, rows, cols, gamma, kernel, kernel_scale, degree_value, coef0, scale, cache_size_mb) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(kernel, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.regressormodel_fitLssvm(retptr, ptr0, len0, ptr1, len1, rows, cols, gamma, ptr2, len2, kernel_scale, degree_value, coef0, scale, cache_size_mb);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return RegressorModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * SPORT: `views_json` is a JSON list with, per view, null (the raw
+     * spectra) or a list of preprocessing steps; `axis` the spectra's axis
+     * (empty: none).
+     * @param {Float64Array} x
+     * @param {Float64Array} y
+     * @param {number} rows
+     * @param {number} cols
+     * @param {Float64Array} axis
+     * @param {string} views_json
+     * @param {Float64Array} components
+     * @returns {RegressorModel}
+     */
+    static fitSport(x, y, rows, cols, axis, views_json, components) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(views_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len3 = WASM_VECTOR_LEN;
+            const ptr4 = passArrayF64ToWasm0(components, wasm.__wbindgen_export_1);
+            const len4 = WASM_VECTOR_LEN;
+            wasm.regressormodel_fitSport(retptr, ptr0, len0, ptr1, len1, rows, cols, ptr2, len2, ptr3, len3, ptr4, len4);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return RegressorModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Scores of new rows (HuberPLS, KernelPLS), row-major rows x components.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {Float64Array}
+     */
+    transform(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.regressormodel_transform(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
 const SelectionOutputFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_selectionoutput_free(ptr >>> 0, 1));

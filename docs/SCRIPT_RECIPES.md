@@ -437,3 +437,62 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 //   pw.datasets.fromSPC({ name: "run1.spc", bytes: files["run1.spc"] })
 //   pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "a" })
 ```
+
+## More regressors: HuberPLS, KernelPLS, LS-SVM, LW-PLS, SPORT, di-PLS, ensembles
+
+- Five of the newer models as the model of an SNV pipeline, cross-validated (each refitted on every training fold) and tested. A linear-kernel KernelPLS is PLS, so it must give PLS(4)'s RMSEP 0.7922.
+- SPORT on the raw spectra and then on what SNV adds, with each view's contribution to one prediction.
+- Domain-invariant PLS: the test spectra as if measured on another instrument (multiplied by 1.03, plus 0.02), given to di-PLS without their references; plain PLS cannot predict them.
+- An ensemble of SNV + PLS(4) and SNV + LS-SVM weighted by out-of-fold errors, cross-validated as one model.
+
+SBC (an analyte spectrum and noise spectra) and the multi-block regressor (blocks matched by sample id) are in README "More regressors".
+
+<!-- expect: KernelPLS\(4, linear\) = PLS\(4\): RMSEP 0\.7922 \(expect 0\.7922\) -->
+<!-- expect: SPORT RMSEP 0\.6730 -->
+<!-- expect: shifted test, PLS\(3\): RMSEP 12\.9091; di-PLS\(3\): 1\.2576 -->
+<!-- expect: ensemble weights 0\.746,0\.254; RMSECV 1\.1630, RMSEP 0\.9444 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+
+// 1) Pipeline models after SNV: 5-fold venetian RMSECV (refitted per fold) and test RMSEP
+const models = {
+  "PLS(4)": pw.pls({ components: 4 }),
+  "HuberPLS(4)": pw.huberPls({ components: 4 }),
+  "KernelPLS(4, linear)": pw.kernelPls({ components: 4, kernel: "linear" }),
+  "KernelPLS(6, rbf)": pw.kernelPls({ components: 6, kernel: "rbf" }),
+  "LS-SVM(rbf, gamma 1000)": pw.lssvm({ gamma: 1000 }),
+  "LW-PLS(3, 20 neighbours)": pw.locallyWeightedPls({ components: 3, numNeighbors: 20, localization: 0.5 }),
+};
+const rows = [];
+for (const [name, model] of Object.entries(models)) {
+  const tpl = pw.pipeline(pw.snv(), model);
+  const cv = await pw.crossValidate(tpl, cal, { method: "venetian", folds: 5 });
+  const fitted = await tpl.fit(cal);
+  const rmsep = (await pw.evaluate(test, await fitted.predict(test))).rmse;
+  rows.push({ model: name, RMSECV: cv.rmse.toFixed(4), RMSEP: rmsep.toFixed(4) });
+  fitted.dispose();
+}
+table(rows);
+print(`KernelPLS(4, linear) = PLS(4): RMSEP ${rows[2].RMSEP} (expect 0.7922)`);
+
+// 2) SPORT: raw spectra, then what SNV adds; each view's share of the prediction
+const sport = await pw.pipeline(pw.sport({ views: [[], [pw.snv()]], components: [2, 2] })).fit(cal);
+const parts = await sport.contributions(test);
+print(`SPORT RMSEP ${(await pw.evaluate(test, await sport.predict(test))).rmse.toFixed(4)}; T1: mean ${parts.intercept.toFixed(2)} + raw ${parts.values[0].toFixed(2)} + SNV ${parts.values[1].toFixed(2)}`);
+
+// 3) di-PLS: the test spectra as another instrument (x 1.03 + 0.02), unlabelled
+const shifted = (d) => new pw.Dataset({ ...d, X: Float64Array.from(d.X, (v) => v * 1.03 + 0.02) });
+const target = shifted(test);
+const plain = await pw.pipeline(pw.pls({ components: 3 })).fit(cal);
+const dipls = await pw.domainInvariantPls({ components: 3, regularization: 5 }).fit(cal, target);
+print(`shifted test, PLS(3): RMSEP ${(await pw.evaluate(test, await plain.predict(target))).rmse.toFixed(4)}; di-PLS(3): ${(await pw.evaluate(test, await dipls.predict(target))).rmse.toFixed(4)}`);
+
+// 4) A CV-weighted ensemble of two pipelines, cross-validated as one model
+const ens = pw.predictionEnsemble([pw.pipeline(pw.snv(), pw.pls({ components: 4 })), pw.pipeline(pw.snv(), pw.lssvm({ gamma: 1000 }))], { cvWeighting: true });
+const fe = await ens.fit(cal);
+const ecv = await pw.crossValidate(ens, cal, { method: "venetian", folds: 5 });
+print(`ensemble weights ${Array.from(fe.memberWeights, (w) => w.toFixed(3))}; RMSECV ${ecv.rmse.toFixed(4)}, RMSEP ${(await pw.evaluate(test, await fe.predict(test))).rmse.toFixed(4)}`);
+```

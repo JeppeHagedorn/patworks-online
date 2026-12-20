@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 65 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 68 not yet scheduled, 12 planned, 48 not planned for the browser, 22 later, 71 ported, 22 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -109,25 +109,25 @@ Summary: 73 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `ConsistencyRegressor` | not planned for the browser | low | moderate | optimiser- or MCMC-heavy research methods with no parity. |
 | `correctBias` | ported | high | easy | `pw.correctBias(model, dataset, options)` |
-| `DomainInvariantPLS` | not yet scheduled | medium | moderate |  |
+| `DomainInvariantPLS` | ported | medium | moderate | `pw.domainInvariantPls({ components, regularization, preprocessing }).fit(source, target)`: labelled source and unlabelled target datasets; predictions centred on the target (default) or source mean; one response; no Metadata/persistence |
 | `GaussianProcess` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
-| `HuberPLS` | later | medium | easy |  |
-| `KernelPLS` | not yet scheduled | low | easy |  |
+| `HuberPLS` | ported | medium | easy | pipeline model `pw.huberPls()` (fit, predict, transform, crossValidate refitting every fold); TuningConstant (Inf = PLS), MaxIterations, Tolerance, Scale; training weights and convergence in `details` |
+| `KernelPLS` | partly ported | low | easy | pipeline model `pw.kernelPls()`; rbf, polynomial and linear kernels, KernelScale auto or fixed, Degree, Offset, Scale; transform gives the scores; missing: several responses (PATworks takes a response matrix; datasets carry one) |
 | `KNN` | planned, batch 7 | low | easy | Identification and mixture analysis |
-| `LocallyWeightedPLS` | later | medium | easy |  |
-| `LSSVM` | later | medium | easy |  |
+| `LocallyWeightedPLS` | partly ported | medium | easy | pipeline model `pw.locallyWeightedPls()`; NumNeighbors, Localization, DistanceSpace scores/x, Euclidean or Mahalanobis, NumGlobalComponents, Scale; `localDetails()` gives neighbours and weights; missing: several responses (PATworks takes a response matrix; datasets carry one) |
+| `LSSVM` | partly ported | medium | easy | pipeline model `pw.lssvm()`; linear, rbf, polynomial and sigmoid kernels, Gamma, KernelScale, Degree, Coef0, Scale; closed-form leave-one-out residuals; missing: several responses (PATworks takes a response matrix; datasets carry one) |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `MultiBlockRegressor` | not yet scheduled | medium | easy |  |
+| `MultiBlockRegressor` | ported | medium | easy | `pw.multiBlockRegressor({ estimator, preprocessing, join, blockScaling }).fit(blocks, { y, sampleIds })`: named blocks matched by sample id, strict or inner join, per-block preprocessing, unit-variance block scaling, any model step or pipeline as estimator; no Metadata functions |
 | `PACLS` | planned, batch 7 | medium | easy | Identification and mixture analysis |
 | `PairedBarlowRegressor` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
-| `PredictionEnsemble` | not yet scheduled | low | easy |  |
+| `PredictionEnsemble` | ported | low | easy | `pw.predictionEnsemble(members, { method, weights, cvWeighting, numWeightFolds, seed, groups })`; mean, fixed weights, CV weights (1/MSE), median; crossValidate refits it per fold; CV-weight folds are this port's shuffled k-fold (not MATLAB's stream) |
 | `PredictorEnvelope` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `RobustPLS` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |
-| `SBC` | later | medium | easy |  |
+| `SBC` | ported | medium | easy | `pw.sbc({ analyteSpectrum, numNoiseComponents, regularization, center, scale, concentrationOffset }).fit(noise)`; coefficients, unit response, noise SD, noise eigenvalues and rank in `details`; fit takes no responses, so `NoiseCalibrationOnly` cannot arise; no `diagnostics`/`score` (use `pw.evaluate`) |
 | `SplitConformalRegressor` | not yet scheduled | medium | easy |  |
-| `SPORT` | not yet scheduled | medium | easy |  |
+| `SPORT` | ported | medium | easy | pipeline model `pw.sport({ views, components })`: views are lists of unsupervised preprocessing steps; per-view contributions; no selector steps inside views |
 | `SVR` | not planned for the browser | low | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
 
 ## classification

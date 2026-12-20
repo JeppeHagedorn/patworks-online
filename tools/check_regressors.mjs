@@ -1,0 +1,563 @@
+#!/usr/bin/env node
+// The wave-7 regressors through the built WebAssembly modules and the
+// public API (web/patworks.js): huberPls, kernelPls, locallyWeightedPls,
+// lssvm and sport as pipeline models (fit, predict, crossValidate refitting
+// every fold), and sbc, domainInvariantPls, multiBlockRegressor and
+// predictionEnsemble.
+//
+//   node tools/check_regressors.mjs
+//
+// References: crates/patworks-core/tests/fixtures/regressors_patworks.json
+// (the cases of PATworks' MATLAB tests, tools/extract_regressors_fixtures.py,
+// with PATworks' own tolerances) and regressors_reference.json (an
+// independent NumPy/SciPy recomputation on beer,
+// tools/make_regressors_reference.py). Limits against NumPy, relative to
+// max(1, |value|): 1e-9 for PLS-based and kernel models (other algorithms
+// that agree to rounding; observed values are printed), 1e-8 for HuberPLS
+// (weights settle at 1e-6, both stop at the same pass) and SBC, 1e-7 for
+// di-PLS (full 926-dimensional eigenproblem in NumPy, the 60-dimensional
+// row span here). With local-data/glucose (tools/convert_glucose.py) it
+// also times fits at the glucose study's shape. Exits non-zero when a check
+// fails.
+
+import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const pw = await import(new URL("../web/patworks.js", import.meta.url));
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
+const upstream = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/regressors_patworks.json", "utf8"));
+const reference = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/regressors_reference.json", "utf8"));
+const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")));
+const cal = beer.role("calibration");
+const test = beer.role("test");
+
+let failures = 0;
+const absWorst = (a, b) => {
+  if (a.length !== b.length) return Infinity;
+  let w = 0;
+  for (let i = 0; i < a.length; i++) w = Math.max(w, Math.abs(a[i] - b[i]));
+  return w;
+};
+const relWorst = (a, b) => {
+  if (a.length !== b.length) return Infinity;
+  let w = 0;
+  for (let i = 0; i < a.length; i++) w = Math.max(w, Math.abs(a[i] - b[i]) / Math.max(1, Math.abs(b[i])));
+  return w;
+};
+const check = (what, observed, limit) => {
+  const ok = observed <= limit;
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what.padEnd(70)} ${observed.toExponential(2)}  (limit ${limit.toExponential(0)})`);
+};
+const truth = (what, ok, detail = "") => {
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${detail}`}`);
+};
+const expectError = async (id, run) => {
+  try {
+    await run();
+    return `no error (expected ${id})`;
+  } catch (error) {
+    return error.details?.id === id ? 0 : `${error.code} ${error.details?.id}: ${error.message}`;
+  }
+};
+const typed = (what, outcome) => truth(what, outcome === 0, outcome);
+const datasetOf = (X, y, name = "fixture", prefix = "R") => {
+  const n = X.length;
+  const p = X[0].length;
+  return new pw.Dataset({
+    name, axis: Float64Array.from({ length: p }, (_, j) => j), axisName: "variable", axisUnit: "index",
+    responseName: "y", responseUnit: "", X: Float64Array.from(X.flat()), y: y ? Float64Array.from(y) : new Float64Array(n).fill(NaN),
+    ids: Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`), roles: Array(n).fill("calibration"),
+    sourceRows: Array.from({ length: n }, (_, i) => i), source: {},
+  });
+};
+const fitPredict = async (template, train, data) => {
+  const fitted = await template.fit(train);
+  const values = (await fitted.predict(data)).values;
+  fitted.dispose();
+  return { values };
+};
+const r2 = (y, f) => {
+  const m = y.reduce((t, v) => t + v, 0) / y.length;
+  let res = 0;
+  let tot = 0;
+  y.forEach((v, i) => {
+    res += (v - f[i]) ** 2;
+    tot += (v - m) ** 2;
+  });
+  return 1 - res / tot;
+};
+const plsPredict = async (X, y, Xnew, { components, scale = false }) => {
+  const { values } = await fitPredict(pw.pipeline(pw.pls({ components, scale })), datasetOf(X, y), datasetOf(Xnew, null, "new", "N"));
+  return values;
+};
+
+// ------------------------------------------------------------------ PATworks' test cases
+console.log(`PATworks' test cases (PATworks ${upstream.patworksCommit.slice(0, 7)}; substitute data where the test draws MATLAB randn)`);
+
+console.log("  HuberPLS");
+for (const c of upstream.huberPls) {
+  const d = datasetOf(c.X, c.y);
+  const template = pw.pipeline(pw.huberPls(c.options));
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, () => template.fit(d)));
+    continue;
+  }
+  if (c.kind === "crossValidation") {
+    const tpl = pw.pipeline(...c.steps.map((s) => pw.step(s.step)), pw.huberPls(c.options));
+    const cv = await pw.crossValidate(tpl, d, c.split);
+    const held = cv.foldIds.map((f, i) => (f === c.expect.fold ? i : -1)).filter((i) => i >= 0);
+    const train = cv.foldIds.map((f, i) => (f !== c.expect.fold ? i : -1)).filter((i) => i >= 0);
+    const manual = await tpl.fit(d.take(train));
+    const want = (await manual.predict(d.take(held))).values;
+    check(`${c.name}: fold 1 = manual fit on its training rows`, absWorst(held.map((i) => cv.predictions.values[i]), want), c.expect.absTol);
+    truth(`${c.name}: weights from the ${train.length} training rows only`, manual.details.trainingWeights.length === train.length);
+    continue;
+  }
+  const f = await template.fit(d);
+  const e = c.expect;
+  const det = f.details;
+  if (e.converged !== undefined) truth(`${c.name}: converged ${e.converged}`, det.converged === e.converged);
+  if (e.weightsOnes) truth(`${c.name}: all weights 1`, det.trainingWeights.every((w) => w === 1));
+  if (c.kind === "equalsPls") {
+    truth(`${c.name}: one pass`, det.numIterations === 1);
+    check(`${c.name}: predictions vs pls()`, absWorst((await f.predict(d)).values, await plsPredict(c.X, c.y, c.X, c.options)), e.predictTol);
+  } else if (c.kind === "weightedLeastSquares") {
+    // [intercept; coef] solves the weighted least squares at the returned weights (normal equations, 4 x 4).
+    const w = det.trainingWeights;
+    const rowsX = c.X.map((r) => [1, ...r]);
+    const k = rowsX[0].length;
+    const A = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => rowsX.reduce((t, r, i) => t + w[i] * r[a] * r[b], 0)));
+    const rhs = Array.from({ length: k }, (_, a) => rowsX.reduce((t, r, i) => t + w[i] * r[a] * c.y[i], 0));
+    for (let col = 0; col < k; col++) {
+      for (let row = col + 1; row < k; row++) {
+        const m = A[row][col] / A[col][col];
+        for (let j = col; j < k; j++) A[row][j] -= m * A[col][j];
+        rhs[row] -= m * rhs[col];
+      }
+    }
+    const sol = Array(k).fill(0);
+    for (let row = k - 1; row >= 0; row--) sol[row] = (rhs[row] - A[row].slice(row + 1).reduce((t, v, j) => t + v * sol[row + 1 + j], 0)) / A[row][row];
+    check(`${c.name}`, absWorst([det.intercept, ...det.coef], sol), e.absTol);
+    truth(`${c.name}: weight of sample ${e.weightBelow[0] + 1} below ${e.weightBelow[1]}`, w[e.weightBelow[0]] < e.weightBelow[1], String(w[e.weightBelow[0]]));
+    truth(`${c.name}: ${e.scoreColumns} score columns`, (await f.transform(d)).columns === e.scoreColumns);
+  } else if (c.kind === "outlier") {
+    const xNew = datasetOf(c.xNew, null, "new", "N");
+    const robust = (await f.predict(xNew)).values;
+    const ordinary = await plsPredict(c.X, c.y, c.xNew, { components: 1 });
+    const dist = (v) => Math.sqrt(v.reduce((t, x, i) => t + (x - c.clean[i]) ** 2, 0));
+    truth(`${c.name}: weight below ${e.weightBelow[1]}`, det.trainingWeights[e.weightBelow[0]] < e.weightBelow[1]);
+    truth(`${c.name}: error under ${e.ratio} of ordinary PLS's`, dist(robust) < e.ratio * dist(ordinary), `${dist(robust)} vs ${dist(ordinary)}`);
+    check(`${c.name}: one row alone = in a batch`, Math.abs((await f.predict(xNew.take([1]))).values[0] - robust[1]), e.singleRowTol);
+  } else if (c.kind === "constant") {
+    truth(`${c.name}: no component, zero coefficients`, det.numComponentsFitted === 0 && det.coef.every((v) => v === 0));
+    truth(`${c.name}: predicts ${e.prediction}`, (await f.predict(datasetOf(c.query, null, "q", "Q"))).values[0] === e.prediction);
+  } else if (c.kind === "iterationLimit") {
+    truth(`${c.name}`, det.terminationReason === e.reason && det.weightChange > e.weightChangeAbove && f.warnings.length === 1);
+  }
+  f.dispose();
+}
+
+console.log("  KernelPLS");
+for (const c of upstream.kernelPls) {
+  const d = datasetOf(c.X, c.y);
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, () => pw.pipeline(pw.kernelPls(c.options)).fit(d)));
+  } else if (c.kind === "equalsPls") {
+    const f = await pw.pipeline(pw.kernelPls(c.options)).fit(d);
+    const xn = datasetOf(c.Xnew, null, "new", "N");
+    check(`${c.name}: new rows`, absWorst((await f.predict(xn)).values, await plsPredict(c.X, c.y, c.Xnew, c.pls)), c.expect.absTol);
+    check(`${c.name}: calibration rows`, absWorst((await f.predict(d)).values, await plsPredict(c.X, c.y, c.X, c.pls)), c.expect.absTol);
+    f.dispose();
+  } else if (c.kind === "orthonormal") {
+    const f = await pw.pipeline(pw.kernelPls(c.options)).fit(d);
+    const T = f.details.xScores;
+    let gram = 0;
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) gram = Math.max(gram, Math.abs(T.reduce((t, r) => t + r[a] * r[b], 0) - (a === b ? 1 : 0)));
+    check(`${c.name}: T'T = I`, gram, c.expect.gramTol);
+    check(`${c.name}: transform(X) = T`, absWorst((await f.transform(d)).scores, T.flat()), c.expect.transformTol);
+    truth(`${c.name}: width > 0`, f.details.fittedKernelScale > 0);
+    f.dispose();
+  } else if (c.kind === "nonlinear") {
+    const score = async (o) => r2(c.y, (await fitPredict(pw.pipeline(pw.kernelPls(o)), d, d)).values);
+    const [lin, rbf, poly] = [await score(c.models.linear), await score(c.models.rbf), await score(c.models.poly)];
+    truth(`${c.name}: R² rbf ${rbf.toFixed(3)} > linear ${lin.toFixed(3)} + ${c.expect.rbfOverLinear}`, rbf > lin + c.expect.rbfOverLinear);
+    truth(`${c.name}: R² polynomial ${poly.toFixed(4)} > ${c.expect.polyAbove}`, poly > c.expect.polyAbove);
+  }
+}
+
+console.log("  LocallyWeightedPLS");
+for (const c of upstream.lwPls) {
+  const d = datasetOf(c.X, c.y);
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, async () => pw.pipeline(pw.locallyWeightedPls(c.options)).fit(d)));
+    continue;
+  }
+  const f = await pw.pipeline(pw.locallyWeightedPls(c.options)).fit(d);
+  if (c.kind === "equalsPls") {
+    check(c.name, absWorst((await f.predict(datasetOf(c.Xnew, null, "new", "N"))).values, await plsPredict(c.X, c.y, c.Xnew, c.pls)), c.expect.absTol);
+  } else if (c.kind === "neighbors") {
+    const local = await f.localDetails(datasetOf(c.Xnew, null, "new", "N"));
+    const e = c.expect;
+    truth(`${c.name}: ${e.k} neighbours, largest weight 1, effective <= ${e.k}, ${e.componentsUsed} LVs`,
+      local.neighbors.every((r) => r.length === e.k) && local.weights.every((w) => Math.max(...w) === 1) &&
+      local.effectiveNumNeighbors.every((v) => v <= e.effectiveMax) && local.numComponentsUsed.every((v) => v === e.componentsUsed));
+  } else if (c.kind === "curved") {
+    const err = (v) => v.reduce((t, x, i) => t + (x - c.y[i]) ** 2, 0);
+    const local = (await f.predict(d)).values;
+    truth(`${c.name}`, err(local) < err(await plsPredict(c.X, c.y, c.X, c.pls)));
+  }
+  f.dispose();
+}
+
+console.log("  LSSVM");
+for (const c of upstream.lssvm) {
+  const d = datasetOf(c.X, c.y);
+  const template = () => pw.pipeline(pw.lssvm(c.options));
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, async () => template().fit(d)));
+    continue;
+  }
+  const f = await template().fit(d);
+  const det = f.details;
+  if (c.kind === "featureMismatch") {
+    const narrow = datasetOf(c.X.map((r) => r.slice(0, 3)), null, "narrow", "N");
+    typed(c.name, await expectError(c.error, () => f.predict(narrow)));
+  } else if (c.kind === "kernelRidge") {
+    const e = c.expect;
+    truth(`${c.name}: solver ${det.solver}`, e.solver ? det.solver === e.solver : e.solverIn.includes(det.solver));
+    check(`${c.name}: bias and alpha`, absWorst([det.bias, ...det.alpha], [e.bias, ...e.alpha]), e.absTol);
+    if (e.queryPredictions) {
+      check(`${c.name}: predictions`, absWorst((await f.predict(datasetOf(c.query, null, "q", "Q"))).values, e.queryPredictions), e.absTol);
+      check(`${c.name}: sum(alpha) = 0`, Math.abs(det.alpha.reduce((t, v) => t + v, 0)), e.absTol);
+    }
+  } else if (c.kind === "looRefits") {
+    const explicit = [];
+    for (let i = 0; i < d.rows; i++) {
+      const keep = [...Array(d.rows).keys()].filter((r) => r !== i);
+      const g = await template().fit(d.take(keep));
+      explicit.push(c.y[i] - (await g.predict(d.take([i]))).values[0]);
+      g.dispose();
+    }
+    check(`${c.name}`, absWorst(det.looResiduals, explicit), c.expect.absTol);
+    const cv = await pw.crossValidate(template(), d, { method: "loo" });
+    check(`${c.name}: = crossValidate loo`, absWorst(det.looPredictions, cv.predictions.values), c.expect.absTol);
+  } else if (c.kind === "linearCoef") {
+    const manual = c.X.map((r) => r.reduce((t, v, j) => t + v * det.coef[j], det.intercept));
+    check(`${c.name}`, absWorst((await f.predict(d)).values, manual), c.expect.absTol);
+  }
+  f.dispose();
+}
+
+console.log("  SBC");
+for (const c of upstream.sbc) {
+  const noise = datasetOf(c.X, null);
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, () => pw.sbc(c.options).fit(noise)));
+    continue;
+  }
+  const f = await pw.sbc(c.options).fit(noise);
+  const e = c.expect;
+  check(`${c.name}: coefficients`, absWorst(f.details.coef, e.coef), e.absTol);
+  if (e.unitResponse !== undefined) check(`${c.name}: unit response`, Math.abs(f.details.unitResponse - e.unitResponse), e.unitTol);
+  if (e.predictions) check(`${c.name}: predictions`, absWorst((await f.predict(datasetOf(c.query, null, "q", "Q"))).values, e.predictions), e.absTol);
+  f.dispose();
+}
+
+console.log("  DomainInvariantPLS");
+for (const c of upstream.diPls) {
+  const src = datasetOf(c.X, c.y);
+  const tgt = datasetOf(c.target, null, "target", "T");
+  const spec = (o = c.options ?? {}) => pw.domainInvariantPls(o);
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, () => spec().fit(src, tgt)));
+  } else if (c.kind === "closedForm") {
+    const f = await spec().fit(src, tgt);
+    const e = c.expect;
+    check(`${c.name}: coefficients`, absWorst(f.details.coef, e.coef), e.absTol);
+    check(`${c.name}: score variances`, absWorst([...f.details.sourceScoreVariance, ...f.details.targetScoreVariance], [...e.sourceScoreVariance, ...e.targetScoreVariance]), e.absTol);
+  } else if (c.kind === "zeroPenalty") {
+    const f = await spec().fit(src, tgt);
+    check(`${c.name}: source predictions vs pls()`, absWorst((await f.predict(src, { domain: "source" })).values, await plsPredict(c.X, c.y, c.X, c.pls)), c.expect.absTol);
+    const zm = c.target[0].map((_, j) => c.target.reduce((t, r) => t + r[j], 0) / c.target.length);
+    const xm = c.X[0].map((_, j) => c.X.reduce((t, r) => t + r[j], 0) / c.X.length);
+    const moved = c.target.map((r) => r.map((v, j) => v - zm[j] + xm[j]));
+    check(`${c.name}: target predictions`, absWorst((await f.predict(tgt)).values, await plsPredict(c.X, c.y, moved, c.pls)), c.expect.absTol);
+  } else if (c.kind === "wide") {
+    const q = c.q;
+    const wide = (M) => M.map((r) => q.map((qr) => qr.reduce((t, v, k) => t + v * r[k], 0)));
+    const narrow = await spec().fit(src, tgt);
+    const w = await spec().fit(datasetOf(wide(c.X), c.y), datasetOf(wide(c.target), null, "t", "T"));
+    check(`${c.name}: predictions`, absWorst((await w.predict(datasetOf(wide(c.target), null, "t", "T"))).values, (await narrow.predict(tgt)).values), c.expect.absTol);
+  } else if (c.kind === "heldOut") {
+    const f = await spec().fit(src, tgt);
+    const p = (await f.predict(datasetOf(c.rows, null, "r", "Q"))).values;
+    check(`${c.name}: repeated rows`, Math.abs(p[0] - p[2]), c.expect.absTol);
+    check(`${c.name}: target mean`, absWorst(f.details.targetMean, c.expect.targetMean), c.expect.meanTol);
+    check(`${c.name}: the target mean predicts mean(y)`, Math.abs((await f.predict(datasetOf([f.details.targetMean], null, "m", "M"))).values[0] - c.expect.yMean), c.expect.absTol);
+  } else if (c.kind === "prefix") {
+    const steps = c.steps.map((s) => pw.step(s.step));
+    const auto = await spec({ ...c.options, preprocessing: steps }).fit(src, tgt);
+    // Manual: the scaler fitted on the source alone, applied to both.
+    const scaledSource = await applySteps(src, src, steps);
+    const scaledTarget = await applySteps(src, tgt, steps);
+    const manual = await spec(c.options).fit(scaledSource, scaledTarget);
+    check(`${c.name}`, absWorst((await auto.predict(tgt)).values, (await manual.predict(scaledTarget)).values), c.expect.absTol);
+  } else if (c.kind === "shift") {
+    const plain = await spec({ components: 1, regularization: 0 }).fit(src, tgt);
+    const adapted = await spec({ components: 1, regularization: 100 }).fit(src, tgt);
+    const gap = (f) => Math.abs(f.details.targetScoreVariance[0] - f.details.sourceScoreVariance[0]);
+    truth(`${c.name}: the penalty narrows the variance gap`, gap(adapted) < gap(plain));
+    const flat = datasetOf(c.flat, null, "flat", "F");
+    const est = await spec({ components: 2 }).fit(src, flat);
+    truth(`${c.name}: flat target score variances [0, 0]`, est.details.targetScoreVariance.every((v) => v === 0));
+    check(`${c.name}: flat target predicts mean(y)`, absWorst((await est.predict(flat)).values, Array(flat.rows).fill(c.expect.yMean)), c.expect.absTol);
+  } else if (c.kind === "constant") {
+    const f = await spec().fit(datasetOf(c.X, c.y.map(() => c.constant)), tgt);
+    truth(`${c.name}`, f.details.numComponentsFitted === 0 && (await f.predict(tgt)).values.every((v) => v === c.constant));
+  }
+}
+async function applySteps(train, data, steps) {
+  const f = await pw.pipeline(...steps, pw.pls({ components: 1 })).fit(train);
+  const X = f.preprocessor.transform(data.X, data.rows);
+  f.dispose();
+  return new pw.Dataset({ ...data, X: Float64Array.from(X) });
+}
+
+console.log("  SPORT");
+const viewSteps = (views) => views.map((v) => (v === null ? [] : v.map((s) => pw.step(s.step, s.Features ? { features: s.Features } : {}))));
+for (const c of upstream.sport) {
+  const d = datasetOf(c.X, c.y);
+  const make = () => pw.pipeline(pw.sport({ views: viewSteps(c.views), components: c.components }));
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, async () => make().fit(d)));
+    continue;
+  }
+  if (c.kind === "crossValidation") {
+    const cv = await pw.crossValidate(make(), d, c.split);
+    let worst = 0;
+    for (let k = 0; k < cv.numFolds; k++) {
+      const held = cv.foldIds.map((f, i) => (f === k ? i : -1)).filter((i) => i >= 0);
+      const train = cv.foldIds.map((f, i) => (f !== k ? i : -1)).filter((i) => i >= 0);
+      const m = await make().fit(d.take(train));
+      worst = Math.max(worst, absWorst(held.map((i) => cv.predictions.values[i]), (await m.predict(d.take(held))).values));
+      m.dispose();
+    }
+    check(`${c.name}`, worst, c.expect.absTol);
+    continue;
+  }
+  const xn = datasetOf(c.Xnew, null, "new", "N");
+  if (c.kind === "constant") {
+    const f = await make().fit(datasetOf(c.X, c.y.map(() => c.constant)));
+    truth(`${c.name}`, f.details.numComponentsFitted.every((k) => k === 0) && (await f.predict(xn)).values.every((v) => v === c.constant));
+    continue;
+  }
+  const f = await make().fit(d);
+  const pred = (await f.predict(xn)).values;
+  const parts = await f.contributions(xn);
+  const e = c.expect;
+  if (e.fitted) truth(`${c.name}: components fitted ${JSON.stringify(f.details.numComponentsFitted)}`, JSON.stringify(f.details.numComponentsFitted) === JSON.stringify(e.fitted));
+  if (e.zeroPart !== undefined) truth(`${c.name}: view ${e.zeroPart + 1} contributes exactly 0`, Array.from({ length: xn.rows }, (_, i) => parts.values[i * parts.views + e.zeroPart]).every((v) => v === 0));
+  if (c.kind === "equalsPls") {
+    check(`${c.name}: vs pls()`, absWorst(pred, await plsPredict(c.X, c.y, c.Xnew, c.pls)), e.absTol);
+    if (e.partTol) {
+      const sums = Array.from({ length: xn.rows }, (_, i) => parts.intercept + Array.from({ length: parts.views }, (_, k) => parts.values[i * parts.views + k]).reduce((t, v) => t + v, 0));
+      check(`${c.name}: mean(y) + contributions`, absWorst(pred, sums), e.partTol);
+    }
+  } else if (c.kind === "parts") {
+    check(`${c.name}: predictions`, absWorst(pred, e.predictions), e.absTol);
+    if (e.parts) {
+      check(`${c.name}: contributions`, absWorst(parts.values, e.parts.flat()), e.absTol);
+      check(`${c.name}: one row alone`, Math.abs((await f.predict(xn.take([e.singleRow]))).values[0] - pred[e.singleRow]), e.singleTol);
+      const [t1, t2] = f.details.xScores;
+      check(`${c.name}: |T1'T2|`, Math.abs(t1.reduce((t, r, i) => t + r[0] * t2[i][0], 0)), e.scoreProduct);
+    }
+  } else if (c.kind === "interceptOnly") {
+    check(`${c.name}`, absWorst(pred, Array(xn.rows).fill(e.yMean)), e.absTol);
+  }
+  f.dispose();
+}
+
+console.log("  MultiBlockRegressor");
+for (const c of upstream.multiBlock) {
+  const model = pw.multiBlockRegressor({ estimator: pw.pls(c.estimator), ...(c.options ?? {}) });
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, () => model.fit(c.blocks, { y: c.y, sampleIds: c.sampleIds })));
+    continue;
+  }
+  const f = await model.fit(c.blocks, { y: c.y, sampleIds: c.sampleIds });
+  if (c.kind === "predictError") {
+    typed(c.name, await expectError(c.error, () => f.predict(c.testBlocks)));
+  } else if (c.kind === "predict") {
+    const p = await f.predict(c.testBlocks);
+    const e = c.expect;
+    check(`${c.name}`, absWorst(p.values, e.predictions), e.absTol);
+    if (e.ids) truth(`${c.name}: in the first block's order`, JSON.stringify(p.ids) === JSON.stringify(e.ids));
+    if (e.blockScalePositive) truth(`${c.name}: block scales > 0`, Array.from(f.blockScale).every((s) => s > 0));
+    if (e.trainingCount) truth(`${c.name}: ${e.trainingCount} samples kept, not ${e.notTrained}`, f.trainingSampleIds.length === e.trainingCount && !f.trainingSampleIds.includes(e.notTrained));
+  } else if (c.kind === "transform") {
+    const m = f.transform(c.testBlocks);
+    check(`${c.name}`, absWorst(m.X, c.expect.matrix.flat()), c.expect.absTol);
+    truth(`${c.name}: ids`, JSON.stringify(m.ids) === JSON.stringify(c.expect.ids));
+  }
+  f.dispose();
+}
+
+console.log("  PredictionEnsemble");
+for (const c of upstream.ensemble) {
+  const d = datasetOf(c.X, c.y);
+  const xn = datasetOf(c.Xnew, null, "new", "N");
+  const members = c.members.map((m) => pw.pls({ components: m.components }));
+  if (c.kind === "error") {
+    typed(c.name, await expectError(c.error, async () => pw.predictionEnsemble(members, c.options)));
+    continue;
+  }
+  const f = await pw.predictionEnsemble(members, c.options).fit(d);
+  const parts = await f.predictMembers(xn);
+  const pred = (await f.predict(xn)).values;
+  const e = c.expect;
+  if (c.kind === "mean") check(c.name, absWorst(pred, parts[0].map((v, i) => parts.reduce((t, p) => t + p[i], 0) / parts.length)), e.absTol);
+  if (c.kind === "weights") {
+    check(`${c.name}: weights`, absWorst(f.memberWeights, e.memberWeights), e.weightTol);
+    check(`${c.name}: predictions`, absWorst(pred, parts[0].map((v, i) => 0.75 * v + 0.25 * parts[1][i])), e.absTol);
+  }
+  if (c.kind === "median") check(c.name, absWorst(pred, parts[0].map((_, i) => parts.map((p) => p[i]).sort((a, b) => a - b)[1])), e.absTol);
+  if (c.kind === "cvWeights") {
+    const errors = [];
+    for (const m of members) {
+      const oof = new Float64Array(d.rows);
+      const folds = f.weightFoldIds;
+      for (let k = 0; k <= Math.max(...folds); k++) {
+        const held = folds.map((g, i) => (g === k ? i : -1)).filter((i) => i >= 0);
+        const train = folds.map((g, i) => (g !== k ? i : -1)).filter((i) => i >= 0);
+        const g = await pw.pipeline(m).fit(d.take(train));
+        (await g.predict(d.take(held))).values.forEach((v, j) => (oof[held[j]] = v));
+      }
+      errors.push(oof.reduce((t, v, i) => t + (v - c.y[i]) ** 2, 0) / d.rows);
+    }
+    check(`${c.name}: out-of-fold MSE`, absWorst(f.cvErrors, errors), e.absTol);
+    truth(`${c.name}: the better member weighs more (${Array.from(f.memberWeights, (w) => w.toFixed(3))})`, f.memberWeights[1] > f.memberWeights[0]);
+  }
+  f.dispose();
+}
+
+// ------------------------------------------------------------------ independent NumPy reference on beer
+console.log("\nIndependent NumPy/SciPy reference on beer (40 calibration, 20 test rows, 926 variables)");
+const timed = async (label, run) => {
+  const t = performance.now();
+  const out = await run();
+  return { out, ms: performance.now() - t, label };
+};
+{
+  const h = reference.huber;
+  const yh = new pw.Dataset({ ...cal, y: Float64Array.from(h.y) });
+  const { out: f, ms } = await timed("huber", () => pw.pipeline(pw.huberPls(h.options)).fit(yh));
+  truth(`HuberPLS(4): ${f.details.numIterations} passes as NumPy (${h.iterations}); fit ${ms.toFixed(0)} ms`, f.details.numIterations === h.iterations && f.details.converged);
+  check("HuberPLS(4): weights", relWorst(f.details.trainingWeights, h.weights), 1e-8);
+  check("HuberPLS(4): test predictions", relWorst((await f.predict(test)).values, h.predictions), 1e-8);
+}
+for (const k of reference.kernelPls) {
+  const { out: f, ms } = await timed("kpls", () => pw.pipeline(pw.kernelPls(k.options)).fit(cal));
+  const label = `KernelPLS(${k.options.components}, ${k.options.kernel})`;
+  check(`${label}: width`, Math.abs(f.details.fittedKernelScale - k.kernelScale) / k.kernelScale, 1e-12);
+  check(`${label}: test predictions (fit ${ms.toFixed(0)} ms)`, relWorst((await f.predict(test)).values, k.predictions), 1e-9);
+  check(`${label}: calibration predictions`, relWorst((await f.predict(cal)).values, k.fitted), 1e-9);
+}
+for (const k of reference.lssvm) {
+  const { out: f, ms } = await timed("lssvm", () => pw.pipeline(pw.lssvm(k.options)).fit(cal));
+  const label = `LSSVM(${k.options.kernel}, gamma ${k.options.gamma})`;
+  check(`${label}: test predictions (fit ${ms.toFixed(0)} ms)`, relWorst((await f.predict(test)).values, k.predictions), 1e-9);
+  check(`${label}: closed-form LOO vs 40 refits`, relWorst(f.details.looResiduals, k.looResiduals), 1e-9);
+}
+{
+  const r = reference.lwPls;
+  const f = await pw.pipeline(pw.locallyWeightedPls(r.options)).fit(cal);
+  const { out: local, ms } = await timed("lw", () => f.localDetails(test));
+  check(`LW-PLS(3, 20 neighbours, phi 0.5): test predictions (${ms.toFixed(0)} ms)`, relWorst(local.predictions, r.predictions), 1e-9);
+  truth("LW-PLS: neighbour sets identical", JSON.stringify(local.neighbors) === JSON.stringify(r.neighbors.map((row) => row.map((i) => cal.ids[i]))));
+}
+for (const s of reference.sbc) {
+  const f = await pw.sbc(s.options).fit(cal);
+  const top = Math.max(...s.coef.map(Math.abs));
+  const label = `SBC(${JSON.stringify({ ...s.options, analyteSpectrum: undefined })})`;
+  check(`${label}: coefficients / max|b|`, absWorst(f.details.coef, s.coef) / top, 1e-8);
+  check(`${label}: test predictions`, relWorst((await f.predict(test)).values, s.predictions), 1e-8);
+}
+{
+  const target = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v) => v * 1.03 + 0.02) });
+  for (const r of reference.diPls) {
+    const { out: f, ms } = await timed("di", () => pw.domainInvariantPls(r.options).fit(cal, target));
+    const label = `di-PLS(3, gamma ${r.options.regularization})`;
+    check(`${label}: target predictions (fit ${ms.toFixed(0)} ms)`, relWorst((await f.predict(target)).values, r.predictionsTarget), 1e-7);
+    check(`${label}: source-centred predictions`, relWorst((await f.predict(test, { domain: "source" })).values, r.predictionsSource), 1e-7);
+    check(`${label}: score variances`, relWorst([...f.details.sourceScoreVariance, ...f.details.targetScoreVariance], [...r.sourceScoreVariance, ...r.targetScoreVariance]), 1e-7);
+  }
+}
+{
+  const r = reference.sport;
+  const f = await pw.pipeline(pw.sport({ views: [[], [pw.snv()]], components: [2, 2] })).fit(cal);
+  check("SPORT(raw 2, SNV 2): test predictions", relWorst((await f.predict(test)).values, r.predictions), 1e-9);
+  check("SPORT: contributions", relWorst((await f.contributions(test)).values, r.contributions.flat()), 1e-9);
+}
+{
+  const r = reference.multiBlock;
+  const block = (d, [a, z]) => ({ X: Array.from({ length: d.rows }, (_, i) => Array.from(d.X.subarray(i * d.cols + a, i * d.cols + z))), ids: d.ids });
+  const f = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 4 }), blockScaling: "unit-variance" }).fit(
+    { a: block(cal, r.blocks[0]), b: block(cal, r.blocks[1]) }, { y: cal.y });
+  check("MultiBlock(2 blocks, unit variance, PLS 4): test predictions", relWorst((await f.predict({ a: block(test, r.blocks[0]), b: block(test, r.blocks[1]) })).values, r.predictions), 1e-9);
+}
+{
+  const r = reference.ensemble;
+  const m = (k) => pw.pls({ components: k });
+  const run = async (members, options) => (await (await pw.predictionEnsemble(members, options).fit(cal)).predict(test)).values;
+  check("ensemble mean of PLS 3 and 5", relWorst(await run([m(3), m(5)], {}), r.mean), 1e-9);
+  check("ensemble weights 3:1", relWorst(await run([m(3), m(5)], { weights: [3, 1] }), r.weighted), 1e-9);
+  check("ensemble median of PLS 2, 3, 5", relWorst(await run([m(2), m(3), m(5)], { method: "median" }), r.median), 1e-9);
+}
+
+// ------------------------------------------------------------------ glucose cost
+if (existsSync(root + "local-data/glucose.json")) {
+  const meta = JSON.parse(readFileSync(root + "local-data/glucose.json", "utf8"));
+  const raw = readFileSync(root + "local-data/glucose.X.f64");
+  const X = new Float64Array(raw.buffer, raw.byteOffset, raw.byteLength / 8).slice();
+  const { rows: n, cols: p } = meta;
+  const glucose = new pw.Dataset({
+    name: "glucose", axis: Float64Array.from({ length: p }, (_, j) => j), axisName: "variable", axisUnit: "index", responseName: "glucose", responseUnit: "g/L",
+    X, y: Float64Array.from(meta.y), ids: Array.from({ length: n }, (_, i) => `G${i + 1}`), roles: Array(n).fill("calibration"),
+    sourceRows: Array.from({ length: n }, (_, i) => i), source: {},
+  });
+  const train = glucose.take([...Array(n).keys()].filter((i) => i % 5));
+  const held = glucose.take([...Array(n).keys()].filter((i) => i % 5 === 0));
+  console.log(`\nglucose study shape (${n} x ${p}): fit on ${train.rows} rows, predict ${held.rows} (wall times on a shared VM)`);
+  for (const [label, template] of [
+    ["huberPls(10)", pw.pipeline(pw.snv(), pw.huberPls({ components: 10 }))],
+    ["kernelPls(10, rbf)", pw.pipeline(pw.snv(), pw.kernelPls({ components: 10 }))],
+    ["lssvm(rbf, gamma 100)", pw.pipeline(pw.snv(), pw.lssvm({ gamma: 100 }))],
+    ["locallyWeightedPls(5, 100 neighbours)", pw.pipeline(pw.snv(), pw.locallyWeightedPls({ components: 5, numNeighbors: 100 }))],
+    ["sport(raw 5, SNV 5)", pw.pipeline(pw.sport({ views: [[], [pw.snv()]], components: [5, 5] }))],
+  ]) {
+    const t0 = performance.now();
+    const f = await template.fit(train);
+    const t1 = performance.now();
+    const pr = await f.predict(held);
+    const t2 = performance.now();
+    const rmse = Math.sqrt(pr.values.reduce((t, v, i) => t + (v - held.y[i]) ** 2, 0) / held.rows);
+    console.log(`    ${label.padEnd(40)} fit ${((t1 - t0) / 1000).toFixed(2)} s, predict ${((t2 - t1) / 1000).toFixed(2)} s, RMSEP ${rmse.toFixed(3)} g/L`);
+    f.dispose();
+  }
+  const t0 = performance.now();
+  const dp = await pw.domainInvariantPls({ components: 10 }).fit(train, held);
+  console.log(`    ${"domainInvariantPls(10) (target: held rows)".padEnd(40)} fit ${((performance.now() - t0) / 1000).toFixed(2)} s`);
+  dp.dispose();
+  console.log("");
+} else {
+  console.log("\nglucose: local-data/ not found (python3 tools/convert_glucose.py /path/to/patworks), timing skipped\n");
+}
+
+if (failures) {
+  console.error(`${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("The wave-7 regressors agree with PATworks' test cases and the NumPy reference on every check.");

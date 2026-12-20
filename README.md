@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 975 kB (350 kB gzipped) and 201 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
+| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1083 kB (388 kB gzipped) and 219 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, the regressors of *More regressors*: 108 kB, 38 kB gzipped). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1505,6 +1505,126 @@ under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
 combination up to three windows 1.4–5 s; a backward search over 20 windows
 fits about a thousand near-full-spectrum models and takes about 40 s.
 
+## More regressors: HuberPLS, KernelPLS, LW-PLS, LS-SVM, SPORT, SBC, di-PLS, multi-block, ensembles
+
+<!-- regressors (wave 7): begin -->
+
+```js
+// Pipeline models: fit, predict and crossValidate (refitted on every training fold), as pls().
+pw.huberPls({ components: 4, tuningConstant: 1.345 });              // robust to wrong reference values
+pw.kernelPls({ components: 6, kernel: "rbf", kernelScale: "auto" }); // or "polynomial" (degree, offset), "linear"
+pw.locallyWeightedPls({ components: 3, numNeighbors: 20, localization: 0.5 }); // a local model per new sample
+pw.lssvm({ gamma: 10, kernel: "rbf" });                              // or "linear", "polynomial", "sigmoid"
+pw.sport({ views: [[], [pw.snv()]], components: [2, 2] });           // raw spectra, then what SNV adds
+const fitted = await pw.pipeline(pw.snv(), pw.lssvm({ gamma: 100 })).fit(cal);
+const cv = await pw.crossValidate(pw.pipeline(pw.huberPls({ components: 4 })), cal, { folds: 5 });
+fitted.details;                        // the fitted properties, PATworks' names in camelCase
+await fitted.predict(test);            // Predictions, as for pls()
+// huberPls/kernelPls: transform(data) (scores); locallyWeightedPls: localDetails(data)
+// (neighbours by id, weights); sport: contributions(data) (one column per view)
+
+// Other inputs than one dataset:
+const sbc = await pw.sbc({ analyteSpectrum: g, numNoiseComponents: 5 }).fit(noiseSpectra);  // no references
+const dipls = await pw.domainInvariantPls({ components: 3, regularization: 0.5 }).fit(cal, unlabelledTarget);
+await dipls.predict(targetSpectra);                         // { domain: "source" } centres on the source mean
+const mb = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 4 }), blockScaling: "unit-variance",
+  preprocessing: { nir: [pw.snv()] } }).fit({ nir, raman }, { y, sampleIds });  // blocks matched by sample id
+await mb.predict({ nir: newNir, raman: newRaman });         // { ids, values } in the first block's order
+const ens = pw.predictionEnsemble([pw.pls({ components: 3 }), pw.pipeline(pw.snv(), pw.kernelPls({ components: 5 }))], { cvWeighting: true });
+await (await ens.fit(cal)).predict(test);                   // also pw.crossValidate(ens, cal)
+```
+
+These port `patworks.regression.HuberPLS`, `KernelPLS`, `LocallyWeightedPLS`,
+`LSSVM`, `SPORT`, `SBC`, `DomainInvariantPLS`, `MultiBlockRegressor` and
+`PredictionEnsemble` with PATworks' options (camelCase; MATLAB's
+capitalisation and `numComponents` are accepted too), defaults, rules and
+error identifiers (in `error.details.id`; `Inf` is written `Infinity` or
+`"Infinity"`). The numerics are in Rust (`patworks_core::regressors`, extras
+module); the two meta-estimators are composed in `web/patworks.js` from the
+models and pipelines. One response each, as everywhere in the API.
+
+- **HuberPLS** refits a weighted PLS1 with Huber weights `min(1, c s / |r|)`
+  (`s` the MAD of the residuals / 0.6745, `c` = `tuningConstant`, 1.345)
+  until no weight changes by more than `tolerance` (10⁻⁶) or
+  `maxIterations` (100); `Infinity` gives ordinary PLS. `details` has the
+  training weights, passes and convergence (a fit that did not settle
+  keeps the last weights and says so in `warnings`).
+- **KernelPLS** is kernel NIPALS (Rosipal & Trejo 2001) on the centred
+  kernel; `kernelScale: "auto"` is PATworks' median pairwise distance /
+  √2 (rbf) or the RMS row norm (polynomial).
+- **LocallyWeightedPLS** fits, for every new sample, a PLS1 on its
+  `numNeighbors` nearest calibration rows (all with `Infinity`, the default)
+  weighted `exp(-(d - min d) / (std d · localization))`, distances in the
+  global model's score space (`distanceSpace: "scores"`, the global model
+  with `numGlobalComponents`, default `components`) or in X, Euclidean or
+  Mahalanobis.
+- **LSSVM** solves the bordered system `[0 1'; 1 K + I/gamma]` (Suykens &
+  Vandewalle 1999) as PATworks does: Cholesky and the Schur complement on
+  the bias when `K + I/gamma` is positive definite, else the bordered
+  system's inverse (MATLAB's `rcond > 10⁻¹²`) or `pinv`; the exact
+  leave-one-out residuals come in closed form (`details.looResiduals`,
+  Cawley & Talbot 2004). `scale` (default true) autoscales the spectra.
+- **SPORT** (Roger, Biancolillo & Marini 2020) fits a PLS1 on each
+  preprocessing view in turn, on what the previous views left of `y`, after
+  removing their scores from the view; a view of `[]` is the spectra as they
+  reach the model, and a count of 0 skips a view.
+- **SBC** (Marbach 2005) needs no references: `b = S⁺g / (g'S⁺g)` from the
+  covariance `S` of spectra in which the analyte does not vary (plus
+  `regularization · trace(S)/p`; `numNoiseComponents` leading directions, 0
+  for every stable one), so that `g'b = 1`; `concentrationOffset` is the
+  noise spectra's concentration.
+- **DomainInvariantPLS** (Nikzad-Langerodi et al. 2018, 2020) shrinks each
+  PLS weight vector away from directions whose variance differs between the
+  labelled source and the unlabelled target: `w ← V diag(1 / (1 + γ|λ| /
+  y'y)) V'X'y` with `V diag(λ) V'` the difference of the two covariances;
+  `regularization: 0` is PLS. Each domain is centred on its own mean;
+  `preprocessing` steps are fitted on the source and applied to both.
+- **MultiBlockRegressor** (Westerhuis et al. 1998) matches blocks by sample
+  id (`join: "strict"`, every block has every sample, or `"inner"`, the
+  common ones, reported as `trainingSampleIds`), preprocesses each block on
+  its own (`preprocessing` by block name; others mean-centred), divides
+  each by its total standard deviation with `blockScaling:
+  "unit-variance"`, and fits `estimator` (any model step or pipeline;
+  default `pls({ components: 2 })`) on the joined columns.
+- **PredictionEnsemble** fits two or more members (model steps or
+  pipelines) on the same rows and averages them: equal weights, fixed
+  `weights` (normalised), the inverse of each member's out-of-fold MSE
+  (`cvWeighting`, `numWeightFolds` 3 shuffled folds from `seed` 2300, whole
+  groups with `groups: true`) or the `method: "median"`.
+
+Checked: the 76 cases of PATworks' MATLAB tests (`HuberPLSTest`,
+`LocalKernelModelsTest`, `LSSVMTest`, `SubspaceRotationModelsTest`,
+`SPORTRegressorTest`, `DomainInvariantPLSTest`, `MultiBlockExpansionTest`,
+`EnsembleExpansionTest`; `tools/extract_regressors_fixtures.py`). They hold
+no numeric oracle: they assert identities (HuberPLS with `Inf`, KernelPLS
+with a linear kernel, di-PLS with γ = 0 and SPORT with one raw view are
+PLS; LS-SVM is the bordered system; SBC's unit response is 1; the
+ensemble is the mean or median of its members), closed forms and error
+identifiers, which are checked with the tests' own tolerances, natively
+(`tests/regressors_patworks.rs`) and through the module and the API
+(`tools/check_regressors.mjs`). Where a test draws MATLAB `randn`, NumPy
+normal deviates of the same shape stand in (the identities hold for any
+data). Then an independent NumPy/SciPy implementation from the papers
+(`tools/make_regressors_reference.py`: NIPALS, kernel PLS as a Krylov
+problem, a dense LS-SVM solve with 40 explicit leave-one-out refits, SBC
+with the dense 926 × 926 covariance, di-PLS in the full variable space) on
+beer: predictions agree to 2·10⁻¹⁴ or better, except linear LS-SVM with γ
+= 100 (6.5·10⁻¹⁰, limit 10⁻⁹: an ill-conditioned system on beer's collinear
+spectra); limits are 10⁻⁹ (PLS-based and kernel models), 10⁻⁸ (HuberPLS,
+whose weights settle at 10⁻⁶, and SBC) and 10⁻⁷ (di-PLS), relative to
+max(1, |value|); neighbour sets and HuberPLS' passes are identical.
+
+Cost at the glucose study's shape (628 × 2729 training rows after SNV, 158
+predicted; WebAssembly under Node on the shared build VM): HuberPLS(10) about
+2 s, KernelPLS(10) 3 s, LS-SVM 4 s, LW-PLS(5, 100 neighbours) 0.2 s to fit and
+1.4 s to predict, SPORT 0.2 s, di-PLS(10) with the 158 rows as target
+about 11 s. di-PLS works in an orthonormal basis of the rows of both domains
+(Householder QR) and applies the shrinkage through a tridiagonal reduction
+and implicit QL without forming the eigenvectors: about 5 s natively for ten
+components, where a Jacobi eigendecomposition took minutes.
+
+<!-- regressors (wave 7): end -->
+
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
 Ports of `patworks.monitoring.BatchMonitor`, `ResidualControlChart`,
@@ -2980,6 +3100,7 @@ node tools/check_diagnostics.mjs
 node tools/check_plsfam.mjs
 node tools/check_monitoring.mjs
 node tools/check_readers.mjs
+node tools/check_regressors.mjs
 ```
 
 ```bash
@@ -3083,6 +3204,12 @@ node tools/check_glucose.mjs
   `kalmanFilter`, `kalmanStream` and `alignMeasurements` through the API
   against both monitoring fixtures, each streaming form against its batch
   form, Dates and minutes against numeric seconds, and every error.
+- `tools/check_regressors.mjs` runs the wave-7 regressors (the five
+  pipeline models with crossValidate, SBC, di-PLS, multi-block and
+  ensembles) through the module and the public API against the cases of
+  `regressors_patworks.json` and `regressors_reference.json`, with their
+  typed errors; with `local-data/` it also times fits at the glucose
+  study's shape.
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
@@ -3152,6 +3279,7 @@ node tools/check_glucose.mjs
 | `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
 | `align` | `monitoring.alignMeasurements` | Lag, window, exposures, exclusions, sequence checks, mean and overlap weights, coverage, causal availability, averaged values. JS: `pw.alignMeasurements()`. |
+| `regressors` | `regression.HuberPLS`, `KernelPLS`, `LocallyWeightedPLS`, `LSSVM`, `SBC`, `SPORT`, `DomainInvariantPLS`; `+internal/kernelMatrix.m`, `+internal/+kernel/`, `neighborSearch.m`, `shrinkCovariance.m` | One response each; PATworks' kernels (both helpers, which differ in rounding), stopping rules, guards and identifiers. JS: `pw.huberPls`, `pw.kernelPls`, `pw.locallyWeightedPls`, `pw.lssvm`, `pw.sport` (pipeline models), `pw.sbc`, `pw.domainInvariantPls`; `pw.multiBlockRegressor` and `pw.predictionEnsemble` are composed in `web/patworks.js`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -3485,6 +3613,24 @@ identifiers. Indices and fold numbers are 0-based.
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
   `diagnostics()` is not ported (`pw.evaluate` on the corrected predictions
   gives the metrics).
+- **More regressors** (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM,
+  SPORT, SBC, DomainInvariantPLS, MultiBlockRegressor, PredictionEnsemble):
+  one response each (PATworks' KernelPLS, LSSVM and LocallyWeightedPLS also
+  take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
+  templates, and no `score`/`diagnostics` methods (`pw.evaluate` scores the
+  predictions). SBC's `fit(noise)` takes no responses, so PATworks'
+  `NoiseCalibrationOnly` error cannot arise. SPORT's views take
+  unsupervised preprocessing steps only (no selectors). MultiBlockRegressor
+  takes an object of named blocks (datasets or `{ X, ids }`) instead of
+  `SpectralData` blocks and PATworks' `BlockSpec`, and predicts in the first
+  block's order. PredictionEnsemble's `cvWeighting` folds are this port's
+  shuffled k-fold, so for the same seed they (and the weights) differ from
+  PATworks' (see the first item). di-PLS gives PATworks' model but computes
+  it differently: the row-span basis from a Householder QR (as MATLAB's
+  `qr`), and `V f(Λ) V'w` through a tridiagonal reduction and implicit QL
+  instead of `eig`; the same to rounding (10⁻¹⁵ on beer against a full-space
+  NumPy `eigh`). Warnings (HuberPLS not settling, fewer components than
+  asked, a SPORT view that adds nothing) are `warnings` entries.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
@@ -3609,6 +3755,21 @@ identifiers. Indices and fold numbers are 0-based.
   filters with Van Loan discretisations and measurement alignment, from the
   help text's rules and the literature; read by
   `tests/monitoring_reference.rs` and `tools/check_monitoring.mjs`.
+- `crates/patworks-core/tests/fixtures/regressors_patworks.json` is
+  transcribed by `tools/extract_regressors_fixtures.py` from PATworks'
+  tests of the wave-7 regressors (`HuberPLSTest`, `LocalKernelModelsTest`,
+  `LSSVMTest`, `SubspaceRotationModelsTest`, `SPORTRegressorTest`,
+  `DomainInvariantPLSTest`, `MultiBlockExpansionTest`,
+  `EnsembleExpansionTest`): data from the tests' formulas (and
+  `RandStream('mt19937ar')` through NumPy's identical generator), NumPy
+  normal deviates where a test draws `randn`, each case quoting its MATLAB
+  lines (the script stops if one is gone); read by
+  `tests/regressors_patworks.rs` and `tools/check_regressors.mjs`.
+- `crates/patworks-core/tests/fixtures/regressors_reference.json` is
+  written by `tools/make_regressors_reference.py` (NumPy, SciPy, from the
+  papers): the same models on beer by other algorithms (see *More
+  regressors*); read by `tests/regressors_reference.rs` and
+  `tools/check_regressors.mjs`.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 
