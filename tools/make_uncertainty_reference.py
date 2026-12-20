@@ -51,7 +51,8 @@ import pathlib
 
 import numpy as np
 import scipy
-from scipy.stats import norm
+from scipy.linalg import orthogonal_procrustes
+from scipy.stats import norm, t as student_t
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 beer = json.loads((ROOT / "web/data/beer.json").read_text())
@@ -192,40 +193,61 @@ def conformal(name, fraction, seed, coverages, groups=None):
 
 # ------------------------------------------------------------------ limit of detection
 
-def lod(Z, y, prediction, scores, residuals, coef, k=3.3, loq=10 / 3.3, vx=None, vy=None, cv=None, test=None):
+def lod(Z, y, prediction, scores, residuals, coef, k=3.3, loq=10 / 3.3, vx=None, vy=None, cv=None, test=None,
+        blank_residuals=None, legacy=False):
     n, p = Z.shape
     Tc = scores - scores.mean(0)
     U, s, _ = np.linalg.svd(Tc, full_matrices=False)
     r = int(np.sum(s > max(Tc.shape) * np.spacing(s.max())))
     U = U[:, :r]
     leverage = np.sum(U**2, 1)
-    if vx is None:
+    if vx is None and legacy:
+        # The older convention: mean column variance (n - 1) of the blank residuals.
+        vx, vx_source = np.mean(np.var(blank_residuals, axis=0, ddof=1)), "legacy-test-column-variance"
+    elif vx is None and blank_residuals is not None:
+        vx, vx_source = np.mean(blank_residuals**2), "blank-residual"
+    elif vx is None:
         vx = np.sum(residuals**2) / ((n - 1 - r) * (p - r))
         vx_source = "calibration-residual"
     else:
         vx_source = "value"
-    if vy is None and cv is not None:
+    if vy is None and legacy:
+        vy, vy_source = np.var(test[0] - test[1], ddof=1), "legacy-test-residual"
+    elif vy is None and cv is not None:
         vy, vy_source = np.mean((y - cv) ** 2), "cv"
     elif vy is None:
         vy, vy_source = np.sum((y - prediction) ** 2) / (n - r - 1), "calibration-residual"
     else:
         vy_source = "value"
-    location = prediction.mean()
-    coordinates = U.T @ (prediction - location)
-    ynorm = np.linalg.norm(coordinates)
-    yc = U @ coordinates
+    if legacy:
+        # The observed responses instead of the fitted plane; h0max with the
+        # average leverage.
+        location = y.mean()
+        yc = y - location
+        ynorm = np.linalg.norm(yc)
+    else:
+        location = prediction.mean()
+        coordinates = U.T @ (prediction - location)
+        ynorm = np.linalg.norm(coordinates)
+        yc = U @ coordinates
     normb = np.linalg.norm(coef)
     low = (location / ynorm) ** 2
-    high = low + max(0.0, np.max(leverage - (yc / ynorm) ** 2))
+    high = low + np.mean(leverage) if legacy else low + max(0.0, np.max(leverage - (yc / ynorm) ** 2))
     h = np.array([low, high]) + 1 / n
     limits = k * np.sqrt(normb**2 * vx * (1 + h) + h * vy)
 
     def pseudo(yy, pp):
         m = len(yy)
         ycc, pc = yy - yy.mean(), pp - pp.mean()
-        slope = (ycc @ pc) / (ycc @ ycc)
-        variance = np.sum((pc - slope * ycc) ** 2) / (m - 2)
-        h0 = yy.mean() ** 2 / (ycc @ ycc)
+        if legacy:
+            # Reference regressed on predicted values, var(y - yhat), h0 = h0min - 1/n.
+            slope = (ycc @ pc) / (pc @ pc)
+            variance = np.var(yy - pp, ddof=1)
+            h0 = low
+        else:
+            slope = (ycc @ pc) / (ycc @ ycc)
+            variance = np.sum((pc - slope * ycc) ** 2) / (m - 2)
+            h0 = yy.mean() ** 2 / (ycc @ ycc)
         return k / slope * math.sqrt((1 + h0 + 1 / m) * variance), variance, slope, h0
 
     pu, variance, slope, h0 = pseudo(y, prediction)
@@ -264,6 +286,14 @@ def lod_cases():
     cases.append({"name": "beer SNV + PLS 4, test set and multiplier from alpha = beta = 0.05", "steps": "snv", "model": "pls",
                   "components": 4, "options": {"multiplier": None, "test": True},
                   "expect": lod(**base, k=norm.ppf(0.95) * 2, test=(TEST_Y, test_pred))})
+    # Blank spectra: the 20 test spectra stand in for blanks (their residuals
+    # off the model's score space estimate the spectral noise).
+    blank = m.residuals(snv(TEST_X))
+    cases.append({"name": "beer SNV + PLS 4, spectral variance from blank spectra (the test set)", "steps": "snv", "model": "pls",
+                  "components": 4, "options": {"blankSpectra": True}, "expect": lod(**base, blank_residuals=blank)})
+    cases.append({"name": "beer SNV + PLS 4, legacy conventions (blanks and test set: the test spectra)", "steps": "snv", "model": "pls",
+                  "components": 4, "options": {"blankSpectra": True, "test": True, "legacy": True},
+                  "expect": lod(**base, blank_residuals=blank, legacy=True, test=(TEST_Y, test_pred))})
     cv = cv_predictions(CAL_X, CAL_Y, venetian(40, 5), "snv", 4)
     cases.append({"name": "beer SNV + PLS 4, variance from 5-fold venetian CV predictions", "steps": "snv", "model": "pls",
                   "components": 4, "options": {"cvPredictions": True}, "cvPredictions": cv,
@@ -410,11 +440,29 @@ def draws_for(n, B, seed, resample, groups=None, block=None):
         for _ in range(B):
             starts = randi(s, n, nb) - 1
             rows.append(np.concatenate([(st + np.arange(block)) % n for st in starts])[:n])
-    elif resample == "wild-rademacher":
+    elif resample in ("wild-rademacher", "wild-mammen"):
+        # One multiplier per row, or per group (wild cluster bootstrap),
+        # groups coded in sorted order of their labels.
+        if groups is None:
+            code, units = np.arange(n), n
+        else:
+            labels = sorted(set(groups))
+            code, units = np.array([labels.index(g) for g in groups]), len(labels)
+        s5 = math.sqrt(5)
         for _ in range(B):
             rows.append(np.arange(n))
-            wild.append(np.where(s.random_sample(n) < 0.5, -1.0, 1.0))
+            u = s.random_sample(units)
+            if resample == "wild-rademacher":
+                v = np.where(u < 0.5, -1.0, 1.0)
+            else:
+                # Mammen (1993): -(sqrt5 - 1)/2 with probability (sqrt5 + 1)/(2 sqrt5), else (sqrt5 + 1)/2.
+                v = np.where(u < (s5 + 1) / (2 * s5), -(s5 - 1) / 2, (s5 + 1) / 2)
+            wild.append(v[code])
     return rows, wild
+
+
+def default_block_length(n):
+    return max(2, min(n - 1, int(math.floor(n ** (1 / 3) + 0.5))))
 
 
 def q7(values, p):
@@ -467,12 +515,49 @@ def summarize(original, boot, jack, confidence, method):
             "simultaneousUpper": sim_hi, "simultaneousCriticalValue": crit, "standardDeviation": sd}
 
 
-def pls_values(model, reference=None):
-    Q = np.eye(model.W.shape[1]) if reference is None else greedy_alignment(reference, model.P)
+def first_appearances(rows):
+    seen, first, positions = set(), [], []
+    for pos, i in enumerate(rows):
+        if i not in seen:
+            seen.add(i)
+            first.append(i)
+            positions.append(pos)
+    return first, positions
+
+
+def alignment_matrix(L0, L, T0f=None, Tf=None, method="correlation", mode="both", reflection=True):
+    """Q with L @ Q matching L0: greedy signed matching, then for
+    "procrustes" scipy.linalg.orthogonal_procrustes on the blocks each scaled
+    to unit Frobenius norm (scores of the first appearances and/or loadings)."""
+    k, m = L0.shape[1], L.shape[1]
+    if method == "none":
+        return np.eye(m)[:, :k]
+    if method == "correlation" or m > k or not reflection:
+        S = greedy_alignment(L0, L)
+    else:
+        S = np.eye(m)[:, :k]
+    if method == "correlation":
+        return S
+    unit = lambda M: M / np.linalg.norm(M)
+    blocks = {"scores": ([unit(T0f)], [unit(Tf @ S)]), "loadings": ([unit(L0)], [unit(L @ S)]),
+              "both": ([unit(T0f), unit(L0)], [unit(Tf @ S), unit(L @ S)])}[mode]
+    A, Bm = np.vstack(blocks[0]), np.vstack(blocks[1])
+    R, _ = orthogonal_procrustes(Bm, A)
+    assert reflection, "a proper rotation is not computed here"
+    return S @ R
+
+
+def pls_values(model, reference=None, rows=None, alignment="correlation", mode="both"):
+    if reference is None:
+        Q = np.eye(model.W.shape[1])
+    else:
+        first, positions = first_appearances(rows)
+        Q = alignment_matrix(reference.P, model.P, reference.T[first], model.T[positions], alignment, mode)
     return {"reg": model.b[:, None], "vip": model.vip()[:, None], "loadings": model.P @ Q, "weights": model.W @ Q}
 
 
-def bootstrap_pls(name, steps, A, B, seed, method, resample, confidence=0.95, groups=None, block=None, query=False):
+def bootstrap_pls(name, steps, A, B, seed, method, resample, confidence=0.95, groups=None, block=None, query=False,
+                  alignment="correlation", mode="both", defaults=False, default_block=False):
     n = len(CAL_Y)
     Z = snv(CAL_X) if steps == "snv" else CAL_X
     full = Pls1(Z, CAL_Y, A)
@@ -487,7 +572,7 @@ def bootstrap_pls(name, steps, A, B, seed, method, resample, confidence=0.95, gr
     for b, r in enumerate(rows):
         y = yhat + wild[b] * resid if wild else CAL_Y[r]
         m = Pls1(Z[r], y, A)
-        for k, v in pls_values(m, full.P).items():
+        for k, v in pls_values(m, full, r, alignment, mode).items():
             boot[k].append(v)
         if not wild:
             out = np.setdiff1d(np.arange(n), r)
@@ -496,7 +581,7 @@ def bootstrap_pls(name, steps, A, B, seed, method, resample, confidence=0.95, gr
                 qt[:, b] = m.predict(qz)
     jack = None
     if method == "bca":
-        if resample == "groups":
+        if groups is not None:
             units = sorted(set(groups))
             dels = [[i for i in range(n) if groups[i] != u] for u in units]
         elif resample == "moving-block" and n // block >= 2:
@@ -506,12 +591,17 @@ def bootstrap_pls(name, steps, A, B, seed, method, resample, confidence=0.95, gr
         jack = {k: [] for k in original}
         for d in dels:
             m = Pls1(Z[d], CAL_Y[d], A)
-            for k, v in pls_values(m, full.P).items():
+            for k, v in pls_values(m, full, d, alignment, mode).items():
                 jack[k].append(v)
-    result = {"name": name, "steps": steps, "components": A, "options": {
-        "numBootstraps": B, "seed": seed, "method": method, "resample": resample, "confidence": confidence,
-        **({"blockLength": block} if block else {})}, "groups": groups, "query": query,
-        "firstResamples": [r.tolist() for r in rows[:3]]}
+    options = {"numBootstraps": B, "seed": seed, "method": method, "resample": resample, "confidence": confidence,
+               "alignment": alignment, "procrustesMode": mode, **({"blockLength": block} if block else {})}
+    # defaults: PATworks' (bootstrapPLS.m: 500 draws, BCa, seed 0, samples,
+    # correlation, 0.95), so the check passes no options; default_block:
+    # the check leaves blockLength out (round(n^(1/3)) = 3 for 40 rows).
+    result = {"name": name, "steps": steps, "components": A, "options": options, "defaults": defaults,
+              "defaultBlockLength": default_block, "groups": groups, "query": query,
+              "firstResamples": [r.tolist() for r in rows[:3]],
+              "firstMultipliers": [w.tolist() for w in wild[:3]]}
     for k in original:
         block = summarize(original[k], np.array(boot[k]), np.array(jack[k]) if jack else None, confidence, method)
         # Every element enters the sup-t critical value; every 9th variable
@@ -545,7 +635,7 @@ def bootstrap_pls(name, steps, A, B, seed, method, resample, confidence=0.95, gr
     return result
 
 
-def bootstrap_pca(name, A, extra, B, seed, confidence=0.95):
+def bootstrap_pca(name, A, extra, B, seed, confidence=0.95, alignment="correlation", mode="both"):
     n, p = CAL_X.shape
 
     def fit(X, count):
@@ -564,7 +654,8 @@ def bootstrap_pca(name, A, extra, B, seed, confidence=0.95):
     pooled = []
     for r in rows:
         L, T = fit(CAL_X[r], count)
-        Q = greedy_alignment(L0, L)
+        first, positions = first_appearances(r)
+        Q = alignment_matrix(L0, L, T0[first], T[positions], alignment, mode)
         boot_l.append(L @ Q)
         Ta = T @ Q
         for pos, i in enumerate(r):
@@ -572,7 +663,8 @@ def bootstrap_pca(name, A, extra, B, seed, confidence=0.95):
             pooled.append(Ta[pos])
     block = summarize(L0, np.array(boot_l), None, confidence, "percentile")
     out = {"name": name, "components": A, "extraComponents": extra,
-           "options": {"numBootstraps": B, "seed": seed, "method": "percentile", "confidence": confidence},
+           "options": {"numBootstraps": B, "seed": seed, "method": "percentile", "confidence": confidence,
+                       "alignment": alignment, "procrustesMode": mode},
            "loadings": {key: (v if key == "simultaneousCriticalValue" else v[KEPT]) for key, v in block.items()}}
     lo, hi = (1 - confidence) / 2, (1 + confidence) / 2
     out["scores"] = {
@@ -583,6 +675,9 @@ def bootstrap_pca(name, A, extra, B, seed, confidence=0.95):
     }
     pooled = np.array(pooled)
     out["scoreGlobalLimits"] = {"lower": [q7(pooled[:, c], lo) for c in range(A)], "upper": [q7(pooled[:, c], hi) for c in range(A)]}
+    # t-scaled reference limits: +- sd(T, n - 1) t_{1 - (1 - C)/2, n - 1}.
+    spread = np.std(T0, axis=0, ddof=1) * student_t.ppf(1 - (1 - confidence) / 2, n - 1)
+    out["scoreAsymptoticLimits"] = {"lower": -spread, "upper": spread}
     return out
 
 
@@ -590,7 +685,8 @@ def main():
     out = {"_comment": "Generated by tools/make_uncertainty_reference.py; do not edit.",
            "versions": {"numpy": np.__version__, "scipy": scipy.__version__}}
     out["conformal"] = [
-        conformal("beer SNV + PLS 4, 25 % calibration, seed 2300", 0.25, 2300, [0.5, 0.8, 0.9, 0.95]),
+        # PATworks' defaults (CalibrationFraction 0.25, Seed 2300, Coverage 0.95): the check passes no options.
+        {**conformal("beer SNV + PLS 4, 25 % calibration, seed 2300 (PATworks' defaults)", 0.25, 2300, [0.95, 0.5, 0.8, 0.9]), "defaults": True},
         conformal("beer SNV + PLS 4, 40 % calibration, seed 33", 0.4, 33, [0.5, 0.8, 0.9]),
         conformal("beer SNV + PLS 4, whole pairs of rows, seed 7", 0.25, 7, [0.5, 0.8],
                   groups=[f"G{i // 2}" for i in range(40)]),
@@ -602,10 +698,23 @@ def main():
         bootstrap_pls("beer SNV + PLS 4, BCa, 200 draws, seed 5, test set as queryX", "snv", 4, 200, 5, "bca", "samples", query=True),
         bootstrap_pls("beer PLS 3, percentile, groups of two rows, 100 draws, seed 9", "none", 3, 100, 9, "percentile", "groups",
                       groups=[f"G{i // 2}" for i in range(40)]),
-        bootstrap_pls("beer SNV + PLS 3, basic, moving blocks of 3, 60 draws, seed 11", "snv", 3, 60, 11, "basic", "moving-block", block=3),
+        bootstrap_pls("beer SNV + PLS 3, basic, moving blocks (default length 3), 60 draws, seed 11", "snv", 3, 60, 11, "basic", "moving-block",
+                      block=default_block_length(40), default_block=True),
         bootstrap_pls("beer SNV + PLS 2, BC, wild Rademacher, 60 draws, seed 13, 90 %", "snv", 2, 60, 13, "bc", "wild-rademacher", confidence=0.9),
+        bootstrap_pls("beer SNV + PLS 2, percentile, wild Mammen, 60 draws, seed 13", "snv", 2, 60, 13, "percentile", "wild-mammen"),
+        bootstrap_pls("beer SNV + PLS 3, BCa, wild Rademacher with groups of four rows, 60 draws, seed 23", "snv", 3, 60, 23, "bca",
+                      "wild-rademacher", groups=[f"G{i // 4}" for i in range(40)]),
+        bootstrap_pls("beer SNV + PLS 3, percentile, Procrustes on the loadings, 60 draws, seed 29", "snv", 3, 60, 29, "percentile",
+                      "samples", alignment="procrustes", mode="loadings"),
+        bootstrap_pls("beer SNV + PLS 4, PATworks' defaults (500 draws, BCa, seed 0)", "snv", 4, 500, 0, "bca", "samples", defaults=True),
     ]
-    out["bootstrapPCA"] = [bootstrap_pca("beer PCA 3 (+1 extra), percentile, 100 draws, seed 17", 3, 1, 100, 17)]
+    out["bootstrapPCA"] = [
+        bootstrap_pca("beer PCA 3 (+1 extra), percentile, 100 draws, seed 17", 3, 1, 100, 17),
+        bootstrap_pca("beer PCA 3 (+1 extra), percentile, Procrustes on scores and loadings, 60 draws, seed 31", 3, 1, 60, 31,
+                      alignment="procrustes", mode="both"),
+    ]
+    # runLatentBootstrap.m: max(2, min(n - 1, round(n^(1/3)))), MATLAB's round half away from zero.
+    out["defaultBlockLength"] = [[n, default_block_length(n)] for n in (6, 18, 27, 40, 64, 125, 300)]
     path = ROOT / "crates/patworks-core/tests/fixtures/uncertainty_reference.json"
     path.write_text(json.dumps(clean(out), separators=(",", ":")) + "\n")
     print(f"wrote {path} ({path.stat().st_size // 1024} kB)")

@@ -164,8 +164,18 @@ console.log("\nsplit conformal: independent NumPy reference on beer (SNV + PLS 4
 for (const c of reference.conformal) {
   const data = c.groups ? new pw.Dataset({ ...cal, groups: c.groups, groupName: "pair" }) : cal;
   const t0 = performance.now();
-  const fitted = await pw.splitConformal(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), { calibrationFraction: c.calibrationFraction, seed: c.seed, groups: Boolean(c.groups) }).fit(data);
+  // PATworks' defaults case: no options at all (CalibrationFraction 0.25, Seed 2300, Coverage 0.95).
+  const wrapper = c.defaults
+    ? pw.splitConformal(pw.pipeline(pw.snv(), pw.pls({ components: 4 })))
+    : pw.splitConformal(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), { calibrationFraction: c.calibrationFraction, seed: c.seed, groups: Boolean(c.groups) });
+  const fitted = await wrapper.fit(data);
   const elapsed = ms(t0);
+  if (c.defaults) {
+    const { coverage, method, calibrationFraction, seed, groups } = fitted.describe();
+    same(`${c.name}: the defaults (SplitConformalRegressor.m: Coverage 0.95, Method marginal, CalibrationFraction 0.25, Seed 2300, no GroupField)`, { coverage, method, calibrationFraction, seed, groups }, { coverage: 0.95, method: "marginal", calibrationFraction: 0.25, seed: 2300, groups: false });
+    const r = await fitted.predict(test);
+    check(`  predict() at the default coverage: rank ${r.quantileRank} of ${fitted.calibrationCount} scores, unbounded`, r.coverage === 0.95 && r.quantileRank === c.intervals[0].rank && r.unbounded === (num(c.intervals[0].width) === Infinity));
+  }
   same(`${c.name}: the calibration rows (makeSplits holdout on mt19937ar)`, fitted.calibrationIds, c.calibrationIds);
   within(`${c.name}: sorted calibration scores (${fitted.calibrationCount} ${fitted.calibrationUnit}, ${elapsed} ms)`, fitted.calibrationScores, c.scores, 1e-10);
   for (const iv of c.intervals) {
@@ -180,6 +190,31 @@ for (const c of reference.conformal) {
   check(`${c.name}: evaluate() scores the interval predictions (RMSEP ${evaluation.rmse.toFixed(4)})`, Number.isFinite(evaluation.rmse));
   fitted.dispose();
   joint.dispose();
+}
+{
+  // Groups split across the two parts: PATworks keeps them whole only with
+  // GroupField; without groups: true the fitted model says so.
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+  const lots = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `lot${Math.floor(i / 4)}`), groupName: "lot" });
+  const loose = await pw.splitConformal(template).fit(lots);
+  const shared = new Set(loose.trainingIndices.map((i) => lots.groups[i]));
+  const across = new Set(loose.calibrationIndices.map((i) => lots.groups[i]).filter((g) => shared.has(g))).size;
+  check(`a grouped dataset, groups: false: ${across} lots on both sides, warned in warnings and describe()`, across > 0 && loose.warnings.length === 1 && loose.warnings[0].startsWith(`${across} of 10 groups (lot)`) && /groups: true/.test(loose.warnings[0]) && JSON.stringify(loose.describe().warnings) === JSON.stringify(loose.warnings), loose.warnings.join(" | "));
+  const whole = await pw.splitConformal(template, { groups: true }).fit(lots);
+  check("the same with groups: true: no warning", whole.warnings.length === 0);
+  const plain = await pw.splitConformal(template).fit(cal);
+  check("a dataset without groups: no warning", plain.warnings.length === 0);
+  const leaky = await pw.splitConformal(template).fitCalibration(lots.take([0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]), lots.take([3, 7, 11, 15]));
+  check("fitCalibration with shared groups: warned", leaky.warnings.length === 1 && leaky.warnings[0].startsWith("4 of 4 groups"));
+  // score(dataset, { weights }) is PATworks' score(X, Y, SampleWeights=w).
+  const w = test.ids.map((_, i) => 1 + (i % 3));
+  const weighted = await plain.score(test, { weights: w });
+  const viaEvaluate = await pw.evaluate(test, await plain.model.predict(test), { weights: w });
+  within("score with weights equals evaluate's weighted R²", [weighted, await plain.score(test, { sampleWeights: w })], [viaEvaluate.r2, viaEvaluate.r2], 1e-12);
+  check("  and differs from the unweighted R²", Math.abs(weighted - (await plain.score(test))) > 1e-6);
+  await fails("crossValidate of a splitConformal template", () => pw.crossValidate(pw.splitConformal(template), cal), { code: "INVALID_OPTION" });
+  await fails("crossValidate of a string", () => pw.crossValidate("pls", cal), { code: "INVALID_OPTION" });
+  for (const f of [loose, whole, plain, leaky]) f.dispose();
 }
 {
   const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
@@ -254,6 +289,8 @@ for (const c of reference.lod) {
   if ("multiplier" in c.options) options.multiplier = c.options.multiplier;
   if (c.options.spectralVariance) options.spectralVariance = c.options.spectralVariance;
   if (c.options.test) options.test = test;
+  if (c.options.blankSpectra) options.blankSpectra = test;
+  if (c.options.legacy) options.legacy = true;
   if (c.options.cvPredictions) {
     const cv = await pw.crossValidate(pw.pipeline(...steps, model), cal, { method: "venetian", folds: 5 });
     within(`${c.name}: the CV predictions themselves`, cv.predictions.values, c.cvPredictions, 1e-10);
@@ -266,6 +303,9 @@ for (const c of reference.lod) {
   within(`${c.name} (${elapsed} ms): ${keys.join(", ")}`, keys.map((k) => r[k]), keys.map((k) => c.expect[k]), 1e-9);
   within(`  leverage of the 40 calibration rows`, r.leverage, c.expect.leverage, 1e-9);
   same(`  variance sources`, [r.spectralVarianceSource, r.responseVarianceSource], [c.expect.spectralVarianceSource, c.expect.responseVarianceSource]);
+  if (!Object.keys(c.options).length) {
+    same("  the defaults (limitOfDetection.m: Multiplier 3.3, Alpha and Beta 0.05, LOQFactor 10/3.3, Legacy false)", [r.multiplier, r.alpha, r.beta, r.loqFactor, r.legacy], [3.3, 0.05, 0.05, 10 / 3.3, false]);
+  }
   fitted.dispose();
 }
 {
@@ -280,6 +320,9 @@ for (const c of reference.lod) {
   await fails("an unknown option", () => pw.limitOfDetection(fitted, cal, { blanks: cal }), { code: "INVALID_OPTION" });
   await fails("cvPredictions of other rows", () => pw.limitOfDetection(fitted, cal, { cvPredictions: { ids: ["X1"], values: [1] } }), { id: "patworks:metrics:LODCVPredictions" });
   await fails("pcr() without intercept", async () => pw.limitOfDetection(await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(cal), cal), { id: "patworks:metrics:LODCenteredModel" });
+  const own = await pw.limitOfDetection(fitted, cal);
+  const other = await pw.limitOfDetection(fitted, test);
+  check(`the model's own calibration rows: calibrationMatchesFit, no warning; the test set: flagged and warned`, own.calibrationMatchesFit && own.warnings.length === 0 && !other.calibrationMatchesFit && other.warnings.length === 1 && /not the model's calibration rows/.test(other.warnings[0]), other.warnings.join(" | "));
   const blank = await pw.limitOfDetection(fitted, cal, { blankSpectra: test, test, legacy: true });
   check(`legacy with blanks and a test set: sources ${blank.spectralVarianceSource}, ${blank.responseVarianceSource}`, blank.spectralVarianceSource === "legacy-test-column-variance" && blank.responseVarianceSource === "legacy-test-residual" && Number.isFinite(blank.lodMax));
   const blank2 = await pw.limitOfDetection(fitted, cal, { blankSpectra: test });
@@ -346,7 +389,12 @@ console.log("\npairedModelComparison: independent NumPy reference on beer");
   within("5-fold CV predictions of PLS 3 (raw) and SNV + PLS 5", [...cvA.predictions.values, ...cvB.predictions.values], [...ref.predictionsA, ...ref.predictionsB], 1e-10);
   const keys = ["pairs", "weightSum", "rmseA", "rmseB", "deltaRMSE", "maeA", "maeB", "deltaMAE", "biasA", "biasB", "deltaBias", "sepA", "sepB", "syxA", "syxB", "slopeA", "slopeB"];
   const bootstrapOptions = ({ numBootstraps, bootstrapUnit, confidence, seed }) => ({ numBootstraps, bootstrapUnit, confidence, seed });
-  const r = await pw.pairedModelComparison(cal, cvA, cvB, { specimenIds: ref.specimenIds, batches: ref.batches, ...bootstrapOptions(ref.bootstrap) });
+  // The reference's specimen bootstrap uses PATworks' default Seed 2300 and Confidence 0.95: pass neither.
+  const { seed: _seed, confidence: _confidence, ...withoutDefaults } = bootstrapOptions(ref.bootstrap);
+  const r = await pw.pairedModelComparison(cal, cvA, cvB, { specimenIds: ref.specimenIds, batches: ref.batches, ...withoutDefaults });
+  same("the defaults (pairedModelComparison.m: Seed 2300, Confidence 0.95)", [r.seed, r.confidence], [2300, 0.95]);
+  const bare = await pw.pairedModelComparison(cal, cvA, cvB);
+  same("no options: ModelNames Baseline/Candidate, Response 1, no bootstrap", [bare.modelNames, bare.responseNames, bare.numBootstraps, bare.bootstrapUnit, bare.intervals.length], [["Baseline", "Candidate"], ["Response 1"], 0, "", 0]);
   const elapsed = ms(t0);
   within(`summary (${keys.length} statistics; two CVs and ${ref.bootstrap.numBootstraps} specimen draws in ${elapsed} ms)`, keys.map((k) => r.summary[0][k]), keys.map((k) => ref.summary[k]), 1e-10);
   // Groups come in order of first appearance (fold by fold); the reference lists S0..S19.
@@ -378,6 +426,15 @@ console.log("\npairedModelComparison: independent NumPy reference on beer");
   fa.dispose();
   fb.dispose();
   nested.outerFolds?.forEach((f) => f.search?.bestEstimator?.dispose());
+  // 200,000 external predictions: no Math.max(...) argument spread (RangeError above about 125,000).
+  const big = 200000;
+  const many = new pw.Dataset({ ...dataset([[0]], [0]), X: new Float64Array(big), y: Float64Array.from({ length: big }, (_, i) => i % 7), ids: Array.from({ length: big }, (_, i) => `B${i}`), roles: new Array(big).fill("calibration"), sourceRows: Array.from({ length: big }, (_, i) => i) });
+  const t1 = performance.now();
+  const largeRun = await pw.pairedModelComparison(many, { ids: many.ids, values: Float64Array.from(many.y, (v) => v + 1) }, { ids: many.ids, values: Float64Array.from(many.y, (v) => v - 0.5) });
+  within(`200,000 paired predictions (${ms(t1)} ms): RMSE 1 and 0.5`, [largeRun.summary[0].rmseA, largeRun.summary[0].rmseB], [1, 0.5], 1e-12);
+  const looIds = cal.ids.map((_, i) => i);
+  const loo = await pw.pairedModelComparison(cal, { foldIds: looIds, predictions: cvA.predictions }, { foldIds: looIds, predictions: cvB.predictions });
+  within("leave-one-out-shaped folds pair the same rows", [loo.summary[0].rmseA, loo.summary[0].rmseB], [r.summary[0].rmseA, r.summary[0].rmseB], 1e-12);
 }
 
 // ============================================================ bootstrapPLS / bootstrapPCA
@@ -387,13 +444,19 @@ const blockKeys = ["original", "lower", "upper", "simultaneousLower", "simultane
 const timings = {};
 for (const c of reference.bootstrapPLS) {
   const steps = c.steps === "snv" ? [pw.snv()] : [];
-  const options = { ...c.options };
+  // PATworks' defaults case: no options; the default block length: blockLength left out.
+  const options = c.defaults ? {} : { ...c.options };
+  if (c.defaultBlockLength) delete options.blockLength;
   if (c.groups) options.groups = c.groups;
   if (c.query) options.queryX = test;
   const t0 = performance.now();
   const r = await pw.bootstrapPLS(pw.pipeline(...steps, pw.pls({ components: c.components })), cal, options);
   const elapsed = ms(t0);
   timings[c.name] = elapsed;
+  if (c.defaults) {
+    same("  the defaults (bootstrapPLS.m: 500 draws, BCa with the jackknife, Seed 0, samples, correlation, 0.95, the four quantities)", [r.numBootstraps, r.method, r.jackknife.used, r.seed, r.resample, r.alignment, r.confidence, r.quantities], [500, "bca", true, 0, "samples", "correlation", 0.95, ["loadings", "weights", "reg", "vip"]]);
+  }
+  if (c.defaultBlockLength) check(`  default block length ${r.blockLength} (max(2, min(n - 1, round(n^(1/3)))) = ${c.options.blockLength})`, r.blockLength === c.options.blockLength);
   same(`${c.name}: the first three resamples (mt19937ar, randi)`, r.resampleIndices.slice(0, 3), c.firstResamples);
   check(`  ${r.numValid} valid of ${r.numBootstraps}, method ${r.method}, jackknife ${r.jackknife.used ? `${r.jackknife.numFits} fits` : "off"} (${elapsed} ms)`, r.numValid === c.options.numBootstraps && r.method === c.options.method);
   for (const [name, key] of [["regression coefficients", "reg"], ["VIP", "vip"], ["loadings", "loadings"], ["weights", "weights"]]) {
@@ -418,6 +481,7 @@ console.log("\nbootstrapPCA: independent NumPy reference on beer");
 for (const c of reference.bootstrapPCA) {
   const t0 = performance.now();
   const r = await pw.bootstrapPCA(c.components, cal, { ...c.options, extraComponents: c.extraComponents });
+  within("  t-scaled score reference limits (sd with n - 1, t with n - 1 degrees of freedom)", [...r.scoreAsymptoticLimits.lower, ...r.scoreAsymptoticLimits.upper], [...c.scoreAsymptoticLimits.lower, ...c.scoreAsymptoticLimits.upper], 1e-10);
   const elapsed = ms(t0);
   timings[c.name] = elapsed;
   within(`${c.name} (${elapsed} ms): loadings, limits and sup-t bands (every 9th variable)`, blockKeys.flatMap((k) => keptRows(r.loadings[k], kept)), blockKeys.flatMap((k) => c.loadings[k].flat()), 1e-9);
@@ -567,6 +631,53 @@ console.log("\nbootstrap: properties PATworks' tests check (NativeBootstrapTest)
     const fit = await pw.pipeline(pw.standardScale(), pw.pls({ components: 2 })).fit(copy);
     within("PATworks nativePreprocessingIsRefittedForEveryBootstrapDraw: replicate 1 = a fit of StandardScaler + PLS on its rows", r.regressionCoefficients.bootstraps.values.subarray(0, p), fit.coef, 1e-12);
     fit.dispose();
+  }
+  {
+    // procrustesDoesNotIncreaseItsAlignmentObjective (NativeBootstrapTest), on beer.
+    const r = await pw.bootstrapPCA(2, cal, { numBootstraps: 50, method: "percentile", alignment: "procrustes", procrustesMode: "both", allowReflection: false, seed: 13 });
+    const d = r.diagnostics;
+    const ok = Array.from(d.success.values).map((v, b) => (v ? b : -1)).filter((b) => b >= 0);
+    check(
+      `PATworks procrustesDoesNotIncreaseItsAlignmentObjective: ${ok.length} replicates, objective after <= before + 1e-12, determinant > 0`,
+      ok.length > 0 && ok.every((b) => d.alignmentObjectiveAfter[b] <= d.alignmentObjectiveBefore[b] + 1e-12 && d.rotationDeterminant[b] > 0),
+    );
+  }
+  {
+    // bootstrapPCA.m's defaults.
+    const r = await pw.bootstrapPCA(2, d18);
+    same("bootstrapPCA defaults (500 draws, BCa, ExtraComponents 1, Seed 0, loadings and scores)", [r.numBootstraps, r.method, r.extraComponents, r.seed, r.quantities, r.alignment], [500, "bca", 1, 0, ["loadings", "scores"], "correlation"]);
+  }
+  for (const [n, expected] of reference.defaultBlockLength) {
+    const rows = Array.from({ length: n }, (_, i) => [Math.sin(i), Math.cos(1.3 * i), (i % 5) / 5]);
+    const r = await pw.bootstrapPCA(1, dataset(rows, rows.map(() => 0)), { numBootstraps: 50, method: "percentile", resample: "moving-block" });
+    check(`default block length at ${n} rows: ${r.blockLength} (expected ${expected})`, r.blockLength === expected);
+  }
+  {
+    // Rows of one group resampled one by one: warned (PATworks: Resample="groups" only when asked).
+    const lots = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `lot${Math.floor(i / 4)}`), groupName: "lot" });
+    const groupWarning = (r) => r.warnings.filter((w) => /groups \(lot\)/.test(w));
+    const rows = await pw.bootstrapPLS(2, lots, { numBootstraps: 50, method: "percentile" });
+    const whole = await pw.bootstrapPLS(2, lots, { numBootstraps: 50, method: "percentile", resample: "groups", groups: true });
+    const wild = await pw.bootstrapPLS(2, lots, { numBootstraps: 50, method: "percentile", resample: "wild-rademacher" });
+    const wildWhole = await pw.bootstrapPLS(2, lots, { numBootstraps: 50, method: "percentile", resample: "wild-rademacher", groups: true });
+    check(
+      "a grouped dataset resampled by rows (and wild by rows) is warned; whole groups are not",
+      groupWarning(rows).length === 1 && /resample: "groups", groups: true/.test(groupWarning(rows)[0]) && groupWarning(wild).length === 1 && groupWarning(whole).length === 0 && groupWarning(wildWhole).length === 0,
+      [...rows.warnings, ...wild.warnings].join(" | "),
+    );
+    const pca = await pw.bootstrapPCA(2, lots, { numBootstraps: 50, method: "percentile" });
+    check("bootstrapPCA warns the same", groupWarning(pca).length === 1);
+  }
+  {
+    const shifted = new pw.Dataset({ ...test, axis: Float64Array.from(test.axis, (v, j) => (j === 5 ? v + 1 : v)) });
+    const error = await thrown(() => pw.bootstrapPLS(2, cal, { numBootstraps: 50, queryX: shifted }));
+    check(`queryX on another axis of the same width names the variable: ${error?.message}`, error?.code === "AXIS_MISMATCH" && /variable 6/.test(error.message) && !/width \(926\) must/.test(error.message));
+    const narrow = await thrown(() => pw.bootstrapPLS(2, cal, { numBootstraps: 50, queryX: test.window(1000, 1200) }));
+    check(`queryX of another width names the widths: ${narrow?.message}`, narrow?.code === "AXIS_MISMATCH" && /width \(\d+\) must match training X width \(926\)/.test(narrow.message));
+    const memory = await thrown(() => pw.bootstrapPLS(2, cal, { numBootstraps: 50, maxMemoryMB: 0.5 }));
+    check(`MEMORY_LIMIT says the estimate and what to reduce: ${memory?.message}`, memory?.code === "MEMORY_LIMIT" && /MB estimated, MaxMemoryMB 0\.5/.test(memory.message) && /numBootstraps or quantities/.test(memory.message));
+    const many = await pw.bootstrapPLS(2, d18, { numBootstraps: 20000, method: "percentile", quantities: ["reg"] });
+    check(`no draw cap but memory: 20,000 draws run (${many.numValid} valid)`, many.numValid === 20000);
   }
   // Refusals.
   for (const c of upstream.bootstrap.filter((c) => c.errors)) {

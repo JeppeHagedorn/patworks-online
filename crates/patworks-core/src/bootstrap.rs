@@ -467,6 +467,9 @@ impl FittedModel {
 struct Context<'a> {
     template: &'a Template,
     x: Mat,
+    /// Columns of the raw spectra (before any step): `max(size(X))` of
+    /// fitBootstrapModel's rank cut is taken on the raw replicate.
+    raw_cols: usize,
     axis: Option<Vec<f64>>,
     rest: Preprocessing,
 }
@@ -549,7 +552,9 @@ impl Context<'_> {
                 let pca = Pca::fit_with(&z, Some(count), Solver::Full)?;
                 let ev = &pca.explained_variance;
                 let top = ev.iter().copied().fold(f64::NAN, f64::max);
-                let cut = z.rows.max(z.cols) as f64 * crate::linear::spacing(top);
+                // fitBootstrapModel.m: max(size(X)) of the raw replicate rows
+                // (before the pipeline's steps), not of the preprocessed ones.
+                let cut = rows.len().max(self.raw_cols) as f64 * crate::linear::spacing(top);
                 let rank = ev.iter().filter(|&&v| v > cut).count();
                 if rank < required {
                     return Err(rank_deficient(
@@ -1468,6 +1473,7 @@ pub fn run_latent_bootstrap(
     let context = Context {
         template,
         x: x_prefixed,
+        raw_cols: x.cols,
         axis: prefix_fit.axis.clone(),
         rest,
     };
@@ -1522,7 +1528,11 @@ pub fn run_latent_bootstrap(
     if draw_bytes > max_bytes {
         return Err(Error::new(
             "patworks:modelSelection:MemoryLimit",
-            "Bootstrap draw indices exceed MaxMemoryMB before replicate arrays.",
+            format!(
+                "Bootstrap draw indices exceed MaxMemoryMB before replicate arrays ({:.0} MB needed, MaxMemoryMB {}).",
+                draw_bytes / 1048576.0,
+                options.max_memory_mb
+            ),
         ));
     }
     let draws = draw_indices(
@@ -1558,7 +1568,11 @@ pub fn run_latent_bootstrap(
     if estimated > max_bytes {
         return Err(Error::new(
             "patworks:modelSelection:MemoryLimit",
-            "Estimated bootstrap/jackknife arrays exceed MaxMemoryMB.",
+            format!(
+                "Estimated bootstrap/jackknife arrays exceed MaxMemoryMB ({:.0} MB estimated, MaxMemoryMB {}).",
+                estimated / 1048576.0,
+                options.max_memory_mb
+            ),
         ));
     }
 

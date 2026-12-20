@@ -2670,7 +2670,14 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   the dataset on one side and scores a calibration group by its largest
   residual; `method: "joint"` scales by the training responses' SD (the
   same interval for one response). `evaluate()` scores the result as any
-  predictions; `describe()` records the template, options and rows.
+  predictions; `score(dataset, { weights })` is the point model's R²;
+  `describe()` records the template, options, rows and `warnings`.
+  PATworks keeps groups together only when asked (`GroupField`, default
+  none), and so does `groups` (default false); on a dataset with groups
+  the fitted model's `warnings` then says how many groups have rows on
+  both sides (a group's replicates calibrate each other's errors: the
+  intervals are optimistic for new groups), as `crossValidate` warns of
+  row-wise folds of grouped data.
   **Assumption:** the coverage holds on average over calibration sets when
   the calibration rows (or groups) and the new samples are exchangeable
   (drawn from one population, in no particular order). It says nothing
@@ -2698,7 +2705,10 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   space the limits refer to (after the pipeline's steps); the default σy²
   from the calibration fit is optimistic (beer, SNV + PLS 4: LOD
   1.00–1.21 % Plato from the fit, 3.08–4.32 with the venetian CV
-  predictions). It is not a detection limit measured on blanks.
+  predictions). It is not a detection limit measured on blanks. The
+  dataset should be the model's own calibration rows: when its ids differ
+  from the fitted pipeline's, `calibrationMatchesFit` is false and
+  `warnings` says so (PATworks takes X and Y and cannot check).
 - `bootstrapPLS(template, dataset, options)` ports `bootstrapPLS`:
   `numBootstraps` (500) refits of the pipeline (every step refitted on the
   replicate's rows) on resampled rows (`resample`: "samples", "groups",
@@ -2720,7 +2730,18 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   the same machinery for PCA loadings and scores (`extraComponents`, 1).
   Pointwise intervals are not simultaneous: on beer (SNV + PLS 4, BCa, 500
   draws) 509 of 926 coefficient intervals exclude zero, 233 of the
-  simultaneous bands do.
+  simultaneous bands do. As in PATworks, rows are resampled unless
+  `resample: "groups"` (or a wild bootstrap with `groups`) names the
+  independent unit; on a dataset with groups of several rows the result's
+  `warnings` says that the intervals are then too narrow for new groups.
+  `maxMemoryMB` (512) bounds the replicate arrays, by PATworks' estimate;
+  at the glucose study's shape (786 × 2729, SNV + PLS 12) the defaults
+  (500 draws, BCa with 786 jackknife fits, loadings and weights of 2729 ×
+  12) need about 1.4 GB and are refused (`MEMORY_LIMIT`, with the estimate
+  and what to reduce): ask for `quantities: ["reg", "vip"]` and fewer
+  draws (50 draws: 4.6 s), or raise `maxMemoryMB` (one measurement
+  during review: 500 draws with the jackknife took about 6 minutes and 1.4
+  GB on a shared machine; too much for an iPad tab).
 - `pairedModelComparison(dataset, a, b, options)` ports
   `pairedModelComparison`: `a` and `b` are both `crossValidate` or
   `nestedValidate` results on the same folds, or both predictions `{ ids,
@@ -2746,19 +2767,28 @@ limitOfDetection, 5 paired-comparison and 9 bootstrap cases, transcribed
 by `tools/extract_uncertainty_fixtures.py` with their tolerances, all met
 with at least ten times margin), and an independent NumPy/SciPy
 recomputation from the definitions on beer (`tools/make_uncertainty_reference.py`):
-three conformal splits with their scores and limits, five detection-limit
-cases (PLS with defaults, test set, α/β multiplier and CV variance; PCR;
-MLR), paired summaries per specimen and batch with and without weights and
-two cluster bootstraps, four bootstrapPLS runs (BCa with jackknife and
-jackknife+ queries, percentile on groups, basic on moving blocks, BC on
-the wild bootstrap) and a bootstrapPCA run. Every split, resample and
+three conformal splits with their scores and limits, seven detection-limit
+cases (PLS with defaults, test set, α/β multiplier, CV variance, blank
+spectra and legacy conventions; PCR; MLR), paired summaries per specimen
+and batch with and without weights and two cluster bootstraps, eight
+bootstrapPLS runs (BCa with jackknife and jackknife+ queries, percentile on
+groups, basic on moving blocks, BC on the wild Rademacher bootstrap,
+percentile on the wild Mammen one, BCa on the wild cluster bootstrap,
+Procrustes on the loadings, and PATworks' defaults) and two bootstrapPCA
+runs (correlation and Procrustes alignment). Every split, resample and
 draw is equal; statistics agree to 2·10⁻¹² and bootstrap limits to
 3·10⁻¹³ (limits 10⁻¹⁰ and 10⁻⁹: refits of the same replicates by
 another PLS code, then quantiles). PATworks' bootstrap tests whose data come from MATLAB's
 `randn` are checked as properties on other data (limits from the kept
 replicates by PATworks' own formulas, whole groups, in-bag counts,
-alignment invariance of coefficients and VIP, jackknife+ ranks at 18 and
-19 rows). Timings under Node: bootstrapPLS of beer (SNV + PLS 4, 500 draws
+alignment invariance of coefficients and VIP, a Procrustes alignment that
+never increases its objective with a positive determinant, jackknife+
+ranks at 18 and 19 rows). The reference also covers PATworks' option
+defaults (each function called without options), the default block length
+round(n^(1/3)) at 6 to 300 rows, the wild Mammen law and the wild cluster
+bootstrap (one multiplier per group), Procrustes alignment against
+`scipy.linalg.orthogonal_procrustes` on the scaled stacked blocks, the
+t-scaled score limits, and limitOfDetection's blank and legacy branches. Timings under Node: bootstrapPLS of beer (SNV + PLS 4, 500 draws
 and 40 jackknife fits) about 0.8 s; at the glucose study's shape (786 ×
 2729, SNV + PLS 12) a split conformal fit 0.2 s, limitOfDetection 0.2 s,
 bootstrapPLS of 50 draws 4.6 s (coefficients and VIP).
@@ -3650,7 +3680,10 @@ identifiers. Indices and fold numbers are 0-based.
   (PATworks' batched PLS1 engine equals refitting "to round-off"); runs are
   serial (`NJobs` is not ported). `Metadata` and `SampleMetadata` are not
   ported (JavaScript steps take no metadata); `XAxis` is `featureAxis`;
-  `ResampleIndices` and jackknife indices are 0-based. Steps that select
+  `ResampleIndices` and jackknife indices are 0-based. `numBootstraps` has
+  PATworks' lower bound (50) and no upper bound other than `maxMemoryMB`.
+  `warnings` also flags a dataset with groups resampled row by row (PATworks
+  is silent). Steps that select
   variables from the responses (`foldPLSSelector()`, `intervalPLSSelector()`)
   are refused at once with `patworks:modelSelection:FeatureIdentity`, where
   PATworks lets every replicate fail and then reports
@@ -3659,7 +3692,8 @@ identifiers. Indices and fold numbers are 0-based.
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions
-  alone are `fitted.model.predict`). The Rust `conformal` module scores
+  alone are `fitted.model.predict`). `warnings` (groups split across the
+  two parts while `groups` is false) is not in PATworks. The Rust `conformal` module scores
   several responses (marginal and joint); the JavaScript pipelines have one.
   A fitted model is kept by `describe()` and refitted, not saved.
 - **limitOfDetection and pairedModelComparison take one response.**
@@ -3670,7 +3704,11 @@ identifiers. Indices and fold numbers are 0-based.
   `Observed` or `PooledTruth` from each run and refuses runs whose
   references disagree); `SampleInfo` and `CandidateSampleInfo` are the
   dataset's ids with `specimenIds` and `batches`; rows are 0-based (`rowA`,
-  `rowB`). `pw.crossValidate` holds every row out once, without repeats or
+  `rowB`). The cluster bootstrap keeps every draw to take percentiles, so
+  `numBootstraps` is capped at 5,592,405 (three differences per draw within
+  the 2²⁴ values, 128 MiB, that `regressionStatistics` and
+  `randomizationTest` keep at most: a browser tab's memory); PATworks has
+  no cap. `limitOfDetection` adds `calibrationMatchesFit` and `warnings`. `pw.crossValidate` holds every row out once, without repeats or
   embargo gaps, so PATworks' cases of repeated and embargoed splits do not
   arise.
 

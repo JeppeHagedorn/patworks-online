@@ -21,8 +21,8 @@ mod common;
 
 use common::{flat, load, load_beer, matrix, number};
 use patworks_core::bootstrap::{
-    jackknife_plus_ranks, run_latent_bootstrap, BootstrapOptions, IntervalMethod, Kind, Quantity,
-    Template,
+    jackknife_plus_ranks, run_latent_bootstrap, Alignment, BootstrapOptions, IntervalMethod, Kind,
+    ProcrustesMode, Quantity, Resample, Template,
 };
 use patworks_core::conformal::{calibrate, holdout_split, Method};
 use patworks_core::json::Value as CoreValue;
@@ -281,6 +281,11 @@ fn lod_matches_numpy() {
             let model = Pls::fit(&z, &y, components, false).unwrap();
             options.test = Some((yt.clone(), model.predict(&snv(&xt).unwrap()).unwrap()));
         }
+        // Blank spectra: the test spectra, preprocessed (SNV).
+        if c["options"]["blankSpectra"].as_bool() == Some(true) {
+            options.blank = Some(snv(&xt).unwrap());
+        }
+        options.legacy = c["options"]["legacy"].as_bool() == Some(true);
         let r = run_lod(kind, &z, &y, components, &options).unwrap();
         let e = &c["expect"];
         let pairs = [
@@ -430,93 +435,156 @@ fn snv_steps() -> Preprocessing {
     Preprocessing::from_json(&CoreValue::parse(r#"[{"step": "snv"}]"#).unwrap()).unwrap()
 }
 
+/// The options of a reference case, as the JavaScript layer passes them.
+fn case_options(c: &Value, groups: Option<Vec<usize>>, extra: usize) -> BootstrapOptions {
+    let o = &c["options"];
+    let text = |k: &str| o[k].as_str().unwrap().to_string();
+    BootstrapOptions {
+        num_bootstraps: number(&o["numBootstraps"]) as usize,
+        seed: number(&o["seed"]) as u32,
+        confidence: number(&o["confidence"]),
+        method: IntervalMethod::parse(&text("method")).unwrap(),
+        resample: o["resample"]
+            .as_str()
+            .map_or(Resample::Samples, |r| Resample::parse(r).unwrap()),
+        alignment: Alignment::parse(&text("alignment")).unwrap(),
+        procrustes_mode: ProcrustesMode::parse(&text("procrustesMode")).unwrap(),
+        // The default block length is the engine's own (checked against
+        // the reference's): blockLength is left out when the case says so.
+        block_length: if c["defaultBlockLength"].as_bool() == Some(true) {
+            None
+        } else {
+            o["blockLength"].as_f64().map(|v| v as usize)
+        },
+        groups,
+        extra_components: extra,
+        ..BootstrapOptions::default()
+    }
+}
+
+/// Codes of string labels in sorted order (MATLAB's unique).
+fn sorted_codes(labels: &Value) -> Option<Vec<usize>> {
+    let list: Vec<String> = labels
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    let mut distinct = list.clone();
+    distinct.sort();
+    distinct.dedup();
+    Some(
+        list.iter()
+            .map(|l| distinct.iter().position(|d| d == l).unwrap())
+            .collect(),
+    )
+}
+
+fn compare_block(name: &str, block: &patworks_core::bootstrap::Block, e: &Value, kept: &[usize]) {
+    let pick = |v: &[f64]| {
+        kept.iter()
+            .flat_map(|&i| v[i * block.cols..(i + 1) * block.cols].to_vec())
+            .collect::<Vec<_>>()
+    };
+    close(
+        &format!("{name} original"),
+        &pick(&block.original),
+        &flat(&e["original"]),
+        1e-10,
+    );
+    for (key, actual) in [
+        ("lower", &block.lower),
+        ("upper", &block.upper),
+        ("simultaneousLower", &block.simultaneous_lower),
+        ("simultaneousUpper", &block.simultaneous_upper),
+    ] {
+        close(
+            &format!("{name} {key}"),
+            &pick(actual),
+            &flat(&e[key]),
+            1e-9,
+        );
+    }
+    close(
+        &format!("{name} critical values"),
+        &block.simultaneous_critical_value,
+        &flat(&e["simultaneousCriticalValue"]),
+        1e-9,
+    );
+}
+
 #[test]
 fn bootstrap_pls_matches_numpy() {
+    // Every PLS case but PATworks' defaults (500 draws: tools/check_uncertainty.mjs).
     let reference = load("uncertainty_reference.json");
     let kept: Vec<usize> = flat(&reference["keptVariables"])
         .iter()
         .map(|&v| v as usize)
         .collect();
     let (x, y, xt, _) = beer();
-    let c = &reference["bootstrapPLS"][0];
-    let template = Template {
-        kind: Kind::Pls,
-        preprocessing: snv_steps(),
-        components: 4,
-        scale: false,
-    };
-    let options = BootstrapOptions {
-        num_bootstraps: 200,
-        seed: 5,
-        method: IntervalMethod::Bca,
-        query_x: Some(xt),
-        extra_components: 0,
-        ..BootstrapOptions::default()
-    };
-    let r = run_latent_bootstrap(&template, &x, Some(&y), None, &options).unwrap();
-    for (k, rows) in c["firstResamples"].as_array().unwrap().iter().enumerate() {
-        let expected: Vec<usize> = flat(rows).iter().map(|&v| v as usize).collect();
-        assert_eq!(r.resample_indices[k], expected, "resample {k}");
-    }
-    for (q, key) in [
-        (Quantity::Reg, "reg"),
-        (Quantity::Vip, "vip"),
-        (Quantity::Loadings, "loadings"),
-        (Quantity::Weights, "weights"),
-    ] {
-        let block = &r.blocks.iter().find(|(b, _)| *b == q).unwrap().1;
-        let pick = |v: &[f64]| {
-            kept.iter()
-                .flat_map(|&i| v[i * block.cols..(i + 1) * block.cols].to_vec())
-                .collect::<Vec<_>>()
+    for c in reference["bootstrapPLS"].as_array().unwrap() {
+        if c["defaults"].as_bool() == Some(true) {
+            continue;
+        }
+        let name = c["name"].as_str().unwrap();
+        let template = Template {
+            kind: Kind::Pls,
+            preprocessing: if c["steps"] == "snv" {
+                snv_steps()
+            } else {
+                Preprocessing::default()
+            },
+            components: number(&c["components"]) as usize,
+            scale: false,
         };
-        let e = &c[key];
-        close(
-            &format!("{key} original"),
-            &pick(&block.original),
-            &flat(&e["original"]),
-            1e-10,
-        );
-        close(
-            &format!("{key} lower"),
-            &pick(&block.lower),
-            &flat(&e["lower"]),
-            1e-9,
-        );
-        close(
-            &format!("{key} upper"),
-            &pick(&block.upper),
-            &flat(&e["upper"]),
-            1e-9,
-        );
-        close(
-            &format!("{key} simultaneous lower"),
-            &pick(&block.simultaneous_lower),
-            &flat(&e["simultaneousLower"]),
-            1e-9,
-        );
-        close(
-            &format!("{key} critical values"),
-            &block.simultaneous_critical_value,
-            &flat(&e["simultaneousCriticalValue"]),
-            1e-9,
-        );
+        let mut options = case_options(c, sorted_codes(&c["groups"]), 0);
+        if c["query"].as_bool() == Some(true) {
+            options.query_x = Some(xt.clone());
+        }
+        let r = run_latent_bootstrap(&template, &x, Some(&y), None, &options).unwrap();
+        for (k, rows) in c["firstResamples"].as_array().unwrap().iter().enumerate() {
+            let expected: Vec<usize> = flat(rows).iter().map(|&v| v as usize).collect();
+            assert_eq!(r.resample_indices[k], expected, "{name}: resample {k}");
+        }
+        if c["defaultBlockLength"].as_bool() == Some(true) {
+            assert_eq!(
+                r.block_length,
+                Some(number(&c["options"]["blockLength"]) as usize),
+                "{name}"
+            );
+        }
+        for (q, key) in [
+            (Quantity::Reg, "reg"),
+            (Quantity::Vip, "vip"),
+            (Quantity::Loadings, "loadings"),
+            (Quantity::Weights, "weights"),
+        ] {
+            let block = &r.blocks.iter().find(|(b, _)| *b == q).unwrap().1;
+            compare_block(&format!("{name}: {key}"), block, &c[key], &kept);
+        }
+        if let Some(oob) = c.get("oob") {
+            close(
+                &format!("{name}: OOB RMSE"),
+                &[r.oob.as_ref().unwrap().rmse],
+                &[number(&oob["rmse"])],
+                1e-10,
+            );
+        }
+        if let Some(q) = c.get("queryPrediction") {
+            let actual = r.query.as_ref().unwrap();
+            close(
+                &format!("{name}: query lower"),
+                &actual.lower,
+                &flat(&q["lower"]),
+                1e-9,
+            );
+            close(
+                &format!("{name}: query upper"),
+                &actual.upper,
+                &flat(&q["upper"]),
+                1e-9,
+            );
+        }
     }
-    let oob = r.oob.as_ref().unwrap();
-    close("OOB RMSE", &[oob.rmse], &[number(&c["oob"]["rmse"])], 1e-10);
-    let q = r.query.as_ref().unwrap();
-    close(
-        "query lower",
-        &q.lower,
-        &flat(&c["queryPrediction"]["lower"]),
-        1e-9,
-    );
-    close(
-        "query upper",
-        &q.upper,
-        &flat(&c["queryPrediction"]["upper"]),
-        1e-9,
-    );
 }
 
 #[test]
@@ -527,62 +595,130 @@ fn bootstrap_pca_matches_numpy() {
         .map(|&v| v as usize)
         .collect();
     let (x, _, _, _) = beer();
-    let c = &reference["bootstrapPCA"][0];
+    for c in reference["bootstrapPCA"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let k = number(&c["components"]) as usize;
+        let template = Template {
+            kind: Kind::Pca,
+            preprocessing: Preprocessing::default(),
+            components: k,
+            scale: false,
+        };
+        let options = case_options(c, None, number(&c["extraComponents"]) as usize);
+        let r = run_latent_bootstrap(&template, &x, None, None, &options).unwrap();
+        let loadings = &r
+            .blocks
+            .iter()
+            .find(|(q, _)| *q == Quantity::Loadings)
+            .unwrap()
+            .1;
+        compare_block(
+            &format!("{name}: loadings"),
+            loadings,
+            &c["loadings"],
+            &kept,
+        );
+        let scores = &r
+            .blocks
+            .iter()
+            .find(|(q, _)| *q == Quantity::Scores)
+            .unwrap()
+            .1;
+        close(
+            &format!("{name}: scores lower"),
+            &scores.lower,
+            &flat(&c["scores"]["lower"]),
+            1e-9,
+        );
+        close(
+            &format!("{name}: scores upper"),
+            &scores.upper,
+            &flat(&c["scores"]["upper"]),
+            1e-9,
+        );
+        let extras = r.score_extras.as_ref().unwrap();
+        close(
+            &format!("{name}: t-scaled upper"),
+            &extras.asymptotic_upper,
+            &flat(&c["scoreAsymptoticLimits"]["upper"]),
+            1e-10,
+        );
+        close(
+            &format!("{name}: t-scaled lower"),
+            &extras.asymptotic_lower,
+            &flat(&c["scoreAsymptoticLimits"]["lower"]),
+            1e-10,
+        );
+        close(
+            &format!("{name}: pooled lower"),
+            &extras.global_lower,
+            &flat(&c["scoreGlobalLimits"]["lower"]),
+            1e-9,
+        );
+    }
+}
+
+#[test]
+fn default_block_length_is_patworks() {
+    // max(2, min(n - 1, round(n^(1/3)))) (runLatentBootstrap.m).
+    let reference = load("uncertainty_reference.json");
+    for pair in reference["defaultBlockLength"].as_array().unwrap() {
+        let (n, expected) = (number(&pair[0]) as usize, number(&pair[1]) as usize);
+        let x = Mat::new(
+            n,
+            3,
+            (0..n * 3)
+                .map(|i| ((i * 7919) % 101) as f64 / 101.0 + (i % 3) as f64)
+                .collect(),
+        )
+        .unwrap();
+        let template = Template {
+            kind: Kind::Pca,
+            preprocessing: Preprocessing::default(),
+            components: 1,
+            scale: false,
+        };
+        let options = BootstrapOptions {
+            num_bootstraps: 50,
+            resample: Resample::MovingBlock,
+            method: IntervalMethod::Percentile,
+            ..BootstrapOptions::default()
+        };
+        let r = run_latent_bootstrap(&template, &x, None, None, &options).unwrap();
+        assert_eq!(r.block_length, Some(expected), "n = {n}");
+    }
+}
+
+#[test]
+fn procrustes_never_increases_its_objective() {
+    // NativeBootstrapTest procrustesDoesNotIncreaseItsAlignmentObjective,
+    // on beer: AllowReflection=false, ProcrustesMode "both".
+    let (x, _, _, _) = beer();
     let template = Template {
         kind: Kind::Pca,
         preprocessing: Preprocessing::default(),
-        components: 3,
+        components: 2,
         scale: false,
     };
     let options = BootstrapOptions {
-        num_bootstraps: 100,
-        seed: 17,
+        num_bootstraps: 50,
         method: IntervalMethod::Percentile,
-        extra_components: 1,
+        alignment: Alignment::Procrustes,
+        procrustes_mode: ProcrustesMode::Both,
+        allow_reflection: false,
+        seed: 13,
         ..BootstrapOptions::default()
     };
     let r = run_latent_bootstrap(&template, &x, None, None, &options).unwrap();
-    let loadings = &r
-        .blocks
-        .iter()
-        .find(|(q, _)| *q == Quantity::Loadings)
-        .unwrap()
-        .1;
-    let pick = |v: &[f64]| {
-        kept.iter()
-            .flat_map(|&i| v[i * 3..(i + 1) * 3].to_vec())
-            .collect::<Vec<_>>()
-    };
-    close(
-        "loadings lower",
-        &pick(&loadings.lower),
-        &flat(&c["loadings"]["lower"]),
-        1e-9,
-    );
-    close(
-        "loadings upper",
-        &pick(&loadings.upper),
-        &flat(&c["loadings"]["upper"]),
-        1e-9,
-    );
-    let scores = &r
-        .blocks
-        .iter()
-        .find(|(q, _)| *q == Quantity::Scores)
-        .unwrap()
-        .1;
-    close(
-        "scores lower",
-        &scores.lower,
-        &flat(&c["scores"]["lower"]),
-        1e-9,
-    );
-    close(
-        "scores upper",
-        &scores.upper,
-        &flat(&c["scores"]["upper"]),
-        1e-9,
-    );
+    for (b, d) in r.diagnostics.iter().enumerate().filter(|(_, d)| d.success) {
+        assert!(
+            d.alignment_objective_after <= d.alignment_objective_before + 1e-12,
+            "replicate {b}: {} > {}",
+            d.alignment_objective_after,
+            d.alignment_objective_before
+        );
+        assert!(d.rotation_determinant > 0.0, "replicate {b}");
+    }
 }
 
 #[test]

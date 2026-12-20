@@ -66,9 +66,13 @@ class Source:
         start = next((k for k, line in enumerate(self.lines) if f"function {test}(" in line), None)
         if start is None:
             sys.exit(f"{self.name}: test {test} not found")
+        # The test's own body: up to the next function line (a test method
+        # or a local function), so a line removed from this test cannot be
+        # matched by the same text in a later one.
+        end = next((k for k in range(start + 1, len(self.lines)) if self.lines[k].lstrip().startswith("function ")), len(self.lines))
         found = []
         for snippet in snippets:
-            hits = [k for k in range(start, len(self.lines)) if snippet in self.lines[k]]
+            hits = [k for k in range(start, end) if snippet in self.lines[k]]
             if not hits:
                 sys.exit(f"{self.name}:{test}: line not found: {snippet}")
             found.append(hits[0] + 1)

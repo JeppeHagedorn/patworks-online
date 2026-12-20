@@ -1738,6 +1738,15 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  */
 export function crossValidate(...args) {
   const run = async (template, dataset, options = {}) => {
+    if (!(template instanceof Pipeline || template instanceof ClassifierPipeline)) {
+      const conformal = template instanceof ConformalTemplate || template instanceof FittedConformal;
+      throw new PatworksError(
+        "INVALID_OPTION",
+        conformal
+          ? "crossValidate needs a pipeline template; a splitConformal template is fitted with .fit(dataset) (cross-validate its pipeline, template.template, instead)."
+          : `crossValidate needs a pipeline template (pw.pipeline(...)); got ${template === null ? "null" : typeof template === "object" ? (template.constructor?.name ?? "an object") : typeof template}.`,
+      );
+    }
     if (template instanceof ClassifierPipeline) return crossValidateClasses(template, dataset, options);
     const last = template.steps[template.steps.length - 1];
     const names = dataset.groupNames();
@@ -4450,6 +4459,22 @@ class FittedConformal {
     // Positions in the dataset given to fit() (null after fitCalibration).
     this.trainingIndices = null;
     this.calibrationIndices = null;
+    // PATworks keeps groups together only when asked (GroupField); without
+    // groups: true, rows of one group on both sides make the intervals
+    // optimistic for new groups, as row-wise folds make crossValidate's
+    // estimate optimistic: say so.
+    this.warnings = [];
+    if (!template.options.groups && training.groups && calibration.groups) {
+      const calibrated = new Set(calibration.groups);
+      const shared = [...new Set(training.groups)].filter((g) => calibrated.has(g)).length;
+      if (shared) {
+        const total = new Set([...training.groups, ...calibration.groups]).size;
+        this.warnings.push(
+          `${shared} of ${total} groups (${training.groupName ?? calibration.groupName ?? "group"}) have rows in both the proper-training and the calibration part, so these intervals are optimistic for new groups (rows of one group are not exchangeable with new samples). Use { groups: true } to keep whole groups on one side (PATworks' GroupField).`,
+        );
+      }
+    }
+    Object.freeze(this.warnings);
   }
 
   #live() {
@@ -4499,15 +4524,29 @@ class FittedConformal {
     return this.predict(dataset, options);
   }
 
-  /** R² of the point predictions of `dataset` (PATworks' score). */
-  async score(dataset) {
+  /**
+   * R² of the point predictions of `dataset` (PATworks' score);
+   * options.weights (or sampleWeights, PATworks' SampleWeights): one
+   * nonnegative weight per row, as evaluate() weights them.
+   */
+  async score(dataset, options = {}) {
+    const o = workflowOptions("score", options, ["weights", "sampleWeights"]);
+    if (o.weights !== undefined && o.sampleWeights !== undefined) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
+    const given = o.weights ?? o.sampleWeights;
     requireFinite(dataset, { response: true });
-    return scoreResponse(dataset.y, (await this.model.predict(dataset)).values).r2;
+    let w = null;
+    if (given !== undefined) {
+      if (!given || typeof given.length !== "number" || given.length !== dataset.rows || !Array.from(given).every((v) => typeof v === "number")) {
+        throw new PatworksError("INVALID_OPTION", `weights must hold one number per row (${dataset.rows}).`);
+      }
+      w = Float64Array.from(given);
+    }
+    return scoreResponse(dataset.y, (await this.model.predict(dataset)).values, w).r2;
   }
 
-  /** The template, its options and the rows of each part, for a recipe. */
+  /** The template, its options, the rows of each part and the warnings, for a recipe. */
   describe() {
-    return { ...this.template.describe(), trainingIds: this.trainingIds.slice(), calibrationIds: this.calibrationIds.slice() };
+    return { ...this.template.describe(), trainingIds: this.trainingIds.slice(), calibrationIds: this.calibrationIds.slice(), warnings: this.warnings.slice() };
   }
 
   /** Release the engine's copies of the point model and the calibration. */
@@ -4626,8 +4665,16 @@ export function limitOfDetection(...args) {
     } catch (error) {
       throw uncertaintyFailure(error, "LOD_FAILED");
     }
+    // PATworks takes X and Y and cannot tell; here the ids can: limits from
+    // rows other than the model's own calibration rows describe another set.
+    const calibrationMatchesFit = dataset.rows === model.trainIds.length && dataset.ids.every((id, i) => id === model.trainIds[i]);
+    const warnings = calibrationMatchesFit
+      ? []
+      : [`The dataset is not the model's calibration rows (${dataset.rows} rows given, ${model.trainIds.length} fitted; ${((fitted) => dataset.ids.filter((id) => !fitted.has(id)).length)(new Set(model.trainIds))} ids not among them, or another order): the limits use the leverages and residuals of these rows, not of the calibration.`];
     return {
       ...result,
+      calibrationMatchesFit,
+      warnings,
       response: 1,
       responseName: model.responseName,
       responseUnit: model.responseUnit,
@@ -4757,7 +4804,12 @@ export function pairedModelComparison(...args) {
     // Appearances: split by split (fold order), samples in A's order.
     const foldsA = A.folds ?? A.ids.map(() => 0);
     const foldsB = B.folds ?? B.ids.map(() => 0);
-    const numFolds = (f) => Math.max(...f) + 1;
+    // A loop, not Math.max(...folds): spreading 10^5 arguments overflows the stack.
+    const numFolds = (folds) => {
+      let count = 0;
+      for (const f of folds) if (f >= count) count = f + 1;
+      return count;
+    };
     const sets = (folds, ids) => {
       const out = Array.from({ length: numFolds(folds) }, () => []);
       folds.forEach((f, k) => out[f].push(inA.get(ids[k])));
@@ -4776,8 +4828,10 @@ export function pairedModelComparison(...args) {
         splitOfB.set(f, match);
       });
     }
-    const order = [];
-    for (let f = 0; f < numFolds(foldsA); f++) foldsA.forEach((g, k) => g === f && order.push(k));
+    // Appearances fold by fold, A's order within a fold (one pass).
+    const byFold = Array.from({ length: numFolds(foldsA) }, () => []);
+    foldsA.forEach((f, k) => byFold[f].push(k));
+    const order = byFold.flat();
     const entries = order.map((k) => {
       const id = A.ids[k];
       const kb = bRowOfA.get(id);
@@ -4913,7 +4967,8 @@ const BOOTSTRAP_OPTIONS = ["numBootstraps", "confidence", "method", "resample", 
 function bootstrapSettings(kind, o, dataset) {
   const resamples = kind === "pls" ? ["samples", "groups", "moving-block", "wild-rademacher", "wild-mammen"] : ["samples", "groups", "moving-block"];
   const settings = {
-    numBootstraps: wholeNumber(o.numBootstraps ?? 500, "numBootstraps", 50, 1e7),
+    // No upper bound here: PATworks has none; maxMemoryMB refuses runs too large.
+    numBootstraps: wholeNumber(o.numBootstraps ?? 500, "numBootstraps", 50, Number.MAX_SAFE_INTEGER),
     confidence: probability(o.confidence ?? 0.95, "confidence"),
     method: oneOf(o.method ?? "bca", "method", ["bca", "bc", "percentile", "basic"]),
     resample: oneOf(o.resample ?? "samples", "resample", resamples),
@@ -4983,7 +5038,17 @@ function runLatentBootstrap(kind, steps, components, scale, dataset, settings, l
       xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
     );
   } catch (error) {
-    throw uncertaintyFailure(error, "BOOTSTRAP_FAILED", dataset);
+    const failure = uncertaintyFailure(error, "BOOTSTRAP_FAILED", dataset);
+    if (failure.details?.id === "patworks:modelSelection:MemoryLimit") {
+      const id = ` (${failure.details.id})`;
+      const text = failure.message.endsWith(id) ? failure.message.slice(0, -id.length) : failure.message;
+      throw new PatworksError(
+        failure.code,
+        `${text} Reduce numBootstraps or quantities (e.g. ["reg", "vip"]: loadings and weights hold variables x components values per draw), use jackknife: "off" with method "bc" or "percentile" (the BCa jackknife adds one fit per row or group), or raise maxMemoryMB if the device has the memory.${id}`,
+        failure.details,
+      );
+    }
+    throw failure;
   }
   const index = (list) => list.map((v) => Array.from(v));
   const kept = Array.from(result.keptColumns);
@@ -4998,6 +5063,20 @@ function runLatentBootstrap(kind, steps, components, scale, dataset, settings, l
   result.resampleIndices = index(result.resampleIndices);
   result.jackknife.indices = index(result.jackknife.indices);
   if (result.oobPrediction) result.outOfBagPredictions = result.oobPrediction;
+  // PATworks resamples rows unless told the unit (Resample="groups", or
+  // Groups with a wild bootstrap); replicates of one group drawn row by row
+  // make the intervals too narrow for new groups: say so.
+  if (dataset.groups && settings.groups === undefined) {
+    const sizes = new Map();
+    for (const g of dataset.groups) sizes.set(g, (sizes.get(g) ?? 0) + 1);
+    const largest = Math.max(0, ...sizes.values());
+    if (largest > 1) {
+      result.warnings = [
+        ...result.warnings,
+        `The dataset has ${sizes.size} groups (${dataset.groupName ?? "group"}) of up to ${largest} rows, but resample "${settings.resample}" ${settings.resample.startsWith("wild") ? "draws one multiplier per row" : "draws rows, not groups"}: rows of one group stay correlated, so these intervals are too narrow for new groups. Use { ${settings.resample.startsWith("wild") ? "" : 'resample: "groups", '}groups: true } to resample whole groups.`,
+      ];
+    }
+  }
   if (result.queryPrediction) result.queryPrediction.ids = query.ids.slice();
   result.seconds = (performance.now() - started) / 1000;
   return result;
@@ -5056,7 +5135,11 @@ export function bootstrapPLS(...args) {
     let query = null;
     if (o.queryX !== undefined) {
       if (!(o.queryX instanceof Dataset)) throw uncertaintyError("patworks:modelSelection:QueryX", "queryX must be a dataset of new spectra.");
-      if (!sameAxis(o.queryX.axis, dataset.axis)) throw uncertaintyError("patworks:modelSelection:QueryX", `QueryX width (${o.queryX.cols}) and axis must match the training spectra (${dataset.cols}).`);
+      if (o.queryX.cols !== dataset.cols) throw uncertaintyError("patworks:modelSelection:QueryX", `QueryX width (${o.queryX.cols}) must match training X width (${dataset.cols}).`);
+      if (!sameAxis(o.queryX.axis, dataset.axis)) {
+        const j = o.queryX.axis.findIndex((v, k) => v !== dataset.axis[k]);
+        throw uncertaintyError("patworks:modelSelection:QueryX", `QueryX has the training width (${dataset.cols}) but another axis: variable ${j + 1} is ${o.queryX.axis[j]} ${o.queryX.axisUnit ?? ""}, the training spectra's ${dataset.axis[j]} ${dataset.axisUnit ?? ""}.`.replace(/ +,/g, ","));
+      }
       requireFinite(o.queryX);
       query = o.queryX;
     }

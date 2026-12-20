@@ -149,7 +149,7 @@ Summary: 70 not yet scheduled, 12 planned, 48 not planned for the browser, 24 la
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `crossValidate` | partly ported | core | easy | PLS1, PCR or MLR after a preprocessing chain, pooled and per-group scoring; PLS-DA with pooled accuracy, balanced accuracy and MCC per component count |
-| `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); not stratified, holdout, time |
+| `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); holdout (with Groups, on MATLAB's `mt19937ar`) only inside `pw.splitConformal`, not as a split method; not stratified, time |
 | `plsPathSearch` | partly ported | core | easy | one recipe, pooled RMSECV, lowest RMSECV; the same component path for PCR |
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
 | `bootstrapPCA` | partly ported | medium | moderate | JS `pw.bootstrapPCA` (components, optional preprocessing steps): the bootstrapPLS machinery, loadings and scores, ExtraComponents; resamples from one `mt19937ar` stream, not PATworks' mrg32k3a substreams (other draws for a seed); no Metadata, NJobs |
