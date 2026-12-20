@@ -27,6 +27,8 @@ mod plsfam;
 mod state;
 mod transfer;
 #[cfg(feature = "extra")]
+mod validation;
+#[cfg(feature = "extra")]
 mod workflows;
 
 use patworks_core as core;

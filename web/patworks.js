@@ -5264,6 +5264,1148 @@ export function scoreEllipse(...args) {
   return viaExtras(run, this, args);
 }
 
+// ================================================== validation group: challenges, distances, detection, contributions, MCCV
+//
+// Wave 7: patworks.validation.challengeModel and compareChallenges,
+// patworks.metrics.spectralDistance, detectionPerformance and
+// pairedClassifierComparison, patworks.diagnostics.modelContributions and
+// plsInnerRelations, patworks.outliers.mccvOutlierMap (Rust:
+// patworks_core::{challenge, spectral_distance, detection,
+// classifier_comparison, contributions, mccv_outliers}; bindings:
+// crates/patworks-wasm/src/validation.rs). All in the extras module.
+
+const VALIDATION_CODES = {
+  "patworks:validation:InvalidLimit": "INVALID_OPTION",
+  "patworks:validation:UnfittedModel": "NOT_FITTED",
+  "patworks:validation:InvalidCombination": "INVALID_OPTION",
+  "patworks:validation:InvalidSeverity": "INVALID_OPTION",
+  "patworks:validation:InvalidRequiredChannels": "INVALID_OPTION",
+  "patworks:validation:InvalidMandatoryRange": "INVALID_OPTION",
+  "patworks:validation:InvalidResponse": "INVALID_OPTION",
+  "patworks:validation:InvalidNames": "INVALID_OPTION",
+  "patworks:validation:InvalidChallengeResult": "INVALID_OPTION",
+  "patworks:validation:AxisMismatch": "AXIS_MISMATCH",
+  "patworks:validation:UnsupportedAxis": "UNSUPPORTED_AXIS",
+  "patworks:validation:RequiredChannelsInfluence": "REQUIRED_CHANNELS_INFLUENCE",
+  "patworks:validation:MissingReferences": "MISSING_REFERENCES",
+  "patworks:validation:ResponseMismatch": "SHAPE_MISMATCH",
+  "patworks:validation:CalibrationMismatch": "NOT_CALIBRATION",
+  "patworks:validation:DiagnosticsUnavailable": "UNSUPPORTED_MODEL",
+  "patworks:validation:ChallengeMismatch": "CHALLENGE_MISMATCH",
+  "patworks:metrics:DistanceWidth": "SHAPE_MISMATCH",
+  "patworks:metrics:DistanceCalibration": "INVALID_OPTION",
+  "patworks:metrics:DistanceCovariance": "SINGULAR",
+  "patworks:metrics:DistanceOptions": "INVALID_OPTION",
+  "patworks:metrics:DetectionLabels": "INVALID_LABELS",
+  "patworks:metrics:DetectionScores": "NON_FINITE",
+  "patworks:metrics:DetectionIdentity": "INVALID_LABELS",
+  "patworks:metrics:DetectionLeakage": "SPECIMEN_LEAKAGE",
+  "patworks:metrics:DetectionThreshold": "INVALID_OPTION",
+  "patworks:metrics:DetectionCalibration": "MISSING_CLASSES",
+  "patworks:metrics:PairNames": "INVALID_OPTION",
+  "patworks:metrics:PairEvidence": "INVALID_EVIDENCE",
+  "patworks:metrics:PairAlignment": "PAIR_MISMATCH",
+  "patworks:metrics:PairIdentity": "PAIR_MISMATCH",
+  "patworks:metrics:PairSplits": "PAIR_MISMATCH",
+  "patworks:metrics:RepeatedAppearances": "REPEATED_APPEARANCES",
+  "patworks:metrics:ClassOrder": "INVALID_OPTION",
+  "patworks:metrics:UnknownClass": "UNKNOWN_CLASS",
+  "patworks:diagnostics:NativeOnly": "INVALID_OPTION",
+  "patworks:diagnostics:RankDeficientLoadings": "SINGULAR",
+  "patworks:diagnostics:InvalidComponent": "INVALID_OPTION",
+  "patworks:diagnostics:NonFiniteScores": "NON_FINITE",
+  "patworks:diagnostics:InvalidModel": "UNSUPPORTED_MODEL",
+  "patworks:outliers:UncenteredModel": "UNSUPPORTED_MODEL",
+  "patworks:outliers:TooFewSamples": "TOO_FEW_ROWS",
+  "patworks:outliers:TooFewGroups": "TOO_FEW_UNITS",
+  "patworks:outliers:GroupMismatch": "SHAPE_MISMATCH",
+  "patworks:regression:ResponseSize": "SHAPE_MISMATCH",
+  "patworks:estimator:FeatureMismatch": "SHAPE_MISMATCH",
+};
+
+/** A PatworksError of this group, typed by its PATworks id (kept in details.id). */
+function vfail(id, message, details = {}) {
+  const code = VALIDATION_CODES[id] ?? (id.startsWith("MATLAB:") ? "INVALID_OPTION" : "INVALID_OPTION");
+  return new PatworksError(code, message, { id, ...details });
+}
+
+function validationError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id || !(id in VALIDATION_CODES || id.startsWith("MATLAB:validators:"))) return metricsError(error, fallback);
+  return vfail(id, message.replace(/ \((patworks:[\w:]+|MATLAB:[\w:]+)\)$/, ""));
+}
+
+function validationCall(code, run) {
+  try {
+    return run();
+  } catch (error) {
+    throw validationError(error, code);
+  }
+}
+
+// JSON of this group: a non-finite number is {"$f": "NaN" | "Infinity" | "-Infinity"}.
+const validationJSON = (text) => JSON.parse(text, (key, value) => (value !== null && typeof value === "object" && typeof value.$f === "string" ? Number(value.$f) : value));
+
+// JSON for the engine: infinities as the Infinity tokens its reader accepts
+// (JSON.stringify would write null, which the engine reads as NaN).
+const engineJSON = (value) =>
+  JSON.stringify(value, (key, v) => (typeof v === "number" && !Number.isFinite(v) && !Number.isNaN(v) ? (v > 0 ? "\u0000+inf" : "\u0000-inf") : v))
+    .replace(/"\\u0000\+inf"/g, "Infinity")
+    .replace(/"\\u0000-inf"/g, "-Infinity");
+
+// Read a packed result and free its handle.
+function unpack(out, read) {
+  try {
+    return read(out.numbers, out.codes, out.text);
+  } finally {
+    out.free();
+  }
+}
+
+/** n x m values (row-major) as an array of n Float64Array rows. */
+const rowsOf2 = (values, n, m, start = 0) => Array.from({ length: n }, (_, i) => values.slice(start + i * m, start + (i + 1) * m));
+
+// A spectra argument: a Dataset, { X, rows, cols } or an array of rows.
+function spectraArgument(value, name) {
+  if (value instanceof Dataset) {
+    requireFinite(value);
+    return { X: value.X, rows: value.rows, cols: value.cols, ids: value.ids.slice(), axis: value.axis };
+  }
+  const m = matrixInput(value, name);
+  if (!m.X.every(Number.isFinite)) throw new PatworksError("NON_FINITE", `${name} must hold finite numbers only.`);
+  if (!m.rows || !m.cols) throw new PatworksError("EMPTY", `${name} is empty.`);
+  return { ...m, ids: null, axis: null };
+}
+
+// ---- spectralDistance
+
+const DISTANCE_METHODS = ["euclidean", "manhattan", "cosine", "correlation", "spectral-angle", "mahalanobis"];
+
+/**
+ * Distances between every pair of spectra in two sets
+ * (patworks.metrics.spectralDistance): distances[i][j] compares row i of
+ * `X` with row j of `Y` (Datasets, { X, rows, cols } or arrays of rows, on
+ * the same variables). method: "euclidean" (default), "manhattan",
+ * "cosine" (1 - cosine similarity), "correlation" (1 - Pearson r across
+ * the variables), "spectral-angle" (radians) or "mahalanobis" (the sample
+ * covariance of `calibration` spectra, plus `regularization` times its
+ * largest eigenvalue on every eigenvalue). An all-zero (for correlation:
+ * flat) spectrum has no direction: its row or column is NaN and listed in
+ * undefinedSamples / undefinedReferences.
+ *
+ * Returns { method, distances (n arrays of m), sampleIds, referenceIds
+ * (null for plain matrices), undefinedSamples, undefinedReferences,
+ * calibrationRows, calibrationRank, regularization }.
+ */
+export function spectralDistance(...args) {
+  const run = async (X, Y, options = {}) => {
+    onlyOptions("spectralDistance()", options, ["method", "calibration", "regularization"]);
+    const { method = "euclidean", regularization = 0 } = options;
+    if (!DISTANCE_METHODS.includes(method)) throw vfail("MATLAB:validators:mustBeMember", `method must be one of ${DISTANCE_METHODS.join(", ")}; got ${shown(method)}.`);
+    if (typeof regularization !== "number" || !Number.isFinite(regularization) || regularization < 0) {
+      throw vfail("MATLAB:validators:mustBeNonnegative", `regularization must be a finite number of at least 0; got ${shown(regularization)}.`);
+    }
+    const a = spectraArgument(X, "X");
+    const b = spectraArgument(Y, "Y");
+    if (a.cols !== b.cols) throw vfail("patworks:metrics:DistanceWidth", "X and Y must contain the same spectral bands in the same order.");
+    if (a.axis && b.axis && !sameAxis(a.axis, b.axis)) throw new PatworksError("AXIS_MISMATCH", "X and Y are on different axes: compare spectra on the same variables.");
+    const c = options.calibration === undefined || options.calibration === null ? null : spectraArgument(options.calibration, "calibration");
+    if (c && a.axis && c.axis && !sameAxis(a.axis, c.axis)) throw new PatworksError("AXIS_MISMATCH", "calibration is on another axis than X and Y.");
+    if (c && c.cols !== a.cols) throw vfail("patworks:metrics:DistanceCalibration", "Calibration must have at least two rows and the same spectral width.");
+    return unpack(
+      validationCall("DISTANCE_FAILED", () => xengine().spectralDistance(a.X, a.rows, b.X, b.rows, a.cols, method, c?.X ?? new Float64Array(0), c?.rows ?? 0, regularization)),
+      (v, codes, text) => {
+        const meta = JSON.parse(text);
+        return {
+          method,
+          distances: rowsOf2(v, a.rows, b.rows),
+          sampleIds: a.ids,
+          referenceIds: b.ids,
+          undefinedSamples: Array.from(codes.subarray(0, a.rows), Boolean),
+          undefinedReferences: Array.from(codes.subarray(a.rows), Boolean),
+          calibrationRows: meta.calibrationRows,
+          calibrationRank: meta.calibrationRank,
+          regularization,
+        };
+      },
+    );
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- detectionPerformance
+
+// PATworks textColumn: labels as text; numbers as "%.17g".
+function detectionLabels(value, name, n) {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") value = [value];
+  if (!value || typeof value.length !== "number") throw vfail("patworks:metrics:DetectionIdentity", `${name} must be a vector of labels.`);
+  const list = Array.from(value, (v) => {
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) throw vfail("patworks:metrics:DetectionIdentity", `${name} contains a missing label.`);
+      return sprintfG(v, 17);
+    }
+    if (typeof v === "boolean") return String(v);
+    if (typeof v !== "string" || v.trim() === "") throw vfail("patworks:metrics:DetectionIdentity", `${name} contains a missing label.`);
+    return v;
+  });
+  if (n !== undefined && list.length !== 1 && list.length !== n) throw vfail("patworks:metrics:DetectionIdentity", `Supply one ${name === "cohort" ? "cohort" : "label"} per observation.`);
+  return list;
+}
+
+function binaryColumn(value, n, name) {
+  const list = value && typeof value.length === "number" ? Array.from(value) : null;
+  if (!list || list.length !== n || !list.every((v) => v === true || v === false || v === 0 || v === 1)) {
+    throw vfail("patworks:metrics:DetectionLabels", `${name} must contain one logical or 0/1 value per row.`);
+  }
+  return Uint8Array.from(list, (v) => (v ? 1 : 0));
+}
+
+/**
+ * Choose a detection threshold for a continuous score (larger = more
+ * likely positive) and report sensitivity and specificity
+ * (patworks.metrics.detectionPerformance). By default the threshold
+ * maximises Youden's J on the `calibrationCohort` (ties: the highest
+ * threshold); `maxFalsePositiveRate` takes the highest sensitivity whose
+ * calibration false-positive rate is at most the cap; `threshold` fixes it.
+ * score >= threshold is positive; the rule is applied unchanged to every
+ * cohort. Options: cohort (one label per row, or one for all; default
+ * "calibration"), calibrationCohort, threshold, maxFalsePositiveRate,
+ * specimenIds (adds specimen-level results: a specimen's score is its
+ * largest callable score, it is positive if any row is),
+ * calibrationUnit ("row" or "specimen"), noCall (rows without a call; their
+ * score may be NaN), originalRows (kept in rows; unique within a cohort).
+ *
+ * Returns { threshold, selectionMethod ("youden",
+ * "max-sensitivity-at-fpr", "fixed"), calibrationCohort, calibrationUnit,
+ * maxFalsePositiveRate, summary (per unit and cohort: tp, fp, tn, fn,
+ * sensitivity, specificity, precision, coverage, detectedPerPositive,
+ * falseAlarmsPerBlank, rocArea, averagePrecision, ...), rows, specimens
+ * (or null), curves (per unit and cohort: points { threshold, truePositive,
+ * falsePositive, recall, falsePositiveRate, precision }, rocArea,
+ * averagePrecision) }.
+ */
+export function detectionPerformance(...args) {
+  const run = async (isPositive, scores, options = {}) => {
+    onlyOptions("detectionPerformance()", options, ["cohort", "calibrationCohort", "threshold", "maxFalsePositiveRate", "calibrationUnit", "specimenIds", "noCall", "originalRows"]);
+    const { calibrationCohort = "calibration", calibrationUnit = "row", threshold, maxFalsePositiveRate } = options;
+    if (!scores || typeof scores.length !== "number" || !scores.length || !Array.from(scores).every((s) => typeof s === "number")) {
+      throw vfail("patworks:metrics:DetectionScores", "Supply one continuous score per observation.");
+    }
+    const values = Float64Array.from(scores);
+    const n = values.length;
+    const truth = binaryColumn(isPositive, n, "isPositive");
+    const noCall = options.noCall === undefined ? new Uint8Array(n) : binaryColumn(options.noCall, n, "noCall");
+    if (calibrationUnit !== "row" && calibrationUnit !== "specimen") throw vfail("MATLAB:validators:mustBeMember", `calibrationUnit must be "row" or "specimen"; got ${shown(calibrationUnit)}.`);
+    if (typeof calibrationCohort !== "string") throw vfail("MATLAB:validators:mustBeText", "calibrationCohort must be a cohort name.");
+    if (threshold !== undefined && (typeof threshold !== "number" || Number.isNaN(threshold))) throw vfail("MATLAB:expectedNonNaN", "threshold must be a number (+Infinity calls nothing positive).");
+    if (maxFalsePositiveRate !== undefined && !(typeof maxFalsePositiveRate === "number" && maxFalsePositiveRate >= 0 && maxFalsePositiveRate <= 1)) {
+      throw vfail("MATLAB:notLessEqual", "maxFalsePositiveRate must be a number from 0 to 1.");
+    }
+    let cohort = detectionLabels(options.cohort ?? "calibration", "cohort", n);
+    if (cohort.length === 1) cohort = Array(n).fill(cohort[0]);
+    let originalRows = Array.from({ length: n }, (_, i) => i + 1);
+    if (options.originalRows !== undefined) {
+      const list = Array.from(options.originalRows ?? []);
+      if (list.length !== n || !list.every((r) => Number.isInteger(r) && r > 0)) throw vfail("MATLAB:expectedInteger", "originalRows must be one positive whole number per row.");
+      originalRows = list;
+    }
+    const seen = new Set(cohort.map((c, i) => JSON.stringify([c, originalRows[i]])));
+    if (seen.size !== n) throw vfail("patworks:metrics:DetectionIdentity", "OriginalRows must be unique within each cohort.");
+    const specimenIds = options.specimenIds === undefined ? null : detectionLabels(options.specimenIds, "specimenIds");
+    if (specimenIds && specimenIds.length !== n) throw vfail("patworks:metrics:DetectionIdentity", "Supply one specimen identifier per observation.");
+    const request = { cohort, calibrationCohort, calibrationUnit, specimenIds, noCall: Array.from(noCall), threshold: threshold ?? null, maxFalsePositiveRate: maxFalsePositiveRate ?? null };
+    const text = validationCall("DETECTION_FAILED", () => xengine().detectionPerformance(truth, values, engineJSON(request)));
+    const out = validationJSON(text);
+    const rows = Array.from({ length: n }, (_, i) => ({
+      cohort: cohort[i],
+      originalRow: originalRows[i],
+      truth: Boolean(truth[i]),
+      score: values[i],
+      noCall: Boolean(noCall[i]),
+      ...(specimenIds ? { specimenId: specimenIds[i] } : {}),
+      outcome: out.outcomes[i],
+    }));
+    const specimens = out.specimens
+      ? out.specimens.specimenId.map((id, k) => ({
+          cohort: out.specimens.cohort[k],
+          specimenId: id,
+          truth: out.specimens.truth[k],
+          score: out.specimens.score[k],
+          noCall: out.specimens.noCall[k],
+          rows: out.specimens.rows[k],
+          calledRows: out.specimens.calledRows[k],
+          noCallRows: out.specimens.noCallRows[k],
+          outcome: out.specimens.outcome[k],
+        }))
+      : null;
+    const curves = out.curves.map(({ cohort: c, unit, rocArea, averagePrecision, ...points }) => ({ cohort: c, unit, points: Object.fromEntries(Object.entries(points).map(([k, v]) => [k, Float64Array.from(v)])), rocArea, averagePrecision }));
+    return {
+      threshold: out.threshold,
+      selectionMethod: out.selectionMethod,
+      calibrationCohort,
+      calibrationUnit,
+      maxFalsePositiveRate: maxFalsePositiveRate ?? null,
+      summary: out.summary,
+      rows,
+      specimens,
+      curves,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- pairedClassifierComparison
+
+// A class label as text (PATworks labelColumn); "" for a missing prediction.
+function pairLabel(value, allowMissing) {
+  let label;
+  if (value === null || value === undefined || (typeof value === "number" && Number.isNaN(value))) label = "";
+  else if (typeof value === "number") label = matlabNumberLabel(value);
+  else if (typeof value === "boolean") label = String(value);
+  else if (typeof value === "string") label = value;
+  else throw vfail("patworks:metrics:PairEvidence", "Use one number, boolean or string class label per held-out sample.");
+  if (label === "" && !allowMissing) throw vfail("patworks:metrics:PairEvidence", "Every held-out sample needs a true class.");
+  return label;
+}
+
+const pairKey = (row, name) => Object.keys(row).find((k) => k.toLowerCase() === name.toLowerCase());
+
+// External predictions: rows { sampleId, observed, predicted, specimenId? }.
+function externalEvidence(table) {
+  if (!Array.isArray(table) || !table.length || !table.every((r) => r && typeof r === "object")) {
+    throw vfail("patworks:metrics:PairEvidence", "An external table needs rows with sampleId, observed and predicted.");
+  }
+  const keys = ["sampleId", "observed", "predicted"].map((k) => pairKey(table[0], k));
+  if (keys.some((k) => !k)) throw vfail("patworks:metrics:PairEvidence", "An external table needs sampleId, observed and predicted.");
+  const specimenKey = pairKey(table[0], "specimenId");
+  const id = (v, what) => {
+    if (typeof v === "number" && Number.isFinite(v)) return matlabNumberLabel(v);
+    if (typeof v === "string" && v !== "") return v;
+    throw vfail("patworks:metrics:PairIdentity", `Supply a ${what} for each original observation.`);
+  };
+  const sampleIds = table.map((r) => id(r[keys[0]], "SampleID"));
+  if (new Set(sampleIds).size !== sampleIds.length) {
+    throw vfail("patworks:metrics:RepeatedAppearances", "Each SampleID may appear once: repeated predictions of one sample are not independent. Aggregate them (e.g. majority vote) first.");
+  }
+  return {
+    sampleIds,
+    specimenIds: specimenKey ? table.map((r) => id(r[specimenKey], "SpecimenID")) : null,
+    observed: table.map((r) => pairLabel(r[keys[1]], false)),
+    predicted: table.map((r) => pairLabel(r[keys[2]], true)),
+    splitKey: null,
+  };
+}
+
+// A crossValidate() result of a plsda() pipeline, with the dataset it ran on.
+function validationEvidence(cv, dataset, specimenIds) {
+  if (!cv?.predictions?.labels || !Array.isArray(cv.foldIds)) {
+    throw vfail("patworks:metrics:PairEvidence", cv?.predictions?.values ? "Supply classification results (compare regression models with pairedModelComparison)." : "Supply a completed crossValidate() result of a plsda() pipeline, or a table of predictions.");
+  }
+  if (!(dataset instanceof Dataset) || !dataset.classes) throw vfail("patworks:metrics:PairEvidence", "Comparing crossValidate() results needs the dataset they ran on (options.dataset, with classes).");
+  const ids = cv.predictions.ids;
+  if (ids.length !== dataset.rows || ids.some((id, i) => id !== dataset.ids[i])) throw vfail("patworks:metrics:PairAlignment", "The cross-validation ran on other rows than options.dataset.");
+  return {
+    sampleIds: ids.slice(),
+    specimenIds,
+    observed: dataset.classes.map((c) => pairLabel(c, false)),
+    predicted: cv.predictions.labels.map((p) => pairLabel(p, true)),
+    // Fold ids as a canonical partition, so relabelled folds still match.
+    splitKey: JSON.stringify([...new Set(cv.foldIds)].map((f) => cv.foldIds.flatMap((g, i) => (g === f ? [i] : []))).sort((x, y) => x[0] - y[0])),
+  };
+}
+
+/**
+ * McNemar's test of two classifiers on the same held-out samples
+ * (patworks.metrics.pairedClassifierComparison): b = units only the
+ * baseline A classifies correctly, c = units only the candidate B does;
+ * exact two-sided binomial p-value, the mid-p variant (Fagerland, Lydersen
+ * and Laake 2013) and the continuity-corrected chi-square, with both
+ * models' accuracy, balanced accuracy and MCC and the differences B - A.
+ *
+ * `a`, `b`: two crossValidate() results of plsda() pipelines on the same
+ * folds (pass options.dataset, the dataset they ran on), or two tables of
+ * rows { sampleId, observed, predicted, specimenId? } (one row per sample,
+ * any order; a missing prediction, null or "", counts as wrong). With
+ * specimen ids the unit is the specimen: its prediction is the class most
+ * of its scans get (a tie gives no class). Options: dataset, specimenIds
+ * (one per dataset row, with crossValidate results), modelNames (default
+ * ["Baseline", "Candidate"]), classOrder.
+ *
+ * Returns { modelNames, unit, source, identity, summary, test, units,
+ * appearances, confusionA, confusionB, classOrder }.
+ */
+export function pairedClassifierComparison(...args) {
+  const run = async (a, b, options = {}) => {
+    onlyOptions("pairedClassifierComparison()", options, ["dataset", "specimenIds", "modelNames", "classOrder"]);
+    const names = options.modelNames === undefined ? ["Baseline", "Candidate"] : Array.from(options.modelNames);
+    if (names.length !== 2 || !names.every((x) => typeof x === "string" && x.trim() !== "") || names[0] === names[1]) {
+      throw vfail("patworks:metrics:PairNames", "Supply 2 distinct nonempty names for the models.");
+    }
+    let baseline;
+    let candidate;
+    let source;
+    let identity = "sampleId";
+    if (Array.isArray(a) && Array.isArray(b)) {
+      if (options.dataset !== undefined || options.specimenIds !== undefined) throw vfail("patworks:metrics:PairIdentity", "Put the row identities in each external prediction table.");
+      baseline = externalEvidence(a);
+      candidate = externalEvidence(b);
+      source = "external predictions";
+    } else if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
+      const dataset = options.dataset;
+      let specimens = null;
+      if (options.specimenIds !== undefined) {
+        specimens = Array.from(options.specimenIds ?? [], (s) => (typeof s === "number" ? matlabNumberLabel(s) : String(s)));
+        if (specimens.length !== dataset?.rows) throw vfail("patworks:metrics:PairIdentity", "Supply one specimen id per row of options.dataset.");
+      }
+      baseline = validationEvidence(a, dataset, specimens);
+      candidate = validationEvidence(b, dataset, specimens);
+      if (baseline.splitKey !== candidate.splitKey) throw vfail("patworks:metrics:PairSplits", "Both runs must use the same splits (the same training and test rows in every fold).");
+      source = "cross-validation";
+      identity = "row ids";
+    } else {
+      throw vfail("patworks:metrics:PairEvidence", "Supply two validation results or two external prediction tables.");
+    }
+    // Pair the scans by sample id.
+    const position = new Map(candidate.sampleIds.map((id, i) => [id, i]));
+    if (baseline.sampleIds.length !== candidate.sampleIds.length || !baseline.sampleIds.every((id) => position.has(id))) {
+      throw vfail("patworks:metrics:PairAlignment", "The runs contain different held-out samples.");
+    }
+    const order = baseline.sampleIds.map((id) => position.get(id));
+    if (Boolean(baseline.specimenIds) !== Boolean(candidate.specimenIds) || (baseline.specimenIds && baseline.specimenIds.some((s, i) => s !== candidate.specimenIds[order[i]]))) {
+      throw vfail("patworks:metrics:PairIdentity", "Specimen IDs disagree for a matched sample.");
+    }
+    if (baseline.observed.some((o, i) => o !== candidate.observed[order[i]])) throw vfail("patworks:metrics:PairAlignment", "Paired true classes must agree.");
+    const predictionB = order.map((k) => candidate.predicted[k]);
+    let classOrder = null;
+    if (options.classOrder !== undefined) {
+      if (!options.classOrder || typeof options.classOrder.length !== "number") throw vfail("patworks:metrics:ClassOrder", "ClassOrder must be a vector of class labels.");
+      classOrder = Array.from(options.classOrder, (c) => pairLabel(c, true));
+    }
+    const request = { sampleIds: baseline.sampleIds, specimenIds: baseline.specimenIds, observed: baseline.observed, predictionA: baseline.predicted, predictionB, classOrder };
+    const r = validationJSON(validationCall("COMPARISON_FAILED", () => xengine().pairedClassifierComparison(JSON.stringify(request))));
+    const t = r.test;
+    const [accA, accB] = r.accuracy;
+    const [balA, balB] = r.balancedAccuracy;
+    const [mccA, mccB] = r.mcc;
+    return {
+      modelNames: names,
+      unit: r.unit,
+      source,
+      identity,
+      summary: {
+        unit: r.unit,
+        units: r.units.id.length,
+        bothCorrect: r.bothCorrect,
+        onlyACorrect: t.b,
+        onlyBCorrect: t.c,
+        bothWrong: r.bothWrong,
+        pValueExact: t.pValueExact,
+        pValueMidP: t.pValueMidP,
+        chiSquareCC: t.chiSquareCC,
+        pValueChiSquareCC: t.pValueChiSquareCC,
+        accuracyA: accA,
+        accuracyB: accB,
+        deltaAccuracy: accB - accA,
+        balancedAccuracyA: balA,
+        balancedAccuracyB: balB,
+        deltaBalancedAccuracy: balB - balA,
+        mccA,
+        mccB,
+        deltaMCC: mccB - mccA,
+      },
+      test: { ...t, method: "McNemar: exact binomial (two-sided), mid-p (Fagerland et al. 2013) and continuity-corrected chi-square" },
+      units: r.units.id.map((id, k) => ({ id, scans: r.units.scans[k], observed: r.units.observed[k], predictionA: r.units.predictionA[k], predictionB: r.units.predictionB[k], correctA: r.units.correctA[k], correctB: r.units.correctB[k] })),
+      appearances: baseline.sampleIds.map((id, i) => ({ sampleId: id, ...(baseline.specimenIds ? { specimenId: baseline.specimenIds[i] } : {}), observed: baseline.observed[i], predictionA: baseline.predicted[i], predictionB: predictionB[i] })),
+      confusionA: r.confusionA,
+      confusionB: r.confusionB,
+      classOrder: r.classOrder,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- modelContributions and plsInnerRelations (methods of a fitted pipeline)
+
+const Y_SCORE_MODES = ["deflated", "unit-direction", "direct-scores", "projection"];
+
+Object.assign(FittedPipeline.prototype, {
+  /**
+   * Split each row's Q and Hotelling T² over the model-input variables
+   * (patworks.diagnostics.modelContributions): the signed residual (Q
+   * amplitude, in the units of the preprocessed spectra) and the
+   * normalized-score amplitude (T² amplitude, `(t ./ sd(T_cal)) W` with W the
+   * orthonormal polar factor of the loadings), and their squares, whose row
+   * sums are Q and T² (score variances on an N - 1 divisor, as
+   * diagnostics()). One allocation of T², not a unique physical
+   * attribution. pls() and pcr() (with intercept; read as the PCA of its X).
+   * `convention`: "native" only ("vendor" is retired in PATworks).
+   *
+   * Returns { ids, axis (model-input axis), columns (0-based input columns),
+   * qAmplitude, t2Amplitude, qContributions, t2Contributions (one
+   * Float64Array per row), qResiduals, hotellingT2, scores, definedT2,
+   * validComponents, convention, units }.
+   */
+  async modelContributions(dataset, options = {}) {
+    onlyOptions("modelContributions()", options, ["convention"]);
+    dataset = stableUntilLoaded(dataset);
+    const { convention = "native" } = options;
+    if (convention !== "native") throw vfail("patworks:diagnostics:NativeOnly", 'External contribution conventions are retired. Use convention "native".');
+    requireLatent(this, "modelContributions()");
+    if (this.modelType === "pcr" && !this.steps[this.steps.length - 1].fitIntercept) {
+      throw vfail("patworks:outliers:UncenteredModel", "modelContributions() of pcr() needs fitIntercept: true: without centring the scores are not centred and T² is undefined.");
+    }
+    const X = modelInput(this, dataset, "modelContributions()");
+    return withExtrasModel(this, (model) =>
+      unpack(validationCall("DIAGNOSTICS_FAILED", () => model.modelContributions(X, dataset.rows)), (v, codes) => {
+        const [n, p, a, defined] = v;
+        let at = 4;
+        const block = (count, width) => {
+          const out = rowsOf2(v, count, width, at);
+          at += count * width;
+          return out;
+        };
+        const qAmplitude = block(n, p);
+        const t2Amplitude = block(n, p);
+        const qResiduals = v.slice(at, (at += n));
+        const hotellingT2 = v.slice(at, (at += n));
+        const scores = block(n, a);
+        return {
+          ids: dataset.ids.slice(),
+          axis: Float64Array.from(this.outputAxis),
+          columns: this.keptColumns.slice(),
+          qAmplitude,
+          t2Amplitude,
+          qContributions: qAmplitude.map((row) => row.map((x) => x * x)),
+          t2Contributions: t2Amplitude.map((row) => row.map((x) => x * x)),
+          qResiduals,
+          hotellingT2,
+          scores,
+          definedT2: defined === 1,
+          validComponents: Array.from(codes, Boolean),
+          convention,
+          units: { qAmplitude: "original estimator-input units", t2Amplitude: "dimensionless normalized-score amplitudes" },
+        };
+      }),
+    );
+  },
+
+  /**
+   * X scores against response scores for each latent variable of a pls()
+   * pipeline (patworks.diagnostics.plsInnerRelations), from the observed
+   * responses of `dataset` (finite reference values needed). yScoreMode:
+   * "deflated" (default; residual responses after the earlier LVs, divided
+   * by q'q), "unit-direction" (divided by |q|), "direct-scores"
+   * (unit-direction u against t scaled to unit calibration norm) or
+   * "projection" (y pinv(q'), no deflation). `components`: 1-based LVs to
+   * return (default all; earlier LVs are still deflated). Unstable
+   * components, or those with a zero response loading, are invalid (NaN u).
+   * With the default scores the calibration slope of u on t is close to 1
+   * by construction: it is no evidence of good prediction.
+   *
+   * Returns { ids, components, xScores, yScores (one Float64Array per row,
+   * one value per component), validComponents, invalidReasons, yScoreMode,
+   * scoreDefinition, responseLoadings, rawResponseLoadings,
+   * residualYSSBefore, residualYSSAfter, regressionMapRelativeResidual,
+   * numComponentsTotal, numResponses }.
+   */
+  async plsInnerRelations(dataset, options = {}) {
+    onlyOptions("plsInnerRelations()", options, ["components", "yScoreMode"]);
+    dataset = stableUntilLoaded(dataset);
+    const { yScoreMode = "deflated" } = options;
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (this.modelType !== "pls1") throw vfail("patworks:diagnostics:InvalidModel", `Inner relations require a continuous-response PLS model; this pipeline ends with ${MODELS[this.modelType].name}.`);
+    if (!Y_SCORE_MODES.includes(yScoreMode)) throw vfail("MATLAB:validators:mustBeMember", `yScoreMode must be one of ${Y_SCORE_MODES.join(", ")}; got ${shown(yScoreMode)}.`);
+    let components = new Float64Array(0);
+    if (options.components !== undefined) {
+      const list = Array.from(options.components ?? []);
+      if (!list.length || !list.every((c) => Number.isInteger(c) && c >= 1 && c <= this.components) || new Set(list).size !== list.length) {
+        throw vfail("patworks:diagnostics:InvalidComponent", "Components must be distinct one-based integers within the fitted model.");
+      }
+      components = Float64Array.from(list);
+    }
+    const X = modelInput(this, dataset, "plsInnerRelations()", { response: true });
+    return withExtrasModel(this, (model) =>
+      unpack(validationCall("DIAGNOSTICS_FAILED", () => model.innerRelations(X, dataset.rows, dataset.y, components, yScoreMode)), (v, codes, definition) => {
+        const [n, k, total, mapResidual] = v;
+        let at = 4;
+        const chosen = Array.from(v.slice(at, (at += k)));
+        const block = () => {
+          const out = rowsOf2(v, n, k, at);
+          at += n * k;
+          return out;
+        };
+        const xScores = block();
+        const yScores = block();
+        const loadings = v.slice(at, (at += k));
+        const before = block();
+        const after = block();
+        const valid = Array.from(codes, Boolean);
+        return {
+          ids: dataset.ids.slice(),
+          components: chosen,
+          xScores,
+          yScores,
+          validComponents: valid,
+          invalidReasons: valid.map((ok) => (ok ? "" : "The fitted component is unstable or has zero response loading.")),
+          yScoreMode,
+          scoreDefinition: definition,
+          responseLoadings: loadings,
+          rawResponseLoadings: loadings.slice(),
+          residualYSSBefore: before,
+          residualYSSAfter: after,
+          regressionMapRelativeResidual: mapResidual,
+          numComponentsTotal: total,
+          numResponses: 1,
+        };
+      }),
+    );
+  },
+});
+
+// ---- mccvOutlierMap
+
+const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joint-outlier"];
+
+/**
+ * Find samples that predict badly whichever samples train the model
+ * (patworks.outliers.mccvOutlierMap; Cao et al. 2010): `numResamples`
+ * random splits (default 250, at least 20) train on `sampleFraction` of the
+ * samples (or of whole groups; default 0.8, 0.5 to 0.95), refit `template`
+ * and record every left-out sample's error yhat - y. Samples whose mean
+ * absolute error or error SD lies above median + thresholdZ (default 3)
+ * robust SDs (1.4826 MAD) are flagged: "y-error-suspect" (high mean
+ * error), "leverage-sensitive" (high SD) or "joint-outlier" (both); samples
+ * left out fewer than twice are never flagged.
+ *
+ * `template`: a number of components (PLS without scaling) or a pipeline
+ * ending with pls(), pcr() or mlr(); a plain PLS fits min(A, n_train - 1,
+ * p) components per split, a pipeline refits every step on each training
+ * subset; a split that cannot be fitted is skipped (failedSplits).
+ * `groups`: true (the dataset's groups) or one label per row (at least 4
+ * groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
+ * 2300), not PATworks' mrg32k3a substreams: reproducible, but other splits
+ * than PATworks draws.
+ *
+ * Returns { rows: [{ position, id, testCount, meanAbsError,
+ * meanSignedError, errorSD, sampleRMSE, category }], flaggedIds, meanCutoff,
+ * sdCutoff, thresholdZ, pooledRMSE, numResamples, sampleFraction, seed,
+ * failedSplits, numTrainUnits, numUnits, errors (one Float64Array per row,
+ * one value per split; NaN where it trained) }.
+ */
+export function mccvOutlierMap(...args) {
+  const run = async (template, dataset, options = {}) => {
+    onlyOptions("mccvOutlierMap()", options, ["numResamples", "sampleFraction", "groups", "thresholdZ", "seed"]);
+    const { numResamples = 250, sampleFraction = 0.8, thresholdZ = 3, seed = 2300 } = options;
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "mccvOutlierMap() needs a dataset with reference values.");
+    requireFinite(dataset, { response: true });
+    if (!Number.isInteger(numResamples) || numResamples < 20) throw vfail("MATLAB:validators:mustBeGreaterThanOrEqual", `numResamples must be a whole number of at least 20; got ${shown(numResamples)}.`);
+    if (typeof sampleFraction !== "number" || !(sampleFraction >= 0.5 && sampleFraction <= 0.95)) throw vfail("MATLAB:validators:mustBeGreaterThanOrEqual", `sampleFraction must lie from 0.5 to 0.95; got ${shown(sampleFraction)}.`);
+    if (typeof thresholdZ !== "number" || !(thresholdZ > 0) || !Number.isFinite(thresholdZ)) throw vfail("MATLAB:validators:mustBePositive", `thresholdZ must be a positive finite number; got ${shown(thresholdZ)}.`);
+    if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) throw vfail("MATLAB:validators:mustBeInteger", `seed must be a whole number from 0 to 4294967295; got ${shown(seed)}.`);
+    let spec;
+    if (typeof template === "number") {
+      if (!Number.isInteger(template) || template < 1) throw new PatworksError("INVALID_ESTIMATOR", "A numeric template is a number of PLS components: a whole number of at least 1.");
+      spec = { kind: "plain", components: template, scale: false };
+    } else if (template instanceof Pipeline) {
+      const pre = template.steps.slice(0, -1);
+      const last = template.steps[template.steps.length - 1];
+      if (hasSelectorSteps(pre)) throw new PatworksError("UNSUPPORTED_PIPELINE", "mccvOutlierMap() does not refit FoldPLSSelector or IntervalPLSSelector steps; use a pipeline of preprocessing steps and pls(), pcr() or mlr().");
+      const model = { pls1: "pls", pcr: "pcr", mlr: "mlr" }[last.op];
+      spec = pre.length === 0 && model === "pls"
+        ? { kind: "plain", components: last.components, scale: last.scale ?? false }
+        : { kind: "pipeline", steps: JSON.parse(engineSteps(pre)), model, components: last.components ?? 1, fitIntercept: last.fitIntercept ?? true, scale: last.scale ?? false };
+    } else {
+      throw new PatworksError("INVALID_ESTIMATOR", "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr().");
+    }
+    let groups = null;
+    if (options.groups !== undefined && options.groups !== null && options.groups !== false) {
+      const labels = options.groups === true ? dataset.groups : Array.from(options.groups, (g) => (typeof g === "number" ? matlabNumberLabel(g) : String(g)));
+      if (!labels) throw new PatworksError("NO_GROUPS", "groups: true needs a dataset with groups.");
+      if (labels.length !== dataset.rows) throw vfail("patworks:outliers:GroupMismatch", `Groups must have one entry per sample (${dataset.rows}).`);
+      const codes = new Map();
+      groups = labels.map((g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
+    }
+    const request = { numResamples, sampleFraction, groups, thresholdZ, seed };
+    return unpack(
+      validationCall("MCCV_FAILED", () => xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request))),
+      (v, codes) => {
+        const [n, B, meanCutoff, sdCutoff, pooledRMSE, failedSplits, numTrainUnits, numUnits] = v;
+        let at = 8;
+        const column = () => v.slice(at, (at += n));
+        const [testCount, meanAbsError, meanSignedError, errorSD, sampleRMSE] = [column(), column(), column(), column(), column()];
+        const errors = rowsOf2(v, n, B, at);
+        const rows = dataset.ids.map((id, i) => ({ position: i, id, testCount: testCount[i], meanAbsError: meanAbsError[i], meanSignedError: meanSignedError[i], errorSD: errorSD[i], sampleRMSE: sampleRMSE[i], category: MCCV_CATEGORIES[codes[i]] }));
+        return {
+          rows,
+          flaggedIds: rows.filter((r) => r.category !== "inlier").map((r) => r.id),
+          meanCutoff,
+          sdCutoff,
+          thresholdZ,
+          pooledRMSE,
+          numResamples: B,
+          sampleFraction,
+          seed,
+          failedSplits,
+          numTrainUnits,
+          numUnits,
+          errors,
+        };
+      },
+    );
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- challengeModel and compareChallenges
+
+const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
+const CHALLENGE_COMPONENTS = ["broadening", "shift", "gain", "offset", "tilt", "noise"];
+const CHALLENGE_OPTIONS = ["limit", "criterion", "y", "response", "axis", "axisUnits", "requiredChannels", "edgePolicy", "mandatoryRange", "minCoverage", "calibration", "confidence", "noiseSD", "seed", "combination", "numRepeats", "repeatQuantile"];
+
+function severityUnits(kind, axisUnits) {
+  switch (kind) {
+    case "shift":
+      return axisUnits || "axis units";
+    case "gain":
+      return "relative gain (X multiplied by 1 + s)";
+    case "offset":
+      return "X units";
+    case "tilt":
+      return "X units at the upper axis end (-s at the lower end)";
+    case "broadening":
+      return axisUnits ? `FWHM in ${axisUnits}` : "FWHM in axis units";
+    case "noise":
+      return "noise SD in X units";
+    default:
+      return "common scale: each component's size is its Combination coefficient times s";
+  }
+}
+
+// MATLAB's sprintf("%.<precision>g", x).
+const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
+
+// PATworks' Interpretation sentence of a boundary row.
+function boundaryText(b) {
+  const g = (x) => sprintfG(x, 6);
+  switch (b.kind) {
+    case "nominal-fails":
+      return "nominal does not pass: no passing range";
+    case "unresolved":
+      return `passes up to the tested extreme ${g(b.testedExtreme)}; the limit is unresolved`;
+    case "untested":
+      return "not tested on this side";
+    default: {
+      let text = `passes to ${g(b.lastPassingSeverity)}, ${b.kind === "unevaluated" ? "is unevaluated" : "fails"} at ${g(b.firstFailingSeverity)}`;
+      if (b.passesBeyondFailure > 0) text += `; ${b.passesBeyondFailure} later pass(es) do not extend the range`;
+      return text;
+    }
+  }
+}
+
+// Predict a block of rows; rows whose preprocessing fails (a flat spectrum
+// before SNV, a non-finite step output) give NaN, as a NaN prediction does
+// in PATworks.
+async function challengePredict(model, dataset) {
+  try {
+    return Float64Array.from((await model.predict(dataset)).values);
+  } catch (error) {
+    if (!(error instanceof PatworksError) || !["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code) || dataset.rows === 1) {
+      if (dataset.rows === 1 && error instanceof PatworksError && ["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code)) return Float64Array.of(NaN);
+      throw error;
+    }
+    const out = new Float64Array(dataset.rows);
+    for (let i = 0; i < dataset.rows; i++) out[i] = (await challengePredict(model, dataset.take([i])))[0];
+    return out;
+  }
+}
+
+async function challengeDiagnostics(model, dataset, confidence) {
+  try {
+    const d = await model.diagnostics(dataset, { confidence });
+    return { t2: Float64Array.from(d.rows, (r) => r.t2), q: Float64Array.from(d.rows, (r) => r.q) };
+  } catch (error) {
+    if (!(error instanceof PatworksError) || !["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code)) throw error;
+    const t2 = new Float64Array(dataset.rows).fill(NaN);
+    const q = new Float64Array(dataset.rows).fill(NaN);
+    for (let i = 0; i < dataset.rows; i++) {
+      try {
+        const d = await model.diagnostics(dataset.take([i]), { confidence });
+        t2[i] = d.rows[0].t2;
+        q[i] = d.rows[0].q;
+      } catch (inner) {
+        if (!(inner instanceof PatworksError) || !["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(inner.code)) throw inner;
+      }
+    }
+    return { t2, q };
+  }
+}
+
+/**
+ * Challenge a fitted procedure with one controlled instrument disturbance
+ * swept both ways (patworks.validation.challengeModel): every size in
+ * `severity` (sorted, duplicates removed, 0 added) is applied to the raw
+ * spectra of `dataset`, each copy is predicted by the unchanged `model` and
+ * judged against one prespecified `limit` (required). disturbance:
+ * "shift" (axis units; linear interpolation, lost channels never
+ * extrapolated), "gain" (X (1 + s)), "offset" (X + s), "tilt" (X + s z, z
+ * from -1 to +1 along the axis), "broadening" (Gaussian line shape of FWHM
+ * s), "noise" (Gaussian noise of SD s) or "combined" (`combination`:
+ * { component: size per unit severity }, applied in the order broadening,
+ * shift, gain, offset, tilt, noise).
+ *
+ * Options (PATworks' names in camelCase): criterion "MaxAbsChange"
+ * (default) or "MaxRMSEP"; y (references, one per row, NaN = none; default
+ * the dataset's reference values, null for none); response (1); axis
+ * (default the dataset's axis); axisUnits (default the dataset's);
+ * requiredChannels (0-based columns or a boolean mask; checked: changing
+ * any other channel must not move a prediction); edgePolicy "abstain"
+ * (default) or "error"; mandatoryRange [low, high]; minCoverage (1);
+ * calibration (the model's own calibration rows: T² and Q alarms against
+ * the model's limits at `confidence`, default 0.95; pls() and pcr() with
+ * intercept); noiseSD (detector noise at every size, one seeded draw);
+ * seed (2300); numRepeats (1) and repeatQuantile (0.95).
+ *
+ * The random draws come from MATLAB's mt19937ar stream, not PATworks'
+ * mrg32k3a substreams (see the README): the same draws at every severity,
+ * repeat 1 equal to the single-repeat study, but other numbers than PATworks.
+ *
+ * Returns { summary (one row per severity: severity, status "pass" /
+ * "fail" / "unevaluated", failureReason, numPredicted, numAbstained,
+ * numNonFinite, coverage, lostChannels, bias, rmsep, meanChange,
+ * maxAbsChange, worstSample (1-based), criterionValue, numFailedSamples,
+ * numAlarms, numSilentFailures, detection, ...), boundaries (lower and
+ * upper rows with interpretation), passingRange, qualified,
+ * mandatoryFailures, severity, ids, originalPrediction,
+ * challengedPrediction, change, failedSample, t2, q, alarm (each
+ * [severity][repeat] -> one value per row), abstained (per severity),
+ * diagnosticsAvailable, limits, lostChannelIndex, edgeChannelIndex
+ * (0-based, per severity), repeatCriterion, nominalIdentityError, design }.
+ */
+export function challengeModel(...args) {
+  const run = async (model, dataset, disturbance, severity, options = {}) => {
+    onlyOptions("challengeModel()", options, CHALLENGE_OPTIONS);
+    if (options.limit === undefined || typeof options.limit !== "number" || !Number.isFinite(options.limit) || !(options.limit > 0)) {
+      throw vfail("patworks:validation:InvalidLimit", "Give the prespecified criterion limit as limit, a positive finite number.");
+    }
+    if (!model || typeof model.predict !== "function" || ("model" in model && !model.model) || ("handle" in model && !model.handle)) {
+      throw vfail("patworks:validation:UnfittedModel", "Supply a fitted pipeline (or bias-corrected model) with a predict method.");
+    }
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "challengeModel() needs a dataset of raw held-out spectra.");
+    requireFinite(dataset);
+    if (!CHALLENGE_KINDS.includes(disturbance)) throw vfail("MATLAB:validators:mustBeMember", `disturbance must be one of ${CHALLENGE_KINDS.join(", ")}; got ${shown(disturbance)}.`);
+    const grid = typeof severity === "number" ? [severity] : Array.from(severity ?? []);
+    if (!grid.length || !grid.every((s) => typeof s === "number" && Number.isFinite(s))) throw vfail("MATLAB:validators:mustBeFinite", "severity must be one or more finite numbers.");
+    const {
+      criterion = "MaxAbsChange",
+      response = 1,
+      edgePolicy = "abstain",
+      minCoverage = 1,
+      confidence = 0.95,
+      noiseSD = 0,
+      seed = 2300,
+      numRepeats = 1,
+      repeatQuantile = 0.95,
+    } = options;
+    if (criterion !== "MaxAbsChange" && criterion !== "MaxRMSEP") throw vfail("MATLAB:validators:mustBeMember", `criterion must be "MaxAbsChange" or "MaxRMSEP"; got ${shown(criterion)}.`);
+    if (edgePolicy !== "abstain" && edgePolicy !== "error") throw vfail("MATLAB:validators:mustBeMember", `edgePolicy must be "abstain" or "error"; got ${shown(edgePolicy)}.`);
+    if (!Number.isInteger(response) || response < 1) throw vfail("MATLAB:validators:mustBePositive", "response must be a whole number of at least 1.");
+    checkConfidence(confidence);
+    for (const [name, value, ok] of [
+      ["minCoverage", minCoverage, typeof minCoverage === "number" && minCoverage >= 0 && minCoverage <= 1],
+      ["noiseSD", noiseSD, typeof noiseSD === "number" && Number.isFinite(noiseSD) && noiseSD >= 0],
+      ["seed", seed, Number.isInteger(seed) && seed >= 0 && seed <= 4294967295],
+      ["numRepeats", numRepeats, Number.isInteger(numRepeats) && numRepeats >= 1],
+      ["repeatQuantile", repeatQuantile, typeof repeatQuantile === "number" && repeatQuantile > 0 && repeatQuantile <= 1],
+    ]) {
+      if (!ok) throw vfail("MATLAB:validators:mustBeInRange", `${name} is out of range; got ${shown(value)}.`);
+    }
+    const n = dataset.rows;
+    const p = dataset.cols;
+    const axis = options.axis === undefined ? Float64Array.from(dataset.axis) : Float64Array.from(options.axis ?? []);
+    if (axis.length !== p) throw vfail("patworks:validation:AxisMismatch", `Axis length (${axis.length}) must match spectral width (${p}).`);
+    const axisUnits = options.axisUnits ?? dataset.axisUnit ?? "";
+    let y = null;
+    if (options.y === undefined) y = Float64Array.from(dataset.y);
+    else if (options.y !== null) {
+      y = Float64Array.from(options.y, (v) => (typeof v === "number" ? v : NaN));
+      if (y.length !== n) throw vfail("patworks:validation:ResponseMismatch", `y must have one reference per row of X (${n}), got ${y.length} values.`);
+    }
+    let required = null;
+    if (options.requiredChannels !== undefined && options.requiredChannels !== null) {
+      const list = Array.from(options.requiredChannels);
+      if (list.length === p && list.every((v) => typeof v === "boolean")) required = list.map(Number);
+      else if (list.every((v) => Number.isInteger(v) && v >= 0 && v < p)) {
+        required = new Array(p).fill(0);
+        list.forEach((j) => (required[j] = 1));
+      } else {
+        throw vfail("patworks:validation:InvalidRequiredChannels", `requiredChannels must be 0-based channel indices in 0..${p - 1} or a boolean mask of ${p} channels.`);
+      }
+    }
+    let mandatoryRange = null;
+    if (options.mandatoryRange !== undefined && options.mandatoryRange !== null) {
+      mandatoryRange = Array.from(options.mandatoryRange);
+      if (mandatoryRange.length !== 2 || mandatoryRange.some((v) => typeof v !== "number" || Number.isNaN(v)) || mandatoryRange[0] > 0 || mandatoryRange[1] < 0) {
+        throw vfail("patworks:validation:InvalidMandatoryRange", "mandatoryRange must be [low, high] with low <= 0 <= high.");
+      }
+    }
+    const combination = options.combination ?? {};
+    if (typeof combination !== "object" || Array.isArray(combination)) throw vfail("patworks:validation:InvalidCombination", "combination must be an object { component: coefficient }.");
+    for (const [key, value] of Object.entries(combination)) {
+      if (typeof value !== "number" || !Number.isFinite(value)) throw vfail("patworks:validation:InvalidCombination", `combination.${key} must be a real, finite number (its size per unit severity).`);
+    }
+    const request = {
+      limit: options.limit,
+      criterion,
+      y: y ? Array.from(y, (v) => (Number.isFinite(v) ? v : null)) : null,
+      axis: Array.from(axis),
+      required,
+      edgePolicy,
+      mandatoryRange,
+      minCoverage,
+      noiseSD,
+      seed,
+      combination,
+      numRepeats,
+      repeatQuantile,
+    };
+    const json = engineJSON(request);
+    const plan = validationCall("CHALLENGE_FAILED", () => new (xengine().ChallengePlan)(dataset.X, n, p, disturbance, Float64Array.from(grid), json));
+    try {
+      const withX = (X) => new Dataset({ ...dataset, X });
+      // Original predictions of the undisturbed spectra.
+      const original = await challengePredict(model, dataset);
+      if (original.length !== n || response > 1) {
+        throw vfail("patworks:validation:InvalidResponse", `MODEL returned ${original.length}-by-1 predictions for ${n} rows; response ${response} is not available.`);
+      }
+      // A channel declared not required must not move any prediction.
+      const probe = plan.probe();
+      if (probe.length) {
+        const probed = await challengePredict(model, withX(probe));
+        const tolerance = 1e-9 * Math.max(1, ...Array.from(original, Math.abs).filter(Number.isFinite));
+        if (probed.length !== n || probed.some((v, i) => !(Math.abs(v - original[i]) <= tolerance) && !(Number.isNaN(v) && Number.isNaN(original[i])))) {
+          throw vfail("patworks:validation:RequiredChannelsInfluence", "The predictions change when channels outside requiredChannels change: the procedure uses them. Declare every channel it uses as required.");
+        }
+      }
+      // T² and Q against the model's own limits.
+      let limits = { t2: NaN, q: NaN, confidence };
+      let diagnostics = false;
+      if (options.calibration !== undefined && options.calibration !== null) {
+        const cal = options.calibration;
+        if (!(cal instanceof Dataset) || cal.cols !== p) throw vfail("patworks:validation:CalibrationMismatch", `calibration must be a dataset with ${p} channels, the width of X.`);
+        if (!(model instanceof FittedPipeline) || model.modelType === "mlr" || (model.modelType === "pcr" && !model.steps[model.steps.length - 1].fitIntercept)) {
+          throw vfail("patworks:validation:DiagnosticsUnavailable", "T² and Q limits need a fitted pls() or pcr() pipeline (with intercept) and its calibration rows.");
+        }
+        let own;
+        try {
+          own = await model.diagnostics(cal, { confidence, cohort: "calibration" });
+        } catch (error) {
+          if (error instanceof PatworksError && error.code === "NOT_CALIBRATION") {
+            throw vfail("patworks:validation:CalibrationMismatch", "calibration must be the rows the model was fitted on (same ids, order and spectra): the T² and Q limits are the model's own.");
+          }
+          throw error;
+        }
+        limits = { t2: own.limits.t2, q: own.limits.q, confidence };
+        diagnostics = true;
+      }
+      const S = plan.grid.length;
+      const R = numRepeats;
+      const computed = plan.computedRepeats;
+      const challenged = new Float64Array(n * S * R).fill(NaN);
+      const t2 = diagnostics ? new Float64Array(n * S * R).fill(NaN) : new Float64Array(0);
+      const q = diagnostics ? new Float64Array(n * S * R).fill(NaN) : new Float64Array(0);
+      for (let r = 1; r <= computed; r++) {
+        for (let k = 0; k < S; k++) {
+          if (plan.abstains(k)) continue;
+          const disturbed = withX(validationCall("CHALLENGE_FAILED", () => plan.disturbed(k, r)));
+          challenged.set(await challengePredict(model, disturbed), (k * R + r - 1) * n);
+          if (diagnostics) {
+            const d = await challengeDiagnostics(model, disturbed, confidence);
+            t2.set(d.t2, (k * R + r - 1) * n);
+            q.set(d.q, (k * R + r - 1) * n);
+          }
+        }
+      }
+      // Without a random element one repeat is computed and copied.
+      for (let r = computed; r < R; r++) {
+        for (let k = 0; k < S; k++) {
+          challenged.copyWithin((k * R + r) * n, k * R * n, k * R * n + n);
+          if (diagnostics) {
+            t2.copyWithin((k * R + r) * n, k * R * n, k * R * n + n);
+            q.copyWithin((k * R + r) * n, k * R * n, k * R * n + n);
+          }
+        }
+      }
+      const out = validationCall("CHALLENGE_FAILED", () => plan.summarize(original, challenged, t2, q, limits.t2, limits.q));
+      let judged;
+      let codes;
+      try {
+        judged = validationJSON(out.text);
+        codes = out.codes;
+      } finally {
+        out.free();
+      }
+      const total = n * S * R;
+      const cube = (values, map = (x) => x) => Array.from({ length: S }, (_, k) => Array.from({ length: R }, (_, r) => map(values.slice((k * R + r) * n, (k * R + r + 1) * n))));
+      const flags = (offset) => cube(codes.subarray(offset, offset + total), (v) => Array.from(v, Boolean));
+      const gridValues = Array.from(plan.grid);
+      const design = {
+        study: "challengeModel",
+        disturbance,
+        severityUnits: severityUnits(disturbance, axisUnits),
+        combination: Object.fromEntries(CHALLENGE_COMPONENTS.map((c, j) => [c, plan.coefficients[j]])),
+        order: CHALLENGE_COMPONENTS.join(" -> "),
+        severity: gridValues,
+        nominalAdded: plan.nominalAdded,
+        axis: Array.from(axis),
+        axisUnits,
+        interpolation: "shift: linear on Axis; broadening: Gaussian kernel on Axis truncated at 8 sigma and renormalised at the axis ends; no extrapolation, no wrapping",
+        requiredChannels: Array.from(plan.required, Boolean),
+        edgePolicy,
+        criterion,
+        limit: options.limit,
+        mandatoryRange: Array.from(plan.mandatory),
+        minCoverage,
+        response,
+        noiseSD,
+        seed,
+        numRepeats: R,
+        repeatQuantile,
+        randomStream: "mt19937ar (Seed); repeat r: NoiseSD from block 2r-1, the noise component from block 2r of n x p standard normals (inverse normal CDF of rand); the same draws at every severity",
+        confidence,
+        diagnostics: diagnostics ? "Hotelling T² (prediction limit) and Q (Jackson-Mudholkar) of the fitted model" : "none",
+        numSamples: n,
+        numChannels: p,
+        dataFingerprint: Array.from(plan.fingerprint),
+        references: y ? Array.from(y) : null,
+      };
+      return {
+        summary: judged.summary,
+        boundaries: judged.boundaries.map(({ kind, ...b }) => ({ ...b, interpretation: boundaryText({ kind, ...b }) })),
+        passingRange: judged.passingRange,
+        qualified: judged.qualified,
+        mandatoryFailures: judged.mandatoryFailures,
+        severity: gridValues,
+        ids: dataset.ids.slice(),
+        originalPrediction: original,
+        challengedPrediction: cube(challenged),
+        change: cube(challenged, (v) => v.map((x, i) => x - original[i])),
+        abstained: gridValues.map((_, k) => plan.abstains(k)),
+        failedSample: flags(0),
+        t2: diagnostics ? cube(t2) : null,
+        q: diagnostics ? cube(q) : null,
+        alarm: flags(total),
+        diagnosticsAvailable: diagnostics,
+        limits,
+        lostChannelIndex: gridValues.map((_, k) => Array.from(plan.lost(k))),
+        edgeChannelIndex: gridValues.map((_, k) => Array.from(plan.edge(k))),
+        repeatCriterion: gridValues.map((_, k) => Float64Array.from(judged.repeatCriterion.slice(k * R, (k + 1) * R))),
+        nominalIdentityError: judged.nominalIdentityError,
+        design: frozenCopy(design),
+      };
+    } finally {
+      plan.free();
+    }
+  };
+  return viaExtras(run, this, args);
+}
+
+// Whether two values are equal, NaN equal to NaN (MATLAB isequaln).
+function equalN(a, b) {
+  if (typeof a === "number" && typeof b === "number") return a === b || (Number.isNaN(a) && Number.isNaN(b));
+  if (Array.isArray(a) || ArrayBuffer.isView(a)) return (Array.isArray(b) || ArrayBuffer.isView(b)) && a.length === b.length && Array.from(a).every((v, i) => equalN(v, b[i]));
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((k) => equalN(a[k], b[k]));
+  }
+  return a === b;
+}
+
+const CHALLENGE_DESIGN_FIELDS = ["disturbance", "combination", "severity", "axis", "axisUnits", "edgePolicy", "criterion", "limit", "mandatoryRange", "minCoverage", "noiseSD", "seed", "numRepeats", "repeatQuantile", "confidence", "numSamples", "numChannels", "dataFingerprint", "references"];
+
+/**
+ * Compare two procedures challenged with the same disturbances
+ * (patworks.validation.compareChallenges): a procedure that does not pass
+ * every severity in the mandatory range is disqualified, however low its
+ * nominal RMSEP; the qualified ones are ordered by nominal RMSEP. `a`, `b`:
+ * results of challengeModel() on the same specimens, disturbance, grid,
+ * noise, seed and rules (CHALLENGE_MISMATCH otherwise; their required
+ * channels may differ). `names` (default ["A", "B"]).
+ *
+ * Returns { procedures: [{ procedure, qualified, mandatoryTested,
+ * mandatoryPassed, firstMandatoryFailure, nominalRMSEP, nominalCoverage,
+ * lowerPassing, upperPassing, rank }], bySeverity, recommended, decision,
+ * rule, design }.
+ */
+export function compareChallenges(...args) {
+  const run = async (a, b, options = {}) => {
+    onlyOptions("compareChallenges()", options, ["names"]);
+    const names = options.names === undefined ? ["A", "B"] : Array.from(options.names);
+    if (names.length !== 2 || names[0] === names[1] || !names.every((x) => typeof x === "string" && x.length > 0)) {
+      throw vfail("patworks:validation:InvalidNames", "names must be two different, nonempty procedure names.");
+    }
+    [a, b].forEach((r, k) => {
+      if (!r || r.design?.study !== "challengeModel" || !Array.isArray(r.summary) || !Array.isArray(r.passingRange)) {
+        throw vfail("patworks:validation:InvalidChallengeResult", `The result for ${names[k]} is not a result of challengeModel().`);
+      }
+    });
+    const different = CHALLENGE_DESIGN_FIELDS.filter((f) => !equalN(a.design[f], b.design[f]));
+    if (different.length) {
+      throw vfail("patworks:validation:ChallengeMismatch", `The two challenges differ in ${different.join(", ")}. Compare procedures on the same specimens, disturbances, seed and assessment rules.`);
+    }
+    const grid = a.design.severity;
+    const nominal = grid.indexOf(0);
+    const finite = (v) => (Number.isFinite(v) ? v : null);
+    const request = {
+      grid,
+      mandatory: a.design.mandatoryRange,
+      procedures: [a, b].map((r) => ({ statuses: r.summary.map((s) => s.status), nominalRMSEP: finite(r.summary[nominal].rmsep), nominalCoverage: finite(r.summary[nominal].coverage), passingRange: r.passingRange.map(finite) })),
+    };
+    const out = validationJSON(validationCall("COMPARISON_FAILED", () => xengine().compareChallenges(engineJSON(request))));
+    const rows = out.procedures.map((row, k) => ({ procedure: names[k], ...row }));
+    const recommended = out.recommended === null ? "" : names[out.recommended];
+    const g = (x) => sprintfG(x, 6);
+    const g4 = (x) => sprintfG(x, 4);
+    let decision;
+    const [qa, qb] = rows.map((r) => r.qualified);
+    if (!qa && !qb) {
+      decision = `Neither procedure qualifies: ${names[0]} fails at severity ${g(rows[0].firstMandatoryFailure)} and ${names[1]} at ${g(rows[1].firstMandatoryFailure)} inside the mandatory range.`;
+    } else if (!qa || !qb) {
+      const out_ = qa ? 1 : 0;
+      decision = `${names[out_]} is disqualified (fails at severity ${g(rows[out_].firstMandatoryFailure)} inside the mandatory range`;
+      const [mine, theirs] = [rows[out_].nominalRMSEP, rows[1 - out_].nominalRMSEP];
+      if (Number.isFinite(mine) && Number.isFinite(theirs) && mine < theirs) decision += `, despite its lower nominal RMSEP ${g4(mine)} < ${g4(theirs)}`;
+      decision += `); ${recommended} is preferred.`;
+    } else if (recommended) {
+      decision = `Both procedures qualify; ${recommended} has the lower nominal RMSEP.`;
+    } else {
+      decision = "Both procedures qualify; nominal RMSEP does not order them.";
+    }
+    return {
+      procedures: rows,
+      bySeverity: grid.map((s, k) => ({
+        severity: s,
+        statusA: a.summary[k].status,
+        statusB: b.summary[k].status,
+        criterionA: a.summary[k].criterionValue,
+        criterionB: b.summary[k].criterionValue,
+        coverageA: a.summary[k].coverage,
+        coverageB: b.summary[k].coverage,
+        silentA: a.summary[k].numSilentFailures,
+        silentB: b.summary[k].numSilentFailures,
+      })),
+      recommended,
+      decision,
+      rule: "A procedure that does not pass every severity in the mandatory range is disqualified; qualified procedures are ordered by nominal RMSEP. Counts of criteria or severities passed are never used to rank.",
+      design: a.design,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ================================================== end of the validation group
+
 // ------------------------------------------------------------------ PLS family: bias correction, fold-local selectors, interval PLS
 //
 // Ports of patworks.regression.BiasCorrectedRegressor and correctBias,

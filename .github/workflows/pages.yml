@@ -85,6 +85,8 @@ jobs:
         run: node tools/check_plsfam.mjs
       - name: Process monitoring against its references
         run: node tools/check_monitoring.mjs
+      - name: Validation group (challenges, distances, detection, contributions, MCCV) against its references
+        run: node tools/check_validation.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script
