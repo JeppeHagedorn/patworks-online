@@ -45,7 +45,14 @@
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
+//! | [`covsel`] | `+featureSelection/CovSelSelector.m` (selection workflows)  |
+//! | [`recursive_pls`] | `+featureSelection/RecursivePLSSelector.m`           |
+//! | [`acquisition`] | `+modelSelection/{nextReferenceSample,selectAssayBatch}.m` |
+//! | [`sampling`] | `sampleParameters`; draws of `randomSearch`, `selectionStability` |
+//! | [`stability`] | `+modelSelection/selectionStability.m` summaries         |
+//! | [`screening`] | `+modelSelection/screenPLS.m` (`runScreen`, `evaluateScreeningUnit`) |
 
+pub mod acquisition;
 pub mod align;
 pub mod banded;
 pub mod baselines;
@@ -53,6 +60,7 @@ pub mod batch_monitor;
 pub mod bias_correction;
 pub mod class_metrics;
 pub mod control_chart;
+pub mod covsel;
 pub mod cv;
 pub mod error;
 pub mod feature_selection;
@@ -81,14 +89,18 @@ pub mod pls2;
 pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
+pub mod recursive_pls;
 pub mod regression_statistics;
 pub mod sample_diagnostics;
+pub mod sampling;
+pub mod screening;
 pub mod search;
 pub mod selection;
 pub mod snv;
 pub mod sort;
 pub mod specfun;
 pub mod splits;
+pub mod stability;
 pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;

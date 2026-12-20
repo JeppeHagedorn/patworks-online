@@ -204,6 +204,54 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
 print("stepGrid made " + steps.length + " Savitzky-Golay steps");
 ```
 
+## Selection workflows: screening, CovSel and rPLS, stability, what to assay next
+
+- screenPLS over scatter correction x six Savitzky–Golay derivatives with 1–6 LV: 84 models ranked by RMSECV and overfit ratio; on beer the 15-point first derivative with 4 LV is chosen (RMSECV 0.845).
+- CovSel and rPLS as pipeline steps, refitted in every fold; the stability of a VIP top-40 selection over 30 subsamples.
+- The next test beer to assay (iGS) and a batch of four (Gaussian-process uncertainty); sampleParameters and randomSearch.
+
+<!-- expect: Screen: 14 pipelines x 6 LV = 84 models; chosen SavGol\(W=15,P=2,D=1\), 4 LV, RMSECV 0\.8450 -->
+<!-- expect: CovSel \(20 wavelengths\) RMSECV [0-9.]+; rPLS kept [0-9]+ of 926 wavelengths -->
+<!-- expect: Stability: [0-9]+ wavelengths kept in >= 80 % of subsamples, Nogueira 0\.[0-9]+, mean Jaccard 0\.[0-9]+ -->
+<!-- expect: Assay next: T[0-9]+; a batch of 4: T[0-9]+, T[0-9]+, T[0-9]+, T[0-9]+ -->
+<!-- expect: randomSearch: candidates [0-9], [0-9], [0-9] of 5, best \{"window":[0-9]+,"components":[0-9]\}, RMSECV [0-9.]+ -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+
+// 1) screenPLS: every combination of scatter correction and derivative, PLS 1-6 LV,
+//    ranked by RMSECV and overfit ratio (RMSECV / RMSEC); fewest LVs in the sweet spot first
+const stages = { scatter: [null, pw.snv()], derivative: [null, pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, derivative: [1, 2] })] };
+const screen = await pw.screenPLS(stages, [1, 2, 3, 4, 5, 6], cal, { method: "venetian", folds: 5 });
+const best = screen.models[screen.bestModelId];
+print(`Screen: ${screen.numPipelines} pipelines x 6 LV = ${screen.numModels} models; chosen ${best.recipe}, ${best.numComponents} LV, RMSECV ${best.rmsecv.toFixed(4)}`);
+table(screen.models.filter((m) => m.rank !== null && m.rank <= 5).sort((a, b) => a.rank - b.rank)
+  .map((m) => ({ rank: m.rank, recipe: m.recipe, LV: m.numComponents, RMSECV: +m.rmsecv.toFixed(4), ratio: +m.ratio.toFixed(2), sweetSpot: m.inSweetSpot })));
+
+// 2) CovSel and rPLS as pipeline steps, refitted in every training fold
+const covsel = await pw.crossValidate(pw.pipeline(pw.snv(), pw.covSelSelector({ topK: 20 }), pw.pls({ components: 4 })), cal, { folds: 5 });
+const rpls = await pw.pipeline(pw.snv(), pw.recursivePLSSelector({ maxIterations: 4 }), pw.pls({ components: 3 })).fit(cal);
+print(`CovSel (20 wavelengths) RMSECV ${covsel.rmse.toFixed(4)}; rPLS kept ${rpls.selectors[0].columns.length} of ${cal.cols} wavelengths`);
+
+// 3) How stable is a VIP top-40 selection over 30 subsamples of 75 % of the rows?
+const stability = await pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 3, topK: 40 }), cal, { numResamples: 30 });
+print(`Stability: ${stability.stableIndices.length} wavelengths kept in >= 80 % of subsamples, Nogueira ${stability.chanceAdjustedStability.toFixed(3)}, mean Jaccard ${stability.meanPairwiseJaccard.toFixed(3)}`);
+
+// 4) Which test beer to assay next (iGS on the SNV spectra and the model's predictions),
+//    and a batch of 4 distinct, uncertain beers (Gaussian-process variance, clusters)
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+const next = await pw.nextReferenceSample(pw.preprocess(cal, [pw.snv()]), cal, pw.preprocess(test, [pw.snv()]), await model.predict(test));
+const batch = await pw.selectAssayBatch(cal, test, test.ids, { batchSize: 4 });
+print(`Assay next: ${test.ids[next.rows[0]]}; a batch of 4: ${batch.ids.join(", ")}`);
+
+// 5) sampleParameters and randomSearch (draws on MATLAB's mt19937ar stream)
+const settings = await pw.sampleParameters({ window: { type: "categorical", values: [7, 11, 15, 21] }, components: { type: "integer", lower: 2, upper: 6 } }, { numCandidates: 5 });
+const random = await pw.randomSearch((p) => pw.pipeline(pw.snv(), pw.savgol({ window: p.window, polyOrder: 2, derivative: 1 }), pw.pls({ components: p.components })), settings, cal, { numCandidates: 3, method: "venetian", folds: 5 });
+print(`randomSearch: candidates ${random.candidateIndices.join(", ")} of 5, best ${JSON.stringify(random.bestParameters)}, RMSECV ${random.bestScore.toFixed(4)}`);
+```
+
 ## Outliers and sample diagnostics
 
 - T², Q and DModX of the test beers against their 95 % limits.

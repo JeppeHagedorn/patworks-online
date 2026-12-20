@@ -77,6 +77,8 @@ jobs:
         run: node tools/check_transfer.mjs
       - name: Model-selection workflows against their references
         run: node tools/check_workflows.mjs
+      - name: Selection workflows (screenPLS, CovSel, rPLS, stability, acquisition) against their references
+        run: node tools/check_selection_workflows.mjs
       - name: PLS-DA and classification metrics against their references
         run: node tools/check_plsda.mjs
       - name: Influence and sample diagnostics against their references

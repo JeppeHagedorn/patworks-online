@@ -5837,6 +5837,1265 @@ export function intervalSteps(data, options = {}) {
   return windows.map((features) => selectFeatures({ features }));
 }
 
+// ================================================= selection workflows
+//
+// Ports of patworks.modelSelection.screenPLS, screeningPlan, randomSearch,
+// sampleParameters, plsSelectionWorkflow, selectionStability,
+// nextReferenceSample and selectAssayBatch, and of
+// patworks.featureSelection.CovSelSelector and RecursivePLSSelector (as
+// pipeline steps, refitted in every training fold, and on their own). The
+// numerics are the engine's (crates/patworks-core/src/{screening,
+// stability,sampling,acquisition,covsel,recursive_pls}.rs); plans, labels,
+// callbacks and tables are here. Rows, variables, pipelines and models are
+// 0-based; ranks are 1-based.
+
+// CovSel and rPLS learn from the responses: pipelines holding them are
+// fitted and cross-validated as chains with selectors (see the PLS family).
+SELECTOR_OPS.push("CovSelSelector", "RecursivePLSSelector");
+
+// PATworks identifiers of this section and the codes they get here.
+const SELECTION_WORKFLOW_CODES = {
+  "patworks:modelSelection:InvalidDistribution": "INVALID_OPTION",
+  "patworks:modelSelection:InvalidCandidateCount": "INVALID_OPTION",
+  "patworks:modelSelection:StabilityRows": "INVALID_OPTION",
+  "patworks:modelSelection:StabilityGroups": "INVALID_LABELS",
+  "patworks:modelSelection:StabilitySupport": "INVALID_SELECTION",
+  "patworks:modelSelection:StabilityAxis": "AXIS_MISMATCH",
+  "patworks:modelSelection:StabilityBandGroups": "INVALID_LABELS",
+  "patworks:modelSelection:StabilityNoSuccess": "NO_SUCCESSFUL_RESAMPLES",
+  "patworks:modelSelection:ReferenceWidth": "SHAPE_MISMATCH",
+  "patworks:modelSelection:ReferenceResponse": "NON_FINITE",
+  "patworks:modelSelection:ReferenceGroups": "INVALID_LABELS",
+  "patworks:modelSelection:ReferenceOverlap": "INVALID_LABELS",
+  "patworks:modelSelection:ReferenceConflict": "REFERENCE_CONFLICT",
+  "patworks:modelSelection:ReferenceNumerics": "NON_FINITE_OUTPUT",
+  "patworks:modelSelection:Pool": "SHAPE_MISMATCH",
+  "patworks:modelSelection:Size": "INVALID_OPTION",
+  "patworks:modelSelection:Rank": "RANK_DEFICIENT",
+  "patworks:featureSelection:CovSelRank": "RANK_DEFICIENT",
+  "patworks:featureSelection:CovSelWeights": "INVALID_OPTION",
+  "patworks:featureSelection:CovSelResponse": "CONSTANT_RESPONSE",
+  "patworks:featureSelection:CovSelNumerics": "NON_FINITE_OUTPUT",
+  "patworks:featureSelection:Response": "CONSTANT_RESPONSE",
+  "patworks:featureSelection:Rank": "RANK_DEFICIENT",
+  "patworks:modelSelection:MaxPipelinesExceeded": "GRID_TOO_LARGE",
+  "patworks:modelSelection:EmptyPlan": "EMPTY_PLAN",
+  "patworks:modelSelection:NoSuccessfulCandidates": "NO_SUCCESSFUL_CANDIDATES",
+  "patworks:modelSelection:TooFewFolds": "INVALID_SPLIT",
+  "patworks:modelSelection:NoVariablesSelected": "NO_VARIABLES_SELECTED",
+  "patworks:modelSelection:InvalidScore": "INVALID_SCORE",
+  "patworks:regression:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+  "patworks:modelSelection:InvalidSplits": "INVALID_SPLIT",
+  "patworks:modelSelection:InvalidWeights": "INVALID_OPTION",
+};
+
+/** An error of this section with its PATworks identifier. */
+const selectionError = (id, message) =>
+  new PatworksError(SELECTION_WORKFLOW_CODES[id] ?? WORKFLOW_CODES[id] ?? "INVALID_OPTION", `${message} (${id})`, { id });
+
+/** An engine error of this section, typed (the PATworks id kept in details.id). */
+function selectionEngineError(error, fallback, dataset) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  if (dataset && /patworks:preprocessing:/.test(message)) return preprocessError(error, dataset);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) return new PatworksError(fallback, message);
+  const code = SELECTION_WORKFLOW_CODES[id] ?? WORKFLOW_CODES[id] ?? (id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback);
+  return new PatworksError(code, message, { id });
+}
+
+/** Numbers of an option: finite, as JSON carries them. */
+const finiteNumber = (value, name) => {
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new PatworksError("INVALID_OPTION", `${name} must be a finite number; got ${shown(value)}.`);
+  return value;
+};
+
+/** A matrix argument: a Dataset (its spectra), rows of numbers, { values, rows, cols } or one column of numbers. */
+function numericMatrix(input, what) {
+  if (input instanceof Dataset) return { values: Float64Array.from(input.X), rows: input.rows, cols: input.cols };
+  if (input && typeof input === "object" && !Array.isArray(input) && !ArrayBuffer.isView(input) && "values" in input) {
+    const values = Float64Array.from(input.values);
+    const cols = input.cols ?? 1;
+    const rows = input.rows ?? values.length / cols;
+    if (!Number.isInteger(cols) || cols < 1 || !Number.isInteger(rows) || rows * cols !== values.length) {
+      throw new PatworksError("SHAPE_MISMATCH", `${what}: ${values.length} values do not fill ${rows} rows of ${cols} columns.`);
+    }
+    return { values, rows, cols };
+  }
+  if (!input || typeof input.length !== "number") throw new PatworksError("INVALID_OPTION", `${what} must be a dataset, rows of numbers, { values, rows, cols } or a list of numbers.`);
+  const list = Array.from(input);
+  if (list.length && list.every((row) => Array.isArray(row) || ArrayBuffer.isView(row))) {
+    const cols = list[0].length;
+    if (!cols || list.some((row) => row.length !== cols)) throw new PatworksError("SHAPE_MISMATCH", `${what}: every row must have the same, non-zero number of values.`);
+    return { values: Float64Array.from(list.flatMap((row) => Array.from(row))), rows: list.length, cols };
+  }
+  if (!list.every((v) => typeof v === "number")) throw new PatworksError("INVALID_OPTION", `${what} must hold numbers.`);
+  return { values: Float64Array.from(list), rows: list.length, cols: 1 };
+}
+
+/** One number per row: a list, a Dataset (its y) or a Predictions object (its values). */
+function numericVector(input, what) {
+  if (input instanceof Dataset) return Float64Array.from(input.y);
+  if (input instanceof Predictions) return Float64Array.from(input.values);
+  if (!input || typeof input.length !== "number" || !Array.from(input).every((v) => typeof v === "number")) {
+    throw new PatworksError("INVALID_OPTION", `${what} must be a list of numbers, a dataset or predictions.`);
+  }
+  return Float64Array.from(input);
+}
+
+/**
+ * Labels coded by first appearance (PATworks' splitLabelCodes): one
+ * string, number or boolean per row, all of one kind, none missing.
+ */
+function stableCodes(values, rows, name, id) {
+  const list = Array.from(values ?? []);
+  const kinds = new Set(list.map((v) => typeof v));
+  if (list.length !== rows || kinds.size !== 1 || !["string", "number", "boolean"].includes([...kinds][0]) || list.some((v) => (typeof v === "number" && !Number.isFinite(v)) || (typeof v === "string" && !v.trim()))) {
+    throw selectionError(id, `${name} must contain one numeric or text label per sample, none missing.`);
+  }
+  const first = new Map();
+  const codes = Uint32Array.from(list, (v) => {
+    if (!first.has(v)) first.set(v, first.size);
+    return first.get(v);
+  });
+  return { codes, labels: [...first.keys()], kind: [...kinds][0] };
+}
+
+// ---- C's %.0e, as PATworks' sprintf writes labels (formatG above is %g)
+
+/** sprintf("%.0e", x) as glibc writes it (one digit, rounded half to even). */
+function formatE0(x) {
+  if (x === 0) return "0e+00";
+  const g = formatG(x, 1);
+  let digit;
+  let exponent;
+  const sign = g.startsWith("-") ? "-" : "";
+  const body = sign ? g.slice(1) : g;
+  if (body.includes("e")) {
+    [digit, exponent] = [body.split("e")[0], Number(body.split("e")[1])];
+  } else if (body.startsWith("0.")) {
+    const zeros = /^0\.(0*)/.exec(body)[1].length;
+    digit = body[2 + zeros];
+    exponent = -(zeros + 1);
+  } else {
+    digit = body[0];
+    exponent = body.length - 1;
+  }
+  return `${sign}${digit}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+}
+
+// ---- CovSel and rPLS selectors
+
+/**
+ * CovSelSelector as a pipeline step (patworks.featureSelection.CovSelSelector,
+ * the dataset's response): picks exactly `topK` (default 1, at most
+ * min(variables, rows - 1)) wavelengths, each the one with the largest
+ * squared covariance with the centred response after projecting out the
+ * ones already chosen (Roger et al. 2011). `scaleResponses` (default true)
+ * divides the response by its SD; `responseWeights` matter with several
+ * responses (pw.covSel). Refitted on every training fold in crossValidate;
+ * `fitted.selectors` gives the selectionOrder.
+ */
+export function covSelSelector(options = {}) {
+  onlyOptions("covSelSelector()", options, ["topK", "scaleResponses", "responseWeights"], ["scaleResponses"]);
+  requireFiniteNumbers("covSelSelector()", options);
+  const step = { op: "CovSelSelector", version: 1 };
+  if (options.topK !== undefined) step.topK = options.topK;
+  if (options.scaleResponses !== undefined) step.scaleResponses = options.scaleResponses;
+  if (options.responseWeights !== undefined) step.responseWeights = Array.from(options.responseWeights);
+  return Object.freeze(step);
+}
+
+/**
+ * RecursivePLSSelector as a pipeline step
+ * (patworks.featureSelection.RecursivePLSSelector, rPLS of Rinnan et al.
+ * 2014): repeatedly fits an unscaled PLS model with `numComponents` (2) LVs
+ * to the weighted spectra, multiplies each wavelength's weight by its
+ * absolute coefficient and rescales the weights to a maximum of 1, for at
+ * most `maxIterations` (8) rounds or until no weight changes by more than
+ * `tolerance` (1e-8); keeps the wavelengths whose weight is at least
+ * `threshold` (0.01, in (0, 1]). One varying response.
+ */
+export function recursivePLSSelector(options = {}) {
+  onlyOptions("recursivePLSSelector()", options, ["numComponents", "maxIterations", "threshold", "tolerance"]);
+  requireFiniteNumbers("recursivePLSSelector()", options);
+  return Object.freeze({ op: "RecursivePLSSelector", version: 1, ...options });
+}
+
+// A fitted pipeline's selectors: CovSel adds its selectionOrder (columns of
+// the training spectra, in the order chosen), rPLS its final weights.
+{
+  const base = Object.getOwnPropertyDescriptor(FittedPipeline.prototype, "selectors").get;
+  Object.defineProperty(FittedPipeline.prototype, "selectors", {
+    configurable: true,
+    get() {
+      const list = base.call(this);
+      if (!list.some((s) => s.kind === "CovSelSelector" || s.kind === "RecursivePLSSelector")) return list;
+      const raw = JSON.parse(this.preprocessor.selectors);
+      return list.map((s, k) => {
+        const { kind, columns, axis, inputColumns } = s;
+        if (kind === "CovSelSelector") return { kind, columns, axis, inputColumns, selectionOrder: raw[k].selectionOrder.map((j) => raw[k].inputColumns[j]) };
+        if (kind === "RecursivePLSSelector") return { kind, columns, axis, inputColumns, weights: Float64Array.from(raw[k].scores, (v) => v ?? NaN) };
+        return s;
+      });
+    },
+  });
+}
+
+/** The kept columns of a mask, with their axis values. */
+const keptOf = (support, axis) => {
+  const columns = [];
+  support.forEach((s, j) => s && columns.push(j));
+  return { columns, axis: Float64Array.from(columns, (j) => axis[j]) };
+};
+
+/**
+ * CovSel on its own (fit(CovSelSelector(...), X, Y)): `dataset`'s spectra
+ * and its response, or `responses` (rows of numbers or { values, rows, cols },
+ * one column per response) for one panel serving several responses.
+ * options: topK, scaleResponses, responseWeights, responses. Returns
+ * selectionOrder (0-based columns, in the order chosen), columns (sorted),
+ * axis, support, contributions (topK rows of squared covariances with each
+ * scaled, weighted response) and responseScale.
+ */
+export function covSel(...args) {
+  const run = async (dataset, options = {}) => {
+    onlyOptions("covSel()", options, ["topK", "scaleResponses", "responseWeights", "responses"], ["scaleResponses"]);
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "covSel() needs a dataset.");
+    const { responses, ...rest } = options;
+    requireFiniteNumbers("covSel()", rest);
+    const Y = responses === undefined ? { values: Float64Array.from(dataset.y), rows: dataset.rows, cols: 1 } : responseMatrix(responses, "responses");
+    if (Y.rows !== dataset.rows) throw new PatworksError("SHAPE_MISMATCH", `responses has ${Y.rows} rows for ${dataset.rows} spectra.`);
+    let out;
+    try {
+      out = JSON.parse(xengine().covSelFit(dataset.X, dataset.rows, dataset.cols, Y.values, Y.cols, JSON.stringify({ ...rest, responseWeights: rest.responseWeights && Array.from(rest.responseWeights) })));
+    } catch (error) {
+      throw selectionEngineError(error, "SELECTION_FAILED", dataset);
+    }
+    const q = Y.cols;
+    return {
+      selectionOrder: out.selectionOrder,
+      ...keptOf(out.support, dataset.axis),
+      support: out.support,
+      contributions: out.selectionOrder.map((_, k) => Float64Array.from(out.contributions.slice(k * q, (k + 1) * q))),
+      responseScale: Float64Array.from(out.responseScale),
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+/**
+ * rPLS on its own (fit(RecursivePLSSelector(...), X, y)) on `dataset`.
+ * options: numComponents, maxIterations, threshold, tolerance. Returns
+ * weightPath (rounds + 1 weight vectors, the first all ones), weights (the
+ * last), componentsUsed per round, converged, columns, axis and support.
+ */
+export function recursivePLS(...args) {
+  const run = async (dataset, options = {}) => {
+    onlyOptions("recursivePLS()", options, ["numComponents", "maxIterations", "threshold", "tolerance"]);
+    requireFiniteNumbers("recursivePLS()", options);
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "recursivePLS() needs a dataset.");
+    let out;
+    try {
+      out = JSON.parse(xengine().recursivePlsFit(dataset.X, dataset.rows, dataset.cols, dataset.y, JSON.stringify(options)));
+    } catch (error) {
+      throw selectionEngineError(error, "SELECTION_FAILED", dataset);
+    }
+    const p = dataset.cols;
+    const weightPath = Array.from({ length: out.rounds + 1 }, (_, k) => Float64Array.from(out.weightPath.slice(k * p, (k + 1) * p)));
+    return { weightPath, weights: weightPath[weightPath.length - 1], componentsUsed: out.componentsUsed, converged: out.converged, ...keptOf(out.support, dataset.axis), support: out.support };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- plsSelectionWorkflow
+
+/**
+ * Port of patworks.modelSelection.plsSelectionWorkflow: a selector
+ * `async (dataset) => { supportMask, selectedIndices, featureScores, method }`
+ * that fits PLS({ components: numComponents, scale }) on the dataset, scores
+ * every variable ("vip", default; "sr", selectivity ratio of the centred
+ * data; "coefficient", |b| sd(x) / sd(y)) and keeps those strictly above
+ * `threshold` (default 1 for "vip") or the `topK` best: FoldPLSSelector's
+ * selection. Pass it to selectionStability. options: method, numComponents
+ * (2), scale (false), threshold, topK. Checked when made (a threshold or
+ * topK for "sr" and "coefficient", not both).
+ */
+export function plsSelectionWorkflow(options = {}) {
+  onlyOptions("plsSelectionWorkflow()", options, ["method", "numComponents", "scale", "threshold", "topK"], ["scale"]);
+  const { method = "vip", numComponents = 2, scale = false, threshold, topK } = options;
+  oneOf(method, "method of plsSelectionWorkflow()", ["vip", "sr", "coefficient"]);
+  wholeNumber(numComponents, "numComponents of plsSelectionWorkflow()", 1, 1e9);
+  const step = foldPLSSelector({ method, supportModel: pls({ components: numComponents, scale }), ...(threshold !== undefined ? { threshold } : {}), ...(topK !== undefined ? { topK } : {}) });
+  resolveSteps([step]);
+  const select = async (dataset) => {
+    await extras();
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "A plsSelectionWorkflow selector needs a dataset.");
+    let handle;
+    try {
+      handle = xengine().SupervisedPreprocessor.fit(engineSteps([step]), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
+      const [s] = JSON.parse(handle.selectors);
+      const selectedIndices = [];
+      s.support.forEach((v, j) => v && selectedIndices.push(j));
+      return { supportMask: s.support, selectedIndices, featureScores: Float64Array.from(s.scores, (v) => v ?? NaN), method };
+    } catch (error) {
+      throw selectionEngineError(error, "SELECTION_FAILED", dataset);
+    } finally {
+      handle?.free();
+    }
+  };
+  return Object.freeze(Object.assign(select, { spec: Object.freeze({ kind: "plsSelectionWorkflow", method, numComponents, scale, threshold: threshold ?? (topK === undefined ? 1 : null), topK: topK ?? null }) }));
+}
+
+// ---- selectionStability
+
+const STABILITY_OPTIONS = ["numResamples", "sampleFraction", "resamples", "groups", "threshold", "bandGroups", "seed", "errorAction", "weights", "onProgress"];
+
+/** A selection as a mask of `p` (selectionStability's supportMask). */
+function selectionMask(value, p) {
+  if (value && typeof value === "object" && !Array.isArray(value) && !ArrayBuffer.isView(value)) {
+    value = value.supportMask ?? value.SupportMask ?? value.selectedIndices ?? value.SelectedIndices ?? NaN;
+  }
+  const list = value && typeof value.length === "number" ? Array.from(value) : typeof value === "number" ? [value] : null;
+  if (list && list.length === p && list.every((v) => typeof v === "boolean")) return Uint8Array.from(list, Number);
+  if (list && list.every((v) => Number.isInteger(v) && v >= 0 && v < p)) {
+    const mask = new Uint8Array(p);
+    list.forEach((j) => (mask[j] = 1));
+    return mask;
+  }
+  throw selectionError("patworks:modelSelection:StabilitySupport", "Selection must reference original feature columns (0-based) or a matching boolean mask.");
+}
+
+/**
+ * Port of patworks.modelSelection.selectionStability: runs `selector` on
+ * `numResamples` (50) random subsets of the rows (`sampleFraction` 0.75 of
+ * them, or of the groups with `groups`, without replacement) and reports
+ * how often each variable is selected and how alike the selections are.
+ * `selector(train, context)` gets the subset (a dataset) and { trainIndices,
+ * resampleIndex, seed, weights, groups } and returns a boolean mask, 0-based
+ * column indices, or an object with supportMask or selectedIndices (a
+ * plsSelectionWorkflow selector, for example). options: numResamples,
+ * sampleFraction, resamples (lists of 0-based rows instead of random
+ * subsets), groups (true: the dataset's; or one label per row; subsets keep
+ * whole groups), threshold (0.8: stableIndices), bandGroups (a label per
+ * variable: stability per band), seed (2300; subset k's context.seed is
+ * seed + k), errorAction ("error" or "record"), weights, onProgress.
+ * Random subsets are drawn on MATLAB's mt19937ar stream but not by MATLAB's
+ * randperm(n, k), which this port cannot reproduce: they are not the
+ * subsets PATworks draws (supplied resamples are used as given).
+ */
+export function selectionStability(...args) {
+  const run = async (selector, dataset, options = {}) => {
+    const o = workflowOptions("selectionStability", options, STABILITY_OPTIONS);
+    if (typeof selector !== "function") throw new PatworksError("INVALID_OPTION", "selectionStability needs a selector: (train, context) => mask, indices or { supportMask }.");
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "selectionStability needs a dataset.");
+    requireFinite(dataset, { response: true });
+    const n = dataset.rows;
+    const p = dataset.cols;
+    const numResamples = wholeNumber(o.numResamples ?? 50, "numResamples", 1, 1e6);
+    const fraction = o.sampleFraction ?? 0.75;
+    if (typeof fraction !== "number" || !(fraction > 0 && fraction <= 1)) throw new PatworksError("INVALID_OPTION", `sampleFraction must be in (0, 1]; got ${shown(fraction)}.`);
+    const threshold = o.threshold ?? 0.8;
+    if (typeof threshold !== "number" || !(threshold >= 0 && threshold <= 1)) throw new PatworksError("INVALID_OPTION", `threshold must be in [0, 1]; got ${shown(threshold)}.`);
+    const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+    const errorAction = oneOf(o.errorAction ?? "error", "errorAction", ["error", "record"]);
+    const onProgress = callback(o.onProgress, "onProgress");
+    const weights = rowWeights(o.weights, n);
+    const groupLabels = o.groups === true ? dataset.groups : o.groups === false ? null : o.groups ?? null;
+    if (o.groups === true && !dataset.groups) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
+    const groups = groupLabels ? stableCodes(groupLabels, n, "Groups", "patworks:modelSelection:StabilityGroups").codes : null;
+    const bands = o.bandGroups !== undefined ? stableCodes(o.bandGroups, p, "BandGroups", "patworks:modelSelection:StabilityBandGroups") : null;
+    let resamples;
+    if (o.resamples !== undefined) {
+      if (!Array.isArray(o.resamples) || !o.resamples.length) throw selectionError("patworks:modelSelection:StabilityRows", "resamples must be a nonempty list of lists of 0-based rows.");
+      resamples = o.resamples.map((rows) => {
+        const list = rows && typeof rows.length === "number" ? Array.from(rows) : null;
+        if (!list?.length || !list.every((r) => Number.isInteger(r) && r >= 0 && r < n) || new Set(list).size !== list.length) {
+          throw selectionError("patworks:modelSelection:StabilityRows", "Each subsample needs unique 0-based row indices.");
+        }
+        if (groups) {
+          const kept = new Set(list.map((r) => groups[r]));
+          const full = [];
+          groups.forEach((g, i) => kept.has(g) && full.push(i));
+          const sorted = list.slice().sort((a, b) => a - b);
+          if (sorted.length !== full.length || sorted.some((r, i) => r !== full[i])) throw selectionError("patworks:modelSelection:StabilityGroups", "Subsamples must retain complete groups.");
+        }
+        return list;
+      });
+    } else {
+      const units = groups ?? Uint32Array.from({ length: n }, (_, i) => i);
+      try {
+        resamples = JSON.parse(xengine().stabilityResamples(units, numResamples, fraction, seed));
+      } catch (error) {
+        throw selectionEngineError(error, "INVALID_OPTION");
+      }
+    }
+    const b = resamples.length;
+    const supports = [];
+    const valid = [];
+    const failures = [];
+    for (let k = 0; k < b; k++) {
+      const rows = resamples[k];
+      const context = {
+        trainIndices: rows.slice(),
+        resampleIndex: k,
+        seed: (seed + k) % 4294967296,
+        weights: weights ? Float64Array.from(rows, (i) => weights[i]) : null,
+        groups: groups ? Uint32Array.from(rows, (i) => groups[i]) : null,
+      };
+      try {
+        const selected = await selector(dataset.take(rows), context);
+        supports.push(selectionMask(selected, p));
+        valid.push(true);
+        failures.push({ identifier: "", message: "" });
+      } catch (error) {
+        if (errorAction === "error") throw error;
+        supports.push(new Uint8Array(p));
+        valid.push(false);
+        failures.push({ identifier: error?.details?.id ?? error?.code ?? "", message: error?.message ?? String(error) });
+      }
+      await report(onProgress, { stage: "resample", done: k + 1, total: b });
+    }
+    const okRows = [];
+    valid.forEach((v, k) => v && okRows.push(k));
+    const flat = new Uint8Array(okRows.length * p);
+    okRows.forEach((k, r) => flat.set(supports[k], r * p));
+    let s;
+    try {
+      s = JSON.parse(xengine().stabilitySummary(flat, okRows.length, p, bands ? bands.codes : new Uint32Array(0)), (key, value) => (value === null ? NaN : value));
+    } catch (error) {
+      throw selectionEngineError(error, "INVALID_SELECTION");
+    }
+    const frequency = Float64Array.from(s.frequency);
+    const stableIndices = [];
+    frequency.forEach((f, j) => f >= threshold && stableIndices.push(j));
+    const bandCounts = bands ? bands.labels.map((_, g) => Array.from(bands.codes).filter((c) => c === g).length) : [];
+    return {
+      supports,
+      validResamples: valid,
+      selectionFrequency: frequency,
+      selectedCounts: supports.map((m) => m.reduce((t, v) => t + v, 0)),
+      stableIndices,
+      threshold,
+      trainIndices: resamples.map((r) => r.slice()),
+      successfulResamples: okRows.length,
+      failedResamples: b - okRows.length,
+      pairwiseJaccard: s.jaccard.map((row) => Float64Array.from(row)),
+      pairwiseResampleIndices: okRows,
+      meanPairwiseJaccard: s.meanJaccard,
+      chanceAdjustedStability: s.chanceAdjusted,
+      failures,
+      axis: dataset.axis.slice(),
+      seed,
+      sampling: "subsampling-without-replacement",
+      interpretation: "Empirical training-resample stability; not p-values or independent prediction accuracy.",
+      bands: bands ? bands.labels.map((band, g) => ({ band, numVariables: bandCounts[g], selectionFrequency: s.bandFrequency[g] })) : [],
+      bandChanceAdjustedStability: bands ? s.bandChanceAdjusted : NaN,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- sampleParameters and randomSearch
+
+/**
+ * Port of patworks.modelSelection.sampleParameters: `numCandidates` (10)
+ * settings drawn from `distributions`, one key per setting, each
+ * { type: "uniform" | "loguniform" | "integer", lower, upper } or
+ * { type: "categorical", values: [...] } (PATworks' Type/Lower/Upper/Values
+ * too), on MATLAB's mt19937ar stream from `seed` (2300): one draw per
+ * candidate and setting, the settings in the order given, exactly as
+ * PATworks draws them. Draws are independent, so a setting can repeat.
+ */
+export function sampleParameters(...args) {
+  const run = async (distributions, options = {}) => {
+    onlyOptions("sampleParameters()", options, ["numCandidates", "seed"]);
+    const count = wholeNumber(options.numCandidates ?? 10, "numCandidates", 1, 1e6);
+    const seed = wholeNumber(options.seed ?? 2300, "seed", 0, 4294967295);
+    if (!isPlainObject(distributions)) throw selectionError("patworks:modelSelection:InvalidDistribution", "sampleParameters needs an object of distributions, e.g. { lambda: { type: \"loguniform\", lower: 1e2, upper: 1e6 } }.");
+    const names = Object.keys(distributions);
+    const descriptors = names.map((name) => {
+      const d = distributions[name];
+      const bad = (message) => selectionError("patworks:modelSelection:InvalidDistribution", message);
+      if (!isPlainObject(d)) throw bad(`Parameter ${name} requires a descriptor with type.`);
+      const fields = {};
+      for (const [key, value] of Object.entries(d)) fields[key.toLowerCase()] = value;
+      const type = fields.type;
+      if (typeof type !== "string") throw bad(`Parameter ${name} requires a descriptor with type.`);
+      if (!["uniform", "loguniform", "integer", "categorical"].includes(type)) throw bad(`Parameter ${name} has an unsupported distribution type.`);
+      const keys = Object.keys(fields).sort().join(",");
+      if (type === "categorical") {
+        if (keys !== "type,values" || !fields.values || typeof fields.values.length !== "number" || !fields.values.length) throw bad(`Categorical parameter ${name} needs a nonempty values list.`);
+        return { name, type, count: fields.values.length, values: Array.from(fields.values) };
+      }
+      if (keys !== "lower,type,upper" || typeof fields.lower !== "number" || typeof fields.upper !== "number" || !Number.isFinite(fields.lower) || !Number.isFinite(fields.upper)) {
+        throw bad(`Parameter ${name} needs finite scalar lower < upper.`);
+      }
+      return { name, type, lower: fields.lower, upper: fields.upper };
+    });
+    let flat;
+    try {
+      flat = xengine().sampleParameters(JSON.stringify(descriptors.map(({ values, ...d }) => d)), count, seed);
+    } catch (error) {
+      throw selectionEngineError(error, "INVALID_OPTION");
+    }
+    return Array.from({ length: count }, (_, row) => {
+      const settings = {};
+      descriptors.forEach((d, k) => {
+        const v = flat[k * count + row];
+        settings[d.name] = d.type === "categorical" ? plainCopy(d.values[v]) : v;
+      });
+      return settings;
+    });
+  };
+  return viaExtras(run, this, args);
+}
+
+const RANDOM_SEARCH_OPTIONS = [...GRID_SEARCH_OPTIONS.filter((k) => k !== "seed"), "numCandidates", "seed", "splitSeed"];
+
+/**
+ * Port of patworks.modelSelection.randomSearch: `numCandidates` (default
+ * min(10, candidates)) settings drawn without replacement from
+ * `candidates` (a list, or a grid object as parameterGrid takes) with
+ * `seed` (2300), evaluated exactly as gridSearch does (its options; the
+ * kfold split seed is `splitSeed` here, since `seed` is the draw's). Adds
+ * candidateIndices (0-based in `candidates`), bestOriginalIndex and seed;
+ * bestIndex counts within the drawn subset. The draw is on MATLAB's
+ * mt19937ar stream but is not MATLAB's randperm(n, k), which this port
+ * cannot reproduce: the subset differs from PATworks'.
+ */
+export function randomSearch(...args) {
+  const run = async (factory, candidates, dataset, options = {}) => {
+    const o = workflowOptions("randomSearch", options, RANDOM_SEARCH_OPTIONS);
+    const list = isPlainObject(candidates) ? parameterGrid(candidates) : candidates;
+    if (!Array.isArray(list) || !list.length) throw workflowError("patworks:modelSelection:InvalidGrid", "candidates must be a nonempty list of settings or a grid object.");
+    const k = o.numCandidates ?? Math.min(10, list.length);
+    wholeNumber(k, "numCandidates", 1, 1e9);
+    if (k > list.length) throw selectionError("patworks:modelSelection:InvalidCandidateCount", "numCandidates exceeds the finite candidate list.");
+    const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+    let drawn;
+    try {
+      drawn = Array.from(xengine().randomSearchIndices(list.length, k, seed));
+    } catch (error) {
+      throw selectionEngineError(error, "INVALID_OPTION");
+    }
+    const { numCandidates, seed: _drawSeed, splitSeed, ...search } = o;
+    if (splitSeed !== undefined) search.seed = splitSeed;
+    const result = await gridSearch(factory, drawn.map((i) => list[i]), dataset, search);
+    return { ...result, candidateIndices: drawn, bestOriginalIndex: drawn[result.bestIndex], seed };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- nextReferenceSample and selectAssayBatch
+
+/**
+ * Port of patworks.modelSelection.nextReferenceSample (improved greedy
+ * sampling, Wu, Lin and Huang 2019): ranks the unassayed candidates
+ * `xPool` (predicted `predictedPool` by the current model) by how far they
+ * are from every calibration sample (`xCal`, references `yCal`) in X and in
+ * response, and returns the pool rows to assay next. X arguments: a
+ * dataset, rows of numbers or { values, rows, cols } (PLS scores, for
+ * example); responses: numbers, a dataset (its y) or predictions. options:
+ * method ("igs", default: product of the X and response distances to the
+ * same calibration sample; "gsx"; "gsy"), calibrationGroups and poolGroups
+ * (a specimen ID per row: replicate scans are averaged, the chosen
+ * specimen's rows all returned). Returns rows (0-based pool rows), ranking
+ * (every specimen, best first: poolUnit, specimenId, scanCount, predicted,
+ * score, limitingCalibrationId, predictorDistance, responseDistance),
+ * selectedId, topTieCount, method, grouped. Without groups the specimen ids
+ * are 0-based rows.
+ */
+export function nextReferenceSample(...args) {
+  const run = async (xCal, yCal, xPool, predictedPool, options = {}) => {
+    onlyOptions("nextReferenceSample()", options, ["method", "calibrationGroups", "poolGroups"]);
+    const method = oneOf(options.method ?? "igs", "method", ["igs", "gsy", "gsx"]);
+    const cal = numericMatrix(xCal, "xCal");
+    const pool = numericMatrix(xPool, "xPool");
+    if (cal.cols !== pool.cols) throw selectionError("patworks:modelSelection:ReferenceWidth", "Calibration and pool predictors must have the same width.");
+    const y = numericVector(yCal, "yCal");
+    const predicted = numericVector(predictedPool, "predictedPool");
+    const groupsGiven = [options.calibrationGroups, options.poolGroups].map((g) => g !== undefined && g !== null && Array.from(g).length > 0);
+    if (groupsGiven[0] !== groupsGiven[1]) throw selectionError("patworks:modelSelection:ReferenceGroups", "Supply specimen IDs for both the calibration and candidate rows.");
+    const grouped = groupsGiven[0];
+    let calIds = Array.from({ length: cal.rows }, (_, i) => i);
+    let poolIds = Array.from({ length: pool.rows }, (_, i) => i);
+    let calCodes = new Uint32Array(0);
+    let poolCodes = new Uint32Array(0);
+    if (grouped) {
+      const c = stableCodes(options.calibrationGroups, cal.rows, "Specimen IDs", "patworks:modelSelection:ReferenceGroups");
+      const q = stableCodes(options.poolGroups, pool.rows, "Specimen IDs", "patworks:modelSelection:ReferenceGroups");
+      const textual = (kind) => kind === "string";
+      if (textual(c.kind) !== textual(q.kind)) throw selectionError("patworks:modelSelection:ReferenceGroups", "Use numeric IDs or text IDs for both populations.");
+      if (q.labels.some((id) => c.labels.includes(id))) throw selectionError("patworks:modelSelection:ReferenceOverlap", "A specimen cannot appear in both calibration and candidate pools.");
+      calIds = c.labels;
+      poolIds = q.labels;
+      calCodes = c.codes;
+      poolCodes = q.codes;
+    }
+    let out;
+    try {
+      out = JSON.parse(xengine().nextReferenceSample(cal.values, cal.rows, cal.cols, y, pool.values, pool.rows, predicted, method, calCodes, poolCodes));
+    } catch (error) {
+      throw selectionEngineError(error, "SELECTION_FAILED");
+    }
+    const ranking = out.ranking.map((r) => ({
+      poolUnit: r.poolUnit,
+      specimenId: poolIds[r.poolUnit],
+      scanCount: r.scanCount,
+      predicted: r.predicted,
+      score: r.score,
+      limitingCalibrationId: calIds[r.limitingCalibration],
+      predictorDistance: r.predictorDistance,
+      responseDistance: r.responseDistance,
+    }));
+    return { rows: out.rows, ranking, selectedId: ranking[0]?.specimenId ?? null, topTieCount: out.topTieCount, method, grouped };
+  };
+  return viaExtras(run, this, args);
+}
+
+/**
+ * Port of patworks.modelSelection.selectAssayBatch: chooses `batchSize`
+ * (4) distinct specimens of the candidate scans `pool` (a dataset, rows of
+ * numbers or { values, rows, cols }; `poolIds` one specimen ID per scan,
+ * default the pool dataset's groups, else its ids) that are uncertain for
+ * the calibration (`calibration`, a dataset with its references) and
+ * unlike each other: scans of a specimen are averaged, a Gaussian-process
+ * predictive variance (kernel on the spectra centred on the calibration,
+ * length scale the median squared distance, `noise` 0.01) measures the
+ * uncertainty, the pool is split into batchSize clusters around far-apart
+ * seeds, and the most uncertain, most typical specimen of each is chosen.
+ * Returns ids (the chosen specimens, as strings, cluster by cluster) and
+ * ranking (one row per specimen: id, cluster (0-based), predictiveVariance,
+ * silhouette, selected).
+ */
+export function selectAssayBatch(...args) {
+  const run = async (calibration, pool, poolIds, options = {}) => {
+    if (isPlainObject(poolIds) && !("length" in poolIds)) {
+      options = poolIds;
+      poolIds = undefined;
+    }
+    onlyOptions("selectAssayBatch()", options ?? {}, ["batchSize", "noise"]);
+    if (!(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "selectAssayBatch needs the calibration as a dataset (spectra and references).");
+    requireFinite(calibration, { response: true });
+    const batchSize = wholeNumber(options.batchSize ?? 4, "batchSize", 1, 1e9);
+    const noise = options.noise ?? 0.01;
+    if (typeof noise !== "number" || !Number.isFinite(noise) || !(noise > 0)) throw new PatworksError("INVALID_OPTION", `noise must be a positive finite number; got ${shown(noise)}.`);
+    const P = numericMatrix(pool, "pool");
+    const ids = poolIds ?? (pool instanceof Dataset ? (pool.groups ?? pool.ids) : undefined);
+    const list = ids === undefined ? [] : Array.from(ids, (v) => (v === null || v === undefined ? "" : String(v)));
+    if (P.cols !== calibration.cols || list.length !== P.rows || list.some((v) => !v)) {
+      throw selectionError("patworks:modelSelection:Pool", "Provide compatible spectral widths and a specimen ID for every candidate.");
+    }
+    const { codes, labels } = stableCodes(list, P.rows, "poolIds", "patworks:modelSelection:Pool");
+    let out;
+    try {
+      out = JSON.parse(xengine().selectAssayBatch(calibration.X, calibration.rows, calibration.cols, calibration.y, P.values, P.rows, codes, batchSize, noise));
+    } catch (error) {
+      throw selectionEngineError(error, "SELECTION_FAILED");
+    }
+    return {
+      ids: out.selected.map((c) => labels[c]),
+      ranking: out.ranking.map((r, c) => ({ id: labels[c], cluster: r.cluster, predictiveVariance: r.predictiveVariance, silhouette: r.silhouette, selected: r.selected })),
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ---- screeningPlan and screenPLS
+
+// Columns of the screening result: stage names may not take them.
+const SCREEN_RESERVED = ["modelId", "pipelineId", "recipe", "family", "varSelection", "numComponents", "numVariables", "rmsec", "rmsecv", "ratio", "r2Cal", "r2CV", "biasCV", "sepCV", "syxCV", "slopeCV", "isPareto", "inSweetSpot", "rank", "status", "errorId", "errorMessage", "steps", "properties", "row", "variables"];
+
+function checkStageNames(names) {
+  for (const name of names) {
+    if (!/^[A-Za-z]\w{0,62}$/.test(name)) throw selectionError("patworks:modelSelection:InvalidStageName", `"${name}" is not a valid stage name (use letters, digits and underscores).`);
+    if (SCREEN_RESERVED.some((r) => r.toLowerCase() === name.toLowerCase())) {
+      throw selectionError("patworks:modelSelection:ReservedStageName", `"${name}" cannot name a stage: it is a column of the screening result. Choose another name, e.g. "wavelengths" or "selection".`);
+    }
+  }
+  if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw selectionError("patworks:modelSelection:InvalidStageName", "Stage names must be distinct.");
+}
+
+/** describeScreeningStep: the label of an option, its kind and whether it is row-wise. */
+function describeScreeningStep(step, axis) {
+  if (step === null) return { label: "None", kind: "none" };
+  const [r] = resolveSteps([step]);
+  const op = r.op === "snv" ? "SNV" : r.op;
+  const kind = /Selector$/.test(op) ? "selection" : "preprocessing";
+  const g4 = (v) => formatG(v, 4);
+  let label;
+  switch (op) {
+    case "SavGol":
+      label = `SavGol(W=${r.Window},P=${r.PolyOrder},D=${r.Derivative})`;
+      break;
+    case "MeanFilter":
+    case "MedianFilter":
+    case "HampelFilter":
+    case "ModifiedSincFilter":
+    case "SIMCADerivative":
+      label = `${op}(W=${r.Window})`;
+      break;
+    case "NorrisWilliamsDerivative":
+      label = `NorrisWilliams(W=${r.Window},G=${r.GapSize},D=${r.Derivative})`;
+      break;
+    case "WhittakerFilter":
+      label = `Whittaker(${formatE0(r.Lambda)})`;
+      break;
+    case "AsLS":
+      label = `AsLS(${formatE0(r.Lambda)},p=${formatG(r.Asymmetry, 3)})`;
+      break;
+    case "AirPLS":
+    case "ArPLS":
+      label = `${op}(${formatE0(r.Lambda)})`;
+      break;
+    case "EMSC":
+      label = `EMSC(Ord=${r.Order})`;
+      break;
+    case "StandardScaler":
+      label = r.WithMean && r.WithStd ? "AutoScale" : r.WithMean ? "MeanCenter" : r.WithStd ? "UnitVar" : "IdentityScale";
+      break;
+    case "VectorNormalizer":
+      label = `VecNorm(L${formatG(r.LNorm, 6)})`;
+      break;
+    case "PolynomialBaseline":
+      label = `PolyBase(Ord=${r.Order})`;
+      break;
+    case "IndexSelector": {
+      let feats = Array.isArray(r.Features) ? r.Features : [];
+      if (feats.length && feats.every((v) => typeof v === "boolean")) feats = feats.flatMap((v, j) => (v ? [j] : []));
+      if (feats.length > 1 && feats.every((v, i) => i === 0 || v - feats[i - 1] === 1)) {
+        label = axis && Math.max(...feats) < axis.length ? `Interval[${g4(axis[feats[0]])}..${g4(axis[feats[feats.length - 1]])}](${feats.length})` : `Interval[${feats[0]}:${feats[feats.length - 1]}]`;
+      } else label = feats.length ? `IndexSel(${feats.length} vars)` : "IndexSel";
+      break;
+    }
+    case "RangeSelector":
+      if (Array.isArray(r.Ranges) && r.Ranges.length) label = `Ranges[${r.Ranges.map((pair) => `${g4(Math.min(...pair))}..${g4(Math.max(...pair))}`).join(",")}]`;
+      else label = `Range[${r.Start === null || r.Start === undefined ? "first" : g4(r.Start)}..${r.End === null || r.End === undefined ? "end" : g4(r.End)}]`;
+      break;
+    case "FoldPLSSelector":
+      label = r.TopK !== undefined && r.TopK !== null ? `${r.Method.toUpperCase()}(TopK=${r.TopK})` : `${r.Method.toUpperCase()}(>${formatG(r.Threshold, 3)})`;
+      break;
+    case "IntervalPLSSelector":
+      label = r.Strategy === "single" ? `iPLS(W=${r.Width})` : r.Strategy === "forward" ? (r.MaxIntervals === null || r.MaxIntervals === undefined ? `fwd-iPLS(W=${r.Width})` : `fwd-iPLS(W=${r.Width},max=${r.MaxIntervals})`) : `bwd-iPLS(W=${r.Width},min=${r.MinIntervals})`;
+      break;
+    case "CovSelSelector":
+      label = `CovSel(${r.TopK})`;
+      break;
+    default:
+      label = op;
+  }
+  return { label, kind, resolved: JSON.stringify(r) };
+}
+
+/** A stage's options: nested lists (stepGrid output) flattened, null or "none" for skip. */
+function flattenStage(stage, name) {
+  if (stage === null || stage === undefined) return [null];
+  const items = Array.isArray(stage) ? stage.flatMap((item) => (Array.isArray(item) ? item : [item])) : [stage];
+  if (!items.length) throw selectionError("patworks:modelSelection:EmptyStage", `Stage "${name}" holds no step candidates.`);
+  return items.map((item) => {
+    if (item === null || (typeof item === "string" && item.toLowerCase() === "none")) return null;
+    if (item instanceof FittedPipeline || item instanceof Pipeline) {
+      throw selectionError(item instanceof FittedPipeline ? "patworks:modelSelection:FittedTemplate" : "patworks:modelSelection:InvalidScreeningStep", "Every screening stage option must be an unfitted step (pw.snv(), pw.savgol({...}), a selector), not a pipeline.");
+    }
+    if (!isPlainObject(item) || typeof item.op !== "string") throw selectionError("patworks:modelSelection:InvalidScreeningStep", "Stage entries must be steps (pw.snv(), pw.savgol({...}), selectors), null, or stepGrid lists.");
+    if (isModel(item) || isClassifier(item)) throw selectionError("patworks:modelSelection:InvalidScreeningStep", "Stage entries are preprocessing steps or selectors; screenPLS adds the PLS model.");
+    return item;
+  });
+}
+
+const PLAN_OPTIONS = ["exclude", "labels", "mode", "maxPipelines", "numPipelines", "seed", "axis"];
+
+/**
+ * Port of patworks.modelSelection.screeningPlan: expands `stages` (an
+ * object with one list of candidate steps per stage, in the order the steps
+ * are applied, null for "skip this stage"; or a list of such lists, named
+ * stage1, stage2, ...) into one row per pipeline, the first stage varying
+ * fastest. Rows: { <stage>: label, ..., recipe, steps: { <stage>: step or
+ * null } }. Edit the list (filter rows, concatenate plans, add your own
+ * columns) and pass it to screenPLS. options:
+ *   exclude       (labels, steps) => true for combinations to leave out
+ *   labels        { <stage>: [one name per option] } (default: generated,
+ *                 "SavGol(W=11,P=2,D=1)", "SNV", "None")
+ *   axis          axis values to label intervals (a dataset's axis)
+ *   mode          "grid" (default) or "random" (numPipelines distinct rows)
+ *   maxPipelines  "grid": refuse more rows (default 250000)
+ *   numPipelines  "random": rows to draw (default 500)
+ *   seed          "random": seed of the draw (2300)
+ * Options that are the same step are listed once; different steps with the
+ * same generated label get " #2", " #3", .... Mode "random" draws on the
+ * port's mt19937ar stream, not PATworks' mrg32k3a: the rows differ, and
+ * more than 1e6 combinations are refused (GRID_TOO_LARGE).
+ */
+export function screeningPlan(stages, options = {}) {
+  requireEngine();
+  const o = workflowOptions("screeningPlan", options, PLAN_OPTIONS);
+  return buildPlan(stages, o);
+}
+
+function buildPlan(stages, o) {
+  let names;
+  let raw;
+  if (Array.isArray(stages)) {
+    if (!stages.length) throw selectionError("patworks:modelSelection:InvalidStages", "Supply at least one stage.");
+    raw = stages;
+    names = stages.map((_, k) => `stage${k + 1}`);
+  } else if (isPlainObject(stages)) {
+    names = Object.keys(stages);
+    raw = names.map((n) => stages[n]);
+    if (!names.length) throw selectionError("patworks:modelSelection:InvalidStages", "Supply at least one stage.");
+  } else {
+    throw selectionError("patworks:modelSelection:InvalidStages", "Supply the stages as an object with one list per stage, or a list of stages.");
+  }
+  checkStageNames(names);
+  const exclude = o.exclude ?? null;
+  if (exclude !== null && typeof exclude !== "function") throw selectionError("patworks:modelSelection:InvalidExclude", "exclude must be a function (labels, steps) => boolean.");
+  let userLabels = {};
+  if (o.labels !== undefined && o.labels !== null) {
+    if (Array.isArray(o.labels) && o.labels.length === names.length) names.forEach((n, k) => (userLabels[n] = o.labels[k]));
+    else if (isPlainObject(o.labels)) {
+      for (const key of Object.keys(o.labels)) {
+        if (!names.includes(key)) throw selectionError("patworks:modelSelection:InvalidLabels", `labels names no stage "${key}"; the stages are ${names.join(", ")}.`);
+      }
+      userLabels = o.labels;
+    } else throw selectionError("patworks:modelSelection:InvalidLabels", "labels must be an object with one list per stage, or a list with one entry per stage.");
+  }
+  const axis = o.axis ? Array.from(o.axis) : null;
+  const optionSets = [];
+  const labelSets = [];
+  const kindSets = [];
+  names.forEach((name, s) => {
+    const opts = flattenStage(raw[s], name);
+    const described = opts.map((step) => describeScreeningStep(step, axis));
+    const given = userLabels[name];
+    let labels;
+    if (given === undefined || given === null) labels = described.map((d) => d.label);
+    else {
+      labels = Array.from(given, String);
+      if (labels.length !== opts.length) throw selectionError("patworks:modelSelection:LabelCount", `Stage "${name}" has ${opts.length} options but ${labels.length} labels.`);
+      if (labels.some((l) => !l)) throw selectionError("patworks:modelSelection:InvalidLabels", `Labels of stage "${name}" must be nonempty text.`);
+    }
+    const kept = [];
+    const keptLabels = [];
+    const keptBase = [];
+    const keptKinds = [];
+    const keptKeys = [];
+    opts.forEach((step, j) => {
+      const base = labels[j];
+      const same = keptBase.flatMap((b, i) => (b === base ? [i] : []));
+      const key = described[j].resolved ?? "null";
+      if (same.some((i) => keptKeys[i] === key)) return;
+      let label = base;
+      if (same.length) {
+        if (given !== undefined && given !== null) throw selectionError("patworks:modelSelection:DuplicateLabel", `Stage "${name}" names two different options "${base}".`);
+        let index = 2;
+        label = `${base} #${index}`;
+        while (keptLabels.includes(label)) label = `${base} #${++index}`;
+      }
+      kept.push(step);
+      keptLabels.push(label);
+      keptBase.push(base);
+      keptKinds.push(described[j].kind);
+      keptKeys.push(key);
+    });
+    optionSets.push(kept);
+    labelSets.push(keptLabels);
+    kindSets.push(keptKinds);
+  });
+  const sizes = optionSets.map((set) => set.length);
+  const total = sizes.reduce((t, s) => t * s, 1);
+  const mode = oneOf(o.mode ?? "grid", "mode", ["grid", "random"]);
+  const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+  const maxPipelines = o.maxPipelines === undefined ? 250000 : wholeNumber(o.maxPipelines, "maxPipelines", 1, 1e9);
+  const limit = mode === "grid" ? (exclude ? Math.max(maxPipelines, 5e6) : maxPipelines) : 1e6;
+  if (total > limit) {
+    throw selectionError(
+      "patworks:modelSelection:MaxPipelinesExceeded",
+      mode === "grid"
+        ? `The stages define ${total} pipelines, more than maxPipelines (${maxPipelines}). Narrow the stages, leave combinations out with exclude, or use mode "random".`
+        : `The stages define ${total} pipelines; random plans here draw from at most 1e6 combinations. Narrow the stages.`,
+    );
+  }
+  // Grid order: the first stage fastest (ndgrid).
+  let choices = [];
+  for (let r = 0; r < total; r++) {
+    let rest = r;
+    choices.push(sizes.map((size) => {
+      const c = rest % size;
+      rest = Math.floor(rest / size);
+      return c;
+    }));
+  }
+  if (exclude) {
+    choices = choices.filter((choice) => {
+      const labels = {};
+      const steps = {};
+      names.forEach((n, s) => {
+        labels[n] = labelSets[s][choice[s]];
+        steps[n] = optionSets[s][choice[s]];
+      });
+      const tf = exclude(labels, steps);
+      if (typeof tf !== "boolean" && typeof tf !== "number") throw selectionError("patworks:modelSelection:InvalidExclude", "exclude must return true or false.");
+      return !tf;
+    });
+  }
+  if (mode === "grid" && choices.length > maxPipelines) {
+    throw selectionError("patworks:modelSelection:MaxPipelinesExceeded", `The plan has ${choices.length} pipelines, more than maxPipelines (${maxPipelines}). Narrow the stages, leave combinations out with exclude, or use mode "random".`);
+  }
+  if (mode === "random") {
+    const k = o.numPipelines ?? o.maxPipelines ?? 500;
+    wholeNumber(k, "numPipelines", 1, 1e9);
+    if (k < choices.length) {
+      const drawn = Array.from(xengineIfLoaded().randomSearchIndices(choices.length, k, seed)).sort((a, b) => a - b);
+      choices = drawn.map((i) => choices[i]);
+    }
+  }
+  if (!choices.length) throw selectionError("patworks:modelSelection:EmptyPlan", "exclude left no pipeline to screen.");
+  const plan = choices.map((choice) => {
+    const row = {};
+    const steps = {};
+    const used = [];
+    names.forEach((n, s) => {
+      row[n] = labelSets[s][choice[s]];
+      steps[n] = optionSets[s][choice[s]];
+      if (kindSets[s][choice[s]] !== "none") used.push(row[n]);
+    });
+    row.recipe = used.length ? used.join(" -> ") : "Raw";
+    row.steps = steps;
+    return row;
+  });
+  Object.defineProperty(plan, "stageLabels", { value: Object.fromEntries(names.map((n, s) => [n, labelSets[s].slice()])) });
+  Object.defineProperty(plan, "totalCombinations", { value: total });
+  return plan;
+}
+
+/** The extras module for screeningPlan's random draw (screeningPlan itself is synchronous). */
+function xengineIfLoaded() {
+  if (!extraModule) throw new PatworksError("EXTRAS_NOT_LOADED", 'screeningPlan with mode "random" draws with the extras module: await pw.loadExtras() first, or give screenPLS mode "random".');
+  return xengine();
+}
+
+/** Load the extras module now (every asynchronous function loads it on first use). */
+export async function loadExtras() {
+  await extras();
+}
+
+const SCREEN_OPTIONS = [...SPLIT_KEYS.filter((k) => k !== "seed"), "splitSeed", "exclude", "labels", "choose", "rmsecvTolerance", "maxRatio", "topK", "mode", "maxPipelines", "numPipelines", "seed", "modelOptions", "refit", "errorAction", "weights", "onProgress"];
+
+/** Whether `stages` is a plan (rows from screeningPlan). */
+const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.every((row) => isPlainObject(row) && isPlainObject(row.steps) && typeof row.recipe === "string");
+
+/**
+ * Port of patworks.modelSelection.screenPLS: builds every pipeline that
+ * takes one option from each stage (or the rows of a screeningPlan), adds
+ * PLS with each count in `components`, cross-validates them all on the
+ * same folds and ranks them by RMSECV and overfit ratio (RMSECV / RMSEC).
+ *   const stages = { scatter: [null, pw.snv()], derivative: [null, pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, derivative: [1, 2] })] };
+ *   const screen = await pw.screenPLS(stages, [1, 2, 3, 4, 5, 6], cal);
+ * options (PATworks' names in camelCase):
+ *   method, folds, blockSize, splitSeed  the folds (default 5 venetian)
+ *   exclude, labels       as screeningPlan (stages only)
+ *   choose                "fewest-components" (default: fewest LVs, then
+ *                         lowest RMSECV) or "lowest-rmsecv"
+ *   rmsecvTolerance       sweet spot: RMSECV at most (1 + T) times the
+ *                         lowest (a fraction, default 0.05), or "1se"
+ *   maxRatio              sweet spot: RMSECV / RMSEC at most this (1.25)
+ *   topK                  ranked models kept in elitePool, plus the Pareto
+ *                         models (25)
+ *   mode, maxPipelines, numPipelines, seed  as screeningPlan
+ *   modelOptions          { scale } of the PLS (default unscaled)
+ *   refit                 fit the rank-1 pipeline on all rows (true)
+ *   errorAction           "record" (default) or "error"
+ *   weights               one nonnegative weight per row (the statistics)
+ *   onProgress            ({ stage: "pipeline", done, total })
+ * Returns models (one row per pipeline and count: modelId, pipelineId, the
+ * stage labels, plan columns, recipe, family, varSelection, numComponents,
+ * numVariables, rmsec, rmsecv, ratio, r2Cal, r2CV, biasCV, sepCV, syxCV,
+ * slopeCV, isPareto, inSweetSpot, rank, status, errorId, errorMessage),
+ * bestModelId, minRmsecvModelId, bestEstimator, elitePool, thresholds,
+ * plan, stageNames, stageLabels, summary, bestScore, bestNumComponents and
+ * the split. Steps that learn from the data (MSC, scaling, selectors) are
+ * fitted in each training fold; leading row-wise steps once.
+ */
+export function screenPLS(...args) {
+  const run = async (stages, components, dataset, options = {}) => {
+    const o = workflowOptions("screenPLS", options, SCREEN_OPTIONS);
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "screenPLS needs a dataset.");
+    const counts = countList("screenPLS", components);
+    if (new Set(counts).size !== counts.length) throw selectionError("patworks:modelSelection:DuplicateComponents", "Component counts must be distinct.");
+    const choose = oneOf(o.choose ?? "fewest-components", "choose", ["fewest-components", "lowest-rmsecv"]);
+    const tolerance = o.rmsecvTolerance ?? 0.05;
+    const oneSE = typeof tolerance === "string" && tolerance.toLowerCase() === "1se";
+    if (!oneSE && !(typeof tolerance === "number" && Number.isFinite(tolerance) && tolerance >= 0)) {
+      throw selectionError("patworks:modelSelection:InvalidRMSECVTolerance", 'rmsecvTolerance must be a nonnegative fraction (e.g. 0.05) or "1se".');
+    }
+    const maxRatio = o.maxRatio ?? 1.25;
+    if (typeof maxRatio !== "number" || !Number.isFinite(maxRatio) || !(maxRatio > 0)) throw new PatworksError("INVALID_OPTION", `maxRatio must be a positive number; got ${shown(maxRatio)}.`);
+    const topK = wholeNumber(o.topK ?? 25, "topK", 1, 1e9);
+    const errorAction = oneOf(o.errorAction ?? "record", "errorAction", ["record", "error"]);
+    const refit = o.refit ?? true;
+    if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
+    const modelOptions = o.modelOptions ?? {};
+    if (!isPlainObject(modelOptions)) throw new PatworksError("INVALID_OPTION", "modelOptions must be an object, e.g. { scale: true }.");
+    if (Object.keys(modelOptions).some((k) => /^(numComponents|components)$/i.test(k))) {
+      throw selectionError("patworks:modelSelection:PathModelOptions", "Give the LV counts in components, not modelOptions.");
+    }
+    onlyOptions("modelOptions of screenPLS", modelOptions, ["scale"], ["scale"]);
+    const scale = modelOptions.scale ?? false;
+    const onProgress = callback(o.onProgress, "onProgress");
+    requireFinite(dataset, { response: true });
+    const weights = rowWeights(o.weights, dataset.rows);
+    const mode = oneOf(o.mode ?? "grid", "mode", ["grid", "random"]);
+    const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+    const axis = Array.from(dataset.axis);
+
+    // The plan: given, or built from the stages.
+    let plan;
+    let totalCombinations;
+    if (isPlan(stages)) {
+      if (o.exclude !== undefined || o.labels !== undefined) throw selectionError("patworks:modelSelection:PlanOptions", "Give exclude and labels to screeningPlan, or delete plan rows directly.");
+      plan = stages;
+      totalCombinations = plan.length;
+      if (mode === "random") {
+        const k = o.numPipelines ?? o.maxPipelines ?? 500;
+        wholeNumber(k, "numPipelines", 1, 1e9);
+        if (k < plan.length) {
+          const drawn = Array.from(xengine().randomSearchIndices(plan.length, k, seed)).sort((a, b) => a - b);
+          plan = Object.assign(drawn.map((i) => stages[i]), {});
+          Object.defineProperty(plan, "stageLabels", { value: stages.stageLabels });
+        }
+      } else {
+        const maxPipes = o.maxPipelines ?? 250000;
+        if (plan.length > maxPipes) throw selectionError("patworks:modelSelection:MaxPipelinesExceeded", `The plan has ${plan.length} pipelines, more than maxPipelines (${maxPipes}).`);
+      }
+    } else {
+      plan = buildPlan(stages, { exclude: o.exclude, labels: o.labels, mode, maxPipelines: o.maxPipelines, numPipelines: o.numPipelines, seed, axis });
+      totalCombinations = plan.totalCombinations;
+    }
+
+    // Pool the options of every stage (compileScreeningTree's poolPlanOptions).
+    const stageNames = Object.keys(plan[0].steps);
+    checkStageNames(stageNames);
+    const order = plan.map((row, p) => {
+      const fields = Object.keys(row.steps);
+      if (fields.length !== stageNames.length || !fields.every((f) => stageNames.includes(f))) {
+        throw selectionError("patworks:modelSelection:PlanStages", `Row ${p} of the plan has stages ${fields.join(", ")}; row 0 has ${stageNames.join(", ")}.`);
+      }
+      return fields;
+    });
+    const stageLabels = {};
+    for (const name of stageNames) {
+      const seen = new Map();
+      plan.forEach((row, p) => {
+        const label = row[name] === undefined ? null : String(row[name]);
+        if (label === null) throw selectionError("patworks:modelSelection:InvalidPlan", `Row ${p} of the plan has no label for stage ${name}.`);
+        const step = row.steps[name] ?? null;
+        const key = step === null ? "null" : JSON.stringify(resolveSteps([step]));
+        if (!seen.has(label)) seen.set(label, { key, row: p });
+        else if (seen.get(label).key !== key) {
+          throw selectionError("patworks:modelSelection:AmbiguousPlanLabel", `Stage ${name} uses the label "${label}" for two different steps (rows ${seen.get(label).row} and ${p}). Give them distinct labels in screeningPlan.`);
+        }
+      });
+      const known = plan.stageLabels?.[name];
+      stageLabels[name] = known ? known.filter((l) => seen.has(l)).concat([...seen.keys()].filter((l) => !known.includes(l))) : [...seen.keys()];
+    }
+    const userColumns = Object.keys(plan[0]).filter((k) => !stageNames.includes(k) && k !== "recipe" && k !== "steps");
+    for (const name of userColumns) {
+      if (SCREEN_RESERVED.includes(name)) throw selectionError("patworks:modelSelection:ReservedStageName", `The plan column "${name}" is also a column of the screening result; rename it.`);
+    }
+
+    // Each row's active steps in its stage order, recipe, family, selection.
+    const pipes = plan.map((row, p) => {
+      const active = [];
+      const tokens = [];
+      const prep = [];
+      const sel = [];
+      for (const name of order[p]) {
+        const step = row.steps[name] ?? null;
+        if (step === null) continue;
+        const { kind } = describeScreeningStep(step, axis);
+        active.push(step);
+        tokens.push(String(row[name]));
+        (kind === "selection" ? sel : prep).push(String(row[name]));
+      }
+      const strip = (labels) => labels.map((l) => l.replace(/\(.*\)|\[.*\]/g, "")).join("+");
+      return {
+        steps: active,
+        recipe: tokens.length ? tokens.join(" -> ") : "Raw",
+        family: prep.length ? strip(prep) : "Raw",
+        varSelection: sel.length ? strip(sel) : "FullSpectrum",
+      };
+    });
+
+    const splitOptions = { method: o.method, folds: o.folds, blockSize: o.blockSize, seed: o.splitSeed };
+    const folds = workflowFolds(dataset, splitOptions);
+    const nComp = counts.length;
+    let screen;
+    try {
+      screen = new (xengine().ScreenRun)(
+        `[${pipes.map((pipe) => engineSteps(pipe.steps)).join(",")}]`,
+        dataset.X,
+        dataset.y,
+        dataset.rows,
+        dataset.cols,
+        Float64Array.from(dataset.axis),
+        folds.foldIds,
+        Float64Array.from(counts),
+        scale,
+        weights ?? new Float64Array(0),
+      );
+    } catch (error) {
+      throw selectionEngineError(error, "SCREEN_FAILED", dataset);
+    }
+    const outcomes = [];
+    const oof = [];
+    try {
+      while (screen.step()) {
+        const k = screen.numEvaluated - 1;
+        const outcome = JSON.parse(screen.outcome(k), (key, value) => (value === null && key !== "numVariables" && key !== "support" ? NaN : value));
+        outcomes.push(outcome);
+        oof.push(counts.map((_, c) => (outcome.counts[c].status === "passed" ? screen.predictions(k, c) : null)));
+        await report(onProgress, { stage: "pipeline", done: k + 1, total: pipes.length });
+      }
+    } finally {
+      screen.free();
+    }
+
+    const models = [];
+    plan.forEach((row, p) => {
+      const outcome = outcomes[p];
+      counts.forEach((count, c) => {
+        const r = outcome.counts[c];
+        const passed = r.status === "passed";
+        const m = {
+          modelId: p * nComp + c,
+          pipelineId: p,
+          ...Object.fromEntries(stageNames.map((n) => [n, String(row[n])])),
+          ...Object.fromEntries(userColumns.map((n) => [n, row[n]])),
+          recipe: pipes[p].recipe,
+          family: pipes[p].family,
+          varSelection: pipes[p].varSelection,
+          numComponents: count,
+          numVariables: outcome.numVariables ?? NaN,
+          rmsec: passed ? r.rmsec : NaN,
+          rmsecv: passed ? r.rmsecv : NaN,
+          ratio: passed ? (r.ratioInfinite ? Infinity : r.ratio) : NaN,
+          r2Cal: passed ? r.r2Cal : NaN,
+          r2CV: passed ? r.r2CV : NaN,
+          biasCV: passed ? r.biasCV : NaN,
+          sepCV: passed ? r.sepCV : NaN,
+          syxCV: passed ? r.syxCV : NaN,
+          slopeCV: passed ? r.slopeCV : NaN,
+          isPareto: false,
+          inSweetSpot: false,
+          rank: null,
+          status: r.status,
+          errorId: passed ? "" : r.errorId,
+          errorMessage: passed ? "" : r.errorMessage,
+        };
+        models.push(m);
+      });
+    });
+    if (errorAction === "error") {
+      const failed = models.find((m) => m.status === "failed");
+      if (failed) throw selectionError(failed.errorId, failed.errorMessage);
+    }
+    let ranking;
+    try {
+      ranking = JSON.parse(
+        xengine().rankScreen(
+          JSON.stringify(models.map((m, i) => ({ rmsecv: m.rmsecv, ratio: m.ratio, ratioInfinite: m.ratio === Infinity, components: m.numComponents, passed: m.status === "passed", foldRmse: m.status === "passed" ? outcomes[m.pipelineId].counts[i % nComp].foldRmse : [] }))),
+          oneSE ? NaN : tolerance,
+          maxRatio,
+          choose,
+        ),
+        (key, value) => (value === null && key !== "rank" ? NaN : value),
+      );
+    } catch (error) {
+      const failure = models[0];
+      const e = selectionEngineError(error, "SCREEN_FAILED");
+      if (e.details?.id === "patworks:modelSelection:NoSuccessfulCandidates") {
+        throw selectionError(e.details.id, `All ${models.length} screened models failed. First failure [${failure.errorId}]: ${failure.errorMessage}`);
+      }
+      throw e;
+    }
+    models.forEach((m, i) => {
+      m.isPareto = ranking.isPareto[i];
+      m.inSweetSpot = ranking.inSweetSpot[i];
+      m.rank = ranking.rank[i];
+    });
+    const best = ranking.best;
+    // Elite pool: the topK ranked models, then the Pareto models.
+    const ranked = models.filter((m) => m.rank !== null).sort((a, b) => a.rank - b.rank);
+    const elite = [...new Set([...ranked.slice(0, topK).map((m) => m.modelId), ...models.filter((m) => m.isPareto).map((m) => m.modelId)])];
+    const p = dataset.cols;
+    const supportMasks = elite.map((id) => {
+      const outcome = outcomes[Math.floor(id / nComp)];
+      const mask = new Uint8Array(p);
+      if (outcome.support && outcome.support.length) outcome.support.forEach((j) => j < p && (mask[j] = 1));
+      else if (outcome.numVariables === p) mask.fill(1);
+      return mask;
+    });
+    const elitePool = {
+      modelIds: elite,
+      supportMasks,
+      outOfFoldPredictions: elite.map((id) => oof[Math.floor(id / nComp)][id % nComp]),
+      consensusFrequency: Float64Array.from({ length: p }, (_, j) => supportMasks.reduce((t, mask) => t + mask[j], 0) / supportMasks.length),
+      axis: dataset.axis.slice(),
+    };
+    const bestRow = models[best];
+    let bestEstimator = null;
+    if (refit) {
+      await report(onProgress, { stage: "refit", done: pipes.length, total: pipes.length });
+      bestEstimator = await pipeline(...pipes[bestRow.pipelineId].steps, pls({ components: bestRow.numComponents, scale })).fit(dataset);
+    }
+    const passedCount = models.filter((m) => m.status === "passed").length;
+    const sweetCount = models.filter((m) => m.inSweetSpot).length;
+    const summary =
+      `Screened ${pipes.length} pipelines x ${nComp} LV counts = ${models.length} models (${passedCount} passed). ` +
+      `Chosen: model ${best} (${bestRow.recipe}, ${bestRow.numComponents} LVs, RMSECV ${formatG(bestRow.rmsecv, 4)}, ratio ${formatG(bestRow.ratio, 3)}), the sweet-spot ` +
+      `model with the ${choose === "lowest-rmsecv" ? "lowest RMSECV" : "fewest LVs"}; ${sweetCount} models are in the sweet spot. The lowest RMSECV ` +
+      "of a screen is a selection score and optimistic: estimate the error of the whole screen with nestedValidate or a test set.";
+    return {
+      models,
+      results: models,
+      bestModelId: best,
+      bestIndex: best,
+      minRmsecvModelId: ranking.minRmsecvModel,
+      bestScore: bestRow.rmsecv,
+      bestNumComponents: bestRow.numComponents,
+      bestEstimator,
+      elitePool,
+      thresholds: {
+        maxRatio,
+        rmsecvTolerance: ranking.tolerance,
+        rule: oneSE ? "1se" : "fraction",
+        rmsecvStandardError: ranking.standardError,
+        minRmsecv: ranking.minRmsecv,
+        rmsecvLimit: ranking.limit,
+      },
+      scoring: "rmse",
+      direction: "minimize",
+      choose,
+      seed,
+      mode,
+      components: counts,
+      numModels: models.length,
+      numPipelines: pipes.length,
+      totalGridPipelines: totalCombinations,
+      plan,
+      stageNames,
+      stageLabels,
+      summary,
+      ...splitRecord(folds),
+      warnings: folds.warnings,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ================================================= end of selection workflows
+
 // ============================================================ process monitoring
 //
 // Ports of patworks.monitoring.BatchMonitor, ResidualControlChart,

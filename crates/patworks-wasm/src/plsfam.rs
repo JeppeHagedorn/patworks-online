@@ -196,6 +196,8 @@ impl SupervisedPreprocessor {
                             "bestComponents",
                             s.best_components.map_or(Value::Null, count),
                         ),
+                        // selection workflows: CovSelSelector's order
+                        ("selectionOrder", indices(&s.selection_order)),
                     ])
                 })
                 .collect(),

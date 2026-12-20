@@ -1,0 +1,4597 @@
+{
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "987286cd818391c054dcce38a0b74b59a87ae216",
+ "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null; rows, columns and stages 0-based.",
+ "covSel": [
+  {
+   "name": "recoversEachResponseBand",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "recoversEachResponseBandAndRejectsACollinearDuplicate",
+    "lines": [
+     10,
+     11,
+     13,
+     14,
+     16
+    ],
+    "matlab": [
+     "f = fit(patworks.featureSelection.CovSelSelector(TopK=2,ResponseWeights=[4 1]),X,Y);",
+     "test.verifyEqual(f.SelectionOrder,[1 3]);",
+     "test.verifyEqual(f.Contributions,diag([4 1])*(8/7),AbsTol=1e-12);",
+     "test.verifyEqual(f.transform(X),X(:,[1 3]));",
+     "test.verifyEqual(metadata.XAxis,[710 810]);"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ]
+   ],
+   "axis": [
+    710,
+    711,
+    810,
+    850,
+    890
+   ],
+   "options": {
+    "topK": 2,
+    "responseWeights": [
+     4,
+     1
+    ]
+   },
+   "expect": {
+    "order": [
+     0,
+     2
+    ],
+    "contributions": [
+     [
+      4.571428571428571,
+      0.0
+     ],
+     [
+      0.0,
+      1.1428571428571428
+     ]
+    ],
+    "tolerance": 1e-12,
+    "axisKept": [
+     710,
+     810
+    ]
+   },
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "collinearDuplicateHasNoRank",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "recoversEachResponseBandAndRejectsACollinearDuplicate",
+    "lines": [
+     17,
+     18
+    ],
+    "matlab": [
+     "tooMany = patworks.featureSelection.CovSelSelector(TopK=3);",
+     "test.verifyError(@()fit(tooMany,X,Y),'patworks:featureSelection:CovSelRank');"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ]
+   ],
+   "options": {
+    "topK": 3
+   },
+   "error": "patworks:featureSelection:CovSelRank",
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "scaledResponsesAndWeights",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "responseUnitsAndWeightsControlTheRanking",
+    "lines": [
+     23,
+     24,
+     26,
+     28
+    ],
+    "matlab": [
+     "Y(:,2) = 100*Y(:,2)+50;",
+     "scaled = fit(patworks.featureSelection.CovSelSelector(TopK=2,ResponseWeights=[2 1]),X,Y);",
+     "test.verifyEqual(scaled.SelectionOrder,[1 3]);",
+     "test.verifyEqual(scaled.ResponseScale,std(Y,0,1),AbsTol=1e-12);"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     150.0
+    ],
+    [
+     -1.0,
+     150.0
+    ],
+    [
+     1.0,
+     -50.0
+    ],
+    [
+     -1.0,
+     -50.0
+    ],
+    [
+     1.0,
+     150.0
+    ],
+    [
+     -1.0,
+     150.0
+    ],
+    [
+     1.0,
+     -50.0
+    ],
+    [
+     -1.0,
+     -50.0
+    ]
+   ],
+   "options": {
+    "topK": 2,
+    "responseWeights": [
+     2,
+     1
+    ]
+   },
+   "expect": {
+    "order": [
+     0,
+     2
+    ],
+    "responseScale": [
+     1.0690449676496976,
+     106.90449676496976
+    ],
+    "tolerance": 1e-12
+   },
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "rawUnitsDecide",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "responseUnitsAndWeightsControlTheRanking",
+    "lines": [
+     25,
+     27
+    ],
+    "matlab": [
+     "raw = fit(patworks.featureSelection.CovSelSelector(TopK=2,ScaleResponses=false),X,Y);",
+     "test.verifyEqual(raw.SelectionOrder,[3 1]);"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     150.0
+    ],
+    [
+     -1.0,
+     150.0
+    ],
+    [
+     1.0,
+     -50.0
+    ],
+    [
+     -1.0,
+     -50.0
+    ],
+    [
+     1.0,
+     150.0
+    ],
+    [
+     -1.0,
+     150.0
+    ],
+    [
+     1.0,
+     -50.0
+    ],
+    [
+     -1.0,
+     -50.0
+    ]
+   ],
+   "options": {
+    "topK": 2,
+    "scaleResponses": false
+   },
+   "expect": {
+    "order": [
+     2,
+     0
+    ]
+   },
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "zeroWeightLeavesAResponseOut",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "responseUnitsAndWeightsControlTheRanking",
+    "lines": [
+     29,
+     30,
+     31
+    ],
+    "matlab": [
+     "onlyFirst = fit(patworks.featureSelection.CovSelSelector(ResponseWeights=[1 0]),X,Y);",
+     "test.verifyEqual(onlyFirst.Contributions(2),0);",
+     "test.verifyEqual(onlyFirst.SelectionOrder,1);"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     150.0
+    ],
+    [
+     -1.0,
+     150.0
+    ],
+    [
+     1.0,
+     -50.0
+    ],
+    [
+     -1.0,
+     -50.0
+    ],
+    [
+     1.0,
+     150.0
+    ],
+    [
+     -1.0,
+     150.0
+    ],
+    [
+     1.0,
+     -50.0
+    ],
+    [
+     -1.0,
+     -50.0
+    ]
+   ],
+   "options": {
+    "responseWeights": [
+     1,
+     0
+    ]
+   },
+   "expect": {
+    "order": [
+     0
+    ],
+    "contributionZero": [
+     0,
+     1
+    ]
+   },
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "allZeroWeights",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "invalidWeightsConstantTargetsAndWidthGiveSpecificErrors",
+    "lines": [
+     63,
+     64
+    ],
+    "matlab": [
+     "test.verifyError(@()patworks.featureSelection.CovSelSelector(ResponseWeights=[0 0]), ...",
+     "'patworks:featureSelection:CovSelWeights');"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ]
+   ],
+   "options": {
+    "responseWeights": [
+     0,
+     0
+    ]
+   },
+   "error": "patworks:featureSelection:CovSelWeights",
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "oneWeightPerTarget",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "invalidWeightsConstantTargetsAndWidthGiveSpecificErrors",
+    "lines": [
+     65,
+     66
+    ],
+    "matlab": [
+     "m = patworks.featureSelection.CovSelSelector(ResponseWeights=[0 1]);",
+     "test.verifyError(@()fit(m,X,Y(:,1)),'patworks:featureSelection:CovSelWeights');"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     1.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     1.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     1.0
+    ],
+    [
+     -1.0
+    ]
+   ],
+   "options": {
+    "responseWeights": [
+     0,
+     1
+    ]
+   },
+   "error": "patworks:featureSelection:CovSelWeights",
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "weightedResponseMustVary",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "invalidWeightsConstantTargetsAndWidthGiveSpecificErrors",
+    "lines": [
+     67
+    ],
+    "matlab": [
+     "test.verifyError(@()fit(m,X,[Y(:,1) ones(8,1)]),'patworks:featureSelection:CovSelResponse');"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ]
+   ],
+   "options": {
+    "responseWeights": [
+     0,
+     1
+    ]
+   },
+   "error": "patworks:featureSelection:CovSelResponse",
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  },
+  {
+   "name": "topKAboveTheWidth",
+   "source": {
+    "file": "tests/CovSelSelectorTest.m",
+    "test": "invalidWeightsConstantTargetsAndWidthGiveSpecificErrors",
+    "lines": [
+     68,
+     69
+    ],
+    "matlab": [
+     "bad = patworks.featureSelection.CovSelSelector(TopK=6);",
+     "test.verifyError(@()fit(bad,X,Y),'patworks:featureSelection:CovSelRank');"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "Y": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0
+    ]
+   ],
+   "options": {
+    "topK": 6
+   },
+   "error": "patworks:featureSelection:CovSelRank",
+   "data": {
+    "file": "tests/CovSelSelectorTest.m",
+    "lines": [
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "H = hadamard(8);",
+     "X = [H(:,2),H(:,2),H(:,3),H(:,4),ones(8,1)];",
+     "Y = H(:,[2 3]);"
+    ]
+   }
+  }
+ ],
+ "recursivePLS": [
+  {
+   "name": "recursiveUpdateMatchesWeightedPLS",
+   "source": {
+    "file": "tests/Calibration016Test.m",
+    "test": "recursiveUpdateMatchesWeightedPLS",
+    "lines": [
+     7,
+     8,
+     9,
+     10,
+     12,
+     14
+    ],
+    "matlab": [
+     "w = abs(first.Coef)/max(abs(first.Coef));",
+     "next = first.fit(x.*w,y);",
+     "w2 = w.*abs(next.Coef);",
+     "s = patworks.featureSelection.RecursivePLSSelector(NumComponents=1,MaxIterations=2,Threshold=.1);",
+     "t.verifyEqual(s.WeightPath,[ones(1,3);w;w2/max(w2)],AbsTol=1e-9);",
+     "t.verifyEqual(s.getSupport(),s.WeightPath(end,:)>=.1);"
+    ]
+   },
+   "data": {
+    "file": "tests/Calibration016Test.m",
+    "lines": [
+     133
+    ],
+    "matlab": [
+     "a=(1:32)'; x=[sin(a),cos(2*a),mod(a,5)]; y=x*[2;-.4;1]+.1*cos(a);"
+    ]
+   },
+   "X": [
+    [
+     0.8414709848078965,
+     -0.4161468365471424,
+     1.0
+    ],
+    [
+     0.9092974268256817,
+     -0.6536436208636119,
+     2.0
+    ],
+    [
+     0.1411200080598672,
+     0.960170286650366,
+     3.0
+    ],
+    [
+     -0.7568024953079282,
+     -0.14550003380861354,
+     4.0
+    ],
+    [
+     -0.9589242746631385,
+     -0.8390715290764524,
+     0.0
+    ],
+    [
+     -0.27941549819892586,
+     0.8438539587324921,
+     1.0
+    ],
+    [
+     0.6569865987187891,
+     0.1367372182078336,
+     2.0
+    ],
+    [
+     0.9893582466233818,
+     -0.9576594803233847,
+     3.0
+    ],
+    [
+     0.4121184852417566,
+     0.6603167082440802,
+     4.0
+    ],
+    [
+     -0.5440211108893698,
+     0.40808206181339196,
+     0.0
+    ],
+    [
+     -0.9999902065507035,
+     -0.9999608263946371,
+     1.0
+    ],
+    [
+     -0.5365729180004349,
+     0.424179007336997,
+     2.0
+    ],
+    [
+     0.4201670368266409,
+     0.6469193223286404,
+     3.0
+    ],
+    [
+     0.9906073556948704,
+     -0.9626058663135666,
+     4.0
+    ],
+    [
+     0.6502878401571168,
+     0.15425144988758405,
+     0.0
+    ],
+    [
+     -0.2879033166650653,
+     0.8342233605065102,
+     1.0
+    ],
+    [
+     -0.9613974918795568,
+     -0.8485702747846052,
+     2.0
+    ],
+    [
+     -0.750987246771676,
+     -0.12796368962740468,
+     3.0
+    ],
+    [
+     0.14987720966295234,
+     0.9550736440472949,
+     4.0
+    ],
+    [
+     0.9129452507276277,
+     -0.6669380616522619,
+     0.0
+    ],
+    [
+     0.8366556385360561,
+     -0.39998531498835127,
+     1.0
+    ],
+    [
+     -0.008851309290403876,
+     0.9998433086476912,
+     2.0
+    ],
+    [
+     -0.8462204041751706,
+     -0.4321779448847783,
+     3.0
+    ],
+    [
+     -0.9055783620066239,
+     -0.6401443394691997,
+     4.0
+    ],
+    [
+     -0.13235175009777303,
+     0.9649660284921133,
+     0.0
+    ],
+    [
+     0.7625584504796027,
+     -0.16299078079570548,
+     1.0
+    ],
+    [
+     0.956375928404503,
+     -0.8293098328631502,
+     2.0
+    ],
+    [
+     0.27090578830786904,
+     0.8532201077225842,
+     3.0
+    ],
+    [
+     -0.6636338842129675,
+     0.11918013544881928,
+     4.0
+    ],
+    [
+     -0.9880316240928618,
+     -0.9524129804151563,
+     0.0
+    ],
+    [
+     -0.404037645323065,
+     0.6735071623235862,
+     1.0
+    ],
+    [
+     0.5514266812416906,
+     0.39185723042955,
+     2.0
+    ]
+   ],
+   "y": [
+    2.903430934821464,
+    4.038437618342094,
+    2.799172651799543,
+    2.479230660821228,
+    -1.5538537191493733,
+    0.19964444877418797,
+    3.334668535588775,
+    5.347230281995255,
+    4.468997260997414,
+    -1.3351821994117414,
+    -0.5995535127447469,
+    0.8415679569375805,
+    3.6723110228668454,
+    6.37993077973595,
+    1.1629063090733178,
+    -0.0052619255650731694,
+    0.38911679234956875,
+    1.6152426531320176,
+    4.016595423525653,
+    2.1334739322974996,
+    2.7785324770450255,
+    1.4823639753206521,
+    1.4271470675702305,
+    2.4873189125081314,
+    -0.551569630406044,
+    2.6550051455103514,
+    4.2152619090808825,
+    3.1042629468953473,
+    2.550254424425637,
+    -1.5796729110309027,
+    0.013996080204888545,
+    3.0295328063622122
+   ],
+   "options": {
+    "numComponents": 1,
+    "maxIterations": 2,
+    "threshold": 0.1
+   },
+   "expect": {
+    "weightPath": [
+     [
+      1.0,
+      1.0,
+      1.0
+     ],
+     [
+      0.5371161370003553,
+      0.061321236187914185,
+      1.0
+     ],
+     [
+      0.15495464566238315,
+      0.00023058587697689383,
+      1.0
+     ]
+    ],
+    "tolerance": 1e-09,
+    "support": [
+     true,
+     false,
+     true
+    ]
+   }
+  },
+  {
+   "name": "constantResponse",
+   "source": {
+    "file": "tests/Calibration016Test.m",
+    "test": "responseAndRankValidated",
+    "lines": [
+     20
+    ],
+    "matlab": [
+     "t.verifyError(@()s.fit(x,ones(size(y))),'patworks:featureSelection:Response');"
+    ]
+   },
+   "data": {
+    "file": "tests/Calibration016Test.m",
+    "lines": [
+     133
+    ],
+    "matlab": [
+     "a=(1:32)'; x=[sin(a),cos(2*a),mod(a,5)]; y=x*[2;-.4;1]+.1*cos(a);"
+    ]
+   },
+   "X": [
+    [
+     0.8414709848078965,
+     -0.4161468365471424,
+     1.0
+    ],
+    [
+     0.9092974268256817,
+     -0.6536436208636119,
+     2.0
+    ],
+    [
+     0.1411200080598672,
+     0.960170286650366,
+     3.0
+    ],
+    [
+     -0.7568024953079282,
+     -0.14550003380861354,
+     4.0
+    ],
+    [
+     -0.9589242746631385,
+     -0.8390715290764524,
+     0.0
+    ],
+    [
+     -0.27941549819892586,
+     0.8438539587324921,
+     1.0
+    ],
+    [
+     0.6569865987187891,
+     0.1367372182078336,
+     2.0
+    ],
+    [
+     0.9893582466233818,
+     -0.9576594803233847,
+     3.0
+    ],
+    [
+     0.4121184852417566,
+     0.6603167082440802,
+     4.0
+    ],
+    [
+     -0.5440211108893698,
+     0.40808206181339196,
+     0.0
+    ],
+    [
+     -0.9999902065507035,
+     -0.9999608263946371,
+     1.0
+    ],
+    [
+     -0.5365729180004349,
+     0.424179007336997,
+     2.0
+    ],
+    [
+     0.4201670368266409,
+     0.6469193223286404,
+     3.0
+    ],
+    [
+     0.9906073556948704,
+     -0.9626058663135666,
+     4.0
+    ],
+    [
+     0.6502878401571168,
+     0.15425144988758405,
+     0.0
+    ],
+    [
+     -0.2879033166650653,
+     0.8342233605065102,
+     1.0
+    ],
+    [
+     -0.9613974918795568,
+     -0.8485702747846052,
+     2.0
+    ],
+    [
+     -0.750987246771676,
+     -0.12796368962740468,
+     3.0
+    ],
+    [
+     0.14987720966295234,
+     0.9550736440472949,
+     4.0
+    ],
+    [
+     0.9129452507276277,
+     -0.6669380616522619,
+     0.0
+    ],
+    [
+     0.8366556385360561,
+     -0.39998531498835127,
+     1.0
+    ],
+    [
+     -0.008851309290403876,
+     0.9998433086476912,
+     2.0
+    ],
+    [
+     -0.8462204041751706,
+     -0.4321779448847783,
+     3.0
+    ],
+    [
+     -0.9055783620066239,
+     -0.6401443394691997,
+     4.0
+    ],
+    [
+     -0.13235175009777303,
+     0.9649660284921133,
+     0.0
+    ],
+    [
+     0.7625584504796027,
+     -0.16299078079570548,
+     1.0
+    ],
+    [
+     0.956375928404503,
+     -0.8293098328631502,
+     2.0
+    ],
+    [
+     0.27090578830786904,
+     0.8532201077225842,
+     3.0
+    ],
+    [
+     -0.6636338842129675,
+     0.11918013544881928,
+     4.0
+    ],
+    [
+     -0.9880316240928618,
+     -0.9524129804151563,
+     0.0
+    ],
+    [
+     -0.404037645323065,
+     0.6735071623235862,
+     1.0
+    ],
+    [
+     0.5514266812416906,
+     0.39185723042955,
+     2.0
+    ]
+   ],
+   "y": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "options": {},
+   "error": "patworks:featureSelection:Response"
+  }
+ ],
+ "selectAssayBatch": [
+  {
+   "name": "knownInputsAndGroupingForBatchSelection",
+   "source": {
+    "file": "tests/Calibration016Test.m",
+    "test": "knownInputsAndGroupingForBatchSelection",
+    "lines": [
+     115,
+     116,
+     117,
+     118,
+     119
+    ],
+    "matlab": [
+     "[x,y] = example(); pool=[x(1,:);x(1,:);x(end,:);x(5,:)];",
+     "[ids,info]=patworks.modelSelection.selectAssayBatch(x,y,pool,[\"A\";\"A\";\"B\";\"C\"],BatchSize=2);",
+     "t.verifySize(unique(ids),[2 1]);",
+     "t.verifyEqual(height(info),3);",
+     "t.verifyTrue(all(ismember(ids,info.ID)));"
+    ]
+   },
+   "data": {
+    "file": "tests/Calibration016Test.m",
+    "lines": [
+     133
+    ],
+    "matlab": [
+     "a=(1:32)'; x=[sin(a),cos(2*a),mod(a,5)]; y=x*[2;-.4;1]+.1*cos(a);"
+    ]
+   },
+   "X": [
+    [
+     0.8414709848078965,
+     -0.4161468365471424,
+     1.0
+    ],
+    [
+     0.9092974268256817,
+     -0.6536436208636119,
+     2.0
+    ],
+    [
+     0.1411200080598672,
+     0.960170286650366,
+     3.0
+    ],
+    [
+     -0.7568024953079282,
+     -0.14550003380861354,
+     4.0
+    ],
+    [
+     -0.9589242746631385,
+     -0.8390715290764524,
+     0.0
+    ],
+    [
+     -0.27941549819892586,
+     0.8438539587324921,
+     1.0
+    ],
+    [
+     0.6569865987187891,
+     0.1367372182078336,
+     2.0
+    ],
+    [
+     0.9893582466233818,
+     -0.9576594803233847,
+     3.0
+    ],
+    [
+     0.4121184852417566,
+     0.6603167082440802,
+     4.0
+    ],
+    [
+     -0.5440211108893698,
+     0.40808206181339196,
+     0.0
+    ],
+    [
+     -0.9999902065507035,
+     -0.9999608263946371,
+     1.0
+    ],
+    [
+     -0.5365729180004349,
+     0.424179007336997,
+     2.0
+    ],
+    [
+     0.4201670368266409,
+     0.6469193223286404,
+     3.0
+    ],
+    [
+     0.9906073556948704,
+     -0.9626058663135666,
+     4.0
+    ],
+    [
+     0.6502878401571168,
+     0.15425144988758405,
+     0.0
+    ],
+    [
+     -0.2879033166650653,
+     0.8342233605065102,
+     1.0
+    ],
+    [
+     -0.9613974918795568,
+     -0.8485702747846052,
+     2.0
+    ],
+    [
+     -0.750987246771676,
+     -0.12796368962740468,
+     3.0
+    ],
+    [
+     0.14987720966295234,
+     0.9550736440472949,
+     4.0
+    ],
+    [
+     0.9129452507276277,
+     -0.6669380616522619,
+     0.0
+    ],
+    [
+     0.8366556385360561,
+     -0.39998531498835127,
+     1.0
+    ],
+    [
+     -0.008851309290403876,
+     0.9998433086476912,
+     2.0
+    ],
+    [
+     -0.8462204041751706,
+     -0.4321779448847783,
+     3.0
+    ],
+    [
+     -0.9055783620066239,
+     -0.6401443394691997,
+     4.0
+    ],
+    [
+     -0.13235175009777303,
+     0.9649660284921133,
+     0.0
+    ],
+    [
+     0.7625584504796027,
+     -0.16299078079570548,
+     1.0
+    ],
+    [
+     0.956375928404503,
+     -0.8293098328631502,
+     2.0
+    ],
+    [
+     0.27090578830786904,
+     0.8532201077225842,
+     3.0
+    ],
+    [
+     -0.6636338842129675,
+     0.11918013544881928,
+     4.0
+    ],
+    [
+     -0.9880316240928618,
+     -0.9524129804151563,
+     0.0
+    ],
+    [
+     -0.404037645323065,
+     0.6735071623235862,
+     1.0
+    ],
+    [
+     0.5514266812416906,
+     0.39185723042955,
+     2.0
+    ]
+   ],
+   "y": [
+    2.903430934821464,
+    4.038437618342094,
+    2.799172651799543,
+    2.479230660821228,
+    -1.5538537191493733,
+    0.19964444877418797,
+    3.334668535588775,
+    5.347230281995255,
+    4.468997260997414,
+    -1.3351821994117414,
+    -0.5995535127447469,
+    0.8415679569375805,
+    3.6723110228668454,
+    6.37993077973595,
+    1.1629063090733178,
+    -0.0052619255650731694,
+    0.38911679234956875,
+    1.6152426531320176,
+    4.016595423525653,
+    2.1334739322974996,
+    2.7785324770450255,
+    1.4823639753206521,
+    1.4271470675702305,
+    2.4873189125081314,
+    -0.551569630406044,
+    2.6550051455103514,
+    4.2152619090808825,
+    3.1042629468953473,
+    2.550254424425637,
+    -1.5796729110309027,
+    0.013996080204888545,
+    3.0295328063622122
+   ],
+   "pool": [
+    [
+     0.8414709848078965,
+     -0.4161468365471424,
+     1.0
+    ],
+    [
+     0.8414709848078965,
+     -0.4161468365471424,
+     1.0
+    ],
+    [
+     0.5514266812416906,
+     0.39185723042955,
+     2.0
+    ],
+    [
+     -0.9589242746631385,
+     -0.8390715290764524,
+     0.0
+    ]
+   ],
+   "ids": [
+    "A",
+    "A",
+    "B",
+    "C"
+   ],
+   "options": {
+    "batchSize": 2
+   },
+   "expect": {
+    "distinct": 2,
+    "rankingRows": 3
+   }
+  }
+ ],
+ "nextReferenceSample": [
+  {
+   "name": "reproducesPairedDistanceProducts",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "reproducesPairedDistanceProducts",
+    "lines": [
+     11,
+     12,
+     13,
+     14,
+     15
+    ],
+    "matlab": [
+     "[0;10],[0;10],[1;5;8;0],[9;1;4;5]);",
+     "test.verifyEqual(rows,3);",
+     "test.verifyEqual(r.Ranking.PoolUnit,[3;1;2;4]);",
+     "test.verifyEqual(r.Ranking.Score,[12;9;5;0]);",
+     "test.verifyEqual(r.Ranking.LimitingCalibrationID,[2;1;1;1]);"
+    ]
+   },
+   "args": [
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     1,
+     5,
+     8,
+     0
+    ],
+    [
+     9,
+     1,
+     4,
+     5
+    ]
+   ],
+   "options": {},
+   "expect": {
+    "rows": [
+     2
+    ],
+    "poolUnit": [
+     2,
+     0,
+     1,
+     3
+    ],
+    "score": [
+     12,
+     9,
+     5,
+     0
+    ],
+    "limiting": [
+     1,
+     0,
+     0,
+     0
+    ],
+    "productIsScore": true
+   }
+  },
+  {
+   "name": "gsxChoosesByPredictors",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "oneSpaceComparatorsChooseDifferentSamples",
+    "lines": [
+     20,
+     21
+    ],
+    "matlab": [
+     "args={[0;10],[0;10],[1;5;8;0],[9;1;4;5]};",
+     "test.verifyEqual(patworks.modelSelection.nextReferenceSample(args{:},Method=\"gsx\"),2);"
+    ]
+   },
+   "args": [
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     1,
+     5,
+     8,
+     0
+    ],
+    [
+     9,
+     1,
+     4,
+     5
+    ]
+   ],
+   "options": {
+    "method": "gsx"
+   },
+   "expect": {
+    "rows": [
+     1
+    ]
+   }
+  },
+  {
+   "name": "gsyChoosesByPredictions",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "oneSpaceComparatorsChooseDifferentSamples",
+    "lines": [
+     22
+    ],
+    "matlab": [
+     "test.verifyEqual(patworks.modelSelection.nextReferenceSample(args{:},Method=\"gsy\"),4);"
+    ]
+   },
+   "args": [
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     1,
+     5,
+     8,
+     0
+    ],
+    [
+     9,
+     1,
+     4,
+     5
+    ]
+   ],
+   "options": {
+    "method": "gsy"
+   },
+   "expect": {
+    "rows": [
+     3
+    ]
+   }
+  },
+  {
+   "name": "selectionUsesAllScansOfASpecimen",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "selectionUsesAllScansOfASpecimen",
+    "lines": [
+     27,
+     28,
+     29,
+     30,
+     31,
+     32,
+     33,
+     34
+    ],
+    "matlab": [
+     "[0;10;10],[0;10;10],[7;5;9],[3;1;5], ...",
+     "CalibrationGroups=[\"low\",\"high\",\"high\"],PoolGroups=categorical([\"B\",\"A\",\"B\"]));",
+     "test.verifyEqual(rows,[1;3]);",
+     "test.verifyEqual(r.SelectedID,\"B\");",
+     "test.verifyEqual(r.Ranking.ScanCount,[2;1]);",
+     "test.verifyEqual(r.Ranking.Predicted,[4;1]);",
+     "test.verifyEqual(r.Ranking.Score,[12;5]);",
+     "test.verifyEqual(r.Ranking.LimitingCalibrationID,[\"high\";\"low\"]);"
+    ]
+   },
+   "args": [
+    [
+     0,
+     10,
+     10
+    ],
+    [
+     0,
+     10,
+     10
+    ],
+    [
+     7,
+     5,
+     9
+    ],
+    [
+     3,
+     1,
+     5
+    ]
+   ],
+   "options": {
+    "calibrationGroups": [
+     "low",
+     "high",
+     "high"
+    ],
+    "poolGroups": [
+     "B",
+     "A",
+     "B"
+    ]
+   },
+   "expect": {
+    "rows": [
+     0,
+     2
+    ],
+    "selectedId": "B",
+    "scanCount": [
+     2,
+     1
+    ],
+    "predicted": [
+     4,
+     1
+    ],
+    "score": [
+     12,
+     5
+    ],
+    "limitingId": [
+     "high",
+     "low"
+    ]
+   }
+  },
+  {
+   "name": "equalScoresUseFirstPoolAppearance",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "equalScoresUseFirstPoolAppearance",
+    "lines": [
+     38,
+     39,
+     40,
+     41,
+     42
+    ],
+    "matlab": [
+     "[rows,r]=patworks.modelSelection.nextReferenceSample(2,10, ...",
+     "[3;3;3],[10;10;10],CalibrationGroups=1,PoolGroups=[4;2;4]);",
+     "test.verifyEqual(rows,[1;3]);",
+     "test.verifyEqual(r.Ranking.SpecimenID,[4;2]);",
+     "test.verifyEqual(r.TopTieCount,2);"
+    ]
+   },
+   "args": [
+    [
+     2
+    ],
+    [
+     10
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     10,
+     10,
+     10
+    ]
+   ],
+   "options": {
+    "calibrationGroups": [
+     1
+    ],
+    "poolGroups": [
+     4,
+     2,
+     4
+    ]
+   },
+   "expect": {
+    "rows": [
+     0,
+     2
+    ],
+    "specimenId": [
+     4,
+     2
+    ],
+    "topTieCount": 2
+   }
+  },
+  {
+   "name": "replicatesMustShareTheirReference",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "enforcesIdentityAndMeasuredReference",
+    "lines": [
+     47,
+     48
+    ],
+    "matlab": [
+     "[0;1],[2;3],8,7,CalibrationGroups=[1;1],PoolGroups=2), ...",
+     "'patworks:modelSelection:ReferenceConflict');"
+    ]
+   },
+   "args": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     8
+    ],
+    [
+     7
+    ]
+   ],
+   "options": {
+    "calibrationGroups": [
+     1,
+     1
+    ],
+    "poolGroups": [
+     2
+    ]
+   },
+   "error": "patworks:modelSelection:ReferenceConflict"
+  },
+  {
+   "name": "specimenInBothPools",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "enforcesIdentityAndMeasuredReference",
+    "lines": [
+     50,
+     51
+    ],
+    "matlab": [
+     "[0;1],[2;3],8,7,CalibrationGroups=[1;2],PoolGroups=2), ...",
+     "'patworks:modelSelection:ReferenceOverlap');"
+    ]
+   },
+   "args": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     8
+    ],
+    [
+     7
+    ]
+   ],
+   "options": {
+    "calibrationGroups": [
+     1,
+     2
+    ],
+    "poolGroups": [
+     2
+    ]
+   },
+   "error": "patworks:modelSelection:ReferenceOverlap"
+  },
+  {
+   "name": "groupsForBothPopulations",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "enforcesIdentityAndMeasuredReference",
+    "lines": [
+     53
+    ],
+    "matlab": [
+     "0,2,8,7,PoolGroups=2),'patworks:modelSelection:ReferenceGroups');"
+    ]
+   },
+   "args": [
+    [
+     0
+    ],
+    [
+     2
+    ],
+    [
+     8
+    ],
+    [
+     7
+    ]
+   ],
+   "options": {
+    "poolGroups": [
+     2
+    ]
+   },
+   "error": "patworks:modelSelection:ReferenceGroups"
+  },
+  {
+   "name": "sameIdTypeForBothPopulations",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "enforcesIdentityAndMeasuredReference",
+    "lines": [
+     55
+    ],
+    "matlab": [
+     "0,2,8,7,CalibrationGroups=\"1\",PoolGroups=2),'patworks:modelSelection:ReferenceGroups');"
+    ]
+   },
+   "args": [
+    [
+     0
+    ],
+    [
+     2
+    ],
+    [
+     8
+    ],
+    [
+     7
+    ]
+   ],
+   "options": {
+    "calibrationGroups": [
+     "1"
+    ],
+    "poolGroups": [
+     2
+    ]
+   },
+   "error": "patworks:modelSelection:ReferenceGroups"
+  },
+  {
+   "name": "widthsMustAgree",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "rejectsIncompatibleArrays",
+    "lines": [
+     59,
+     60
+    ],
+    "matlab": [
+     "test.verifyError(@()patworks.modelSelection.nextReferenceSample([0 1],2,8,7), ...",
+     "'patworks:modelSelection:ReferenceWidth');"
+    ]
+   },
+   "args": [
+    [
+     [
+      0,
+      1
+     ]
+    ],
+    [
+     2
+    ],
+    [
+     8
+    ],
+    [
+     7
+    ]
+   ],
+   "options": {},
+   "error": "patworks:modelSelection:ReferenceWidth"
+  },
+  {
+   "name": "onePredictionPerCandidate",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "rejectsIncompatibleArrays",
+    "lines": [
+     61,
+     62
+    ],
+    "matlab": [
+     "test.verifyError(@()patworks.modelSelection.nextReferenceSample(0,2,[3;8],7), ...",
+     "'patworks:modelSelection:ReferenceResponse');"
+    ]
+   },
+   "args": [
+    [
+     0
+    ],
+    [
+     2
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     7
+    ]
+   ],
+   "options": {},
+   "error": "patworks:modelSelection:ReferenceResponse"
+  },
+  {
+   "name": "finitePredictions",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "rejectsIncompatibleArrays",
+    "lines": [
+     63,
+     62
+    ],
+    "matlab": [
+     "test.verifyError(@()patworks.modelSelection.nextReferenceSample(0,2,3,NaN), ...",
+     "'patworks:modelSelection:ReferenceResponse');"
+    ]
+   },
+   "args": [
+    [
+     0
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     null
+    ]
+   ],
+   "options": {},
+   "error": "patworks:modelSelection:ReferenceResponse"
+  },
+  {
+   "name": "calibratedPLSPredictionsSupportSuccessiveQueries",
+   "source": {
+    "file": "tests/ReferenceAcquisitionTest.m",
+    "test": "calibratedPLSPredictionsSupportSuccessiveQueries",
+    "lines": [
+     68,
+     69,
+     72,
+     73,
+     76
+    ],
+    "matlab": [
+     "X=[0;1;2]; y=3*X+7; pool=[.25;4;6];",
+     "model=patworks.regression.PLS(NumComponents=1,Scale=false);",
+     "test.verifyEqual(first,3);",
+     "X=[X;pool(first)]; y=[y;25]; pool(first)=[];",
+     "test.verifyEqual(pool(next),4);"
+    ]
+   },
+   "plsQueries": {
+    "X": [
+     0,
+     1,
+     2
+    ],
+    "y": [
+     7,
+     10,
+     13
+    ],
+    "pool": [
+     0.25,
+     4,
+     6
+    ],
+    "assayed": 25
+   },
+   "expect": {
+    "first": 2,
+    "nextValue": 4
+   }
+  }
+ ],
+ "sampleParameters": [
+  {
+   "name": "localSeedReplaysDraws",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "localSeedPreservesGlobalStateAndReplaysDraws",
+    "lines": [
+     13,
+     14,
+     15,
+     18,
+     19,
+     20
+    ],
+    "matlab": [
+     "first = patworks.modelSelection.sampleParameters(spec,NumCandidates=24,Seed=53);",
+     "again = patworks.modelSelection.sampleParameters(spec,NumCandidates=24,Seed=53);",
+     "different = patworks.modelSelection.sampleParameters(spec,NumCandidates=24,Seed=54);",
+     "testCase.verifyEqual(first,again);",
+     "testCase.verifyNotEqual(first,different);",
+     "testCase.verifySize(first,[1 24]);"
+    ]
+   },
+   "descriptors": {
+    "Components": {
+     "Type": "integer",
+     "Lower": 1,
+     "Upper": 4
+    },
+    "Lambda": {
+     "Type": "loguniform",
+     "Lower": 0.001,
+     "Upper": 1000.0
+    },
+    "Shift": {
+     "Type": "uniform",
+     "Lower": -2,
+     "Upper": 3
+    },
+    "Scheme": {
+     "Type": "categorical",
+     "Values": [
+      "a",
+      "b"
+     ]
+    }
+   },
+   "descriptorSource": {
+    "file": "tests/ParameterSamplingTest.m",
+    "lines": [
+     82,
+     83,
+     84,
+     85
+    ],
+    "matlab": [
+     "result = struct('Components',struct('Type',\"integer\",'Lower',1,'Upper',4), ...",
+     "'Lambda',struct('Type',\"loguniform\",'Lower',1e-3,'Upper',1e3), ...",
+     "'Shift',struct('Type',\"uniform\",'Lower',-2,'Upper',3), ...",
+     "'Scheme',struct('Type',\"categorical\",'Values',[\"a\",\"b\"]));"
+    ]
+   },
+   "kind": "replay",
+   "numCandidates": 24,
+   "seed": 53,
+   "otherSeed": 54
+  },
+  {
+   "name": "numericRangesAndCategoriesRespectDescriptors",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "numericRangesAndCategoriesRespectDescriptors",
+    "lines": [
+     24,
+     27,
+     28,
+     29,
+     30,
+     31,
+     32
+    ],
+    "matlab": [
+     "actual = patworks.modelSelection.sampleParameters(descriptors(),NumCandidates=500,Seed=12);",
+     "testCase.verifyTrue(all(components>=1 & components<=4 & fix(components)==components));",
+     "testCase.verifyEqual(unique(components),1:4);",
+     "testCase.verifyTrue(all(lambda>=1e-3 & lambda<=1e3));",
+     "testCase.verifyTrue(all(shift>=-2 & shift<=3));",
+     "testCase.verifyTrue(all(ismember(string({actual.Scheme}),[\"a\",\"b\"])));",
+     "testCase.verifyLessThan(abs(mean(log10(lambda))),.3);"
+    ]
+   },
+   "descriptors": {
+    "Components": {
+     "Type": "integer",
+     "Lower": 1,
+     "Upper": 4
+    },
+    "Lambda": {
+     "Type": "loguniform",
+     "Lower": 0.001,
+     "Upper": 1000.0
+    },
+    "Shift": {
+     "Type": "uniform",
+     "Lower": -2,
+     "Upper": 3
+    },
+    "Scheme": {
+     "Type": "categorical",
+     "Values": [
+      "a",
+      "b"
+     ]
+    }
+   },
+   "descriptorSource": {
+    "file": "tests/ParameterSamplingTest.m",
+    "lines": [
+     82,
+     83,
+     84,
+     85
+    ],
+    "matlab": [
+     "result = struct('Components',struct('Type',\"integer\",'Lower',1,'Upper',4), ...",
+     "'Lambda',struct('Type',\"loguniform\",'Lower',1e-3,'Upper',1e3), ...",
+     "'Shift',struct('Type',\"uniform\",'Lower',-2,'Upper',3), ...",
+     "'Scheme',struct('Type',\"categorical\",'Values',[\"a\",\"b\"]));"
+    ]
+   },
+   "kind": "ranges",
+   "numCandidates": 500,
+   "seed": 12
+  },
+  {
+   "name": "arbitraryCategoricalSettingsRemainValues",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "arbitraryCategoricalSettingsRemainValues",
+    "lines": [
+     37,
+     38,
+     42
+    ],
+    "matlab": [
+     "'Values',{{struct('Window',7),struct('Window',11)}}));",
+     "candidates = patworks.modelSelection.sampleParameters(spec,NumCandidates=30,Seed=41);",
+     "testCase.verifyEqual(unique([values.Window]),[7 11]);"
+    ]
+   },
+   "descriptors": {
+    "Settings": {
+     "Type": "categorical",
+     "Values": [
+      {
+       "Window": 7
+      },
+      {
+       "Window": 11
+      }
+     ]
+    }
+   },
+   "kind": "objects",
+   "numCandidates": 30,
+   "seed": 41
+  },
+  {
+   "name": "sampledSettingsRunThroughNormalSearch",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "sampledSettingsRunThroughNormalSearch",
+    "lines": [
+     46,
+     47,
+     48,
+     51,
+     54,
+     55
+    ],
+    "matlab": [
+     "t = (1:18).'; X = [sin(t),cos(t/3),sin(t/5)]; y = X(:,1)-2*X(:,2);",
+     "spec = struct('Components',struct('Type',\"integer\",'Lower',1,'Upper',3));",
+     "candidates = patworks.modelSelection.sampleParameters(spec,NumCandidates=6,Seed=19);",
+     "candidates,X,y,FoldIDs=repmat((1:3).',6,1));",
+     "testCase.verifyEqual(result.Results.Status,repmat(\"passed\",6,1));",
+     "testCase.verifyLessThan(result.BestScore,1e-10);"
+    ]
+   },
+   "descriptors": {
+    "Components": {
+     "Type": "integer",
+     "Lower": 1,
+     "Upper": 3
+    }
+   },
+   "kind": "search",
+   "numCandidates": 6,
+   "seed": 19,
+   "X": [
+    [
+     0.8414709848078965,
+     0.9449569463147377,
+     0.19866933079506122
+    ],
+    [
+     0.9092974268256817,
+     0.785887260776948,
+     0.3894183423086505
+    ],
+    [
+     0.1411200080598672,
+     0.5403023058681398,
+     0.5646424733950354
+    ],
+    [
+     -0.7568024953079282,
+     0.23523757330298942,
+     0.7173560908995228
+    ],
+    [
+     -0.9589242746631385,
+     -0.09572354801437566,
+     0.8414709848078965
+    ],
+    [
+     -0.27941549819892586,
+     -0.4161468365471424,
+     0.9320390859672263
+    ],
+    [
+     0.6569865987187891,
+     -0.6907581397498764,
+     0.9854497299884601
+    ],
+    [
+     0.9893582466233818,
+     -0.8893265682130413,
+     0.9995736030415051
+    ],
+    [
+     0.4121184852417566,
+     -0.9899924966004454,
+     0.9738476308781951
+    ],
+    [
+     -0.5440211108893698,
+     -0.981674004711079,
+     0.9092974268256817
+    ],
+    [
+     -0.9999902065507035,
+     -0.8652868429362359,
+     0.8084964038195901
+    ],
+    [
+     -0.5365729180004349,
+     -0.6536436208636119,
+     0.675463180551151
+    ],
+    [
+     0.4201670368266409,
+     -0.3700433169625381,
+     0.5155013718214642
+    ],
+    [
+     0.9906073556948704,
+     -0.04570638473858045,
+     0.3349881501559051
+    ],
+    [
+     0.6502878401571168,
+     0.28366218546322625,
+     0.1411200080598672
+    ],
+    [
+     -0.2879033166650653,
+     0.5818034898591706,
+     -0.058374143427580086
+    ],
+    [
+     -0.9613974918795568,
+     0.815896312801933,
+     -0.2555411020268312
+    ],
+    [
+     -0.750987246771676,
+     0.960170286650366,
+     -0.44252044329485246
+    ]
+   ],
+   "y": [
+    -1.048442907821579,
+    -0.6624770947282144,
+    -0.9394846036764123,
+    -1.227277641913907,
+    -0.7674771786343871,
+    0.552878174895359,
+    2.0385028782185417,
+    2.7680113830494646,
+    2.3921034784426474,
+    1.4193268985327883,
+    0.7305834793217684,
+    0.7707143237267889,
+    1.1602536707517173,
+    1.0820201251720312,
+    0.08296346923066433,
+    -1.4515102963834066,
+    -2.593190117483423,
+    -2.671327820072408
+   ],
+   "folds": 3,
+   "expect": {
+    "bestScoreBelow": 1e-10
+   }
+  },
+  {
+   "name": "rejects loguniform lower 0",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "rejectsInvalidBoundsTypesAndExtraFields",
+    "lines": [
+     60,
+     61
+    ],
+    "matlab": [
+     "struct('A',struct('Type',\"loguniform\",'Lower',0,'Upper',1))), ...",
+     "'patworks:modelSelection:InvalidDistribution');"
+    ]
+   },
+   "descriptors": {
+    "A": {
+     "Type": "loguniform",
+     "Lower": 0,
+     "Upper": 1
+    }
+   },
+   "kind": "error",
+   "error": "patworks:modelSelection:InvalidDistribution"
+  },
+  {
+   "name": "rejects integer bound 1.5",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "rejectsInvalidBoundsTypesAndExtraFields",
+    "lines": [
+     63,
+     61
+    ],
+    "matlab": [
+     "struct('A',struct('Type',\"integer\",'Lower',1.5,'Upper',4))), ...",
+     "'patworks:modelSelection:InvalidDistribution');"
+    ]
+   },
+   "descriptors": {
+    "A": {
+     "Type": "integer",
+     "Lower": 1.5,
+     "Upper": 4
+    }
+   },
+   "kind": "error",
+   "error": "patworks:modelSelection:InvalidDistribution"
+  },
+  {
+   "name": "rejects lower above upper",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "rejectsInvalidBoundsTypesAndExtraFields",
+    "lines": [
+     66,
+     61
+    ],
+    "matlab": [
+     "struct('A',struct('Type',\"uniform\",'Lower',2,'Upper',1))), ...",
+     "'patworks:modelSelection:InvalidDistribution');"
+    ]
+   },
+   "descriptors": {
+    "A": {
+     "Type": "uniform",
+     "Lower": 2,
+     "Upper": 1
+    }
+   },
+   "kind": "error",
+   "error": "patworks:modelSelection:InvalidDistribution"
+  },
+  {
+   "name": "rejects unknown type",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "rejectsInvalidBoundsTypesAndExtraFields",
+    "lines": [
+     69,
+     61
+    ],
+    "matlab": [
+     "struct('A',struct('Type',\"normal\",'Lower',0,'Upper',1))), ...",
+     "'patworks:modelSelection:InvalidDistribution');"
+    ]
+   },
+   "descriptors": {
+    "A": {
+     "Type": "normal",
+     "Lower": 0,
+     "Upper": 1
+    }
+   },
+   "kind": "error",
+   "error": "patworks:modelSelection:InvalidDistribution"
+  },
+  {
+   "name": "rejects empty values",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "rejectsInvalidBoundsTypesAndExtraFields",
+    "lines": [
+     72,
+     61
+    ],
+    "matlab": [
+     "struct('A',struct('Type',\"categorical\",'Values',[]))), ...",
+     "'patworks:modelSelection:InvalidDistribution');"
+    ]
+   },
+   "descriptors": {
+    "A": {
+     "Type": "categorical",
+     "Values": []
+    }
+   },
+   "kind": "error",
+   "error": "patworks:modelSelection:InvalidDistribution"
+  },
+  {
+   "name": "rejects extra field",
+   "source": {
+    "file": "tests/ParameterSamplingTest.m",
+    "test": "rejectsInvalidBoundsTypesAndExtraFields",
+    "lines": [
+     75,
+     61
+    ],
+    "matlab": [
+     "struct('A',struct('Type',\"uniform\",'Lower',0,'Upper',1,'Typo',2))), ...",
+     "'patworks:modelSelection:InvalidDistribution');"
+    ]
+   },
+   "descriptors": {
+    "A": {
+     "Type": "uniform",
+     "Lower": 0,
+     "Upper": 1,
+     "Typo": 2
+    }
+   },
+   "kind": "error",
+   "error": "patworks:modelSelection:InvalidDistribution"
+  }
+ ],
+ "randomSearch": [
+  {
+   "name": "finiteRandomSearchIsReproducible",
+   "source": {
+    "file": "tests/PipelineSearchTest.m",
+    "test": "finiteRandomSearchIsReproducibleAndPreservesGlobalStream",
+    "lines": [
+     205,
+     208,
+     214,
+     215,
+     217,
+     218
+    ],
+    "matlab": [
+     "candidates = struct('Components',{1,2,1,2,1,2});",
+     "NumCandidates=3,Seed=17,Refit=false);",
+     "testCase.verifyEqual(first.CandidateIndices,second.CandidateIndices);",
+     "testCase.verifyEqual(numel(unique(first.CandidateIndices)),3);",
+     "first.CandidateIndices(first.BestIndex));",
+     "testCase.verifyEqual(first.Results.MeanScore,second.Results.MeanScore,AbsTol=0);"
+    ]
+   },
+   "data": {
+    "file": "tests/PipelineSearchTest.m",
+    "lines": [
+     235,
+     236,
+     237,
+     238,
+     243
+    ],
+    "matlab": [
+     "x = (-5.5:5.5).';",
+     "X = [x sin((1:12).')];",
+     "y = 2*X(:,1)+4*X(:,2)+3;",
+     "folds = repmat((1:3).',4,1);",
+     "patworks.preprocessing.StandardScaler(WithStd=false), ..."
+    ]
+   },
+   "X": [
+    [
+     -5.5,
+     0.8414709848078965
+    ],
+    [
+     -4.5,
+     0.9092974268256817
+    ],
+    [
+     -3.5,
+     0.1411200080598672
+    ],
+    [
+     -2.5,
+     -0.7568024953079282
+    ],
+    [
+     -1.5,
+     -0.9589242746631385
+    ],
+    [
+     -0.5,
+     -0.27941549819892586
+    ],
+    [
+     0.5,
+     0.6569865987187891
+    ],
+    [
+     1.5,
+     0.9893582466233818
+    ],
+    [
+     2.5,
+     0.4121184852417566
+    ],
+    [
+     3.5,
+     -0.5440211108893698
+    ],
+    [
+     4.5,
+     -0.9999902065507035
+    ],
+    [
+     5.5,
+     -0.5365729180004349
+    ]
+   ],
+   "y": [
+    -4.634116060768414,
+    -2.362810292697273,
+    -3.4355199677605315,
+    -5.027209981231714,
+    -3.8356970986525543,
+    0.8823380072042966,
+    6.627946394875156,
+    9.957432986493528,
+    9.648473940967026,
+    7.823915556442521,
+    8.000039173797186,
+    11.85370832799826
+   ],
+   "folds": 3,
+   "components": [
+    1,
+    2,
+    1,
+    2,
+    1,
+    2
+   ],
+   "options": {
+    "numCandidates": 3,
+    "seed": 17,
+    "refit": false
+   }
+  },
+  {
+   "name": "moreCandidatesThanTheList",
+   "source": {
+    "file": "+patworks/+modelSelection/randomSearch.m",
+    "matlab": [
+     "error('patworks:modelSelection:InvalidCandidateCount', ..."
+    ]
+   },
+   "data": {
+    "file": "tests/PipelineSearchTest.m",
+    "lines": [
+     235,
+     236,
+     237,
+     238,
+     243
+    ],
+    "matlab": [
+     "x = (-5.5:5.5).';",
+     "X = [x sin((1:12).')];",
+     "y = 2*X(:,1)+4*X(:,2)+3;",
+     "folds = repmat((1:3).',4,1);",
+     "patworks.preprocessing.StandardScaler(WithStd=false), ..."
+    ]
+   },
+   "X": [
+    [
+     -5.5,
+     0.8414709848078965
+    ],
+    [
+     -4.5,
+     0.9092974268256817
+    ],
+    [
+     -3.5,
+     0.1411200080598672
+    ],
+    [
+     -2.5,
+     -0.7568024953079282
+    ],
+    [
+     -1.5,
+     -0.9589242746631385
+    ],
+    [
+     -0.5,
+     -0.27941549819892586
+    ],
+    [
+     0.5,
+     0.6569865987187891
+    ],
+    [
+     1.5,
+     0.9893582466233818
+    ],
+    [
+     2.5,
+     0.4121184852417566
+    ],
+    [
+     3.5,
+     -0.5440211108893698
+    ],
+    [
+     4.5,
+     -0.9999902065507035
+    ],
+    [
+     5.5,
+     -0.5365729180004349
+    ]
+   ],
+   "y": [
+    -4.634116060768414,
+    -2.362810292697273,
+    -3.4355199677605315,
+    -5.027209981231714,
+    -3.8356970986525543,
+    0.8823380072042966,
+    6.627946394875156,
+    9.957432986493528,
+    9.648473940967026,
+    7.823915556442521,
+    8.000039173797186,
+    11.85370832799826
+   ],
+   "folds": 3,
+   "components": [
+    1,
+    2
+   ],
+   "options": {
+    "numCandidates": 3
+   },
+   "error": "patworks:modelSelection:InvalidCandidateCount"
+  }
+ ],
+ "selectionStability": [
+  {
+   "name": "explicitResamplesHaveAnalyticalFrequenciesAndJaccard",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "explicitResamplesHaveAnalyticalFrequenciesAndJaccard",
+    "lines": [
+     12,
+     13,
+     14,
+     15,
+     16,
+     17
+    ],
+    "matlab": [
+     "reshape(1:12,4,3),(1:4).',Resamples={[1 2],[2 3],[3 4]});",
+     "testCase.verifyEqual(result.Supports,logical([1 0 1;0 0 1;0 1 1]));",
+     "testCase.verifyEqual(result.SelectionFrequency,[1/3 1/3 1],AbsTol=1e-14);",
+     "testCase.verifyEqual(result.MeanPairwiseJaccard,4/9,AbsTol=1e-14);",
+     "testCase.verifyEqual(result.StableIndices,3);",
+     "testCase.verifyEqual(result.SuccessfulResamples,3);"
+    ]
+   },
+   "selector": {
+    "name": "fixedSelection",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     123
+    ],
+    "matlab": [
+     "selected=logical([ismember(1,context.TrainIndices),ismember(4,context.TrainIndices),true]);"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     5.0,
+     9.0
+    ],
+    [
+     2.0,
+     6.0,
+     10.0
+    ],
+    [
+     3.0,
+     7.0,
+     11.0
+    ],
+    [
+     4.0,
+     8.0,
+     12.0
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "options": {
+    "resamples": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      3
+     ]
+    ]
+   },
+   "expect": {
+    "supports": [
+     [
+      1,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      1
+     ],
+     [
+      0,
+      1,
+      1
+     ]
+    ],
+    "frequency": [
+     0.3333333333333333,
+     0.3333333333333333,
+     1
+    ],
+    "meanJaccard": 0.4444444444444444,
+    "tolerance": 1e-14,
+    "stable": [
+     2
+    ],
+    "successful": 3
+   }
+  },
+  {
+   "name": "contextContainsOnlySelectedRowsAndWeights",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "contextContainsOnlySelectedRowsAndWeights",
+    "lines": [
+     20,
+     22,
+     24,
+     25
+    ],
+    "matlab": [
+     "X=reshape(1:18,6,3); rows=[2 4 6].';",
+     "(101:106).',Resamples={rows},Metadata=struct('XAxis',[10 20 30]), ...",
+     "testCase.verifyEqual(result.TrainIndices{1},rows);",
+     "testCase.verifyEqual(result.SelectionFrequency,[0 1 0]);"
+    ]
+   },
+   "selector": {
+    "name": "inspectContext",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     127,
+     128,
+     130
+    ],
+    "matlab": [
+     "assert(isequal(context.SampleWeights,context.TrainIndices));",
+     "assert(isequal(y,100+context.TrainIndices));",
+     "selected=2;"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     7.0,
+     13.0
+    ],
+    [
+     2.0,
+     8.0,
+     14.0
+    ],
+    [
+     3.0,
+     9.0,
+     15.0
+    ],
+    [
+     4.0,
+     10.0,
+     16.0
+    ],
+    [
+     5.0,
+     11.0,
+     17.0
+    ],
+    [
+     6.0,
+     12.0,
+     18.0
+    ]
+   ],
+   "y": [
+    101,
+    102,
+    103,
+    104,
+    105,
+    106
+   ],
+   "weights": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "axis": [
+    10,
+    20,
+    30
+   ],
+   "options": {
+    "resamples": [
+     [
+      1,
+      3,
+      5
+     ]
+    ]
+   },
+   "expect": {
+    "trainIndices": [
+     [
+      1,
+      3,
+      5
+     ]
+    ],
+    "frequency": [
+     0,
+     1,
+     0
+    ]
+   }
+  },
+  {
+   "name": "unseenRowsCannotChangeExplicitTrainingSelection",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "unseenRowsCannotChangeExplicitTrainingSelection",
+    "lines": [
+     35,
+     37,
+     38,
+     41,
+     42
+    ],
+    "matlab": [
+     "X=[1 1;2 1;3 1;4 1000];",
+     "zeros(4,1),Resamples={[1 2 3]});",
+     "X(4,:)=[-1e9 1e9];",
+     "testCase.verifyEqual(first.Supports,second.Supports);",
+     "testCase.verifyEqual(first.StableIndices,1);"
+    ]
+   },
+   "selector": {
+    "name": "largestVariance",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     133
+    ],
+    "matlab": [
+     "[~,selected]=max(var(X,0,1));"
+    ]
+   },
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     3,
+     1
+    ],
+    [
+     4,
+     1000
+    ]
+   ],
+   "X2": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     3,
+     1
+    ],
+    [
+     -1000000000.0,
+     1000000000.0
+    ]
+   ],
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "options": {
+    "resamples": [
+     [
+      0,
+      1,
+      2
+     ]
+    ]
+   },
+   "expect": {
+    "stable": [
+     0
+    ],
+    "sameSupports": true
+   }
+  },
+  {
+   "name": "groupsStayIntactAndSamplingIsReproducible",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "groupsStayIntactAndSamplingIsReproducible",
+    "lines": [
+     45,
+     48,
+     52,
+     53,
+     54,
+     55
+    ],
+    "matlab": [
+     "groups=repelem((1:8).',3);",
+     "NumResamples=12,SampleFraction=.5,Seed=20);",
+     "testCase.verifyTrue(wholeGroups(first.TrainIndices,groups));",
+     "testCase.verifyEqual(first.TrainIndices,second.TrainIndices);",
+     "testCase.verifyEqual(first.SelectionFrequency,ones(1,3));",
+     "testCase.verifyEqual(first.MeanPairwiseJaccard,1);"
+    ]
+   },
+   "wholeGroups": {
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     168
+    ],
+    "matlab": [
+     "result=result && numel(selected)==4 && ..."
+    ]
+   },
+   "selector": {
+    "name": "allFeatures",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     142
+    ],
+    "matlab": [
+     "selected=true(1,size(X,2));"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     25.0,
+     49.0
+    ],
+    [
+     2.0,
+     26.0,
+     50.0
+    ],
+    [
+     3.0,
+     27.0,
+     51.0
+    ],
+    [
+     4.0,
+     28.0,
+     52.0
+    ],
+    [
+     5.0,
+     29.0,
+     53.0
+    ],
+    [
+     6.0,
+     30.0,
+     54.0
+    ],
+    [
+     7.0,
+     31.0,
+     55.0
+    ],
+    [
+     8.0,
+     32.0,
+     56.0
+    ],
+    [
+     9.0,
+     33.0,
+     57.0
+    ],
+    [
+     10.0,
+     34.0,
+     58.0
+    ],
+    [
+     11.0,
+     35.0,
+     59.0
+    ],
+    [
+     12.0,
+     36.0,
+     60.0
+    ],
+    [
+     13.0,
+     37.0,
+     61.0
+    ],
+    [
+     14.0,
+     38.0,
+     62.0
+    ],
+    [
+     15.0,
+     39.0,
+     63.0
+    ],
+    [
+     16.0,
+     40.0,
+     64.0
+    ],
+    [
+     17.0,
+     41.0,
+     65.0
+    ],
+    [
+     18.0,
+     42.0,
+     66.0
+    ],
+    [
+     19.0,
+     43.0,
+     67.0
+    ],
+    [
+     20.0,
+     44.0,
+     68.0
+    ],
+    [
+     21.0,
+     45.0,
+     69.0
+    ],
+    [
+     22.0,
+     46.0,
+     70.0
+    ],
+    [
+     23.0,
+     47.0,
+     71.0
+    ],
+    [
+     24.0,
+     48.0,
+     72.0
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24
+   ],
+   "groups": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    3,
+    3,
+    3,
+    4,
+    4,
+    4,
+    5,
+    5,
+    5,
+    6,
+    6,
+    6,
+    7,
+    7,
+    7
+   ],
+   "options": {
+    "numResamples": 12,
+    "sampleFraction": 0.5,
+    "seed": 20
+   },
+   "expect": {
+    "groupsPerResample": 4,
+    "frequency": [
+     1,
+     1,
+     1
+    ],
+    "meanJaccard": 1
+   }
+  },
+  {
+   "name": "partialGroupsAreRejected",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "partialGroupsAndDuplicateRowsAreRejected",
+    "lines": [
+     59,
+     60
+    ],
+    "matlab": [
+     "@allFeatures,ones(4,2),ones(4,1),Groups=[1;1;2;2],Resamples={[1 3 4]}), ...",
+     "'patworks:modelSelection:StabilityGroups');"
+    ]
+   },
+   "selector": {
+    "name": "allFeatures",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     142
+    ],
+    "matlab": [
+     "selected=true(1,size(X,2));"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "groups": [
+    1,
+    1,
+    2,
+    2
+   ],
+   "options": {
+    "resamples": [
+     [
+      0,
+      2,
+      3
+     ]
+    ]
+   },
+   "error": "patworks:modelSelection:StabilityGroups"
+  },
+  {
+   "name": "duplicateRowsAreRejected",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "partialGroupsAndDuplicateRowsAreRejected",
+    "lines": [
+     62,
+     63
+    ],
+    "matlab": [
+     "@allFeatures,ones(4,2),ones(4,1),Resamples={[1 1 2]}), ...",
+     "'patworks:modelSelection:StabilityRows');"
+    ]
+   },
+   "selector": {
+    "name": "allFeatures",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     142
+    ],
+    "matlab": [
+     "selected=true(1,size(X,2));"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "resamples": [
+     [
+      0,
+      0,
+      1
+     ]
+    ]
+   },
+   "error": "patworks:modelSelection:StabilityRows"
+  },
+  {
+   "name": "failuresAreRecordedWithoutCountingAsUnselectedFeatures",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "failuresAreRecordedWithoutCountingAsUnselectedFeatures",
+    "lines": [
+     67,
+     68,
+     69,
+     70,
+     71
+    ],
+    "matlab": [
+     "ones(4,2),ones(4,1),Resamples={[1 2],[3 4]},ErrorAction='record');",
+     "testCase.verifyEqual(result.SuccessfulResamples,1);",
+     "testCase.verifyEqual(result.SelectionFrequency,[1 0]);",
+     "testCase.verifyEqual(result.ValidResamples,[true;false]);",
+     "testCase.verifyEqual(result.Failures(2).Identifier,\"patworks:test:RejectedResample\");"
+    ]
+   },
+   "selector": {
+    "name": "sometimesFails",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     151,
+     152,
+     139
+    ],
+    "matlab": [
+     "if any(context.TrainIndices==4)",
+     "error('patworks:test:RejectedResample','Controlled resample failure.');",
+     "selected=1;"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "resamples": [
+     [
+      0,
+      1
+     ],
+     [
+      2,
+      3
+     ]
+    ],
+    "errorAction": "record"
+   },
+   "expect": {
+    "successful": 1,
+    "frequency": [
+     1,
+     0
+    ],
+    "valid": [
+     true,
+     false
+    ],
+    "failure1": "patworks:test:RejectedResample"
+   }
+  },
+  {
+   "name": "emptySelectionsRemainDefined",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "emptySelectionsRemainDefinedAndMalformedSupportsFail",
+    "lines": [
+     75,
+     76,
+     77
+    ],
+    "matlab": [
+     "ones(4,2),ones(4,1),Resamples={[1 2],[3 4]});",
+     "testCase.verifyEqual(result.SelectionFrequency,[0 0]);",
+     "testCase.verifyEqual(result.MeanPairwiseJaccard,1);"
+    ]
+   },
+   "selector": {
+    "name": "noFeatures",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     145
+    ],
+    "matlab": [
+     "selected=false(1,size(X,2));"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "resamples": [
+     [
+      0,
+      1
+     ],
+     [
+      2,
+      3
+     ]
+    ]
+   },
+   "expect": {
+    "frequency": [
+     0,
+     0
+    ],
+    "meanJaccard": 1
+   }
+  },
+  {
+   "name": "malformedSupportsFail",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "emptySelectionsRemainDefinedAndMalformedSupportsFail",
+    "lines": [
+     79,
+     80
+    ],
+    "matlab": [
+     "@badSupport,ones(4,2),ones(4,1),Resamples={[1 2]}), ...",
+     "'patworks:modelSelection:StabilitySupport');"
+    ]
+   },
+   "selector": {
+    "name": "badSupport",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     148
+    ],
+    "matlab": [
+     "selected=logical([1 0 1]);"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "resamples": [
+     [
+      0,
+      1
+     ]
+    ]
+   },
+   "error": "patworks:modelSelection:StabilitySupport"
+  },
+  {
+   "name": "allFailed",
+   "source": {
+    "file": "tests/SelectionStabilityTest.m",
+    "test": "allFailedAndMetadataOverlapAreExplicit",
+    "lines": [
+     96,
+     97
+    ],
+    "matlab": [
+     "@randomError,ones(6,3),ones(6,1),NumResamples=2,ErrorAction='record'), ...",
+     "'patworks:modelSelection:StabilityNoSuccess');"
+    ]
+   },
+   "selector": {
+    "name": "randomError",
+    "file": "tests/SelectionStabilityTest.m",
+    "lines": [
+     161
+    ],
+    "matlab": [
+     "error('patworks:test:RandomError','Controlled random callback failure.');"
+    ]
+   },
+   "X": [
+    [
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "numResamples": 2,
+    "errorAction": "record"
+   },
+   "error": "patworks:modelSelection:StabilityNoSuccess"
+  }
+ ],
+ "plsSelectionWorkflow": [
+  {
+   "name": "rejects {\"method\": \"sr\"}",
+   "source": {
+    "file": "tests/PLSSelectionWorkflowTest.m",
+    "test": "invalidOptionsAreRejected",
+    "lines": [
+     115
+    ],
+    "matlab": [
+     "testCase.verifyError(@() make(Method=\"sr\"), 'patworks:featureSelection:ThresholdRequired');"
+    ]
+   },
+   "options": {
+    "method": "sr"
+   },
+   "error": "patworks:featureSelection:ThresholdRequired"
+  },
+  {
+   "name": "rejects {\"method\": \"coefficient\"}",
+   "source": {
+    "file": "tests/PLSSelectionWorkflowTest.m",
+    "test": "invalidOptionsAreRejected",
+    "lines": [
+     116
+    ],
+    "matlab": [
+     "testCase.verifyError(@() make(Method=\"coefficient\"), 'patworks:featureSelection:ThresholdRequired');"
+    ]
+   },
+   "options": {
+    "method": "coefficient"
+   },
+   "error": "patworks:featureSelection:ThresholdRequired"
+  },
+  {
+   "name": "rejects {\"threshold\": 1, \"topK\": 5}",
+   "source": {
+    "file": "tests/PLSSelectionWorkflowTest.m",
+    "test": "invalidOptionsAreRejected",
+    "lines": [
+     117
+    ],
+    "matlab": [
+     "testCase.verifyError(@() make(Threshold=1, TopK=5), 'patworks:featureSelection:InvalidTopK');"
+    ]
+   },
+   "options": {
+    "threshold": 1,
+    "topK": 5
+   },
+   "error": "patworks:featureSelection:InvalidTopK"
+  },
+  {
+   "name": "topKAboveTheVariables",
+   "source": {
+    "file": "tests/PLSSelectionWorkflowTest.m",
+    "test": "invalidOptionsAreRejected",
+    "lines": [
+     123,
+     125
+    ],
+    "matlab": [
+     "selector = make(TopK=30);",
+     "testCase.verifyError(@() selector(X, y), 'patworks:featureSelection:InvalidTopK');"
+    ]
+   },
+   "options": {
+    "topK": 30
+   },
+   "columns": 10,
+   "error": "patworks:featureSelection:InvalidTopK"
+  },
+  {
+   "name": "spectralDataIsAccepted",
+   "source": {
+    "file": "tests/PLSSelectionWorkflowTest.m",
+    "test": "spectralDataIsAccepted",
+    "lines": [
+     59,
+     63
+    ],
+    "matlab": [
+     "selector = patworks.modelSelection.plsSelectionWorkflow(NumComponents=3, TopK=40);",
+     "testCase.verifyEqual(nnz(fromMatrix.SupportMask), 40);"
+    ]
+   },
+   "options": {
+    "numComponents": 3,
+    "topK": 40
+   },
+   "beer": true,
+   "expect": {
+    "selected": 40
+   }
+  },
+  {
+   "name": "vipMeanSquareIsOne",
+   "source": {
+    "file": "tests/PLSSelectionWorkflowTest.m",
+    "test": "thresholdAndDefaults",
+    "lines": [
+     44,
+     48,
+     49
+    ],
+    "matlab": [
+     "selector = patworks.modelSelection.plsSelectionWorkflow();    % VIP > 1, 2 LVs",
+     "testCase.verifyEqual(result.SupportMask, expected > 1);",
+     "testCase.verifyEqual(mean(result.FeatureScores.^2), 1, AbsTol=1e-10);"
+    ]
+   },
+   "options": {},
+   "beer": true,
+   "expect": {
+    "meanSquare": 1,
+    "tolerance": 1e-10,
+    "aboveOne": true
+   }
+  }
+ ],
+ "screening": {
+  "named": {
+   "source": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "namedStagesExpandToALabelledPlan",
+    "lines": [
+     26,
+     27,
+     28,
+     31,
+     35,
+     38,
+     39,
+     40,
+     44,
+     51
+    ],
+    "matlab": [
+     "stages.Smoothing = {[], patworks.modelSelection.stepGrid(@patworks.preprocessing.SavGol, ...",
+     "Window=[7 11], PolyOrder=2, Derivative=1)};",
+     "stages.Scatter = {[], patworks.preprocessing.SNV(), patworks.preprocessing.MSC()};",
+     "testCase.verifyEqual(height(plan), 9);",
+     "testCase.verifyEqual(string(categories(plan.Scatter)).', [\"None\", \"SNV\", \"MSC\"]);",
+     "[\"None\", \"SavGol(W=7,P=2,D=1)\", \"SavGol(W=11,P=2,D=1)\"]);",
+     "testCase.verifyEqual(plan.Recipe(1), \"Raw\");",
+     "testCase.verifyEqual(plan.Recipe(5), \"SavGol(W=7,P=2,D=1) -> SNV\");",
+     "testCase.verifyEqual(row.Smoothing.Window, 11);",
+     "testCase.verifyEqual(height(cellPlan), 2);"
+    ]
+   },
+   "rows": 9,
+   "scatterLabels": [
+    "None",
+    "SNV",
+    "MSC"
+   ],
+   "smoothingFirst3": [
+    "None",
+    "SavGol(W=7,P=2,D=1)",
+    "SavGol(W=11,P=2,D=1)"
+   ],
+   "recipe0": "Raw",
+   "recipe4": "SavGol(W=7,P=2,D=1) -> SNV",
+   "row5Window": 11,
+   "cellRows": 2
+  },
+  "exclude": {
+   "source": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "excludeLabelsAndDuplicatesShapeThePlan",
+    "lines": [
+     63,
+     66,
+     67,
+     71,
+     72,
+     76,
+     79,
+     87
+    ],
+    "matlab": [
+     "testCase.verifyEqual(height(full), 12);",
+     "Exclude=@(c) c.Scatter == \"None\" && c.Scaling == \"AutoScale\");",
+     "testCase.verifyEqual(height(byLabel), 9);",
+     "Exclude=@(c, s) ~isempty(s.Smoothing) && s.Smoothing.Derivative == 2);",
+     "testCase.verifyEqual(height(bySetting), 8);",
+     "Labels=struct('Smoothing', [\"none\", \"d1\", \"d2\"]));",
+     "named.Scaling == \"MeanCenter\"), \"d2 -> SNV -> MeanCenter\");",
+     "testCase.verifyEqual(string(categories(suffixed.Stage1)).', [\"VIP(>1)\", \"VIP(>1) #2\"]);"
+    ]
+   },
+   "full": 12,
+   "byLabel": 9,
+   "bySetting": 8,
+   "namedRecipe": "d2 -> SNV -> MeanCenter",
+   "suffixed": [
+    "VIP(>1)",
+    "VIP(>1) #2"
+   ]
+  },
+  "errors": [
+   {
+    "case": "reserved",
+    "source": {
+     "file": "tests/ScreeningPlanTest.m",
+     "test": "planInputsAreChecked",
+     "lines": [
+      102,
+      103
+     ],
+     "matlab": [
+      "struct('RMSECV', {{[], snv}})), ...",
+      "'patworks:modelSelection:ReservedStageName');"
+     ]
+    },
+    "error": "patworks:modelSelection:ReservedStageName"
+   },
+   {
+    "case": "labelCount",
+    "source": {
+     "file": "tests/ScreeningPlanTest.m",
+     "test": "planInputsAreChecked",
+     "lines": [
+      107
+     ],
+     "matlab": [
+      "Labels={[\"a\", \"b\", \"c\"]}), 'patworks:modelSelection:LabelCount');"
+     ]
+    },
+    "error": "patworks:modelSelection:LabelCount"
+   },
+   {
+    "case": "duplicateLabel",
+    "source": {
+     "file": "tests/ScreeningPlanTest.m",
+     "test": "planInputsAreChecked",
+     "lines": [
+      109,
+      110
+     ],
+     "matlab": [
+      "{{patworks.preprocessing.SNV(), patworks.preprocessing.MSC()}}, Labels={[\"a\", \"a\"]}), ...",
+      "'patworks:modelSelection:DuplicateLabel');"
+     ]
+    },
+    "error": "patworks:modelSelection:DuplicateLabel"
+   },
+   {
+    "case": "emptyPlan",
+    "source": {
+     "file": "tests/ScreeningPlanTest.m",
+     "test": "planInputsAreChecked",
+     "lines": [
+      112
+     ],
+     "matlab": [
+      "Exclude=@(c) true), 'patworks:modelSelection:EmptyPlan');"
+     ]
+    },
+    "error": "patworks:modelSelection:EmptyPlan"
+   },
+   {
+    "case": "badExclude",
+    "source": {
+     "file": "tests/ScreeningPlanTest.m",
+     "test": "planInputsAreChecked",
+     "lines": [
+      113,
+      114
+     ],
+     "matlab": [
+      "testCase.verifyError(@() patworks.modelSelection.screeningPlan({{[], snv}}, Exclude=1), ...",
+      "'patworks:modelSelection:InvalidExclude');"
+     ]
+    },
+    "error": "patworks:modelSelection:InvalidExclude"
+   },
+   {
+    "case": "maxPipelines",
+    "source": {
+     "file": "tests/ScreeningPlanTest.m",
+     "test": "planInputsAreChecked",
+     "lines": [
+      116,
+      117,
+      118
+     ],
+     "matlab": [
+      "Window=5:2:15, PolyOrder=2, Derivative=0:2);",
+      "testCase.verifyError(@() patworks.modelSelection.screeningPlan({sg, sg}, MaxPipelines=10), ...",
+      "'patworks:modelSelection:MaxPipelinesExceeded');"
+     ]
+    },
+    "error": "patworks:modelSelection:MaxPipelinesExceeded"
+   },
+   {
+    "case": "fittedTemplate",
+    "source": {
+     "file": "tests/ScreeningPlanTest.m",
+     "test": "planInputsAreChecked",
+     "lines": [
+      120,
+      121
+     ],
+     "matlab": [
+      "testCase.verifyError(@() patworks.modelSelection.screeningPlan({{[], fitted}}), ...",
+      "'patworks:modelSelection:FittedTemplate');"
+     ]
+    },
+    "error": "patworks:modelSelection:FittedTemplate"
+   }
+  ],
+  "random": {
+   "source": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "planInputsAreChecked",
+    "lines": [
+     124,
+     126,
+     127,
+     128
+    ],
+    "matlab": [
+     "a = patworks.modelSelection.screeningPlan({sg, sg}, Mode=\"random\", NumPipelines=20, Seed=5);",
+     "testCase.verifyEqual(height(a), 20);",
+     "testCase.verifyEqual(a.Recipe, b.Recipe);",
+     "testCase.verifyEqual(numel(unique(a.Recipe)), 20);"
+    ]
+   },
+   "rows": 20,
+   "seed": 5
+  },
+  "screens": {
+   "named": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "namedScreenAddsStageColumnsAndMatchesCrossValidate",
+    "lines": [
+     139,
+     142,
+     145,
+     165
+    ],
+    "matlab": [
+     "res = patworks.modelSelection.screenPLS(stages, 1:3, X, y, Splits=splits, ...",
+     "testCase.verifyEqual(res.NumPipelines, 12);",
+     "testCase.verifyEqual(vars(1:6), [\"ModelID\", \"PipelineID\", \"Smoothing\", \"Scatter\", \"Scaling\", \"Recipe\"]);",
+     "testCase.verifyEqual(row.RMSECV, cv.PooledScore, RelTol=1e-12, AbsTol=1e-12);"
+    ]
+   },
+   "orders": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "unionOfStepOrdersScreensEachOrderExactly",
+    "lines": [
+     196,
+     201,
+     215,
+     222,
+     226,
+     232,
+     234
+    ],
+    "matlab": [
+     "plan = [first; second];",
+     "testCase.verifyEqual(res.NumPipelines, 8);",
+     "testCase.verifyEqual(row.RMSECV, cv.PooledScore, RelTol=1e-12, AbsTol=1e-12);",
+     "testCase.verifyEqual(sub.NumPipelines, 4);",
+     "testCase.verifyEqual(drawn.NumPipelines, 3);",
+     "Splits=splits, NJobs=1), 'patworks:modelSelection:AmbiguousPlanLabel');",
+     "Splits=splits, Exclude=@(c) false, NJobs=1), 'patworks:modelSelection:PlanOptions');"
+    ]
+   },
+   "choose": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "chooseRuleAndOneStandardErrorTolerance",
+    "lines": [
+     288,
+     295,
+     297,
+     299,
+     301,
+     310,
+     312,
+     313,
+     314,
+     321
+    ],
+    "matlab": [
+     "RMSECVTolerance=0.5, MaxRatio=10, NJobs=1);",
+     "testCase.verifyEqual(chosen.NumComponents, min(sweet.NumComponents));",
+     "testCase.verifyEqual(chosen.RMSECV, min(sameLV.RMSECV));",
+     "testCase.verifyEqual(lowest.Models.RMSECV(lowest.BestModelID), min(sweet.RMSECV));",
+     "testCase.verifyEqual(fewest.Models.InSweetSpot, lowest.Models.InSweetSpot);",
+     "expected = std(cv.FoldScores) / sqrt(numel(splits));",
+     "testCase.verifyEqual(se.Thresholds.RMSECVStandardError, expected, RelTol=1e-10);",
+     "testCase.verifyEqual(se.Thresholds.RMSECVLimit, minRow.RMSECV + expected, RelTol=1e-12);",
+     "testCase.verifyEqual(se.Thresholds.RMSECVTolerance, expected / minRow.RMSECV, RelTol=1e-12);",
+     "'patworks:modelSelection:InvalidRMSECVTolerance');"
+    ]
+   },
+   "interval": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "intervalSelectorInAScreenIsRefittedPerFold",
+    "lines": [
+     422,
+     435
+    ],
+    "matlab": [
+     "selector = patworks.featureSelection.IntervalPLSSelector(Strategy=\"single\", Width=10, ...",
+     "testCase.verifyEqual(res.Models.RMSECV(id), cv.PooledScore, RelTol=1e-12, AbsTol=1e-12);"
+    ]
+   },
+   "covsel": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "covSelStepIsLabelledByTopK",
+    "lines": [
+     444,
+     445,
+     450
+    ],
+    "matlab": [
+     "testCase.verifyEqual(label, \"CovSel(5)\");",
+     "testCase.verifyEqual(kind, \"selection\");",
+     "testCase.verifyTrue(ismember(\"CovSel(5)\", string(categories(res.Models.Wavelengths))));"
+    ]
+   },
+   "empty": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "emptySelectionFailsItsPipelineQuietly",
+    "lines": [
+     459,
+     468,
+     471
+    ],
+    "matlab": [
+     "stages.Wavelengths = {[], patworks.featureSelection.FoldPLSSelector(Method=\"sr\", Threshold=1e6)};",
+     "\"patworks:modelSelection:NoVariablesSelected\"));",
+     "Splits=splits, ErrorAction=\"error\", NJobs=1), 'patworks:modelSelection:NoVariablesSelected');"
+    ]
+   },
+   "note": "The screens' data (syntheticSpectra) are MATLAB randn: the checks run on beer's calibration rows with venetian folds (4 for the named and order screens)."
+  }
+ }
+}
