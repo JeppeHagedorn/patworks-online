@@ -227,16 +227,16 @@ fn tridiagonal_norm(d: &[f64], e: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-struct Tridiagonal {
-    d: Vec<f64>,
-    e: Vec<f64>,
+pub(crate) struct Tridiagonal {
+    pub(crate) d: Vec<f64>,
+    pub(crate) e: Vec<f64>,
     /// Householder vectors v_j acting on indices j+1.., with their beta.
-    reflectors: Vec<(Vec<f64>, f64)>,
+    pub(crate) reflectors: Vec<(Vec<f64>, f64)>,
 }
 
 impl Tridiagonal {
     /// x <- Q x with Q = H_0 H_1 ... H_{k-3}.
-    fn apply_q(&self, x: &mut [f64]) {
+    pub(crate) fn apply_q(&self, x: &mut [f64]) {
         for (j, (v, beta)) in self.reflectors.iter().enumerate().rev() {
             if *beta == 0.0 {
                 continue;
@@ -253,7 +253,7 @@ impl Tridiagonal {
 /// Householder reduction of the symmetric k x k matrix `a` (row-major):
 /// `a = Q T Q'` with T tridiagonal (diagonal d, off-diagonal e). Only the
 /// lower triangle (column index <= row index) is read and updated.
-fn tridiagonalize(mut a: Vec<f64>, k: usize) -> Tridiagonal {
+pub(crate) fn tridiagonalize(mut a: Vec<f64>, k: usize) -> Tridiagonal {
     let mut d = vec![0.0; k];
     let mut e = vec![0.0; k.saturating_sub(1)];
     let mut reflectors = Vec::with_capacity(k.saturating_sub(2));

@@ -10,13 +10,17 @@
 //! deflated blocks). Source X and y are deflated as in PLS; the target is
 //! deflated by its own projection on its scores. When there are more
 //! variables than rows in both domains together (and gamma > 0) the
-//! problem is solved in an orthonormal basis of the rows' span, which
-//! gives the same model.
+//! problem is solved in an orthonormal basis of the rows' span (Householder
+//! QR), which gives the same model. The shrunk covector is computed as a
+//! function of the symmetric matrix applied to one vector
+//! (`linalg::sym_function_apply`: tridiagonal reduction and QL, O(k^3 / 3)
+//! per component, without forming V); at the glucose study's shape (628 +
+//! 158 rows, 2729 variables) ten components take about 5 s natively rather
+//! than the minutes of a Jacobi decomposition.
 
-use super::linalg::{a_v, at_v, frobenius, matmul, sym_eig, transpose};
+use super::linalg::{a_v, at_v, frobenius, matmul, sym_function_apply, transpose};
 use crate::error::{Error, Result};
 use crate::matrix::{dot, norm, Mat};
-use crate::svd::svd_econ;
 
 #[derive(Clone, Debug)]
 pub struct DiPls {
@@ -160,6 +164,67 @@ impl DiPls {
     }
 }
 
+/// The economy Q of the Householder QR of `[source; target]'` (p x q, its
+/// columns the q rows): `rows * Q = R'`, so the rows' coordinates in the
+/// basis are the columns of R and Q is never formed.
+struct RowBasis {
+    p: usize,
+    /// Reflector j: vector on entries j..p and its factor 2 / (v'v).
+    reflectors: Vec<(Vec<f64>, f64)>,
+}
+
+impl RowBasis {
+    fn new(mut columns: Vec<Vec<f64>>, p: usize) -> (RowBasis, Mat) {
+        let q = columns.len();
+        let mut reflectors = Vec::with_capacity(q);
+        for j in 0..q {
+            let x = &columns[j][j..];
+            let size = dot(x, x).sqrt();
+            let mut v = x.to_vec();
+            let (alpha, beta) = if size == 0.0 {
+                (0.0, 0.0)
+            } else {
+                let alpha = if x[0] >= 0.0 { -size } else { size };
+                v[0] -= alpha;
+                let vv = dot(&v, &v);
+                (alpha, if vv > 0.0 { 2.0 / vv } else { 0.0 })
+            };
+            columns[j][j] = alpha;
+            for c in j + 1..q {
+                let column = &mut columns[c][j..];
+                let scale = beta * dot(&v, column);
+                if scale != 0.0 {
+                    for (t, vi) in column.iter_mut().zip(&v) {
+                        *t -= scale * vi;
+                    }
+                }
+            }
+            reflectors.push((v, beta));
+        }
+        let mut coordinates = Mat::zeros(q, q);
+        for (i, column) in columns.iter().enumerate() {
+            coordinates.row_mut(i)[..=i].copy_from_slice(&column[..=i]);
+        }
+        (RowBasis { p, reflectors }, coordinates)
+    }
+
+    /// `Q [w; 0]`: a vector of basis coordinates in the original variables.
+    fn expand(&self, w: &[f64]) -> Vec<f64> {
+        let mut y = vec![0.0; self.p];
+        y[..w.len()].copy_from_slice(w);
+        for (j, (v, beta)) in self.reflectors.iter().enumerate().rev() {
+            let segment = &mut y[j..];
+            let scale = beta * dot(v, segment);
+            if scale != 0.0 {
+                for (t, vi) in segment.iter_mut().zip(v) {
+                    *t -= scale * vi;
+                }
+            }
+        }
+        y
+    }
+}
+
 fn fit_dipals(
     mut source: Mat,
     mut target: Mat,
@@ -169,18 +234,18 @@ fn fit_dipals(
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let (n, p) = (source.rows, source.cols);
     let m = target.rows;
-    let mut basis: Option<Mat> = None;
+    let mut basis: Option<RowBasis> = None;
     if p > n + m && gamma > 0.0 {
         // An orthonormal basis of the span of the rows of both domains
         // (MATLAB: the economy Q of qr([source; target]')): the model is
         // invariant to the choice of basis.
-        let mut stacked = Mat::zeros(n + m, p);
-        stacked.data[..n * p].copy_from_slice(&source.data);
-        stacked.data[n * p..].copy_from_slice(&target.data);
-        let svd = svd_econ(&transpose(&stacked));
-        let b = svd.u; // p x (n+m), zero columns for null directions
-        source = matmul(&source, &b);
-        target = matmul(&target, &b);
+        let rows: Vec<Vec<f64>> = (0..n)
+            .map(|i| source.row(i).to_vec())
+            .chain((0..m).map(|i| target.row(i).to_vec()))
+            .collect();
+        let (b, coordinates) = RowBasis::new(rows, p);
+        source = coordinates.select_rows(&(0..n).collect::<Vec<_>>());
+        target = coordinates.select_rows(&(n..n + m).collect::<Vec<_>>());
         basis = Some(b);
     }
     let q = source.cols;
@@ -211,15 +276,10 @@ fn fit_dipals(
                     sym.data[i * q + j] = (delta.data[i * q + j] + delta.data[j * q + i]) / 2.0;
                 }
             }
-            let (values, vectors) = sym_eig(&sym);
+            // V diag(1 / (1 + gamma |l| / y'y)) V' w without forming V.
             let yy = dot(&response, &response);
-            let projected = at_v(&vectors, &covector);
-            let shrunk: Vec<f64> = projected
-                .iter()
-                .zip(&values)
-                .map(|(c, l)| c / (1.0 + gamma * (l.abs() / yy)))
-                .collect();
-            covector = a_v(&vectors, &shrunk);
+            covector =
+                sym_function_apply(&sym, |l| 1.0 / (1.0 + gamma * (l.abs() / yy)), &covector);
         }
         let magnitude = norm(&covector);
         if magnitude == 0.0 {
@@ -273,7 +333,7 @@ fn fit_dipals(
         loadings.push(loading);
     }
     let slope = match basis {
-        Some(b) => a_v(&b, &slope),
+        Some(b) => b.expand(&slope),
         None => slope,
     };
     (slope, src_var, tgt_var)

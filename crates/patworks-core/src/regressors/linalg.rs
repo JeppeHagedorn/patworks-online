@@ -349,9 +349,167 @@ pub(crate) fn sym_eig(a: &Mat) -> (Vec<f64>, Mat) {
     ((0..n).map(|i| m.data[i * n + i]).collect(), v)
 }
 
+/// `f(A) x` for a symmetric `A` (its lower triangle is read): `A = Q T Q'`
+/// by Householder reflections (`topsvd::tridiagonalize`), `T = U diag(l) U'`
+/// by implicit QL with Wilkinson shifts, whose Givens rotations are kept
+/// rather than accumulated into `U`, so `f(A) x = Q U f(l) U' Q' x` costs
+/// `4 k^3 / 3` for the reduction and `O(k^2)` after it (the eigenvectors
+/// themselves would cost about `6 k^3` more). Falls back to the Jacobi
+/// decomposition `sym_eig` if QL does not settle in 60 sweeps per value.
+pub(crate) fn sym_function_apply(a: &Mat, f: impl Fn(f64) -> f64, x: &[f64]) -> Vec<f64> {
+    let k = a.rows;
+    if k < 2 {
+        return (0..k).map(|i| f(a.data[i * k + i]) * x[i]).collect();
+    }
+    let tri = crate::topsvd::tridiagonalize(a.data.clone(), k);
+    let (mut d, mut e) = (tri.d.clone(), tri.e.clone());
+    let mut rotations: Vec<(u32, f64, f64)> = Vec::new();
+    if !implicit_ql(&mut d, &mut e, &mut rotations) {
+        let (values, vectors) = sym_eig(a);
+        let shrunk: Vec<f64> = at_v(&vectors, x)
+            .iter()
+            .zip(&values)
+            .map(|(c, l)| c * f(*l))
+            .collect();
+        return a_v(&vectors, &shrunk);
+    }
+    // y = Q' x: the reflectors H_0, H_1, ... in turn.
+    let mut y = x.to_vec();
+    for (j, (v, beta)) in tri.reflectors.iter().enumerate() {
+        if *beta == 0.0 {
+            continue;
+        }
+        let tail = &mut y[j + 1..];
+        let projection = beta * dot(v, tail);
+        for (t, vi) in tail.iter_mut().zip(v) {
+            *t -= projection * vi;
+        }
+    }
+    // U' y, U = G_1 G_2 ... (G' acts on (i, i+1) as [c -s; s c]).
+    for &(i, c, s) in &rotations {
+        let i = i as usize;
+        let (a0, a1) = (y[i], y[i + 1]);
+        y[i] = c * a0 - s * a1;
+        y[i + 1] = s * a0 + c * a1;
+    }
+    for (yi, l) in y.iter_mut().zip(&d) {
+        *yi *= f(*l);
+    }
+    // U y: the rotations in reverse ([c s; -s c]).
+    for &(i, c, s) in rotations.iter().rev() {
+        let i = i as usize;
+        let (a0, a1) = (y[i], y[i + 1]);
+        y[i] = c * a0 + s * a1;
+        y[i + 1] = -s * a0 + c * a1;
+    }
+    tri.apply_q(&mut y);
+    y
+}
+
+/// Eigenvalues of the symmetric tridiagonal (d, e) by implicit QL with
+/// Wilkinson shifts (EISPACK tql2), recording each rotation `(i, c, s)`
+/// that would update the eigenvector columns i and i+1. An off-diagonal
+/// value below eps times its diagonal neighbours or times the matrix norm
+/// counts as zero (the second is a backward error of rounding size).
+fn implicit_ql(d: &mut [f64], e: &mut Vec<f64>, rotations: &mut Vec<(u32, f64, f64)>) -> bool {
+    let n = d.len();
+    e.resize(n, 0.0);
+    let scale = (0..n)
+        .map(|i| d[i].abs() + e[i].abs() + if i > 0 { e[i - 1].abs() } else { 0.0 })
+        .fold(0.0, f64::max);
+    let floor = f64::EPSILON * scale;
+    for l in 0..n {
+        let mut iterations = 0;
+        loop {
+            let mut m = l;
+            while m + 1 < n {
+                let dd = d[m].abs() + d[m + 1].abs();
+                if e[m].abs() <= f64::EPSILON * dd || e[m].abs() <= floor {
+                    break;
+                }
+                m += 1;
+            }
+            if m == l {
+                break;
+            }
+            iterations += 1;
+            if iterations > 60 {
+                return false;
+            }
+            let mut g = (d[l + 1] - d[l]) / (2.0 * e[l]);
+            let mut r = g.hypot(1.0);
+            g = d[m] - d[l] + e[l] / (g + r.copysign(g));
+            let (mut s, mut c, mut p) = (1.0, 1.0, 0.0);
+            let mut i = m;
+            let mut split = false;
+            while i > l {
+                i -= 1;
+                let f = s * e[i];
+                let b = c * e[i];
+                r = f.hypot(g);
+                e[i + 1] = r;
+                if r == 0.0 {
+                    d[i + 1] -= p;
+                    e[m] = 0.0;
+                    split = true;
+                    break;
+                }
+                s = f / r;
+                c = g / r;
+                g = d[i + 1] - p;
+                r = (d[i] - g) * s + 2.0 * c * b;
+                p = s * r;
+                d[i + 1] = g + p;
+                g = c * r - b;
+                rotations.push((i as u32, c, s));
+            }
+            if split {
+                continue;
+            }
+            d[l] -= p;
+            e[l] = g;
+            e[m] = 0.0;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_of_a_symmetric_matrix() {
+        // f(A) x against the Jacobi decomposition, on a matrix with a
+        // cluster of zero eigenvalues (rank 3 of 12) and of both signs.
+        let k = 12;
+        let mut b = Mat::zeros(k, 3);
+        for (i, v) in b.data.iter_mut().enumerate() {
+            *v = ((i * 37 % 11) as f64 - 5.0) / 3.0;
+        }
+        let mut a = Mat::zeros(k, k);
+        let signs = [2.0, -1.0, 0.5];
+        for i in 0..k {
+            for j in 0..k {
+                a.data[i * k + j] = (0..3).map(|c| signs[c] * b.get(i, c) * b.get(j, c)).sum();
+            }
+        }
+        let x: Vec<f64> = (0..k).map(|i| (i as f64 * 0.7).sin()).collect();
+        let f = |l: f64| 1.0 / (1.0 + 0.8 * l.abs());
+        let (values, vectors) = sym_eig(&a);
+        let shrunk: Vec<f64> = at_v(&vectors, &x)
+            .iter()
+            .zip(&values)
+            .map(|(c, l)| c * f(*l))
+            .collect();
+        let want = a_v(&vectors, &shrunk);
+        let got = sym_function_apply(&a, f, &x);
+        for (g, w) in got.iter().zip(&want) {
+            assert!((g - w).abs() < 1e-13, "{g} vs {w}");
+        }
+        let one = Mat::new(1, 1, vec![-2.0]).unwrap();
+        assert_eq!(sym_function_apply(&one, f, &[3.0]), vec![f(-2.0) * 3.0]);
+    }
 
     #[test]
     fn eig_reconstructs() {
