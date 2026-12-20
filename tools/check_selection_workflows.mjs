@@ -467,6 +467,8 @@ console.log("\nscreeningPlan");
   const a = pw.screeningPlan([sg, sg], { mode: "random", numPipelines: P.random.rows, seed: P.random.seed });
   const b = pw.screeningPlan([sg, sg], { mode: "random", numPipelines: P.random.rows, seed: P.random.seed });
   check(`PATworks random plans: ${a.length} distinct rows, reproducible`, a.length === P.random.rows && new Set(a.map((r) => r.recipe)).size === P.random.rows && JSON.stringify(a.map((r) => r.recipe)) === JSON.stringify(b.map((r) => r.recipe)));
+  same("an empty stage means skip; one that flattens to nothing is refused", [pw.screeningPlan({ a: [], b: [pw.snv()] }).map((r) => r.recipe)], [["SNV"]]);
+  await fails("a stage of only empty lists", () => pw.screeningPlan({ a: [[]] }), { id: "patworks:modelSelection:EmptyStage" });
   same("labels: CovSel(5) is a selection", [pw.screeningPlan([[pw.covSelSelector({ topK: 5 })]])[0].stage1], ["CovSel(5)"]);
 }
 

@@ -6590,7 +6590,8 @@ function describeScreeningStep(step, axis) {
 
 /** A stage's options: nested lists (stepGrid output) flattened, null or "none" for skip. */
 function flattenStage(stage, name) {
-  if (stage === null || stage === undefined) return [null];
+  // As flattenStage.m: an empty stage is "skip"; one that flattens to nothing is an error.
+  if (stage === null || stage === undefined || (Array.isArray(stage) && !stage.length)) return [null];
   const items = Array.isArray(stage) ? stage.flatMap((item) => (Array.isArray(item) ? item : [item])) : [stage];
   if (!items.length) throw selectionError("patworks:modelSelection:EmptyStage", `Stage "${name}" holds no step candidates.`);
   return items.map((item) => {
