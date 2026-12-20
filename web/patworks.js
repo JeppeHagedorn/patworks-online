@@ -1390,6 +1390,48 @@ function normalizerSteps(source) {
   return pre;
 }
 
+/** A fitted source of a report (its steps were fitted on its calibration rows), or null. */
+function fittedSource(source) {
+  return source instanceof FittedPipeline || source instanceof FittedClassifier || source instanceof FittedSteps ? source : null;
+}
+
+/**
+ * A fitted pipeline (or fitSteps) reported through steps that learn from the
+ * calibration rows: the report refits them, so `fitOn` must be those rows,
+ * unchanged. Checked by their ids and axis and, where the fitted object keeps
+ * its preprocessed calibration rows, by transforming `fitOn` with the fitted
+ * steps: the same rows give the same values bit for bit (the fit transforms
+ * its rows with the state it learned), other rows do not.
+ */
+async function requireCalibrationRows(fitted, fitOn, learned) {
+  const what = fitted instanceof FittedSteps ? "These fitted steps were" : "This pipeline was";
+  const rows = `${fitted.trainIds.length} rows: ${fitted.trainIds.slice(0, 3).join(", ")}${fitted.trainIds.length > 3 ? ", ..." : ""}`;
+  if (!fitOn) {
+    throw new PatworksError(
+      "INVALID_OPTION",
+      `${what} fitted on its calibration rows (${rows}), and ${learned} learns from them: pass those rows as options.fitOn (without it the steps would be refitted on the scans).`,
+    );
+  }
+  checkDataset(fitOn, "fitOn");
+  const same = fitOn.rows === fitted.trainIds.length && fitOn.ids.every((id, i) => id === fitted.trainIds[i]) && sameAxis(fitOn.axis, fitted.axis);
+  if (!same) {
+    throw new PatworksError("INVALID_OPTION", `options.fitOn must be the rows the steps were fitted on (${rows}, in that order, on the same axis).`);
+  }
+  let stored = null;
+  let mine = null;
+  if (fitted instanceof FittedPipeline) {
+    if (!fitted.preprocessor) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    stored = fitted.calibration.X;
+    mine = fitted.preprocessor.transform(fitOn.X, fitOn.rows);
+  } else if (fitted instanceof FittedSteps) {
+    stored = fitted.transformed.X;
+    mine = (await fitted.transform(fitOn)).X;
+  }
+  if (stored && (mine.length !== stored.length || mine.some((v, k) => !Object.is(v, stored[k])))) {
+    throw new PatworksError("INVALID_OPTION", `options.fitOn has the ids of the rows the steps were fitted on (${rows}) but other values.`);
+  }
+}
+
 /**
  * patworks.preprocessing.normalizationReport: what a row normaliser did to
  * each scan, without stopping at the first bad one.
@@ -1397,11 +1439,15 @@ function normalizerSteps(source) {
  *   const report = await pw.normalizationReport([pw.snv()], newScans, { fitOn: calibration });
  *   report.scans;  // [{ originalRow, scanId, bandSet, rawDivisor, divisor, action, needsReview, reason }]
  *
- * `source`: a step, a list of steps or a pipeline (its preprocessing steps);
- * `options.step`: the 0-based position of the normaliser among them
- * (PATworks' 1-based `Step`), needed when there are several; the steps are
- * fitted on `options.fitOn` (default the scans' finite rows) and the scans
- * carried through the steps before it. Normalisers: vectorNormalize,
+ * `source`: a step, a list of steps, a pipeline template, or a fitted
+ * pipeline or fitSteps (their preprocessing steps); `options.step`: the
+ * 0-based position of the normaliser among them (PATworks' 1-based `Step`),
+ * needed when there are several; the steps are fitted on `options.fitOn`
+ * and the scans carried through the steps before it. Unfitted steps default
+ * to the scans' finite rows. A fitted source whose steps up to `step` learn
+ * from the calibration rows (pqn, msc, the column scalers) needs `fitOn`:
+ * those rows, unchanged (checked), so that the report uses the fitted state;
+ * with row-wise steps only, it is not needed. Normalisers: vectorNormalize,
  * rangeNormalize, snv, rnv, msc, emsc, bandNormalize, peakNormalize, subsetSNV,
  * centeredVectorNormalize, pqn and poissonScale({ dimension: "samples" }).
  * `scanIds` (default the dataset's ids), `absDivisorLimits: [low, high]`
@@ -1418,14 +1464,27 @@ export function normalizationReport(...args) {
     onlyOptions("normalizationReport()", options ?? {}, ["step", "fitOn", "scanIds", "absDivisorLimits"]);
     const { step = steps.length === 1 ? 0 : undefined, scanIds = dataset.ids, absDivisorLimits = [0, Infinity] } = options;
     // Default: fitted on the scans' own finite rows (row-wise steps learn nothing from them).
-    const finiteRows = [];
-    for (let i = 0; i < dataset.rows; i++) if (dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols).every(Number.isFinite)) finiteRows.push(i);
-    const fitOn = options.fitOn ?? (finiteRows.length ? dataset.take(finiteRows) : dataset);
     if (!Number.isInteger(step) || step < 0 || step >= steps.length) {
       throw new PatworksError("INVALID_OPTION", `step must name the normaliser by its 0-based position among the ${steps.length} steps (0 to ${steps.length - 1}); got ${shown(step)}.`, {
         id: "patworks:preprocessing:NormalizationStep",
       });
     }
+    // A fitted source: the steps up to `step` that learn from the
+    // calibration rows are refitted on fitOn, which must be those rows.
+    const fitted = fittedSource(source);
+    if (fitted) {
+      let rowwise;
+      try {
+        rowwise = Array.from(engine.rowwiseSteps(engineSteps(steps.slice(0, step + 1))));
+      } catch (error) {
+        throw scalerError(error, "INVALID_STEP", dataset);
+      }
+      const k = rowwise.findIndex((r) => !r);
+      if (k >= 0) await requireCalibrationRows(fitted, options.fitOn, `step ${k} (${steps[k].op})`);
+    }
+    const finiteRows = [];
+    for (let i = 0; i < dataset.rows; i++) if (dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols).every(Number.isFinite)) finiteRows.push(i);
+    const fitOn = options.fitOn ?? (finiteRows.length ? dataset.take(finiteRows) : dataset);
     checkDataset(fitOn, "fitOn");
     if (fitOn.cols !== dataset.cols) {
       throw new PatworksError("AXIS_MISMATCH", `The steps are fitted on ${fitOn.cols} variables; these scans have ${dataset.cols}.`, { id: "patworks:estimator:FeatureMismatch" });
@@ -3137,8 +3196,9 @@ export function preprocess(dataset, steps) {
       prepared.handle?.free();
     }
   };
-  // The wave-7 scaler steps run in the extras module: a promise until it is loaded.
-  return hasScalerSteps(steps) ? viaExtras(run, null, [dataset, steps]) : run(dataset, steps);
+  // The wave-7 scaler steps run in the extras module: with one of them,
+  // always a promise (whether or not that module is loaded yet).
+  return hasScalerSteps(steps) ? new Promise((resolve) => resolve(viaExtras(run, null, [dataset, steps]))) : run(dataset, steps);
 }
 
 /**

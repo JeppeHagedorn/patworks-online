@@ -329,12 +329,22 @@ const cal = window(beer.role("calibration"));
 const test = window(beer.role("test"), [0, 1, 2, 3, 4]);
 check("beer window: 60 variables, 1000-1118 nm", cal.cols === 60 && cal.axis[0] === 1000 && test.rows === 5);
 const plainAxis = (d) => new pw.Dataset({ ...d, axis: Float64Array.from({ length: d.cols }, (_, j) => j) });
+/** The fit and apply datasets with a case's `columns` replaced ({ j: { fit, test } }). */
+const withColumns = (c, [fitOn, apply]) => {
+  if (!c.columns) return [fitOn, apply];
+  const [a, b] = [Float64Array.from(fitOn.X), Float64Array.from(apply.X)];
+  for (const [j, v] of Object.entries(c.columns)) {
+    v.fit.forEach((x, i) => (a[i * fitOn.cols + Number(j)] = x));
+    v.test.forEach((x, i) => (b[i * apply.cols + Number(j)] = x));
+  }
+  return [new pw.Dataset({ ...fitOn, X: a }), new pw.Dataset({ ...apply, X: b })];
+};
 let worstRef = 0;
 {
   let ok = 0;
   for (const c of reference.steps) {
     // Steps that read positions get the beer axis; the others an index axis (no difference for them).
-    const [fitOn, apply] = c.axis ? [cal, test] : [plainAxis(cal), plainAxis(test)];
+    const [fitOn, apply] = withColumns(c, c.axis ? [cal, test] : [plainAxis(cal), plainAxis(test)]);
     const run = await outcome(async () => {
       const fitted = await pw.fitSteps([stepOf(c.step)], fitOn);
       try {
@@ -353,12 +363,15 @@ let worstRef = 0;
   check(`${ok} of ${reference.steps.length} steps within 1e-12 max(1, |value|) (worst ${worstRef.toExponential(2)} of max(1, |value|))`, ok === reference.steps.length);
 }
 {
-  const scans = datasetOf(reference.reportX, "S");
-  const fitOn = plainAxis(cal);
+  // axes "beer": the window's nm axis; "index" or absent: 0..59 (no axis).
+  const scansOn = { beer: datasetOf(reference.reportX, "S", { axis: cal.axis }), index: datasetOf(reference.reportX, "S") };
+  const fitsOn = { beer: cal, index: plainAxis(cal) };
   let ok = 0;
   let worst = 0;
   for (const c of reference.reports) {
-    const options = { fitOn, ...(c.absDivisorLimits ? { absDivisorLimits: c.absDivisorLimits.map((v) => (v === null ? Infinity : v)) } : {}) };
+    const scans = scansOn[c.axes?.scans ?? "index"];
+    const fitOn = fitsOn[c.axes?.fit ?? "index"];
+    const options = { fitOn, step: c.step ?? 0, ...(c.absDivisorLimits ? { absDivisorLimits: c.absDivisorLimits.map((v) => (v === null ? Infinity : v)) } : {}) };
     const run = await outcome(() => pw.normalizationReport(c.steps.map(stepOf), scans, options));
     if (run.error) {
       check(c.name, false, shown(run.error));
@@ -374,6 +387,7 @@ let worstRef = 0;
       d = Math.max(d, worstScaled(Array.from(r.transformed.X.subarray(i * p, (i + 1) * p)), flat(c.Y[i])));
       if (r.scans[i].action !== c.action[i]) problems.push(`action ${i}: ${r.scans[i].action}`);
       if (r.scans[i].needsReview !== c.needsReview[i]) problems.push(`needsReview ${i}: ${r.scans[i].reason}`);
+      if (c.reason[i] !== null && r.scans[i].reason !== c.reason[i]) problems.push(`reason ${i}: "${r.scans[i].reason}"`);
     }
     if (c.bandSetIndices && JSON.stringify(r.bandSets.map((b) => b.indices)) !== JSON.stringify(c.bandSetIndices)) problems.push("band sets");
     if (d === Infinity) problems.push("values");
@@ -383,7 +397,7 @@ let worstRef = 0;
       worst = Math.max(worst, d);
     }
   }
-  check(`${ok} of ${reference.reports.length} reports: divisors, actions, review flags and outputs (worst ${worst.toExponential(2)} of max(1, |value|))`, ok === reference.reports.length);
+  check(`${ok} of ${reference.reports.length} reports: divisors, actions, reasons, review flags and outputs (worst ${worst.toExponential(2)} of max(1, |value|))`, ok === reference.reports.length);
 }
 {
   let ok = 0;
@@ -479,6 +493,59 @@ console.log("\nAPI:");
   check("by default the steps are fitted on the scans' finite rows; the NaN scan is rejected", own.value?.scans[1].action === "reject" && own.value.scans[0].action === "divide", shown(own.error));
   const needStep = await outcome(() => pw.normalizationReport([pw.snv(), pw.pqn()], test, { fitOn: cal }));
   check("several steps need options.step", needStep.error?.code === "INVALID_OPTION", shown(needStep.error));
+}
+{
+  // A fitted pipeline is reported with its fitted state: its learned steps
+  // are refitted on fitOn, which must be its calibration rows.
+  const scans = test.take([0, 1, 2]);
+  const pqnPipe = await pw.pipeline(pw.pqn(), pw.pls({ components: 4 })).fit(cal);
+  const missing = await outcome(() => pw.normalizationReport(pqnPipe, scans));
+  check("a fitted pipeline with PQN needs fitOn (INVALID_OPTION, not a refit on the scans)", missing.error?.code === "INVALID_OPTION" && /fitOn/.test(missing.error.message), shown(missing.error));
+  const fittedPqn = await pw.fitSteps([pw.pqn()], cal);
+  const withCal = await pw.normalizationReport(pqnPipe, scans, { fitOn: cal });
+  const direct = await fittedPqn.transform(scans);
+  const agrees = withCal.scans.every((s, i) => Math.abs(scans.X[i * scans.cols] / s.divisor - direct.X[i * scans.cols]) <= 1e-12 * Math.abs(direct.X[i * scans.cols]));
+  check("with fitOn: the calibration fit's divisors (the fitted PQN's own output)", agrees, withCal.scans.map((s) => s.divisor).join());
+  const viaSteps = await pw.normalizationReport(fittedPqn, scans, { fitOn: cal });
+  check("fitSteps as a source: the same divisors", viaSteps.scans.every((s, i) => s.divisor === withCal.scans[i].divisor));
+  const missingSteps = await outcome(() => pw.normalizationReport(fittedPqn, scans));
+  check("fitSteps with PQN needs fitOn too", missingSteps.error?.code === "INVALID_OPTION", shown(missingSteps.error));
+  const otherRows = await outcome(() => pw.normalizationReport(pqnPipe, scans, { fitOn: cal.take([1, 0, ...Array.from({ length: 38 }, (_, i) => i + 2)]) }));
+  check("fitOn in another order is refused", otherRows.error?.code === "INVALID_OPTION", shown(otherRows.error));
+  const changed = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => (k === 100 ? v * 1.01 : v)) });
+  const otherValues = await outcome(() => pw.normalizationReport(pqnPipe, scans, { fitOn: changed }));
+  check("fitOn with the calibration ids but other values is refused", otherValues.error?.code === "INVALID_OPTION" && /other values/.test(otherValues.error.message), shown(otherValues.error));
+  const later = await pw.pipeline(pw.poissonScale(), pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  const laterMissing = await outcome(() => pw.normalizationReport(later, scans, { step: 1 }));
+  check("a learned step before the normaliser needs fitOn too", laterMissing.error?.code === "INVALID_OPTION", shown(laterMissing.error));
+  const laterOk = await pw.normalizationReport(later, scans, { step: 1, fitOn: cal });
+  const minmax = await pw.fitSteps([pw.poissonScale()], cal);
+  const scaled = await minmax.transform(scans);
+  const row0 = Array.from(scaled.X.subarray(0, scans.cols));
+  const mean = row0.reduce((a, b) => a + b, 0) / row0.length;
+  const sd = Math.sqrt(row0.reduce((a, b) => a + (b - mean) ** 2, 0) / row0.length);
+  check("its divisor is SNV's of the calibration-scaled scan", Math.abs(laterOk.scans[0].divisor - sd) <= 1e-12 * sd, `${laterOk.scans[0].divisor} vs ${sd}`);
+  const rowwise = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  const noFit = await outcome(() => pw.normalizationReport(rowwise, scans));
+  check("row-wise steps only: no fitOn needed", noFit.value?.scans.length === 3, shown(noFit.error));
+  for (const f of [pqnPipe, fittedPqn, later, minmax, rowwise]) f.dispose();
+}
+{
+  // The scans' axis is compared after the steps before the normaliser; the
+  // index axis 0..p-1 is no axis; a real difference is still refused.
+  const cut = cal.window(1050, 1100).axis;
+  const chain = (axis) => [pw.selectRange({ start: 1050, end: 1100 }), pw.bandNormalize({ start: 1060, end: 1080, axis: Array.from(axis) })];
+  const ok = await outcome(() => pw.normalizationReport(chain(cut), test, { step: 1, fitOn: cal }));
+  check("selectRange + bandNormalize with its own axis: compared after the cut", ok.value?.scans.every((s) => s.action === "divide"), shown(ok.error));
+  const shifted = new pw.Dataset({ ...test, axis: Float64Array.from(test.axis, (v) => v + 0.5) });
+  const bad = await outcome(() => pw.normalizationReport(chain(cut), shifted, { step: 1, fitOn: cal }));
+  check("scans on another axis are refused (AXIS_MISMATCH)", bad.error?.code === "AXIS_MISMATCH", shown(bad.error));
+  const indexScans = await outcome(() => pw.normalizationReport([pw.bandNormalize({ start: 1060, end: 1080, axis: Array.from(cal.axis) })], plainAxis(test), { fitOn: plainAxis(cal) }));
+  check("scans with the index axis (no axis) and bandNormalize({ axis }): no mismatch", indexScans.value?.scans.length === 5, shown(indexScans.error));
+  const promised = pw.preprocess(test, [pw.minMaxScale()]);
+  check("preprocess with a scaler step returns a promise once the extras module is loaded", promised instanceof Promise);
+  const refused = pw.preprocess(test, [pw.minMaxScale({ featureRange: [2, 1] })]);
+  check("... and its errors are rejections", refused instanceof Promise && (await outcome(() => refused)).error !== undefined);
 }
 
 // ------------------------------------------------------------ timings
