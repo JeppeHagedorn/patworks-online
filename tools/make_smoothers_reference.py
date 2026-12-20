@@ -30,6 +30,10 @@ from the Rust port, with SciPy's own routines where it has one:
   (stable sort of the distances: ties to the left), tricube weights, a
   weighted least-squares line by numpy lstsq; robustness by bisquare weights
   on 6 median|r|, a window without weight keeping its previous value.
+  Cases on uneven random axes and on beer's evenly spaced axis (nm and
+  index) with an even q. A tie between the two window ends cannot change
+  the fit (the tied point lies at the radius, tricube weight 0); the
+  windows themselves are pinned by a unit test in smoothers.rs.
 - PSplineSmoother (Eilers and Marx 1996): scipy BSpline.design_matrix on
   equally spaced knots, the dense penalty np.diff(I, order), dense solves;
   GCV and leave-one-out CV from the dense hat matrix.
@@ -558,6 +562,19 @@ def main():
     cases.append(case("lowess_spikes_robust3", "numpy lstsq LOWESS with bisquare robustness",
                       {"step": "LOWESSSmoother", "Span": 0.08, "RobustIterations": 3}, spiky,
                       [apply(spiky, lowess(spiky, ax, 0.08, 3), 1e-10 * us, axis=ax)], axis=ax))
+    # Evenly spaced axes (the usual case for spectra) with an even window, so
+    # both window ends are equally far from interior points and the tie rule
+    # decides the window: Span 0.05 on p = 926 gives q = 46. The stable argsort
+    # keeps the left neighbour on a tie, as LOWESSSmoother's `>` comparison does.
+    for it in (0, 2):
+        cases.append(case(f"lowess_beer_nm_even_q_robust{it}", "numpy lstsq LOWESS, beer nm axis, q = 46",
+                          {"step": "LOWESSSmoother", "Span": 0.05, "RobustIterations": it}, Xb,
+                          [apply(Xb, lowess(Xb, AXIS, 0.05, it), 1e-10 * scale, axis=AXIS, ref=ref_b)],
+                          axis=AXIS, ref=ref_b))
+    cases.append(case("lowess_beer_index_even_q", "numpy lstsq LOWESS, index axis, q = 46",
+                      {"step": "LOWESSSmoother", "Span": 0.05}, Xb,
+                      [apply(Xb, lowess(Xb, np.arange(1.0, Xb.shape[1] + 1), 0.05, 0), 1e-10 * scale, ref=ref_b)],
+                      ref=ref_b))
     for lam in (0.0, 10.0, 1e4):
         Z, _ = pspline(U, ax, 25, 3, 2, lam)
         cases.append(case(f"pspline_uneven_lambda{lam:g}", "scipy BSpline design matrix, dense solve",

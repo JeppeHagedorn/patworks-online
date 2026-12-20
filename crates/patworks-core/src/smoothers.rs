@@ -1176,6 +1176,17 @@ fn resolve_width(
     }
 }
 
+/// The `FittedAxis` property: the axis used, or with no axis the variables
+/// 0..p-1 (the port's 0-based convention; PATworks reports 1:p and the fit
+/// uses 1..p internally, where only differences matter).
+fn fitted_axis(axis: &[f64], indexed: bool) -> Value {
+    Value::Array(
+        axis.iter()
+            .map(|v| Value::Number(if indexed { v - 1.0 } else { *v }))
+            .collect(),
+    )
+}
+
 fn require_monotonic(coordinates: &[f64]) -> Result<()> {
     let up = coordinates.windows(2).all(|w| w[1] - w[0] > 0.0);
     let down = coordinates.windows(2).all(|w| w[1] - w[0] < 0.0);
@@ -2277,11 +2288,14 @@ enum State {
     },
     Gaussian {
         axis: Vec<f64>,
+        /// No axis was used: `axis` is PATworks' 1..p (reported as 0..p-1).
+        indexed: bool,
         /// Per output point: first input column and normalised weights.
         rows: Vec<(usize, Vec<f64>)>,
     },
     Lowess {
         axis: Vec<f64>,
+        indexed: bool,
         q: usize,
         starts: Vec<usize>,
         tricube: Vec<f64>,
@@ -2289,6 +2303,7 @@ enum State {
     },
     PSpline {
         axis: Vec<f64>,
+        indexed: bool,
         basis: PSplineBasis,
         lambda: f64,
         solver: PSplineSolver,
@@ -2468,7 +2483,7 @@ impl Smoother {
                 units,
                 axis,
             } => {
-                let (_, coordinates, _) =
+                let (_, coordinates, on_axis) =
                     resolve_width(*sigma, *units, axis.as_deref(), data_axis, p)?;
                 require_monotonic(&coordinates)?;
                 let reach = truncate * sigma;
@@ -2509,13 +2524,14 @@ impl Smoother {
                     .collect();
                 State::Gaussian {
                     axis: coordinates,
+                    indexed: !on_axis,
                     rows,
                 }
             }
             Smoother::LowessSmoother {
                 span, units, axis, ..
             } => {
-                let (_, coordinates, _) =
+                let (_, coordinates, on_axis) =
                     resolve_width(1.0, *units, axis.as_deref(), data_axis, p)?;
                 require_monotonic(&coordinates)?;
                 let q = ((span * p as f64).round().max(2.0) as usize).min(p);
@@ -2549,6 +2565,7 @@ impl Smoother {
                 let smoother = local_linear(&coordinates, &starts, q, &tricube);
                 State::Lowess {
                     axis: coordinates,
+                    indexed: !on_axis,
                     q,
                     starts,
                     tricube,
@@ -2565,8 +2582,9 @@ impl Smoother {
                 units,
                 axis,
             } => {
-                let coordinates = position_axis(*units, axis.as_deref(), data_axis, p)?
-                    .unwrap_or_else(|| (1..=p).map(|j| j as f64).collect());
+                let on_axis = position_axis(*units, axis.as_deref(), data_axis, p)?;
+                let indexed = on_axis.is_none();
+                let coordinates = on_axis.unwrap_or_else(|| (1..=p).map(|j| j as f64).collect());
                 let basis = pspline_basis(&coordinates, *num_knots, *degree, *order)?;
                 let fitted_lambda = match lambda {
                     SmoothingLambda::Fixed(v) => Some(*v),
@@ -2600,6 +2618,7 @@ impl Smoother {
                 };
                 State::PSpline {
                     axis: coordinates,
+                    indexed,
                     basis,
                     lambda: lambda_value,
                     solver,
@@ -3235,6 +3254,7 @@ impl FittedSmoother {
             starts,
             tricube,
             smoother,
+            ..
         } = &self.state
         else {
             unreachable!()
@@ -3462,18 +3482,23 @@ impl FittedSmoother {
             State::Snip { half_width } | State::TopHat { half_width } => {
                 m.push(("FittedHalfWidth", n(*half_width as f64)))
             }
-            State::Gaussian { axis, .. } => m.push(("FittedAxis", list(axis))),
-            State::Lowess { axis, q, .. } => {
-                m.push(("FittedAxis", list(axis)));
+            State::Gaussian { axis, indexed, .. } => {
+                m.push(("FittedAxis", fitted_axis(axis, *indexed)))
+            }
+            State::Lowess {
+                axis, indexed, q, ..
+            } => {
+                m.push(("FittedAxis", fitted_axis(axis, *indexed)));
                 m.push(("NumNeighbors", n(*q as f64)));
             }
             State::PSpline {
                 axis,
+                indexed,
                 basis,
                 lambda,
                 ..
             } => {
-                m.push(("FittedAxis", list(axis)));
+                m.push(("FittedAxis", fitted_axis(axis, *indexed)));
                 m.push(("NumBasis", n(basis.num_basis as f64)));
                 m.push(("FittedLambda", n(*lambda)));
             }
@@ -3813,6 +3838,52 @@ mod tests {
                 if j + d < n {
                     assert!((band[j][d] - e[j + d]).abs() < 1e-12);
                 }
+            }
+        }
+    }
+
+    /// LOWESSSmoother's window slide moves right only while the left end is
+    /// strictly farther than the next point on the right (`>`), so on an
+    /// evenly spaced axis with an even q a tie keeps the left neighbour
+    /// (PATworks: `first = 3` for i = 5, q = 4, 0-based). The transform cannot
+    /// show the rule: the tied point lies at the window's radius, whose
+    /// tricube weight is 0, so either choice gives the same fit. Hence a test
+    /// on the windows themselves.
+    #[test]
+    fn lowess_ties_keep_the_left_neighbour() {
+        let x = row(&(0..12).map(|i| (i as f64).sin()).collect::<Vec<_>>());
+        // Span 4/12 gives q = 4.
+        let fitted = step(r#"{"step":"LOWESSSmoother","Span":0.3333333333333333}"#)
+            .fit(&x, None, None)
+            .unwrap();
+        let State::Lowess { q, starts, .. } = &fitted.state else {
+            panic!("not a LOWESS state")
+        };
+        assert_eq!(*q, 4);
+        assert_eq!(starts, &vec![0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8]);
+    }
+
+    /// With no axis, FittedAxis lists the variables 0-based (PATworks: 1:p);
+    /// with an axis it is that axis.
+    #[test]
+    fn fitted_axis_is_zero_based_without_an_axis() {
+        let x = row(&(0..10).map(|i| (i as f64 * 0.7).cos()).collect::<Vec<_>>());
+        let zero_based: Vec<f64> = (0..10).map(|j| j as f64).collect();
+        let axis: Vec<f64> = (0..10).map(|j| 1000.0 + 2.0 * j as f64).collect();
+        for json in [
+            r#"{"step":"GaussianSmoother","Sigma":1}"#,
+            r#"{"step":"LOWESSSmoother","Span":0.5}"#,
+            r#"{"step":"PSplineSmoother","NumKnots":5,"Lambda":1}"#,
+        ] {
+            let s = step(json);
+            for (data_axis, expected) in [(None, &zero_based), (Some(&axis[..]), &axis)] {
+                let fitted = s.fit(&x, None, data_axis).unwrap();
+                let got = fitted
+                    .properties()
+                    .get_ci("FittedAxis")
+                    .and_then(Value::as_f64_vec)
+                    .unwrap();
+                assert_eq!(&got, expected, "{json}");
             }
         }
     }
