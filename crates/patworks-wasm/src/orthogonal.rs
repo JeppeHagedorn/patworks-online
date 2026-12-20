@@ -9,6 +9,7 @@ use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::orthogonal::{Filter, FittedFilter};
 use patworks_core::supervised_pipeline::{cross_validate_chain_grouped, Chain};
+use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
 
 fn parse(json: &str) -> Result<Value, JsError> {
@@ -19,6 +20,55 @@ fn axis_of(axis: &[f64]) -> Option<&[f64]> {
     (!axis.is_empty()).then_some(axis)
 }
 
+/// The nuisance matrices passed beside a chain's JSON: `data` holds them
+/// one after another (row-major), `shapes` their rows and columns in pairs.
+/// A step option `{"$matrix": k}` takes the k-th. Passed as numbers, not as
+/// JSON, so a block of spectra costs its own size here and no more.
+fn nuisance_of(data: Vec<f64>, shapes: &[u32]) -> Result<Vec<Option<Mat>>, JsError> {
+    if !shapes.len().is_multiple_of(2) {
+        return Err(js_error(core::Error::new(
+            "patworks:arguments:Size",
+            "Nuisance shapes come in (rows, cols) pairs.",
+        )));
+    }
+    // One matrix (the usual case): its values, not a copy of them.
+    if let [rows, cols] = *shapes {
+        return Mat::new(rows as usize, cols as usize, data)
+            .map(|m| vec![Some(m)])
+            .map_err(js_error);
+    }
+    let mut out = Vec::with_capacity(shapes.len() / 2);
+    let mut at = 0usize;
+    for pair in shapes.chunks(2) {
+        let (rows, cols) = (pair[0] as usize, pair[1] as usize);
+        let len = rows
+            .checked_mul(cols)
+            .filter(|n| at + n <= data.len())
+            .ok_or_else(|| {
+                js_error(core::Error::new(
+                    "patworks:arguments:Size",
+                    "The nuisance matrices hold fewer values than their shapes.",
+                ))
+            })?;
+        out.push(Some(
+            Mat::new(rows, cols, data[at..at + len].to_vec()).map_err(js_error)?,
+        ));
+        at += len;
+    }
+    if at != data.len() {
+        return Err(js_error(core::Error::new(
+            "patworks:arguments:Size",
+            "The nuisance matrices hold more values than their shapes.",
+        )));
+    }
+    Ok(out)
+}
+
+fn chain_of(steps_json: &str, nuisance: Vec<f64>, shapes: &[u32]) -> Result<Chain, JsError> {
+    let mut matrices = nuisance_of(nuisance, shapes)?;
+    Chain::from_json_with(&parse(steps_json)?, &mut matrices).map_err(js_error)
+}
+
 /// Group codes, one per row; an empty array is "no groups".
 fn groups_of(groups: &[u32]) -> Option<Vec<usize>> {
     (!groups.is_empty()).then(|| groups.iter().map(|g| *g as usize).collect())
@@ -26,8 +76,10 @@ fn groups_of(groups: &[u32]) -> Option<Vec<usize>> {
 
 #[wasm_bindgen]
 impl SupervisedPreprocessor {
-    /// `fit` with a group code per row (`groups`, empty for none): the
-    /// fitted rows' groups for GLSW `Mode="grouped"` without `XExternal`.
+    /// `fit` with a group code per row (`groups`, empty for none: the
+    /// fitted rows' groups for GLSW `Mode="grouped"` without `XExternal`)
+    /// and the filters' nuisance matrices (`nuisance`, `shapes`: see
+    /// `nuisance_of`).
     #[wasm_bindgen(js_name = fitGrouped)]
     #[allow(clippy::too_many_arguments)]
     pub fn fit_grouped(
@@ -38,8 +90,10 @@ impl SupervisedPreprocessor {
         cols: f64,
         axis: &[f64],
         groups: &[u32],
+        nuisance: Vec<f64>,
+        shapes: &[u32],
     ) -> Result<SupervisedPreprocessor, JsError> {
-        let chain = Chain::from_json(&parse(steps_json)?).map_err(js_error)?;
+        let chain = chain_of(steps_json, nuisance, shapes)?;
         let codes = groups_of(groups);
         let (fitted, out) = chain
             .fit_transform_grouped(
@@ -53,6 +107,28 @@ impl SupervisedPreprocessor {
             fitted,
             transformed: out.data,
         })
+    }
+
+    /// The orthogonal filters' warnings only, as JSON `[{kind, id,
+    /// message}]` (what a fit reads; `filters` builds every property).
+    #[wasm_bindgen(getter, js_name = filterWarnings)]
+    pub fn filter_warnings(&self) -> String {
+        Value::Array(
+            self.fitted
+                .filters
+                .iter()
+                .flat_map(|f| {
+                    f.fitted.warnings.iter().map(|w| {
+                        Value::Object(vec![
+                            ("kind".to_string(), Value::String(f.fitted.kind.to_string())),
+                            ("id".to_string(), Value::String(w.id.to_string())),
+                            ("message".to_string(), Value::String(w.message.clone())),
+                        ])
+                    })
+                })
+                .collect(),
+        )
+        .to_json()
     }
 
     /// What every orthogonal filter learned, as JSON: inputColumns and the
@@ -84,7 +160,8 @@ impl SupervisedPreprocessor {
 
 /// Cross-validate a chain followed by `model` ("pls", "pcr" or "mlr"), as
 /// `crossValidateChain`, with a group code per row (`groups`, empty for
-/// none): each fold's filters see the codes of its training rows only.
+/// none: each fold's filters see the codes of its training rows only) and
+/// the filters' nuisance matrices (`nuisance`, `shapes`), whole in every fold.
 #[wasm_bindgen(js_name = crossValidateChainGrouped)]
 #[allow(clippy::too_many_arguments)]
 pub fn cross_validate_chain_grouped_binding(
@@ -96,6 +173,8 @@ pub fn cross_validate_chain_grouped_binding(
     cols: f64,
     axis: &[f64],
     groups: &[u32],
+    nuisance: Vec<f64>,
+    shapes: &[u32],
     fold_ids: &[u32],
     max_components: f64,
     fit_intercept: bool,
@@ -113,7 +192,7 @@ pub fn cross_validate_chain_grouped_binding(
         }
     };
     let max_components = whole("max_components", max_components, 1)?;
-    let chain = Chain::from_json(&parse(steps_json)?).map_err(js_error)?;
+    let chain = chain_of(steps_json, nuisance, shapes)?;
     let ids: Vec<usize> = fold_ids.iter().map(|id| *id as usize).collect();
     let codes = groups_of(groups);
     cross_validate_chain_grouped(

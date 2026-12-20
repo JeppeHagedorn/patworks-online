@@ -62,7 +62,10 @@ Data:
    i mod 5), PLS1 by NIPALS with 1-6 LV: every filter refitted on the
    training rows of each fold (with their responses only), applied to the
    held-out rows.
-4. Replicates for GLSW grouped by the rows' own groups: 16 samples x 3
+4. Exactly rank-3 spectra on an offset (low_rank_case): Wold OSC where the
+   1e-12 floor of the generalised inverse decides which singular values are
+   kept.
+5. Replicates for GLSW grouped by the rows' own groups: 16 samples x 3
    replicates, 60 variables, replicate variation along two fixed shapes;
    cross-validated with the samples' groups kept together.
 
@@ -337,6 +340,33 @@ def replicates():
     return np.array(rows), np.array(y), labels
 
 
+def low_rank_case():
+    """Exactly rank-3 spectra on an offset of 200: rounding of the offset
+    leaves centred singular values near 1e-13 s_1, between max(n, p) eps and
+    the 1e-12 floor of Wold's generalised inverse, which drops them. Stored:
+    the filtered spectra and the weights, one row per component."""
+    n, p, k = 30, 40, 3
+    i = np.arange(1, n + 1, dtype=float)
+    grid = np.linspace(0, 1, p)
+    C = np.column_stack([1 + 0.5 * np.sin(0.7 * i * (j + 1)) for j in range(k)])
+    S = np.vstack([np.exp(-((grid - c) / 0.1) ** 2) for c in np.linspace(0.2, 0.8, k)])
+    X = C @ S + 200.0
+    y = C[:, 0] + 0.1 * C[:, 1]
+    s = np.linalg.svd(X - X.mean(0), compute_uv=False)
+    ratios = s / s[0]
+    tail = ratios[k:]
+    # The case binds the floor: a tail value between the two cutoffs, none near either.
+    assert tail[0] > 10 * max(n, p) * EPS and tail.max() < 0.5e-12, ratios[:6]
+    fitted = osc(X, y[:, None], 2)
+    return {"X": encode(X), "y": encode(y), "step": {"step": "OSC", "NumComponents": 2},
+            "singularRatios": encode(ratios[:6]), "transformed": encode(fitted.transform(X)),
+            # The floor shows in the weights (w = X^+ t*): kept, the tail adds
+            # parts along directions X maps to nearly nothing, which leave the
+            # scores X w, and so the filtered spectra, as they are.
+            "weights": encode(fitted.W.T),
+            "numIterations": fitted.info["iterations"]}
+
+
 # ------------------------------------------------------------------ cases
 
 def main():
@@ -357,6 +387,9 @@ def main():
     target = np.vstack([warm(Xc[[i]], np.array([t])) for i, t in zip(chosen, target_taus)])
     test_tau = np.sin(1.7 * np.arange(1, 21))
     Xt_warm = warm(Xt, test_tau)
+    # The external spectra plus C40 at tau = 1/2 alone: a group of one row.
+    external_plus = np.vstack([external, warm(Xc[[39]], np.array([0.5]))])
+    ext_labels_plus = ext_labels + ["C40"]
 
     def stored(fitted, extra=None):
         out = {"testFirst": encode(fitted.transform(Xt[:1])[0]),
@@ -401,6 +434,27 @@ def main():
         ("glsw_single_3", {"step": "GLSW", "NumComponents": 3, "XExternal": "external"},
          lambda: glsw(Xc, components=3, external=external)),
         ("glsw_calibration", {"step": "GLSW", "Alpha": 0.1}, lambda: glsw(Xc, alpha=0.1)),
+        # Center=false: second moments about zero, divisor n (single, paired)
+        # or n_g per group with every group kept (grouped); absolute
+        # variances so that the divisor shows.
+        ("glsw_single_uncentred", {"step": "GLSW", "Alpha": 0.05, "Center": False, "Normalization": "covariance",
+                                   "XExternal": "external"},
+         lambda: glsw(Xc, alpha=0.05, relative=False, center=False, external=external)),
+        ("glsw_paired_uncentred", {"step": "GLSW", "Mode": "paired", "Alpha": 0.05, "Center": False,
+                                   "Normalization": "covariance", "XExternal": "target", "XReference": "reference"},
+         lambda: glsw(Xc, alpha=0.05, mode="paired", relative=False, center=False, external=target,
+                      reference=reference)),
+        ("glsw_grouped_uncentred", {"step": "GLSW", "Mode": "grouped", "Alpha": 0.05, "Center": False,
+                                    "Normalization": "covariance", "XExternal": "externalPlus",
+                                    "ExternalSampleIDs": "externalLabelsPlus"},
+         lambda: glsw(Xc, alpha=0.05, mode="grouped", relative=False, center=False, external=external_plus,
+                      labels=ext_labels_plus)),
+        # Centred, with a group of one row: dropped, and not counted in the
+        # average of the group covariances (visible in absolute variances).
+        ("glsw_grouped_singleton", {"step": "GLSW", "Mode": "grouped", "Alpha": 0.05, "Normalization": "covariance",
+                                    "XExternal": "externalPlus", "ExternalSampleIDs": "externalLabelsPlus"},
+         lambda: glsw(Xc, alpha=0.05, mode="grouped", relative=False, external=external_plus,
+                      labels=ext_labels_plus)),
     ]
     pls_rows = {}
     for name, step, run in nuisance_specs:
@@ -476,8 +530,10 @@ def main():
         "temperature": {"shapes": encode(np.vstack([a, b, c])), "chosen": chosen, "taus": encode(taus),
                         "targetTaus": encode(target_taus),
                         "testTaus": encode(test_tau), "plainRMSEP": plain},
+        "singleton": {"row": 39, "tau": 0.5},
         "replicates": {"X": encode(Xr), "y": encode(yr), "groups": labels,
                        "folds": encode(rep_folds)},
+        "lowRank": low_rank_case(),
         "filters": filters,
         "crossValidations": cvs,
     }

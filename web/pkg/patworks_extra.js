@@ -379,7 +379,8 @@ export function alignMeasurements(text, scan_time, exposure_start, exposure_end,
 /**
  * Cross-validate a chain followed by `model` ("pls", "pcr" or "mlr"), as
  * `crossValidateChain`, with a group code per row (`groups`, empty for
- * none): each fold's filters see the codes of its training rows only.
+ * none: each fold's filters see the codes of its training rows only) and
+ * the filters' nuisance matrices (`nuisance`, `shapes`), whole in every fold.
  * @param {string} steps_json
  * @param {string} model
  * @param {Float64Array} x
@@ -388,13 +389,15 @@ export function alignMeasurements(text, scan_time, exposure_start, exposure_end,
  * @param {number} cols
  * @param {Float64Array} axis
  * @param {Uint32Array} groups
+ * @param {Float64Array} nuisance
+ * @param {Uint32Array} shapes
  * @param {Uint32Array} fold_ids
  * @param {number} max_components
  * @param {boolean} fit_intercept
  * @param {boolean} scale
  * @returns {CvOutput}
  */
-export function crossValidateChainGrouped(steps_json, model, x, y, rows, cols, axis, groups, fold_ids, max_components, fit_intercept, scale) {
+export function crossValidateChainGrouped(steps_json, model, x, y, rows, cols, axis, groups, nuisance, shapes, fold_ids, max_components, fit_intercept, scale) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
@@ -409,9 +412,13 @@ export function crossValidateChainGrouped(steps_json, model, x, y, rows, cols, a
         const len4 = WASM_VECTOR_LEN;
         const ptr5 = passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
         const len5 = WASM_VECTOR_LEN;
-        const ptr6 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
+        const ptr6 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_1);
         const len6 = WASM_VECTOR_LEN;
-        wasm.crossValidateChainGrouped(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, rows, cols, ptr4, len4, ptr5, len5, ptr6, len6, max_components, fit_intercept, scale);
+        const ptr7 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_1);
+        const len7 = WASM_VECTOR_LEN;
+        const ptr8 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
+        const len8 = WASM_VECTOR_LEN;
+        wasm.crossValidateChainGrouped(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, rows, cols, ptr4, len4, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, max_components, fit_intercept, scale);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -4838,8 +4845,10 @@ export class SupervisedPreprocessor {
         wasm.__wbg_supervisedpreprocessor_free(ptr, 0);
     }
     /**
-     * `fit` with a group code per row (`groups`, empty for none): the
-     * fitted rows' groups for GLSW `Mode="grouped"` without `XExternal`.
+     * `fit` with a group code per row (`groups`, empty for none: the
+     * fitted rows' groups for GLSW `Mode="grouped"` without `XExternal`)
+     * and the filters' nuisance matrices (`nuisance`, `shapes`: see
+     * `nuisance_of`).
      * @param {string} steps_json
      * @param {Float64Array} x
      * @param {Float64Array} y
@@ -4847,9 +4856,11 @@ export class SupervisedPreprocessor {
      * @param {number} cols
      * @param {Float64Array} axis
      * @param {Uint32Array} groups
+     * @param {Float64Array} nuisance
+     * @param {Uint32Array} shapes
      * @returns {SupervisedPreprocessor}
      */
-    static fitGrouped(steps_json, x, y, rows, cols, axis, groups) {
+    static fitGrouped(steps_json, x, y, rows, cols, axis, groups, nuisance, shapes) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
@@ -4862,7 +4873,11 @@ export class SupervisedPreprocessor {
             const len3 = WASM_VECTOR_LEN;
             const ptr4 = passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
             const len4 = WASM_VECTOR_LEN;
-            wasm.supervisedpreprocessor_fitGrouped(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4);
+            const ptr5 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_1);
+            const len5 = WASM_VECTOR_LEN;
+            const ptr6 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_1);
+            const len6 = WASM_VECTOR_LEN;
+            wasm.supervisedpreprocessor_fitGrouped(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -4872,6 +4887,27 @@ export class SupervisedPreprocessor {
             return SupervisedPreprocessor.__wrap(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The orthogonal filters' warnings only, as JSON `[{kind, id,
+     * message}]` (what a fit reads; `filters` builds every property).
+     * @returns {string}
+     */
+    get filterWarnings() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.supervisedpreprocessor_filterWarnings(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
         }
     }
     /**

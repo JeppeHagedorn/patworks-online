@@ -32,6 +32,9 @@
 //!   (`TooManyComponents`); PATworks fits it and then fails in `transform`
 //!   (an index beyond its weights).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::{dot, norm, Mat};
@@ -134,9 +137,9 @@ pub struct Glsw {
     /// Most directions used; `None` is PATworks' `Inf` (all).
     pub components: Option<usize>,
     pub apply_mean: bool,
-    pub external: Option<Mat>,
+    pub external: Option<Rc<Mat>>,
     pub external_ids: Option<Vec<Label>>,
-    pub reference: Option<Mat>,
+    pub reference: Option<Rc<Mat>>,
 }
 
 /// One of the five filters with its options.
@@ -156,7 +159,7 @@ pub enum Filter {
     },
     Epo {
         components: usize,
-        external: Option<Mat>,
+        external: Option<Rc<Mat>>,
         external_ids: Option<Vec<Label>>,
     },
     Glsw(Glsw),
@@ -167,6 +170,9 @@ pub enum Filter {
 struct Reader<'a> {
     value: &'a Value,
     step: &'static str,
+    /// Nuisance matrices passed beside the JSON (`{"$matrix": k}` takes the
+    /// k-th), so that large spectra never travel as JSON numbers.
+    matrices: RefCell<&'a mut Vec<Option<Mat>>>,
 }
 
 /// `a, b, c` with each item between `quote`s (a plain loop: `join` would
@@ -260,9 +266,10 @@ impl Reader<'_> {
             })
     }
 
-    /// A matrix of finite numbers: rows of equal length, or one flat row.
+    /// A matrix of finite numbers: rows of equal length, or one flat row;
+    /// or `{"$matrix": k}`, the k-th matrix passed beside the JSON.
     /// `[]` is a 0 x 0 matrix (given, but empty).
-    fn matrix(&self, key: &str) -> Result<Option<Mat>> {
+    fn matrix(&self, key: &str) -> Result<Option<Rc<Mat>>> {
         let Some(v) = self.get(key) else {
             return Ok(None);
         };
@@ -272,6 +279,23 @@ impl Reader<'_> {
                 self.step
             ))
         };
+        if let Some(slot) = v.get_ci("$matrix") {
+            let k = slot
+                .as_f64()
+                .filter(|k| k.fract() == 0.0 && *k >= 0.0)
+                .ok_or_else(bad)? as usize;
+            let mut matrices = self.matrices.borrow_mut();
+            let taken = matrices.get_mut(k).and_then(Option::take).ok_or_else(|| {
+                option_error(format!(
+                    "{}: {key} names nuisance matrix {k}, which was not passed (or is used twice).",
+                    self.step
+                ))
+            })?;
+            if taken.data.iter().any(|x| !x.is_finite()) {
+                return Err(bad());
+            }
+            return Ok(Some(Rc::new(taken)));
+        }
         let items = v.as_array().ok_or_else(bad)?;
         let (rows, cols, data) = if items.iter().all(|x| matches!(x, Value::Number(_))) {
             if items.is_empty() {
@@ -288,7 +312,22 @@ impl Reader<'_> {
         if data.iter().any(|x| !x.is_finite()) {
             return Err(bad());
         }
-        Mat::new(rows, cols, data).map(Some).map_err(|_| bad())
+        Mat::new(rows, cols, data)
+            .map(|m| Some(Rc::new(m)))
+            .map_err(|_| bad())
+    }
+
+    /// GLSW's nuisance blocks go through `patworks.internal.matrix`, whose
+    /// arguments block has `mustBeNonempty`: given but empty is refused.
+    fn nonempty_matrix(&self, key: &str) -> Result<Option<Rc<Mat>>> {
+        let m = self.matrix(key)?;
+        if m.as_ref().is_some_and(|m| m.rows == 0 || m.cols == 0) {
+            return Err(option_error(format!(
+                "{}: {key} must be nonempty (mustBeNonempty).",
+                self.step
+            )));
+        }
+        Ok(m)
     }
 
     /// One label per row: numbers, text or null (missing). A single value
@@ -319,7 +358,7 @@ impl Reader<'_> {
     }
 }
 
-fn matrix_json(m: &Option<Mat>) -> Value {
+fn matrix_json(m: &Option<Rc<Mat>>) -> Value {
     match m {
         None => Value::Null,
         Some(m) => Value::Array(
@@ -341,9 +380,19 @@ impl Filter {
     /// option names (any case) and its fit metadata `XExternal`,
     /// `ExternalSampleIDs` and `XReference` as options.
     pub fn from_json(value: &Value) -> Result<Filter> {
+        Filter::from_json_with(value, &mut Vec::new())
+    }
+
+    /// [`Filter::from_json`] with nuisance matrices passed beside the JSON:
+    /// an option `{"$matrix": k}` takes (moves out) `matrices[k]`.
+    pub fn from_json_with(value: &Value, matrices: &mut Vec<Option<Mat>>) -> Result<Filter> {
         let step =
             filter_name(value).ok_or_else(|| option_error("Not an orthogonal filter step."))?;
-        let r = Reader { value, step };
+        let r = Reader {
+            value,
+            step,
+            matrices: RefCell::new(matrices),
+        };
         match step {
             "OSC" => {
                 r.only(&["NumComponents", "Method", "MaxIterations", "Tolerance"])?;
@@ -450,9 +499,9 @@ impl Filter {
                     center: r.flag("Center", true)?,
                     components,
                     apply_mean,
-                    external: r.matrix("XExternal")?,
+                    external: r.nonempty_matrix("XExternal")?,
                     external_ids: r.labels("ExternalSampleIDs")?,
-                    reference: r.matrix("XReference")?,
+                    reference: r.nonempty_matrix("XReference")?,
                 }))
             }
         }
@@ -533,7 +582,7 @@ impl Filter {
     /// step (PATworks' `Selector.transformMetadata` cuts `XExternal`, and
     /// the port also `XReference`, so paired GLSW works after a selection).
     pub fn select_columns(&mut self, width: usize, positions: &[usize]) {
-        let cut = |m: &mut Option<Mat>| {
+        let cut = |m: &mut Option<Rc<Mat>>| {
             if let Some(x) = m {
                 if x.cols == width && x.rows > 0 {
                     let mut data = Vec::with_capacity(x.rows * positions.len());
@@ -541,11 +590,11 @@ impl Filter {
                         let row = x.row(i);
                         data.extend(positions.iter().map(|&j| row[j]));
                     }
-                    *x = Mat {
+                    *x = Rc::new(Mat {
                         rows: x.rows,
                         cols: positions.len(),
                         data,
-                    };
+                    });
                 }
             }
         };
@@ -591,7 +640,7 @@ impl Filter {
                 components,
                 external,
                 external_ids,
-            } => fit_epo(x, *components, external.as_ref(), external_ids.as_deref()),
+            } => fit_epo(x, *components, external.as_deref(), external_ids.as_deref()),
             Filter::Glsw(g) => fit_glsw(x, g, groups),
         }
     }
@@ -1172,7 +1221,23 @@ fn fearn(x: &Mat, y: &Mat, components: usize, fitted: &mut FittedFilter) -> Resu
             ),
         ));
     }
-    let mut weights = leading(&z, components).0;
+    let (mut weights, values) = leading(&z, components);
+    // Beyond the rank of Z (at most n - 1 - rank(Y) for centred X) MATLAB's
+    // svd returns arbitrary orthonormal directions, which PATworks would
+    // remove; the port refuses (its SVD returns zero vectors there). Rank as
+    // MATLAB's rank(): singular values above max(n, p) eps(s_1). An all-zero
+    // Z (zero X) is left to the ZeroNorm checks below, as in PATworks.
+    let s_max = values.first().copied().unwrap_or(0.0);
+    let tolerance = z.rows.max(z.cols) as f64 * matlab_eps(s_max);
+    let rank = values.iter().filter(|v| **v > tolerance).count();
+    if s_max > 0.0 && rank < components {
+        return Err(Error::new(
+            TOO_MANY,
+            format!(
+                "Method=\"fearn\" finds {rank} directions in X with its part along X'Y removed (the rank of Z); {components} components were asked for."
+            ),
+        ));
+    }
     for w in &mut weights {
         let length = norm(w);
         if length.abs() <= 1e-8 {
@@ -1346,14 +1411,22 @@ fn fit_direct(x: &Mat, y: &Mat, components: usize) -> Result<FittedFilter> {
     Ok(fitted)
 }
 
-/// Group codes of labels in order of first appearance; `Missing` labels
-/// form one group (NumPy's `unique` coalesces NaN, as PATworks' EPO does).
-fn group_codes(labels: &[Label]) -> (Vec<usize>, usize) {
+/// Group codes of labels in order of first appearance. With
+/// `merge_missing` the `Missing` labels form one group (numeric IDs: EPO's
+/// `groupIdentifiers` coalesces NaN, as NumPy's `unique` does); without, each
+/// is a group of its own (text IDs: MATLAB's `unique` keeps every
+/// `<missing>` apart).
+fn group_codes(labels: &[Label], merge_missing: bool) -> (Vec<usize>, usize) {
     let mut seen: Vec<&Label> = Vec::new();
     let codes = labels
         .iter()
         .map(|l| {
-            seen.iter().position(|s| *s == l).unwrap_or_else(|| {
+            let known = if *l == Label::Missing && !merge_missing {
+                None
+            } else {
+                seen.iter().position(|s| *s == l)
+            };
+            known.unwrap_or_else(|| {
                 seen.push(l);
                 seen.len() - 1
             })
@@ -1418,11 +1491,18 @@ fn fit_epo(
                     "ExternalSampleIDs must contain one identifier per external row.",
                 ));
             }
-            let (codes, count) = group_codes(ids);
-            // warnSingletonGroups compares unique(ids) with numel(ids):
-            // missing labels count apart there (MATLAB's unique), not here.
-            let distinct_missing = ids.iter().filter(|l| **l == Label::Missing).count();
-            let unique_matlab = count + distinct_missing.saturating_sub(1);
+            // Numeric IDs (or none but missing ones) coalesce NaN; text IDs
+            // keep each missing label apart (EPO.m groupIdentifiers).
+            let numeric = !ids.iter().any(|l| matches!(l, Label::Text(_)));
+            let (codes, count) = group_codes(ids, numeric);
+            // warnSingletonGroups compares unique(ids) with numel(ids), and
+            // MATLAB's unique keeps every missing label apart.
+            let missing = ids.iter().filter(|l| **l == Label::Missing).count();
+            let unique_matlab = if numeric {
+                count + missing.saturating_sub(1)
+            } else {
+                count
+            };
             if unique_matlab == ids.len() {
                 fitted.warnings.push(singleton_warning("EPO"));
             }
@@ -1477,7 +1557,7 @@ fn fit_glsw(x: &Mat, g: &Glsw, groups: Option<&[usize]>) -> Result<FittedFilter>
         },
     );
     let has_external = g.external.is_some();
-    let mut nuisance = g.external.clone().unwrap_or_else(|| x.clone());
+    let mut nuisance = g.external.as_deref().cloned().unwrap_or_else(|| x.clone());
     if nuisance.cols != x.cols {
         return Err(Error::new(
             EXTERNAL_WIDTH,
@@ -1576,7 +1656,7 @@ fn grouped_variation(
                 "SampleIDs must contain one nonmissing identifier per nuisance row.",
             ));
         }
-        group_codes(ids).0
+        group_codes(ids, true).0
     } else {
         let codes = groups.ok_or_else(group_ids_required)?;
         if codes.len() != block.rows {

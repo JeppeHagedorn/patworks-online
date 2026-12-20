@@ -435,6 +435,20 @@ fn selections_of(fitted: &FittedPreprocessing, width: usize, into: &mut Selectio
     }
 }
 
+/// Sum of squares of `x` about its column means.
+fn centred_squares(x: &Mat) -> f64 {
+    let mean = x.column_means();
+    (0..x.rows)
+        .map(|i| {
+            x.row(i)
+                .iter()
+                .zip(&mean)
+                .map(|(v, m)| (v - m) * (v - m))
+                .sum::<f64>()
+        })
+        .sum()
+}
+
 /// Group codes of the rows, checked against the row count.
 fn check_groups(groups: Option<&[usize]>, rows: usize) -> Result<()> {
     match groups {
@@ -452,6 +466,12 @@ fn check_groups(groups: Option<&[usize]>, rows: usize) -> Result<()> {
 impl Chain {
     /// A JSON array of step objects: preprocessing steps and selectors.
     pub fn from_json(value: &Value) -> Result<Chain> {
+        Chain::from_json_with(value, &mut Vec::new())
+    }
+
+    /// [`Chain::from_json`] with the filters' nuisance matrices passed beside
+    /// the JSON (see `Filter::from_json_with`).
+    pub fn from_json_with(value: &Value, matrices: &mut Vec<Option<Mat>>) -> Result<Chain> {
         let items = value.as_array().ok_or_else(|| {
             Error::new(
                 "patworks:preprocessing:InvalidOption",
@@ -471,7 +491,7 @@ impl Chain {
                 }
                 chain
                     .items
-                    .push(ChainItem::Filter(Filter::from_json(item)?));
+                    .push(ChainItem::Filter(Filter::from_json_with(item, matrices)?));
             } else if selector_name(item).is_some() {
                 if !pending.is_empty() {
                     chain
@@ -576,6 +596,21 @@ impl Chain {
                             format!(
                                 "{} gave NaN or infinite values in row {i} (0-based).",
                                 filter.name()
+                            ),
+                        ));
+                    }
+                    // A filter that leaves only rounding noise (all the
+                    // variation removed: too many components for these rows)
+                    // would let the model fit that noise: predictions of
+                    // 1e14. Refused (a port addition; PATworks has no guard).
+                    let (before, after) = (centred_squares(input), centred_squares(&out));
+                    if before > 0.0 && after <= 1e-20 * before {
+                        return Err(Error::new(
+                            "patworks:preprocessing:NoVariationLeft",
+                            format!(
+                                "{} removed all the variation of the {} rows it was fitted on (retained {after:.1e} of {before:.1e}); a model after it would fit rounding noise. Use fewer components or more rows.",
+                                filter.name(),
+                                input.rows
                             ),
                         ));
                     }

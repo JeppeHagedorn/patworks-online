@@ -216,8 +216,10 @@ const glsw = await rmsep([pw.glsw({ mode: "grouped", xExternal: external, extern
 print(`warm test beers: plain ${plain.rmse}, EPO ${epo.rmse}, GLSW grouped ${glsw.rmse} (4-LV PLS RMSEP, % Plato)`);
 const [e] = epo.fitted.filters, [g] = glsw.fitted.filters;
 print(`EPO removed ${e.numRemoved} directions; GLSW shrank ${g.numRemoved}, by ${Array.from(g.attenuations, (v) => v.toFixed(4)).join(", ")}`);
-// The steps carry their nuisance spectra: describe() records them, so the recipe refits alike
-print(`describe(): ${JSON.stringify(pw.pipeline(pw.epo({ xExternal: external, externalSampleIDs: labels }), pw.pls({ components: 4 })).describe()[0], (k, v) => (k === "XExternal" ? `${v.length} spectra` : v))}`);
+// The steps carry their nuisance spectra: describe() keeps the matrix itself (rows, cols, a digest);
+// JSON.stringify of a recipe writes its values in full, so the saved recipe refits alike
+const step = pw.pipeline(pw.epo({ xExternal: external, externalSampleIDs: labels }), pw.pls({ components: 4 })).describe()[0];
+print(`describe(): ${JSON.stringify(step, (k, v) => (k === "XExternal" ? `${v.rows} x ${v.cols} spectra, digest ${v.digest}` : k === "ExternalSampleIDs" ? `${v.length} labels` : v))}`);
 ```
 
 ## Model selection: grid search, nested validation, permutation and randomisation tests

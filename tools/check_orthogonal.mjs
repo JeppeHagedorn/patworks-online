@@ -35,6 +35,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { extra } from "./wasm_modules.mjs";
+import { probes } from "./error_code_probes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const pw = await import(new URL("../web/patworks.js", import.meta.url));
@@ -204,7 +205,7 @@ for (const c of upstream.cases) {
   }
   if (c.chain) {
     const [rows, cols] = shape(c.chain.X);
-    const handle = extra.SupervisedPreprocessor.fitGrouped(JSON.stringify(c.chain.steps), Float64Array.from(flat(c.chain.X)), Float64Array.from(flat(c.Y)), rows, cols, new Float64Array(0), new Uint32Array(0));
+    const handle = extra.SupervisedPreprocessor.fitGrouped(JSON.stringify(c.chain.steps), Float64Array.from(flat(c.chain.X)), Float64Array.from(flat(c.Y)), rows, cols, new Float64Array(0), new Uint32Array(0), new Float64Array(0), new Uint32Array(0));
     const out = Array.from(handle.transform(Float64Array.from(flat(c.chain.probe)), shape(c.chain.probe)[0]));
     if (!(tally(worst(out, rawTransform(f, c.chain.directProbe), c.chain.absTol)) < Infinity)) problems.push("pipeline differs from the step on its own");
     handle.free();
@@ -222,7 +223,8 @@ const apiStep = (s) => {
 };
 let apiCases = 0;
 const apiFailed = [];
-const CODES = { "patworks:preprocessing:TooManyComponents": "COMPONENTS_UNAVAILABLE", "patworks:preprocessing:ExternalWidth": "SHAPE_MISMATCH", "patworks:preprocessing:SampleIDsSize": "SHAPE_MISMATCH", "patworks:preprocessing:PairedReferenceSize": "SHAPE_MISMATCH", "patworks:preprocessing:GroupIDsRequired": "INVALID_OPTION" };
+const API_REFUSED = { projection_epo_truncates_component_count: "patworks:preprocessing:NoVariationLeft" };
+const CODES = { "patworks:preprocessing:NoVariationLeft": "COMPONENTS_UNAVAILABLE",  "patworks:preprocessing:TooManyComponents": "COMPONENTS_UNAVAILABLE", "patworks:preprocessing:ExternalWidth": "SHAPE_MISMATCH", "patworks:preprocessing:SampleIDsSize": "SHAPE_MISMATCH", "patworks:preprocessing:PairedReferenceSize": "SHAPE_MISMATCH", "patworks:preprocessing:GroupIDsRequired": "INVALID_OPTION" };
 for (const c of upstream.cases) {
   if (c.Y && (shape(c.Y)[1] !== 1 || c.Y.length !== c.X.length)) continue;
   if (!c.Y && ["OSC", "OPLSFilter", "DirectOrthogonalization"].includes(c.step.step)) continue; // the API always has references
@@ -233,9 +235,13 @@ for (const c of upstream.cases) {
   const template = pw.pipeline(apiStep(c.step), pw.mlr());
   const fit = await outcome(() => template.fit(data));
   apiCases++;
-  if (c.error) {
-    const code = CODES[c.error] ?? "INVALID_STEP";
-    if (fit.error?.code !== code || fit.error?.details?.id !== c.error) apiFailed.push(`${c.name}: ${fit.error?.code} ${fit.error?.details?.id ?? fit.error?.message}`);
+  // A pipeline refuses a filter that leaves no variation for its model (a
+  // port addition); PATworks' case removes all 13 directions of 9 rows.
+  const refused = API_REFUSED[c.name];
+  if (refused || c.error) {
+    const id = refused ?? c.error;
+    const code = CODES[id] ?? "INVALID_STEP";
+    if (fit.error?.code !== code || fit.error?.details?.id !== id) apiFailed.push(`${c.name}: ${fit.error?.code} ${fit.error?.details?.id ?? fit.error?.message}`);
     fit.value?.dispose();
     continue;
   }
@@ -271,7 +277,15 @@ const external = temp.chosen.flatMap((i) => temp.taus.map((tau) => warmRow(calRo
 const externalLabels = temp.chosen.flatMap((i) => temp.taus.map(() => `C${i + 1}`));
 const target = temp.chosen.map((i, k) => warmRow(calRows[i], temp.targetTaus[k]));
 const reference2 = temp.chosen.map((i) => warmRow(calRows[i], -1));
-const named = { external, externalLabels, target, reference: reference2 };
+const lone = reference.singleton;
+const named = {
+  external,
+  externalLabels,
+  externalPlus: [...external, warmRow(calRows[lone.row], lone.tau)],
+  externalLabelsPlus: [...externalLabels, `C${lone.row + 1}`],
+  target,
+  reference: reference2,
+};
 const resolveStep = (s) => {
   const { step, ...options } = s;
   for (const [k, v] of Object.entries(options)) if (typeof v === "string" && v in named) options[k] = named[v];
@@ -314,7 +328,24 @@ for (const f of reference.filters) {
   check(`${f.name}: test rows, variance ratio, iterations, eigenvalues, RMSEP`, Math.max(d, extraDiff), 1e-9);
   fitted.dispose();
 }
-check("all 60 beers times a fixed 926 x 3 projection (sums of 926)", worstProjection, 3e-8);
+check("all 60 beers times a fixed 926 x 3 projection (sums of 926 values of 1e-12 or less times N(0, 1))", worstProjection, 1e-10);
+
+{
+  const low = reference.lowRank;
+  const [n, p] = shape(low.X);
+  const f = extra.OrthogonalFilter.fit(JSON.stringify(low.step), Float64Array.from(flat(low.X)), n, p, Float64Array.from(low.y), 1, new Uint32Array(0));
+  const info = JSON.parse(f.info);
+  let d = worst(Array.from(f.transform(Float64Array.from(flat(low.X)), n)), flat(low.transformed));
+  // The floor shows in the weights (up to sign); the spectra barely see it.
+  low.weights.forEach((e, k) => {
+    const w = info.weights.map((r) => r[k]);
+    const sign = w.reduce((t, v, j) => t + v * e[j], 0) < 0 ? -1 : 1;
+    d = Math.max(d, worst(w.map((v) => sign * v), e, 1e-9));
+  });
+  const same = JSON.stringify(info.numIterations) === JSON.stringify(low.numIterations);
+  f.free();
+  check(`Wold OSC on exactly rank-3 spectra + 200, spectra and weights (tail ${low.singularRatios[3].toExponential(1)} s1: the 1e-12 floor binds)`, same ? d : Infinity, 1e-9);
+}
 
 const reps = reference.replicates;
 for (const c of reference.crossValidations) {
@@ -417,7 +448,7 @@ const described = template.describe();
 const rebuilt = pw.pipeline(...described);
 const f1 = await template.fit(cal);
 const f2 = await rebuilt.fit(cal);
-truth("describe(): every option resolved (EPO NumComponents, XExternal, ExternalSampleIDs; GLSW Alpha 0.05, Mode, NumComponents null = all)", described[1].NumComponents === 2 && described[1].XExternal.length === 24 && described[1].ExternalSampleIDs[0] === "C1" && described[2].Alpha === 0.05 && described[2].Mode === "single" && described[2].NumComponents === null);
+truth("describe(): every option resolved (EPO NumComponents, XExternal, ExternalSampleIDs; GLSW Alpha 0.05, Mode, NumComponents null = all)", described[1].NumComponents === 2 && described[1].XExternal.rows === 24 && described[1].ExternalSampleIDs[0] === "C1" && described[2].Alpha === 0.05 && described[2].Mode === "single" && described[2].NumComponents === null);
 truth("a pipeline rebuilt from describe() fits the same model", f1.coef.every((v, j) => v === f2.coef[j]));
 // fitted.filters
 const filters = f1.filters;
@@ -436,6 +467,97 @@ const narrow = (rows) => rows.map((r) => r.filter((_, j) => cal.axis[j] >= range
 const s1 = await pw.pipeline(pw.selectRange(range), pw.glsw({ mode: "paired", xExternal: target, xReference: reference2 }), pw.epo({ xExternal: external }), pw.pls({ components: 3 })).fit(cal);
 const s2 = await pw.pipeline(pw.selectRange(range), pw.glsw({ mode: "paired", xExternal: narrow(target), xReference: narrow(reference2) }), pw.epo({ xExternal: narrow(external) }), pw.pls({ components: 3 })).fit(cal);
 truth("selectRange before GLSW (paired) and EPO cuts xExternal and xReference to the kept variables", s1.coef.length === s2.coef.length && s1.coef.every((v, j) => v === s2.coef[j]));
+
+// The filters' error mapping leaves other steps' errors as they were at
+// 1b1f9f1 (code, details and message, byte for byte).
+{
+  const base = JSON.parse(readFileSync(root + "tools/fixtures/preprocess_error_codes.json", "utf8"));
+  const now = await probes(pw, cal);
+  const changed = base.probes.filter((b, k) => JSON.stringify(b) !== JSON.stringify(now[k]));
+  truth(`${base.probes.length - changed.length} of ${base.probes.length} errors of other steps identical to ${base.commit} (code, details, message)`, !changed.length, changed.map((b) => `${b.name}: ${JSON.stringify(now.find((x) => x.name === b.name))}`).join("\n         "));
+}
+// One filter error, one code: fit, crossValidate and describe() agree.
+{
+  const bad = () => pw.pipeline(pw.osc({ numComponents: 1, method: "Wold" }), pw.pls({ components: 2 }));
+  const r = [await outcome(() => bad().fit(cal)), await outcome(() => pw.crossValidate(bad(), cal, { folds: 5 })), await outcome(async () => bad().describe())];
+  truth("a filter's option error: INVALID_OPTION (patworks:preprocessing:InvalidOption) from fit, crossValidate and describe()", r.every((x) => x.error?.code === "INVALID_OPTION" && x.error?.details?.id === "patworks:preprocessing:InvalidOption"), r.map((x) => `${x.error?.code} ${x.error?.details?.id}`).join("; "));
+}
+// selectSamples measures the spectra alone: steps that learn references are refused.
+for (const s of [pw.osc({ numComponents: 1 }), pw.oplsFilter(), pw.directOrthogonalization(), pw.foldPLSSelector({ topK: 50 })]) {
+  await expectError(`selectSamples with ${s.op} in steps`, () => pw.selectSamples(cal, { count: 20, steps: [s] }), "INVALID_OPTION");
+}
+for (const s of [pw.epo({ xExternal: external, externalSampleIDs: externalLabels }), pw.glsw({ xExternal: external })]) {
+  const a = await pw.selectSamples(cal, { count: 20, steps: [s] });
+  const shuffled = new pw.Dataset({ ...cal, y: Float64Array.from(cal.y, (v, i) => v * 3 + i) });
+  const b = await pw.selectSamples(shuffled, { count: 20, steps: [s] });
+  const plain = await pw.selectSamples(cal, { count: 20 });
+  truth(`selectSamples with ${s.op}: allowed, independent of the references, and not the plain selection`, JSON.stringify(a.ids) === JSON.stringify(b.ids) && JSON.stringify(a.ids) !== JSON.stringify(plain.ids));
+}
+// A dataset as xExternal must be on the data's axis.
+{
+  const ext = new pw.Dataset({ ...cal.take([0, 1, 2, 3, 4, 5]), X: Float64Array.from(external.slice(0, 6).flat()) });
+  const shifted = new pw.Dataset({ ...ext, axis: Float64Array.from(ext.axis, (v) => v + 1) });
+  await expectError("xExternal a dataset on another axis (fit)", () => pw.pipeline(pw.epo({ xExternal: shifted }), pw.pls({ components: 2 })).fit(cal), "AXIS_MISMATCH");
+  await expectError("xReference a dataset on another axis (crossValidate)", () => pw.crossValidate(pw.pipeline(pw.glsw({ mode: "paired", xExternal: ext, xReference: shifted }), pw.pls({ components: 2 })), cal, { folds: 5 }), "AXIS_MISMATCH");
+  const ok = await outcome(() => pw.pipeline(pw.epo({ xExternal: ext }), pw.pls({ components: 2 })).fit(cal));
+  truth("xExternal a dataset on the data's axis fits", !ok.error, ok.error?.message);
+  ok.value?.dispose();
+}
+// describe() keeps the nuisance matrix itself; JSON writes it in full and is checked when read back.
+{
+  const ext = pw.epo({ xExternal: external, externalSampleIDs: externalLabels });
+  const t = pw.pipeline(pw.snv(), ext, pw.pls({ components: 4 }));
+  const d = t.describe();
+  truth("describe(): the step's nuisance matrix by reference (rows, cols, digest), not a copy", d[1].XExternal === ext.xExternal && d[1].XExternal.rows === 24 && d[1].XExternal.cols === cal.cols && /^x64:[0-9a-f]{16}$/.test(d[1].XExternal.digest));
+  const json = JSON.stringify(d);
+  const back = JSON.parse(json);
+  const f1 = await t.fit(cal);
+  const f2 = await pw.pipeline(...back).fit(cal);
+  truth(`a recipe written as JSON (${(json.length / 1e6).toFixed(1)} MB, the values in full) refits the same model`, f1.coef.every((v, j) => v === f2.coef[j]));
+  back[1].XExternal.values[5] += 1e-9;
+  await expectError("a nuisance matrix read back with values that do not match its digest", () => pw.pipeline(...back).fit(cal), "INVALID_OPTION");
+  f1.dispose();
+  f2.dispose();
+}
+// PLS selectors before EPO and GLSW cut xExternal and xReference too.
+for (const sel of [pw.foldPLSSelector({ topK: 120 }), pw.intervalPLSSelector({ width: 100, components: [2, 3], maxIntervals: 2 })]) {
+  const template = pw.pipeline(sel, pw.glsw({ mode: "paired", xExternal: target, xReference: reference2 }), pw.epo({ xExternal: external }), pw.pls({ components: 3 }));
+  const f = await template.fit(cal);
+  const cols = f.filters[0].columns;
+  const cut = (rows) => rows.map((r) => cols.map((j) => r[j]));
+  const g = await pw.pipeline(pw.selectFeatures({ features: cols }), pw.glsw({ mode: "paired", xExternal: cut(target), xReference: cut(reference2) }), pw.epo({ xExternal: cut(external) }), pw.pls({ components: 3 })).fit(cal);
+  const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+  const by = await manual(template, cal, foldsOf(cal.rows, 5));
+  check(`${sel.op} before GLSW (paired) and EPO: = the filters on the selected columns (${cols.length}); CV = per-fold fits`, f.coef.length === g.coef.length && f.coef.every((v, j) => v === g.coef[j]) ? worst(Array.from(cv.predictions.values), Array.from(by)) : Infinity, 1e-10);
+  f.dispose();
+  g.dispose();
+}
+// A filter that leaves no variation is refused before a model fits rounding noise.
+{
+  const dup = new pw.Dataset({ ...cal.take([0, 1, 2, 3, 4, 5]), X: Float64Array.from(Array.from({ length: 6 }, (_, i) => Array.from(cal.X.subarray((i % 2) * cal.cols, (i % 2 + 1) * cal.cols))).flat()) });
+  await expectError("directOrthogonalization on two distinct spectra", () => pw.pipeline(pw.directOrthogonalization(), pw.pls({ components: 1 })).fit(dup), "COMPONENTS_UNAVAILABLE", "patworks:preprocessing:NoVariationLeft");
+}
+// Faithfulness corrections: Fearn beyond rank(Z), EPO's text labels, GLSW's empty blocks.
+{
+  const rnd = (n, p, seed) => Array.from({ length: n }, (_, i) => Array.from({ length: p }, (_, j) => Math.sin(seed + 12.9898 * (i * p + j + 1)) * 43758.5453 % 1));
+  const X = rnd(10, 50, 1);
+  const y = X.map((r) => 2 * r[0] + r[3]);
+  const fearn = (k) => outcome(() => rawFit({ step: { step: "OSC", Method: "fearn", NumComponents: k }, X, Y: y.map((v) => [v]) }));
+  const r9 = await fearn(9);
+  truth("Fearn with more components than rank(Z) (9 of 8): TooManyComponents naming the rank", idOf(r9.error) === "patworks:preprocessing:TooManyComponents" && /finds 8 directions/.test(r9.error.message), r9.error?.message);
+  const ext = rnd(6, 50, 2);
+  const removed = async (ids) => JSON.parse(rawFit({ step: { step: "EPO", NumComponents: 3, XExternal: ext, ExternalSampleIDs: ids }, X: rnd(20, 50, 3) }).info).numRemoved;
+  truth("EPO: missing text labels stay apart (1 direction), missing numbers merge (2)", (await removed(["a", "a", "b", null, null, "c"])) === 1 && (await removed([1, 1, 2, null, null, 3])) === 2);
+  await expectError("GLSW with an empty xExternal (mustBeNonempty)", () => pw.pipeline(pw.glsw({ xExternal: [] }), pw.pls({ components: 2 })).fit(cal), "INVALID_OPTION", "patworks:preprocessing:InvalidOption");
+}
+// Warnings name the filter once; gridSearch says which candidates it refused.
+{
+  const f = await pw.pipeline(pw.epo({ xExternal: external.slice(0, 3), externalSampleIDs: ["a", "b", "c"] }), pw.pls({ components: 2 })).fit(cal);
+  truth("a warning names its filter once", f.warnings.length === 1 && f.warnings[0].startsWith("EPO: every group") && !f.warnings[0].startsWith("EPO: EPO"), JSON.stringify(f.warnings));
+  f.dispose();
+  const g = await pw.gridSearch((s) => pw.pipeline(...(s.f ? [pw.osc({ numComponents: 1 })] : [pw.snv()]), pw.pls({ components: 2 })), { f: [true, false] }, cal, { folds: 5 });
+  truth("gridSearch mixing filter and other candidates: the refused ones in result.warnings", g.warnings.some((w) => /1 of 2 candidates \(0\) hold orthogonal filters/.test(w)), JSON.stringify(g.warnings));
+}
 // Disposal.
 fo.dispose();
 await expectError("filters of a disposed pipeline", async () => fo.filters, "STALE_HANDLE");

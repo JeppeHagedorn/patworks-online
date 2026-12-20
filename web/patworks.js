@@ -1270,9 +1270,16 @@ function engineSteps(steps) {
 export function resolveSteps(steps) {
   // Chains with FoldPLSSelector or IntervalPLSSelector steps: see the PLS family section.
   const resolve = hasSelectorSteps(steps) ? engine.resolveChainSteps : engine.resolveSteps;
-  const resolved = JSON.parse(engineCall("INVALID_STEP", () => resolve(engineSteps(steps))));
-  return resolved.map(({ step: op, ...options }, k) =>
-    steps[k].op === "snv" ? { ...steps[k] } : Object.freeze({ op, version: 1, ...options }),
+  // Orthogonal filters: their nuisance matrices stay here (see resolveFilterSteps).
+  const { light, attach } = resolveFilterSteps(steps);
+  let text;
+  try {
+    text = resolve(engineSteps(light));
+  } catch (error) {
+    throw filterError(error?.message ?? String(error)) ?? (error instanceof PatworksError ? error : new PatworksError("INVALID_STEP", error?.message ?? String(error)));
+  }
+  return JSON.parse(text).map(({ step: op, ...options }, k) =>
+    steps[k].op === "snv" ? { ...steps[k] } : Object.freeze({ op, version: 1, ...options, ...attach[k] }),
   );
 }
 
@@ -1287,10 +1294,8 @@ function preprocessError(error, dataset) {
     return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat spectra: ${ids?.join(", ")}.`, { ids });
   }
   if (/patworks:preprocessing:NonFiniteOutput/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
-  // The PATworks identifier in details.id; the orthogonal filters' own ids
-  // map to typed codes (ORTHOGONAL_CODES).
-  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
-  return new PatworksError(ORTHOGONAL_CODES[id] ?? "INVALID_STEP", text, id ? { id } : undefined);
+  // An orthogonal filter's error: its typed code, the PATworks id in details.id.
+  return filterError(text) ?? new PatworksError("INVALID_STEP", text);
 }
 
 /** A feature-selection threshold: a number of at least 0. */
@@ -1320,10 +1325,12 @@ function checkFlat(steps, dataset) {
 function fitPreprocessing(steps, dataset) {
   if (!steps.length) return { X: dataset.X, cols: dataset.cols, handle: null, kept: null, axis: dataset.axis.slice() };
   checkFlat(steps, dataset);
+  // The chain's request (nuisance matrices checked here: their typed errors stand).
+  const payload = hasSelectorSteps(steps) ? chainPayload(steps, dataset) : null;
   let handle;
   try {
-    handle = hasSelectorSteps(steps)
-      ? xengine().SupervisedPreprocessor.fitGrouped(engineSteps(steps), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), groupCodes(dataset))
+    handle = payload
+      ? fitChain(payload, dataset)
       : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
     throw preprocessError(error, dataset);
@@ -1760,8 +1767,8 @@ export function crossValidate(...args) {
     const components = last.components ?? 1;
     let out;
     try {
-      out = (hasSelectorSteps(steps) ? chainCrossValidation(dataset) : engine.crossValidateModel)(
-        engineSteps(steps),
+      out = (hasSelectorSteps(steps) ? chainCrossValidation(dataset, steps) : engine.crossValidateModel)(
+        hasSelectorSteps(steps) ? null : engineSteps(steps),
         MODELS[last.op].engine,
         dataset.X,
         dataset.y,
@@ -2397,6 +2404,7 @@ export function selectSamples(...args) {
       throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
     }
     if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
+    refuseReferenceSteps(steps, "selectSamples");
     if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `selectSamples can select by "group" only, not "${by}".`);
     if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Selecting by group needs a dataset with groups.");
 
@@ -3707,7 +3715,7 @@ export function gridSearch(...args) {
       ...splitRecord(plan),
       numCandidates: total,
       numCrossValidations,
-      warnings: plan.warnings,
+      warnings: [...plan.warnings, ...refusedFilterCandidates(outcomes)],
     };
   };
   return viaExtras(run, this, args);
@@ -4912,6 +4920,7 @@ function modelInput(fitted, dataset, what, { response = false } = {}) {
 // The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis].
 function refitArguments(fitted, dataset, method) {
   if (method !== "refit") return [false, "[]", new Float64Array(0), 0, new Float64Array(0)];
+  refuseOrthogonalSteps(fitted.steps.slice(0, -1), "the deletion refit (method: \"refit\")");
   return [true, engineSteps(fitted.steps.slice(0, -1)), dataset.X, dataset.cols, Float64Array.from(dataset.axis)];
 }
 
@@ -5877,9 +5886,14 @@ export function intervalSteps(data, options = {}) {
 
 const ORTHOGONAL_OPS = ["OSC", "OPLSFilter", "DirectOrthogonalization", "EPO", "GLSW"];
 
-/** PATworks identifiers of the filters' errors and their typed codes (other preprocessing errors: INVALID_STEP). */
+/**
+ * The PATworks identifiers only the orthogonal filters raise, and their typed
+ * codes. Errors of the other preprocessing steps keep their codes
+ * (INVALID_STEP, no details); see filterError.
+ */
 const ORTHOGONAL_CODES = {
   "patworks:preprocessing:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+  "patworks:preprocessing:NoVariationLeft": "COMPONENTS_UNAVAILABLE",
   "patworks:preprocessing:ExternalWidth": "SHAPE_MISMATCH",
   "patworks:preprocessing:PairedReferenceSize": "SHAPE_MISMATCH",
   "patworks:preprocessing:SampleIDsSize": "SHAPE_MISMATCH",
@@ -5887,8 +5901,40 @@ const ORTHOGONAL_CODES = {
   "patworks:preprocessing:PairedReferenceRequired": "INVALID_OPTION",
   "patworks:preprocessing:InvalidComponents": "INVALID_OPTION",
   "patworks:preprocessing:MeanCorrectionMode": "INVALID_OPTION",
-  "patworks:preprocessing:InvalidOption": "INVALID_OPTION",
+  "patworks:preprocessing:ZeroNorm": "INVALID_STEP",
+  "patworks:preprocessing:ZeroVariance": "INVALID_STEP",
+  "patworks:preprocessing:MissingResponse": "INVALID_STEP",
+  "patworks:preprocessing:ResponseSize": "INVALID_STEP",
+  "patworks:preprocessing:TooFewSamples": "INVALID_STEP",
 };
+
+/** An option error of a filter: the engine names the step first ("GLSW: Alpha must ..."). */
+const FILTER_OPTION_MESSAGE = /^(OSC|OPLSFilter|DirectOrthogonalization|EPO|GLSW)(: | takes no option )/;
+
+/**
+ * A typed error for an engine message from an orthogonal filter (its code,
+ * the PATworks id in details.id), or null for any other step's error.
+ */
+function filterError(message) {
+  const id = /\((patworks:[\w:]+)\)$/.exec(message)?.[1];
+  const code = ORTHOGONAL_CODES[id] ?? (id === "patworks:preprocessing:InvalidOption" && FILTER_OPTION_MESSAGE.test(message) ? "INVALID_OPTION" : null);
+  return code ? new PatworksError(code, message, { id }) : null;
+}
+
+/** The filters that learn from the reference values, and the selectors (which do too). */
+const REFERENCE_STEPS = ["OSC", "OPLSFilter", "DirectOrthogonalization", "FoldPLSSelector", "IntervalPLSSelector"];
+
+/** Refuse steps that learn from reference values where only the spectra may count (selectSamples). */
+function refuseReferenceSteps(steps, where) {
+  const name = (s) => String(s?.op ?? "").replace(/^patworks\.(preprocessing|featureSelection)\./, "").toLowerCase();
+  const found = steps.find((s) => REFERENCE_STEPS.some((op) => op.toLowerCase() === name(s)));
+  if (found) {
+    throw new PatworksError(
+      "INVALID_OPTION",
+      `${where} measures the spectra alone, but ${found.op} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO and GLSW, which learn no references, may stay).`,
+    );
+  }
+}
 
 /** Whether `step` is one of the orthogonal filters (any case, with or without "patworks.preprocessing."). */
 function isOrthogonalStep(step) {
@@ -5917,15 +5963,177 @@ function groupCodes(dataset) {
   });
 }
 
-/** crossValidateChain with the rows' groups (GLSW mode "grouped" fits each fold on its training rows' groups). */
-function chainCrossValidation(dataset) {
-  return (steps, model, X, y, rows, cols, axis, ...rest) => xengine().crossValidateChainGrouped(steps, model, X, y, rows, cols, axis, groupCodes(dataset), ...rest);
+// ---- nuisance matrices
+//
+// xExternal and xReference are held here as a NuisanceMatrix: one private
+// copy of the values (a Float64Array), their shape, the axis when they came
+// from a dataset, and a digest. They reach the engine as numbers beside the
+// steps' JSON (fitChain, chainCrossValidation), never as JSON numbers, and
+// describe() keeps the object itself, so a recipe in memory costs nothing
+// more. JSON.stringify writes the values in full (toJSON), since a saved
+// recipe needs them to refit; a matrix read back from JSON is checked
+// against its digest.
+
+const nuisanceValues = new WeakMap();
+
+/** A 64-bit non-cryptographic digest of a matrix's shape and values (two 32-bit lanes over the doubles' words). */
+function nuisanceDigest(rows, cols, values) {
+  const words = new Uint32Array(values.buffer, values.byteOffset, values.length * 2);
+  let a = 0x811c9dc5 ^ rows;
+  let b = 0x9747b28c ^ cols;
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    a = Math.imul(a ^ w, 16777619);
+    b = Math.imul(b ^ w, 0x5bd1e995);
+    b ^= b >>> 15;
+  }
+  const hex = (h) => (h >>> 0).toString(16).padStart(8, "0");
+  return `x64:${hex(a)}${hex(b)}`;
 }
 
-/** The filters' warnings from a fitted chain, as messages naming the PATworks id. */
+class NuisanceMatrix {
+  constructor(rows, cols, values, axis = null) {
+    nuisanceValues.set(this, values);
+    this.rows = rows;
+    this.cols = cols;
+    this.axis = axis ? Object.freeze(Array.from(axis)) : null;
+    this.digest = nuisanceDigest(rows, cols, values);
+    Object.freeze(this);
+  }
+
+  /** A copy of the values, row-major. */
+  values() {
+    return nuisanceValues.get(this).slice();
+  }
+
+  /** Everything, values in full: what a saved recipe needs to refit. */
+  toJSON() {
+    return { rows: this.rows, cols: this.cols, digest: this.digest, ...(this.axis ? { axis: this.axis } : {}), values: Array.from(nuisanceValues.get(this)) };
+  }
+}
+
+/**
+ * A nuisance option as a NuisanceMatrix: one already; a dataset (its
+ * spectra and axis); rows of numbers (one flat list is one row); or what
+ * toJSON wrote ({ rows, cols, values, digest }, checked against the digest).
+ */
+function asNuisance(name, key, value) {
+  if (value instanceof NuisanceMatrix) return value;
+  const bad = (why = "") => new PatworksError("INVALID_OPTION", `${key} of ${name} must be a dataset or a list of spectra (rows of finite numbers, all of one length)${why}.`);
+  if (value instanceof Dataset) return new NuisanceMatrix(value.rows, value.cols, Float64Array.from(value.X), value.axis);
+  if (isPlainObject(value) && Number.isInteger(value.rows) && Number.isInteger(value.cols) && (Array.isArray(value.values) || ArrayBuffer.isView(value.values))) {
+    const values = Float64Array.from(value.values);
+    if (values.length !== value.rows * value.cols || !values.every(Number.isFinite)) throw bad(": its values do not fill rows x cols with finite numbers");
+    const m = new NuisanceMatrix(value.rows, value.cols, values, value.axis ?? null);
+    if (value.digest !== undefined && value.digest !== m.digest) throw bad(`: its values do not match its digest ${value.digest}`);
+    return m;
+  }
+  if (!Array.isArray(value) && !ArrayBuffer.isView(value)) throw bad();
+  const list = Array.from(value);
+  const matrix = list.every((v) => typeof v === "number") ? (list.length ? [list] : []) : list.map((r) => (Array.isArray(r) || ArrayBuffer.isView(r) ? r : null));
+  const cols = matrix.length ? matrix[0].length : 0;
+  if (matrix.some((r) => !r || r.length !== cols)) throw bad();
+  const values = new Float64Array(matrix.length * cols);
+  matrix.forEach((r, i) => values.set(r, i * cols));
+  if (!values.every(Number.isFinite)) throw bad();
+  return new NuisanceMatrix(matrix.length, cols, values);
+}
+
+const isNuisanceKey = (key) => /^x(external|reference)$/i.test(key);
+
+/**
+ * The steps as the engine's chain reads them, with the filters' nuisance
+ * matrices passed beside the JSON: { json, data, shapes }. A matrix that
+ * came from a dataset must be on `dataset`'s axis (AXIS_MISMATCH).
+ */
+function chainPayload(steps, dataset) {
+  const blocks = [];
+  const json = JSON.stringify(
+    steps.map(({ op, version, ...options }) => {
+      if (op === "snv" && options.ddof === 0) delete options.ddof;
+      if (!isOrthogonalStep({ op })) return { step: op, ...options };
+      const out = { step: op };
+      for (const [key, value] of Object.entries(options)) {
+        if (!isNuisanceKey(key) || value === null || value === undefined) {
+          out[key] = value;
+          continue;
+        }
+        const m = asNuisance(op, key, value);
+        if (m.axis && !(m.cols === dataset.cols && sameAxis(m.axis, dataset.axis))) {
+          throw new PatworksError(
+            "AXIS_MISMATCH",
+            `${key} of ${op} is a dataset on another axis (${m.cols} variables, ${m.axis[0]}–${m.axis[m.cols - 1]}) than the data (${dataset.cols} variables, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit ?? ""}): give it on the data's axis (selections before ${op} cut it to the variables they keep).`,
+          );
+        }
+        out[key] = { $matrix: blocks.length };
+        blocks.push(m);
+      }
+      return out;
+    }),
+  );
+  let data;
+  if (blocks.length === 1) {
+    data = nuisanceValues.get(blocks[0]);
+  } else {
+    data = new Float64Array(blocks.reduce((n, m) => n + m.rows * m.cols, 0));
+    let at = 0;
+    for (const m of blocks) {
+      data.set(nuisanceValues.get(m), at);
+      at += m.rows * m.cols;
+    }
+  }
+  return { json, data, shapes: Uint32Array.from(blocks.flatMap((m) => [m.rows, m.cols])) };
+}
+
+/**
+ * For resolveSteps: the steps without their nuisance matrices (`light`, for
+ * the engine, which resolves every other option), and per step the matrices
+ * to put back (`attach`, by PATworks' names). The engine checks the
+ * matrices themselves when the pipeline is fitted.
+ */
+function resolveFilterSteps(steps) {
+  const attach = [];
+  const light = steps.map((s) => {
+    const back = {};
+    if (!isOrthogonalStep(s)) {
+      attach.push(back);
+      return s;
+    }
+    const out = {};
+    for (const [key, value] of Object.entries(s)) {
+      if (isNuisanceKey(key) && value !== null && value !== undefined) back[/^xexternal$/i.test(key) ? "XExternal" : "XReference"] = asNuisance(s.op, key, value);
+      else out[key] = value;
+    }
+    attach.push(back);
+    return out;
+  });
+  return { light, attach };
+}
+
+/** Fit a chain (selectors, filters; its chainPayload) on `dataset`: the extras module's SupervisedPreprocessor. */
+function fitChain({ json, data, shapes }, dataset) {
+  return xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), groupCodes(dataset), data, shapes);
+}
+
+/** crossValidateChain with the rows' groups (GLSW mode "grouped" fits each fold on its training rows' groups) and the nuisance matrices. */
+function chainCrossValidation(dataset, steps) {
+  const { json, data, shapes } = chainPayload(steps, dataset);
+  return (_, model, X, y, rows, cols, axis, ...rest) => xengine().crossValidateChainGrouped(json, model, X, y, rows, cols, axis, groupCodes(dataset), data, shapes, ...rest);
+}
+
+/** The filters' warnings from a fitted chain (warnings only: the fitted properties are built when fitted.filters is read). */
 function filterWarnings(handle) {
-  if (!handle || typeof handle.filters !== "string") return [];
-  return JSON.parse(handle.filters).flatMap((f) => f.warnings.map((w) => `${f.kind}: ${w.message} (${w.id})`));
+  if (!handle || typeof handle.filterWarnings !== "string") return [];
+  return JSON.parse(handle.filterWarnings).map((w) => `${w.message.startsWith(`${w.kind}:`) ? "" : `${w.kind}: `}${w.message} (${w.id})`);
+}
+
+/** gridSearch's warning when candidates were refused for their orthogonal filters (they are marked failed). */
+function refusedFilterCandidates(outcomes) {
+  const refused = outcomes.flatMap((o, k) => (o.error?.code === "UNSUPPORTED_PIPELINE" && /orthogonal filters/.test(o.error.message) ? [k] : []));
+  if (!refused.length) return [];
+  return [
+    `${refused.length} of ${outcomes.length} candidates (${refused.slice(0, 5).join(", ")}${refused.length > 5 ? ", …" : ""}) hold orthogonal filters, which gridSearch does not cross-validate: they are marked failed and the best of the others is returned. Cross-validate them with crossValidate.`,
+  ];
 }
 
 /** Option names of a filter: camelCase or PATworks' capitalisation, mapped to camelCase. */
@@ -5943,16 +6151,6 @@ function filterOptions(name, options, allowed) {
   return out;
 }
 
-/** Nuisance spectra: a dataset (its spectra) or rows of numbers (one flat list is one row). */
-function nuisanceRows(name, key, value) {
-  const rows = value instanceof Dataset ? Array.from({ length: value.rows }, (_, i) => Array.from(value.X.subarray(i * value.cols, (i + 1) * value.cols))) : value;
-  const bad = () => new PatworksError("INVALID_OPTION", `${key} of ${name} must be a dataset or a list of spectra (rows of finite numbers, all of one length).`);
-  if (!Array.isArray(rows) && !ArrayBuffer.isView(rows)) throw bad();
-  const list = Array.from(rows);
-  const matrix = list.every((v) => typeof v === "number") ? (list.length ? [list] : []) : list.map((r) => (Array.isArray(r) || ArrayBuffer.isView(r) ? Array.from(r) : null));
-  if (matrix.some((r) => !r || r.length !== matrix[0].length || !r.every(Number.isFinite))) throw bad();
-  return matrix;
-}
 
 /** One label per external row: strings, finite numbers, or null (missing). */
 function sampleLabels(name, value) {
@@ -5966,8 +6164,8 @@ function sampleLabels(name, value) {
 /** A filter step from checked options (engine names as given; the engine reads keys in any case). */
 function filterStep(op, name, options, allowed) {
   const o = filterOptions(name, options, allowed);
-  if (o.xExternal !== undefined) o.xExternal = nuisanceRows(name, "xExternal", o.xExternal);
-  if (o.xReference !== undefined) o.xReference = nuisanceRows(name, "xReference", o.xReference);
+  if (o.xExternal !== undefined) o.xExternal = asNuisance(name, "xExternal", o.xExternal);
+  if (o.xReference !== undefined) o.xReference = asNuisance(name, "xReference", o.xReference);
   if (o.externalSampleIDs !== undefined) o.externalSampleIDs = sampleLabels(name, o.externalSampleIDs);
   return step(op, o);
 }
@@ -6009,8 +6207,9 @@ export function directOrthogonalization(options = {}) {
  * External parameter orthogonalisation (patworks.preprocessing.EPO; Roger et
  * al. 2003): projects out the `numComponents` (2; fewer when the nuisance
  * spectra support fewer) main directions of the variation in `xExternal`
- * (a dataset or rows of spectra that show the nuisance effect, on the axis
- * the step receives), about the mean of the rows it is fitted on. With
+ * (a dataset, on the axis of the data the pipeline is fitted on, or rows of
+ * spectra that show the nuisance effect; a selection before EPO cuts them),
+ * about the mean of the rows it is fitted on. With
  * `externalSampleIDs` (one label per xExternal row: rows with one label are
  * one sample), only each sample's deviations from its own mean are used
  * (labels of one row are dropped; all of them alone warn SingletonGroups);

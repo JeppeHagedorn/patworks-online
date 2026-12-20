@@ -472,6 +472,8 @@ fn beer() -> Beer {
 struct Nuisance {
     external: Vec<Vec<f64>>,
     labels: Vec<String>,
+    external_plus: Vec<Vec<f64>>,
+    labels_plus: Vec<String>,
     target: Vec<Vec<f64>>,
     reference: Vec<Vec<f64>>,
     warm_test: Mat,
@@ -507,6 +509,12 @@ fn nuisance(r: &Value, b: &Beer) -> Nuisance {
         .map(|(&i, &tau)| warm(b.cal.row(i), tau))
         .collect();
     let reference = chosen.iter().map(|&i| warm(b.cal.row(i), -1.0)).collect();
+    let single = &r["singleton"];
+    let row = single["row"].as_u64().unwrap() as usize;
+    let mut external_plus = external.clone();
+    external_plus.push(warm(b.cal.row(row), single["tau"].as_f64().unwrap()));
+    let mut labels_plus = labels.clone();
+    labels_plus.push(format!("C{}", row + 1));
     let test_taus = flat(&t["testTaus"]);
     let mut warm_test = b.test.clone();
     for (i, tau) in test_taus.iter().enumerate() {
@@ -516,6 +524,8 @@ fn nuisance(r: &Value, b: &Beer) -> Nuisance {
     Nuisance {
         external,
         labels,
+        external_plus,
+        labels_plus,
         target,
         reference,
         warm_test,
@@ -529,6 +539,8 @@ fn resolve(step: &Value, n: &Nuisance) -> String {
         let named = match value.as_str() {
             Some("external") => Some(serde_json::to_value(&n.external).unwrap()),
             Some("externalLabels") => Some(serde_json::to_value(&n.labels).unwrap()),
+            Some("externalPlus") => Some(serde_json::to_value(&n.external_plus).unwrap()),
+            Some("externalLabelsPlus") => Some(serde_json::to_value(&n.labels_plus).unwrap()),
             Some("target") => Some(serde_json::to_value(&n.target).unwrap()),
             Some("reference") => Some(serde_json::to_value(&n.reference).unwrap()),
             _ => None,
@@ -640,6 +652,39 @@ fn numpy_reference() {
         "filters: largest difference in the test rows {:.1e} ({})",
         worst.0, worst.1
     );
+    // Exactly low-rank spectra on an offset: Wold's 1e-12 floor decides.
+    let low = &r["lowRank"];
+    let x = matrix(&low["X"]);
+    let y = Mat::new(x.rows, 1, flat(&low["y"])).unwrap();
+    let f = Filter::from_json(&core_json(&low["step"]))
+        .unwrap()
+        .fit(&x, Some(&y), None)
+        .unwrap();
+    let d = assert_close(
+        "lowRank",
+        &f.transform(&x).unwrap().data,
+        &flat(&low["transformed"]),
+        1e-9,
+        0.0,
+    );
+    let iterations: Vec<f64> = f.num_iterations.iter().map(|k| *k as f64).collect();
+    assert_eq!(iterations, flat(&low["numIterations"]));
+    // The weights show the floor (the spectra do not): up to sign.
+    for (k, expected) in low["weights"].as_array().unwrap().iter().enumerate() {
+        let e = flat(expected);
+        let w = &f.weights[k];
+        let sign = if w.iter().zip(&e).map(|(a, b)| a * b).sum::<f64>() < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let w: Vec<f64> = w.iter().map(|v| sign * v).collect();
+        assert_close("lowRank weights", &w, &e, 1e-9, 0.0);
+    }
+    println!(
+        "lowRank Wold OSC: within {d:.1e} (singular value ratios {:?})",
+        flat(&low["singularRatios"])
+    );
     // Cross-validations.
     let reps = &r["replicates"];
     let groups_of = |labels: &[String]| -> Vec<usize> {
@@ -710,4 +755,221 @@ fn numpy_reference() {
         );
         println!("{name}: RMSECV within {d:.1e}, predictions within {p:.1e}");
     }
+}
+
+// ------------------------------------------------------------------ contracts the fixtures cannot tell apart
+
+fn filter(json: &str) -> Filter {
+    Filter::from_json(&CoreValue::parse(json).unwrap()).unwrap()
+}
+
+fn column(v: &[f64]) -> Mat {
+    Mat::new(v.len(), 1, v.to_vec()).unwrap()
+}
+
+/// Deterministic numbers in (-0.5, 0.5).
+fn noise(rows: usize, cols: usize, seed: u64) -> Mat {
+    let mut s = seed;
+    let data = (0..rows * cols)
+        .map(|_| {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        })
+        .collect();
+    Mat::new(rows, cols, data).unwrap()
+}
+
+#[test]
+fn opls_bound_is_rows_minus_one() {
+    // n = 3, p = 5: min(n - 1, p) = 2 tells n from n - 1 (PATworks' own
+    // case, 3 x 2, cannot).
+    let x = noise(3, 5, 1);
+    let y = column(&[1.0, 2.0, 4.0]);
+    let three = filter(r#"{"step":"OPLSFilter","NumComponents":3}"#).fit(&x, Some(&y), None);
+    assert_eq!(
+        three.unwrap_err().id,
+        "patworks:preprocessing:TooManyComponents"
+    );
+    // Two passes the bound (and then finds no second orthogonal direction
+    // in three rows: ZeroNorm, not TooManyComponents).
+    let two = filter(r#"{"step":"OPLSFilter","NumComponents":2}"#).fit(&x, Some(&y), None);
+    assert_eq!(two.unwrap_err().id, "patworks:preprocessing:ZeroNorm");
+    assert_eq!(
+        filter(r#"{"step":"OPLSFilter","NumComponents":1}"#)
+            .fit(&x, Some(&y), None)
+            .unwrap()
+            .weights
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn fearn_beyond_the_rank_of_z_is_refused_naming_it() {
+    // X 10 x 50, y from two columns: centred X has rank 9, Z rank 8.
+    let x = noise(10, 50, 7);
+    let y = column(
+        &(0..10)
+            .map(|i| 2.0 * x.get(i, 0) + x.get(i, 3))
+            .collect::<Vec<_>>(),
+    );
+    let fearn = |k: usize| {
+        filter(&format!(
+            r#"{{"step":"OSC","Method":"fearn","NumComponents":{k}}}"#
+        ))
+        .fit(&x, Some(&y), None)
+    };
+    assert_eq!(fearn(8).unwrap().weights.len(), 8);
+    for k in [9, 10] {
+        let e = fearn(k).unwrap_err();
+        assert_eq!(e.id, "patworks:preprocessing:TooManyComponents", "{k}");
+        assert!(e.message.contains("finds 8 directions"), "{}", e.message);
+    }
+    assert!(fearn(11)
+        .unwrap_err()
+        .message
+        .contains("min(number of samples, variables) = 10"));
+}
+
+#[test]
+fn epo_keeps_missing_text_labels_apart_and_merges_missing_numbers() {
+    let x = noise(20, 50, 3);
+    let ext = noise(6, 50, 4);
+    let rows =
+        serde_json::to_string(&(0..6).map(|i| ext.row(i).to_vec()).collect::<Vec<_>>()).unwrap();
+    let removed = |ids: &str| {
+        filter(&format!(
+            r#"{{"step":"EPO","NumComponents":3,"XExternal":{rows},"ExternalSampleIDs":{ids}}}"#
+        ))
+        .fit(&x, None, None)
+        .unwrap()
+        .weights
+        .len()
+    };
+    // Text: each missing label alone (dropped), as MATLAB's unique.
+    assert_eq!(removed(r#"["a","a","b",null,null,"c"]"#), 1);
+    assert_eq!(removed(r#"["a","a","b","d","e","c"]"#), 1);
+    // Numbers: missing ones coalesce (EPO.m groupIdentifiers, NumPy's unique).
+    assert_eq!(removed(r#"[1,1,2,null,null,3]"#), 2);
+}
+
+#[test]
+fn glsw_refuses_empty_nuisance_blocks() {
+    for json in [
+        r#"{"step":"GLSW","XExternal":[]}"#,
+        r#"{"step":"GLSW","Mode":"paired","XReference":[]}"#,
+    ] {
+        let e = Filter::from_json(&CoreValue::parse(json).unwrap()).unwrap_err();
+        assert_eq!(e.id, "patworks:preprocessing:InvalidOption", "{json}");
+        assert!(e.message.contains("mustBeNonempty"));
+    }
+    // EPO checks isempty first: no direction, no error.
+    let x = noise(5, 4, 2);
+    assert!(filter(r#"{"step":"EPO","XExternal":[]}"#)
+        .fit(&x, None, None)
+        .unwrap()
+        .weights
+        .is_empty());
+}
+
+#[test]
+fn nuisance_matrices_passed_beside_the_json_match_json_numbers() {
+    let x = noise(12, 10, 5);
+    let ext = noise(6, 10, 6);
+    let rows =
+        serde_json::to_string(&(0..6).map(|i| ext.row(i).to_vec()).collect::<Vec<_>>()).unwrap();
+    let a = filter(&format!(r#"{{"step":"EPO","XExternal":{rows}}}"#))
+        .fit(&x, None, None)
+        .unwrap();
+    let mut passed = vec![Some(ext.clone())];
+    let b = Filter::from_json_with(
+        &CoreValue::parse(r#"{"step":"EPO","XExternal":{"$matrix":0}}"#).unwrap(),
+        &mut passed,
+    )
+    .unwrap()
+    .fit(&x, None, None)
+    .unwrap();
+    assert_eq!(a.weights, b.weights);
+    // A matrix is taken once; a missing one is an option error.
+    let e = Filter::from_json_with(
+        &CoreValue::parse(r#"{"step":"EPO","XExternal":{"$matrix":0}}"#).unwrap(),
+        &mut passed,
+    )
+    .unwrap_err();
+    assert_eq!(e.id, "patworks:preprocessing:InvalidOption");
+}
+
+#[test]
+fn pls_selectors_before_a_filter_cut_its_nuisance_matrices() {
+    let (x, y) = synthetic(20, 30);
+    let ext = noise(6, 30, 8);
+    let reference = noise(6, 30, 9);
+    let rows = |m: &Mat| {
+        serde_json::to_string(&(0..m.rows).map(|i| m.row(i).to_vec()).collect::<Vec<_>>()).unwrap()
+    };
+    for selector in [
+        r#"{"step":"FoldPLSSelector","TopK":12}"#,
+        r#"{"step":"IntervalPLSSelector","Width":6,"Components":[1,2],"MaxIntervals":2}"#,
+    ] {
+        let steps = format!(
+            r#"[{selector},{{"step":"GLSW","Mode":"paired","XExternal":{},"XReference":{}}},{{"step":"EPO","XExternal":{}}}]"#,
+            rows(&ext),
+            rows(&reference),
+            rows(&ext)
+        );
+        let chain = Chain::from_json(&CoreValue::parse(&steps).unwrap()).unwrap();
+        let (fitted, _) = chain.fit_transform(&x, &y, None).unwrap();
+        let kept = &fitted.filters[0].input_columns;
+        assert!(kept.len() < 30, "{selector}: kept {}", kept.len());
+        let cut = |m: &Mat| {
+            Mat::from_columns(
+                m.rows,
+                &kept.iter().map(|&j| m.column(j)).collect::<Vec<_>>(),
+            )
+        };
+        let narrow = cut(&x);
+        let glsw = filter(&format!(
+            r#"{{"step":"GLSW","Mode":"paired","XExternal":{},"XReference":{}}}"#,
+            rows(&cut(&ext)),
+            rows(&cut(&reference))
+        ))
+        .fit(&narrow, None, None)
+        .unwrap();
+        assert_eq!(fitted.filters[0].fitted.weights, glsw.weights, "{selector}");
+        let epo = filter(&format!(
+            r#"{{"step":"EPO","XExternal":{}}}"#,
+            rows(&cut(&ext))
+        ))
+        .fit(&glsw.transform(&narrow).unwrap(), None, None)
+        .unwrap();
+        assert_eq!(fitted.filters[1].fitted.weights, epo.weights, "{selector}");
+    }
+}
+
+#[test]
+fn a_filter_that_leaves_no_variation_is_refused_in_a_chain() {
+    // Two distinct spectra, three copies each: one direction is all there is.
+    let base = noise(2, 8, 11);
+    let x = Mat::new(
+        6,
+        8,
+        (0..6).flat_map(|i| base.row(i % 2).to_vec()).collect(),
+    )
+    .unwrap();
+    let y = vec![1.0, 2.0, 1.1, 2.1, 0.9, 1.9];
+    let chain =
+        Chain::from_json(&CoreValue::parse(r#"[{"step":"DirectOrthogonalization"}]"#).unwrap())
+            .unwrap();
+    let e = chain.fit_transform(&x, &y, None).unwrap_err();
+    assert_eq!(
+        e.id, "patworks:preprocessing:NoVariationLeft",
+        "{}",
+        e.message
+    );
+    // On its own (PATworks' fit) the filter fits.
+    assert!(filter(r#"{"step":"DirectOrthogonalization"}"#)
+        .fit(&x, Some(&column(&y)), None)
+        .is_ok());
 }

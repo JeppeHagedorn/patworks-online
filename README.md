@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 577 kB of WebAssembly (216 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1036 kB (369 kB gzipped) and 210 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, the orthogonal filters, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; the orthogonal filters, measured at opt-level "s", 61 kB in the extras module and 15 kB in the start module, which resolves their options for `describe()`.) |
+| How big is it? | The page starts with 578 kB of WebAssembly (216 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1043 kB (372 kB gzipped) and 211 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, the orthogonal filters, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; the orthogonal filters, measured at opt-level "s", 68 kB in the extras module and 16 kB in the start module, which resolves their options for `describe()`.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1531,10 +1531,13 @@ fitted.warnings;  // the filters' warnings (Convergence, SingletonGroups) with P
 These port `patworks.preprocessing.OSC`, `OPLSFilter`,
 `DirectOrthogonalization`, `EPO` and `GLSW` with PATworks' options
 (camelCase, or PATworks' capitalisation), defaults, validation and error
-identifiers (in `error.details.id`; `TooManyComponents` is
-`COMPONENTS_UNAVAILABLE`, a nuisance block of the wrong shape
-`SHAPE_MISMATCH`, a missing `xReference` or group `INVALID_OPTION`, the
-others `INVALID_STEP`). They run in the extras module.
+identifiers (in `error.details.id`; `TooManyComponents` and
+`NoVariationLeft` are `COMPONENTS_UNAVAILABLE`, a nuisance block of the
+wrong shape `SHAPE_MISMATCH`, an invalid option, a missing `xReference`
+or group `INVALID_OPTION`, the numerical failures such as `ZeroNorm`
+`INVALID_STEP`; fit, `crossValidate` and `describe()` give a filter's error
+the same code). The errors of the other steps are as before (`INVALID_STEP`,
+no details). They run in the extras module.
 
 - **OSC** removes `numComponents` (2) components of the centred spectra
   that are (nearly) orthogonal to the references. `"wold"` follows Wold et
@@ -1580,12 +1583,30 @@ on `dataset.groups` sees only the training rows' groups. The nuisance
 spectra of EPO and GLSW are options of the step, never rows of the
 dataset: they reach every fold whole (as PATworks keeps
 `Metadata.XExternal` whole in `crossValidate`), so they must not be the
-spectra being validated. `describe()` records them, so a recipe refits the
-same filter. A selection before the filter (`selectRange`,
+spectra being validated. A dataset given as `xExternal` or `xReference`
+must be on the axis of the data the pipeline is fitted on (`AXIS_MISMATCH`
+otherwise). The matrices reach the engine as numbers beside the steps'
+JSON, so a block costs about its own size in the engine while a fit runs.
+`describe()` keeps the step's matrix itself (an object with `rows`,
+`cols`, `axis` and a 64-bit non-cryptographic `digest` of the values; its
+`values()` gives a copy), so a recipe in memory costs nothing more; a
+recipe written with `JSON.stringify` holds the values in full (about ten
+bytes of text per number: 21 MB for 400 spectra of 2729 points), because
+that is what refitting it needs, and the pipeline rebuilt from that JSON
+checks the values against the digest. A selection before the filter (`selectRange`,
 `selectFeatures`, the PLS selectors) keeps the same variables of
 `xExternal` and `xReference`; other steps before it are not applied to
 them (as in PATworks): give nuisance spectra preprocessed as the step
 receives its input (for EPO after SNV, the SNV of the nuisance spectra).
+`selectSamples` takes EPO and GLSW in its `steps` (they learn no
+references) but refuses OSC, OPLSFilter, DirectOrthogonalization and the
+PLS selectors: fitted on every candidate row, the references of the rows
+that end up as test rows would shape the split. A filter that leaves no
+variation in the rows it was fitted on (all of it removed: too many
+components for these rows) is refused in a pipeline
+(`NoVariationLeft`), since the model after it would fit rounding noise.
+In `gridSearch` a candidate with a filter fails (`UNSUPPORTED_PIPELINE`) and
+`result.warnings` names such candidates.
 
 On beer with a simulated temperature effect (two bands and a slope growing
 with the temperature, six calibration beers at four temperatures as the
@@ -1605,12 +1626,20 @@ invariants, unit scaling, errors and warnings; 90 cases in all), natively
 response, through pipelines with the typed codes (`tools/check_orthogonal.mjs`).
 An independent NumPy implementation written from the papers with PATworks'
 choices (pinv, eigh of the nuisance covariance instead of an SVD, NIPALS
-PLS) on beer, the temperature effect and replicate spectra agrees to
-8·10⁻¹³ on the filtered spectra (limit 10⁻⁹), and its cross-validations
-with every filter refitted per fold to 2·10⁻¹⁴ in RMSECV (limit 10⁻⁹).
-Each pipeline's `crossValidate` equals fitting it on every fold's training
-rows and predicting the held-out rows (to the last bit), and changing the
-held-out rows' references leaves their predictions unchanged.
+PLS) on beer, the temperature effect (GLSW also with `center: false` in
+every mode and with a group of one row, in absolute variances), replicate
+spectra and exactly rank-3 spectra on an offset (where Wold's 10⁻¹² floor
+of the generalised inverse decides: the weights are compared too) agrees
+to 3·10⁻¹² on the filtered spectra (limit 10⁻⁹; the 926-variable
+projections to 6·10⁻¹², limit 10⁻¹⁰), and its cross-validations with every
+filter refitted per fold to 2·10⁻¹⁴ in RMSECV (limit 10⁻⁹). Each
+pipeline's `crossValidate` equals fitting it on every fold's training rows
+and predicting the held-out rows (to the last bit), also with
+`foldPLSSelector` or `intervalPLSSelector` before EPO and paired GLSW, and
+changing the held-out rows' references leaves their predictions
+unchanged. The errors of 17 representative other steps through `fit`,
+`crossValidate`, `preprocess`, `describe()` and `gridSearch` are those of
+commit 1b1f9f1 byte for byte (`tools/fixtures/preprocess_error_codes.json`).
 
 Cost (WebAssembly under Node on the shared build VM): on beer a fit of
 filter and PLS takes 10–150 ms and a five-fold cross-validation 10–65 ms.
@@ -1620,7 +1649,10 @@ directions come from PCA's fast routes); OSC Wold needs the full SVD of
 the spectra for its generalised inverse, 11–15 s per component, and so
 does GLSW on the calibration rows with all directions (about 15 s; a
 `numComponents` makes it fast). A cross-validation costs one fit per fold
-and one on all rows.
+and one on all rows. Nuisance blocks cost about their own size: EPO with
+2000 external spectra of 2729 points takes the engine's memory to 235 MB
+for a fit (396 MB when they travelled as JSON), and `describe()` adds
+nothing (it took 460 MB and 17 s).
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
@@ -3621,7 +3653,13 @@ identifiers. Indices and fold numbers are 0-based.
   the residual removes nothing along the extra directions (PATworks removes
   arbitrary ones), OPLS with X'Y = 0 is refused (`ZeroNorm`), and OSC
   `"fearn"` with more components than min(n, p) is refused at fit
-  (`TooManyComponents`; PATworks fits it and then fails in `transform`). The
+  (`TooManyComponents`; PATworks fits it and then fails in `transform`), as
+  is Fearn with more components than the rank of Z, X with its part along
+  X'Y removed, at most n − 1 − rank(Y) (`TooManyComponents`, naming the
+  rank; PATworks removes arbitrary directions beyond it). A filter that
+  leaves no variation for the model after it is refused in a pipeline
+  (`NoVariationLeft`, a port addition; the filter on its own, the raw
+  binding, fits as PATworks). The
   few leading directions of DirectOrthogonalization, OSC Fearn, Sjöblom's
   start and EPO or GLSW with a component count come from PCA's fast routes
   on large matrices (see PCA above; exact SVD below 64 rows or variables), to
