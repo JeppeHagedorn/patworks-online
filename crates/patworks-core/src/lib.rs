@@ -45,6 +45,12 @@
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
 //! | [`align`] | `patworks.monitoring.alignMeasurements`                     |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
+//! | [`transfer_projection`] | `adaptation.{TransferOrthogonalProjection,DynamicOrthogonalProjection,CanonicalCorrelationTransfer}` |
+//! | [`lss`] | `adaptation.LoadingSpaceStandardization`                       |
+//! | [`registration`] | `adaptation.{SpectralRegistration,PiecewiseSpectralRegistration}` |
+//! | [`variogram`](mod@variogram) | `monitoring.variogram`                     |
+//! | [`kernel_two_sample`] | `monitoring.kernelTwoSampleTest`                  |
+//! | [`net_analyte`] | `detection.{fitNetAnalyteSignal,applyNetAnalyteSignal}`   |
 
 pub mod align;
 pub mod banded;
@@ -62,15 +68,18 @@ pub mod interpolate;
 pub mod interval_pls;
 pub mod json;
 pub mod kalman;
+pub mod kernel_two_sample;
 pub mod krylov;
 pub mod latent_diagnostics;
 pub mod linear;
+pub mod lss;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
 pub mod metrics;
 pub mod mlr;
 pub mod mt19937;
+pub mod net_analyte;
 pub mod outliers;
 pub mod pca;
 pub mod pcr;
@@ -81,6 +90,7 @@ pub mod pls2;
 pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
+pub mod registration;
 pub mod regression_statistics;
 pub mod sample_diagnostics;
 pub mod search;
@@ -93,6 +103,8 @@ pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
 pub mod transfer;
+pub mod transfer_projection;
+pub mod variogram;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
