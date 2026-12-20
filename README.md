@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 975 kB (350 kB gzipped) and 201 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB.) |
+| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1120 kB (397 kB gzipped) and 228 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, the validation group). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; the validation group (challenge studies, distances, detection, contributions, MCCV) 145 kB in the extras module at opt-level "s", 50 kB gzipped.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1504,6 +1504,126 @@ windows of 70) a single-window search takes about 0.4–1 s in WebAssembly
 under Node on the build VM (SNV; MSC per fold 0.5–1.7 s), forward
 combination up to three windows 1.4–5 s; a backward search over 20 windows
 fits about a thousand near-full-spectrum models and takes about 40 s.
+
+## Validation: challenge studies, distances, detection, contributions, MCCV
+
+```js
+const plain = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+const snvPls = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+
+// Challenge a fitted model with one instrument disturbance swept both ways,
+// against a prespecified limit (patworks.validation.challengeModel):
+const gains = [-0.04, -0.02, 0, 0.02, 0.04];
+const ra = await pw.challengeModel(plain, test, "gain", gains, { limit: 0.3, calibration: cal });
+ra.summary;       // per size: status, maxAbsChange, rmsep, bias, coverage, numAlarms, numSilentFailures, ...
+ra.passingRange;  // [0, 0]: plain PLS fails at 2 % gain; ra.boundaries says why
+const rb = await pw.challengeModel(snvPls, test, "gain", gains, { limit: 0.3, calibration: cal });
+(await pw.compareChallenges(ra, rb, { names: ["PLS", "SNV + PLS"] })).decision;
+// "PLS is disqualified (fails at severity -0.02 inside the mandatory range, despite its lower nominal RMSEP 0.6551 < 0.7922); SNV + PLS is preferred."
+// Other disturbances: "shift" (axis units), "offset", "tilt", "broadening" (FWHM), "noise", "combined" ({ combination: { shift: 1, gain: 0.01 } }).
+
+await pw.spectralDistance(test, cal, { method: "spectral-angle" });  // distances[i][j]; also "euclidean", "manhattan", "cosine", "correlation", "mahalanobis"
+await snvPls.modelContributions(test);   // per-variable Q and T² amplitudes; row sums are diagnostics()' Q and T²
+await snvPls.plsInnerRelations(cal);     // t against u per latent variable ("deflated", "unit-direction", "direct-scores", "projection")
+await pw.mccvOutlierMap(4, cal);         // 250 random 80 % splits; flaggedIds, rows[i].category
+await pw.detectionPerformance(isPositive, scores, { cohort });  // Youden threshold on the calibration cohort, ROC and PR curves
+await pw.pairedClassifierComparison(cvA, cvB, { dataset: classes });  // McNemar on two plsda() cross-validations (or two prediction tables)
+```
+
+These port `patworks.validation.challengeModel` and `compareChallenges`,
+`patworks.metrics.spectralDistance`, `detectionPerformance` and
+`pairedClassifierComparison`, `patworks.diagnostics.modelContributions` and
+`plsInnerRelations`, and `patworks.outliers.mccvOutlierMap`, with PATworks'
+options (camelCase), defaults, rules and error identifiers:
+
+- **challengeModel** applies each size of the disturbance to the raw
+  spectra (sizes sorted, 0 added), predicts every copy with the unchanged
+  model (any fitted pipeline or bias correction: anything with `predict`)
+  and judges each size: it fails when its criterion (`MaxAbsChange`, the
+  largest |change| from the original prediction, or `MaxRMSEP` against the
+  references) exceeds `limit`, its coverage is below `minCoverage`, or a
+  prediction is not finite. A shift interpolates linearly on the axis and
+  never extrapolates: a lost `requiredChannels` channel makes the size an
+  abstention (`edgePolicy: "error"` refuses it), and channels outside
+  `requiredChannels` must not move any prediction (checked). Broadening is a
+  Gaussian line shape truncated at 8 σ and renormalised at the axis ends;
+  combined components apply in the order broadening, shift, gain, offset,
+  tilt, noise. With `calibration` (the model's own calibration rows) every
+  copy also gets T² and Q against the model's 95 % limits, and failures no
+  alarm caught are "silent". The passing range ends at the first size on
+  each side that does not pass. `numRepeats` draws the noise again and
+  judges a quantile of the repeats. References default to the dataset's
+  (`y: null` for none). **compareChallenges** disqualifies a procedure that
+  fails any size in the mandatory range, then orders the qualified ones by
+  nominal RMSEP.
+- **spectralDistance** keeps PATworks' scaling safeguards (norms scaled by
+  the largest magnitude, binary rescaling before centring and in the
+  Mahalanobis geometry, the half-angle formula), so magnitudes from 10⁻²⁵⁰
+  to `realmax` give the same answers; a zero (or, for correlation, flat)
+  spectrum gives a NaN row or column. Mahalanobis uses the sample covariance
+  of `calibration` plus `regularization` times its largest eigenvalue.
+- **detectionPerformance** chooses the threshold with the largest Youden J
+  on the calibration cohort (ties: the highest threshold), the highest
+  sensitivity under `maxFalsePositiveRate`, or takes `threshold`; applies it
+  to every cohort, per row and per specimen (`specimenIds`: a specimen's
+  score is its largest callable score); no-calls are left out of
+  sensitivity and specificity but count in coverage.
+- **pairedClassifierComparison** pairs two runs sample by sample (by
+  specimen, majority vote of its scans, with `specimenIds`) and gives
+  McNemar's exact, mid-p and continuity-corrected chi-square p-values with
+  both models' accuracy, balanced accuracy and MCC.
+- **modelContributions** splits Q (the residual spectrum) and T² (the
+  normalized scores times the orthonormal polar factor of the loadings, with
+  N − 1 score variances) over the model-input variables, for `pls()` and
+  `pcr()` pipelines; **plsInnerRelations** gives the X and response scores
+  of each latent variable of a `pls()` pipeline from the observed responses.
+- **mccvOutlierMap** refits the template (a component count, or a pipeline
+  ending with `pls()`, `pcr()` or `mlr()`, every step refitted on each
+  training subset) on `numResamples` random subsets of `sampleFraction` of
+  the rows or `groups`, records each left-out row's error, and flags rows
+  above median + `thresholdZ` × 1.4826 MAD in mean absolute error
+  ("y-error-suspect"), error SD ("leverage-sensitive") or both.
+
+Random numbers: PATworks draws the MCCV splits and the challenge noise from
+local `mrg32k3a` substreams with MATLAB's `randn`; neither is reproduced
+here. The splits come from MATLAB's `mt19937ar` (`seed`, randperm as the
+order of sorted `rand` draws, one split after another), the noise from
+consecutive blocks of n × p standard normals, each the inverse normal CDF of
+one `rand` (block 2r − 1 the detector noise, 2r the noise component of
+repeat r, as PATworks' substreams). The documented properties hold (the
+same draws at every size, so the grid order changes nothing; repeat 1 is
+the single-repeat study), but the numbers are not PATworks'.
+
+On beer (plain 4-LV PLS against SNV + PLS, gain ±4 %, limit 0.3 % Plato)
+plain PLS changes by 4.2 % Plato at 2 % gain and fails both ways; T² and Q
+alarm on every test beer, so no failure is silent; SNV + PLS passes the
+whole grid. MCCV (250 splits) of a 4-LV PLS flags 9 of the 40 calibration
+beers.
+
+Checked: the cases of PATworks' MATLAB tests (`ModelChallengeTest` with its
+pinned NumPy port of the silent shift failure: predictions to 10⁻⁹, T² and
+Q to PATworks' tolerances; `SpectralDistanceTest`,
+`DetectionPerformanceTest`, `ClassificationMetricsTest` with
+`classification_metrics_reference.json` (McNemar to 10⁻¹⁰ relative),
+`InnerRelationsDataTest`, `ContributionsExpansionTest`'s relations,
+`AuditNumericsFixesTest` and `MonteCarloSuiteTest`; errors by identifier;
+the test predictors as JavaScript models), and an independent
+NumPy/SciPy/scikit-learn/ikpls implementation written from the
+definitions (`tools/make_validation_reference.py`) on beer: every distance
+(10⁻¹⁰ relative; Mahalanobis 10⁻⁸ with a 926-variable covariance), the
+detection threshold and curves, McNemar up to b + c = 10100 (10⁻¹¹), the
+contributions and inner relations (10⁻⁹ of the largest value), MCCV on the
+documented splits (plain, grouped, SNV + PLS: every statistic to 10⁻⁹ and
+every category), and ten challenge studies (gain, offset, tilt, shift with
+filled and abstained channels, broadening with edge channels, noise with
+repeats, detector noise, combined, MaxRMSEP: predictions to 10⁻⁹, T² and Q
+to 10⁻⁸, every status, alarm count and passing range), natively
+(`tests/validation_reference.rs`) and through the module and the API
+(`tools/check_validation.mjs`).
+
+Cost on the build VM (WebAssembly under Node, a heavily loaded machine): a
+gain challenge of the 20 test beers with five sizes and T²/Q 0.2 s; MCCV of
+beer with 250 splits 0.4 s.
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
@@ -3152,6 +3272,13 @@ node tools/check_glucose.mjs
 | `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
 | `align` | `monitoring.alignMeasurements` | Lag, window, exposures, exclusions, sequence checks, mean and overlap weights, coverage, causal availability, averaged values. JS: `pw.alignMeasurements()`. |
+| `challenge` | `validation.challengeModel`, `compareChallenges` | The design (grid, axis, required channels, combination), every disturbance, the noise blocks, the judgement per size, boundaries and the comparison rule. JS: `pw.challengeModel`, `pw.compareChallenges`. |
+| `spectral_distance` | `metrics.spectralDistance` | Six distances with PATworks' scaling safeguards. JS: `pw.spectralDistance`. |
+| `detection` | `metrics.detectionPerformance` | Threshold selection, cohorts, specimens, no-calls, ROC and precision-recall curves. JS: `pw.detectionPerformance`. |
+| `classifier_comparison` | `metrics.pairedClassifierComparison` | Units (specimen majority vote), McNemar exact, mid-p and chi-square, accuracy, balanced accuracy, MCC. JS: `pw.pairedClassifierComparison`. |
+| `contributions` | `diagnostics.modelContributions`, `plsInnerRelations` | Q and T² amplitudes of PLS, PCR and PCA models; inner relations of PLS1 in four score modes. JS: `fitted.modelContributions()`, `fitted.plsInnerRelations()`. |
+| `mccv_outliers` | `outliers.mccvOutlierMap` | Monte Carlo CV of a plain PLS or a pipeline, groups, robust cut-offs, categories. JS: `pw.mccvOutlierMap`. |
+| `erfc` | MATLAB `erfc` | Full relative accuracy in both tails (McNemar's chi-square p-value, the broadening edge rule). |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -3485,6 +3612,25 @@ identifiers. Indices and fold numbers are 0-based.
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
   `diagnostics()` is not ported (`pw.evaluate` on the corrected predictions
   gives the metrics).
+- **Validation group.** The random numbers of `challengeModel` (noise,
+  `noiseSD`) and the splits of `mccvOutlierMap` come from MATLAB's
+  `mt19937ar` stream, not PATworks' `mrg32k3a` substreams and `randn`
+  (see the validation section): reproducible, the same documented
+  properties, other numbers than PATworks for the same seed. `challengeModel`
+  takes a dataset (its axis and units are the defaults, and its reference
+  values are the default `y`; pass `y: null` for none), `requiredChannels`
+  as 0-based columns or a mask, and `calibration` must be the model's own
+  calibration rows (its T² and Q limits are those of `diagnostics()`;
+  PATworks fits HotellingT2 and QResiduals on any `CalibrationX`); results
+  hold `[severity][repeat]` arrays instead of n × S × R arrays, and no
+  `Metadata`. `pairedClassifierComparison` takes two prediction tables or
+  two `crossValidate` results of `plsda()` with the dataset they ran on
+  (`dataset` and `specimenIds` replace `SampleInfo`). `mccvOutlierMap` has
+  no `NJobs` or `Execution`, uses the dataset's ids as `SampleIDs`, and
+  refuses selector steps. `modelContributions` covers `pls()` and `pcr()`
+  pipelines (no PCA or SIMCA models), `plsInnerRelations` one response.
+  Severities, thresholds and p-values match PATworks wherever no random
+  draw enters.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a

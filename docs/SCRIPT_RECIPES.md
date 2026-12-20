@@ -437,3 +437,52 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 //   pw.datasets.fromSPC({ name: "run1.spc", bytes: files["run1.spc"] })
 //   pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "a" })
 ```
+
+## Validation: challenge studies, distances, contributions, MCCV
+
+- A gain challenge of ±4 % on the test beers, plain PLS against SNV + PLS, and the comparison rule of `compareChallenges`: plain PLS fails at 2 % gain, SNV + PLS passes the whole grid and is preferred despite its higher nominal RMSEP.
+- The nearest calibration spectrum of every test beer by spectral angle.
+- Where in the spectrum the test beer with the largest Q differs (`modelContributions`).
+- Monte Carlo cross-validation outliers among the calibration beers (250 splits).
+
+<!-- expect: Decision: PLS is disqualified \(fails at severity -0\.02 inside the mandatory range, despite its lower nominal RMSEP 0\.6551 < 0\.7922\); SNV \+ PLS is preferred\. -->
+<!-- expect: Largest nearest-neighbour angle: 0\.0131 rad -->
+<!-- expect: Q contributions sum to diagnostics\(\) Q: true -->
+<!-- expect: MCCV: \d+ of 40 calibration beers flagged -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const plain = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+const snvPls = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+
+// 1) Gain challenge (X times 1 + s) against a prespecified limit of 0.3 % Plato, with T² and Q alarms
+const gains = [-0.04, -0.02, 0, 0.02, 0.04];
+const ra = await pw.challengeModel(plain, test, "gain", gains, { limit: 0.3, calibration: cal });
+const rb = await pw.challengeModel(snvPls, test, "gain", gains, { limit: 0.3, calibration: cal });
+const f = (v, k = 3) => (Number.isFinite(v) ? +v.toFixed(k) : "–");
+table(ra.summary.map((s, k) => ({ gain: s.severity, plain: s.status, maxChange: f(s.maxAbsChange), alarms: s.numAlarms, snvPls: rb.summary[k].status, snvChange: f(rb.summary[k].maxAbsChange) })));
+print(`passing range: plain [${ra.passingRange}], SNV + PLS [${rb.passingRange}] (${rb.boundaries[1].interpretation})`);
+const c = await pw.compareChallenges(ra, rb, { names: ["PLS", "SNV + PLS"] });
+print(`Decision: ${c.decision}`);
+
+// 2) Nearest calibration spectrum of each test beer by spectral angle
+const d = await pw.spectralDistance(test, cal, { method: "spectral-angle" });
+const nearest = d.distances.map((row) => Math.min(...row));
+print(`Largest nearest-neighbour angle: ${Math.max(...nearest).toFixed(4)} rad (${test.ids[nearest.indexOf(Math.max(...nearest))]})`);
+
+// 3) Where the test beer with the largest Q differs from the model
+const contributions = await snvPls.modelContributions(test);
+const worst = contributions.qResiduals.indexOf(Math.max(...contributions.qResiduals));
+const row = contributions.qContributions[worst];
+const at = row.indexOf(Math.max(...row));
+print(`${test.ids[worst]}: largest Q contribution at ${contributions.axis[at]} nm`);
+const diag = await snvPls.diagnostics(test);
+print(`Q contributions sum to diagnostics() Q: ${Math.abs(row.reduce((s, v) => s + v, 0) - diag.rows[worst].q) < 1e-10 * diag.rows[worst].q}`);
+
+// 4) Monte Carlo CV outliers: 250 random 80 % splits of a 4-LV PLS
+const mccv = await pw.mccvOutlierMap(4, cal);
+print(`MCCV: ${mccv.flaggedIds.length} of 40 calibration beers flagged (cut-offs: mean |error| ${f(mccv.meanCutoff)}, SD ${f(mccv.sdCutoff)})`);
+table(mccv.rows.filter((r) => r.category !== "inlier").map((r) => ({ id: r.id, left_out: r.testCount, meanAbsError: f(r.meanAbsError), errorSD: f(r.errorSD), category: r.category })));
+```
