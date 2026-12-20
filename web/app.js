@@ -953,9 +953,16 @@ function writeRecord(record, studyKey = info().key) {
   if (ok) {
     recordCache.set(studyKey, { raw, legacy: readRaw(legacyKey(studyKey, "exposures")), v3: readRaw(legacyKey(studyKey, "logs:v3")), aside: readRaw(asideKey(studyKey)), record, trusted: true });
     rememberStored(studyKey, record);
+    if (Number.isSafeInteger(record.version)) {
+      if (!ownVersions.has(studyKey)) ownVersions.set(studyKey, new Set());
+      ownVersions.get(studyKey).add(record.version);
+    }
   }
   return ok;
 }
+// The record versions this page wrote, per study: a write after which only
+// this page wrote still knows the stored blind state (see blindStillOurs).
+const ownVersions = new Map();
 
 // Own entries an outdated page could not write into a newer build's record:
 // kept beside it, under this build's format, for a newer build (and this
@@ -1062,8 +1069,31 @@ function saveLogs({ blindChanged = false } = {}) {
     held: { ...heldRecord(), exposures: state.exposures.slice(), curation: state.curationLog.slice() },
     name: info().recordName ?? info().name ?? null,
     blindChanged,
+    // The stored record's version as this page knew it when the change was made.
+    baseVersion: blindChanged ? (readRecord(studyKey)?.version ?? null) : null,
   };
-  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, capture)));
+  if (blindChanged) blindPending.set(studyKey, (blindPending.get(studyKey) ?? 0) + 1);
+  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, capture))).finally(() => {
+    if (blindChanged) blindPending.set(studyKey, blindPending.get(studyKey) - 1);
+  });
+}
+// Blind changes made here whose write has not run yet, per study.
+const blindPending = new Map();
+/** Does this page owe a study's record a blind change (its write still to run, or failed)? Then its own blind state is the latest. */
+const blindOwed = (studyKey) => (blindPending.get(studyKey) ?? 0) > 0 || Boolean(heldElsewhere.get(studyKey)?.blindChanged);
+/**
+ * Is a blind change made here, when the stored record had `baseVersion`,
+ * still the latest deliberate one: has nobody else written the record since
+ * (every later version this page's own)? Otherwise another tab may have
+ * locked or blinded it afterwards, and its state stays.
+ */
+function blindStillOurs(studyKey, baseVersion, latest) {
+  if (!latest) return true;
+  if (baseVersion === null) return false;
+  if (latest.version < baseVersion) return false;
+  const own = ownVersions.get(studyKey);
+  for (let v = baseVersion + 1; v <= latest.version; v++) if (!own?.has(v)) return false;
+  return true;
 }
 
 // Records of studies no longer on screen that could not be stored (storage
@@ -1083,18 +1113,21 @@ const heldElsewhere = new Map();
  * own in any case. (Opening a saved analysis holds the writes of the study
  * it opens, not of one left before.) Call with that study's lock held.
  */
-function saveHeld(studyKey, { held, name, blindChanged }) {
+function saveHeld(studyKey, { held, name, blindChanged, baseVersion = null }) {
   const build = (latest) => {
-    const next = combine(latest, held, { studyKey, storedBlind: !blindChanged });
-    return { ...next, ...(latest && !blindChanged ? { blind: latest.blind, revealed: latest.revealed } : {}), ...(name ? { name } : {}) };
+    // The change made here is the latest deliberate one only if nobody else wrote the record since.
+    const ours = blindChanged && blindStillOurs(studyKey, baseVersion, latest);
+    const next = combine(latest, held, { studyKey, storedBlind: !ours });
+    return { ...next, ...(latest && !ours ? { blind: latest.blind, revealed: latest.revealed } : {}), ...(name ? { name } : {}) };
   };
   const stored = readRecord(studyKey, { fresh: true });
   const done = (!outdated && sameAsStored(stored, build(stored))) || Boolean(writeMerged(build, studyKey));
   if (done) heldElsewhere.delete(studyKey);
   else {
-    // A blind change not stored stays owed by the later captures of this study.
+    // A blind change not stored stays owed by the later captures of this study, with the version it was made on.
     const earlier = heldElsewhere.get(studyKey);
-    heldElsewhere.set(studyKey, { held, name, blindChanged: blindChanged || Boolean(earlier?.blindChanged) });
+    const owed = blindChanged ? { blindChanged, baseVersion } : { blindChanged: Boolean(earlier?.blindChanged), baseVersion: earlier?.baseVersion ?? null };
+    heldElsewhere.set(studyKey, { held, name, ...owed });
   }
   showStorageWarning();
   return done;
@@ -5554,8 +5587,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   state.exposures = mergeLogs(record?.exposures, stored?.exposures);
   if (!generations.has(nextInfo.key)) generations.set(nextInfo.key, stored?.generation ?? 0);
   state.audit = Boolean(record?.audit || stored?.audit) || ownExposures().length > 0;
-  state.blind = hasTest() && (record ? record.blind : stored?.blind === true);
-  state.revealed = state.blind && (record ? record.revealed : stored?.revealed === true);
+  // The blind state is the stored one (another tab may have locked or blinded the study again since this
+  // page left it), unless this page owes the record a blind change of its own (still to be written, or failed).
+  const blindFrom = record && (!stored || blindOwed(nextInfo.key)) ? record : stored;
+  state.blind = hasTest() && blindFrom?.blind === true;
+  state.revealed = state.blind && blindFrom?.revealed === true;
   // Settings carried over must fit the new study: no more folds than rows.
   if (state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, study.cal.y.length));
   // Classes are the study's own: its class column if it has one (thresholds belong to another response).

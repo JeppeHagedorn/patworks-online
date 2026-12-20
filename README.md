@@ -447,7 +447,12 @@ always; its blind state is the stored one (another tab may have locked the
 study or blinded it again since, which a page does not take on while it
 shows the study), unless the write carries a change of the blind state
 made in this tab (Lock, blind mode on or off, *Blind again*) not stored
-yet. If storage is full then, the storage warning says that the entries of
+yet, and nobody else has written the record since that change (each record
+carries a version; the page knows the versions it wrote itself). If another
+tab wrote meanwhile, its state stays and only the entries are merged: a
+later action elsewhere is never undone, and in doubt the record stays the
+more cautious of the two. Coming back to a study takes its stored blind
+state in the same way, not the one the tab remembered when it left. If storage is full then, the storage warning says that the entries of
 that study are only on this page, until going back to it stores them.
 Where Web Locks are missing, the page re-reads the record just before
 writing and builds the write again if another tab wrote meanwhile, which
