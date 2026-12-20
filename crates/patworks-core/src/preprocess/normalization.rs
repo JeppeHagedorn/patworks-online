@@ -622,29 +622,42 @@ pub fn report_for_steps(
             "Supply a full scans-by-bands matrix matching the fitted width.",
         ));
     }
-    // PATworks bandMetadata: a step fitted on its own Axis (or the axis of
-    // the calibration data) refuses scans on another axis.
+    if axis.is_some_and(|a| a.len() != x.cols) {
+        return Err(Error::new(
+            "patworks:preprocessing:InvalidAxis",
+            "The axis must have one value per variable.",
+        ));
+    }
+    let prefix = Preprocessing::new(steps.steps[..step].to_vec());
+    let (prefix_fit, calibration_in) = prefix.fit_transform(calibration, calibration_axis)?;
+    // PATworks bandMetadata, after transformThrough: a step fitted on its
+    // own Axis (or on the axis of the calibration data) refuses scans whose
+    // axis, carried through the steps before it, differs. Both live in the
+    // step's input space, so the scans' axis is cut by the prefix as the
+    // data are. The index axis 0..p-1 counts as no axis (a dataset without
+    // one: PATworks' Metadata then has no XAxis, and resolvePositionAxis
+    // uses 1:p).
+    let real = |a: &[f64]| !a.iter().enumerate().all(|(j, v)| *v == j as f64);
     let fitted_axis = match &steps.steps[step] {
         Step::BandNormalizer { axis: Some(a), .. } | Step::PeakNormalizer { axis: Some(a), .. } => {
             Some(a.as_slice())
         }
         Step::BandNormalizer { units, .. } | Step::PeakNormalizer { units, .. }
-            if *units != super::PositionUnits::Index =>
+            if *units != super::PositionUnits::Index && calibration_axis.is_some_and(real) =>
         {
-            calibration_axis
+            prefix_fit.axis.as_deref()
         }
         _ => None,
     };
-    if let (Some(given), Some(fitted)) = (axis, fitted_axis) {
-        if given != fitted {
+    if let (Some(given), Some(fitted)) = (axis.filter(|a| real(a)), fitted_axis) {
+        let carried: Vec<f64> = prefix_fit.kept.iter().map(|&j| given[j]).collect();
+        if carried != fitted {
             return Err(Error::new(
                 "patworks:preprocessing:NormalizationAxis",
                 "The supplied axis differs from the fitted axis.",
             ));
         }
     }
-    let prefix = Preprocessing::new(steps.steps[..step].to_vec());
-    let (prefix_fit, calibration_in) = prefix.fit_transform(calibration, calibration_axis)?;
     let fitted = steps.steps[step].fit(&calibration_in, prefix_fit.axis.as_deref())?;
     let input = prefix_fit.transform(x)?;
     let report = report(&fitted, &input, limits)?;

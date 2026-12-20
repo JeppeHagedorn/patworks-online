@@ -57,8 +57,18 @@ def r(A):
 steps = []
 
 
-def step(name, spec, fit, transform, uses_axis=False):
-    steps.append({"name": name, "step": spec, "axis": uses_axis, "expected": r(transform(fit(CAL), TEST))})
+def step(name, spec, fit, transform, uses_axis=False, columns=None):
+    """`columns`: {j: (40 calibration values, 5 test values)} replacing
+    column j of both (stored in the case as "columns", applied by the checks)."""
+    cal, test = CAL.copy(), TEST.copy()
+    case = {"name": name, "step": spec, "axis": uses_axis}
+    if columns:
+        for j, (c, t) in columns.items():
+            cal[:, j], test[:, j] = c, t
+        # Full precision (not r()): the 4-eps range must survive.
+        case["columns"] = {str(j): {"fit": [float(v) for v in c], "test": [float(v) for v in t]} for j, (c, t) in columns.items()}
+    case["expected"] = r(transform(fit(cal), test))
+    steps.append(case)
 
 
 # ---------------------------------------------------------------- MinMaxScaler
@@ -75,6 +85,13 @@ for low, high, clip in [(0, 1, False), (-1, 2, False), (-1, 2, True)]:
         return np.clip(out, low, high) if clip else out
     step(f"MinMaxScaler [{low} {high}] clip={clip}", {"step": "MinMaxScaler", "FeatureRange": [low, high], "Clip": clip},
          fit, apply)
+
+# A column whose calibration range (4 eps) is above 0 but below PATworks'
+# 10 eps: it is divided by 1, not by its range.
+EPS = np.finfo(float).eps
+tiny = (np.where(np.arange(40) % 2 == 0, 1.0, 1.0 + 4 * EPS), np.array([1.0, 1.0 + 4 * EPS, 2.0, 0.5, 1.0 + 2 * EPS]))
+step("MinMaxScaler [0 1], column 5 with range 4 eps", {"step": "MinMaxScaler"}, lambda X: fit(X, 0, 1),
+     lambda st, Z: apply(st, Z, 0, 1, False), columns={5: tiny})
 
 # ---------------------------------------------------------------- VastScaler
 def dispersion(X, kind, decay=0.3):
@@ -111,6 +128,16 @@ for center in ["none", "mean", "median"]:
             return c, s
         step(f"VastScaler {center} {kind}", {"step": "VastScaler", "Center": center, "Scaling": kind},
              fit, lambda st, Z: (Z - st[0]) / st[1])
+# "level" and "vast" divide by the signed mean: columns 7 and 33 negated
+# (every beer column has a positive mean).
+negated = {j: (-CAL[:, j], -TEST[:, j]) for j in (7, 33)}
+for center in ["none", "mean"]:
+    for kind in ["level", "vast"]:
+        def fit(X, center=center, kind=kind):
+            c = X.mean(axis=0) if center == "mean" else np.zeros(X.shape[1])
+            return c, dispersion(X, kind)
+        step(f"VastScaler {center} {kind}, columns 7 and 33 negated", {"step": "VastScaler", "Center": center, "Scaling": kind},
+             fit, lambda st, Z: (Z - st[0]) / st[1], columns=negated)
 step("VastScaler log-decay 0.05", {"step": "VastScaler", "Center": "none", "Scaling": "log-decay", "DecayConstant": 0.05},
      lambda X: dispersion(X, "log-decay", 0.05), lambda s, Z: Z / s)
 
@@ -257,15 +284,46 @@ REPORT_X = np.vstack([TEST, np.full(p, 0.5), TEST[1]])
 REPORT_X[6, 4] = np.nan
 
 
-def report_case(name, spec, divisor, raw=None, actions=None, Y=None, limits=None, bands=None, rows=None):
+def divide_reason(d, y, lo, hi):
+    """normalizationReport's reasons for a row it divides (addReason: in this
+    order, joined by ", ")."""
+    reasons = []
+    if d == 0:
+        reasons.append("zero divisor")
+    if not np.isfinite(d):
+        reasons.append("nonfinite divisor")
+    if abs(d) < lo or abs(d) > hi:
+        reasons.append("outside divisor limits")
+    if not np.isfinite(y).all():
+        reasons.append("nonfinite normalized output")
+    return ", ".join(reasons)
+
+
+def report_case(name, spec, divisor, raw=None, actions=None, Y=None, limits=None, bands=None, rows=None,
+                chain=None, at=0, axes=None, rejected=None):
+    """`chain`: the steps (default [spec]), `at`: the 0-based step reported;
+    `axes`: {"fit": ..., "scans": ...}, each "beer" (the window's nm axis) or
+    "index" (0..59, which counts as no axis); absent: no axis. `rejected`:
+    the rows rejected for a NaN (default those of reportX with one)."""
     n = REPORT_X.shape[0]
+    rejected = ~valid if rejected is None else rejected
     raw = divisor if raw is None else raw
     actions = actions or ["divide"] * n
     lo, hi = limits or (0, np.inf)
     review = [a != "divide" or not np.isfinite(d) or d == 0 or not (lo <= abs(d) <= hi) or not np.isfinite(y).all()
               for a, d, y in zip(actions, divisor, Y)]
-    case = {"name": name, "steps": [spec], "divisor": r(divisor), "rawDivisor": r(raw),
-            "action": actions, "needsReview": [bool(v) for v in review], "Y": r(Y)}
+    # Reasons of the rows divided or rejected for a NaN; the others' come from
+    # the method (null: not compared).
+    reasons = [divide_reason(d, y, lo, hi) if a == "divide" else None for a, d, y in zip(actions, divisor, Y)]
+    reasons = ["nonfinite input" if rejected[i] else reasons[i] for i in range(n)]
+    if rows is not None:
+        reasons = [v if i in rows else None for i, v in enumerate(reasons)]
+    case = {"name": name, "steps": chain or [spec], "divisor": r(divisor), "rawDivisor": r(raw),
+            "action": actions, "needsReview": [bool(v) for v in review], "reason": reasons, "Y": r(Y)}
+    if at:
+        case["step"] = at
+    if axes:
+        case["axes"] = axes
     if rows is not None:
         case["rows"] = rows
     if limits:
@@ -353,6 +411,27 @@ with np.errstate(divide="ignore", invalid="ignore"):
     d, rw, a, Y = finish(coef[:, 0], coef[:, 1:2])
     # The flat row's MSC slope is rounding noise (lstsq here, QR there): not compared.
     report_case("MSC", {"step": "MSC"}, d, rw, a, Y, rows=[0, 1, 2, 3, 4, 6])
+
+    # A RangeSelector before a BandNormalizer with its own Axis (the cut
+    # axis): the scans' axis is compared after the cut. The NaN of row 6
+    # (variable 4, 1008 nm) is cut away, so that row is reported.
+    cut = np.flatnonzero((AXIS >= 1050) & (AXIS <= 1100))
+    Xc = REPORT_X[:, cut]
+    band = (AXIS[cut] >= 1060) & (AXIS[cut] <= 1080)
+    div = Xc[:, band].mean(axis=1)
+    report_case("RangeSelector 1050-1100 nm + BandNormalizer(Axis) 1060-1080 nm", None, div, Y=Xc / div[:, None],
+                chain=[{"step": "RangeSelector", "Start": 1050.0, "End": 1100.0, "PositionUnits": "axis"},
+                       {"step": "BandNormalizer", "Start": 1060.0, "End": 1080.0, "PositionUnits": "axis",
+                        "Axis": AXIS[cut].tolist()}],
+                at=1, axes={"fit": "beer", "scans": "beer"}, rejected=np.zeros(len(div), bool), bands=[np.flatnonzero(band).tolist()])
+    # A BandNormalizer with its own Axis, on scans given the index axis 0..59
+    # (no axis): nothing to compare, as PATworks without Metadata.XAxis.
+    band = (AXIS >= 1060) & (AXIS <= 1080)
+    d, rw, a, Y = finish(Xv[:, band].mean(axis=1), 0)
+    report_case("BandNormalizer(Axis) 1060-1080 nm on index-axis scans", None, d, rw, a, Y,
+                chain=[{"step": "BandNormalizer", "Start": 1060.0, "End": 1080.0, "PositionUnits": "axis",
+                        "Axis": AXIS.tolist()}],
+                axes={"fit": "index", "scans": "index"}, bands=[np.flatnonzero(band).tolist()])
 
 # ---------------------------------------------------------------- GroupCenter
 groups = [["A", "B", "C", "D"][i % 4] for i in range(CAL.shape[0])]

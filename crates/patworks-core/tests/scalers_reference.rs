@@ -566,6 +566,23 @@ fn close_scaled(what: &str, actual: &[f64], expected: &[f64]) {
     }
 }
 
+/// The calibration and test windows with a case's `columns` replaced
+/// (`{ "j": { fit, test } }`).
+fn with_columns(c: &Value, b: &Beer) -> (Mat, Mat) {
+    let (mut cal, mut test) = (b.cal.clone(), b.test.clone());
+    if let Some(Value::Object(columns)) = c.get_ci("columns") {
+        for (j, v) in columns {
+            let j: usize = j.parse().unwrap();
+            for (m, part) in [(&mut cal, "fit"), (&mut test, "test")] {
+                for (i, x) in numbers(v.get_ci(part).unwrap()).into_iter().enumerate() {
+                    m.row_mut(i)[j] = x;
+                }
+            }
+        }
+    }
+    (cal, test)
+}
+
 #[test]
 fn steps_match_the_independent_reference() {
     let all = fixture("scalers_reference.json");
@@ -577,10 +594,11 @@ fn steps_match_the_independent_reference() {
         let step = Step::from_json(c.get_ci("step").unwrap()).unwrap();
         let axis =
             (c.get_ci("axis").and_then(Value::as_bool) == Some(true)).then_some(b.axis.as_slice());
+        let (cal, test) = with_columns(c, &b);
         let fitted = step
-            .fit(&b.cal, axis)
+            .fit(&cal, axis)
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let out = fitted.transform(&b.test).unwrap();
+        let out = fitted.transform(&test).unwrap();
         close_scaled(name, &out.data, &matrix(c.get_ci("expected").unwrap()).data);
     }
 }
@@ -600,9 +618,29 @@ fn reports_match_the_independent_reference() {
                 let l = numbers(l);
                 [l[0], if l[1].is_nan() { f64::INFINITY } else { l[1] }]
             });
-        let (report, _, _) =
-            normalization::report_for_steps(&steps, &b.cal, None, 0, &x, None, limits)
-                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        // "beer": the window's nm axis; "index": 0..59 (no axis); absent: none.
+        let index: Vec<f64> = (0..b.axis.len()).map(|j| j as f64).collect();
+        let axis_of = |part: &str| match c
+            .get_ci("axes")
+            .and_then(|a| a.get_ci(part))
+            .and_then(Value::as_str)
+        {
+            Some("beer") => Some(b.axis.as_slice()),
+            Some("index") => Some(index.as_slice()),
+            _ => None,
+        };
+        let at = c.get_ci("step").map_or(0, |v| number(v) as usize);
+        let (report, _, _) = normalization::report_for_steps(
+            &steps,
+            &b.cal,
+            axis_of("fit"),
+            at,
+            &x,
+            axis_of("scans"),
+            limits,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let reasons = c.get_ci("reason").unwrap().as_array().unwrap();
         let rows: Vec<usize> = c
             .get_ci("rows")
             .map_or_else(|| (0..x.rows).collect(), indices);
@@ -630,6 +668,9 @@ fn reports_match_the_independent_reference() {
                 "{name} action {i}"
             );
             assert_eq!(Some(needs[i]), review[i].as_bool(), "{name} review {i}");
+            if let Some(want) = reasons[i].as_str() {
+                assert_eq!(report.reason[i], want, "{name} reason {i}");
+            }
         }
         if let Some(sets) = c.get_ci("bandSetIndices") {
             let want: Vec<Vec<usize>> = sets.as_array().unwrap().iter().map(indices).collect();
@@ -637,6 +678,57 @@ fn reports_match_the_independent_reference() {
             assert_eq!(got, want, "{name} band sets");
         }
     }
+}
+
+/// The scans' axis is compared with a BandNormalizer's own Axis after the
+/// steps before it; a real difference is still refused.
+#[test]
+fn report_axis_is_compared_after_the_prefix() {
+    use patworks_core::pipeline::Preprocessing;
+    let b = beer();
+    let cut: Vec<f64> = b
+        .axis
+        .iter()
+        .copied()
+        .filter(|v| (1050.0..=1100.0).contains(v))
+        .collect();
+    let chain = |axis: &[f64]| {
+        let list = |v: &[f64]| {
+            v.iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        Preprocessing::from_json(
+            &Value::parse(&format!(
+                r#"[{{"step":"RangeSelector","Start":1050,"End":1100,"PositionUnits":"axis"}},
+                    {{"step":"BandNormalizer","Start":1060,"End":1080,"PositionUnits":"axis","Axis":[{}]}}]"#,
+                list(axis)
+            ))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let limits = [0.0, f64::INFINITY];
+    let run = |steps: &Preprocessing, scans: &[f64]| {
+        normalization::report_for_steps(
+            steps,
+            &b.cal,
+            Some(&b.axis),
+            1,
+            &b.test,
+            Some(scans),
+            limits,
+        )
+    };
+    let (ok, axis, _) = run(&chain(&cut), &b.axis).unwrap();
+    assert_eq!(axis.as_deref(), Some(cut.as_slice()));
+    assert!(ok.divisor.iter().all(|d| d.is_finite() && *d > 0.0));
+    let shifted: Vec<f64> = b.axis.iter().map(|v| v + 0.5).collect();
+    let err = run(&chain(&cut), &shifted).unwrap_err();
+    assert_eq!(err.id, "patworks:preprocessing:NormalizationAxis");
+    let short = run(&chain(&cut), &b.axis[1..]).unwrap_err();
+    assert_eq!(short.id, "patworks:preprocessing:InvalidAxis");
 }
 
 #[test]
