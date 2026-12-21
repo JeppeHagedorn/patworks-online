@@ -102,6 +102,8 @@ jobs:
       # regressors (wave 7)
       - name: HuberPLS, KernelPLS, LW-PLS, LS-SVM, SPORT, SBC, di-PLS, multi-block and ensembles against their references
         run: node tools/check_regressors.mjs
+      - name: Validation group (challenges, distances, detection, contributions, MCCV; spectral precision, uncertainty propagation) against its references
+        run: node tools/check_validation.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script

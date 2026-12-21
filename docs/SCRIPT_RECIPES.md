@@ -863,3 +863,99 @@ const fe = await ens.fit(cal);
 const ecv = await pw.crossValidate(ens, cal, { method: "venetian", folds: 5 });
 print(`ensemble weights ${Array.from(fe.memberWeights, (w) => w.toFixed(3))}; RMSECV ${ecv.rmse.toFixed(4)}, RMSEP ${(await pw.evaluate(test, await fe.predict(test))).rmse.toFixed(4)}`);
 ```
+
+## Validation: challenge studies, distances, contributions, MCCV
+
+- A gain challenge of ±4 % on the test beers, plain PLS against SNV + PLS, and the comparison rule of `compareChallenges`: plain PLS fails at 2 % gain, SNV + PLS passes the whole grid and is preferred despite its higher nominal RMSEP.
+- The nearest calibration spectrum of every test beer by spectral angle.
+- Where in the spectrum the test beer with the largest Q differs (`modelContributions`).
+- Monte Carlo cross-validation outliers among the calibration beers (250 splits).
+
+<!-- expect: Decision: PLS is disqualified \(fails at severity -0\.02 inside the mandatory range, despite its lower nominal RMSEP 0\.6551 < 0\.7922\); SNV \+ PLS is preferred\. -->
+<!-- expect: Largest nearest-neighbour angle: 0\.0131 rad -->
+<!-- expect: Q contributions sum to diagnostics\(\) Q: true -->
+<!-- expect: MCCV: \d+ of 40 calibration beers flagged -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const plain = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+const snvPls = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+
+// 1) Gain challenge (X times 1 + s) against a prespecified limit of 0.3 % Plato, with T² and Q alarms
+const gains = [-0.04, -0.02, 0, 0.02, 0.04];
+const ra = await pw.challengeModel(plain, test, "gain", gains, { limit: 0.3, calibration: cal });
+const rb = await pw.challengeModel(snvPls, test, "gain", gains, { limit: 0.3, calibration: cal });
+const f = (v, k = 3) => (Number.isFinite(v) ? +v.toFixed(k) : "–");
+table(ra.summary.map((s, k) => ({ gain: s.severity, plain: s.status, maxChange: f(s.maxAbsChange), alarms: s.numAlarms, snvPls: rb.summary[k].status, snvChange: f(rb.summary[k].maxAbsChange) })));
+print(`passing range: plain [${ra.passingRange}], SNV + PLS [${rb.passingRange}] (${rb.boundaries[1].interpretation})`);
+const c = await pw.compareChallenges(ra, rb, { names: ["PLS", "SNV + PLS"] });
+print(`Decision: ${c.decision}`);
+
+// 2) Nearest calibration spectrum of each test beer by spectral angle
+const d = await pw.spectralDistance(test, cal, { method: "spectral-angle" });
+const nearest = d.distances.map((row) => Math.min(...row));
+print(`Largest nearest-neighbour angle: ${Math.max(...nearest).toFixed(4)} rad (${test.ids[nearest.indexOf(Math.max(...nearest))]})`);
+
+// 3) Where the test beer with the largest Q differs from the model
+const contributions = await snvPls.modelContributions(test);
+const worst = contributions.qResiduals.indexOf(Math.max(...contributions.qResiduals));
+const row = contributions.qContributions[worst];
+const at = row.indexOf(Math.max(...row));
+print(`${test.ids[worst]}: largest Q contribution at ${contributions.axis[at]} nm`);
+const diag = await snvPls.diagnostics(test);
+print(`Q contributions sum to diagnostics() Q: ${Math.abs(row.reduce((s, v) => s + v, 0) - diag.rows[worst].q) < 1e-10 * diag.rows[worst].q}`);
+
+// 4) Monte Carlo CV outliers: 250 random 80 % splits of a 4-LV PLS
+const mccv = await pw.mccvOutlierMap(4, cal);
+print(`MCCV: ${mccv.flaggedIds.length} of 40 calibration beers flagged (cut-offs: mean |error| ${f(mccv.meanCutoff)}, SD ${f(mccv.sdCutoff)})`);
+table(mccv.rows.filter((r) => r.category !== "inlier").map((r) => ({ id: r.id, left_out: r.testCount, meanAbsError: f(r.meanAbsError), errorSD: f(r.errorSD), category: r.category })));
+```
+
+## Validation, part 2: spectral precision and instrument uncertainty
+
+- A replicate study built from four calibration beers (3 preparations x 4 scans each, two days) through `assessSpectralPrecision` with SNV + PLS as the fixed model: variance components of the predicted extract with bootstrap intervals, the planning grid against a target SD of 0.01 % Plato and PATworks' recommendation.
+- The study's report as content (`writeSpectralPrecisionReport`: index.html, settings.json and one CSV per table, to download).
+- Instrument errors propagated into the test predictions (`propagateSpectralUncertainty`): SNV removes the offset and the gain, the 0.5 nm shift dominates.
+
+<!-- expect: Decision: More scans help: 4 scans per preparation meet the target \(SD 0\.008474\)\. -->
+<!-- expect: Report: 12 tables -->
+<!-- expect: Propagation: total RMS SD 0\.794 \(shift 0\.803, noise 0\.0166 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+
+// 1) A replicate study built from four beers: 3 preparations (offset and gain) x 4 scans (noise), on 2 days
+let seed = 7;
+const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+const p = cal.cols, X = [], study = { Material: [], Preparation: [], Day: [] };
+for (const m of [0, 10, 20, 30]) {
+  for (let prep = 0; prep < 3; prep++) {
+    const offset = 0.02 * rand(), gain = 1 + 0.01 * rand();
+    for (let scan = 0; scan < 4; scan++) {
+      X.push(Array.from(cal.X.subarray(m * p, (m + 1) * p), (x) => x * gain + offset + 0.004 * rand()));
+      study.Material.push(cal.ids[m]); study.Preparation.push(`${cal.ids[m]}-P${prep + 1}`); study.Day.push(prep < 2 ? "D1" : "D2");
+    }
+  }
+}
+const scans = new pw.Dataset({ ...cal, X: Float64Array.from(X.flat()), y: new Float64Array(48), ids: X.map((_, i) => `scan${i + 1}`), roles: Array(48).fill("test"), sourceRows: X.map((_, i) => i), groups: null, classes: null });
+const rr = await pw.assessSpectralPrecision(scans, study, { model, responseNames: "Extract", responseUnits: "% Plato", targetSD: 0.01, cost: [10, 1] });
+const f = (v, k = 4) => (Number.isFinite(v) ? +v.toPrecision(k) : "N/E");
+table(rr.response.components.map((c) => ({ source: c.source, sd: f(c.sd), lower: f(c.lower), upper: f(c.upper), estimable: c.estimable })));
+table(rr.planning.map((r) => ({ prep: r.preparations, scans: r.scans, sd: f(r.sd), floor: f(r.floorSD), cost: r.cost, meets: r.meetsTarget })));
+print(`Decision: ${rr.recommendation[0].decision}`);
+print(`Spectra: repeatability RMS SD of one scan ${f(rr.precision.find((r) => r.scope === "repeatability" && r.scans === 1).rmsSD)} absorbance`);
+
+// 2) The report as files to download (index.html, settings.json and one CSV per table)
+const report = pw.writeSpectralPrecisionReport(rr);
+print(`Report: ${report.tables.length} tables, ${report.html.length} characters of HTML`);
+
+// 3) Instrument errors propagated into the test predictions (0.5 nm shift, noise, baseline, gain)
+const u = await pw.propagateSpectralUncertainty(model, test, { noiseSD: 0.001, shiftSD: 0.5, baselineOffsetSD: 0.002, multiplicativeSD: 0.002, numSimulations: 200 });
+const s = u.summaryTable[0];
+print(`Propagation: total RMS SD ${f(s.totalAnalyticalRMSD, 3)} (shift ${f(s.shiftRMSD, 3)}, noise ${f(s.noiseRMSD, 3)}, baseline ${f(s.baselineRMSD, 3)}, gain ${f(s.multiplicativeRMSD, 3)}) % Plato`);
+```

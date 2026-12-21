@@ -63,6 +63,15 @@
 //! | [`sampling`] | `sampleParameters`; draws of `randomSearch`, `selectionStability` |
 //! | [`stability`] | `+modelSelection/selectionStability.m` summaries         |
 //! | [`screening`] | `+modelSelection/screenPLS.m` (`runScreen`, `evaluateScreeningUnit`) |
+//! | [`challenge`] | `+patworks/+validation/{challengeModel,compareChallenges}.m` |
+//! | [`spectral_distance`] | `+patworks/+metrics/spectralDistance.m`          |
+//! | [`detection`] | `+patworks/+metrics/detectionPerformance.m`             |
+//! | [`classifier_comparison`] | `+patworks/+metrics/pairedClassifierComparison.m` |
+//! | [`contributions`] | `+patworks/+diagnostics/{modelContributions,plsInnerRelations}.m` |
+//! | [`mccv_outliers`] | `+patworks/+outliers/mccvOutlierMap.m`              |
+//! | [`erfc`](mod@erfc) | MATLAB `erfc`                                       |
+//! | [`spectral_precision`] | `+patworks/+validation/assessSpectralPrecision.m` (validation group, part 2) |
+//! | [`uncertainty_propagation`] | `+patworks/+validation/propagateSpectralUncertainty.m` (validation group, part 2) |
 
 pub mod acquisition;
 pub mod align;
@@ -71,12 +80,17 @@ pub mod baselines;
 pub mod batch_monitor;
 pub mod bias_correction;
 pub mod bootstrap;
+pub mod challenge;
 pub mod class_metrics;
+pub mod classifier_comparison;
 pub mod conformal;
+pub mod contributions;
 pub mod control_chart;
 pub mod covsel;
 pub mod cv;
+pub mod detection;
 pub mod discriminant;
+pub mod erfc;
 pub mod error;
 pub mod feature_selection;
 pub mod fold_pls_selector;
@@ -93,6 +107,7 @@ pub mod lod;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
+pub mod mccv_outliers;
 pub mod metrics;
 pub mod mixture;
 pub mod mlr;
@@ -122,12 +137,15 @@ pub mod smoothers;
 pub mod snv;
 pub mod sort;
 pub mod specfun;
+pub mod spectral_distance;
+pub mod spectral_precision;
 pub mod splits;
 pub mod stability;
 pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
 pub mod transfer;
+pub mod uncertainty_propagation;
 pub mod variable_selection;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};

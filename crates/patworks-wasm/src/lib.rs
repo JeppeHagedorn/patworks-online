@@ -30,6 +30,9 @@ mod monitoring;
 #[cfg(feature = "extra")]
 mod orthogonal;
 mod plsfam;
+// Validation group, part 2 (wave 7): assessSpectralPrecision, propagateSpectralUncertainty.
+#[cfg(feature = "extra")]
+mod precision;
 #[cfg(feature = "extra")]
 mod regressors;
 #[cfg(feature = "extra")]
@@ -42,6 +45,8 @@ mod state;
 mod transfer;
 #[cfg(feature = "extra")]
 mod uncertainty;
+#[cfg(feature = "extra")]
+mod validation;
 #[cfg(feature = "extra")]
 mod workflows;
 

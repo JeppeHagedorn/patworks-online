@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 45 not yet scheduled, 3 planned, 48 not planned for the browser, 11 later, 95 ported, 41 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 39 not yet scheduled, 3 planned, 48 not planned for the browser, 6 later, 103 ported, 44 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -181,11 +181,11 @@ Summary: 45 not yet scheduled, 3 planned, 48 not planned for the browser, 11 lat
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `assessMethodPerformance` | not planned for the browser | high | moderate | XL table surface. Do assessSpectralPrecision first. |
-| `assessSpectralPrecision` | later | high | moderate |  |
-| `challengeModel` | later | high | easy |  |
-| `compareChallenges` | not yet scheduled | medium | easy |  |
-| `propagateSpectralUncertainty` | not yet scheduled | medium | easy |  |
-| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | not yet scheduled | low | easy |  |
+| `assessSpectralPrecision` | ported | high | moderate | JS `pw.assessSpectralPrecision` (study as columns or rows, ColumnMap, join on dataset ids; a fitted pipeline or coefficients as Model; ByMaterial, SpectralIntervals); bootstrap normals as the inverse CDF of mt19937ar `rand` (other draws than MATLAB's `randn`); no study file names, Samples table or plotSpectralPrecision |
+| `challengeModel` | ported | high | easy | JS `pw.challengeModel` (any fitted pipeline or correction with predict; T² and Q alarms with the model's own calibration rows); noise from mt19937ar blocks instead of mrg32k3a substreams (other draws than PATworks); no Metadata |
+| `compareChallenges` | ported | medium | easy | JS `pw.compareChallenges` |
+| `propagateSpectralUncertainty` | ported | medium | easy | JS `pw.propagateSpectralUncertainty` (any model with predict); one mt19937ar stream instead of mrg32k3a substreams (other draws; independent of MaxBatchRows); no Metadata |
+| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | partly ported | low | easy | `writeSpectralPrecisionReport` as content (JS `pw.writeSpectralPrecisionReport`: index.html, settings.json, the CSV tables; no PNG plots or .mat); the other four not yet scheduled |
 
 ## metrics
 
@@ -193,16 +193,16 @@ Summary: 45 not yet scheduled, 3 planned, 48 not planned for the browser, 11 lat
 |---|---|---|---|---|
 | `accuracy / balancedAccuracy / confusionMatrix` | ported | medium | easy | SampleWeights, ClassOrder, numeric or text labels; JS `pw.accuracy`, `pw.balancedAccuracy`, `pw.confusionMatrix`, `pw.classificationScore` |
 | `classificationReport` | ported | medium | easy | labels (not assigned included) and membership matrices; JS `pw.classificationReport` |
-| `detectionPerformance` | not yet scheduled | low | easy |  |
+| `detectionPerformance` | ported | low | easy | JS `pw.detectionPerformance` (cohorts, specimens, no-calls, fixed or capped thresholds) |
 | `evaluate / definition` | ported | core | easy | every regression metric with SampleWeights, scoring by group (pooled, equal-group, mean-group); the classification metrics with SampleWeights and ClassOrder (JS `pw.evaluate` of class predictions, `pw.classificationScore`); definition complete |
 | `limitOfDetection` | partly ported | medium | easy | JS `pw.limitOfDetection` for fitted pls/pcr/mlr pipelines, every option (multiplier from alpha/beta, blanks, CV predictions, test set, legacy); one response; no Metadata/BlankMetadata/TestMetadata |
 | `matthewsCorrelation` | ported | medium | easy | Gorodkin's R_K, NaN when undefined, ClassMCC; JS `pw.matthewsCorrelation`, `pw.classificationScore` |
-| `pairedClassifierComparison` | not yet scheduled | low | easy |  |
+| `pairedClassifierComparison` | ported | low | easy | JS `pw.pairedClassifierComparison`: two tables of predictions, or two `crossValidate` results of `plsda()` with the dataset they ran on (`options.dataset` replaces SampleInfo; nestedValidate results not accepted) |
 | `pairedModelComparison` | partly ported | high | easy | JS `pw.pairedModelComparison(dataset, a, b)` of crossValidate/nestedValidate results or predictions: summaries by specimen and batch, weights, cluster bootstrap on `mt19937ar` (PATworks' draws); one response; references from the dataset; no repeated or embargoed splits (pw.crossValidate makes none) |
 | `randomizationTest` | ported | high | easy | exact and random sign patterns on MATLAB's `mt19937ar`, groups, loss, tail; several responses in Rust, one in JS `pw.randomizationTest` |
 | `regressionStatistics` | ported | core | easy | all outputs, bootstrap on MATLAB's mt19937ar stream |
 | `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; one response in JavaScript, matrices in Rust |
-| `spectralDistance` | not yet scheduled | medium | easy |  |
+| `spectralDistance` | ported | medium | easy | JS `pw.spectralDistance`, all six methods |
 | `trustworthiness` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
 
 ## featureSelection
@@ -228,7 +228,7 @@ Summary: 45 not yet scheduled, 3 planned, 48 not planned for the browser, 11 lat
 | `Leverage` | ported | medium | easy | PCA, PLS, PLS2, PCR (with intercept) |
 | `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; page outlier panel |
 | `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
-| `mccvOutlierMap` | later | high | moderate |  |
+| `mccvOutlierMap` | ported | high | moderate | JS `pw.mccvOutlierMap` (a component count or a pipeline of preprocessing and pls/pcr/mlr; groups); splits from mt19937ar, not PATworks' mrg32k3a substreams (other splits for the same seed); no NJobs, Metadata or selector steps |
 | `OneClassSVM` | not planned for the browser | low | hard | a large SMO port for low PAT value. T2/Q covers novelty detection. |
 | `scoreEllipse` | ported | medium | easy | one or two components, points; JS `pw.scoreEllipse()`; curve may start at another point (eigenvector signs) |
 | `StudentizedResiduals` | ported | high | easy | PLS, one or more responses; JS `fitted.studentizedResiduals()` |
@@ -238,8 +238,8 @@ Summary: 45 not yet scheduled, 3 planned, 48 not planned for the browser, 11 lat
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (robust models not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics` |
-| `modelContributions` | later | high | easy |  |
-| `plsInnerRelations` | later | medium | easy |  |
+| `modelContributions` | partly ported | high | easy | JS `fitted.modelContributions()` of pls() and pcr() (with intercept) pipelines; no PCA or SIMCA (`Class=`) models |
+| `plsInnerRelations` | partly ported | medium | easy | JS `fitted.plsInnerRelations()`, all four YScoreMode; PLS1 only (no several responses) |
 | `regressionInfluence` | ported | high | easy | conditional and refit with RefitRows; MLR, PCR, PLS; no NJobs or metadata; JS `fitted.regressionInfluence()` |
 | `sampleDiagnostics` | partly ported | core | easy | PLS and PCR (PLS-DA, RobustPLS, KernelPLS not ported); ids instead of SampleID/Occurrence, no Unavailable tables; JS `fitted.sampleDiagnostics()` |
 | `sampleDiagnosticsSupport` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
