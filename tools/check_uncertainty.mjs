@@ -664,6 +664,18 @@ console.log("\nbootstrap: properties PATworks' tests check (NativeBootstrapTest)
     );
   }
   {
+    // fitBootstrapModel.m's rank cut, max(size(X)) of the raw rows (20 x 1000), not of the
+    // 3 variables selectRange keeps: a third variable of noise 3e-7 is below it.
+    let state = 12345;
+    const rnd = () => ((state = (state * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+    const n = 20;
+    const p = 1000;
+    const X = new Float64Array(n * p);
+    for (let i = 0; i < n; i++) for (let j = 0; j < p; j++) X[i * p + j] = j === 2 ? 3e-7 * rnd() : rnd();
+    const noisy = new pw.Dataset({ ...dataset([[0]], [0]), axis: Float64Array.from({ length: p }, (_, j) => j + 1), X, y: new Float64Array(n), ids: Array.from({ length: n }, (_, i) => `N${i}`), roles: new Array(n).fill("calibration"), sourceRows: [...Array(n).keys()] });
+    await fails("3 PCA components of 3 selected variables, one of them noise below the raw replicate's rank cut", () => pw.bootstrapPCA({ components: 3, steps: [pw.selectRange({ start: 1, end: 3 })] }, noisy, { numBootstraps: 50, method: "percentile", extraComponents: 0 }), { id: "patworks:modelSelection:RankDeficient" });
+  }
+  {
     // bootstrapPCA.m's defaults.
     const r = await pw.bootstrapPCA(2, d18);
     same("bootstrapPCA defaults (500 draws, BCa, ExtraComponents 1, Seed 0, loadings and scores)", [r.numBootstraps, r.method, r.extraComponents, r.seed, r.quantities, r.alignment], [500, "bca", 1, 0, ["loadings", "scores"], "correlation"]);
