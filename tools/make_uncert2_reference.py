@@ -27,11 +27,24 @@ holdout split), composed here as PATworks composes them:
                         training rows (CLS: S = lstsq(y, X), c = X pinv(S);
                         k-NN regression), absolute calibration residuals,
                         the ceil((m + 1) c)-th as half-width.
+
+"GLSW from X" (no external spectra: the nuisance covariance is that of the
+training rows) is the case where a single fit on every row (fold or
+replicate leakage) would give other labels and limits; with external spectra
+EPO and GLSW learn nothing from the rows.
+
+Runs in about a minute on one core. BLAS is held to one thread (set below,
+before NumPy loads): on a loaded shared machine a threaded BLAS made the
+926-variable eigendecompositions some 25 times slower (15 minutes and more).
 """
 import json
 import math
+import os
 import pathlib
 import sys
+
+for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_name, "1")
 
 TOOLS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -97,6 +110,8 @@ FILTERS = {
     "epo2": ({"step": "EPO", "numComponents": 2}, lambda X, y: O.epo(X, 2, EXTERNAL, None)),
     "glsw": ({"step": "GLSW", "alpha": 0.1}, lambda X, y: O.glsw(X, alpha=0.1, external=EXTERNAL)[0]),
     "osc1": ({"step": "OSC", "numComponents": 1}, lambda X, y: O.osc(X, y[:, None], 1)),
+    # No external spectra: GLSW learns its nuisance covariance from the rows it is fitted on.
+    "glswX": ({"step": "GLSW", "alpha": 0.1, "external": False}, lambda X, y: O.glsw(X, alpha=0.1)[0]),
 }
 
 
@@ -224,11 +239,13 @@ def main():
             classifier_case("knn after GLSW", "glsw", "knn", {"neighbors": 3}),
             classifier_case("simca after EPO(2)", "epo2", "simca", {"components": 2}),
             classifier_case("plsda after GLSW", "glsw", "plsda", {"components": 3}),
+            classifier_case("knn after GLSW from X", "glswX", "knn", {"neighbors": 3}),
         ],
         "bootstrap": [
             bootstrap_case("EPO(1) + PLS(3), percentile", "epo1", 3, 60, 11, "percentile"),
             bootstrap_case("GLSW + PLS(3), BCa", "glsw", 3, 60, 5, "bca"),
             bootstrap_case("OSC(1) + PLS(2), percentile", "osc1", 2, 50, 3, "percentile"),
+            bootstrap_case("GLSW from X + PLS(3), percentile", "glswX", 3, 50, 9, "percentile"),
         ],
         "pca": [pca_case("EPO(1) + PCA(2)", "epo1", 2)],
         "conformal": [

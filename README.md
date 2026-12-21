@@ -4454,7 +4454,10 @@ OSC, k-NN, SIMCA, PLS-DA, NIPALS and resampling code): test labels, k-NN
 distances, SIMCA Q and T² and out-of-fold labels of k-NN, SIMCA and PLS-DA
 after EPO or GLSW (labels exactly, distances within 10⁻⁸, observed
 5·10⁻¹⁴); bootstrap limits (percentile and BCa), sup-t bands, out-of-bag
-means of EPO, GLSW and OSC + PLS pipelines refitted per replicate, PCA
+means of EPO, GLSW and OSC + PLS pipelines refitted per replicate (with
+GLSW also without external spectra, learning from the rows, where a single
+fit on every row would give 6 of 40 other out-of-fold labels and limits
+off by about 1), PCA
 loadings after EPO (10⁻⁸, observed below 2·10⁻¹³); conformal splits,
 scores and widths of CLS and k-NN regression (10⁻⁹, observed 5·10⁻¹⁵).
 Cost under Node: 50–60 refitted replicates on beer 75–220 ms; at the
@@ -5808,11 +5811,13 @@ identifiers. Indices and fold numbers are 0-based.
   start and EPO or GLSW with a component count come from PCA's fast routes
   on large matrices (see PCA above; exact SVD below 64 rows or variables), to
   about 10⁻¹¹ of the exact SVD. Pipelines take one response (the raw
-  `OrthogonalFilter` binding several); the filters are not available in
-  classifier pipelines (PLS-DA, SIMCA, k-NN, discriminant analysis),
+  `OrthogonalFilter` binding several); classifier pipelines (PLS-DA,
+  SIMCA, k-NN, discriminant analysis) take EPO and GLSW, which learn no
+  response, and the bootstraps refit every filter per replicate (see
+  "Uncertainty and filter completions"); the filters are not available in
   `knnRegression()`, `cls()` / `pacls()` pipelines, `plsdaPathSearch`,
-  the bootstraps, the deletion refit (`method: "refit"`), `batchMonitor`,
-  `preprocess()`, or (OSC, OPLSFilter, DirectOrthogonalization)
+  the deletion refit (`method: "refit"`), `batchMonitor`, `preprocess()`,
+  or (OSC, OPLSFilter, DirectOrthogonalization) classifier pipelines and
   `selectSamples`, and `crossValidate` does not report their warnings per
   fold. `gridSearch`, `permutationTest` and `nestedValidate` (through
   `gridSearch`) take them in `pls()`, `pcr()` and `mlr()` pipelines as in
@@ -5901,8 +5906,9 @@ identifiers. Indices and fold numbers are 0-based.
   `FittedAxis` (GaussianSmoother, LOWESSSmoother, PSplineSmoother) is
   `0..p-1` (PATworks' `1:p`; only differences enter the fit). In JavaScript
   they are pipeline steps of `fit`, `predict`, `crossValidate`,
-  `gridSearch`, `nestedValidate`, `permutationTest` and `splitConformal`,
-  but not of the bootstraps, `batchMonitor` or the deletion refit
+  `gridSearch`, `nestedValidate`, `permutationTest`, `splitConformal` and
+  the bootstraps (refitted per replicate: see "Uncertainty and filter
+  completions"), but not of `batchMonitor` or the deletion refit
   (`UNSUPPORTED_PIPELINE`), the interval searches (`INVALID_OPTION`) or
   `plsdaPathSearch` (`INVALID_STEP`). `crossValidate` of a `plsda()`
   pipeline with them refits every training fold, with one PLS-DA fit per
@@ -6074,7 +6080,9 @@ identifiers. Indices and fold numbers are 0-based.
   A fitted model is kept by `describe()` and refitted, not saved.
 - **limitOfDetection and pairedModelComparison take one response.**
   `limitOfDetection`'s `Response` can only be 1; `Metadata`,
-  `BlankMetadata`, `TestMetadata` are not ported; `cvPredictions` are matched
+  `BlankMetadata`, `TestMetadata` have no counterpart, because no pipeline
+  step of the port reads transform-time metadata (in PATworks they only
+  reach the steps' `transform`); `cvPredictions` are matched
   to the calibration rows by id. `pairedModelComparison(dataset, a, b)`
   reads the reference values from the dataset by id (PATworks reads
   `Observed` or `PooledTruth` from each run and refuses runs whose

@@ -16912,8 +16912,9 @@ export function recursivePLSSelector(options = {}) {
 // The other fitted pipelines list their selectors and orthogonal filters as
 // a fitted regression pipeline does (FittedPipeline's getters read only
 // model, preprocessor, axis and trainIds, which they all hold): an empty
-// list where the pipeline holds none (classifiers and knnRegression() refuse
-// the filters, plsda() the selectors).
+// list where the pipeline holds none (classifier pipelines may hold EPO and
+// GLSW but refuse OSC, OPLSFilter and DO; knnRegression(), cls() and pacls()
+// refuse the filters; plsda() refuses the selectors).
 for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
   for (const name of ["selectors", "filters"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }

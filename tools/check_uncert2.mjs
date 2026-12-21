@@ -18,7 +18,9 @@
 //   2. an independent NumPy reference (tools/make_uncert2_reference.py ->
 //      uncert2_reference.json): labels, SIMCA distances and k-NN distances
 //      after the filters, out-of-fold labels with per-fold refits,
-//      bootstrap intervals with per-replicate refits (percentile and BCa),
+//      bootstrap intervals with per-replicate refits (percentile and BCa);
+//      the "GLSW from X" cases (no external spectra) are the ones a single
+//      fit on every row (fold or replicate leakage) would fail,
 //      PCA loadings after EPO, conformal splits, scores and widths of CLS
 //      and k-NN regression.
 // Tolerances: labels exactly; 1e-8 relative (absolute below 1) for
@@ -107,9 +109,11 @@ const calC = pw.datasets.withClasses(cal, (row) => classOf(row.reference));
 const testC = pw.datasets.withClasses(test, (row) => classOf(row.reference));
 const external = reference.external;
 const filterOf = (spec) => {
-  const { step, ...options } = spec;
-  if (step === "EPO") return pw.epo({ ...options, xExternal: external });
-  if (step === "GLSW") return pw.glsw({ ...options, xExternal: external });
+  // `external: false`: no external spectra (GLSW then learns from the rows it is fitted on).
+  const { step, external: withExternal = true, ...options } = spec;
+  const ext = withExternal ? { xExternal: external } : {};
+  if (step === "EPO") return pw.epo({ ...options, ...ext });
+  if (step === "GLSW") return pw.glsw({ ...options, ...ext });
   if (step === "OSC") return pw.osc(options);
   throw new Error(step);
 };
