@@ -48,6 +48,19 @@ const oldPageFile = (path) => {
   }
   return oldPageFiles.get(path);
 };
+// The service-worker checks that need the server to answer differently for
+// a file (an old sw.js, an extras module that fails or comes from another
+// build) serve the page under a path of their own, here, and change what the
+// server answers for it. A Playwright route does not reliably catch a
+// service worker's own requests under load: about 1 run in 5 of the upgrade
+// check, the old sw.js it was to answer reached this server and the new
+// worker was installed from the start. With no route, Playwright does not
+// intercept the context's requests at all.
+// Each map is file -> { status, type, body }.
+const swPaths = new Map([
+  ["/sw-mixed/", new Map()],
+  ["/sw-upgrade/", new Map()],
+]);
 const server = createServer(async (request, response) => {
   if (serverDown) return response.writeHead(503).end("Service unavailable");
   let path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname));
@@ -55,7 +68,13 @@ const server = createServer(async (request, response) => {
     const body = oldPageFile(path === "/old-page/" ? "index.html" : path.slice("/old-page/".length));
     return body ? response.writeHead(200, { "content-type": types[extname(path)] ?? types[".html"] }).end(body) : response.writeHead(404).end();
   }
-  if (path.startsWith("/patworks-online/")) path = path.slice("/patworks-online".length);
+  const swPath = [...swPaths.keys()].find((prefix) => path.startsWith(prefix));
+  if (swPath) {
+    const file = path.slice(swPath.length);
+    const answer = swPaths.get(swPath).get(file);
+    if (answer) return response.writeHead(answer.status, { "content-type": answer.type ?? "text/plain" }).end(answer.body ?? "");
+    path = `/${file}`;
+  } else if (path.startsWith("/patworks-online/")) path = path.slice("/patworks-online".length);
   else if (path === "/patworks-online") path = "/";
   try {
     const body = await readFile(join(web, path === "/" ? "index.html" : path));
@@ -3646,10 +3665,9 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   const mixedContext = await browser.newContext();
   const mixed = await mixedContext.newPage();
   const extra = readFileSync(join(web, "pkg/patworks_extra_bg.wasm"));
-  await mixedContext.route("**/pkg/patworks_extra_bg.wasm", (route) =>
-    route.fulfill({ status: 200, contentType: "application/wasm", body: Buffer.concat([extra, Buffer.from([0])]) }),
-  );
-  await mixed.goto(`${origin}/patworks-online/?lv=4`);
+  // (Served by the server, not a route: the worker's own requests, see swPaths.)
+  swPaths.get("/sw-mixed/").set("pkg/patworks_extra_bg.wasm", { status: 200, type: "application/wasm", body: Buffer.concat([extra, Buffer.from([0])]) });
+  await mixed.goto(`${origin}/sw-mixed/?lv=4`);
   await mixed.waitForFunction(() => /could not be updated/.test(document.getElementById("offline-status").textContent), null, { timeout: 30000 });
   check(
     "offline: a refresh with engine files of two builds is refused, and no copy is saved",
@@ -3663,6 +3681,7 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     [true, "no complete copy"],
   );
   await mixedContext.close();
+  swPaths.get("/sw-mixed/").clear();
 }
 // The upgrade from the single-module version, whose worker (its sw.js is
 // tools/fixtures/sw_before_split.js) holds the offline copy: on the first
@@ -3680,20 +3699,6 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     await page.waitForFunction(() => /^(Done|Stopped|Error|Failed)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
     return page.textContent("#script-output");
   };
-  const workerStatus = () =>
-    page.evaluate(
-      () =>
-        new Promise((resolve) => {
-          const listen = ({ data }) => {
-            if (data?.type !== "status") return;
-            navigator.serviceWorker.removeEventListener("message", listen);
-            resolve(data);
-          };
-          navigator.serviceWorker.addEventListener("message", listen);
-          navigator.serviceWorker.controller?.postMessage({ type: "status" });
-          setTimeout(() => resolve(null), 3000);
-        }),
-    );
   const statistics = 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);';
   // 1. The single-module version saves its copy.
   // The old worker saves its copy from today's files (today's app.js and
@@ -3710,52 +3715,124 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     (file) => !listedIn(oldText).includes(file) && !["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].includes(file),
   );
   const oldWorker = oldText.replace('  "app.js",\n', `  "app.js",\n${addedSince.map((file) => `  "${file}",\n`).join("")}`);
-  await context.route("**/patworks-online/sw.js", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: oldWorker }));
-  await page.goto(`${origin}/patworks-online/?lv=4`);
+  // The server answers for the page's files under /sw-upgrade/ (see swPaths).
+  const served = swPaths.get("/sw-upgrade/");
+  served.set("sw.js", { status: 200, type: "text/javascript", body: oldWorker });
+  await page.goto(`${origin}/sw-upgrade/?lv=4`);
+  // The old worker has installed (with its copy), activated and taken the page.
   await page.waitForFunction(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!navigator.serviceWorker.controller || registration?.active?.state !== "activated" || registration.installing || registration.waiting) return false;
     for (const name of await caches.keys()) if (await (await caches.open(name)).match("__complete__")) return true;
     return false;
   }, null, { timeout: 30000, polling: 250 });
+  // Asks the page's controller for its status: a reply, or null after 5 s.
+  // (The single-module worker's status has no protocol.)
+  const askStatus = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const listen = ({ data }) => {
+            if (data?.type !== "status") return;
+            navigator.serviceWorker.removeEventListener("message", listen);
+            resolve(data);
+          };
+          navigator.serviceWorker.addEventListener("message", listen);
+          navigator.serviceWorker.controller?.postMessage({ type: "status" });
+          setTimeout(() => resolve(null), 5000);
+        }),
+    );
+  check("upgrade: the single-module version's worker controls the page and has saved its copy", Boolean((await askStatus())?.at), true);
   // 2. This version deploys; its extras module fails to download once.
-  await context.unroute("**/patworks-online/sw.js");
-  await context.route("**/pkg/patworks_extra_bg.wasm", (route) => route.fulfill({ status: 503, body: "" }));
-  await page.reload();
-  // The browser checks sw.js for an update (as it does on navigation). In
-  // CI's Chromium the first update() right after the route change can fail
-  // ("Not found"); retry a few times, as a browser re-checks on later loads.
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const outcome = await page.evaluate(async () => {
-      try {
-        await (await navigator.serviceWorker.getRegistration())?.update();
-        return "ok";
-      } catch (error) {
-        return String(error?.message ?? error);
-      }
-    });
-    if (outcome === "ok") break;
-    await page.waitForTimeout(500);
-    if (attempt % 3 === 2) await page.reload();
-  }
-  let status = null;
+  served.delete("sw.js");
+  served.set("pkg/patworks_extra_bg.wasm", { status: 503 });
+  // The open page checks sw.js for an update (as the browser does on a
+  // visit), and this follows the registration until the new worker is active
+  // and controls the page, calling update() while no new worker is installing
+  // or waiting. Each wait is bounded (an update() that does not settle is
+  // abandoned after 20 s and tried again; CI once saw one fail with "Not
+  // found"), and so is the whole: 2 minutes. The page is not reloaded while
+  // the new worker installs: under Playwright, about 1 run in 70 under load
+  // then left the new worker installed and waiting for good, its
+  // skipWaiting() ignored, until the page was closed (not seen with Chromium
+  // driven without Playwright, 0 in 300).
   const currentProtocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
-  for (let k = 0; k < 90 && !(status?.protocol >= currentProtocol); k++) {
-    await page.waitForTimeout(500);
-    status = await workerStatus();
-    // Under load the update check above can end "ok" without the new worker
-    // being found (CI, 262d64e): check again now and then while waiting.
-    if (k % 10 === 9 && !(status?.protocol >= currentProtocol)) {
-      await page.evaluate(async () => {
-        try {
-          await (await navigator.serviceWorker.getRegistration())?.update();
-        } catch {}
-      });
-    }
-  }
+  const upgrade = await page.evaluate(
+    async ({ protocol, budget }) => {
+      const started = Date.now();
+      const left = () => budget - (Date.now() - started);
+      const notes = [];
+      const within = (promise, ms, what) =>
+        Promise.race([promise, new Promise((resolve, reject) => setTimeout(() => reject(new Error(`${what}: no answer in ${ms} ms`)), Math.max(0, ms)))]);
+      const ask = (worker) =>
+        new Promise((resolve) => {
+          const listen = ({ data, source }) => {
+            if (data?.type !== "status" || source !== worker) return;
+            navigator.serviceWorker.removeEventListener("message", listen);
+            resolve(data);
+          };
+          navigator.serviceWorker.addEventListener("message", listen);
+          worker.postMessage({ type: "status" });
+        });
+      const state = (registration) =>
+        `installing ${registration?.installing?.state ?? "none"}, waiting ${registration?.waiting?.state ?? "none"}, active ${registration?.active?.state ?? "none"}, controller ${
+          navigator.serviceWorker.controller ? (navigator.serviceWorker.controller === registration?.active ? "the active worker" : "another worker") : "none"
+        }`;
+      let registration = null;
+      while (left() > 0) {
+        registration = await navigator.serviceWorker.getRegistration();
+        const pending = registration?.installing ?? registration?.waiting;
+        const controller = navigator.serviceWorker.controller;
+        if (pending) {
+          // A new worker installs: it takes over once installed (skipWaiting) or is dropped.
+          await within(
+            new Promise((resolve) => {
+              const settled = () => ["activating", "activated", "redundant"].includes(pending.state) && resolve();
+              pending.addEventListener("statechange", settled);
+              settled();
+            }),
+            Math.min(left(), 60000),
+            "the new worker's install",
+          ).catch((error) => notes.push(error.message));
+        } else if (registration?.active && controller !== registration.active) {
+          // Activated: clients.claim() makes it the page's controller.
+          await within(new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true })), Math.min(left(), 10000), "controllerchange").catch(
+            (error) => notes.push(error.message),
+          );
+        } else if (registration?.active && registration.active.state !== "activated") {
+          // It controls the page; its activation (which refreshes the copy) is still running.
+          const active = registration.active;
+          await within(
+            new Promise((resolve) => {
+              const settled = () => ["activated", "redundant"].includes(active.state) && resolve();
+              active.addEventListener("statechange", settled);
+              settled();
+            }),
+            Math.min(left(), 60000),
+            "the activation",
+          ).catch((error) => notes.push(error.message));
+        } else if (controller) {
+          const status = await within(ask(controller), Math.min(left(), 5000), "status").catch((error) => (notes.push(error.message), null));
+          if (status?.protocol >= protocol) return { status, notes };
+          // The old worker still controls the page and nothing is installing: check sw.js.
+          await within(registration.update(), Math.min(left(), 20000), "update()").catch((error) => notes.push(String(error?.message ?? error)));
+          if (!registration.installing && !registration.waiting) await new Promise((resolve) => setTimeout(resolve, 250));
+        } else {
+          notes.push(`no controller (${state(registration)})`);
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      }
+      return { status: null, notes: [...notes.slice(0, 5), ...notes.slice(5).slice(-5)], state: state(registration) };
+    },
+    { protocol: currentProtocol, budget: 120000 },
+  );
+  const status = upgrade.status;
   check(
     "upgrade: the new worker takes over and sees that the old copy lacks the extras files",
     { protocol: status?.protocol, missing: ["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].filter((file) => !status?.missing?.includes(file)) },
     { protocol: currentProtocol, missing: [] },
   );
+  if (!status) console.log(`     upgrade: the registration: ${upgrade.state}; along the way: ${JSON.stringify(upgrade.notes)}`);
   // 3. Offline: the page and patworks.js say what is missing.
   await context.setOffline(true);
   await page.reload();
@@ -3765,7 +3842,7 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   check("upgrade: offline, a script needing the extras says they are not in the offline copy", /not available offline here/.test(await runScript(statistics)), true);
   // 4. The next online visit completes the copy; offline, the extras work.
   await context.setOffline(false);
-  await context.unroute("**/pkg/patworks_extra_bg.wasm");
+  served.delete("pkg/patworks_extra_bg.wasm");
   await page.reload();
   await page.waitForFunction(() => /Offline copy of this build saved/.test(document.getElementById("offline-status").textContent), null, { timeout: 30000 });
   await context.setOffline(true);
