@@ -609,7 +609,10 @@ async function needs it; nothing in the API changes, and a call reads its
 arguments when it is made, also while the extras are still loading. Under
 Node, `pw.load({ module })` takes the bytes of `pkg/patworks_wasm_bg.wasm`
 and the extras are read from next to `patworks.js` (or pass their bytes as
-`extra`). The diagnostics of a fitted pipeline run in the extras module on
+`extra`). `pw.crossValidate` takes a pipeline template; a fitted pipeline
+(or any `{ steps }`) is cross-validated as the template of its steps,
+refitted in every fold, and a `splitConformal` template or anything without
+steps is refused (`INVALID_OPTION`). The diagnostics of a fitted pipeline run in the extras module on
 its model rebuilt there from the model's state (every field copied, no
 refit), so the same model bit for bit. `tools/wasm_modules.mjs` loads both
 for scripts that call the bindings directly; `tools/check_split.mjs` checks
@@ -2706,9 +2709,10 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   from the calibration fit is optimistic (beer, SNV + PLS 4: LOD
   1.00–1.21 % Plato from the fit, 3.08–4.32 with the venetian CV
   predictions). It is not a detection limit measured on blanks. The
-  dataset should be the model's own calibration rows: when its ids differ
-  from the fitted pipeline's, `calibrationMatchesFit` is false and
-  `warnings` says so (PATworks takes X and Y and cannot check).
+  dataset should be the model's own calibration rows: when its ids are not
+  the same set as the fitted pipeline's (any order is the same set, with
+  the same limits), `calibrationMatchesFit` is false and `warnings` says so
+  (PATworks takes X and Y and cannot check).
 - `bootstrapPLS(template, dataset, options)` ports `bootstrapPLS`:
   `numBootstraps` (500) refits of the pipeline (every step refitted on the
   replicate's rows) on resampled rows (`resample`: "samples", "groups",
@@ -2739,9 +2743,15 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   (500 draws, BCa with 786 jackknife fits, loadings and weights of 2729 ×
   12) need about 1.4 GB and are refused (`MEMORY_LIMIT`, with the estimate
   and what to reduce): ask for `quantities: ["reg", "vip"]` and fewer
-  draws (50 draws: 4.6 s), or raise `maxMemoryMB` (one measurement
-  during review: 500 draws with the jackknife took about 6 minutes and 1.4
-  GB on a shared machine; too much for an iPad tab).
+  draws (50 draws with `method: "percentile"`: about 4 s; with the default
+  BCa its 786 jackknife fits make the same call about 70 s and 0.8 GB), or
+  raise `maxMemoryMB` (one measurement during review: 500 draws with the
+  jackknife took about 6 minutes and 1.4 GB on a shared machine; too much
+  for an iPad tab). `maxMemoryMB` cannot exceed
+  `pw.MAX_BOOTSTRAP_MEMORY_MB` (3072): WebAssembly addresses 4 GiB in all,
+  and a run past it would trap and leave the engine unusable until reload,
+  so such calls, and runs whose per-replicate records alone pass that
+  bound, are refused at once (`MEMORY_LIMIT`).
 - `pairedModelComparison(dataset, a, b, options)` ports
   `pairedModelComparison`: `a` and `b` are both `crossValidate` or
   `nestedValidate` results on the same folds, or both predictions `{ ids,
@@ -3681,7 +3691,8 @@ identifiers. Indices and fold numbers are 0-based.
   serial (`NJobs` is not ported). `Metadata` and `SampleMetadata` are not
   ported (JavaScript steps take no metadata); `XAxis` is `featureAxis`;
   `ResampleIndices` and jackknife indices are 0-based. `numBootstraps` has
-  PATworks' lower bound (50) and no upper bound other than `maxMemoryMB`.
+  PATworks' lower bound (50) and the upper bound 2³² − 1 (WebAssembly's
+  32-bit sizes), with `maxMemoryMB` at most 3072 MB (see above).
   `warnings` also flags a dataset with groups resampled row by row (PATworks
   is silent). Steps that select
   variables from the responses (`foldPLSSelector()`, `intervalPLSSelector()`)

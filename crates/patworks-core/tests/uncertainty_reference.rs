@@ -21,8 +21,8 @@ mod common;
 
 use common::{flat, load, load_beer, matrix, number};
 use patworks_core::bootstrap::{
-    jackknife_plus_ranks, run_latent_bootstrap, Alignment, BootstrapOptions, IntervalMethod, Kind,
-    ProcrustesMode, Quantity, Resample, Template,
+    align_latent_factors, jackknife_plus_ranks, run_latent_bootstrap, Alignment, BootstrapOptions,
+    IntervalMethod, Kind, ProcrustesMode, Quantity, Resample, Template,
 };
 use patworks_core::conformal::{calibrate, holdout_split, Method};
 use patworks_core::json::Value as CoreValue;
@@ -710,6 +710,7 @@ fn procrustes_never_increases_its_objective() {
         ..BootstrapOptions::default()
     };
     let r = run_latent_bootstrap(&template, &x, None, None, &options).unwrap();
+    assert!(r.num_valid > 0, "no successful replicate to check");
     for (b, d) in r.diagnostics.iter().enumerate().filter(|(_, d)| d.success) {
         assert!(
             d.alignment_objective_after <= d.alignment_objective_before + 1e-12,
@@ -740,4 +741,90 @@ fn jackknife_plus_ranks_match_patworks() {
             v[1]
         );
     }
+}
+
+#[test]
+fn proper_procrustes_flips_the_last_singular_direction() {
+    // alignLatentFactors with AllowReflection=false on a replicate whose
+    // matched Procrustes rotation is a reflection: U diag(1, 1, -1) V'
+    // (tools/make_uncertainty_reference.py, NumPy SVD).
+    let reference = load("uncertainty_reference.json");
+    let c = &reference["procrustesReflection"];
+    let (q, info) = align_latent_factors(
+        &matrix(&c["reference"]),
+        &matrix(&c["replicate"]),
+        Alignment::Procrustes,
+        None,
+        None,
+        ProcrustesMode::Loadings,
+        false,
+    )
+    .unwrap();
+    close("Q", &q.data, &flat(&c["q"]), 1e-10);
+    close(
+        "determinant",
+        &[info.rotation_determinant],
+        &[number(&c["rotationDeterminant"])],
+        1e-10,
+    );
+    close(
+        "objective before",
+        &[info.objective_before],
+        &[number(&c["objectiveBefore"])],
+        1e-10,
+    );
+    close(
+        "objective after",
+        &[info.objective_after],
+        &[number(&c["objectiveAfter"])],
+        1e-10,
+    );
+}
+
+#[test]
+fn pca_rank_cut_uses_the_raw_replicate_size() {
+    // fitBootstrapModel.m: max(size(X)) of the raw rows (20 x 1000), not of
+    // the 3 variables RangeSelector keeps: a third variable of noise
+    // 3e-7 is below that cut, so 3 components are rank deficient.
+    let (n, p) = (20, 1000);
+    let mut state: u64 = 12345;
+    let mut rnd = || {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        state as f64 / 2147483648.0 - 0.5
+    };
+    let mut data = vec![0.0; n * p];
+    for i in 0..n {
+        for j in 0..p {
+            let v = rnd();
+            data[i * p + j] = if j == 2 { 3e-7 * v } else { v };
+        }
+    }
+    let x = Mat::new(n, p, data).unwrap();
+    let axis: Vec<f64> = (1..=p).map(|j| j as f64).collect();
+    let steps = Preprocessing::from_json(
+        &CoreValue::parse(r#"[{"step": "RangeSelector", "start": 1, "end": 3}]"#).unwrap(),
+    )
+    .unwrap();
+    let template = Template {
+        kind: Kind::Pca,
+        preprocessing: steps,
+        components: 3,
+        scale: false,
+    };
+    let options = BootstrapOptions {
+        num_bootstraps: 50,
+        method: IntervalMethod::Percentile,
+        extra_components: 0,
+        ..BootstrapOptions::default()
+    };
+    let error = run_latent_bootstrap(&template, &x, None, Some(&axis), &options).unwrap_err();
+    assert_eq!(error.id, "patworks:modelSelection:RankDeficient");
+    // Without the step the same data are 1000 raw columns either way: full rank.
+    let template = Template {
+        kind: Kind::Pca,
+        preprocessing: Preprocessing::default(),
+        components: 3,
+        scale: false,
+    };
+    assert!(run_latent_bootstrap(&template, &x, None, Some(&axis), &options).is_ok());
 }

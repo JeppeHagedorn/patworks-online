@@ -507,6 +507,9 @@ pub fn paired_intervals(
 
 // ------------------------------------------------------------------ bootstrap
 
+/// The largest MaxMemoryMB in WebAssembly (`MAX_BOOTSTRAP_MEMORY_MB` in patworks.js).
+const MAX_MEMORY_MB: f64 = 3072.0;
+
 fn bootstrap_options(json: &str) -> Result<BootstrapOptions, JsError> {
     let value = Value::parse(json).map_err(js_error)?;
     let mut o = BootstrapOptions::default();
@@ -514,6 +517,13 @@ fn bootstrap_options(json: &str) -> Result<BootstrapOptions, JsError> {
     let string = |key: &str| value.get_ci(key).and_then(Value::as_str);
     let flag = |key: &str| value.get_ci(key).and_then(Value::as_bool);
     if let Some(v) = num("numBootstraps") {
+        // Refused, not saturated, above 2^32 - 1 (usize on wasm32).
+        if v > u32::MAX as f64 {
+            return Err(invalid(
+                "MATLAB:validators:mustBeLessThanOrEqual",
+                "NumBootstraps must be at most 4294967295.",
+            ));
+        }
         o.num_bootstraps = whole("NumBootstraps", v, 0)?;
     }
     if let Some(v) = num("confidence") {
@@ -574,6 +584,14 @@ fn bootstrap_options(json: &str) -> Result<BootstrapOptions, JsError> {
         o.seed = s as u32;
     }
     if let Some(v) = num("maxMemoryMB") {
+        // wasm32 addresses 4 GiB in all; the engine, the data and the result
+        // need room beside the replicate arrays (web/patworks.js says the same).
+        if v > MAX_MEMORY_MB {
+            return Err(invalid(
+                "patworks:modelSelection:MemoryLimit",
+                "MaxMemoryMB exceeds what the WebAssembly engine can address (at most 3072 MB).",
+            ));
+        }
         o.max_memory_mb = v;
     }
     if let Some(v) = num("extraComponents") {
@@ -680,6 +698,7 @@ pub fn latent_bootstrap(
     };
     let x = matrix_of(x, rows, cols)?;
     let mut options = bootstrap_options(options_json)?;
+    options.address_limit_mb = Some(MAX_MEMORY_MB);
     let query_rows = whole("QueryX rows", query_rows, 0)?;
     if query_rows > 0 {
         options.query_x =

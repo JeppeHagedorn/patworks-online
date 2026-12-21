@@ -1734,9 +1734,21 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  * of the template's model and its RMSECV (`rmse`), and the curve over
  * component counts 1..components (`rmsecv`, `rmsec`, `bestComponents`, the
  * count with the lowest RMSECV); mlr() has no components, so its curve is
- * one value and bestComponents is null.
+ * one value and bestComponents is null. A fitted pipeline (or any object
+ * with a list of steps) is cross-validated as the template of its steps,
+ * refitted in every fold; the fitted model itself is not used.
  */
 export function crossValidate(...args) {
+  // A fitted pipeline, or { steps }: the template of its steps (as this
+  // function has always read template.steps).
+  const given = args[0];
+  if (!(given instanceof Pipeline || given instanceof ClassifierPipeline) && given && typeof given === "object" && Array.isArray(given.steps)) {
+    try {
+      args = [pipeline(...given.steps), ...args.slice(1)];
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
   const run = async (template, dataset, options = {}) => {
     if (!(template instanceof Pipeline || template instanceof ClassifierPipeline)) {
       const conformal = template instanceof ConformalTemplate || template instanceof FittedConformal;
@@ -1744,7 +1756,7 @@ export function crossValidate(...args) {
         "INVALID_OPTION",
         conformal
           ? "crossValidate needs a pipeline template; a splitConformal template is fitted with .fit(dataset) (cross-validate its pipeline, template.template, instead)."
-          : `crossValidate needs a pipeline template (pw.pipeline(...)); got ${template === null ? "null" : typeof template === "object" ? (template.constructor?.name ?? "an object") : typeof template}.`,
+          : `crossValidate needs a pipeline template (pw.pipeline(...)), or a fitted pipeline (its template is cross-validated); got ${template === null ? "null" : typeof template === "object" ? (template.constructor?.name ?? "an object") : typeof template}.`,
       );
     }
     if (template instanceof ClassifierPipeline) return crossValidateClasses(template, dataset, options);
@@ -4667,10 +4679,15 @@ export function limitOfDetection(...args) {
     }
     // PATworks takes X and Y and cannot tell; here the ids can: limits from
     // rows other than the model's own calibration rows describe another set.
-    const calibrationMatchesFit = dataset.rows === model.trainIds.length && dataset.ids.every((id, i) => id === model.trainIds[i]);
+    // The same rows in any order give the same limits: compare the ids as sets.
+    const fittedIds = new Set(model.trainIds);
+    const foreign = dataset.ids.filter((id) => !fittedIds.has(id)).length;
+    const calibrationMatchesFit = dataset.rows === fittedIds.size && foreign === 0;
     const warnings = calibrationMatchesFit
       ? []
-      : [`The dataset is not the model's calibration rows (${dataset.rows} rows given, ${model.trainIds.length} fitted; ${((fitted) => dataset.ids.filter((id) => !fitted.has(id)).length)(new Set(model.trainIds))} ids not among them, or another order): the limits use the leverages and residuals of these rows, not of the calibration.`];
+      : [
+          `The dataset is not the model's calibration rows (${dataset.rows} rows given, ${fittedIds.size} fitted, ${foreign} of the given ids not among the fitted ones${foreign === 0 ? `, ${fittedIds.size - dataset.rows} fitted rows missing` : ""}): the limits use the leverages and residuals of these rows, not of the calibration.`,
+        ];
     return {
       ...result,
       calibrationMatchesFit,
@@ -4963,12 +4980,32 @@ export function pairedModelComparison(...args) {
 
 const BOOTSTRAP_OPTIONS = ["numBootstraps", "confidence", "method", "resample", "groups", "blockLength", "queryX", "quantities", "alignment", "procrustesMode", "allowReflection", "jackknife", "keepBootstraps", "seed", "maxMemoryMB"];
 
+/**
+ * The largest maxMemoryMB: WebAssembly (wasm32) addresses at most 4 GiB,
+ * and the engine's code, the data and the result need room beside the
+ * replicate arrays, so a run sized past this would trap and leave the
+ * engine unusable until reload.
+ */
+export const MAX_BOOTSTRAP_MEMORY_MB = 3072;
+
+function bootstrapMemory(value) {
+  positive(value, "maxMemoryMB");
+  if (value > MAX_BOOTSTRAP_MEMORY_MB) {
+    throw uncertaintyError(
+      "patworks:modelSelection:MemoryLimit",
+      `maxMemoryMB ${value} exceeds what the WebAssembly engine can address: at most ${MAX_BOOTSTRAP_MEMORY_MB} MB (4 GiB in all, with room for the engine and the data; pw.MAX_BOOTSTRAP_MEMORY_MB). Reduce numBootstraps or quantities instead.`,
+    );
+  }
+  return value;
+}
+
 /** Options of bootstrapPLS / bootstrapPCA as the engine reads them. */
 function bootstrapSettings(kind, o, dataset) {
   const resamples = kind === "pls" ? ["samples", "groups", "moving-block", "wild-rademacher", "wild-mammen"] : ["samples", "groups", "moving-block"];
   const settings = {
-    // No upper bound here: PATworks has none; maxMemoryMB refuses runs too large.
-    numBootstraps: wholeNumber(o.numBootstraps ?? 500, "numBootstraps", 50, Number.MAX_SAFE_INTEGER),
+    // PATworks has no upper bound; maxMemoryMB refuses runs too large, and
+    // counts cross to the engine as 32-bit (wasm32) sizes.
+    numBootstraps: wholeNumber(o.numBootstraps ?? 500, "numBootstraps", 50, 4294967295),
     confidence: probability(o.confidence ?? 0.95, "confidence"),
     method: oneOf(o.method ?? "bca", "method", ["bca", "bc", "percentile", "basic"]),
     resample: oneOf(o.resample ?? "samples", "resample", resamples),
@@ -4978,7 +5015,7 @@ function bootstrapSettings(kind, o, dataset) {
     jackknife: oneOf(o.jackknife ?? "auto", "jackknife", ["on", "off", "auto"]),
     keepBootstraps: flag(o.keepBootstraps ?? false, "keepBootstraps"),
     seed: wholeNumber(o.seed ?? 0, "seed", 0, 4294967295),
-    maxMemoryMB: positive(o.maxMemoryMB ?? 512, "maxMemoryMB"),
+    maxMemoryMB: bootstrapMemory(o.maxMemoryMB ?? 512),
   };
   if (o.blockLength !== undefined && o.blockLength !== null) settings.blockLength = wholeNumber(o.blockLength, "blockLength", 0, Number.MAX_SAFE_INTEGER);
   if (o.extraComponents !== undefined) settings.extraComponents = wholeNumber(o.extraComponents, "extraComponents", 0, Number.MAX_SAFE_INTEGER);
@@ -5044,7 +5081,7 @@ function runLatentBootstrap(kind, steps, components, scale, dataset, settings, l
       const text = failure.message.endsWith(id) ? failure.message.slice(0, -id.length) : failure.message;
       throw new PatworksError(
         failure.code,
-        `${text} Reduce numBootstraps or quantities (e.g. ["reg", "vip"]: loadings and weights hold variables x components values per draw), use jackknife: "off" with method "bc" or "percentile" (the BCa jackknife adds one fit per row or group), or raise maxMemoryMB if the device has the memory.${id}`,
+        `${text} Reduce numBootstraps or quantities (e.g. ["reg", "vip"]: loadings and weights hold variables x components values per draw)${settings.method === "bca" && settings.jackknife !== "off" ? ', use jackknife: "off" or method "percentile" (the BCa jackknife adds one set of arrays per row or group)' : ""}, or raise maxMemoryMB if the device has the memory (at most ${MAX_BOOTSTRAP_MEMORY_MB} MB in WebAssembly).${id}`,
         failure.details,
       );
     }
@@ -5069,7 +5106,9 @@ function runLatentBootstrap(kind, steps, components, scale, dataset, settings, l
   if (dataset.groups && settings.groups === undefined) {
     const sizes = new Map();
     for (const g of dataset.groups) sizes.set(g, (sizes.get(g) ?? 0) + 1);
-    const largest = Math.max(0, ...sizes.values());
+    // A loop, not Math.max(...sizes): spreading 10^5 arguments overflows the stack.
+    let largest = 0;
+    for (const size of sizes.values()) if (size > largest) largest = size;
     if (largest > 1) {
       result.warnings = [
         ...result.warnings,

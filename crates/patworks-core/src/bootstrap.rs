@@ -269,6 +269,10 @@ pub struct BootstrapOptions {
     pub keep_bootstraps: bool,
     pub seed: u32,
     pub max_memory_mb: f64,
+    /// What the process can address at most (MB), beyond PATworks'
+    /// MaxMemoryMB estimate: the estimate plus the per-replicate records
+    /// must fit. `None` natively; the WebAssembly binding sets wasm32's.
+    pub address_limit_mb: Option<f64>,
     /// PCA only (PLS: 0).
     pub extra_components: usize,
 }
@@ -291,6 +295,7 @@ impl Default for BootstrapOptions {
             keep_bootstraps: false,
             seed: 0,
             max_memory_mb: 512.0,
+            address_limit_mb: None,
             extra_components: 1,
         }
     }
@@ -1225,6 +1230,30 @@ fn simultaneous_bands(block: &mut Block, boot: &[f64], count: usize, confidence:
     }
 }
 
+/// The engine's address-space bound (`BootstrapOptions::address_limit_mb`).
+fn check_address(bytes: f64, limit_mb: f64) -> Result<()> {
+    if bytes > limit_mb * 1048576.0 {
+        return Err(Error::new(
+            "patworks:modelSelection:MemoryLimit",
+            format!(
+                "The bootstrap needs about {} MB, more than this engine can address ({limit_mb} MB at most).",
+                megabytes(bytes)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Bytes as MB for a message: whole MB, or three significant digits below 10 MB.
+fn megabytes(bytes: f64) -> String {
+    let mb = bytes / 1048576.0;
+    if mb >= 10.0 {
+        format!("{mb:.0}")
+    } else {
+        format!("{}", format!("{mb:.3e}").parse::<f64>().unwrap_or(mb))
+    }
+}
+
 /// `jackknifePlusRanks`: 1-based ranks, (0, 0) when they do not exist.
 pub fn jackknife_plus_ranks(n: usize, confidence: f64) -> (usize, usize) {
     let alpha = 1.0 - confidence;
@@ -1499,7 +1528,7 @@ pub fn run_latent_bootstrap(
     };
     let wild = options.resample.is_wild();
     let (units, max_rows) = if options.resample == Resample::MovingBlock {
-        ((n / block_length.unwrap()).max(2), n)
+        ((n / block_length.unwrap()).max(2), n as f64)
     } else if let Some(g) = &options.groups {
         let units = g.iter().map(|c| c + 1).max().unwrap_or(0);
         let mut counts = vec![0usize; units];
@@ -1507,9 +1536,17 @@ pub fn run_latent_bootstrap(
             counts[c] += 1;
         }
         let biggest = counts.iter().copied().max().unwrap_or(0);
-        (units, if wild { n } else { units * biggest })
+        // In f64: units x size need not fit a 32-bit usize.
+        (
+            units,
+            if wild {
+                n as f64
+            } else {
+                units as f64 * biggest as f64
+            },
+        )
     } else {
-        (n, n)
+        (n, n as f64)
     };
     let jack_used = options.method == IntervalMethod::Bca
         && (options.jackknife == Jackknife::On
@@ -1524,16 +1561,24 @@ pub fn run_latent_bootstrap(
     };
     let max_bytes = options.max_memory_mb * 1048576.0;
     let j_planned = if jack_used { units } else { 0 };
-    let draw_bytes = 8.0 * (max_rows as f64 * b as f64 + n as f64 * j_planned as f64);
+    let draw_bytes = 8.0 * (max_rows * b as f64 + n as f64 * j_planned as f64);
     if draw_bytes > max_bytes {
         return Err(Error::new(
             "patworks:modelSelection:MemoryLimit",
             format!(
-                "Bootstrap draw indices exceed MaxMemoryMB before replicate arrays ({:.0} MB needed, MaxMemoryMB {}).",
-                draw_bytes / 1048576.0,
+                "Bootstrap draw indices exceed MaxMemoryMB before replicate arrays ({} MB needed, MaxMemoryMB {}).",
+                megabytes(draw_bytes),
                 options.max_memory_mb
             ),
         ));
+    }
+    // Records PATworks' estimate leaves out: per replicate its diagnostics,
+    // alignment and a copy of its rows in the result. Checked before the
+    // draws are made, then with the full estimate.
+    let records = b as f64 * (16.0 * max_rows + 32.0 * k as f64 + 512.0)
+        + j_planned as f64 * (32.0 * k as f64 + 512.0);
+    if let Some(limit) = options.address_limit_mb {
+        check_address(draw_bytes + records, limit)?;
     }
     let draws = draw_indices(
         n,
@@ -1549,7 +1594,7 @@ pub fn run_latent_bootstrap(
     for q in &quantities {
         if *q != Quantity::Scores {
             let (r, c, _) = quantity_values(&original, *q);
-            elements += (r * c) as f64 * (b + jn) as f64;
+            elements += r as f64 * c as f64 * (b as f64 + jn as f64);
         }
     }
     if quantities.contains(&Quantity::Scores) {
@@ -1562,15 +1607,19 @@ pub fn run_latent_bootstrap(
             total += rows.len();
         }
         let max_count = counts.iter().copied().max().unwrap_or(0);
-        elements += (n * k) as f64 * (max_count + jn) as f64 + 2.0 * k as f64 * total as f64;
+        elements +=
+            n as f64 * k as f64 * (max_count as f64 + jn as f64) + 2.0 * k as f64 * total as f64;
     }
     let estimated = draw_bytes + 16.0 * elements;
+    if let Some(limit) = options.address_limit_mb {
+        check_address(estimated + records, limit)?;
+    }
     if estimated > max_bytes {
         return Err(Error::new(
             "patworks:modelSelection:MemoryLimit",
             format!(
-                "Estimated bootstrap/jackknife arrays exceed MaxMemoryMB ({:.0} MB estimated, MaxMemoryMB {}).",
-                estimated / 1048576.0,
+                "Estimated bootstrap/jackknife arrays exceed MaxMemoryMB ({} MB estimated, MaxMemoryMB {}).",
+                megabytes(estimated),
                 options.max_memory_mb
             ),
         ));
@@ -1655,6 +1704,24 @@ pub fn run_latent_bootstrap(
             values.scores = matmul(&values.scores, &q);
             if let Some(w) = &values.weights {
                 values.weights = Some(matmul(w, &q));
+            }
+            // Keep only the requested quantities (bootstrapReplicateTask's
+            // rmfield), so that replicates hold what the estimate counts.
+            let wants = |q: Quantity| quantities.contains(&q);
+            if !wants(Quantity::Loadings) {
+                values.loadings = Mat::zeros(0, 0);
+            }
+            if !wants(Quantity::Weights) {
+                values.weights = None;
+            }
+            if !wants(Quantity::Scores) {
+                values.scores = Mat::zeros(0, 0);
+            }
+            if !wants(Quantity::Reg) {
+                values.coef = Vec::new();
+            }
+            if !wants(Quantity::Vip) {
+                values.vip = Vec::new();
             }
             out.values = Some(values);
             out.diagnostics = ReplicateDiagnostics {

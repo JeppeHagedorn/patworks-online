@@ -206,6 +206,9 @@ for (const c of reference.conformal) {
   check("a dataset without groups: no warning", plain.warnings.length === 0);
   const leaky = await pw.splitConformal(template).fitCalibration(lots.take([0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]), lots.take([3, 7, 11, 15]));
   check("fitCalibration with shared groups: warned", leaky.warnings.length === 1 && leaky.warnings[0].startsWith("4 of 4 groups"));
+  const apart = await pw.splitConformal(template).fitCalibration(lots.take([...Array(28).keys()]), lots.take([28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]));
+  check("fitCalibration with disjoint groups, groups: false: no warning", apart.warnings.length === 0, apart.warnings.join(" | "));
+  apart.dispose();
   // score(dataset, { weights }) is PATworks' score(X, Y, SampleWeights=w).
   const w = test.ids.map((_, i) => 1 + (i % 3));
   const weighted = await plain.score(test, { weights: w });
@@ -214,6 +217,17 @@ for (const c of reference.conformal) {
   check("  and differs from the unweighted R²", Math.abs(weighted - (await plain.score(test))) > 1e-6);
   await fails("crossValidate of a splitConformal template", () => pw.crossValidate(pw.splitConformal(template), cal), { code: "INVALID_OPTION" });
   await fails("crossValidate of a string", () => pw.crossValidate("pls", cal), { code: "INVALID_OPTION" });
+  {
+    // A fitted pipeline, or { steps }: its template is cross-validated (as before this port).
+    const tpl = pw.pipeline(pw.snv(), pw.pls({ components: 2 }));
+    const base = await pw.crossValidate(tpl, cal, { folds: 5 });
+    const fittedTpl = await tpl.fit(cal);
+    const viaFitted = await pw.crossValidate(fittedTpl, cal, { folds: 5 });
+    const viaSteps = await pw.crossValidate({ steps: [pw.snv(), pw.pls({ components: 2 })] }, cal, { folds: 5 });
+    within("crossValidate of a fitted pipeline and of { steps } equal its template's", [viaFitted.rmse, viaSteps.rmse, ...viaFitted.rmsecv], [base.rmse, base.rmse, ...base.rmsecv], 0);
+    await fails("crossValidate of { steps } without a model", () => pw.crossValidate({ steps: [pw.snv()] }, cal), { code: "UNSUPPORTED_PIPELINE" });
+    fittedTpl.dispose();
+  }
   for (const f of [loose, whole, plain, leaky]) f.dispose();
 }
 {
@@ -323,6 +337,13 @@ for (const c of reference.lod) {
   const own = await pw.limitOfDetection(fitted, cal);
   const other = await pw.limitOfDetection(fitted, test);
   check(`the model's own calibration rows: calibrationMatchesFit, no warning; the test set: flagged and warned`, own.calibrationMatchesFit && own.warnings.length === 0 && !other.calibrationMatchesFit && other.warnings.length === 1 && /not the model's calibration rows/.test(other.warnings[0]), other.warnings.join(" | "));
+  const reversed = await pw.limitOfDetection(fitted, cal.take([...Array(cal.rows).keys()].reverse()));
+  within("the calibration rows in reverse order: the same limits", [reversed.lodMin, reversed.lodMax], [own.lodMin, own.lodMax], 1e-12);
+  check("  and calibrationMatchesFit, no warning (the ids are compared as a set)", reversed.calibrationMatchesFit && reversed.warnings.length === 0);
+  const swappedIds = [...cal.ids.slice(1)];
+  const swapped = beer.select([...swappedIds, "T1"]);
+  const oneOff = await pw.limitOfDetection(fitted, swapped);
+  check(`40 rows, one of them not a calibration row: flagged (${oneOff.warnings[0]})`, !oneOff.calibrationMatchesFit && /1 of the given ids not among the fitted ones/.test(oneOff.warnings[0]));
   const blank = await pw.limitOfDetection(fitted, cal, { blankSpectra: test, test, legacy: true });
   check(`legacy with blanks and a test set: sources ${blank.spectralVarianceSource}, ${blank.responseVarianceSource}`, blank.spectralVarianceSource === "legacy-test-column-variance" && blank.responseVarianceSource === "legacy-test-residual" && Number.isFinite(blank.lodMax));
   const blank2 = await pw.limitOfDetection(fitted, cal, { blankSpectra: test });
@@ -667,6 +688,22 @@ console.log("\nbootstrap: properties PATworks' tests check (NativeBootstrapTest)
     );
     const pca = await pw.bootstrapPCA(2, lots, { numBootstraps: 50, method: "percentile" });
     check("bootstrapPCA warns the same", groupWarning(pca).length === 1);
+    const singletons = new pw.Dataset({ ...cal, groups: cal.ids.slice(), groupName: "lot" });
+    const single = await pw.bootstrapPLS(2, singletons, { numBootstraps: 50, method: "percentile" });
+    check("groups of one row each: no warning (rows are the units)", groupWarning(single).length === 0, single.warnings.join(" | "));
+    // 200,000 distinct groups: the largest group without Math.max(...) (RangeError above about 125,000).
+    const big = 200000;
+    const values = new Float64Array(big * 3).map((_, i) => Math.sin(i * 0.7) + (i % 3));
+    const many = new pw.Dataset({ ...dataset([[0, 0, 0]], [0]), X: values, y: new Float64Array(big), ids: Array.from({ length: big }, (_, i) => `G${i}`), roles: new Array(big).fill("calibration"), sourceRows: Array.from({ length: big }, (_, i) => i), groups: Array.from({ length: big }, (_, i) => `g${i}`) });
+    const t2 = performance.now();
+    let wide = null;
+    let wideError = null;
+    try {
+      wide = await pw.bootstrapPCA(1, many, { numBootstraps: 50, method: "percentile", quantities: ["loadings"] });
+    } catch (error) {
+      wideError = error;
+    }
+    check(`200,000 one-row groups (${ms(t2)} ms): no RangeError, no group warning`, wide !== null && !wide.warnings.some((w) => /groups \(/.test(w)), String(wideError));
   }
   {
     const shifted = new pw.Dataset({ ...test, axis: Float64Array.from(test.axis, (v, j) => (j === 5 ? v + 1 : v)) });
@@ -678,6 +715,26 @@ console.log("\nbootstrap: properties PATworks' tests check (NativeBootstrapTest)
     check(`MEMORY_LIMIT says the estimate and what to reduce: ${memory?.message}`, memory?.code === "MEMORY_LIMIT" && /MB estimated, MaxMemoryMB 0\.5/.test(memory.message) && /numBootstraps or quantities/.test(memory.message));
     const many = await pw.bootstrapPLS(2, d18, { numBootstraps: 20000, method: "percentile", quantities: ["reg"] });
     check(`no draw cap but memory: 20,000 draws run (${many.numValid} valid)`, many.numValid === 20000);
+    const offAlready = await thrown(() => pw.bootstrapPLS(2, cal, { numBootstraps: 500, maxMemoryMB: 1, quantities: ["reg"], method: "percentile", jackknife: "off" }));
+    check(`MEMORY_LIMIT without the BCa jackknife does not suggest turning it off: ${offAlready?.message}`, offAlready?.code === "MEMORY_LIMIT" && !/jackknife: "off"/.test(offAlready.message));
+    const bca = await thrown(() => pw.bootstrapPLS(2, cal, { numBootstraps: 500, maxMemoryMB: 1 }));
+    check("  with BCa and the jackknife it does", bca?.code === "MEMORY_LIMIT" && /jackknife: "off"/.test(bca.message));
+    // wasm32 addresses 4 GiB: maxMemoryMB above pw.MAX_BOOTSTRAP_MEMORY_MB, and runs past it, are refused at once.
+    const small = dataset(Array.from({ length: 10 }, (_, i) => [i, Math.sin(i), Math.cos(i)]), Array.from({ length: 10 }, (_, i) => i));
+    for (const [what, options] of [
+      ["maxMemoryMB 1e6", { numBootstraps: 50, maxMemoryMB: 1e6 }],
+      ["1e8 draws at the largest maxMemoryMB", { numBootstraps: 1e8, maxMemoryMB: pw.MAX_BOOTSTRAP_MEMORY_MB, method: "percentile", quantities: ["reg"] }],
+      ["1e7 draws whose records alone pass 3 GB", { numBootstraps: 1e7, maxMemoryMB: pw.MAX_BOOTSTRAP_MEMORY_MB, method: "percentile", quantities: ["reg"] }],
+    ]) {
+      const t3 = performance.now();
+      const error = await thrown(() => pw.bootstrapPLS(1, small, options));
+      check(`${what}: MEMORY_LIMIT in ${ms(t3)} ms (${error?.message})`, error?.code === "MEMORY_LIMIT" && performance.now() - t3 < 5000);
+    }
+    const after = await pw.bootstrapPLS(1, small, { numBootstraps: 50, method: "percentile" });
+    check("  and the engine still runs afterwards", after.numValid === 50);
+    await fails("numBootstraps 2^32", () => pw.bootstrapPLS(1, small, { numBootstraps: 2 ** 32 }), { code: "INVALID_OPTION" });
+    const tiny = await thrown(() => pw.bootstrapPLS(1, small, { numBootstraps: 1000, maxMemoryMB: 0.01, method: "percentile", quantities: ["reg"] }));
+    check(`a small estimate is not printed as 0 MB: ${tiny?.message}`, tiny?.code === "MEMORY_LIMIT" && !/\(0 MB/.test(tiny.message));
   }
   // Refusals.
   for (const c of upstream.bootstrap.filter((c) => c.errors)) {
