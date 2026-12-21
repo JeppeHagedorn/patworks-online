@@ -11468,8 +11468,9 @@ export class ScreenRun {
      * @param {Float64Array} components
      * @param {boolean} scale
      * @param {Float64Array} weights
+     * @param {Uint32Array} groups
      */
-    constructor(pipelines_json, x, y, rows, cols, axis, fold_ids, components, scale, weights) {
+    constructor(pipelines_json, x, y, rows, cols, axis, fold_ids, components, scale, weights, groups) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(pipelines_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
@@ -11486,7 +11487,9 @@ export class ScreenRun {
             const len5 = WASM_VECTOR_LEN;
             const ptr6 = passArrayF64ToWasm0(weights, wasm.__wbindgen_export_1);
             const len6 = WASM_VECTOR_LEN;
-            wasm.screenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, ptr6, len6);
+            const ptr7 = passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+            const len7 = WASM_VECTOR_LEN;
+            wasm.screenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, ptr6, len6, ptr7, len7);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

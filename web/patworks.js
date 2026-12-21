@@ -9457,7 +9457,7 @@ function workflowMetrics(truth, predicted, label) {
  *   responseUnits, axisUnits   recorded in data (default: the dataset's)
  *   prettyJSON       indent the JSON text (true)
  * Returns { summary, json }: summary has schemaVersion
- * "patworks.workflowSummary.v1", model (task, steps with roles,
+ * "patworks.workflowSummary.v1", model (task, algorithm, steps with roles,
  * numComponents, maxStableComponents, feature counts, explained variance
  * of PCR), data (sample counts, groups, axis span), performance
  * (calibration, crossValidation, externalTest), outlierTriage (pls()
@@ -9496,6 +9496,8 @@ export function summarizeWorkflow(...args) {
       topLevelClass: "Pipeline",
       estimator: last.op,
       task: classifier ? "classification" : "regression",
+      // As summarizeWorkflow.m, string(finalEst.Algorithm): PLS's 1, 2, "simpls" or "dspls", PLS-DA's 1 or 2; "" for PCR and MLR.
+      algorithm: last.op === "pls1" ? { ikpls1: "1", ikpls2: "2" }[last.algorithm ?? "ikpls1"] ?? String(last.algorithm) : last.op === "plsda" ? String(last.algorithm ?? 1) : "",
       numSteps: steps.length,
       steps: steps.map((step, k) => ({ index: k, op: step.op, role: roles[k] })),
       numComponents,
@@ -9988,7 +9990,7 @@ function estimatorInput(model, dataset, what) {
   if (!model.preprocessor) return dataset.X;
   checkFlat(model.steps.slice(0, -1), dataset);
   try {
-    return model.preprocessor.transform(dataset.X, dataset.rows);
+    return chainRows(model.preprocessor, dataset.X, dataset);
   } catch (error) {
     throw preprocessError(error, dataset);
   }
@@ -10833,7 +10835,7 @@ class FittedClassifier {
     if (this.preprocessor) {
       checkFlat(this.steps.slice(0, -1), dataset);
       try {
-        X = this.preprocessor.transform(X, dataset.rows);
+        X = chainRows(this.preprocessor, X, dataset);
       } catch (error) {
         throw preprocessError(error, dataset);
       }
@@ -11620,7 +11622,7 @@ function preparedRows(fitted, dataset) {
   if (!fitted.preprocessor) return dataset.X;
   checkFlat(fitted.steps.slice(0, -1), dataset);
   try {
-    return fitted.preprocessor.transform(dataset.X, dataset.rows);
+    return chainRows(fitted.preprocessor, dataset.X, dataset);
   } catch (error) {
     throw preprocessError(error, dataset);
   }
@@ -12179,7 +12181,7 @@ function modelInput(fitted, dataset, what, { response = false } = {}) {
   if (!fitted.preprocessor) return dataset.X;
   checkFlat(fitted.steps.slice(0, -1), dataset);
   try {
-    return fitted.preprocessor.transform(dataset.X, dataset.rows);
+    return chainRows(fitted.preprocessor, dataset.X, dataset);
   } catch (error) {
     throw preprocessError(error, dataset);
   }
@@ -14330,13 +14332,19 @@ function isSelectorStep(step) {
   return SELECTOR_OPS.some((name) => name.toLowerCase() === String(step?.op ?? "").replace(/^patworks\.featureSelection\./, "").toLowerCase());
 }
 
-/** Refuse selector steps where only plain preprocessing runs (plsda() pipelines, plsdaPathSearch, the deletion refit, batchMonitor). */
+/**
+ * Refuse selector steps where no selector is refitted: plsda() pipelines and
+ * plsdaPathSearch (they refit smoothers and run EPO/GLSW, but PATworks'
+ * selectors refuse class labels), the deletion refit and batchMonitor (plain
+ * preprocessing only).
+ */
 function refuseSelectorSteps(steps, where) {
   const found = steps.find(isSelectorStep);
   if (found) {
+    const why = /plsda/i.test(where) ? "where no selector is refitted (PATworks' selectors refuse class labels)" : "which runs plain preprocessing steps only (no selector is refitted there)";
     throw new PatworksError(
       "UNSUPPORTED_PIPELINE",
-      `${found.op} is not available in ${where}, which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures.`,
+      `${found.op} is not available in ${where}, ${why}: use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures.`,
     );
   }
 }
@@ -16017,7 +16025,7 @@ class FittedMixturePipeline {
     if (this.preprocessor) {
       checkFlat(this.steps.slice(0, -1), dataset);
       try {
-        X = this.preprocessor.transform(X, dataset.rows);
+        X = chainRows(this.preprocessor, X, dataset);
       } catch (error) {
         throw preprocessError(error, dataset);
       }
@@ -17060,7 +17068,7 @@ function regressorRows(fitted, dataset) {
   if (!fitted.preprocessor) return dataset.X;
   checkFlat(fitted.steps.slice(0, -1), dataset);
   try {
-    return fitted.preprocessor.transform(dataset.X, dataset.rows);
+    return chainRows(fitted.preprocessor, dataset.X, dataset);
   } catch (error) {
     throw preprocessError(error, dataset);
   }
@@ -17390,7 +17398,7 @@ class FittedStandalone {
     if (this.preprocessor) {
       checkFlat(this.steps, dataset);
       try {
-        X = this.preprocessor.transform(X, dataset.rows);
+        X = chainRows(this.preprocessor, X, dataset);
       } catch (error) {
         throw preprocessError(error, dataset);
       }
@@ -19261,17 +19269,22 @@ function flattenStage(stage, name) {
     }
     if (!isPlainObject(item) || typeof item.op !== "string") throw selectionError("patworks:modelSelection:InvalidScreeningStep", "Stage entries must be steps (pw.snv(), pw.savgol({...}), selectors), null, or stepGrid lists.");
     if (isAnyModel(item)) throw selectionError("patworks:modelSelection:InvalidScreeningStep", "Stage entries are preprocessing steps or selectors; screenPLS adds the PLS model.");
-    // The screen's engine chains carry no nuisance spectra and no row groups:
+    // As the other cross-validating searches (refuseFittedModelSteps): a
+    // VIPSelector or SRSelector holds a PLS model fitted on every row, so
+    // its selection would see each fold's held-out rows.
+    refuseFittedModelSteps([item], "screenPLS");
+    // The screen's engine chains carry no nuisance spectra, and the rows'
+    // groups only for GroupCenter (the dataset's groups, sliced per fold):
     // EPO and GLSW, and selectors drawing by groupField, are refused here
-    // (OSC, OPLSFilter, DirectOrthogonalization, the other selectors and the
-    // smoothers are refitted in every training fold of the screen).
+    // (OSC, OPLSFilter, DirectOrthogonalization, GroupCenter, the other
+    // selectors and the smoothers are refitted in every training fold).
     const op = String(item.op).replace(/^patworks\.(preprocessing|featureSelection)\./, "");
     if (/^(EPO|GLSW)$/i.test(op)) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} is not available in screenPLS, which passes no nuisance spectra (xExternal, xReference) or groups to its pipelines: cross-validate a pipeline with it through pw.crossValidate.`);
+      throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} is not available in screenPLS, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate.`);
     }
     const groupKey = Object.keys(item).find((k) => k.toLowerCase() === "groupfield");
     if (isSelectorStep(item) && groupKey && item[groupKey]) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} with groupField is not available in screenPLS, which passes no groups to its pipelines: leave groupField out there, or tune it with pw.gridSearch.`);
+      throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} with groupField is not available in screenPLS, which passes no groupField labels to its pipelines: leave groupField out there, or tune it with pw.gridSearch.`);
     }
     return item;
   });
@@ -19619,6 +19632,8 @@ export function screenPLS(...args) {
         Float64Array.from(counts),
         scale,
         weights ?? new Float64Array(0),
+        // GroupCenter reads the rows' groups (sliced per fold in the engine, as runScreen slices Metadata).
+        pipes.some((pipe) => hasPrepChainSteps(pipe.steps)) ? groupCodes(dataset) : new Uint32Array(0),
       );
     } catch (error) {
       throw selectionEngineError(error, "SCREEN_FAILED", dataset);

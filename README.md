@@ -4649,6 +4649,13 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   taken too. `pw.stepChain(a, b, ...)` is several steps as one stage
   option of screeningPlan and screenPLS (PATworks: a Pipeline in a stage),
   labelled by its steps' labels joined with "+".
+- screenPLS passes the dataset's groups to its pipelines, sliced to each
+  fold's rows (runScreen slices Metadata): a GroupCenter stage option
+  (`pw.groupCenterStep`, either mode) gets the RMSECV crossValidate gives
+  on the same folds. A VIPSelector or SRSelector stage option, which holds
+  a PLS model fitted on every row, is refused as in crossValidate and the
+  other searches (`CV_FAILED`, `patworks:modelSelection:FittedTemplate`;
+  PATworks' checkScreeningStep only checks IsFitted).
 - `selectionStability(..., { metadata, sampleMetadata })`: `metadata` goes
   to every selector call (`context.metadata`; its `xAxis` is checked and
   returned as `xAxis`, and without one the dataset's axis is both, as
@@ -4659,7 +4666,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   `diagnostics.summarizeWorkflow` for fitted pls/pcr/mlr and plsda()
   pipelines: `test`, `crossValidation` (a crossValidate result), `groups`,
   `confidence`, `responseUnits`, `axisUnits`, `prettyJSON`. It returns
-  `{ summary, json }`: the model (steps with roles, components, maximum
+  `{ summary, json }`: the model (steps with roles, PATworks' Algorithm
+  as text: "1", "2", "simpls" or "dspls" for pls(), "1" or "2" for
+  plsda(), "" for pcr() and mlr(); components, maximum
   stable components, feature counts, PCR's explained variance), the data,
   calibration / cross-validation / test metrics (RMSE, MAE, R², bias, SEP,
   Syx, slope, intercept, RPD; accuracy and balanced accuracy for PLS-DA),
@@ -4667,7 +4676,7 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   same kernel PATworks' outlierTriage uses) and the warnings with PATworks'
   codes, severities and remediations.
 
-Checked against two references (`tools/check_modelsel.mjs`, 147 checks;
+Checked against two references (`tools/check_modelsel.mjs`, 165 checks;
 `tests/modelsel_reference.rs`): the cases of PATworks' tests
 (`tools/extract_modelsel_fixtures.py`: SplitsTest, ChemometricCVTest,
 Release013SelectionTest, DemoNumbersTest, PLSDAPathSearchTest,
@@ -6721,7 +6730,9 @@ identifiers. Indices and fold numbers are 0-based.
     sliced per fold; the engine codes them by first appearance, and the
     fitted pipeline's `prepSteps` lists them sorted as MATLAB's `unique`.
     Mode "within" predicts with the rows' groups in `pls()`, `pcr()` and
-    `mlr()` pipelines; NaN spectra (FittedImputer first) fit, predict and
+    `mlr()` pipelines (and so do their `transform`, `score`,
+    `predictionDiagnostics`, `sampleDiagnostics`, `latentDiagnostics`,
+    `limitOfDetection` and summarizeWorkflow's triage); NaN spectra (FittedImputer first) fit, predict and
     cross-validate there. The other pipeline kinds pass neither the groups
     nor missing values through their steps (a port limitation), so
     `pw.pipeline(...)` refuses FittedImputer before any of their models,
@@ -6729,8 +6740,9 @@ identifiers. Indices and fold numbers are 0-based.
     (`UNSUPPORTED_PIPELINE`); GroupCenter in mode "centroid" fits, predicts
     and cross-validates, refitted per fold, before `knn()`, `simca()`,
     `discriminantAnalysis()`, `knnRegression()` and the wave-7 regressors.
-    Other workflows refuse NaN as before. `gridSearch`'s chain route passes
-    the groups. `bootstrapPLS` and `bootstrapPCA` refuse both steps
+    Other workflows refuse NaN as before. `gridSearch`'s chain route and
+    `screenPLS` pass the groups (sliced per fold; screenPLS passes the
+    dataset's groups to every stage option). `bootstrapPLS` and `bootstrapPCA` refuse both steps
     (`UNSUPPORTED_PIPELINE`; PATworks refits the whole pipeline in every
     replicate), and `plsdaPathSearch` refuses them as `plsda()` pipelines do.
   - `imputedCrossValidate` is crossValidate of the template with the imputer
@@ -6839,8 +6851,10 @@ identifiers. Indices and fold numbers are 0-based.
     crossValidate, gridSearch, nestedValidate, permutationTest, the
     bootstraps, the deletion refits and the other workflows that refit a
     pls() pipeline fit IKPLS algorithm 1 in their folds (PATworks refits the
-    chosen algorithm, as does `crossValidate({ splits })` of a design that
-    is not a partition, which refits the pipeline itself; for one response the four are the same model, and the
+    chosen algorithm, as does crossValidate's split loop, which refits the
+    pipeline itself: `crossValidate({ splits })` of a design that is not a
+    partition, and a partition scored otherwise than by the pooled RMSE, as
+    with `scoring` "mae" or a callback, mean-fold scores or weights; for one response the four are the same model, and the
     fitted coefficients agree with algorithm 1 to about 1e-14 relative on
     beer). A selector step's `supportModel` takes algorithm 1 only.
   - `pw.pca()` has no Solver "randomized" (it draws from MATLAB's `randn`

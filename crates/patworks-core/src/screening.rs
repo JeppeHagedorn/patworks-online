@@ -118,6 +118,7 @@ pub struct Screen {
     components: Vec<usize>,
     model: CvModel,
     weights: Option<Vec<f64>>,
+    groups: Option<Vec<usize>>,
     next: usize,
     outcomes: Vec<PipelineOutcome>,
     prefixes: Prefixes,
@@ -195,10 +196,31 @@ impl Screen {
             components,
             model: CvModel::Pls { scale },
             weights,
+            groups: None,
             next: 0,
             outcomes: Vec::new(),
             prefixes: Prefixes::default(),
         })
+    }
+
+    /// A group code per row, passed to the pipelines' chains (sliced to each
+    /// fold's rows, as PATworks' runScreen slices Metadata): what GroupCenter
+    /// reads. Without them a GroupCenter step raises its MissingGroupLabels.
+    pub fn with_groups(mut self, groups: Option<Vec<usize>>) -> Result<Self> {
+        if let Some(g) = &groups {
+            if g.len() != self.x.rows {
+                return Err(Error::new(
+                    "patworks:preprocessing:SampleIDsSize",
+                    format!(
+                        "Groups must have one value per sample: {} rows, {} groups.",
+                        self.x.rows,
+                        g.len()
+                    ),
+                ));
+            }
+        }
+        self.groups = groups;
+        Ok(self)
     }
 
     pub fn num_pipelines(&self) -> usize {
@@ -258,21 +280,30 @@ impl Screen {
             };
         let n = xp.rows;
         // Calibration (all rows).
-        let (cal_fit, cal_x) = match rest.fit_transform(&xp, &self.y, axis.as_deref()) {
-            Ok(v) => v,
-            Err(e) => return self.failed(chain_error(e)),
-        };
+        let groups = self.groups.as_deref();
+        let pick = |rows: &[usize]| groups.map(|g| rows.iter().map(|&i| g[i]).collect::<Vec<_>>());
+        let (cal_fit, cal_x) =
+            match rest.fit_transform_grouped(&xp, &self.y, axis.as_deref(), groups) {
+                Ok(v) => v,
+                Err(e) => return self.failed(chain_error(e)),
+            };
         // Every training fold.
         let mut folds = Vec::with_capacity(self.folds.count());
         for f in 0..self.folds.count() {
             let (train, test) = (&self.folds.train[f], &self.folds.test[f]);
             let y_train: Vec<f64> = train.iter().map(|&i| self.y[i]).collect();
+            let (g_train, g_test) = (pick(train), pick(test));
             let fitted = rest
-                .fit_transform(&xp.select_rows(train), &y_train, axis.as_deref())
+                .fit_transform_grouped(
+                    &xp.select_rows(train),
+                    &y_train,
+                    axis.as_deref(),
+                    g_train.as_deref(),
+                )
                 .map_err(|e| remap_row(e, train))
                 .and_then(|(fit, train_x)| {
                     let test_x = fit
-                        .transform(&xp.select_rows(test))
+                        .transform_grouped(&xp.select_rows(test), g_test.as_deref())
                         .map_err(|e| remap_row(e, test))?;
                     Ok((train_x, test_x, y_train))
                 });

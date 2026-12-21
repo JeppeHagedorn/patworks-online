@@ -5,7 +5,8 @@
 // score tolerance, plsdaPathSearch with callbacks, partial splits, Groups
 // and smoother candidates, nestedValidate's innerSplits and inner labels,
 // screenPLS's groups and stepChain options, selectionStability's metadata,
-// and summarizeWorkflow, against
+// and summarizeWorkflow (with the wave-8 merge routes: GroupCenter in
+// screenPLS and the diagnostics, fitted selectors refused), against
 //   - the cases of PATworks' MATLAB tests (tools/extract_modelsel_fixtures.py
 //     -> crates/patworks-core/tests/fixtures/modelsel_patworks.json), with
 //     their error identifiers, exact designs and the demo's RMSEs, and
@@ -486,6 +487,72 @@ console.log("review round 2: cls/pacls designs, one partition shape for RMSE, ty
   const holdB = await pw.crossValidate(pw.pipeline(pw.pls({ components: 3 })), cal, { splits: hold });
   const pe = await thrown(() => pw.pairedModelComparison(cal, holdA, holdB));
   check("pairedModelComparison of holdout results: PAIR_EVIDENCE naming the design", pe?.code === "PAIR_EVIDENCE" && /does not test every row once/.test(pe.message), pe?.message);
+}
+
+console.log("wave-8 merge: GroupCenter, fitted selectors and the algorithm across routes");
+{
+  // GroupCenter (w8-prep) in screenPLS (the screen passes the rows' groups,
+  // sliced per fold) and through the fitted pipeline's diagnostics (they
+  // code the rows' groups as predict does); VIPSelector / SRSelector refused
+  // by screenPLS as by the other searches; summarizeWorkflow's Algorithm.
+  const g = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => "g" + (i % 4)) });
+  const kf = await pw.makeSplits(g.rows, { numFolds: 4 });
+  for (const mode of ["centroid", "within"]) {
+    const gc = () => pw.groupCenterStep({ mode });
+    const screen = await pw.screenPLS({ a: [gc()] }, [3], g, { foldIds: kf.foldIds, errorAction: "error" }).catch((e) => ({ models: [{ status: e.message }] }));
+    const cv = await pw.crossValidate(pw.pipeline(gc(), pw.pls({ components: 3 })), g, { foldIds: kf.foldIds });
+    check(`screenPLS GroupCenter ${mode}: the RMSECV of crossValidate on the same folds (${cv.rmse.toFixed(6)})`, screen.models[0].status === "passed" && rel(screen.models[0].rmsecv, cv.rmse) <= 1e-12, `${screen.models[0].rmsecv} vs ${cv.rmse}`);
+  }
+  const noGroups = await thrown(() => pw.screenPLS({ a: [pw.groupCenterStep()] }, [3], cal, { foldIds: kf.foldIds, errorAction: "error" }));
+  check("screenPLS GroupCenter without groups: MissingGroupLabels", /MissingGroupLabels/.test(`${noGroups?.details?.id} ${noGroups?.message}`), noGroups?.message);
+  const fp = await pw.pipeline(pw.pls({ components: 3 })).fit(cal);
+  for (const [name, step] of [["VIPSelector", pw.vipSelector(fp)], ["SRSelector", pw.srSelector(fp)]]) {
+    for (const [how, stage] of [["bare", step], ["in a stepChain", pw.stepChain(pw.snv(), step)]]) {
+      const e = await thrown(() => pw.screenPLS({ a: [stage] }, [3], cal, { foldIds: kf.foldIds }));
+      check(`screenPLS ${name} ${how}: patworks:modelSelection:FittedTemplate, as crossValidate`, e?.details?.id === "patworks:modelSelection:FittedTemplate" && e?.code === "CV_FAILED", e?.message);
+    }
+  }
+  // Mode "within" diagnostics: the same as a pls() fitted on the data group-centred by hand.
+  const means = new Map();
+  g.groups.forEach((k, i) => {
+    const m = means.get(k) ?? { n: 0, s: new Float64Array(g.cols) };
+    m.n++;
+    for (let j = 0; j < g.cols; j++) m.s[j] += g.X[i * g.cols + j];
+    means.set(k, m);
+  });
+  const Xc = Float64Array.from(g.X, (v, t) => v - means.get(g.groups[Math.floor(t / g.cols)]).s[t % g.cols] / means.get(g.groups[Math.floor(t / g.cols)]).n);
+  const byHand = new pw.Dataset({ ...g, X: Xc });
+  const within = await pw.pipeline(pw.groupCenterStep({ mode: "within" }), pw.pls({ components: 3 })).fit(g);
+  const plain = await pw.pipeline(pw.pls({ components: 3 })).fit(byHand);
+  const worst = (a, b) => Math.max(...Array.from(a, (v, i) => Math.abs(v - b[i]) / Math.max(1, Math.abs(b[i]))));
+  const leverage = (d) => (d.rows ?? []).flatMap((r) => [r.leverage, r.q, r.studentizedResidual]);
+  const [da, db] = [await within.sampleDiagnostics(g).catch((e) => e), await plain.sampleDiagnostics(byHand)];
+  check("GroupCenter within: sampleDiagnostics as on the data centred by hand (1e-9)", leverage(da).length === 3 * g.rows && leverage(da).every(Number.isFinite) && worst(leverage(da), leverage(db)) <= 1e-9);
+  const [ta, tb] = [await within.transform(g).catch((e) => e), await plain.transform(byHand)];
+  const flatOf = (t) => Float64Array.from(t.scores ?? t.X ?? t);
+  check("GroupCenter within: transform() as on the data centred by hand (1e-9)", flatOf(ta).length === 3 * g.rows && worst(flatOf(ta), flatOf(tb)) <= 1e-9);
+  const [sa, sb] = [await within.score(g).catch((e) => e), await plain.score(byHand)];
+  check("GroupCenter within: score() as on the data centred by hand (1e-9)", Number.isFinite(sa) && rel(sa, sb) <= 1e-9);
+  for (const m of ["predictionDiagnostics", "studentizedResiduals", "latentDiagnostics"]) {
+    const e = await thrown(() => within[m](g));
+    check(`GroupCenter within: ${m}() runs on the dataset's groups`, e === null, e?.message);
+  }
+  const lod = await thrown(() => pw.limitOfDetection(within, g));
+  check("GroupCenter within: limitOfDetection runs on the dataset's groups", lod === null, lod?.message);
+  const summary = await pw.summarizeWorkflow(within, g).catch((e) => e);
+  check("GroupCenter within: summarizeWorkflow's outlier triage available", summary.summary.outlierTriage.available === true && !summary.summary.warnings.some((w) => w.code === "patworks:diagnostics:TriageFailed"), JSON.stringify(summary.summary.outlierTriage).slice(0, 200));
+  const lost = await thrown(() => within.sampleDiagnostics(cal));
+  check("GroupCenter within, rows without groups: MissingGroupLabels", /MissingGroupLabels/.test(`${lost?.details?.id} ${lost?.message}`), lost?.message);
+  // summarizeWorkflow's Algorithm, as string(finalEst.Algorithm) in summarizeWorkflow.m.
+  const algorithms = {};
+  for (const a of ["ikpls1", "ikpls2", "simpls", "dspls"]) algorithms[a] = (await pw.summarizeWorkflow(await pw.pipeline(pw.pls({ components: 3, algorithm: a })).fit(cal), cal)).summary.model.algorithm;
+  algorithms.pcr = (await pw.summarizeWorkflow(await pw.pipeline(pw.pcr({ components: 3 })).fit(cal), cal)).summary.model.algorithm;
+  check(`summarizeWorkflow model.algorithm: ${JSON.stringify(algorithms)}`, same(algorithms, { ikpls1: "1", ikpls2: "2", simpls: "simpls", dspls: "dspls", pcr: "" }));
+  // The selector refusal of the plsda routes names PATworks' reason (they do refit smoothers).
+  const cls2 = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (i % 2 ? "a" : "b")) });
+  const sel = await thrown(() => pw.plsdaPathSearch([[pw.foldPLSSelector({ method: "vip", threshold: 1 })]], [1, 2], cls2, { folds: 4 }));
+  const smooth = await thrown(() => pw.plsdaPathSearch([[pw.gaussianSmoother({})]], [1, 2], cls2, { folds: 4 }));
+  check("plsdaPathSearch selector refusal: class labels, not \"plain preprocessing only\" (smoothers run there)", sel?.code === "UNSUPPORTED_PIPELINE" && /class labels/.test(sel.message) && !/plain preprocessing/.test(sel.message) && smooth === null, sel?.message);
 }
 
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);

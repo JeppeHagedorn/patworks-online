@@ -10,7 +10,8 @@
 //! - the independent NumPy reference (`uncert2_reference.json`,
 //!   tools/make_uncert2_reference.py): EPO(1) + PLS(3), percentile limits
 //!   with EPO refitted per replicate, to 1e-8 (observed about 1e-13);
-//! - refusals: a filter that learns a response under PCA, a selector.
+//! - refusals: a filter that learns a response under PCA, a selector, and
+//!   the GroupCenter / FittedImputer / VIPSelector / SRSelector chain items.
 //!
 //! The JavaScript layer is exercised by tools/check_uncert2.mjs.
 
@@ -242,4 +243,64 @@ fn refusals() {
     )
     .unwrap_err();
     assert_eq!(e.id, "patworks:preprocessing:SampleIDsSize");
+}
+
+/// The chain's GroupCenter / FittedImputer / VIPSelector / SRSelector items
+/// (wave-8 merge): not threaded through the replicates, so refused with
+/// their own ids rather than passed through as plain steps.
+#[test]
+fn prep_chain_items_are_refused() {
+    let (x, y) = beer();
+    let o = options(5, 1, IntervalMethod::Percentile);
+    let groups: Vec<usize> = (0..x.rows).map(|i| i % 4).collect();
+    let scores: Vec<String> = (0..x.cols)
+        .map(|j| format!("{}", (j % 3) as f64 + 0.5))
+        .collect();
+    let cases = [
+        (
+            r#"{"step": "GroupCenter"}"#.to_string(),
+            "patworks:modelSelection:Template",
+            "GroupCenter",
+        ),
+        (
+            r#"{"step": "FittedImputer"}"#.to_string(),
+            "patworks:modelSelection:Template",
+            "FittedImputer",
+        ),
+        (
+            format!(
+                r#"{{"step": "VIPSelector", "threshold": 1, "featureScores": [{}]}}"#,
+                scores.join(",")
+            ),
+            "patworks:modelSelection:FeatureIdentity",
+            "VIPSelector",
+        ),
+        (
+            format!(
+                r#"{{"step": "SRSelector", "Threshold": 1, "Coef": [{}]}}"#,
+                scores.join(",")
+            ),
+            "patworks:modelSelection:FeatureIdentity",
+            "SRSelector",
+        ),
+    ];
+    for (step, id, name) in cases {
+        let json = format!(r#"[{{"step": "SNV"}}, {step}]"#);
+        let chain = Chain::from_json(&CoreValue::parse(&json).unwrap()).unwrap();
+        for kind in [Kind::Pls, Kind::Pca] {
+            let yk = matches!(kind, Kind::Pls).then_some(&y[..]);
+            let e = run_latent_bootstrap_chain(
+                &template(kind, 3),
+                &chain,
+                Some(&groups),
+                &x,
+                yk,
+                None,
+                &o,
+            )
+            .unwrap_err();
+            assert_eq!(e.id, id, "{name} {kind:?}: {}", e.message);
+            assert!(e.message.contains(name), "{name}: {}", e.message);
+        }
+    }
 }

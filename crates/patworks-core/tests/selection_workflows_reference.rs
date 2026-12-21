@@ -728,3 +728,69 @@ fn screens_match_reference() {
         }
     }
 }
+
+/// GroupCenter in a screened pipeline (wave-8 merge): the screen passes the
+/// rows' groups to every fold's chain, sliced to its rows, as
+/// cross_validate_chain_grouped does; the RMSECV agree to rounding. Without
+/// groups GroupCenter raises its MissingGroupLabels.
+#[test]
+fn screen_passes_the_groups_to_group_center() {
+    use patworks_core::cv::CvModel;
+    use patworks_core::supervised_pipeline::cross_validate_chain_grouped;
+    let (x, y, _) = beer();
+    let groups: Vec<usize> = (0..x.rows).map(|i| i % 4).collect();
+    let fold_ids: Vec<usize> = (0..x.rows).map(|i| (i / 2) % 5).collect();
+    for json in [
+        r#"[{"step": "snv"}, {"step": "GroupCenter", "mode": "centroid"}]"#,
+        r#"[{"step": "snv"}, {"step": "GroupCenter", "mode": "within"}]"#,
+    ] {
+        let chain = Chain::from_json(&CoreValue::parse(json).unwrap()).unwrap();
+        let cv = cross_validate_chain_grouped(
+            &x,
+            &y,
+            None,
+            Some(&groups),
+            &chain,
+            &fold_ids,
+            &CvModel::Pls { scale: false },
+            3,
+        )
+        .unwrap();
+        let make = || {
+            Screen::new(
+                x.clone(),
+                y.clone(),
+                None,
+                &fold_ids,
+                vec![chain.clone()],
+                vec![1, 3],
+                false,
+                None,
+            )
+            .unwrap()
+        };
+        let mut screen = make().with_groups(Some(groups.clone())).unwrap();
+        while screen.step() {}
+        let o = screen.outcome(0).unwrap();
+        for (ci, a) in [1usize, 3].iter().enumerate() {
+            let s = o.counts[ci]
+                .result
+                .as_ref()
+                .unwrap_or_else(|e| panic!("{json}: {}", e.message));
+            assert!(
+                (s.rmsecv - cv.rmsecv[a - 1]).abs() <= 1e-10 * cv.rmsecv[a - 1],
+                "{json} {a}: {} vs {}",
+                s.rmsecv,
+                cv.rmsecv[a - 1]
+            );
+        }
+        let mut bare = make();
+        while bare.step() {}
+        let e = bare.outcome(0).unwrap().counts[0]
+            .result
+            .as_ref()
+            .unwrap_err();
+        assert_eq!(e.id, "patworks:preprocessing:MissingGroupLabels", "{json}");
+        assert!(make().with_groups(Some(vec![0; 3])).is_err());
+    }
+}

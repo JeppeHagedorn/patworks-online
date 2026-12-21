@@ -378,6 +378,7 @@ impl ScreenRun {
         components: &[f64],
         scale: bool,
         weights: &[f64],
+        groups: &[u32],
     ) -> Result<ScreenRun, JsError> {
         let value = parse(pipelines_json)?;
         let list = value
@@ -402,6 +403,11 @@ impl ScreenRun {
             scale,
             (!weights.is_empty()).then(|| weights.to_vec()),
         )
+        .and_then(|s| {
+            s.with_groups(
+                (!groups.is_empty()).then(|| groups.iter().map(|&g| g as usize).collect()),
+            )
+        })
         .map(ScreenRun)
         .map_err(js_error)
     }
