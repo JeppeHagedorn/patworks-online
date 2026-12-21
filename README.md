@@ -448,22 +448,31 @@ page, until going back to it stores them.
 
 The blind state of a record follows one rule, in every write and in what
 every tab shows. A change of the blind state made in a tab (Lock, blind
-mode on or off, *Blind again*) is owed to the record until a write has
+mode on or off, *Blind again*, or a saved analysis made in blind mode
+opened on a page that is not hidden) is owed to the record until a write has
 decided it, in the order made, also when its write failed for want of
 room. A change that hides (*Blind again*, blind mode on) always applies,
 whatever was written since. A change that reveals (Lock, blind mode off)
 applies only if no other tab changed the record's blind state since it was
-made: the record counts its blind changes (`blindGen`, raised only by a
-write that changes `blind` or `revealed`, never by log entries; a record
-without it, such as one an earlier build wrote, counts as 0). A tab's own
+made: the record counts its blind changes (`blindGen`, raised by every
+write that decides a blind change, also one that leaves the stored state
+as it was, such as a hide over a hidden record or an off and on that
+cancel, and never by a write of log entries alone; a record without it, one
+an earlier build wrote, counts as 0, and a reveal then stands only if
+nobody wrote the record since). A tab's own
 changes are applied in order in the same write, so its earlier ones never
 cancel its later ones. What a tab shows is the stored state with its owed
 changes: a tab that shows the study takes another tab's Lock or *Blind
 again* at once, and coming back to a study, or deciding which blind records
 a script run is logged in, uses the stored state, never what the tab
 remembered. So the stored state never shows results that the latest change
-of the blind state hid: a hide is never lost, and a reveal stands only when
-it is the latest such change; when two changes cross (a Lock made before
+of the blind state hid: a hide is never lost while its tab is open (the owed
+changes are also kept in the tab's `sessionStorage`, a quota of its own, so
+a reload keeps them), and a reveal stands only when it is the latest such
+change. The limit: a hide that could not be stored (storage full) is
+forgotten when its tab is closed, and the storage warning says so ("the
+test set is kept hidden in this tab, but that is not stored yet"), also
+when even `sessionStorage` is full (then a reload forgets it too); when two changes cross (a Lock made before
 another tab's *Blind again* but written after it) the hide wins. Log
 entries are always merged.
 Where Web Locks are missing, the page re-reads the record just before
@@ -490,8 +499,9 @@ it since. A file refused
 on the way leaves the exclusions on the replay of the log (with what other
 tabs decided meanwhile), never a list saved before.
 
-The record carries the format it is written in (`schema`). A page of an
-earlier build that finds a newer one, or hears from a newer build's tab
+The record carries the format it is written in (`schema`: 5 for a file's
+record, 6 for a split's, since records carry `blindGen`; 4 and 5 before,
+which are still read). A page of an earlier build that finds a newer one, or hears from a newer build's tab
 (`BroadcastChannel`), shows "This page was updated in another tab — reload
 to continue" with a *Reload* button. A message is taken on its word only
 for a schema up to three above the page's (a newer build is one or a few
@@ -866,7 +876,7 @@ A split chosen in the page is a study of its own: the same rows with the
 test ids as test and every other row calibration, keyed
 `<file's key>~split-<the first 16 hex digits of the SHA-256 of its test ids>`,
 with its own blind state, blind-mode log and curation log
-(`patworks-online:<that key>:logs:v4`, written with `schema` 5 and named
+(`patworks-online:<that key>:logs:v4`, written with `schema` 6 and named
 "<file>, split chosen in the page (DUPLEX, 20 test)"); its model keys end in
 `s:` and that digest, and its model text names the split. So no entry about
 one test set can count for another: the file's record and other splits'
@@ -945,12 +955,12 @@ may have none, and one whose `split` and `requires` disagree is refused); an ana
 another split (or with the file's roles while a split is in use) is refused,
 naming the split, and the card offers the file's split once `selectSamples`
 gives its test ids again here (so a split saved in a file is always one the
-spectra alone produce). A page of an earlier build reads only the file's
-record, so it shows the file's roles, never sees a split entry, and refuses
-a version-4 file. Should it read a split's record (its storage warning
-lists the site's records, under their names), the schema 5 tells it that a
-newer build exists: it says "reload to continue" and writes nothing over
-it. Splits by group (`by: "group"`) are left to the script cell.
+spectra alone produce). A page of an earlier build that reads a record of
+this build (a file's, schema 5, or a split's, schema 6) takes itself as
+outdated: it says "reload to continue" and writes nothing over it. (A page
+of a build before the split card, which knows only schema 4, does so on
+reading the file's record; so a tab of an earlier build left open never
+drops `blindGen` or writes its own stale blind state.) Splits by group (`by: "group"`) are left to the script cell.
 
 ## Outliers: Hotelling T², Q residuals, DModX
 
