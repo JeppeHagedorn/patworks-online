@@ -64,14 +64,18 @@ fn nuisance_of(data: Vec<f64>, shapes: &[u32]) -> Result<Vec<Option<Mat>>, JsErr
     Ok(out)
 }
 
-fn chain_of(steps_json: &str, nuisance: Vec<f64>, shapes: &[u32]) -> Result<Chain, JsError> {
+pub(crate) fn chain_of(
+    steps_json: &str,
+    nuisance: Vec<f64>,
+    shapes: &[u32],
+) -> Result<Chain, JsError> {
     let mut matrices = nuisance_of(nuisance, shapes)?;
     Chain::from_json_with(&parse(steps_json)?, &mut matrices).map_err(js_error)
 }
 
 /// Group codes, one per row; an empty array is "no groups". Any other
 /// length is refused by the chain (`patworks:preprocessing:SampleIDsSize`).
-fn groups_of(groups: &[u32]) -> Option<Vec<usize>> {
+pub(crate) fn groups_of(groups: &[u32]) -> Option<Vec<usize>> {
     (!groups.is_empty()).then(|| groups.iter().map(|g| *g as usize).collect())
 }
 

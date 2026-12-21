@@ -680,6 +680,83 @@ pub fn latent_bootstrap(
     query: &[f64],
     query_rows: f64,
 ) -> Result<Packed, JsError> {
+    let preprocessing = parse_steps(steps_json)?;
+    latent_bootstrap_with(
+        kind,
+        preprocessing,
+        None,
+        x,
+        rows,
+        cols,
+        y,
+        axis,
+        components,
+        scale,
+        options_json,
+        query,
+        query_rows,
+    )
+}
+
+/// `latentBootstrap` with the preprocessing as a chain (`chain_json`, as
+/// `SupervisedPreprocessor.fitGrouped` takes it: orthogonal filters and
+/// smoothers with plain steps, their nuisance matrices in `nuisance` /
+/// `shapes`) refitted in every replicate with the replicate's responses
+/// and the group codes of its rows (`groups`, empty for none).
+#[wasm_bindgen(js_name = latentBootstrapChain)]
+#[allow(clippy::too_many_arguments)]
+pub fn latent_bootstrap_chain(
+    kind: &str,
+    chain_json: &str,
+    x: &[f64],
+    rows: f64,
+    cols: f64,
+    y: &[f64],
+    axis: &[f64],
+    components: f64,
+    scale: bool,
+    options_json: &str,
+    query: &[f64],
+    query_rows: f64,
+    groups: &[u32],
+    nuisance: Vec<f64>,
+    shapes: &[u32],
+) -> Result<Packed, JsError> {
+    let chain = crate::orthogonal::chain_of(chain_json, nuisance, shapes)?;
+    let groups = crate::orthogonal::groups_of(groups);
+    latent_bootstrap_with(
+        kind,
+        core::pipeline::Preprocessing::new(Vec::new()),
+        Some((chain, groups)),
+        x,
+        rows,
+        cols,
+        y,
+        axis,
+        components,
+        scale,
+        options_json,
+        query,
+        query_rows,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn latent_bootstrap_with(
+    kind: &str,
+    preprocessing: core::pipeline::Preprocessing,
+    chain: Option<(core::supervised_pipeline::Chain, Option<Vec<usize>>)>,
+    x: &[f64],
+    rows: f64,
+    cols: f64,
+    y: &[f64],
+    axis: &[f64],
+    components: f64,
+    scale: bool,
+    options_json: &str,
+    query: &[f64],
+    query_rows: f64,
+) -> Result<Packed, JsError> {
     let kind = match kind {
         "pls" => Kind::Pls,
         "pca" => Kind::Pca,
@@ -692,7 +769,7 @@ pub fn latent_bootstrap(
     };
     let template = Template {
         kind,
-        preprocessing: parse_steps(steps_json)?,
+        preprocessing,
         components: whole("NumComponents", components, 1)?,
         scale,
     };
@@ -709,7 +786,19 @@ pub fn latent_bootstrap(
     }
     let axis = (!axis.is_empty()).then_some(axis);
     let y = (kind == Kind::Pls).then_some(y);
-    let r = bootstrap::run_latent_bootstrap(&template, &x, y, axis, &options).map_err(js_error)?;
+    let r = match &chain {
+        None => bootstrap::run_latent_bootstrap(&template, &x, y, axis, &options),
+        Some((chain, groups)) => bootstrap::run_latent_bootstrap_chain(
+            &template,
+            chain,
+            groups.as_deref(),
+            &x,
+            y,
+            axis,
+            &options,
+        ),
+    }
+    .map_err(js_error)?;
 
     let mut p = Packer::default();
     let k = r.num_components;

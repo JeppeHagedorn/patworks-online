@@ -555,8 +555,11 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     const r = await outcome(run);
     check(`${label}: ${code} naming ${op} and ${where}`, r.error?.code === code && r.error.message.includes(op) && r.error.message.includes(where), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
   };
-  await refusedIn("bootstrapPLS", () => pw.bootstrapPLS(P(snip(), pw.pls({ components: 3 })), cal, { numBootstraps: 50 }), "UNSUPPORTED_PIPELINE", "bootstrapPLS");
-  await refusedIn("bootstrapPCA", () => pw.bootstrapPCA({ components: 2, steps: [snip()] }, cal, { numBootstraps: 50 }), "UNSUPPORTED_PIPELINE", "bootstrapPCA");
+  // Wave 8: the bootstraps refit smoothers in every replicate, as PATworks refits the whole pipeline (tools/check_uncert2.mjs checks the numbers).
+  const bootPls = await outcome(() => pw.bootstrapPLS(P(snip(), pw.pls({ components: 3 })), cal, { numBootstraps: 50, method: "percentile" }));
+  check("bootstrapPLS with SNIPBaseline: refitted per replicate, every replicate valid", bootPls.value?.numValid === 50, bootPls.error?.message);
+  const bootPca = await outcome(() => pw.bootstrapPCA({ components: 2, steps: [snip()] }, cal, { numBootstraps: 50, method: "percentile" }));
+  check("bootstrapPCA with SNIPBaseline: refitted per replicate, every replicate valid", bootPca.value?.numValid === 50, bootPca.error?.message);
   await refusedIn("batchMonitor", async () => pw.batchMonitor({ preprocessing: [pw.snv(), snip()] }), "UNSUPPORTED_PIPELINE", "batchMonitor()");
   const fittedSnip = await P(snip(), pw.pls({ components: 3 })).fit(cal);
   await refusedIn("the deletion refit", () => fittedSnip.regressionInfluence(cal, { method: "refit" }), "UNSUPPORTED_PIPELINE", 'the deletion refit (method: "refit")');

@@ -97,6 +97,9 @@ jobs:
         run: node tools/check_mixture.mjs
       - name: Prediction intervals, limit of detection, bootstrap and paired comparison against their references
         run: node tools/check_uncertainty.mjs
+      # wave 8, uncertainty and filter completions
+      - name: EPO and GLSW in classifiers, filters refitted per bootstrap replicate, conformal CLS/k-NN, paired report against their references
+        run: node tools/check_uncert2.mjs
       - name: Baselines, smoothers, EISC, OPLEC and band features against their references
         run: node tools/check_smoothers.mjs
       # regressors (wave 7)

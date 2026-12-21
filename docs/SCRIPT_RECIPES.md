@@ -1166,3 +1166,52 @@ const filled = await imputer.transform(gappy);
 const worst = filled.X.reduce((m, v, k) => Math.max(m, Math.abs(v - test.X[k])), 0);
 print(`Interpolated ${gappy.X.filter(Number.isNaN).length} gaps; largest error ${worst.toFixed(3)} (absorbance)`);
 ```
+
+## Uncertainty and filter completions: EPO in classifiers, refitted bootstraps, conformal k-NN, paired report
+
+EPO (which learns no response) in front of a k-NN classifier, refitted on every cross-validation fold; a bootstrap of a GLSW + PLS pipeline with GLSW refitted on every replicate, as PATworks refits the whole pipeline; split-conformal intervals around a k-NN regression; and a paired comparison of 3 and 4 LV written as report content (the files' text, nothing saved).
+
+<!-- expect: EPO \+ k-NN: CV accuracy 0\.600, test accuracy 0\.800 -->
+<!-- expect: GLSW \+ PLS 3: 100 of 100 replicates; coefficient at 1200 nm -0\.18 \[-0\.25, -0\.04\]; OOB RMSE 1\.153 -->
+<!-- expect: k-NN conformal: half-width 4\.793 from 20 scores; 18 of 20 test beers inside -->
+<!-- expect: Report: summary\.csv, paired-predictions\.csv, sample-coverage\.csv, comparison\.html; DeltaRMSE -0\.1150 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+// Nuisance spectra: eight calibration beers with a made-up temperature band added
+const band = Array.from(cal.axis, (x) => 0.05 * Math.exp(-0.5 * ((x - 1450) / 40) ** 2));
+const xExternal = Array.from({ length: 8 }, (_, i) => Array.from(band, (b, j) => cal.X[i * cal.cols + j] + Math.sin(1.7 * (i + 1)) * b));
+
+// 1) EPO in a k-NN classifier: it learns no response, so it is refitted on every fold
+const label = (y) => (y < 11 ? "low" : y < 15 ? "medium" : "high");
+const calC = pw.datasets.withClasses(cal, (row) => label(row.reference));
+const testC = pw.datasets.withClasses(test, (row) => label(row.reference));
+const knn = pw.pipeline(pw.epo({ numComponents: 1, xExternal }), pw.knn({ neighbors: 3 }));
+const cv = await pw.crossValidate(knn, calC, { method: "venetian", folds: 5 });
+const fitted = await knn.fit(calC);
+const e = await pw.evaluate(testC, await fitted.predict(testC));
+print(`EPO + k-NN: CV accuracy ${cv.score.toFixed(3)}, test accuracy ${e.accuracy.toFixed(3)}`);
+fitted.dispose();
+
+// 2) bootstrapPLS with GLSW refitted on every replicate (the whole pipeline, as PATworks)
+const boot = await pw.bootstrapPLS(pw.pipeline(pw.glsw({ alpha: 0.1, xExternal }), pw.pls({ components: 3 })), cal, { numBootstraps: 100, method: "percentile", seed: 1 });
+const j = cal.axis.indexOf(1200);
+print(`GLSW + PLS 3: ${boot.numValid} of 100 replicates; coefficient at 1200 nm ${boot.regressionCoefficients.original.values[j].toFixed(2)} [${boot.regressionCoefficients.lower.values[j].toFixed(2)}, ${boot.regressionCoefficients.upper.values[j].toFixed(2)}]; OOB RMSE ${boot.oobPrediction.rmse.toFixed(3)}`);
+
+// 3) Conformal intervals around a k-NN regression
+const conformal = await pw.splitConformal(pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3 })), { calibrationFraction: 0.5, coverage: 0.9 }).fit(cal);
+const p = await conformal.predict(test);
+const covered = p.values.filter((_, i) => test.y[i] >= p.lower[i] && test.y[i] <= p.upper[i]).length;
+print(`k-NN conformal: half-width ${p.width.toFixed(3)} from ${conformal.calibrationCount} scores; ${covered} of ${test.rows} test beers inside`);
+conformal.dispose();
+
+// 4) A paired comparison of 3 and 4 LV, as report content (comparison.html and CSV tables)
+const folds = { method: "venetian", folds: 5 };
+const a = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, folds);
+const b = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), cal, folds);
+const comparison = await pw.pairedModelComparison(cal, a, b, { modelNames: ["3 LV", "4 LV"] });
+const report = pw.writePairedModelReport(comparison, { title: "3 LV vs 4 LV" });
+print(`Report: ${Object.keys(report.files).join(", ")}; DeltaRMSE ${comparison.summary[0].deltaRMSE.toFixed(4)}`);
+```
