@@ -82,6 +82,7 @@
 //! | [`kernel_two_sample`] | `monitoring.kernelTwoSampleTest`                  |
 //! | [`net_analyte`] | `detection.{fitNetAnalyteSignal,applyNetAnalyteSignal}`   |
 //! | [`reference_run`] | `monitoring.replayReferenceRun`, `monitoring.internal.referenceScores` |
+//! | [`prep_completions`] | `inverseTransform` of the scalers; GroupCenter, FittedImputer, VIPSelector, SRSelector as chain steps |
 
 pub mod acquisition;
 pub mod align;
@@ -140,6 +141,7 @@ pub mod pls;
 pub mod pls2;
 pub mod plsda;
 pub mod plsda_search;
+pub mod prep_completions;
 pub mod preprocess;
 pub mod recursive_pls;
 pub mod reference_run;

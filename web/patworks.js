@@ -1752,6 +1752,28 @@ class FittedSteps {
     return { steps: resolveSteps(this.steps), trainIds: this.trainIds.slice() };
   }
 
+  // ---- wave 8 (preprocessing completions): methods of one fitted scaler
+  /** PATworks inverseTransform of one fitted scaler: { rowFactors } (PoissonScaler, Dimension "samples"), { factors } (PQN), { centers } (FeatureModeScaler). */
+  async inverseTransform(dataset, options = {}) {
+    return stepsInverse(this, this.#handle, dataset, options);
+  }
+
+  /** PoissonScaler.scaleFactors: one divisor per variable (Dimension "variables") or per row of `dataset` ("samples"). */
+  async scaleFactors(dataset) {
+    return stepsFactors(this, this.#handle, dataset, "scaleFactors()");
+  }
+
+  /** PQN.dilutionFactors: one factor per row of `dataset`. */
+  async dilutionFactors(dataset) {
+    return stepsFactors(this, this.#handle, dataset, "dilutionFactors()");
+  }
+
+  /** FeatureModeScaler.fiberCenters: per row of `dataset`, the location of each scaled fiber (a Float64Array per row). */
+  async fiberCenters(dataset) {
+    return stepsFactors(this, this.#handle, dataset, "fiberCenters()");
+  }
+  // ---- end wave 8
+
   dispose() {
     this.#handle?.free();
     this.#handle = null;
@@ -2241,12 +2263,12 @@ class FittedPipeline {
     let ids = cal.ids;
     if (dataset !== undefined && dataset !== null) {
       if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
-      requireFinite(dataset);
+      requireFiniteFor(this.steps, dataset);
       X = dataset.X;
       if (this.preprocessor) {
         checkFlat(this.steps.slice(0, -1), dataset);
         try {
-          X = this.preprocessor.transform(X, dataset.rows);
+          X = chainRows(this.preprocessor, X, dataset);
         } catch (error) {
           throw preprocessError(error, dataset);
         }
@@ -2296,12 +2318,12 @@ class FittedPipeline {
           `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
       );
     }
-    requireFinite(dataset);
+    requireFiniteFor(this.steps, dataset);
     let X = dataset.X;
     if (this.preprocessor) {
       checkFlat(this.steps.slice(0, -1), dataset);
       try {
-        X = this.preprocessor.transform(X, dataset.rows);
+        X = chainRows(this.preprocessor, X, dataset);
       } catch (error) {
         throw preprocessError(error, dataset);
       }
@@ -2464,7 +2486,7 @@ class Pipeline {
   fit(...args) {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
-      requireFinite(dataset, { response: true });
+      requireFiniteFor(this.steps, dataset, { response: true });
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
       let model;
       try {
@@ -2508,11 +2530,12 @@ function groupSpellingWarnings(dataset, names) {
 export function pipeline(...steps) {
   refuseAugmenters(steps, "a pipeline");
   const last = steps[steps.length - 1];
-  if (isMixtureModel(last)) return new MixturePipeline(steps);
-  if (last?.op === "knnRegression") return new NeighborRegressionPipeline(steps);
+  // GroupCenter / FittedImputer before other models than pls(), pcr() and mlr(): see refuseGroupedPrepSteps.
+  if (isMixtureModel(last)) return refuseGroupedPrepSteps(steps, last) ?? new MixturePipeline(steps);
+  if (last?.op === "knnRegression") return refuseGroupedPrepSteps(steps, last) ?? new NeighborRegressionPipeline(steps);
   // Wave-7 regressors (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SPORT): see their section.
-  if (isRegressorStep(last)) return new RegressorPipeline(steps);
-  return isClassifier(last) ? new ClassifierPipeline(steps) : new Pipeline(steps);
+  if (isRegressorStep(last)) return refuseGroupedPrepSteps(steps, last) ?? new RegressorPipeline(steps);
+  return isClassifier(last) ? (refuseGroupedPrepSteps(steps, last) ?? new ClassifierPipeline(steps)) : new Pipeline(steps);
 }
 
 // ------------------------------------------------------------------ validation
@@ -2601,7 +2624,7 @@ export function crossValidate(...args) {
     const last = template.steps[template.steps.length - 1];
     const names = dataset.groupNames();
     const split = resolveSplit(dataset.rows, options, names.length);
-    requireFinite(dataset, { response: true });
+    requireFiniteFor(template.steps, dataset, { response: true });
     const steps = template.steps.slice(0, -1);
     checkFlat(steps, dataset);
     // Leave one group out: the fold of a row is its group's place in groupNames().
@@ -7774,7 +7797,7 @@ function chainPredictions(template, dataset, plan, y) {
   const last = template.steps[template.steps.length - 1];
   const steps = template.steps.slice(0, -1);
   const components = last.components ?? 1;
-  const groupCodes = selectorGroupCodes(steps, dataset) ?? new Uint32Array(0);
+  const groupCodes = selectorGroupCodes(steps, dataset) ?? prepGroupCodes(steps, dataset);
   const out = xengine().crossValidateChainGrouped(
     engineSteps(steps), MODELS[last.op].engine, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis),
     groupCodes, new Float64Array(0), new Uint32Array(0), plan.foldIds, components, last.fitIntercept ?? true, last.scale,
@@ -8637,6 +8660,7 @@ export function splitConformal(template, options = {}) {
           : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...)).",
     );
   }
+  refuseFittedModelSteps(template, "splitConformal()", "FITTED_TEMPLATE");
   return new ConformalTemplate(template, conformalOptions(options));
 }
 
@@ -9332,6 +9356,15 @@ function plsBootstrapTemplate(template) {
 
 /** Steps that learn which variables to keep from the responses select others in each replicate. */
 function refuseSelectors(steps, where) {
+  // GroupCenter and FittedImputer (prep completions section) are not threaded
+  // through the engine's replicate and out-of-bag transforms: a port limitation.
+  const prep = steps.find((s) => hasPrepChainSteps([s]) && !isSelectorStep(s));
+  if (prep) {
+    throw new PatworksError(
+      "UNSUPPORTED_PIPELINE",
+      `${String(prep.op).replace(/^patworks\.preprocessing\./, "")} is not available in ${where} here (a port limitation; PATworks refits the whole pipeline in every replicate). Fit ${opName(prep) === "fittedimputer" ? "pw.fittedImputer()" : "pw.groupCenter()"} on its own and transform the data first.`,
+    );
+  }
   // Orthogonal filters and smoothers select no variables: refitted in every
   // replicate (bootstrapChainCall, uncertainty and filter completions section).
   const selector = steps.find((s) => isSelectorStep(s));
@@ -10706,6 +10739,7 @@ function foldWhat(dataset, split, foldIds, names, k) {
  * `onFold(predictions, testPositions)` per fold. Errors name the fold.
  */
 async function refitFolds(template, dataset, split, foldIds, names, onFold) {
+  refuseFittedModelSteps(template, "crossValidate()");
   const numFolds = Math.max(...foldIds) + 1;
   for (let k = 0; k < numFolds; k++) {
     const test = [];
@@ -13159,7 +13193,7 @@ const SELECTOR_OPS = ["FoldPLSSelector", "IntervalPLSSelector", "CARSSelector", 
  * section.
  */
 function hasSelectorSteps(steps) {
-  return steps.some((s) => isSelectorStep(s) || isOrthogonalStep(s)) || hasSmootherSteps(steps); // smoothers: chain items too
+  return steps.some((s) => isSelectorStep(s) || isOrthogonalStep(s)) || hasSmootherSteps(steps) || hasPrepChainSteps(steps); // smoothers, GroupCenter, FittedImputer: chain items too
 }
 
 /** Whether `step` is one of the selector steps (any case, with or without "patworks.featureSelection."). */
@@ -15315,7 +15349,7 @@ function chainPayloadWithGroups(steps, dataset) {
 
 /** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset`: the extras module's SupervisedPreprocessor. */
 function fitChain({ json, data, shapes, codes }, dataset) {
-  return xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes);
+  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes), dataset);
 }
 
 /** crossValidateChain with the rows' groups (GLSW mode "grouped" fits each fold on its training rows' groups) and the nuisance matrices. */
@@ -16060,6 +16094,7 @@ function foldFailure(error, stage, k, dataset, plan) {
  * of `plan` (workflowFolds'). A failing fold is named in the error.
  */
 async function refitOutOfFold(template, dataset, plan) {
+  refuseFittedModelSteps(template, "a cross-validation");
   const values = new Float64Array(dataset.rows).fill(NaN);
   for (let k = 0; k < plan.numFolds; k++) {
     const train = [];
@@ -16552,6 +16587,7 @@ export function predictionEnsemble(members, options = {}) {
     throw regressorFailure("patworks:regression:EnsembleMembers", "Supply at least two unfitted regression estimators.");
   }
   const templates = Object.freeze(members.map((m, k) => asTemplate(m, `Member ${k + 1} of ${f}`)));
+  templates.forEach((t) => refuseFittedModelSteps(t, f, "FITTED_TEMPLATE"));
   const o = wave7Options(f, options, { method: "mean", weights: null, cvWeighting: false, numWeightFolds: 3, seed: 2300, groups: false });
   const method = member(f, "method", o.method, ["mean", "median"]);
   let weights = null;
@@ -16630,6 +16666,7 @@ class EnsembleTemplate {
 
 /** Out-of-fold predictions of `template` for fold ids `folds` (one per row). */
 async function outOfFold(template, dataset, folds) {
+  refuseFittedModelSteps(template, "predictionEnsemble()'s weight validation");
   const values = new Float64Array(dataset.rows).fill(NaN);
   const numFolds = Math.max(...folds) + 1;
   for (let k = 0; k < numFolds; k++) {
@@ -18006,6 +18043,399 @@ export function screenPLS(...args) {
 }
 
 // ================================================= end of selection workflows
+
+// ================================================= preprocessing completions (wave 8)
+//
+// The missing pieces of partly ported steps (crates/patworks-core/src/
+// prep_completions.rs, extras module):
+// - fitted.inverseTransform, scaleFactors, dilutionFactors and fiberCenters
+//   of pw.fitSteps([one scaler]): PATworks' inverseTransform of
+//   MinMaxScaler, VastScaler, BlockScaler, PoissonScaler, PQN and
+//   FeatureModeScaler, PoissonScaler.scaleFactors, PQN.dilutionFactors and
+//   FeatureModeScaler.fiberCenters (methods of FittedSteps above);
+// - GroupCenter and FittedImputer as pipeline steps (groupCenterStep(),
+//   fittedImputerStep(), or pw.step("GroupCenter", ...)), refitted in every
+//   training fold of crossValidate; GroupCenter reads dataset.groups (at
+//   fit, and in mode "within" at predict), FittedImputer as the first step
+//   lets a regression pipeline fit, predict and cross-validate spectra with
+//   NaN; imputedCrossValidate;
+// - VIPSelector and SRSelector as pipeline steps (vipSelector(fitted),
+//   srSelector(fitted)): the selection of a fitted pls() pipeline, which is
+//   never refitted, so a cross-validation of a pipeline holding one is
+//   refused as in PATworks (patworks:modelSelection:FittedTemplate); for a
+//   selection refitted in every fold use foldPLSSelector.
+
+// VIPSelector and SRSelector are selector steps (chains of the extras module).
+SELECTOR_OPS.push("VIPSelector", "SRSelector");
+
+const PREP_CHAIN_OPS = ["GroupCenter", "FittedImputer"];
+const opName = (step) => String(step?.op ?? "").replace(/^patworks\.(preprocessing|featureSelection)\./, "").toLowerCase();
+
+/** Whether a list of steps holds GroupCenter or FittedImputer (chain items of the extras module). */
+function hasPrepChainSteps(steps) {
+  return steps.some((s) => PREP_CHAIN_OPS.some((name) => name.toLowerCase() === opName(s)));
+}
+
+const isImputerStep = (step) => opName(step) === "fittedimputer";
+
+/**
+ * GroupCenter and FittedImputer steps where only pls(), pcr() and mlr()
+ * pipelines thread the rows' groups and missing values through the chain (a
+ * port limitation; PATworks' Pipeline takes them before any estimator).
+ * Refused when the pipeline is built: FittedImputer before any other model
+ * (the other kinds refuse NaN spectra before their steps run), GroupCenter
+ * before plsda() (its cross-validation runs the start module's plain
+ * preprocessing) and GroupCenter in mode "within" before any other model
+ * (their fit and predict transform without the rows' groups). GroupCenter in
+ * mode "centroid", which centres every row alike, runs and is refitted per
+ * fold in knn(), simca(), discriminantAnalysis(), knnRegression() and the
+ * wave-7 regressors' pipelines. Declared without the section's constants:
+ * pipeline() may run before this section is evaluated.
+ */
+function refuseGroupedPrepSteps(steps, last) {
+  const op = last?.op;
+  const name = (s) => String(s?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase();
+  for (const s of steps.slice(0, -1)) {
+    const n = name(s);
+    if (n !== "groupcenter" && n !== "fittedimputer") continue;
+    const mode = String(s.mode ?? s.Mode ?? "within").toLowerCase();
+    if (n === "groupcenter" && op !== "plsda" && mode === "centroid") continue;
+    const what = n === "fittedimputer" ? "FittedImputer" : op === "plsda" ? "GroupCenter" : 'GroupCenter in mode "within"';
+    throw new PatworksError(
+      "UNSUPPORTED_PIPELINE",
+      `${what} is not available before the ${op} model here: only pls(), pcr() and mlr() pipelines pass the rows' ${n === "fittedimputer" ? "missing values" : "groups"} through their steps (a port limitation; PATworks' Pipeline takes it before any model).${n === "groupcenter" && op !== "plsda" ? ' GroupCenter in mode "centroid" runs in this pipeline.' : ""} Otherwise fit ${n === "fittedimputer" ? "pw.fittedImputer()" : "pw.groupCenter()"} on its own and transform the data first.`,
+    );
+  }
+}
+
+const FITTED_MODEL_OPS = ["vipselector", "srselector"];
+
+/**
+ * Refuse a template whose steps hold a fitted model (VIPSelector,
+ * SRSelector), as PATworks' validateEstimator.requireUnfitted does in
+ * crossValidate, the searches, SplitConformalRegressor and
+ * PredictionEnsemble (patworks:modelSelection:FittedTemplate): the selection
+ * saw every row, so held-out or calibration rows would not be new to it.
+ * `template` is a pipeline, an ensemble template (its members) or a list of steps.
+ */
+function refuseFittedModelSteps(template, where, code = "CV_FAILED") {
+  const steps = Array.isArray(template) ? template : (template?.steps ?? (template?.members ?? []).flatMap((m) => m?.steps ?? []));
+  const found = steps.find((s) => FITTED_MODEL_OPS.includes(opName(s)));
+  if (found) {
+    throw new PatworksError(
+      code,
+      `Every model and pipeline step must be unfitted in ${where}: ${found.op} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)`,
+      { id: "patworks:modelSelection:FittedTemplate" },
+    );
+  }
+}
+
+/** The rows' group codes for a chain with GroupCenter (groupCodes), else none: what the searches' chain cross-validation passes. */
+function prepGroupCodes(steps, dataset) {
+  return hasPrepChainSteps(steps) ? groupCodes(dataset) : new Uint32Array(0);
+}
+
+/**
+ * requireFinite for a pipeline's steps: with FittedImputer first, NaN
+ * spectra are missing values (infinite ones are still refused, as PATworks'
+ * missingMatrix); the reference values must be finite.
+ */
+function requireFiniteFor(steps, dataset, options = {}) {
+  if (!isImputerStep(steps[0])) return requireFinite(dataset, options);
+  const bad = [];
+  for (let i = 0; i < dataset.rows; i++) {
+    let ok = !options.response || Number.isFinite(dataset.y[i]);
+    for (let j = 0; ok && j < dataset.cols; j++) ok = !(dataset.X[i * dataset.cols + j] === Infinity || dataset.X[i * dataset.cols + j] === -Infinity);
+    if (!ok) bad.push(dataset.ids[i]);
+  }
+  if (bad.length) {
+    throw new PatworksError("NON_FINITE", `These rows have infinite spectra${options.response ? " or missing reference values" : ""} (FittedImputer fills NaN only): ${bad.join(", ")}.`, {
+      ids: bad,
+      id: "patworks:preprocessing:InvalidMissingData",
+    });
+  }
+}
+
+/** Keep on a fitted chain the dataset's groups in the order of their codes (groupCodes), to code new rows' groups alike. */
+function withGroupOrder(handle, dataset) {
+  if (dataset.groups && handle && typeof handle === "object") handle.prepGroupNames = [...new Set(dataset.groups)];
+  return handle;
+}
+
+/** A chain's transform of `X` (rows of `dataset`) with the rows' groups coded as at fit: a group unseen at fit gets a code of its own. */
+function chainRows(preprocessor, X, dataset) {
+  const names = preprocessor?.prepGroupNames;
+  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
+  if (!dataset.groups) return preprocessor.transformGrouped(X, dataset.rows, new Uint32Array(0));
+  const codes = new Map(names.map((g, k) => [g, k]));
+  return preprocessor.transformGrouped(X, dataset.rows, Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1))));
+}
+
+const PREP_CODES = {
+  "MATLAB:expectedColumn": "SHAPE_MISMATCH",
+  "MATLAB:incorrectNumel": "SHAPE_MISMATCH",
+  "MATLAB:incorrectSize": "SHAPE_MISMATCH",
+  "MATLAB:expectedFinite": "INVALID_OPTION",
+  "MATLAB:expectedPositive": "INVALID_OPTION",
+  "MATLAB:minrhs": "INVALID_OPTION",
+  "MATLAB:TooManyInputs": "INVALID_OPTION",
+  "MATLAB:noSuchMethodOrField": "UNSUPPORTED_MODEL",
+  "MATLAB:validators:mustBeFinite": "NON_FINITE",
+  "patworks:preprocessing:UnexpectedRowFactors": "INVALID_OPTION",
+  "patworks:preprocessing:InvalidDilution": "TRANSFORM_FAILED",
+  "patworks:preprocessing:NumericalRange": "TRANSFORM_FAILED",
+  "patworks:modelSelection:FittedTemplate": "UNSUPPORTED_PIPELINE",
+  "patworks:featureSelection:InvalidModel": "INVALID_OPTION",
+  "patworks:featureSelection:InvalidThreshold": "INVALID_OPTION",
+};
+
+/** An engine error of this section, typed by its id (kept in details.id). */
+function prepError(error, fallback, dataset) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (id && PREP_CODES[id]) return new PatworksError(PREP_CODES[id], message, { id });
+  return scalerError(error, fallback, dataset);
+}
+
+// ---- inverse transforms and factors of one fitted scaler (FittedSteps)
+
+const INVERTIBLE = ["minmaxscaler", "vastscaler", "blockscaler", "poissonscaler", "pqn", "featuremodescaler"];
+
+/** The handle of fitted steps of one scaler, checked; `what` names the method. */
+function singleScaler(fitted, handle, what, ops) {
+  if (!handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
+  const op = opName(fitted.steps[0]);
+  if (fitted.steps.length !== 1 || !ops.includes(op)) {
+    const owners = { "inverseTransform()": "MinMaxScaler, VastScaler, BlockScaler, PoissonScaler, PQN or FeatureModeScaler", "scaleFactors()": "PoissonScaler", "dilutionFactors()": "PQN", "fiberCenters()": "FeatureModeScaler" }[what];
+    throw new PatworksError(
+      "UNSUPPORTED_MODEL",
+      `${what} is a method of one fitted ${owners}: fit that step on its own (await pw.fitSteps([step], dataset)); these fitted steps are ${fitted.steps.map((s) => s.op).join(", ")}. (MATLAB:noSuchMethodOrField)`,
+      { id: "MATLAB:noSuchMethodOrField" },
+    );
+  }
+  return handle;
+}
+
+/** A dataset on `axis` (the step's input or output axis), checked. */
+function onAxis(fitted, dataset, axis, what) {
+  checkDataset(dataset, what);
+  if (!sameAxis(dataset.axis, axis)) {
+    throw new PatworksError("AXIS_MISMATCH", `${what}: the step was fitted on ${describeAxis(axis, fitted.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
+  }
+  requireFiniteSpectra(dataset, what);
+}
+
+/** One positive factor per row: a list or typed array of numbers (checked again by the engine, with PATworks' identifiers). */
+function factorList(value, name) {
+  if (value === undefined || value === null) return undefined;
+  if (!(Array.isArray(value) || ArrayBuffer.isView(value)) || !Array.from(value).every((v) => typeof v === "number")) {
+    throw new PatworksError("INVALID_OPTION", `${name} must be a list of numbers, one per row.`);
+  }
+  return Float64Array.from(value);
+}
+
+/** Fiber centres as rows (fiberCenters' Float64Array per row), flattened row-major with their column count. */
+function centerRows(value) {
+  if (value === undefined || value === null) return [undefined, 0];
+  const rows = Array.isArray(value) ? value : null;
+  if (!rows || !rows.every((r) => (Array.isArray(r) || ArrayBuffer.isView(r)) && r.length === rows[0].length && Array.from(r).every((v) => typeof v === "number"))) {
+    throw new PatworksError("INVALID_OPTION", "centers must be what fiberCenters() returns: one list of numbers per row, all of one length.");
+  }
+  const cols = rows.length ? rows[0].length : 0;
+  const flatRows = new Float64Array(rows.length * cols);
+  rows.forEach((r, i) => flatRows.set(Array.from(r), i * cols));
+  return [flatRows, cols];
+}
+
+async function stepsInverse(fitted, handle, dataset, options) {
+  onlyOptions("inverseTransform()", options ?? {}, ["rowFactors", "factors", "centers"]);
+  const h = singleScaler(fitted, handle, "inverseTransform()", INVERTIBLE);
+  onAxis(fitted, dataset, fitted.outputAxis, "inverseTransform()");
+  const op = opName(fitted.steps[0]);
+  const { rowFactors, factors, centers } = options ?? {};
+  // PATworks' names: PoissonScaler's RowFactors, PQN's factors, FeatureModeScaler's centers.
+  const given = { rowFactors, factors, centers };
+  const takes = op === "poissonscaler" ? "rowFactors" : op === "pqn" ? "factors" : op === "featuremodescaler" ? "centers" : null;
+  for (const [key, value] of Object.entries(given)) {
+    if (value !== undefined && key !== takes) {
+      throw new PatworksError("INVALID_OPTION", `inverseTransform() of ${fitted.steps[0].op} takes ${takes ? `{ ${takes} }` : "no options"}; not ${key}. (MATLAB:TooManyInputs)`, { id: "MATLAB:TooManyInputs" });
+    }
+  }
+  const list = factorList(rowFactors ?? factors, takes ?? "factors");
+  const [flatCenters, cols] = centerRows(centers);
+  try {
+    const X = h.inverseTransform(dataset.X, dataset.rows, list, flatCenters, cols);
+    return new Dataset({ ...dataset, axis: Float64Array.from(fitted.axis), axisUnit: fitted.axisUnit, X: Float64Array.from(X) });
+  } catch (error) {
+    throw prepError(error, "TRANSFORM_FAILED", dataset);
+  }
+}
+
+async function stepsFactors(fitted, handle, dataset, what) {
+  const method = { "scaleFactors()": "scaleFactors", "dilutionFactors()": "dilutionFactors", "fiberCenters()": "fiberCenters" }[what];
+  const ops = { "scaleFactors()": ["poissonscaler"], "dilutionFactors()": ["pqn"], "fiberCenters()": ["featuremodescaler"] }[what];
+  const h = singleScaler(fitted, handle, what, ops);
+  onAxis(fitted, dataset, fitted.axis, what);
+  let out;
+  try {
+    out = Float64Array.from(h[method](dataset.X, dataset.rows));
+  } catch (error) {
+    throw prepError(error, "TRANSFORM_FAILED", dataset);
+  }
+  if (method !== "fiberCenters") return out;
+  const cols = out.length / dataset.rows;
+  return Array.from({ length: dataset.rows }, (_, i) => out.slice(i * cols, (i + 1) * cols));
+}
+
+// ---- GroupCenter and FittedImputer as pipeline steps
+
+/**
+ * GroupCenter as a pipeline step (patworks.preprocessing.GroupCenter in a
+ * Pipeline): { mode: "within" | "centroid", pooledScale: false,
+ * unseenGroup: "error" | "centroid" }, as groupCenter(). The groups are the
+ * dataset's (dataset.groups): the group means are learned from the
+ * calibration rows (in crossValidate from each training fold's rows), and
+ * in mode "within" every row is centred by its own group's mean, at
+ * predict too (a group absent from the fit is UNSEEN_GROUP unless
+ * unseenGroup is "centroid"). Works in pls(), pcr() and mlr() pipelines
+ * (fit, predict, crossValidate).
+ */
+export function groupCenterStep(options = {}) {
+  return step("GroupCenter", scalerOptions("groupCenterStep()", options, GROUP_CENTER_DEFAULTS, GROUP_CENTER_CHOICES));
+}
+
+/**
+ * FittedImputer as a pipeline step: { strategy: "mean" | "median" |
+ * "constant" | "interpolate", allMissing: "error" | "constant", fillValue: 0 },
+ * as fittedImputer(). As the first step of a pls(), pcr() or mlr()
+ * pipeline it lets fit, predict and crossValidate take spectra with NaN
+ * (missing values), the fill values learned from the calibration rows of
+ * each fit (each training fold in crossValidate).
+ */
+export function fittedImputerStep(options = {}) {
+  return step("FittedImputer", scalerOptions("fittedImputerStep()", options, IMPUTER_DEFAULTS, IMPUTER_CHOICES));
+}
+
+/**
+ * patworks.modelSelection.imputedCrossValidate: crossValidate of a
+ * regression pipeline template on spectra with NaN, the imputer (default
+ * fittedImputer(), column means) fitted on the training rows of every fold
+ * and filling both its training and held-out rows. The same as
+ * crossValidate of the template with the imputer as its first step; options
+ * those of crossValidate plus `imputer` (an unfitted fittedImputer()).
+ * Returns crossValidate's result with `imputer` (the imputer's options).
+ */
+export function imputedCrossValidate(template, dataset, options = {}) {
+  try {
+    if (!(template instanceof Pipeline)) {
+      throw new PatworksError("UNSUPPORTED_PIPELINE", `imputedCrossValidate takes a pls(), pcr() or mlr() pipeline template; got ${describeWorkflow(template)}.`);
+    }
+    if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "Options of imputedCrossValidate must be an object.");
+    const { imputer = fittedImputer(), ...rest } = options;
+    if (imputer instanceof FittedImputerModel) {
+      throw new PatworksError("INVALID_OPTION", "imputedCrossValidate needs an unfitted imputer template (pw.fittedImputer(...)), not a fitted imputer. (patworks:modelSelection:AlreadyFittedImputer)", { id: "patworks:modelSelection:AlreadyFittedImputer" });
+    }
+    if (!(imputer instanceof ImputerTemplate)) {
+      throw new PatworksError("INVALID_OPTION", "imputer of imputedCrossValidate must be pw.fittedImputer(...). (patworks:modelSelection:InvalidImputer)", { id: "patworks:modelSelection:InvalidImputer" });
+    }
+    const imputed = pipeline(step("FittedImputer", imputer.options), ...template.steps);
+    return crossValidate(imputed, dataset, rest).then((result) => ({ ...result, imputer: imputer.describe() }));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+// ---- VIPSelector and SRSelector as pipeline steps
+
+/** The fitted pls() pipeline a selector step is built from (PATworks fittedPLS). */
+function fittedPls(model, what) {
+  if (!(model instanceof FittedPipeline)) {
+    throw new PatworksError("INVALID_OPTION", `${what} needs a fitted pls() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}. (patworks:featureSelection:InvalidModel)`, {
+      id: "patworks:featureSelection:InvalidModel",
+    });
+  }
+  if (!model.model) throw new PatworksError("STALE_HANDLE", `${what}: this fitted pipeline was disposed.`);
+  if (model.modelType !== "pls1") {
+    throw new PatworksError("INVALID_OPTION", `${what} needs a pipeline ending with pls(); this one ends with ${MODELS[model.modelType].name}. (patworks:featureSelection:InvalidModel)`, {
+      id: "patworks:featureSelection:InvalidModel",
+    });
+  }
+  return model;
+}
+
+/**
+ * VIPSelector as a pipeline step (patworks.featureSelection.VIPSelector):
+ * keeps the variables whose VIP in the fitted pls() pipeline `model` is
+ * strictly above `threshold` (default 1). The VIP is the model's (fitted.vip()),
+ * computed now and kept in the step; the rows reaching the step must have
+ * the width of the rows the model's pls() saw. The model is never refitted:
+ * crossValidate (and the searches) of a pipeline holding this step are
+ * refused (patworks:modelSelection:FittedTemplate); use foldPLSSelector for
+ * a selection refitted in every training fold.
+ */
+export function vipSelector(model, options = {}) {
+  onlyOptions("vipSelector()", options, ["threshold"]);
+  const { threshold = 1 } = options;
+  checkThreshold(threshold);
+  const m = fittedPls(model, "vipSelector()");
+  const out = engineCall("SELECTION_FAILED", () => m.model.vip(threshold));
+  try {
+    return Object.freeze({ op: "VIPSelector", version: 1, threshold, featureScores: Array.from(out.scores) });
+  } finally {
+    out.free();
+  }
+}
+
+/**
+ * SRSelector as a pipeline step (patworks.featureSelection.SRSelector): the
+ * selectivity ratio of the rows reaching the step on the regression vector
+ * of the fitted pls() pipeline `model` (kept in the step), variables with a
+ * ratio strictly above `threshold` (default 1) kept; `center` (default true)
+ * centres those rows first. Not refitted, so not cross-validated (as
+ * vipSelector).
+ */
+export function srSelector(model, options = {}) {
+  onlyOptions("srSelector()", options, ["threshold", "center"], ["center"]);
+  const { threshold = 1, center = true } = options;
+  checkThreshold(threshold);
+  const m = fittedPls(model, "srSelector()");
+  return Object.freeze({ op: "SRSelector", version: 1, threshold, center, coef: Array.from(m.coef) });
+}
+
+// What the GroupCenter, FittedImputer, VIPSelector and SRSelector steps of a
+// fitted pipeline learned, in order: { kind, ... } with GroupCenter's
+// groupNames (the dataset's group names), groupCounts, groupMeans (one
+// Float64Array per group), centroid and scale; FittedImputer's statistics
+// and missingCounts; the selectors' scores (their choice is in selectors).
+Object.defineProperty(FittedPipeline.prototype, "prepSteps", {
+  configurable: true,
+  get() {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    const p = this.preprocessor;
+    if (!p || typeof p.prepSteps !== "string") return [];
+    const names = p.prepGroupNames ?? [];
+    return JSON.parse(p.prepSteps).map((s) => {
+      if (s.kind === "GroupCenter") {
+        // The engine's groups are codes (first appearance); sorted by name here, as PATworks' unique.
+        const named = s.groupNames.map((code) => names[code] ?? String(code));
+        const order = named.map((_, k) => k).sort((a, b) => (named[a] < named[b] ? -1 : named[a] > named[b] ? 1 : 0));
+        return {
+          kind: s.kind,
+          groupNames: order.map((k) => named[k]),
+          groupCounts: order.map((k) => s.groupCounts[k]),
+          groupMeans: order.map((k) => Float64Array.from(s.groupMeans[k])),
+          centroid: Float64Array.from(s.centroid),
+          scale: Float64Array.from(s.scale),
+        };
+      }
+      if (s.kind === "FittedImputer") return { kind: s.kind, statistics: Float64Array.from(s.statistics), missingCounts: s.missingCounts.slice() };
+      return { kind: s.kind, scores: Float64Array.from(s.scores, (v) => (v === null ? NaN : v)) };
+    });
+  },
+});
+
+// ================================================= end of preprocessing completions (wave 8)
 
 // ============================================================ process monitoring
 //

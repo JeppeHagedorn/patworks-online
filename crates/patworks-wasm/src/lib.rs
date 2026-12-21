@@ -38,6 +38,8 @@ mod plsfam;
 #[cfg(feature = "extra")]
 mod precision;
 #[cfg(feature = "extra")]
+mod prep;
+#[cfg(feature = "extra")]
 mod regressors;
 #[cfg(feature = "extra")]
 mod scalers;

@@ -82,9 +82,18 @@ pub fn vip_scores(model: &Pls) -> Vec<f64> {
 pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>> {
     check_matrix(x)?;
     check_width(x, model.x_mean.len())?;
+    selectivity_ratios_of(&model.coef, x, center)
+}
+
+/// [`selectivity_ratios`] from the regression vector alone (`coef`, one
+/// value per column of `x`; the width is checked): what an `SRSelector`
+/// pipeline step holds of its model.
+pub fn selectivity_ratios_of(coef: &[f64], x: &Mat, center: bool) -> Result<Vec<f64>> {
+    check_matrix(x)?;
+    check_width(x, coef.len())?;
     // Scaled 2-norm, as MATLAB's norm: no overflow for large finite entries.
-    let largest = model.coef.iter().fold(0.0_f64, |m, b| m.max(b.abs()));
-    if model.coef.iter().any(|b| !b.is_finite()) || largest == 0.0 {
+    let largest = coef.iter().fold(0.0_f64, |m, b| m.max(b.abs()));
+    if coef.iter().any(|b| !b.is_finite()) || largest == 0.0 {
         return Err(Error::new(
             "MATLAB:svd:matrixWithNaNInf",
             "The model's regression vector is zero or not finite (no stable component), \
@@ -119,7 +128,7 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
             }
         }
     }
-    let unit: Vec<f64> = model.coef.iter().map(|b| b / largest).collect();
+    let unit: Vec<f64> = coef.iter().map(|b| b / largest).collect();
     let unit_norm = dot(&unit, &unit).sqrt();
     let direction: Vec<f64> = unit.iter().map(|b| b / unit_norm).collect();
     let scores: Vec<f64> = (0..n).map(|i| dot(data.row(i), &direction)).collect();

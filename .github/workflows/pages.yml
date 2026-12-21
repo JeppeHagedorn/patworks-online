@@ -118,6 +118,10 @@ jobs:
       - name: Scalers, normalizationReport, GroupCenter and FittedImputer against their references
         run: node tools/check_scalers.mjs
       # ---- end wave 7 scalers
+      # ---- wave 8: preprocessing completions
+      - name: Inverse transforms, GroupCenter / FittedImputer / VIP / SR steps against their references
+        run: node tools/check_prep.mjs
+      # ---- end wave 8 preprocessing completions
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API

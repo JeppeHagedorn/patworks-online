@@ -1614,6 +1614,21 @@ pub fn run_latent_bootstrap_chain(
                     return Err(missing_response());
                 }
             }
+            // VIPSelector and SRSelector select variables (from a model fitted
+            // on all the rows); GroupCenter and FittedImputer are not threaded
+            // through the bootstrap's replicate and out-of-bag transforms here.
+            ChainItem::Prep(p) if p.holds_fitted_model() => {
+                return Err(Error::new(
+                    "patworks:modelSelection:FeatureIdentity",
+                    format!("Preprocessing must expose stable feature identities: {} selects variables, from a model fitted on all the rows.", p.name()),
+                ))
+            }
+            ChainItem::Prep(p) => {
+                return Err(Error::new(
+                    "patworks:modelSelection:Template",
+                    format!("{} is not available in the bootstrap: fit it on its own and transform the data first.", p.name()),
+                ))
+            }
         }
     }
     if plain {

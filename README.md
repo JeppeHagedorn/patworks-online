@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 658 kB of WebAssembly (241 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 2363 kB (820 kB gzipped) and 478 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps, conformal intervals and limit of detection; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer. Both are downloaded once and kept for offline use: installing the offline copy downloads 1061 kB of gzipped WebAssembly and 53 kB of gzipped bindings (sizes of 2026-12-21). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.4-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only). |
+| How big is it? | The page starts with 669 kB of WebAssembly (245 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 2392 kB (829 kB gzipped) and 485 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps, conformal intervals and limit of detection; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps. Both are downloaded once and kept for offline use: installing the offline copy downloads 1074 kB of gzipped WebAssembly and 53 kB of gzipped bindings (sizes of 2026-12-21). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.4-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`). |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -2746,6 +2746,107 @@ SPORT views, `mccvOutlierMap` and PLS-DA's cross-validation;
 fold and that each of these runs.
 
 <!-- ---- end wave 7 scalers -->
+
+<!-- ---- wave 8: preprocessing completions -->
+## Inverse transforms, GroupCenter and FittedImputer steps, VIPSelector and SRSelector steps
+
+```js
+// Undo a fitted scaler (PATworks' inverseTransform), with the factors it needs:
+const pqn = await pw.fitSteps([pw.pqn()], cal);
+const factors = await pqn.dilutionFactors(newSpectra);                     // one per row
+const back = await pqn.inverseTransform(await pqn.transform(newSpectra), { factors });
+(await pw.fitSteps([pw.minMaxScale()], cal)).inverseTransform(scaled);     // MinMax, Vast, Block: no factors
+poisson.scaleFactors(rows);  poisson.inverseTransform(y, { rowFactors });  // PoissonScaler, dimension "samples"
+fm.fiberCenters(rows);       fm.inverseTransform(y, { centers });          // FeatureModeScaler
+
+// GroupCenter and FittedImputer as pipeline steps, refitted on every training fold:
+const lots = new pw.Dataset({ ...cal, groups: lotOfEachRow });             // the dataset's groups
+const cv = await pw.crossValidate(pw.pipeline(pw.groupCenterStep({ pooledScale: true }), pw.pls({ components: 4 })), lots, { folds: 5 });
+const gappy = await pw.pipeline(pw.fittedImputerStep({ strategy: "median" }), pw.pls({ components: 4 })).fit(calWithNaN);
+await pw.imputedCrossValidate(pw.pipeline(pw.pls({ components: 4 })), calWithNaN, { folds: 5 });
+fitted.prepSteps;   // [{ kind: "GroupCenter", groupNames, groupCounts, groupMeans, centroid, scale } | { kind: "FittedImputer", statistics, missingCounts } | ...]
+
+// The selection of a fitted PLS as a step (not refitted; cross-validation refused):
+const model = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+const onVip = await pw.pipeline(pw.vipSelector(model, { threshold: 1 }), pw.pls({ components: 4 })).fit(cal);
+pw.srSelector(model, { threshold: 2, center: true });
+```
+
+These complete the partly ported `patworks.preprocessing` and
+`patworks.featureSelection` pieces (Rust: `prep_completions.rs`, the chain
+items in `supervised_pipeline.rs`; all in the extras module):
+
+- **inverseTransform** of a fitted MinMaxScaler (`(Y − offset) / scale`;
+  clipping is not undone, as in PATworks), VastScaler and BlockScaler
+  (`Y · scale + centre`, PATworks' `ColumnAffine`), PoissonScaler (`Y · scale`
+  per variable; per sample `Y · rowFactors`, which `scaleFactors` of the
+  original rows gives, and `rowFactors` in variable mode is
+  `UnexpectedRowFactors`), PQN (`Y · factors`, its `dilutionFactors`) and
+  FeatureModeScaler (the fiber centres added back, then the level scales;
+  the centres are required unless its `center` is "none"). They are methods
+  of `pw.fitSteps([step], data)` (fitted steps of exactly that one scaler),
+  with **scaleFactors** (a Float64Array per variable, or per row in
+  dimension "samples"), **dilutionFactors** (per row; a non-positive or
+  non-finite one is `InvalidDilution`) and **fiberCenters** (a Float64Array
+  per row: the location of each scaled fiber, in MATLAB's unfolding order).
+- **groupCenterStep({ mode, pooledScale, unseenGroup })** is GroupCenter in
+  a pipeline: the group means (and pooled scale) are learned from the rows
+  it is fitted on, in `crossValidate` and `gridSearch` from each training
+  fold's rows with their `dataset.groups`; mode "within" centres every row by
+  its own group's mean, at predict too (a group absent from the fit is
+  `UnseenGroup` unless `unseenGroup: "centroid"`; no groups,
+  `MissingGroupLabels`).
+- **fittedImputerStep({ strategy, allMissing, fillValue })** is FittedImputer
+  in a pipeline: as the first step of a `pls()`, `pcr()` or `mlr()` pipeline
+  it lets `fit`, `predict` and `crossValidate` take spectra with NaN, the
+  fill values learned in each fit (each training fold); infinite values are
+  still refused (`InvalidMissingData`). **imputedCrossValidate(template,
+  data, { imputer, ...crossValidate's options })** runs that
+  cross-validation for a template without the step (default imputer:
+  column means).
+- **vipSelector(fitted, { threshold })** and **srSelector(fitted, {
+  threshold, center })** are VIPSelector and SRSelector as pipeline steps:
+  the VIP of the fitted `pls()` pipeline (computed when the step is made) or
+  the selectivity ratio of the rows reaching the step on its regression
+  vector, variables strictly above `threshold` kept (`fitted.selectors`,
+  `prepSteps` give the choice and scores). The rows reaching the step must
+  have the model's width (`FeatureMismatch`). Cross-validation is refused
+  (`patworks:modelSelection:FittedTemplate`), as PATworks refuses it: the
+  model saw every row.
+
+On beer (40 calibration rows, five venetian folds, 4 LV) GroupCenter with
+three made-up lots gives RMSECV 1.295 and RMSEP 0.713, the imputer with 1 %
+of the values missing 1.461 and 0.749, PLS on the 220 variables with VIP
+above 1 RMSEP 0.672 (the recipe in
+[docs/SCRIPT_RECIPES.md](docs/SCRIPT_RECIPES.md)).
+
+Checked: PATworks' own cases (`CenteringScalingTest`: VastScaler's inverse
+for all ten scalings and with zero scales, PoissonScaler both dimensions
+with `scaleFactors`, BlockScaler, PQN's `dilutionFactors` and inverse,
+FeatureModeScaler's `fiberCenters` and inverse on a 4×3×2 cube and without
+a shape, fold-local GroupCenter means in a cross-validated pipeline;
+`EcosystemCompanionTest`: MinMaxScaler's inverse on scikit-learn's data;
+`MissingDataExpansionTest`: imputedCrossValidate against manual fold fits
+and the fold's imputer statistics; `ModelSelectionTest`: VIP and SR scores
+of the analytic example as pipeline steps; `CrossValidationTest`: the
+FittedTemplate refusal), 29 cases at the tests' tolerances (worst
+difference 2.8·10⁻¹⁴, MinMaxScaler's 2·10⁻¹³ limit; most exact); an
+independent NumPy reference on beer spectra (12 inverse transforms and
+their factors, worst 4·10⁻¹³ absolute on dilution factors near 1800, limit
+10⁻¹² max(1, |value|); RMSECV and test predictions of GroupCenter and
+FittedImputer pipelines refitted per fold, NIPALS there, worst 2·10⁻¹⁴
+relative, limit 10⁻⁹; VIP and SR scores, the kept variables exactly, and
+predictions, worst 10⁻¹⁴ relative, limit 10⁻⁹); and cross-validation equal
+to the pipeline fitted on each fold's training rows (worst 9·10⁻¹⁶, limit
+10⁻¹² max(1, |value|)); the errors and their identifiers. Natively in `tests/prep_reference.rs`, through the API in
+`tools/check_prep.mjs`.
+
+Timings (WebAssembly under Node on the build VM, 5 folds, 10 LV): on beer
+GroupCenter + PLS and imputedCrossValidate take about 10 ms, as plain PLS;
+at the glucose study's shape (786 × 2729, synthetic data) 0.45 s with
+GroupCenter and 0.58 s with the imputer (0.43 s plain), and PQN's fit,
+dilution factors and inverse of all 786 rows 0.66 s.
+<!-- ---- end wave 8: preprocessing completions -->
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
@@ -6314,6 +6415,61 @@ identifiers. Indices and fold numbers are 0-based.
   `transformMetadata`, not a pipeline step (a fitted pipeline already
   refuses any other axis exactly). A dataset contributes its axis and axis
   unit; feature names and per-variable units come through `metadata`.
+<!-- ---- wave 8: preprocessing completions -->
+- **Inverse transforms; GroupCenter, FittedImputer, VIPSelector and SRSelector steps** (wave 8):
+  - `inverseTransform`, `scaleFactors`, `dilutionFactors` and `fiberCenters`
+    are methods of fitted steps of one scaler (`pw.fitSteps([step], data)`,
+    PATworks' fitted step); a fitted pipeline has none (PATworks' Pipeline
+    has no inverseTransform either). PoissonScaler's `RowFactors` is
+    `{ rowFactors }`, PQN's positional factors `{ factors }`,
+    FeatureModeScaler's centres `{ centers }` (one list per row, as
+    `fiberCenters` returns them). MATLAB's argument errors keep their
+    identifiers (`MATLAB:minrhs`, `MATLAB:incorrectNumel`,
+    `MATLAB:expectedPositive`, `MATLAB:TooManyInputs`, ...) in `details.id`.
+  - The GroupCenter and FittedImputer steps are `pw.groupCenterStep()` and
+    `pw.fittedImputerStep()` (or `pw.step("GroupCenter", ...)`);
+    `pw.groupCenter()` and `pw.fittedImputer()` stay fitted objects of their
+    own and are refused in a pipeline as before. The groups are the
+    dataset's (`dataset.groups`, PATworks' `SampleMetadata.GroupLabels`),
+    sliced per fold; the engine codes them by first appearance, and the
+    fitted pipeline's `prepSteps` lists them sorted as MATLAB's `unique`.
+    Mode "within" predicts with the rows' groups in `pls()`, `pcr()` and
+    `mlr()` pipelines; NaN spectra (FittedImputer first) fit, predict and
+    cross-validate there. The other pipeline kinds pass neither the groups
+    nor missing values through their steps (a port limitation), so
+    `pw.pipeline(...)` refuses FittedImputer before any of their models,
+    and GroupCenter before `plsda()` and in mode "within" before the others
+    (`UNSUPPORTED_PIPELINE`); GroupCenter in mode "centroid" fits, predicts
+    and cross-validates, refitted per fold, before `knn()`, `simca()`,
+    `discriminantAnalysis()`, `knnRegression()` and the wave-7 regressors.
+    Other workflows refuse NaN as before. `gridSearch`'s chain route passes
+    the groups.
+  - `imputedCrossValidate` is crossValidate of the template with the imputer
+    as its first step (PATworks fits the imputer and the template per fold:
+    the same computation); `pls()`, `pcr()` and `mlr()` templates only, with
+    crossValidate's options (no Scoring, Groups, SampleWeights, Splits,
+    ReturnModels, classifiers); the result adds `imputer`.
+  - The VIPSelector and SRSelector steps (`pw.vipSelector(fitted)`,
+    `pw.srSelector(fitted)`) take a fitted `pls()` pipeline and keep its VIP
+    or its regression vector in the step (a recipe records them); PLS-DA and
+    PLS2 models are refused. As in PATworks they are not refitted, so, as
+    PATworks' `validateEstimator`, the routes that refit or calibrate refuse
+    a pipeline holding one (`patworks:modelSelection:FittedTemplate`):
+    crossValidate of every pipeline kind, `permutationTest` and `gridSearch`
+    (code `CV_FAILED`; `gridSearch` records it as each candidate's failure),
+    and `splitConformal(...)` and `predictionEnsemble([...])` when built
+    (code `FITTED_TEMPLATE`); `mccvOutlierMap`, `bootstrapPLS` and the
+    `plsda()` pipelines refuse selector steps altogether. This is so even
+    though the wave-8 plan asked for steps refitted per fold: that
+    selection is `foldPLSSelector({ method: "vip" | "sr" })`, already
+    ported. A selection that keeps no variable is an
+    error (`NoFeaturesSelected`), as for the other chain selectors (PATworks
+    warns).
+  - Not done: SpectralBandFeatures as a pipeline step (the chain maps its
+    output columns to input variables, which band measures are not),
+    FeatureUnits / BandUnits (datasets carry no intensity units), and
+    LoadingSpaceStandardization / MetadataFunctionTransformer as pipeline
+    steps (a Dataset carries no per-row metadata such as temperatures).
 <!-- ---- wave 7: scalers, row normalisers, fixed baselines -->
 - **Scalers, PQN, normalisation reports, GroupCenter, FittedImputer**:
   - Indices are 0-based: PQN's, SubsetSNV's and CenteredVectorNormalizer's
@@ -6325,16 +6481,12 @@ identifiers. Indices and fold numbers are 0-based.
     FeatureModeScaler's `mode` stays a 1-based dimension number.
   - The ten steps' fitting code is in the extras module: `pw.preprocess`
     with one of them returns a promise (other steps: a dataset).
-  - Not ported: the `inverseTransform` of the scalers (GroupCenter's is),
-    PQN's `dilutionFactors` and PoissonScaler's `scaleFactors` as methods (the
-    report's divisors give them, natively `normalization::dilution_factors`),
-    FeatureModeScaler's `fiberCenters`, the fitted properties as JS values
-    (they are in the Rust `Fit`), GroupCenter's `MetadataField` (groups are
-    passed as `dataset.groups` or `{ groups }`), VSN in reports.
-  - GroupCenter and FittedImputer are fitted objects, not pipeline steps:
-    a pipeline cannot carry per-row group labels or missing values, so
-    `crossValidate` of a pipeline starting with either (PATworks'
-    `SampleMetadata` slicing, `imputedCrossValidate`) is not available.
+  - Not ported: the fitted properties of the scalers as JS values (they are
+    in the Rust `Fit`), GroupCenter's `MetadataField` (groups are passed as
+    `dataset.groups` or `{ groups }`), VSN in reports. The inverse
+    transforms and factor methods are methods of `pw.fitSteps([step])`, and
+    GroupCenter and FittedImputer are pipeline steps too (see the wave-8
+    completions above).
   - normalizationReport refits the steps on `fitOn` rather than reading a
     fitted pipeline's state (the fitted preprocessing lives in the start
     module, the report in the extras module); for a fitted source with a
