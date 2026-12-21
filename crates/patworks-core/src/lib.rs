@@ -52,6 +52,8 @@
 //! | [`contributions`] | `+patworks/+diagnostics/{modelContributions,plsInnerRelations}.m` |
 //! | [`mccv_outliers`] | `+patworks/+outliers/mccvOutlierMap.m`              |
 //! | [`erfc`](mod@erfc) | MATLAB `erfc`                                       |
+//! | [`spectral_precision`] | `+patworks/+validation/assessSpectralPrecision.m` (validation group, part 2) |
+//! | [`uncertainty_propagation`] | `+patworks/+validation/propagateSpectralUncertainty.m` (validation group, part 2) |
 
 pub mod align;
 pub mod banded;
@@ -102,11 +104,13 @@ pub mod snv;
 pub mod sort;
 pub mod specfun;
 pub mod spectral_distance;
+pub mod spectral_precision;
 pub mod splits;
 pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
 pub mod transfer;
+pub mod uncertainty_propagation;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
