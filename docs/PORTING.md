@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 72 not yet scheduled, 12 planned, 48 not planned for the browser, 24 later, 66 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 72 not yet scheduled, 9 planned, 48 not planned for the browser, 24 later, 69 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -87,7 +87,7 @@ Summary: 72 not yet scheduled, 12 planned, 48 not planned for the browser, 24 la
 | `Autoencoder` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `ConvAutoencoder` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `KernelPCA` | not planned for the browser | low | moderate | exploration only, O(n^2) or random. |
-| `MCR` | planned, batch 7 | high | moderate | Identification and mixture analysis |
+| `MCR` | ported | high | moderate | `pw.mcr`: masks, closure, known and initial spectra, MATLAB-stream random starts, history, predict, score; no NJobs (one thread) or Execution records |
 | `orthomax` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
 | `RobustPCA` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |
 | `RotatedPCA` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
@@ -105,7 +105,7 @@ Summary: 72 not yet scheduled, 12 planned, 48 not planned for the browser, 24 la
 | `PCR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `pcr()` in pipelines, crossValidate with the RMSECV per component, diagnostics as the PCA of X |
 | `bayesianCLS` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `BiasCorrectedRegressor` | ported | high | easy | one response in JS (`pw.biasCorrected`, wrapping any fitted pipeline or correction), q responses in Rust; least-squares and robust, `Input="predictions"`; statistics; `score` (R²); no `diagnostics()` (use `pw.evaluate`) |
-| `CLS` | planned, batch 7 | high | moderate | Identification and mixture analysis |
+| `CLS` | ported | high | moderate | `pw.fitCLS` (every algorithm, IOT with EstimateScale), `pw.cls()` in pipelines (fixed library or one analyte); no NJobs or Execution records; the axis guard is the dataset's |
 | `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `ConsistencyRegressor` | not planned for the browser | low | moderate | optimiser- or MCMC-heavy research methods with no parity. |
 | `correctBias` | ported | high | easy | `pw.correctBias(model, dataset, options)` |
@@ -119,7 +119,7 @@ Summary: 72 not yet scheduled, 12 planned, 48 not planned for the browser, 24 la
 | `LSSVM` | later | medium | easy |  |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `MultiBlockRegressor` | not yet scheduled | medium | easy |  |
-| `PACLS` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `PACLS` | ported | medium | easy | `pw.fitPACLS` (supplied, reduced, residual and prediction-time shapes), `pw.pacls()` in pipelines (fixed library or one analyte) |
 | `PairedBarlowRegressor` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `PredictionEnsemble` | not yet scheduled | low | easy |  |
 | `PredictorEnvelope` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |

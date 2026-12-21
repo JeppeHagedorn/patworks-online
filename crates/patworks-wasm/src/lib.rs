@@ -22,6 +22,8 @@
 mod classification;
 #[cfg(feature = "extra")]
 mod diagnostics;
+#[cfg(feature = "extra")]
+mod mixture;
 mod monitoring;
 mod plsfam;
 #[cfg(feature = "extra")]

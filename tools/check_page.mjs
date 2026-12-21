@@ -3738,9 +3738,18 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   }
   let status = null;
   const currentProtocol = Number(swSource.match(/const PROTOCOL = (\d+);/)[1]);
-  for (let k = 0; k < 60 && !(status?.protocol >= currentProtocol); k++) {
+  for (let k = 0; k < 90 && !(status?.protocol >= currentProtocol); k++) {
     await page.waitForTimeout(500);
     status = await workerStatus();
+    // Under load the update check above can end "ok" without the new worker
+    // being found (CI, 262d64e): check again now and then while waiting.
+    if (k % 10 === 9 && !(status?.protocol >= currentProtocol)) {
+      await page.evaluate(async () => {
+        try {
+          await (await navigator.serviceWorker.getRegistration())?.update();
+        } catch {}
+      });
+    }
   }
   check(
     "upgrade: the new worker takes over and sees that the old copy lacks the extras files",

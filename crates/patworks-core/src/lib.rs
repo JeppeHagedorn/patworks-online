@@ -28,6 +28,7 @@
 //! | [`sample_diagnostics`]| `diagnostics.sampleDiagnostics`, `outliers.StudentizedResiduals` |
 //! | [`latent_diagnostics`]| `diagnostics.latentDiagnostics`, `outliers.scoreEllipse` |
 //! | [`specfun`]| `+outliers/+internal` quantiles (F, chi-square, beta)      |
+//! | [`mixture`]| `+regression/{CLS,PACLS}.m`, `+decomposition/MCR.m`, `mixtureBlock`, `mixtureStepwise` |
 //! | [`mbsd`]  | `patworks.monitoring.movingBlockSD`                         |
 //! | [`transfer`]| `patworks.adaptation.{DirectStandardization,PiecewiseDirectStandardization,SpectralSpaceTransform}` |
 //! | [`interpolate`]| `patworks.adaptation.XAxisInterpolator`                |
@@ -70,6 +71,7 @@ pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
 pub mod metrics;
+pub mod mixture;
 pub mod mlr;
 pub mod mt19937;
 pub mod outliers;

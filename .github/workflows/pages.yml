@@ -87,6 +87,8 @@ jobs:
         run: node tools/check_selectors.mjs
       - name: Process monitoring against its references
         run: node tools/check_monitoring.mjs
+      - name: Mixture analysis (CLS, PACLS, MCR) against its references
+        run: node tools/check_mixture.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script
