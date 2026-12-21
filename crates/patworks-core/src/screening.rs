@@ -635,10 +635,12 @@ pub fn rank(
             let finite: Vec<f64> = folds.iter().copied().filter(|v| !v.is_nan()).collect();
             let k = finite.len() as f64;
             let mean = finite.iter().sum::<f64>() / k;
-            let sd = if finite.len() > 1 {
-                (finite.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (k - 1.0)).sqrt()
-            } else {
-                f64::NAN
+            // std(foldRMSE, 'omitnan'): MATLAB's std of a single value is 0
+            // (only one fold with weight), of none NaN.
+            let sd = match finite.len() {
+                0 => f64::NAN,
+                1 => 0.0,
+                _ => (finite.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (k - 1.0)).sqrt(),
             };
             let se = sd / k.sqrt();
             let fraction = if min_rmsecv > 0.0 {

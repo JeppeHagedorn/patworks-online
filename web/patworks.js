@@ -3912,8 +3912,11 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  *                          all rows each)
  *   returnPermutations     keep the row orders used (default false)
  *   onProgress             ({ stage: "permutations", done, total })
- * With a template, the preprocessing of every fold is computed once (no
- * ported step reads the response), so a shuffle costs the model fits; its
+ * With a template, the preprocessing of every fold is computed once, so a
+ * shuffle costs the model fits, unless the template holds a selector step
+ * that reads the response (foldPLSSelector, intervalPLSSelector,
+ * covSelSelector, recursivePLSSelector): then every shuffle refits the
+ * whole chain in every training fold on the shuffled responses. Its
  * cross-validation's warnings (grouped data split row-wise) are returned.
  */
 export function permutationTest(...args) {
@@ -3996,15 +3999,36 @@ export function permutationTest(...args) {
         const last = workflow.steps[workflow.steps.length - 1];
         const pre = workflow.steps.slice(0, -1);
         checkFlat(pre, dataset);
-        try {
-          runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
-        } catch (error) {
-          throw engineFailure(error, "CV_FAILED", dataset, plan);
+        // ---- selection workflows: templates with selector steps
+        // (FoldPLSSelector, IntervalPLSSelector, CovSelSelector,
+        // RecursivePLSSelector) read the response, so their folds cannot be
+        // prepared once: every shuffle refits the whole chain per training
+        // fold on the shuffled responses, through crossValidate's chain route.
+        const chained = hasSelectorSteps(pre);
+        const components = last.components ?? 1;
+        const predict = (y) => {
+          if (!chained) return runner.run(y);
+          let out;
+          try {
+            out = xengine().crossValidateChain(engineSteps(pre), MODELS[last.op].engine, dataset.X, y, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, components, last.fitIntercept ?? true, last.scale);
+            if (out.maxComponents < components) throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
+            return Float64Array.from(out.outOfFoldPredictions.subarray((components - 1) * n, components * n));
+          } finally {
+            out?.free();
+          }
+        };
+        // ---- end of selection workflows: templates with selector steps
+        if (!chained) {
+          try {
+            runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, components, last.fitIntercept ?? true, last.scale);
+          } catch (error) {
+            throw engineFailure(error, "CV_FAILED", dataset, plan);
+          }
         }
         evaluate = async (y) => {
           let predicted;
           try {
-            predicted = runner.run(y);
+            predicted = predict(y);
           } catch (error) {
             throw engineFailure(error, "CV_FAILED", dataset, plan);
           }
@@ -6189,17 +6213,19 @@ function selectionMask(value, p) {
   const list = value && typeof value.length === "number" ? Array.from(value) : typeof value === "number" ? [value] : null;
   // A mask: booleans of length p, or a typed array (Uint8Array, ...) of
   // length p holding only 0s and 1s (this section's own masks are
-  // Uint8Array). Anything else numeric is a list of 0-based indices, which
-  // must not repeat: a 0/1 mask in a plain array always repeats, and would
-  // otherwise be read as the selection {0, 1}.
+  // Uint8Array). Anything else numeric is a list of 0-based indices; repeats
+  // count once (supportMask: mask(unique(value)) = true). The one ambiguous
+  // form, a plain number array of length p holding only 0s and 1s, is
+  // refused: it is a 0/1 mask far more often than the selection {0, 1}
+  // (PATworks refuses a numeric 0/1 vector too, as indices below 1).
   if (list && list.length === p && list.every((v) => typeof v === "boolean")) return Uint8Array.from(list, Number);
   if (typed && list.length === p && list.every((v) => v === 0 || v === 1)) return Uint8Array.from(list);
+  if (!typed && list && list.length === p && list.every((v) => v === 0 || v === 1)) {
+    throw selectionError("patworks:modelSelection:StabilitySupport", `A plain number array of length ${p} holding only 0s and 1s is ambiguous: return a boolean mask or a Uint8Array mask for a mask, or 0-based column indices.`);
+  }
   if (list && list.every((v) => Number.isInteger(v) && v >= 0 && v < p)) {
     const mask = new Uint8Array(p);
-    for (const j of list) {
-      if (mask[j]) throw selectionError("patworks:modelSelection:StabilitySupport", `Selection indices repeat column ${j}: return 0-based column indices, a boolean mask, or a Uint8Array mask of length ${p}.`);
-      mask[j] = 1;
-    }
+    for (const j of list) mask[j] = 1;
     return mask;
   }
   throw selectionError("patworks:modelSelection:StabilitySupport", "Selection must reference original feature columns (0-based) or a matching boolean mask.");
@@ -6214,7 +6240,8 @@ function selectionMask(value, p) {
  * resampleIndex, seed, weights, groups } and returns a mask of length p
  * (booleans, or a typed array such as Uint8Array of 0s and 1s), 0-based
  * column indices (a plain array or a typed array that is not such a mask;
- * repeats are refused), or an object with supportMask or selectedIndices (a
+ * repeats count once; a plain number array of length p holding only 0s and
+ * 1s is refused as ambiguous), or an object with supportMask or selectedIndices (a
  * plsSelectionWorkflow selector, for example). options: numResamples,
  * sampleFraction, resamples (lists of 0-based rows instead of random
  * subsets), groups (true: the dataset's; or one label per row; subsets keep

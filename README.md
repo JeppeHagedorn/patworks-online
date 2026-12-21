@@ -2492,8 +2492,12 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   extremeCount) / (1 + numPermutations)`, `direction` follows the returned
   metric; a scoring function (reported as `"custom"`) names none, so
   `direction` must be given. With a template, each fold's preprocessing is
-  computed once (no ported step reads the response), so a shuffle costs the
-  model fits, and its cross-validation's `warnings` are returned.
+  computed once, so a shuffle costs the model fits, unless the template
+  holds a selector step that reads the response (`foldPLSSelector`,
+  `intervalPLSSelector`, `covSelSelector`, `recursivePLSSelector`): then
+  every shuffle refits the whole chain in every training fold on the
+  shuffled responses, as `crossValidate` does. Its cross-validation's
+  `warnings` are returned.
 - `randomizationTest(reference, predictionsA, predictionsB, options)` ports
   `metrics.randomizationTest` (van der Voet 1994) for one response: `loss`
   ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
@@ -2713,8 +2717,9 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
   `selectionOrder` and rPLS's final `weights`.
 - **selectionStability** runs a selector (`(train, context) => mask, 0-based
   indices or { supportMask }`; a mask is booleans, or a typed array such as
-  `Uint8Array` of 0s and 1s, of length p; other numbers are indices, which
-  must not repeat) on `numResamples` (50) subsets of
+  `Uint8Array` of 0s and 1s, of length p; other numbers are indices, and a
+  repeat counts once; a plain number array of length p of only 0s and 1s is
+  refused as ambiguous) on `numResamples` (50) subsets of
   `sampleFraction` (0.75) of the rows, or whole `groups`, or the given
   `resamples`, and returns the selection frequency per variable,
   `stableIndices` (frequency at least `threshold`, 0.8), the pairwise
@@ -3669,7 +3674,11 @@ identifiers. Indices and fold numbers are 0-based.
   specimen ids are 0-based rows when no groups are given (PATworks':
   1-based); selectAssayBatch's clusters are 0-based. CovSel and rPLS as
   pipeline steps use the dataset's one response; a selector that keeps
-  nothing is an error when fitted, as for the other selectors.
+  nothing is an error when fitted, as for the other selectors. A
+  `selectionStability` selector that returns a plain number array of length
+  p holding only 0s and 1s is refused (`StabilitySupport`) as ambiguous
+  between a mask and 0-based indices; PATworks refuses such a vector as
+  well (indices below 1) unless it is all ones, which it reads as column 1.
 - **Bias correction** in JavaScript has one response (the Rust
   `BiasCorrection` takes any number); a slope on fewer than `minSamples`
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;

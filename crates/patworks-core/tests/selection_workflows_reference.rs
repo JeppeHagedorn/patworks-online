@@ -601,7 +601,15 @@ fn screens_match_reference() {
     let r = load("selection_workflows_reference.json");
     for c in r["screenPLS"].as_array().unwrap() {
         let name = c["name"].as_str().unwrap();
-        if !["default", "1se", "weighted", "selector stage"].contains(&name) {
+        if ![
+            "default",
+            "1se",
+            "weighted",
+            "1se, weight on one fold",
+            "selector stage",
+        ]
+        .contains(&name)
+        {
             continue;
         }
         let folds = c["folds"].as_u64().unwrap() as usize;
@@ -713,5 +721,10 @@ fn screens_match_reference() {
             &[c["expect"]["limit"].as_f64().unwrap()],
             1e-10,
         );
+        // 1se with one weighted fold: MATLAB's std of one fold RMSE is 0,
+        // so the standard error is 0, not NaN.
+        if let Some(se) = c["expect"]["standardError"].as_f64() {
+            close(name, &[ranking.standard_error], &[se], 1e-10);
+        }
     }
 }

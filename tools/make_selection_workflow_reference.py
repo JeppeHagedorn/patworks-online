@@ -529,8 +529,9 @@ def screen(pipelines, counts, folds, w=None, tolerance=0.05, max_ratio=1.25, cho
             if w is None:
                 fr = [np.sqrt(np.mean((oof[c - 1][fold_ids == f] - y[fold_ids == f]) ** 2)) for f in range(folds)]
             else:
+                # A fold with no weight has no RMSE (NaN), as runScreen.m.
                 fr = [np.sqrt(np.sum(w[fold_ids == f] * (oof[c - 1][fold_ids == f] - y[fold_ids == f]) ** 2) / np.sum(w[fold_ids == f]))
-                      for f in range(folds)]
+                      if np.sum(w[fold_ids == f]) > 0 else float("nan") for f in range(folds)]
             models.append({"status": "passed", "numComponents": c, "numVariables": calX.shape[1], "support": kept,
                            "foldRmse": fr, **s})
     passed = [i for i, m in enumerate(models) if m["status"] == "passed" and np.isfinite(m["rmsecv"]) and np.isfinite(m["ratio"])]
@@ -543,8 +544,11 @@ def screen(pipelines, counts, folds, w=None, tolerance=0.05, max_ratio=1.25, cho
             best = eff[i]
     lo = min(passed, key=lambda i: (models[i]["rmsecv"], i))
     if tolerance == "1se":
-        fr = np.array(models[lo]["foldRmse"])
-        se = fr.std(ddof=1) / np.sqrt(len(fr))
+        # std(foldRMSE, 'omitnan') / sqrt(nnz(isfinite(foldRMSE))): a fold
+        # with no weight has a NaN RMSE; MATLAB's std of one value is 0.
+        fr = np.array(models[lo]["foldRmse"], float)
+        fr = fr[np.isfinite(fr)]
+        se = (fr.std(ddof=1) if len(fr) > 1 else 0.0) / np.sqrt(len(fr))
         limit = models[lo]["rmsecv"] + se
         fraction = se / models[lo]["rmsecv"]
     else:
@@ -600,11 +604,12 @@ def screen_cases():
     counts = [1, 2, 3, 4, 5, 6, 7, 8]
     w = np.linspace(0.5, 2.0, N)
     for name, kwargs in [("default", {}), ("lowest-rmsecv", {"choose": "lowest-rmsecv"}), ("1se", {"tolerance": "1se"}),
-                         ("loose", {"tolerance": 0.5, "max_ratio": 10, "top_k": 7}), ("weighted", {"w": w})]:
+                         ("loose", {"tolerance": 0.5, "max_ratio": 10, "top_k": 7}), ("weighted", {"w": w}),
+                         ("1se, weight on one fold", {"tolerance": "1se", "w": (np.arange(N) % 5 == 0).astype(float)})]:
         ref = screen(pipes, counts, 5, **kwargs)
         out.append({"name": name, "stages": "scatter x derivative x scaling", "recipes": recipes, "components": counts, "folds": 5,
                     "options": {k: v for k, v in kwargs.items() if k != "w"}, "weighted": "w" in kwargs,
-                    "weights": w.tolist() if "w" in kwargs else None, "expect": ref})
+                    "weights": kwargs["w"].tolist() if "w" in kwargs else None, "expect": ref})
     rows = grid(scatter[:2], select)
     pipes, recipes = build(rows)
     ref = screen(pipes, [1, 2, 3, 4], 4)

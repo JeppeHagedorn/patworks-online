@@ -212,6 +212,27 @@ for (const [name, step] of [["covSelSelector({ topK: 12 })", pw.covSelSelector({
   within("randomSearch: bestEstimator is the best candidate refitted on all rows", refit.values, alone.values, 0);
 }
 
+// permutationTest of a template with a selector step that reads the response:
+// every shuffle refits the chain per training fold on the shuffled
+// responses, so its statistics equal the function workflow's, which
+// cross-validates a dataset holding the shuffled responses.
+{
+  console.log("\npermutationTest over selector steps");
+  const cv = { method: "venetian", folds: 5 };
+  for (const [name, template] of [
+    ["covSelSelector", pw.pipeline(pw.snv(), pw.covSelSelector({ topK: 5 }), pw.pls({ components: 2 }))],
+    ["recursivePLSSelector", pw.pipeline(pw.recursivePLSSelector({ maxIterations: 3 }), pw.pls({ components: 2 }))],
+    ["foldPLSSelector", pw.pipeline(pw.foldPLSSelector({ method: "vip", supportModel: pw.pls({ components: 2 }), topK: 30 }), pw.pls({ components: 2 }))],
+  ]) {
+    const perm = await pw.permutationTest(template, cal, { cv, numPermutations: 3, seed: 11 });
+    const workflow = async (d) => ({ score: (await pw.crossValidate(template, d, cv)).rmse, scoring: "rmse" });
+    const alone = await pw.permutationTest(workflow, cal, { numPermutations: 3, seed: 11 });
+    within(`permutationTest of a ${name} template: observed and shuffled RMSECV equal cross-validating each shuffled dataset`,
+      [perm.observedStatistic, ...perm.nullStatistics], [alone.observedStatistic, ...alone.nullStatistics], 1e-12);
+    check(`permutationTest of a ${name} template: scored by RMSE, minimized`, perm.scoring.toLowerCase() === "rmse" && perm.direction === "minimize", `${perm.scoring} ${perm.direction}`);
+  }
+}
+
 // ================================================================ PLS selection
 console.log("\nplsSelectionWorkflow");
 for (const c of upstream.plsSelectionWorkflow) {
@@ -631,6 +652,9 @@ for (const c of reference.screenPLS) {
   same(`${c.name}: Pareto front, sweet spot and ranks`, res.models.map((m) => [m.isPareto, m.inSweetSpot, m.rank]), e.map((m) => [m.isPareto, m.inSweetSpot, m.rank]));
   same(`${c.name}: best model ${c.expect.best} and lowest-RMSECV model ${c.expect.minRmsecvModel}`, [res.bestModelId, res.minRmsecvModelId], [c.expect.best, c.expect.minRmsecvModel]);
   within(`${c.name}: RMSECV limit and tolerance`, [res.thresholds.rmsecvLimit, res.thresholds.rmsecvTolerance], [c.expect.limit, c.expect.tolerance], 1e-10);
+  // std(foldRMSE, 'omitnan') / sqrt(nnz(isfinite(foldRMSE))): with weight on
+  // one fold only, MATLAB's std of one value is 0, so the limit is the minimum.
+  if (c.options.tolerance === "1se") within(`${c.name}: RMSECV standard error`, [res.thresholds.rmsecvStandardError], [c.expect.standardError], 1e-10);
   // runScreen.m: unique([ranked(1:min(TopK, end)); find(isPareto)], 'stable').
   same(`${c.name}: elite pool of the top ${c.options.top_k ?? 25} ranked and the Pareto models (${c.expect.eliteIds.length} ids, in order)`, Array.from(res.elitePool.modelIds), c.expect.eliteIds);
   check(`${c.name}: one support mask and one set of held-out predictions per elite model`, res.elitePool.supportMasks.length === c.expect.eliteIds.length && res.elitePool.outOfFoldPredictions.length === c.expect.eliteIds.length);
@@ -664,8 +688,8 @@ await fails("recursivePLS: threshold above 1", () => pw.recursivePLS(cal, { thre
 await fails("recursivePLS: more LVs than rows - 1", () => pw.recursivePLS(cal.take([0, 1, 2]), { numComponents: 3 }), { id: "patworks:featureSelection:Rank" });
 await fails("selectionStability: indices beyond the variables", () => pw.selectionStability(() => [cal.cols], cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
 // Masks as Uint8Array (as this section returns them) are masks, not the
-// indices {0, 1}; a 0/1 mask in a plain number array repeats indices and
-// is refused (MATLAB refuses a numeric 0/1 vector: values below 1).
+// indices {0, 1}; a 0/1 mask in a plain number array is ambiguous and is
+// refused (MATLAB refuses a numeric 0/1 vector: values below 1).
 {
   const cols = Array.from({ length: 10 }, (_, k) => 100 + k);
   const asBool = await pw.selectionStability(() => Array.from({ length: cal.cols }, (_, j) => j >= 100 && j < 110), cal, { numResamples: 3 });
@@ -677,8 +701,13 @@ await fails("selectionStability: indices beyond the variables", () => pw.selecti
     same(`selectionStability: a ${name} reads as the boolean mask (selectedCounts)`, Array.from(r.selectedCounts), [10, 10, 10]);
   }
 }
-await fails("selectionStability: a 0/1 mask as a plain number array (repeated indices)", () => pw.selectionStability(() => Array.from({ length: cal.cols }, (_, j) => (j >= 100 && j < 110 ? 1 : 0)), cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
-await fails("selectionStability: repeated indices", () => pw.selectionStability(() => [3, 5, 3], cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
+await fails("selectionStability: a 0/1 mask as a plain number array (ambiguous)", () => pw.selectionStability(() => Array.from({ length: cal.cols }, (_, j) => (j >= 100 && j < 110 ? 1 : 0)), cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
+{
+  // supportMask: mask(unique(value)) = true, so a repeated index counts once.
+  const repeated = await pw.selectionStability(() => [3, 5, 3, 5], cal, { numResamples: 2 });
+  same("selectionStability: repeated indices count once, as PATworks' unique (selectedCounts, stableIndices)", [Array.from(repeated.selectedCounts), Array.from(repeated.stableIndices)], [[2, 2], [3, 5]]);
+}
+await fails("selectionStability: a plain number array of length p of only 1s (ambiguous)", () => pw.selectionStability(() => new Array(cal.cols).fill(1), cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
 await fails("randomSearch: more draws than candidates", () => pw.randomSearch(() => pw.pipeline(pw.pls({ components: 1 })), [{}, {}], cal, { numCandidates: 3 }), { id: "patworks:modelSelection:InvalidCandidateCount" });
 
 console.log(`\nTimings (WebAssembly under Node): ${timings.join("; ")}`);
