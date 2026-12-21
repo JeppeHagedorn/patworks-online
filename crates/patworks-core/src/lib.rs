@@ -54,6 +54,7 @@
 //! | [`paired_comparison`] | `+metrics/pairedModelComparison.m` (summaries, cluster bootstrap) |
 //! | [`bootstrap`] | `+modelSelection/{bootstrapPLS,bootstrapPCA}.m`, `+internal/runLatentBootstrap.m` |
 //! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
+//! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 //! | [`variable_selection`] | `+featureSelection/{CARSSelector,MCUVESelector,SPASelector}.m` |
 
@@ -101,6 +102,7 @@ pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
 pub mod regression_statistics;
+pub mod regressors;
 pub mod sample_diagnostics;
 pub mod search;
 pub mod selection;

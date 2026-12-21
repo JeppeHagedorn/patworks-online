@@ -97,6 +97,9 @@ jobs:
         run: node tools/check_uncertainty.mjs
       - name: Baselines, smoothers, EISC, OPLEC and band features against their references
         run: node tools/check_smoothers.mjs
+      # regressors (wave 7)
+      - name: HuberPLS, KernelPLS, LW-PLS, LS-SVM, SPORT, SBC, di-PLS, multi-block and ensembles against their references
+        run: node tools/check_regressors.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script

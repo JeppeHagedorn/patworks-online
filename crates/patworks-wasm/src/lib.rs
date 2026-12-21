@@ -31,6 +31,8 @@ mod monitoring;
 mod orthogonal;
 mod plsfam;
 #[cfg(feature = "extra")]
+mod regressors;
+#[cfg(feature = "extra")]
 mod selectors;
 #[cfg(feature = "extra")]
 mod smoothers;

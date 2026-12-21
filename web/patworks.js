@@ -161,6 +161,8 @@ function viaExtras(run, self, args) {
 /** crossValidate() needs the extras module for PLS-DA and selector steps. */
 function crossValidateUsesExtras(template) {
   try {
+    // Wave-7 regressors and ensembles refit in the extras module.
+    if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate) return true;
     return template instanceof ClassifierPipeline || template instanceof MixturePipeline || template instanceof NeighborRegressionPipeline || hasSelectorSteps(template.steps.slice(0, -1));
   } catch {
     return false;
@@ -192,7 +194,7 @@ function stable(value, seen = new Map()) {
     } catch {
       copy = value;
     }
-  } else if (value instanceof Pipeline || value instanceof ClassifierPipeline || value instanceof MixturePipeline || value instanceof NeighborRegressionPipeline) {
+  } else if (value instanceof Pipeline || value instanceof ClassifierPipeline || value instanceof MixturePipeline || value instanceof NeighborRegressionPipeline || value instanceof RegressorPipeline) {
     try {
       copy = pipeline(...value.steps.map((step) => stable(step, seen)));
     } catch {
@@ -1659,7 +1661,7 @@ class Pipeline {
     checkModelStep(steps[steps.length - 1]);
     for (const step of steps.slice(0, -1)) {
       if (!step || typeof step.op !== "string" || isAnyModel(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr(), mlr(), knnRegression(), plsda(), simca(), knn(), discriminantAnalysis(), cls() or pacls()); the others must be preprocessing steps.");
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), plsda(), simca(), knn(), discriminantAnalysis(), cls() or pacls()); the others must be preprocessing steps.");
       }
     }
     this.steps = Object.freeze(steps.slice());
@@ -1715,6 +1717,8 @@ export function pipeline(...steps) {
   const last = steps[steps.length - 1];
   if (isMixtureModel(last)) return new MixturePipeline(steps);
   if (last?.op === "knnRegression") return new NeighborRegressionPipeline(steps);
+  // Wave-7 regressors (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SPORT): see their section.
+  if (isRegressorStep(last)) return new RegressorPipeline(steps);
   return isClassifier(last) ? new ClassifierPipeline(steps) : new Pipeline(steps);
 }
 
@@ -1763,7 +1767,8 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
  * refitted in every fold; the fitted model itself is not used.
  */
 /** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
-const isPipelineTemplate = (t) => t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline;
+const isPipelineTemplate = (t) =>
+  t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
 
 export function crossValidate(...args) {
   // A fitted pipeline, or { steps }: the template of its steps (as this
@@ -1774,7 +1779,9 @@ export function crossValidate(...args) {
       new PatworksError("INVALID_OPTION", "crossValidate needs a pipeline template; a splitConformal template is fitted with .fit(dataset) (cross-validate its pipeline, template.template, instead)."),
     );
   }
-  if (!isPipelineTemplate(given) && given && typeof given === "object" && Array.isArray(given.steps)) {
+  // A fitted predictionEnsemble: its template (members refitted per fold).
+  if (given instanceof FittedEnsemble) args = [given.template, ...args.slice(1)];
+  else if (!isPipelineTemplate(given) && given && typeof given === "object" && Array.isArray(given.steps) && given.steps.length) {
     try {
       args = [pipeline(...given.steps), ...args.slice(1)];
     } catch (error) {
@@ -1796,6 +1803,8 @@ export function crossValidate(...args) {
     }
     if (template instanceof MixturePipeline) return crossValidateMixture(template, dataset, options);
     if (template instanceof NeighborRegressionPipeline) return crossValidateNeighbors(template, dataset, options);
+    // Wave-7 regressors and ensembles: refitted on every training fold (see their section).
+    if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate) return refitCrossValidate(template, dataset, options);
     const last = template.steps[template.steps.length - 1];
     const names = dataset.groupNames();
     const split = resolveSplit(dataset.rows, options, names.length);
@@ -2698,6 +2707,9 @@ export function recipe({ study, window, template, validation = {}, evaluation })
   // scoring its crossValidate uses (balanced accuracy for plsda(), as
   // plsdaPathSearch; accuracy for simca(), knn() and discriminantAnalysis(),
   // as PATworks' crossValidate) unless validation.scoring says otherwise.
+  if (template instanceof EnsembleTemplate) {
+    throw new PatworksError("INVALID_OPTION", "recipe() records a pipeline template; a predictionEnsemble() is recorded by its describe().");
+  }
   const classifier = template instanceof ClassifierPipeline;
   const model = template.steps[template.steps.length - 1].op;
   const scoring = classifier ? classScoring(validation.scoring ?? (model === "plsda" ? "balancedAccuracy" : "accuracy")) : null;
@@ -3933,7 +3945,11 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * (foldPLSSelector, carsSelector, ... ; e.g. a grid over carsSelector's
  * stopIteration or spaSelector's numVariables) run crossValidate's chain
  * cross-validation, one per candidate, which refits the selectors on every
- * training fold with the dataset's groups. Ties keep the earlier candidate.
+ * training fold with the dataset's groups. A pipeline ending with
+ * huberPls(), kernelPls(), locallyWeightedPls(), lssvm() or sport(), or a
+ * predictionEnsemble(), is cross-validated by refitting it on every
+ * training fold (as crossValidate does), whatever its steps. Ties keep the
+ * earlier candidate.
  * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
  * bestScore is optimistic, since it was used to choose: validate the whole
  * search with nestedValidate.
@@ -3996,17 +4012,27 @@ export function gridSearch(...args) {
     const specs = [];
     const built = [];
     const chained = [];
+    // Wave-7 regressors and ensembles: cross-validated by refitting every fold (their section).
+    const refitted = [];
     for (let k = 0; k < total; k++) {
       try {
         const template = await factory(plainCopy(grid[k]));
         if (template instanceof MixturePipeline) {
-          throw new PatworksError("INVALID_ESTIMATOR", `gridSearch takes pls(), pcr() and mlr() pipelines; for cls() or pacls(), cross-validate each candidate with pw.crossValidate (candidate ${k}).`);
+          throw new PatworksError("INVALID_ESTIMATOR", `gridSearch takes regression pipelines (pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport()) and predictionEnsemble(); for cls() or pacls(), cross-validate each candidate with pw.crossValidate (candidate ${k}).`);
         }
-        if (!(template instanceof Pipeline)) {
-          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a pipeline template (pw.pipeline(...)); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : shown(template)}.`);
+        if (!(template instanceof Pipeline) && !isRefitTemplate(template)) {
+          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a regression pipeline template (pw.pipeline(...) ending with a regression model) or pw.predictionEnsemble(...); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : template instanceof ClassifierPipeline ? "a classification pipeline" : shown(template)}.`);
         }
-        const pre = template.steps.slice(0, -1);
+        const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
+        if (isRefitTemplate(template)) {
+          // Refitted per fold through template.fit: selectors, filters and
+          // smoothers are fitted on each training fold with its groups and
+          // nuisance matrices.
+          templates[k] = template;
+          refitted.push(k);
+          continue;
+        }
         // Orthogonal filters are refused here, before the chain route below
         // (which would otherwise take them as selectors): marked failed and named in result.warnings.
         refuseOrthogonalSteps(pre, "gridSearch");
@@ -4034,7 +4060,7 @@ export function gridSearch(...args) {
       }
       try {
         numCrossValidations = run.numUnits;
-        const failed = total - built.length - chained.length;
+        const failed = total - built.length - chained.length - refitted.length;
         while (run.step()) await report(onProgress, { stage: "cross-validation", done: failed + run.numEvaluated, total });
         built.forEach((k, j) => {
           const message = run.error(j);
@@ -4052,7 +4078,16 @@ export function gridSearch(...args) {
         outcomes[k].error = engineFailure(error, "CV_FAILED", dataset, plan);
       }
       numCrossValidations++;
-      await report(onProgress, { stage: "cross-validation", done: total - chained.length + j + 1, total });
+      await report(onProgress, { stage: "cross-validation", done: total - chained.length - refitted.length + j + 1, total });
+    }
+    for (const [j, k] of refitted.entries()) {
+      try {
+        outcomes[k].predictions = await refitOutOfFold(templates[k], dataset, plan);
+      } catch (error) {
+        outcomes[k].error = asPatworksError(error, "CV_FAILED");
+      }
+      numCrossValidations += 1;
+      await report(onProgress, { stage: "cross-validation", done: total - refitted.length + j + 1, total });
     }
 
     const scores = new Float64Array(total).fill(NaN);
@@ -4212,7 +4247,7 @@ export async function nestedValidate(search, dataset, options = {}) {
     const innerOptions = { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
     const context = { fold: k, trainIds: train.ids.slice(), seed, weights: weights ? Float64Array.from(trainRows, (i) => weights[i]) : null };
     const result = await search(train, { ...innerOptions }, context);
-    if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline)) {
+    if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator))) {
       throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted pipeline (gridSearch with refit: true).");
     }
     const predicted = (await result.bestEstimator.predict(test)).values;
@@ -4305,6 +4340,8 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  * intervalPLSSelector, carsSelector, mcuveSelector, spaSelector) refits them
  * on every training fold of every shuffle, as crossValidate does. Its
  * cross-validation's warnings (grouped data split row-wise) are returned.
+ * A template ending with a wave-7 regressor, or a predictionEnsemble(), is
+ * refitted on every fold of every shuffle (preprocessing included).
  */
 export function permutationTest(...args) {
   const run = async (workflow, dataset, options = {}) => {
@@ -4415,6 +4452,9 @@ export function permutationTest(...args) {
             return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
           };
         }
+      } else if (isRefitTemplate(workflow)) {
+        // Wave-7 regressors and ensembles: every fold refitted per shuffle (their section).
+        ({ evaluate, warnings } = refitPermutationEvaluator(workflow, dataset, o, requested));
       } else if (typeof workflow === "function") {
         evaluate = async (y) => {
           const result = await workflow(new Dataset({ ...dataset, y }));
@@ -4499,7 +4539,7 @@ export function permutationTest(...args) {
  */
 function releaseFitted(result, depth = 0) {
   if (!result || typeof result !== "object" || depth > 4) return;
-  if (result.bestEstimator instanceof FittedPipeline) result.bestEstimator.dispose();
+  if (result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator)) result.bestEstimator.dispose();
   if (Array.isArray(result.outerFolds)) for (const fold of result.outerFolds) releaseFitted(fold?.search, depth + 1);
 }
 
@@ -4771,13 +4811,16 @@ function conformalOptions(options) {
  * per sample: every interval has the same width.
  */
 export function splitConformal(template, options = {}) {
-  if (!(template instanceof Pipeline)) {
+  // Wave-7 regressors: pipelines ending with huberPls(), kernelPls(), ... fit and predict as pls() pipelines do.
+  if (!(template instanceof Pipeline) && !(template instanceof RegressorPipeline)) {
     throw uncertaintyError(
       "patworks:regression:ConformalEstimator",
       template instanceof ClassifierPipeline
-        ? "splitConformal needs a regression pipeline (pls(), pcr() or mlr() last), not a classifier."
+        ? "splitConformal needs a regression pipeline (pls(), pcr(), mlr() or a wave-7 regressor such as kernelPls() last), not a classifier."
         : template instanceof MixturePipeline || template instanceof NeighborRegressionPipeline
-          ? `splitConformal takes pls(), pcr() and mlr() pipelines here; ${template.steps[template.steps.length - 1].op}() pipelines are not supported yet (a port limitation: PATworks wraps any regressor).`
+          ? `splitConformal takes pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines here; ${template.steps[template.steps.length - 1].op}() pipelines are not supported yet (a port limitation: PATworks wraps any regressor).`
+          : template instanceof EnsembleTemplate
+            ? "splitConformal takes pipeline templates here; a predictionEnsemble() is not supported yet (a port limitation: PATworks wraps any regressor)."
           : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...)).",
     );
   }
@@ -5467,7 +5510,7 @@ function plsBootstrapTemplate(template) {
     if (!Number.isInteger(template) || template < 1) throw uncertaintyError("patworks:modelSelection:Template", "A component-count template must be a positive integer.");
     return pipeline(pls({ components: template, scale: false }));
   }
-  if (template instanceof FittedPipeline) throw uncertaintyError("patworks:modelSelection:FittedTemplate", "Supply an unfitted template so every bootstrap and reference fit recalibrates.");
+  if (template instanceof FittedPipeline || isRefitFitted(template)) throw uncertaintyError("patworks:modelSelection:FittedTemplate", "Supply an unfitted template so every bootstrap and reference fit recalibrates.");
   if (!(template instanceof Pipeline) || template.steps[template.steps.length - 1].op !== "pls1") {
     throw uncertaintyError("patworks:modelSelection:Template", "The template must end in the corresponding native PCA or PLS class: a pipeline ending with pls(), or a number of components.");
   }
@@ -6374,7 +6417,7 @@ async function evaluateClasses(dataset, predictions, options) {
 
 const NATIVE_CLASSIFIERS = ["simca", "knn", "discriminantAnalysis"];
 /** Any model step, regression or classification. */
-const isAnyModel = (step) => isModel(step) || isClassifier(step) || isMixtureModel(step) || step?.op === "knnRegression";
+const isAnyModel = (step) => isModel(step) || isClassifier(step) || isMixtureModel(step) || step?.op === "knnRegression" || isRegressorStep(step);
 
 const SIMCA_RULES = ["both", "q", "t2", "combined"];
 const SIMCA_PREDICTION_RULES = ["strict", "mostprobable"];
@@ -7648,6 +7691,7 @@ function biasOptions(options) {
 
 /** A fitted model whose predictions a correction can wrap. */
 function requireFittedModel(model) {
+  if (isRefitFitted(model)) return; // wave-7 regressors (their section)
   const fitted = model instanceof FittedPipeline || model instanceof FittedBiasCorrected;
   if (!fitted || (model instanceof FittedPipeline && !model.model) || (model instanceof FittedBiasCorrected && !model.handle)) {
     throw new PatworksError("BIAS_MODEL", "Supply a fitted model: a pipeline after fit(), or a fitted bias correction (not a template, not disposed).");
@@ -9766,6 +9810,1076 @@ Object.defineProperty(FittedPipeline.prototype, "filters", {
     });
   },
 });
+
+// ============================================================ regressors (wave 7)
+//
+// Ports of patworks.regression.HuberPLS, KernelPLS, LocallyWeightedPLS,
+// LSSVM and SPORT as the model of a pipeline:
+//
+//   const fitted = await pw.pipeline(pw.snv(), pw.kernelPls({ components: 4 })).fit(cal);
+//   const cv = await pw.crossValidate(pw.pipeline(pw.lssvm({ gamma: 100 })), cal);
+//
+// and of SBC (noise spectra and an analyte spectrum), DomainInvariantPLS
+// (labelled source and unlabelled target spectra), MultiBlockRegressor
+// (several blocks of the same samples, matched by id) and
+// PredictionEnsemble (several templates), which take other inputs than one
+// dataset and have their own fit/predict. Options are PATworks' (camelCase;
+// MATLAB's capitalisation works too; `components` is NumComponents, as in
+// pls()). Infinity, where PATworks takes Inf, is written Infinity or
+// "Infinity" and recorded as "Infinity" so that a step survives JSON. The
+// numerics are in Rust (patworks_core::regressors, bindings
+// crates/patworks-wasm/src/regressors.rs, extras module); the
+// meta-estimators' alignment, joins and loops are here. Errors are
+// PatworksError with PATworks' identifier in details.id.
+
+const REGRESSOR_CODES = {
+  "patworks:regression:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+  "patworks:regression:TooFewSamples": "COMPONENTS_UNAVAILABLE",
+  "patworks:regression:SPORTSamples": "COMPONENTS_UNAVAILABLE",
+  "patworks:regression:NoiseSamples": "COMPONENTS_UNAVAILABLE",
+  "patworks:estimator:FeatureMismatch": "AXIS_MISMATCH",
+  "patworks:regression:BlockFeatureMismatch": "AXIS_MISMATCH",
+  "patworks:regression:TransferData": "SHAPE_MISMATCH",
+  "patworks:regression:TransferTarget": "SHAPE_MISMATCH",
+  "patworks:regression:ResponseSize": "SHAPE_MISMATCH",
+  "patworks:regression:SampleIDsMismatch": "SHAPE_MISMATCH",
+  "patworks:regression:DuplicateSampleIDs": "DUPLICATE_ID",
+  "patworks:regression:InvalidSampleIDs": "INVALID_OPTION",
+  "patworks:arguments:Size": "SHAPE_MISMATCH",
+  "MATLAB:validators:mustBeFinite": "NON_FINITE",
+  "patworks:regression:ZeroKernel": "FIT_FAILED",
+  "patworks:regression:KernelRange": "FIT_FAILED",
+  "patworks:regression:NumericalRange": "FIT_FAILED",
+  "patworks:regression:NoiseRank": "FIT_FAILED",
+  "patworks:regression:UnidentifiableSignal": "FIT_FAILED",
+  "patworks:regression:CalibrationRange": "FIT_FAILED",
+  "patworks:regression:EnsemblePrediction": "PREDICT_FAILED",
+};
+
+/** An engine (or API) error of these regressors, typed by its PATworks id (kept in details.id). */
+function regressorError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  if (/patworks:preprocessing:/.test(message)) return new PatworksError("INVALID_STEP", message);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) {
+    const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    return new PatworksError(trapped ? "ENGINE_FAILED" : fallback, trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
+  }
+  const code = REGRESSOR_CODES[id] ?? (id.startsWith("MATLAB:validators:") || /:(KernelScale|NumNeighbors|NumGlobalComponents|SPORTComponents|AnalyteSpectrum|Ensemble\w+|InvalidBlocks|BlockNamesMismatch|SpectralView)$/.test(id) ? "INVALID_OPTION" : fallback);
+  return new PatworksError(code, message, { id });
+}
+
+/** A PatworksError carrying a PATworks identifier, written as the engine writes it. */
+const regressorFailure = (id, message, code) => new PatworksError(code ?? REGRESSOR_CODES[id] ?? "INVALID_OPTION", `${message} (${id})`, { id });
+
+const isInfinity = (value) => value === Infinity || (typeof value === "string" && /^(inf|infinity)$/i.test(value));
+const fromInfinity = (value) => (isInfinity(value) ? Infinity : value);
+
+/**
+ * Options of `factory` resolved against `defaults`: names in any letter
+ * case, `aliases` (PATworks' NumComponents for components) mapped, unknown
+ * names refused, every default filled in.
+ */
+function wave7Options(factory, options, defaults, aliases = {}) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `Options of ${factory} must be an object.`);
+  }
+  const resolved = { ...defaults };
+  const seen = new Set();
+  for (const [key, value] of Object.entries(options)) {
+    const alias = Object.keys(aliases).find((k) => k.toLowerCase() === key.toLowerCase());
+    const name = alias ? aliases[alias] : Object.keys(defaults).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${factory} (${Object.keys(defaults).join(", ")}).`);
+    if (seen.has(name)) throw new PatworksError("INVALID_OPTION", `${factory} got ${name} twice.`);
+    seen.add(name);
+    if (value !== undefined) resolved[name] = ArrayBuffer.isView(value) ? Array.from(value) : value;
+  }
+  return resolved;
+}
+
+const wholeAtLeast = (factory, name, value, minimum) => {
+  if (!Number.isInteger(value) || value < minimum) {
+    throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be a whole number of at least ${minimum}; got ${shown(value)}.`);
+  }
+};
+const regressorFlag = (factory, name, value) => {
+  if (typeof value !== "boolean") throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be true or false; got ${shown(value)}.`);
+};
+const member = (factory, name, value, allowed) => {
+  if (typeof value !== "string" || !allowed.includes(value.toLowerCase())) {
+    throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be ${allowed.map((a) => `"${a}"`).join(", ")}; got ${shown(value)}.`);
+  }
+  return value.toLowerCase();
+};
+const finiteNumber = (factory, name, value, { positive = false, nonNegative = false, below } = {}) => {
+  const ok = typeof value === "number" && Number.isFinite(value) && (!positive || value > 0) && (!nonNegative || value >= 0) && (below === undefined || value < below);
+  if (!ok) {
+    const what = positive ? "a positive finite number" : nonNegative ? "a finite number of at least 0" : "a finite number";
+    throw new PatworksError("INVALID_OPTION", `${name} of ${factory} must be ${what}${below !== undefined ? ` below ${below}` : ""}; got ${shown(value)}.`);
+  }
+};
+/** KernelScale: "auto" or a positive finite number (patworks:regression:KernelScale). */
+const kernelWidth = (value) => {
+  if (typeof value === "string" && value.toLowerCase() === "auto") return "auto";
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  throw regressorFailure("patworks:regression:KernelScale", `KernelScale must be "auto" or a positive finite number; got ${shown(value)}.`);
+};
+
+/** A step that is preprocessing (not a model) for a view, a block or a prefix. */
+function checkPreprocessingSteps(steps, what) {
+  if (!Array.isArray(steps)) throw new PatworksError("INVALID_OPTION", `${what} must be a list of preprocessing steps ([] for none).`);
+  for (const s of steps) {
+    if (!s || typeof s.op !== "string" || isAnyModel(s)) {
+      throw regressorFailure("patworks:regression:SpectralView", `${what} may hold preprocessing steps only (pw.snv(), pw.step("SavGol", ...)), not a model.`);
+    }
+  }
+  return Object.freeze(steps.slice());
+}
+
+/** HuberPLS: PLS1 that down-weights samples with large response residuals (Huber weights, refitted until they settle). */
+export function huberPls(options = {}) {
+  const f = "huberPls()";
+  const o = wave7Options(f, options, { components: 2, scale: false, tuningConstant: 1.345, maxIterations: 100, tolerance: 1e-6 }, { numComponents: "components" });
+  wholeAtLeast(f, "components", o.components, 1);
+  regressorFlag(f, "scale", o.scale);
+  const tuning = fromInfinity(o.tuningConstant);
+  if (!(typeof tuning === "number" && tuning > 0)) throw new PatworksError("INVALID_OPTION", `tuningConstant of ${f} must be positive (Infinity: ordinary PLS); got ${shown(o.tuningConstant)}.`);
+  wholeAtLeast(f, "maxIterations", o.maxIterations, 1);
+  finiteNumber(f, "tolerance", o.tolerance, { positive: true, below: 1 });
+  return Object.freeze({ op: "HuberPLS", version: 1, ...o, tuningConstant: tuning === Infinity ? "Infinity" : tuning });
+}
+
+/** KernelPLS: PLS in a kernel feature space (kernel NIPALS, Rosipal & Trejo 2001). */
+export function kernelPls(options = {}) {
+  const f = "kernelPls()";
+  const o = wave7Options(f, options, { components: 2, kernel: "rbf", kernelScale: "auto", degree: 2, offset: 1, scale: false }, { numComponents: "components" });
+  wholeAtLeast(f, "components", o.components, 1);
+  o.kernel = member(f, "kernel", o.kernel, ["rbf", "polynomial", "linear"]);
+  o.kernelScale = kernelWidth(o.kernelScale);
+  wholeAtLeast(f, "degree", o.degree, 1);
+  finiteNumber(f, "offset", o.offset, { nonNegative: true });
+  regressorFlag(f, "scale", o.scale);
+  return Object.freeze({ op: "KernelPLS", version: 1, ...o });
+}
+
+/** LocallyWeightedPLS: a weighted PLS model around every new sample (LW-PLS, just-in-time modelling). */
+export function locallyWeightedPls(options = {}) {
+  const f = "locallyWeightedPls()";
+  const o = wave7Options(
+    f,
+    options,
+    { components: 2, numNeighbors: "Infinity", localization: 1, distanceSpace: "scores", distance: "euclidean", numGlobalComponents: null, scale: false },
+    { numComponents: "components", neighbors: "numNeighbors", globalComponents: "numGlobalComponents" },
+  );
+  wholeAtLeast(f, "components", o.components, 1);
+  const k = fromInfinity(o.numNeighbors);
+  if (!(k === Infinity || (Number.isInteger(k) && k > 0))) {
+    throw regressorFailure("patworks:regression:NumNeighbors", `NumNeighbors must be a positive integer or Inf; got ${shown(o.numNeighbors)}.`);
+  }
+  const phi = fromInfinity(o.localization);
+  if (!(typeof phi === "number" && phi > 0)) throw new PatworksError("INVALID_OPTION", `localization of ${f} must be positive (Infinity: equal weights); got ${shown(o.localization)}.`);
+  o.distanceSpace = member(f, "distanceSpace", o.distanceSpace, ["scores", "x"]);
+  o.distance = member(f, "distance", o.distance, ["euclidean", "mahalanobis"]);
+  if (o.numGlobalComponents !== null && !(Number.isInteger(o.numGlobalComponents) && o.numGlobalComponents >= 1)) {
+    throw regressorFailure("patworks:regression:NumGlobalComponents", `NumGlobalComponents must be empty or a positive integer; got ${shown(o.numGlobalComponents)}.`);
+  }
+  regressorFlag(f, "scale", o.scale);
+  return Object.freeze({ op: "LocallyWeightedPLS", version: 1, ...o, numNeighbors: k === Infinity ? "Infinity" : k, localization: phi === Infinity ? "Infinity" : phi });
+}
+
+/** LSSVM: least-squares support vector machine regression, with exact leave-one-out residuals. */
+export function lssvm(options = {}) {
+  const f = "lssvm()";
+  const o = wave7Options(f, options, { gamma: 10, kernel: "rbf", kernelScale: "auto", degree: 3, coef0: 1, scale: true, cacheSizeMB: 128 });
+  finiteNumber(f, "gamma", o.gamma, { positive: true });
+  o.kernel = member(f, "kernel", o.kernel, ["linear", "rbf", "polynomial", "sigmoid"]);
+  o.kernelScale = kernelWidth(o.kernelScale);
+  wholeAtLeast(f, "degree", o.degree, 1);
+  finiteNumber(f, "coef0", o.coef0);
+  regressorFlag(f, "scale", o.scale);
+  finiteNumber(f, "cacheSizeMB", o.cacheSizeMB, { positive: true });
+  return Object.freeze({ op: "LSSVM", version: 1, ...o });
+}
+
+/**
+ * SPORT: sequential preprocessing through orthogonalisation. `views` lists
+ * preprocessings of the same spectra ([] for the spectra as they reach the
+ * model), `components` one LV count per view (default 1 each; 0 skips one).
+ */
+export function sport(options = {}) {
+  const f = "sport()";
+  const o = wave7Options(f, options, { views: [[]], components: null }, { numComponents: "components" });
+  if (!Array.isArray(o.views) || !o.views.length) throw new PatworksError("INVALID_OPTION", `views of ${f} must be a non-empty list of step lists ([] for the spectra themselves).`);
+  const views = Object.freeze(o.views.map((v, k) => checkPreprocessingSteps(v ?? [], `View ${k + 1} of ${f}`)));
+  for (const view of views) {
+    // A view runs the start module's plain steps: selectors, orthogonal filters and the smoothers section's steps are chain items.
+    const chained = view.find((s) => hasSelectorSteps([s]));
+    if (chained) {
+      throw regressorFailure(
+        "patworks:regression:SpectralView",
+        `SPORT views take the plain preprocessing steps (pw.snv(), pw.step("SavGol", ...)); ${smootherOp(chained) ?? chained.op} is not ported in views (selectors, orthogonal filters and the baselines and smoothers of pw.fitStep run in pipelines).`,
+      );
+    }
+  }
+  const counts = o.components === null ? views.map(() => 1) : o.components;
+  if (!Array.isArray(counts) || counts.length !== views.length) {
+    throw regressorFailure("patworks:regression:SPORTComponents", "Specify one component count per preprocessing view.");
+  }
+  counts.forEach((c) => wholeAtLeast(f, "components", c, 0));
+  return Object.freeze({ op: "SPORT", version: 1, views, components: Object.freeze(counts.slice()) });
+}
+
+const REGRESSOR_FACTORIES = { HuberPLS: huberPls, KernelPLS: kernelPls, LocallyWeightedPLS: locallyWeightedPls, LSSVM: lssvm, SPORT: sport };
+const isRegressorStep = (step) => Object.hasOwn(REGRESSOR_FACTORIES, step?.op ?? "");
+
+/** A regressor step however it was made (factory or a recipe's JSON), checked again. */
+function checkRegressorStep(step) {
+  const { op, version, ...options } = step;
+  if (version !== undefined && version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
+  return REGRESSOR_FACTORIES[op](options);
+}
+
+/** Fit the model of `step` on prepared rows (extras module loaded). */
+function fitRegressorModel(step, X, y, rows, cols, axis) {
+  const R = xengine().RegressorModel;
+  const width = (s) => (s === "auto" ? NaN : s);
+  switch (step.op) {
+    case "HuberPLS":
+      return R.fitHuber(X, y, rows, cols, step.components, step.scale, fromInfinity(step.tuningConstant), step.maxIterations, step.tolerance);
+    case "KernelPLS":
+      return R.fitKernelPls(X, y, rows, cols, step.components, step.kernel, width(step.kernelScale), step.degree, step.offset, step.scale);
+    case "LSSVM":
+      return R.fitLssvm(X, y, rows, cols, step.gamma, step.kernel, width(step.kernelScale), step.degree, step.coef0, step.scale, step.cacheSizeMB);
+    case "LocallyWeightedPLS":
+      return R.fitLwPls(X, y, rows, cols, step.components, fromInfinity(step.numNeighbors), fromInfinity(step.localization), step.distanceSpace, step.distance, step.numGlobalComponents ?? NaN, step.scale);
+    case "SPORT": {
+      const views = step.views.map((view) => (view.length ? JSON.parse(engineSteps(view)) : null));
+      return R.fitSport(X, y, rows, cols, Float64Array.from(axis ?? []), JSON.stringify(views), Float64Array.from(step.components));
+    }
+    default:
+      throw new PatworksError("UNSUPPORTED_PIPELINE", `Unknown regressor ${shown(step.op)}.`);
+  }
+}
+
+/** Data on the model's axis; another width is PATworks' FeatureMismatch. */
+function checkModelAxis(fitted, dataset) {
+  if (sameAxis(dataset.axis, fitted.axis)) return;
+  const details = dataset.cols !== fitted.axis.length ? { id: "patworks:estimator:FeatureMismatch" } : undefined;
+  throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${fitted.axis.length} variables${details ? `; these data have ${dataset.cols}` : ", on another axis than these data"}.`, details);
+}
+
+/** Transform `dataset` through a fitted preprocessing handle, on the model's axis. */
+function regressorRows(fitted, dataset) {
+  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+  checkModelAxis(fitted, dataset);
+  requireFinite(dataset);
+  if (!fitted.preprocessor) return dataset.X;
+  checkFlat(fitted.steps.slice(0, -1), dataset);
+  try {
+    return fitted.preprocessor.transform(dataset.X, dataset.rows);
+  } catch (error) {
+    throw preprocessError(error, dataset);
+  }
+}
+
+class FittedRegressor {
+  constructor(steps, model, dataset, prepared) {
+    const last = steps[steps.length - 1];
+    this.steps = steps;
+    this.modelType = last.op;
+    this.components = last.components ?? null;
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.responseName = dataset.responseName;
+    this.responseUnit = dataset.responseUnit;
+    this.trainIds = dataset.ids.slice();
+    this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
+    this.outputAxis = prepared.axis;
+    // The fitted model's properties (PATworks' names in camelCase): see README.
+    this.details = Object.freeze(JSON.parse(model.details()));
+    this.warnings = [];
+    const d = this.details;
+    if (last.op === "HuberPLS" && !d.converged) this.warnings.push(`The Huber weights did not settle in ${d.numIterations} passes (weight change ${d.weightChange}); the last fit is kept.`);
+    if ((last.op === "HuberPLS" || last.op === "KernelPLS") && d.numComponentsFitted < last.components) {
+      this.warnings.push(`Only ${d.numComponentsFitted} of ${last.components} components could be extracted.`);
+    }
+    if (last.op === "SPORT") {
+      const skipped = d.numComponentsFitted.map((c, k) => (c === 0 && last.components[k] > 0 ? k + 1 : null)).filter((k) => k !== null);
+      if (skipped.length) this.warnings.push(`View${skipped.length > 1 ? "s" : ""} ${skipped.join(", ")} added nothing and ${skipped.length > 1 ? "were" : "was"} skipped.`);
+    }
+    this.model = model;
+    this.preprocessor = prepared.handle;
+  }
+
+  /** Predict every row of `dataset` (on the training axis). */
+  async predict(dataset) {
+    const X = regressorRows(this, dataset);
+    const values = Float64Array.from(engineCall("PREDICT_FAILED", () => {
+      try {
+        return this.model.predict(X, dataset.rows);
+      } catch (error) {
+        throw regressorError(error, "PREDICT_FAILED");
+      }
+    }));
+    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+  }
+
+  /** Scores of `dataset` (HuberPLS, KernelPLS): { ids, scores (rows x columns, row-major), columns }. */
+  async transform(dataset) {
+    if (this.modelType !== "HuberPLS" && this.modelType !== "KernelPLS") {
+      throw new PatworksError("UNSUPPORTED_MODEL", `transform() gives the scores of huberPls() and kernelPls(); this pipeline ends with ${this.modelType}.`);
+    }
+    const X = regressorRows(this, dataset);
+    const scores = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.transform(X, dataset.rows)));
+    return { ids: dataset.ids.slice(), scores, columns: dataset.rows ? scores.length / dataset.rows : this.details.numComponentsFitted };
+  }
+
+  /**
+   * LocallyWeightedPLS: the local model of every row of `dataset`:
+   * { ids, predictions, neighbors (training ids, nearest first), weights,
+   * effectiveNumNeighbors, numComponentsUsed }.
+   */
+  async localDetails(dataset) {
+    if (this.modelType !== "LocallyWeightedPLS") throw new PatworksError("UNSUPPORTED_MODEL", "localDetails() is for a pipeline ending with locallyWeightedPls().");
+    const X = regressorRows(this, dataset);
+    const d = JSON.parse(engineCall("PREDICT_FAILED", () => this.model.localDetails(X, dataset.rows)));
+    return {
+      ids: dataset.ids.slice(),
+      predictions: Float64Array.from(d.predictions),
+      neighbors: d.neighborIndices.map((row) => row.map((i) => this.trainIds[i])),
+      weights: d.weights.map((row) => Float64Array.from(row)),
+      effectiveNumNeighbors: Float64Array.from(d.effectiveNumNeighbors),
+      numComponentsUsed: d.numComponentsUsed,
+    };
+  }
+
+  /** SPORT: each view's additive contribution, { ids, values (rows x views, row-major), views, intercept }. */
+  async contributions(dataset) {
+    if (this.modelType !== "SPORT") throw new PatworksError("UNSUPPORTED_MODEL", "contributions() is for a pipeline ending with sport().");
+    const X = regressorRows(this, dataset);
+    const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.contributions(X, dataset.rows)));
+    return { ids: dataset.ids.slice(), values, views: this.steps[this.steps.length - 1].views.length, intercept: this.details.yMean };
+  }
+
+  async diagnostics() {
+    throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs pls() or pcr(); ${this.modelType} has no ported outlier diagnostics.`);
+  }
+
+  /** Release the engine's copy of the model. */
+  dispose() {
+    this.model?.free();
+    this.preprocessor?.free();
+    this.model = null;
+    this.preprocessor = null;
+  }
+}
+
+class RegressorPipeline {
+  constructor(steps) {
+    checkRegressorStep(steps[steps.length - 1]);
+    for (const s of steps.slice(0, -1)) {
+      if (!s || typeof s.op !== "string" || isAnyModel(s)) {
+        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
+      }
+    }
+    this.steps = Object.freeze(steps.slice());
+    Object.freeze(this);
+  }
+
+  /** Fit on the rows of `dataset` alone and return a fitted model. */
+  fit(...args) {
+    const run = async function (dataset) {
+      checkDataset(dataset, "fit()");
+      const last = this.steps[this.steps.length - 1];
+      requireFinite(dataset, { response: true });
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      let model;
+      try {
+        model = fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis);
+      } catch (error) {
+        prepared.handle?.free();
+        throw regressorError(error, "FIT_FAILED");
+      }
+      return new FittedRegressor(this.steps, model, dataset, prepared);
+    };
+    return viaExtras(run, this, args);
+  }
+
+  /** The steps with every parameter resolved, for a recipe. */
+  describe() {
+    const pre = this.steps.slice(0, -1);
+    return [...(pre.length ? resolveSteps(pre) : []), { ...this.steps[this.steps.length - 1] }];
+  }
+}
+
+/** A template these regressors' refitting workflows take: a pipeline ending with one of them, or an ensemble. */
+const isRefitTemplate = (template) => template instanceof RegressorPipeline || template instanceof EnsembleTemplate;
+
+/** A fitted model of this section that predicts a dataset and was not disposed (for correctBias, nestedValidate). */
+const isRefitFitted = (model) =>
+  ((model instanceof FittedRegressor || model instanceof FittedStandalone) && Boolean(model.model)) || (model instanceof FittedEnsemble && !model.disposed);
+
+/** `error` of fold k (fit or predict), naming what the fold holds out as crossValidate does. */
+function foldFailure(error, stage, k, dataset, plan) {
+  const e = error instanceof PatworksError ? error : regressorError(error, stage === "fit" ? "CV_FAILED" : "PREDICT_FAILED");
+  const held = dataset.ids.filter((_, i) => plan.foldIds[i] === k);
+  const what =
+    plan.split.method === "groups"
+      ? `${dataset.groupName ?? "group"} "${plan.names[k]}"`
+      : held.length === 1
+        ? held[0]
+        : `fold ${k + 1} of ${plan.numFolds} (${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
+  const message = stage === "fit" ? `Fitting without ${what}: ${e.message}` : `Predicting ${what} from the other rows: ${e.message}`;
+  return new PatworksError(e.code, message, { ...(e.details ?? {}), fold: k });
+}
+
+/**
+ * Out-of-fold predictions of `template` (anything with fit(dataset) whose
+ * result has predict(dataset)), refitted on the training rows of every fold
+ * of `plan` (workflowFolds'). A failing fold is named in the error.
+ */
+async function refitOutOfFold(template, dataset, plan) {
+  const values = new Float64Array(dataset.rows).fill(NaN);
+  for (let k = 0; k < plan.numFolds; k++) {
+    const train = [];
+    const held = [];
+    plan.foldIds.forEach((f, i) => (f === k ? held : train).push(i));
+    if (!held.length) continue;
+    let fitted;
+    try {
+      fitted = await template.fit(dataset.take(train));
+    } catch (error) {
+      throw foldFailure(error, "fit", k, dataset, plan);
+    }
+    try {
+      const p = await fitted.predict(dataset.take(held));
+      held.forEach((row, j) => (values[row] = p.values[j]));
+    } catch (error) {
+      throw foldFailure(error, "predict", k, dataset, plan);
+    } finally {
+      fitted.dispose();
+    }
+  }
+  return values;
+}
+
+/**
+ * Cross-validation by refitting `template` on every training fold: the
+ * out-of-fold predictions and their RMSE. Same split options, folds and
+ * warnings (grouped data split row-wise, group names alike) as
+ * crossValidate. These models have no curve over component counts:
+ * rmsecv, rmsec and bestComponents are null.
+ */
+async function refitCrossValidate(template, dataset, options = {}) {
+  checkDataset(dataset, "crossValidate()");
+  const plan = workflowFolds(dataset, options);
+  requireFinite(dataset, { response: true });
+  const values = await refitOutOfFold(template, dataset, plan);
+  let sum = 0;
+  for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
+  const last = template.steps?.[template.steps.length - 1];
+  const warnings = plan.warnings.slice();
+  warnings.push(...groupSpellingWarnings(dataset, plan.names));
+  return {
+    ...plan.split,
+    ...(plan.split.method === "groups" ? { foldNames: plan.names } : {}),
+    warnings,
+    numFolds: plan.numFolds,
+    foldIds: Array.from(plan.foldIds),
+    predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
+    rmse: Math.sqrt(sum / dataset.rows),
+    components: last?.components ?? null,
+    rmsecv: null,
+    rmsec: null,
+    bestComponents: null,
+  };
+}
+
+/**
+ * permutationTest's statistic for a template of this section: the
+ * cross-validated score with the options in `o.cv`, every fold refitted on
+ * the shuffled responses (no preprocessing is shared between shuffles).
+ */
+function refitPermutationEvaluator(workflow, dataset, o, requested) {
+  const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
+  const custom = typeof cv.scoring === "function";
+  const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
+  requireFinite(dataset, { response: true });
+  const plan = workflowFolds(dataset, cv);
+  const weights = rowWeights(cv.weights, dataset.rows);
+  const evaluate = async (y) => {
+    const predicted = await refitOutOfFold(workflow, new Dataset({ ...dataset, y }), plan);
+    return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+  };
+  return { evaluate, warnings: plan.warnings };
+}
+
+/** A dataset of row-major rows with a plain index axis (blocks, joined matrices). */
+function matrixDataset(X, rows, cols, ids, y, name = "matrix") {
+  return new Dataset({
+    name, axis: Float64Array.from({ length: cols }, (_, j) => j), axisName: "column", axisUnit: "index",
+    responseName: "y", responseUnit: "", X: Float64Array.from(X), y: y ? Float64Array.from(y) : new Float64Array(rows).fill(NaN),
+    ids: ids.slice(), roles: ids.map(() => "calibration"), sourceRows: ids.map((_, i) => i), source: {},
+  });
+}
+
+/** MATLAB eps(x): the spacing of doubles at |x|. */
+function spacingOf(x) {
+  const a = Math.abs(x);
+  if (!Number.isFinite(a)) return NaN;
+  if (a === 0) return 5e-324;
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, a);
+  const exponent = (view.getUint32(0) >>> 20) & 0x7ff;
+  return exponent === 0 ? 5e-324 : 2 ** (Math.max(exponent - 1023, -1022) - 52);
+}
+
+// ---- SBC (science-based calibration)
+
+/**
+ * SBC: calibrate one analyte from its response per unit concentration
+ * (`analyteSpectrum`, one value per variable) and spectra in which it does
+ * not vary. pw.sbc({ analyteSpectrum }).fit(noise) takes no responses (the
+ * noise dataset's reference values are ignored); predict(dataset) returns
+ * concentrations. Options: numNoiseComponents (0 = all stable directions),
+ * regularization (0), center (true), scale (false), concentrationOffset (0).
+ */
+export function sbc(options = {}) {
+  const f = "sbc()";
+  const o = wave7Options(f, options, { analyteSpectrum: null, numNoiseComponents: 0, regularization: 0, center: true, scale: false, concentrationOffset: 0 });
+  if (!Array.isArray(o.analyteSpectrum) || !o.analyteSpectrum.length || !o.analyteSpectrum.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    throw regressorFailure("patworks:regression:AnalyteSpectrum", "Supply one nonzero finite analyte response per input variable (analyteSpectrum).");
+  }
+  wholeAtLeast(f, "numNoiseComponents", o.numNoiseComponents, 0);
+  finiteNumber(f, "regularization", o.regularization, { nonNegative: true });
+  regressorFlag(f, "center", o.center);
+  regressorFlag(f, "scale", o.scale);
+  finiteNumber(f, "concentrationOffset", o.concentrationOffset);
+  const options_ = Object.freeze({ ...o, analyteSpectrum: Object.freeze(o.analyteSpectrum.slice()) });
+  return Object.freeze({
+    method: "SBC",
+    options: options_,
+    describe: () => ({ op: "SBC", version: 1, ...options_, analyteSpectrum: options_.analyteSpectrum.slice() }),
+    fit: (...args) =>
+      viaExtras(async (noise) => {
+        checkDataset(noise, "sbc().fit(noise)");
+        requireFiniteSpectra(noise, "noise spectra");
+        let model;
+        try {
+          model = xengine().RegressorModel.fitSbc(noise.X, noise.rows, noise.cols, Float64Array.from(options_.analyteSpectrum), options_.numNoiseComponents, options_.regularization, options_.center, options_.scale, options_.concentrationOffset);
+        } catch (error) {
+          throw regressorError(error, "FIT_FAILED");
+        }
+        return new FittedStandalone("SBC", model, noise, null);
+      }, null, args),
+  });
+}
+
+/** A fitted SBC or DomainInvariantPLS: details, predict(dataset), dispose(). */
+class FittedStandalone {
+  constructor(kind, model, dataset, prepared) {
+    this.modelType = kind;
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.responseName = dataset.responseName;
+    this.responseUnit = dataset.responseUnit;
+    this.details = Object.freeze(JSON.parse(model.details()));
+    this.model = model;
+    this.preprocessor = prepared?.handle ?? null;
+    this.steps = prepared?.steps ?? [];
+  }
+
+  /**
+   * Predict every row of `dataset`. DomainInvariantPLS: { domain: "target" }
+   * (default) centres on the target mean, "source" on the source mean.
+   */
+  async predict(dataset, options = {}) {
+    onlyOptions("predict()", options, this.modelType === "DomainInvariantPLS" ? ["domain"] : []);
+    const { domain = "target" } = options;
+    if (domain !== "target" && domain !== "source") throw new PatworksError("INVALID_OPTION", `domain must be "target" or "source"; got ${shown(domain)}.`);
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+    checkDataset(dataset, "predict()");
+    checkModelAxis(this, dataset);
+    requireFinite(dataset);
+    let X = dataset.X;
+    if (this.preprocessor) {
+      checkFlat(this.steps, dataset);
+      try {
+        X = this.preprocessor.transform(X, dataset.rows);
+      } catch (error) {
+        throw preprocessError(error, dataset);
+      }
+    }
+    let values;
+    try {
+      values = this.model.predictDomain(X, dataset.rows, domain === "target");
+    } catch (error) {
+      throw regressorError(error, "PREDICT_FAILED");
+    }
+    return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
+  }
+
+  dispose() {
+    this.model?.free();
+    this.preprocessor?.free();
+    this.model = null;
+    this.preprocessor = null;
+  }
+}
+
+// ---- DomainInvariantPLS (di-PLS)
+
+/**
+ * DomainInvariantPLS (di-PLS, Nikzad-Langerodi et al. 2020): PLS1 on a
+ * labelled `source` dataset that penalises directions whose variance
+ * differs in the unlabelled `target` dataset (another instrument, season,
+ * plant): pw.domainInvariantPls({ components, regularization }).fit(source,
+ * target). `preprocessing` (steps) is fitted on the source and applied to
+ * both. predict(dataset, { domain }) centres on the target mean by default.
+ */
+export function domainInvariantPls(options = {}) {
+  const f = "domainInvariantPls()";
+  const o = wave7Options(f, options, { components: 2, regularization: 1, preprocessing: [] }, { numComponents: "components" });
+  wholeAtLeast(f, "components", o.components, 1);
+  finiteNumber(f, "regularization", o.regularization, { nonNegative: true });
+  const steps = checkPreprocessingSteps(o.preprocessing ?? [], `preprocessing of ${f}`);
+  const resolved = Object.freeze({ components: o.components, regularization: o.regularization, preprocessing: steps });
+  return Object.freeze({
+    method: "DomainInvariantPLS",
+    options: resolved,
+    describe: () => ({ op: "DomainInvariantPLS", version: 1, ...resolved, preprocessing: steps.length ? resolveSteps(steps) : [] }),
+    fit: (...args) =>
+      viaExtras(async (source, target) => {
+        checkDataset(source, "the source of domainInvariantPls().fit(source, target)");
+        if (target === undefined || target === null) throw regressorFailure("patworks:regression:TransferTarget", "Pass a separate unlabeled adaptation dataset as the target: fit(source, target).");
+        checkDataset(target, "the target of domainInvariantPls().fit(source, target)");
+        if (source.rows < 2 || target.rows < 2 || target.cols !== source.cols) {
+          throw regressorFailure("patworks:regression:TransferData", "Supply at least two spectra per domain and a common feature count.");
+        }
+        if (!sameAxis(source.axis, target.axis)) throw new PatworksError("AXIS_MISMATCH", "The source and target spectra must share one axis (resample with pw.interpolateAxis first).");
+        requireFinite(source, { response: true });
+        requireFiniteSpectra(target, "target spectra");
+        const prepared = fitPreprocessing(steps, source);
+        let model;
+        try {
+          let tX = target.X;
+          if (prepared.handle) {
+            checkFlat(steps, target);
+            try {
+              tX = prepared.handle.transform(target.X, target.rows);
+            } catch (error) {
+              throw preprocessError(error, target);
+            }
+          }
+          model = xengine().RegressorModel.fitDiPls(prepared.X, source.y, source.rows, prepared.cols, tX, target.rows, resolved.components, resolved.regularization);
+        } catch (error) {
+          prepared.handle?.free();
+          throw regressorError(error, "FIT_FAILED");
+        }
+        return new FittedStandalone("DomainInvariantPLS", model, source, { handle: prepared.handle, steps });
+      }, null, args),
+  });
+}
+
+// ---- MultiBlockRegressor
+
+/** A block as { X (row-major Float64Array or array of rows), ids } or a Dataset. */
+function blockOf(name, block) {
+  if (block instanceof Dataset) return { X: block.X, rows: block.rows, cols: block.cols, ids: block.ids.map(String), axis: block.axis, dataset: block };
+  if (!block || typeof block !== "object" || !("X" in block) || !("ids" in block)) {
+    throw regressorFailure("patworks:regression:InvalidBlocks", `Block "${name}" needs data and sample ids: a dataset, or { X, ids }.`);
+  }
+  const ids = Array.from(block.ids, (id) => {
+    if ((typeof id !== "string" && typeof id !== "number") || id === "" || (typeof id === "number" && !Number.isFinite(id))) {
+      throw regressorFailure("patworks:regression:InvalidSampleIDs", "Use non-empty text or finite numeric sample ids.");
+    }
+    return String(id);
+  });
+  let X;
+  let cols;
+  if (Array.isArray(block.X) && Array.isArray(block.X[0])) {
+    cols = block.X[0].length;
+    if (!block.X.every((r) => r.length === cols)) throw regressorFailure("patworks:regression:InvalidBlocks", `The rows of block "${name}" differ in length.`);
+    X = Float64Array.from(block.X.flat());
+  } else {
+    X = Float64Array.from(block.X);
+    cols = ids.length ? X.length / ids.length : 0;
+  }
+  const rows = Array.isArray(block.X) && Array.isArray(block.X[0]) ? block.X.length : ids.length;
+  if (rows !== ids.length || !Number.isInteger(cols)) throw regressorFailure("patworks:regression:SampleIDsMismatch", `Block "${name}": its ids must label every data row.`);
+  return { X, rows, cols, ids, axis: block.axis ? Float64Array.from(block.axis) : null, dataset: null };
+}
+
+function validateBlocks(blocks) {
+  if (!blocks || typeof blocks !== "object" || Array.isArray(blocks) || blocks instanceof Dataset || !Object.keys(blocks).length) {
+    throw regressorFailure("patworks:regression:InvalidBlocks", "Supply an object of named spectral blocks, e.g. { nir, raman }.");
+  }
+  const parsed = {};
+  for (const [name, block] of Object.entries(blocks)) {
+    const b = blockOf(name, block);
+    if (new Set(b.ids).size !== b.ids.length) throw regressorFailure("patworks:regression:DuplicateSampleIDs", "Sample identifiers must be unique within each block.");
+    if (!b.ids.length) throw regressorFailure("patworks:regression:InvalidSampleIDs", "Use a nonempty numeric or text identifier vector.");
+    parsed[name] = b;
+  }
+  return parsed;
+}
+
+/** PATworks' alignedBlocks: the requested ids each block holds (strict: all of them). */
+function alignBlocks(parsed, names, requested, join) {
+  let retained = requested.slice();
+  for (const name of names) {
+    const ids = new Set(parsed[name].ids);
+    if (join === "strict" && (parsed[name].ids.length !== requested.length || !requested.every((id) => ids.has(id)))) {
+      throw regressorFailure("patworks:regression:SampleIDsMismatch", "Strict block alignment requires matching sample sets.");
+    }
+    retained = retained.filter((id) => ids.has(id));
+  }
+  if (!retained.length) throw regressorFailure("patworks:regression:SampleIDsMismatch", "The blocks have no common samples.");
+  const parts = names.map((name) => {
+    const b = parsed[name];
+    const position = new Map(b.ids.map((id, i) => [id, i]));
+    const X = new Float64Array(retained.length * b.cols);
+    retained.forEach((id, k) => {
+      const i = position.get(id);
+      X.set(b.X.subarray(i * b.cols, (i + 1) * b.cols), k * b.cols);
+    });
+    return { X, cols: b.cols, axis: b.axis };
+  });
+  return { parts, retained };
+}
+
+/** A pipeline template from a model step or a template. */
+function asTemplate(estimator, what) {
+  if (estimator instanceof Pipeline || estimator instanceof RegressorPipeline || estimator instanceof NeighborRegressionPipeline || estimator instanceof MixturePipeline) return estimator;
+  if (isModel(estimator) || isRegressorStep(estimator) || estimator?.op === "knnRegression" || isMixtureModel(estimator)) return pipeline(estimator);
+  throw regressorFailure("patworks:regression:InvalidTemplate", `${what} must be a regression model step (pw.pls(), pw.kernelPls(), ...) or a pipeline ending with one.`);
+}
+
+/**
+ * MultiBlockRegressor: one model on several blocks measured on the same
+ * samples (Westerhuis et al. 1998). pw.multiBlockRegressor({ estimator,
+ * preprocessing, join, blockScaling }).fit(blocks, { y, sampleIds }):
+ * `blocks` is an object of named blocks (datasets, or { X, ids }), matched
+ * by sample id; each block is preprocessed on its own (`preprocessing`:
+ * steps by block name; others are mean-centred), divided by its total
+ * standard deviation with blockScaling "unit-variance", and joined side by
+ * side for `estimator` (a model step or pipeline; default pw.pls({
+ * components: 2 })). `y` defaults to the first block's references, and
+ * `sampleIds` (the ids of y's rows) to the first block's ids.
+ * predict(blocks) returns predictions in the first given block's order.
+ */
+export function multiBlockRegressor(options = {}) {
+  const f = "multiBlockRegressor()";
+  const o = wave7Options(f, options, { estimator: null, preprocessing: {}, join: "strict", blockScaling: "none" });
+  const template = asTemplate(o.estimator ?? pls({ components: 2 }), `estimator of ${f}`);
+  if (!o.preprocessing || typeof o.preprocessing !== "object" || Array.isArray(o.preprocessing)) {
+    throw new PatworksError("INVALID_OPTION", `preprocessing of ${f} must be an object of step lists by block name.`);
+  }
+  const prefixes = Object.freeze(Object.fromEntries(Object.entries(o.preprocessing).map(([name, s]) => [name, checkPreprocessingSteps(s, `preprocessing.${name} of ${f}`)])));
+  const join = member(f, "join", o.join, ["strict", "inner"]);
+  const blockScaling = member(f, "blockScaling", o.blockScaling, ["none", "unit-variance"]);
+  const resolved = Object.freeze({ estimator: template, preprocessing: prefixes, join, blockScaling });
+  return Object.freeze({
+    method: "MultiBlockRegressor",
+    options: resolved,
+    describe: () => ({ op: "MultiBlockRegressor", version: 1, estimator: template.describe(), preprocessing: { ...prefixes }, join, blockScaling }),
+    fit: (...args) => viaExtras(fitMultiBlock, null, [resolved, ...args]),
+  });
+}
+
+async function fitMultiBlock(o, blocks, { y, sampleIds } = {}) {
+  const parsed = validateBlocks(blocks);
+  const names = Object.keys(parsed);
+  const first = parsed[names[0]];
+  const ids = sampleIds === undefined ? first.ids : Array.from(sampleIds, String);
+  let response = y;
+  if (response === undefined) {
+    if (!first.dataset || sampleIds !== undefined) throw new PatworksError("INVALID_OPTION", "fit(blocks, { y }) needs the responses y (or a first block that is a dataset with references).");
+    response = first.dataset.y;
+  }
+  response = Float64Array.from(response);
+  if (response.length !== ids.length) throw regressorFailure("patworks:regression:ResponseSize", "Responses must have one row per sample id.");
+  if (new Set(ids).size !== ids.length) throw regressorFailure("patworks:regression:DuplicateSampleIDs", "Sample identifiers must be unique.");
+  const { parts, retained } = alignBlocks(parsed, names, ids, o.join);
+  const position = new Map(ids.map((id, i) => [id, i]));
+  const yAligned = Float64Array.from(retained, (id) => response[position.get(id)]);
+  if (retained.length < 2) throw regressorFailure("patworks:regression:TooFewSamples", "At least two aligned calibration samples are required.");
+  const unknown = Object.keys(o.preprocessing).filter((name) => !names.includes(name));
+  if (unknown.length) throw regressorFailure("patworks:regression:BlockNamesMismatch", `Preprocessing names must refer to actual blocks (${unknown.join(", ")}).`);
+  const fittedBlocks = [];
+  const joined = [];
+  try {
+    names.forEach((name, b) => {
+      const part = parts[b];
+      const steps = o.preprocessing[name] ?? [step("StandardScaler", { WithStd: false })];
+      const ds = new Dataset({ ...matrixDataset(part.X, retained.length, part.cols, retained, yAligned, name), ...(part.axis ? { axis: part.axis } : {}) });
+      const prepared = fitPreprocessing(steps, ds);
+      let scale = 1;
+      if (o.blockScaling === "unit-variance") {
+        // sqrt(sum(var(processed, 0, 1))): the block's total standard deviation.
+        const n = retained.length;
+        let total = 0;
+        for (let j = 0; j < prepared.cols; j++) {
+          let mean = 0;
+          for (let i = 0; i < n; i++) mean += prepared.X[i * prepared.cols + j];
+          mean /= n;
+          let ss = 0;
+          for (let i = 0; i < n; i++) ss += (prepared.X[i * prepared.cols + j] - mean) ** 2;
+          total += ss / (n - 1);
+        }
+        if (Math.sqrt(total) > 0) scale = Math.sqrt(total);
+      }
+      fittedBlocks.push({ name, steps, handle: prepared.handle, width: part.cols, outCols: prepared.cols, scale, axis: part.axis });
+      joined.push(Float64Array.from(prepared.X, (v) => v / scale));
+    });
+  } catch (error) {
+    fittedBlocks.forEach((b) => b.handle?.free());
+    throw regressorError(error, "FIT_FAILED");
+  }
+  const width = fittedBlocks.reduce((t, b) => t + b.outCols, 0);
+  const matrix = joinColumns(joined, fittedBlocks.map((b) => b.outCols), retained.length);
+  let model;
+  try {
+    model = await o.estimator.fit(matrixDataset(matrix, retained.length, width, retained, yAligned, "joined blocks"));
+  } catch (error) {
+    fittedBlocks.forEach((b) => b.handle?.free());
+    throw error;
+  }
+  return new FittedMultiBlock(o, fittedBlocks, model, retained, width);
+}
+
+function joinColumns(parts, widths, rows) {
+  const total = widths.reduce((t, w) => t + w, 0);
+  const out = new Float64Array(rows * total);
+  for (let i = 0; i < rows; i++) {
+    let offset = 0;
+    parts.forEach((part, b) => {
+      out.set(part.subarray(i * widths[b], (i + 1) * widths[b]), i * total + offset);
+      offset += widths[b];
+    });
+  }
+  return out;
+}
+
+class FittedMultiBlock {
+  constructor(options, blocks, model, retained, width) {
+    this.modelType = "MultiBlockRegressor";
+    this.options = options;
+    this.blocks = blocks;
+    this.model = model;
+    this.blockNames = blocks.map((b) => b.name);
+    this.blockWidths = blocks.map((b) => b.width);
+    this.blockScale = Float64Array.from(blocks, (b) => b.scale);
+    this.trainingSampleIds = retained.slice();
+    this.numFeaturesIn = width;
+  }
+
+  /** The joined, preprocessed (and block-scaled) matrix of `blocks`: { X, rows, cols, ids }. */
+  transform(blocks) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+    const parsed = validateBlocks(blocks);
+    const given = Object.keys(parsed);
+    if (given.length !== this.blockNames.length || !given.every((n) => this.blockNames.includes(n))) {
+      throw regressorFailure("patworks:regression:BlockNamesMismatch", "Prediction needs the same named blocks.");
+    }
+    const requested = parsed[given[0]].ids;
+    const { parts, retained } = alignBlocks(parsed, this.blockNames, requested, this.options.join);
+    const joined = this.blocks.map((b, k) => {
+      if (parts[k].cols !== b.width) throw regressorFailure("patworks:regression:BlockFeatureMismatch", "Each block must preserve its calibration feature count.");
+      let X = parts[k].X;
+      if (b.handle) {
+        try {
+          X = Float64Array.from(b.handle.transform(X, retained.length));
+        } catch (error) {
+          throw regressorError(error, "PREDICT_FAILED");
+        }
+      }
+      return Float64Array.from(X, (v) => v / b.scale);
+    });
+    return { X: joinColumns(joined, this.blocks.map((b) => b.outCols), retained.length), rows: retained.length, cols: this.numFeaturesIn, ids: retained };
+  }
+
+  /** Predictions of `blocks`, in the order of the first given block's ids: { ids, values }. */
+  async predict(blocks) {
+    const m = this.transform(blocks);
+    const p = await this.model.predict(matrixDataset(m.X, m.rows, m.cols, m.ids, null, "joined blocks"));
+    return { ids: m.ids, values: p.values };
+  }
+
+  dispose() {
+    this.blocks.forEach((b) => b.handle?.free());
+    this.model?.dispose();
+    this.model = null;
+  }
+}
+
+// ---- PredictionEnsemble
+
+/**
+ * PredictionEnsemble: the mean, weighted mean or median of several fitted
+ * models. pw.predictionEnsemble([pw.pls({ components: 3 }),
+ * pw.pipeline(pw.snv(), pw.pls({ components: 5 }))], { cvWeighting: true }).
+ * Members are model steps or pipelines (two or more); fit(dataset) fits each
+ * on the same rows. Options: method ("mean" | "median"), weights (fixed,
+ * nonnegative), cvWeighting (weights 1/MSE of out-of-fold predictions over
+ * numWeightFolds = 3 shuffled folds, seed 2300; with groups: true whole
+ * groups of the dataset stay together).
+ */
+export function predictionEnsemble(members, options = {}) {
+  const f = "predictionEnsemble()";
+  if (!Array.isArray(members) || members.length < 2) {
+    throw regressorFailure("patworks:regression:EnsembleMembers", "Supply at least two unfitted regression estimators.");
+  }
+  const templates = Object.freeze(members.map((m, k) => asTemplate(m, `Member ${k + 1} of ${f}`)));
+  const o = wave7Options(f, options, { method: "mean", weights: null, cvWeighting: false, numWeightFolds: 3, seed: 2300, groups: false });
+  const method = member(f, "method", o.method, ["mean", "median"]);
+  let weights = null;
+  if (o.weights !== null) {
+    const w = o.weights;
+    const valid = Array.isArray(w) && w.length === templates.length && w.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0) && w.some((v) => v > 0);
+    if (!valid) throw regressorFailure("patworks:regression:EnsembleWeights", "Weights must be finite nonnegative member weights with positive total.");
+    const top = Math.max(...w);
+    const scaled = w.map((v) => v / top);
+    const total = scaled.reduce((t, v) => t + v, 0);
+    weights = Object.freeze(scaled.map((v) => v / total));
+  }
+  regressorFlag(f, "cvWeighting", o.cvWeighting);
+  regressorFlag(f, "groups", o.groups);
+  if ((o.cvWeighting && weights) || (method === "median" && (o.cvWeighting || weights))) {
+    throw regressorFailure("patworks:regression:EnsembleWeights", "Choose median, fixed weights or CV weights without contradictory settings.");
+  }
+  wholeAtLeast(f, "numWeightFolds", o.numWeightFolds, 2);
+  if (!Number.isInteger(o.seed) || o.seed < 0 || o.seed > 4294967295) throw new PatworksError("INVALID_OPTION", `seed of ${f} must be a whole number from 0 to 4294967295; got ${shown(o.seed)}.`);
+  const resolved = Object.freeze({ method, weights, cvWeighting: o.cvWeighting, numWeightFolds: o.numWeightFolds, seed: o.seed, groups: o.groups });
+  return new EnsembleTemplate(templates, resolved);
+}
+
+class EnsembleTemplate {
+  constructor(members, options) {
+    this.members = members;
+    this.options = options;
+    Object.freeze(this);
+  }
+
+  describe() {
+    return { op: "PredictionEnsemble", version: 1, members: this.members.map((m) => m.describe()), ...this.options, weights: this.options.weights?.slice() ?? null };
+  }
+
+  /** Fit every member on `dataset` (and the CV weights, if asked). */
+  async fit(dataset) {
+    checkDataset(dataset, "fit()");
+    requireFinite(dataset, { response: true });
+    const o = this.options;
+    const count = this.members.length;
+    let memberWeights = o.weights ? o.weights.slice() : Array(count).fill(1 / count);
+    let cvErrors = null;
+    let weightFoldIds = null;
+    if (o.cvWeighting) {
+      const names = o.groups ? dataset.groupNames() : [];
+      if (o.groups && !names.length) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
+      const units = o.groups ? names.length : dataset.rows;
+      if (units < 2) throw regressorFailure("patworks:regression:EnsembleGroups", "Weight validation needs at least two samples/groups.");
+      const unitFolds = engineCall("INVALID_SPLIT", () => engine.makeFoldIds(units, "kfold", Math.min(o.numWeightFolds, units), 1, o.seed));
+      weightFoldIds = o.groups ? Array.from(dataset.groups, (g) => unitFolds[names.indexOf(g)]) : Array.from(unitFolds);
+      cvErrors = [];
+      for (const m of this.members) {
+        const values = await outOfFold(m, dataset, weightFoldIds);
+        let sum = 0;
+        for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
+        cvErrors.push(sum / dataset.rows);
+      }
+      if (!cvErrors.every(Number.isFinite)) throw regressorFailure("patworks:regression:EnsembleWeights", "Out-of-fold member errors must be finite.");
+      if (cvErrors.some((e) => e > 0)) {
+        const floor = spacingOf(Math.max(...cvErrors));
+        const inverse = cvErrors.map((e) => floor / Math.max(e, floor));
+        const total = inverse.reduce((t, v) => t + v, 0);
+        memberWeights = inverse.map((v) => v / total);
+      }
+    }
+    const fitted = [];
+    try {
+      for (const m of this.members) fitted.push(await m.fit(dataset));
+    } catch (error) {
+      fitted.forEach((m) => m.dispose());
+      throw error;
+    }
+    return new FittedEnsemble(this, fitted, memberWeights, cvErrors, weightFoldIds, dataset);
+  }
+}
+
+/** Out-of-fold predictions of `template` for fold ids `folds` (one per row). */
+async function outOfFold(template, dataset, folds) {
+  const values = new Float64Array(dataset.rows).fill(NaN);
+  const numFolds = Math.max(...folds) + 1;
+  for (let k = 0; k < numFolds; k++) {
+    const train = [];
+    const held = [];
+    folds.forEach((f, i) => (f === k ? held : train).push(i));
+    if (!held.length) continue;
+    const fitted = await template.fit(dataset.take(train));
+    try {
+      const p = await fitted.predict(dataset.take(held));
+      held.forEach((row, j) => (values[row] = p.values[j]));
+    } finally {
+      fitted.dispose();
+    }
+  }
+  return values;
+}
+
+class FittedEnsemble {
+  constructor(template, members, memberWeights, cvErrors, weightFoldIds, dataset) {
+    this.modelType = "PredictionEnsemble";
+    this.template = template;
+    this.method = template.options.method;
+    this.members = members;
+    this.memberWeights = Float64Array.from(memberWeights);
+    this.cvErrors = cvErrors ? Float64Array.from(cvErrors) : null;
+    this.weightFoldIds = weightFoldIds;
+    this.responseName = dataset.responseName;
+    this.responseUnit = dataset.responseUnit;
+    this.disposed = false;
+  }
+
+  /** Each member's predictions of `dataset`: one Float64Array per member. */
+  async predictMembers(dataset) {
+    if (this.disposed) throw new PatworksError("STALE_HANDLE", "This fitted ensemble was disposed.");
+    const out = [];
+    for (const m of this.members) {
+      const p = await m.predict(dataset);
+      if (!p.values.every(Number.isFinite)) throw regressorFailure("patworks:regression:EnsemblePrediction", "Each member must return aligned finite numeric responses.");
+      out.push(p.values);
+    }
+    return out;
+  }
+
+  /** The mean (weighted with memberWeights) or median of the members' predictions. */
+  async predict(dataset) {
+    const parts = await this.predictMembers(dataset);
+    const values = new Float64Array(dataset.rows);
+    for (let i = 0; i < dataset.rows; i++) {
+      if (this.method === "median") {
+        const sorted = parts.map((p) => p[i]).sort((a, b) => a - b);
+        const h = sorted.length >> 1;
+        values[i] = sorted.length % 2 ? sorted[h] : (sorted[h - 1] + sorted[h]) / 2;
+      } else {
+        let total = 0;
+        parts.forEach((p, k) => (total += p[i] * this.memberWeights[k]));
+        values[i] = total;
+      }
+    }
+    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+  }
+
+  dispose() {
+    this.members.forEach((m) => m.dispose());
+    this.members = [];
+    this.disposed = true;
+  }
+}
+
+// ============================================================ end of regressors (wave 7)
 
 // ============================================================ process monitoring
 //
