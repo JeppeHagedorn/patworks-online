@@ -373,7 +373,14 @@ export function plainMatrix(rows, delimiter, fixedMark = null, booleans = null) 
     for (let j = 0; j < width; j++) {
       const value = logical.has(j) ? undefined : cellNumber(cells[j], mark);
       if (value === undefined) {
-        fail("NON_NUMERIC_SPECTRA", `Every column must be numeric (or name the spectrum columns by their axis values for a tidy table); line ${line}, column "${featureNames[j]}" holds "${cells[j].trim().slice(0, 40)}".`, { line, column: featureNames[j] });
+        // A workbook's TRUE/FALSE cells are "1"/"0" here: name them as the sheet shows them.
+        const shownCell = logical.has(j) ? (cells[j] === "1" ? "TRUE" : "FALSE") : cells[j].trim().slice(0, 40);
+        const why = logical.has(j) ? ` (a column of TRUE/FALSE only is logical, not numeric, as readtable reads it)` : "";
+        // One column whose cells are numbers separated by spaces: a whitespace-delimited file (no comma, semicolon or tab), which is not split.
+        if (width === 1 && !logical.has(j) && /\s/.test(cells[j].trim()) && cells[j].trim().split(/\s+/).every((t) => cellNumber(t, mark) !== undefined)) {
+          fail("NON_NUMERIC_SPECTRA", `Line ${line} reads as one column holding "${shownCell}": the file has no comma, semicolon or tab between its values, and values separated by spaces only are not split. Save it as CSV or tab-separated text.`, { line, column: featureNames[j] });
+        }
+        fail("NON_NUMERIC_SPECTRA", `Every column must be numeric (or name the spectrum columns by their axis values for a tidy table); line ${line}, column "${featureNames[j]}" holds "${shownCell}"${why}.`, { line, column: featureNames[j] });
       }
       X[i * width + j] = value;
     }

@@ -11175,6 +11175,8 @@ export function plsdaPathSearch(...args) {
       }
       refuseOrthogonalSteps(steps, "plsdaPathSearch");
       refuseSelectorSteps(steps, "plsdaPathSearch");
+      // GroupCenter and FittedImputer before plsda(): refused as pw.pipeline(...) refuses them (prep completions section).
+      if (hasPrepChainSteps(steps)) refuseGroupedPrepSteps([...steps, { op: "plsda" }], { op: "plsda" });
     }
     if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
       throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
@@ -16275,13 +16277,13 @@ function isOrthogonalStep(step) {
   return ORTHOGONAL_OPS.some((op) => op.toLowerCase() === name);
 }
 
-/** Refuse orthogonal filters where only plain preprocessing chains run (PLS-DA, the classifiers, knnRegression, cls/pacls, plsdaPathSearch, the bootstraps, the deletion refit, monitoring). */
+/** Refuse orthogonal filters where only plain preprocessing chains run (knnRegression, cls/pacls, plsdaPathSearch, the deletion refit, monitoring). */
 function refuseOrthogonalSteps(steps, where) {
   const found = steps.find(isOrthogonalStep);
   if (found) {
     throw new PatworksError(
       "UNSUPPORTED_PIPELINE",
-      `${found.op} is not available in ${where}: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate.`,
+      `${found.op} is not available in ${where}: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references.`,
     );
   }
 }
