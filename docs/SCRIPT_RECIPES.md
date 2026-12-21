@@ -342,6 +342,55 @@ table(s.report.perClass.map((c) => ({ class: c.class, support: c.support, sens: 
   spec: c.specificity.toFixed(2), prec: c.precision.toFixed(2), f1: c.f1.toFixed(2), mcc: c.mcc.toFixed(2) })));
 ```
 
+## Classification: SIMCA, KNN, discriminant analysis
+
+The same low/medium/high extract classes as above. The script:
+- fits SIMCA (one 2-PC model per class) and shows, for every test beer, the classes that accept it: SIMCA may assign a beer to no class or to several, and then its strict label is empty (null), which counts as wrong;
+- compares k-NN, LDA and QDA by 5-fold cross-validation (SNV and the model refitted in every fold) and on the test beers;
+- predicts the extract itself by k-NN regression.
+
+<!-- expect: SIMCA: 16 of 20 test beers not assigned, accuracy 0\.200 -->
+<!-- expect: k-NN CV accuracy 0\.750 \(expect 0\.750\) -->
+<!-- expect: k-NN regression RMSEP 0\.4931 \(expect 0\.4931\) -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// Beer has no classes: label each sample low / medium / high by its extract (README example)
+const beer = pw.datasets.withClasses(await pw.datasets.load("beer"),
+  (row) => (row.reference < 10.6 ? "low" : row.reference < 11.5 ? "medium" : "high"), { name: "extract class" });
+const cal = beer.role("calibration").window(1100, 1328);
+const test = beer.role("test").window(1100, 1328);
+
+// 1) SIMCA: one PCA per class; a beer may fit one class, several or none (label null)
+const simca = await pw.pipeline(pw.snv(), pw.simca({ components: 2 })).fit(cal);
+const p = await simca.predict(test);
+const s = await pw.evaluate(test, p);
+print(`SIMCA: ${s.notAssigned} of ${test.rows} test beers not assigned, accuracy ${s.accuracy.toFixed(3)}`);
+table(p.ids.map((id, i) => ({ id, true: test.classes[i], label: p.labels[i] ?? "–", nearest: p.nearest[i],
+  accepted: p.classes.filter((c, k) => p.membership[i][k]).join(" ") || "none" })));
+table(s.membershipReport.perClass.map((c) => ({ class: c.class, support: c.support, accepted: c.assigned, sens: c.sensitivity.toFixed(2), spec: c.specificity.toFixed(2) })));
+
+// 2) k-NN and discriminant analysis: 5-fold CV (refitted in every fold) and the test beers
+const models = { "k-NN, 3 neighbours": pw.knn({ neighbors: 3 }), "LDA (shrunk)": pw.discriminantAnalysis(),
+  "QDA, regularization 0.1": pw.discriminantAnalysis({ type: "quadratic", regularization: 0.1 }) };
+const rows = [];
+for (const [name, model] of Object.entries(models)) {
+  const template = pw.pipeline(pw.snv(), model);
+  const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+  const fitted = await template.fit(cal);
+  const e = await pw.evaluate(test, await fitted.predict(test));
+  rows.push({ model: name, cvAccuracy: cv.score.toFixed(3), testAccuracy: e.accuracy.toFixed(3), testMcc: e.mcc.toFixed(3) });
+  fitted.dispose();
+}
+table(rows);
+print(`k-NN CV accuracy ${rows[0].cvAccuracy} (expect 0.750)`);
+
+// 3) k-NN regression of the extract itself
+const reg = await pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3 })).fit(cal);
+const r = await pw.evaluate(test, await reg.predict(test));
+print(`k-NN regression RMSEP ${r.rmse.toFixed(4)} (expect 0.4931)`);
+```
+
 ## Calibration transfer: DS, PDS, SST
 
 The script builds the README's simulated second instrument: shift, blur, gain and offset. It transfers the primary SNV + 4-LV PLS model with 10 standards and prints RMSEP for the primary, for the secondary untransferred, and after each method. It matches the README table. SST beating the primary is chance on 20 test beers.

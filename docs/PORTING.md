@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 72 not yet scheduled, 9 planned, 48 not planned for the browser, 24 later, 69 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 24 later, 73 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -114,7 +114,7 @@ Summary: 72 not yet scheduled, 9 planned, 48 not planned for the browser, 24 lat
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `HuberPLS` | later | medium | easy |  |
 | `KernelPLS` | not yet scheduled | low | easy |  |
-| `KNN` | planned, batch 7 | low | easy | Identification and mixture analysis |
+| `KNN` | ported | low | easy | Euclidean, cosine and shrunk Mahalanobis distances, equal / 1/d / 1/d² weights, Scale, findNeighbors; q responses in Rust and the `KnnRegressorModel` binding, one in JS: `pw.knnRegression()` ends a pipeline (crossValidate refits per fold, evaluate); `diagnostics()` refused (`pw.evaluate` gives the residuals and metrics) |
 | `LocallyWeightedPLS` | later | medium | easy |  |
 | `LSSVM` | later | medium | easy |  |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
@@ -135,13 +135,13 @@ Summary: 72 not yet scheduled, 9 planned, 48 not planned for the browser, 24 lat
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `DiscriminantAnalysis` | planned, batch 7 | medium | easy | Identification and mixture analysis |
+| `DiscriminantAnalysis` | ported | medium | easy | LDA, QDA, Pooling and Regularization (Friedman's RDA, shrinkage raised along PATworks' ladder), priors; predict, predictProba, decisionFunction, diagnostics, Coefficients and Constants; JS `pw.discriminantAnalysis()` in pipelines, crossValidate and evaluate |
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
-| `KNN` | planned, batch 7 | low | easy | Identification and mixture analysis |
+| `KNN` | ported | low | easy | the distances, weights and ties of `regression.KNN`'s entry; predict, predictProba (vote shares), findNeighbors; JS `pw.knn()` in pipelines, crossValidate and evaluate, `neighbors()` |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath, score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; no MissingX, single precision, diagnostics |
 | `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
-| `SIMCA` | planned, batch 7 | high | moderate | Identification and mixture analysis |
+| `SIMCA` | ported | high | moderate | class PCAs, Q (Jackson–Mudholkar, moment fallback, floor) and T² limits, the four rules, strict and most-probable labels, diagnostics, per-class components; JS `pw.simca()` in pipelines, crossValidate and evaluate (membership report); a strict label not assigned is `null` (PATworks: `""`, with numeric classes turned into text), scored as text as `SIMCA.score` does, in crossValidate too (where PATworks' crossValidate would raise InvalidLabels for numeric classes); crossValidate counts notAssigned, ambiguous and rejected; no NJobs (classes fitted in turn) |
 | `SVMDA` | not planned for the browser | medium | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
 
 ## modelSelection

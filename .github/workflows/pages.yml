@@ -79,6 +79,8 @@ jobs:
         run: node tools/check_workflows.mjs
       - name: PLS-DA and classification metrics against their references
         run: node tools/check_plsda.mjs
+      - name: SIMCA, k-NN and discriminant analysis against PATworks and Python
+        run: node tools/check_classifiers.mjs
       - name: Influence and sample diagnostics against their references
         run: node tools/check_diagnostics.mjs
       - name: PLS family against its references
