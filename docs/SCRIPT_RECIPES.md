@@ -486,3 +486,50 @@ const mccv = await pw.mccvOutlierMap(4, cal);
 print(`MCCV: ${mccv.flaggedIds.length} of 40 calibration beers flagged (cut-offs: mean |error| ${f(mccv.meanCutoff)}, SD ${f(mccv.sdCutoff)})`);
 table(mccv.rows.filter((r) => r.category !== "inlier").map((r) => ({ id: r.id, left_out: r.testCount, meanAbsError: f(r.meanAbsError), errorSD: f(r.errorSD), category: r.category })));
 ```
+
+## Validation, part 2: spectral precision and instrument uncertainty
+
+- A replicate study built from four calibration beers (3 preparations x 4 scans each, two days) through `assessSpectralPrecision` with SNV + PLS as the fixed model: variance components of the predicted extract with bootstrap intervals, the planning grid against a target SD of 0.01 % Plato and PATworks' recommendation.
+- The study's report as content (`writeSpectralPrecisionReport`: index.html, settings.json and one CSV per table, to download).
+- Instrument errors propagated into the test predictions (`propagateSpectralUncertainty`): SNV removes the offset and the gain, the 0.5 nm shift dominates.
+
+<!-- expect: Decision: More scans help: 4 scans per preparation meet the target \(SD 0\.008474\)\. -->
+<!-- expect: Report: 12 tables -->
+<!-- expect: Propagation: total RMS SD 0\.794 \(shift 0\.803, noise 0\.0166 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+
+// 1) A replicate study built from four beers: 3 preparations (offset and gain) x 4 scans (noise), on 2 days
+let seed = 7;
+const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+const p = cal.cols, X = [], study = { Material: [], Preparation: [], Day: [] };
+for (const m of [0, 10, 20, 30]) {
+  for (let prep = 0; prep < 3; prep++) {
+    const offset = 0.02 * rand(), gain = 1 + 0.01 * rand();
+    for (let scan = 0; scan < 4; scan++) {
+      X.push(Array.from(cal.X.subarray(m * p, (m + 1) * p), (x) => x * gain + offset + 0.004 * rand()));
+      study.Material.push(cal.ids[m]); study.Preparation.push(`${cal.ids[m]}-P${prep + 1}`); study.Day.push(prep < 2 ? "D1" : "D2");
+    }
+  }
+}
+const scans = new pw.Dataset({ ...cal, X: Float64Array.from(X.flat()), y: new Float64Array(48), ids: X.map((_, i) => `scan${i + 1}`), roles: Array(48).fill("test"), sourceRows: X.map((_, i) => i), groups: null, classes: null });
+const rr = await pw.assessSpectralPrecision(scans, study, { model, responseNames: "Extract", responseUnits: "% Plato", targetSD: 0.01, cost: [10, 1] });
+const f = (v, k = 4) => (Number.isFinite(v) ? +v.toPrecision(k) : "N/E");
+table(rr.response.components.map((c) => ({ source: c.source, sd: f(c.sd), lower: f(c.lower), upper: f(c.upper), estimable: c.estimable })));
+table(rr.planning.map((r) => ({ prep: r.preparations, scans: r.scans, sd: f(r.sd), floor: f(r.floorSD), cost: r.cost, meets: r.meetsTarget })));
+print(`Decision: ${rr.recommendation[0].decision}`);
+print(`Spectra: repeatability RMS SD of one scan ${f(rr.precision.find((r) => r.scope === "repeatability" && r.scans === 1).rmsSD)} absorbance`);
+
+// 2) The report as files to download (index.html, settings.json and one CSV per table)
+const report = pw.writeSpectralPrecisionReport(rr);
+print(`Report: ${report.tables.length} tables, ${report.html.length} characters of HTML`);
+
+// 3) Instrument errors propagated into the test predictions (0.5 nm shift, noise, baseline, gain)
+const u = await pw.propagateSpectralUncertainty(model, test, { noiseSD: 0.001, shiftSD: 0.5, baselineOffsetSD: 0.002, multiplicativeSD: 0.002, numSimulations: 200 });
+const s = u.summaryTable[0];
+print(`Propagation: total RMS SD ${f(s.totalAnalyticalRMSD, 3)} (shift ${f(s.shiftRMSD, 3)}, noise ${f(s.noiseRMSD, 3)}, baseline ${f(s.baselineRMSD, 3)}, gain ${f(s.multiplicativeRMSD, 3)}) % Plato`);
+```

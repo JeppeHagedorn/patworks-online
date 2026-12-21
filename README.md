@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1120 kB (397 kB gzipped) and 228 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, the validation group). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; the validation group (challenge studies, distances, detection, contributions, MCCV) 145 kB in the extras module at opt-level "s", 50 kB gzipped.) |
+| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1276 kB (451 kB gzipped) and 237 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, the validation group). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; the validation group (challenge studies, distances, detection, contributions, MCCV) 145 kB in the extras module at opt-level "s", 50 kB gzipped; its second part (spectral precision, uncertainty propagation) 156 kB, 54 kB gzipped.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1624,6 +1624,100 @@ to 10⁻⁸, every status, alarm count and passing range), natively
 Cost on the build VM (WebAssembly under Node, a heavily loaded machine): a
 gain challenge of the 20 test beers with five sizes and T²/Q 0.2 s; MCCV of
 beer with 250 splits 0.4 s.
+
+## Validation, part 2: spectral precision, instrument uncertainty, precision report
+
+```js
+// A replicate study: one row per scan; PATworks' column names (or columnMap).
+const study = { Material: [...], Preparation: [...], Day: [...], Condition: [...], AcquisitionOrder: [...] };
+const rr = await pw.assessSpectralPrecision(scans, study, { model: fitted, targetSD: 0.01, cost: [10, 1] });
+rr.components;          // per condition and source: variance spectra (nonnegative), signedVariance, sd, meanVariance, share
+rr.response.components; // the same for the predicted result, with bootstrap lower/upper SDs (numSimulations 200)
+rr.precision;           // per scope (scan, repeatability, intermediate, reproducibility), preparations and scans
+rr.planning;            // SD, floor, scan share, cost of every preparations x scans design at `scope`
+rr.recommendation[0].decision;  // "More scans help: 4 scans per preparation meet the target (SD 0.008474)."
+rr.averagingCheck; rr.contrasts; rr.design; rr.exclusions; rr.byMaterial;  // byMaterial: true for the per-material breakdown
+const report = pw.writeSpectralPrecisionReport(rr);  // { html, files: { "index.html", "settings.json", "components.csv", ... }, tables }
+const u = await pw.propagateSpectralUncertainty(fitted, test, { noiseSD: 0.001, shiftSD: 0.5, baselineOffsetSD: 0.002, multiplicativeSD: 0.002 });
+u.totalAnalyticalSD; u.intervalLower; u.components.shiftSD; u.summaryTable;
+```
+
+These port `patworks.validation.assessSpectralPrecision`,
+`writeSpectralPrecisionReport` and `propagateSpectralUncertainty`, with
+PATworks' options (camelCase), defaults, rules and error identifiers:
+
+- **assessSpectralPrecision** pools every pair of scans of one material and
+  condition by the factors they share (Preparation, Day, Analyst,
+  Instrument, Lab), regresses the mean half squared difference of each
+  pattern on the factors that differ, pair-weighted (signed components) and
+  under nonnegativity (MATLAB's `lsqnonneg`), at every wavelength and for
+  every predicted response. Aliased factors are NaN and named in
+  `design.sources`, scopes are estimable only where the layout separates
+  them, reused nested labels are refused (`NestedIdentity`), and exclusions
+  (a reason, non-finite values, missing IDs) are traced. The averaging check
+  pools the variance of means of consecutive rescans in acquisition order;
+  contrasts subtract the baseline condition on the materials both share; the
+  planning grid and recommendation follow PATworks' rules (floor, required
+  scans, cost-optimal scans per preparation `sqrt(s2_scan cp / (s2_prep
+  cs))`, the suggested design, the decision text). The model is a fitted
+  pipeline (predicting every used scan) or p x q coefficients; it is never
+  refitted. Intervals are the parametric bootstrap of PATworks' draw order;
+  `spectralIntervals` adds them at every wavelength (the same draws, so a
+  channel equal to a response gets its interval).
+- **writeSpectralPrecisionReport** returns the report instead of writing a
+  folder: PATworks' index.html (recommendation, design notes, the summary
+  tables with N/E for not estimable, the list of evidence files),
+  settings.json and the CSV tables under PATworks' file names, for a script
+  to download.
+- **propagateSpectralUncertainty** perturbs every spectrum (detector noise,
+  a second-order Taylor shift along the axis, baseline offset and tilt,
+  multiplicative gain), predicts every copy with the unchanged model in
+  batches of at most `maxBatchRows` rows, and reports the mean, SD, bias,
+  percentile interval and the SD of each perturbation alone (up to 250
+  copies each).
+
+Random numbers: the bootstrap uses MATLAB's `mt19937ar` stream with
+PATworks' seed and draw order, but each standard normal is the inverse
+normal CDF of one `rand` rather than MATLAB's `randn`; the propagation
+draws from one `mt19937ar` stream in a documented order (all copies of the
+total study, then each decomposition study; per copy the shifts, gains,
+offsets and slopes of its rows, then the noise column by column) instead of
+PATworks' `mrg32k3a` substreams per batch, so its draws do not depend on
+`maxBatchRows`. Point estimates, scopes, planning and decisions match
+PATworks exactly; intervals and propagated SDs are statistically equivalent
+but not the same numbers.
+
+Checked: spectral_precision_reference.json, the NumPy port PATworks pins
+its estimator to (crossed, negative and drift cases: components, scopes,
+averaging, pairs and patterns at AbsTol 1e-10 / RelTol 1e-9, as
+SpectralPrecisionTest), and every hand case of SpectralPrecisionTest
+(closed forms of the balanced nested study 2, 7, 28, 112, the projection
+b' Sigma b through b = [2, -1], drift, aliasing, inadequate replication,
+row order and the join on ids, exclusions, condition contrasts, planning
+with cost and targets, spectra only, 3000 channels, ByMaterial and
+homogeneity, spectral intervals and their equality with the response
+bootstrap, the aliased scan term, reused labels, the report's file list;
+errors by identifier), MonteCarloSuiteTest's relations for the
+propagation (SNV removes a constant offset to below 1e-9); and an
+independent NumPy/SciPy implementation written from the definitions
+(`tools/make_precision_reference.py`: explicit pair enumeration,
+`scipy.optimize.nnls`, the documented bootstrap and propagation streams,
+ikpls PLS): components and bootstrap intervals of three studies, one a
+48-scan replicate study built from beer with a 4-LV PLS (1e-10 absolute,
+1e-9 relative; 1e-7 relative through the fitted pipeline, whose
+predictions differ from ikpls's by rounding), and the propagation on the
+beer test set and MonteCarloSuiteTest's design (mean and interval 1e-9
+relative, SDs 1e-8; 1e-6 through the fitted pipeline), natively
+(`tests/precision_reference.rs`) and through the module and the API
+(`tools/check_validation.mjs`).
+
+Cost on the build VM (WebAssembly under Node, a loaded machine): the
+48 x 926 beer replicate study with a PLS pipeline and 200 bootstrap draws
+50-90 ms; 16 x 3000 channels 0.3-0.7 s; at the glucose study's shape (786
+x 2729, 14 materials, 131 preparations, 27 days) 0.7 s without draws, 0.6 s
+with a coefficient model and 200 draws, 1.2 s with spectral intervals of 20
+draws. Propagation of the 20 test beers with 100 copies and four
+decomposition studies through a PLS pipeline 0.2-0.3 s.
 
 ## Process monitoring: batch monitor, control charts, Kalman filter, alignment
 
@@ -3279,6 +3373,8 @@ node tools/check_glucose.mjs
 | `contributions` | `diagnostics.modelContributions`, `plsInnerRelations` | Q and T² amplitudes of PLS, PCR and PCA models; inner relations of PLS1 in four score modes. JS: `fitted.modelContributions()`, `fitted.plsInnerRelations()`. |
 | `mccv_outliers` | `outliers.mccvOutlierMap` | Monte Carlo CV of a plain PLS or a pipeline, groups, robust cut-offs, categories. JS: `pw.mccvOutlierMap`. |
 | `erfc` | MATLAB `erfc` | Full relative accuracy in both tails (McNemar's chi-square p-value, the broadening edge rule). |
+| `spectral_precision` | `validation.assessSpectralPrecision` | Pair-contrast design (subset grouping, Moebius inversion), signed and nonnegative components, scopes, averaging check, contrasts, planning and recommendation, ByMaterial, the bootstrap. JS: `pw.assessSpectralPrecision`, `pw.writeSpectralPrecisionReport`. |
+| `uncertainty_propagation` | `validation.propagateSpectralUncertainty` | The perturbations, their draws and the summary. JS: `pw.propagateSpectralUncertainty`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -3631,6 +3727,18 @@ identifiers. Indices and fold numbers are 0-based.
   pipelines (no PCA or SIMCA models), `plsInnerRelations` one response.
   Severities, thresholds and p-values match PATworks wherever no random
   draw enters.
+- **Validation group, part 2.** `assessSpectralPrecision` takes the
+  study as an object of columns or an array of rows (no file names, and a
+  dataset has no Samples table, so the study is required); with a dataset
+  and a ScanID column it joins on the dataset's ids. Bootstrap normals are
+  the inverse CDF of `mt19937ar` `rand` draws, not MATLAB's `randn`, and
+  `propagateSpectralUncertainty` draws from one `mt19937ar` stream instead
+  of `mrg32k3a` substreams per batch (see the section): other numbers for
+  the same seed. `maxMemoryMB` is accepted (the port works channel by
+  channel); `Metadata` is not ported; results hold no `Version`.
+  `writeSpectralPrecisionReport` returns its files as content (no PNG plots
+  or .mat file); its CSVs write numbers with 15 significant digits,
+  booleans as 1/0 and 0-based rows.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a

@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 69 not yet scheduled, 12 planned, 48 not planned for the browser, 22 later, 71 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 67 not yet scheduled, 12 planned, 48 not planned for the browser, 21 later, 73 ported, 22 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -181,11 +181,11 @@ Summary: 69 not yet scheduled, 12 planned, 48 not planned for the browser, 22 la
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `assessMethodPerformance` | not planned for the browser | high | moderate | XL table surface. Do assessSpectralPrecision first. |
-| `assessSpectralPrecision` | later | high | moderate |  |
+| `assessSpectralPrecision` | ported | high | moderate | JS `pw.assessSpectralPrecision` (study as columns or rows, ColumnMap, join on dataset ids; a fitted pipeline or coefficients as Model; ByMaterial, SpectralIntervals); bootstrap normals as the inverse CDF of mt19937ar `rand` (other draws than MATLAB's `randn`); no study file names, Samples table or plotSpectralPrecision |
 | `challengeModel` | ported | high | easy | JS `pw.challengeModel` (any fitted pipeline or correction with predict; T² and Q alarms with the model's own calibration rows); noise from mt19937ar blocks instead of mrg32k3a substreams (other draws than PATworks); no Metadata |
 | `compareChallenges` | ported | medium | easy | JS `pw.compareChallenges` |
-| `propagateSpectralUncertainty` | not yet scheduled | medium | easy |  |
-| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | not yet scheduled | low | easy |  |
+| `propagateSpectralUncertainty` | ported | medium | easy | JS `pw.propagateSpectralUncertainty` (any model with predict); one mt19937ar stream instead of mrg32k3a substreams (other draws; independent of MaxBatchRows); no Metadata |
+| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | partly ported | low | easy | `writeSpectralPrecisionReport` as content (JS `pw.writeSpectralPrecisionReport`: index.html, settings.json, the CSV tables; no PNG plots or .mat); the other four not yet scheduled |
 
 ## metrics
 
