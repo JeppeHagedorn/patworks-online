@@ -67,6 +67,9 @@ pub enum ChainItem {
     /// A step of [`crate::smoothers`] (baselines, smoothers, EISC, OPLEC):
     /// fitted with the rows' responses, refitted in every training fold.
     Smoother(crate::smoothers::Smoother),
+    /// GroupCenter, FittedImputer, VIPSelector, SRSelector
+    /// ([`crate::prep_completions`]).
+    Prep(crate::prep_completions::PrepStep),
 }
 
 /// A chain of preprocessing steps and selectors.
@@ -718,6 +721,7 @@ pub fn has_selector(value: &Value) -> bool {
     value.as_array().is_some_and(|items| {
         items.iter().any(|v| {
             selector_name(v).is_some()
+                || crate::prep_completions::step_name(v).is_some()
                 || filter_name(v).is_some()
                 || crate::smoothers::step_name(v).is_some()
         })
@@ -802,6 +806,7 @@ enum FittedItem {
     /// Index into `FittedChain::filters`.
     Filter(usize),
     Smoother(crate::smoothers::FittedSmoother),
+    Prep(Box<crate::prep_completions::FittedPrep>),
 }
 
 /// A fitted chain.
@@ -876,6 +881,20 @@ impl Chain {
         let mut chain = Chain::default();
         let mut pending: Vec<Step> = Vec::new();
         for item in items {
+            // ---- GroupCenter, FittedImputer, VIPSelector, SRSelector (crate::prep_completions)
+            if crate::prep_completions::step_name(item).is_some() {
+                if !pending.is_empty() {
+                    chain
+                        .items
+                        .push(ChainItem::Steps(Preprocessing::new(std::mem::take(
+                            &mut pending,
+                        ))));
+                }
+                chain.items.push(ChainItem::Prep(
+                    crate::prep_completions::PrepStep::from_json(item)?,
+                ));
+                continue;
+            }
             // ---- smoothers (crate::smoothers): their own chain items.
             if crate::smoothers::step_name(item).is_some() {
                 if !pending.is_empty() {
@@ -932,6 +951,7 @@ impl Chain {
                 ChainItem::Selector(s) => out.push(s.to_json()),
                 ChainItem::Filter(f) => out.push(f.to_json()),
                 ChainItem::Smoother(s) => out.push(s.to_json()),
+                ChainItem::Prep(s) => out.push(s.to_json()),
             }
         }
         Value::Array(out)
@@ -1061,6 +1081,33 @@ impl Chain {
                     items.push(FittedItem::Smoother(fitted));
                     current = Some(out);
                 }
+                ChainItem::Prep(step) => {
+                    let (fitted, out) = step.fit(input, groups, current_axis.as_deref())?;
+                    if let Some((kind, mask, scores, positions)) = fitted.selected() {
+                        if positions.is_empty() {
+                            return Err(Error::new(
+                                "patworks:featureSelection:NoFeaturesSelected",
+                                format!("{kind}: no variables meet the selection criteria."),
+                            ));
+                        }
+                        selections.push((input.cols, positions.to_vec()));
+                        selectors.push(SelectorFit {
+                            kind,
+                            input_columns: kept.clone(),
+                            mask: mask.to_vec(),
+                            scores: scores.to_vec(),
+                            selected_intervals: Vec::new(),
+                            best_components: None,
+                            details: Value::Null,
+                            selection_order: Vec::new(),
+                        });
+                        kept = positions.iter().map(|&j| kept[j]).collect();
+                        current_axis =
+                            current_axis.map(|a| positions.iter().map(|&j| a[j]).collect());
+                    }
+                    items.push(FittedItem::Prep(Box::new(fitted)));
+                    current = Some(out);
+                }
                 ChainItem::Selector(s) => {
                     let labels: Option<Vec<u64>> =
                         groups.map(|g| g.iter().map(|&v| v as u64).collect());
@@ -1102,6 +1149,14 @@ impl Chain {
 impl FittedChain {
     /// Apply the fitted chain to new rows of the calibration width.
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
+        self.transform_grouped(x, None)
+    }
+
+    /// [`FittedChain::transform`] with a group code per row of `x` (codes of
+    /// the fit's coding; a code absent at fit is an unseen group), which
+    /// GroupCenter in Mode "within" needs.
+    pub fn transform_grouped(&self, x: &Mat, groups: Option<&[usize]>) -> Result<Mat> {
+        check_groups(groups, x.rows)?;
         if x.cols != self.columns_in {
             return Err(Error::new(
                 "patworks:estimator:FeatureMismatch",
@@ -1118,6 +1173,7 @@ impl FittedChain {
                 FittedItem::Steps(f) => f.transform(input)?,
                 FittedItem::Filter(k) => self.filters[*k].fitted.transform(input)?,
                 FittedItem::Smoother(f) => f.transform(input)?,
+                FittedItem::Prep(f) => f.transform(input, groups)?,
                 FittedItem::Mask(positions) => {
                     let all: Vec<usize> = (0..input.rows).collect();
                     gather(input, &all, positions)
@@ -1129,6 +1185,27 @@ impl FittedChain {
 
     pub fn output_columns(&self) -> usize {
         self.kept.len()
+    }
+
+    /// The fitted step of a chain of exactly one plain preprocessing step
+    /// (the inverse transforms of [`crate::prep_completions`]), else `None`.
+    pub fn single_step(&self) -> Option<&crate::preprocess::Fitted> {
+        match self.items.as_slice() {
+            [FittedItem::Steps(p)] if p.fitted.len() == 1 => p.fitted.first(),
+            _ => None,
+        }
+    }
+
+    /// The fitted GroupCenter, FittedImputer, VIPSelector and SRSelector
+    /// items, in order.
+    pub fn prep_items(&self) -> Vec<&crate::prep_completions::FittedPrep> {
+        self.items
+            .iter()
+            .filter_map(|i| match i {
+                FittedItem::Prep(f) => Some(&**f),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -1163,6 +1240,17 @@ pub fn cross_validate_chain_grouped(
     max_components: usize,
 ) -> Result<CvResult> {
     check_groups(groups, x.rows)?;
+    // VIPSelector and SRSelector hold a model fitted on all the rows.
+    if let Some(ChainItem::Prep(p)) = chain
+        .items
+        .iter()
+        .find(|i| matches!(i, ChainItem::Prep(p) if p.holds_fitted_model()))
+    {
+        return Err(Error::new(
+            "patworks:modelSelection:FittedTemplate",
+            format!("Every model and pipeline step must be unfitted before cross-validation: {} holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold.", p.name()),
+        ));
+    }
     if y.len() != x.rows {
         return Err(Error::new(
             "patworks:modelSelection:InvalidSplits",
@@ -1208,8 +1296,10 @@ pub fn cross_validate_chain_grouped(
                     prefix_selections.clone(),
                 )
                 .map_err(|e| remap_row(e, train))?;
+            let groups_test: Option<Vec<usize>> =
+                groups.map(|g| test.iter().map(|&i| g[i]).collect());
             let test_out = fitted
-                .transform(&x_prefixed.select_rows(test))
+                .transform_grouped(&x_prefixed.select_rows(test), groups_test.as_deref())
                 .map_err(|e| remap_row(e, test))?;
             Ok((train_out, test_out))
         },

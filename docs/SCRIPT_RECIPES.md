@@ -1166,3 +1166,49 @@ const filled = await imputer.transform(gappy);
 const worst = filled.X.reduce((m, v, k) => Math.max(m, Math.abs(v - test.X[k])), 0);
 print(`Interpolated ${gappy.X.filter(Number.isNaN).length} gaps; largest error ${worst.toFixed(3)} (absorbance)`);
 ```
+
+## Inverse transforms, GroupCenter and FittedImputer steps, VIPSelector step
+
+The wave-8 completions: PQN's dilution factors and its inverse transform, GroupCenter and FittedImputer as pipeline steps refitted on every training fold (made-up lots; 1 % of the values knocked out, with `imputedCrossValidate`), and VIPSelector as a step built from a fitted PLS, whose cross-validation PATworks refuses.
+
+<!-- expect: PQN dilution factors: 1845\.46, 1858\.14, 1840\.99; restored within 1e-12 -->
+<!-- expect: GroupCenter \+ PLS: RMSECV 1\.2950, RMSEP 0\.7134; lots lot0, lot1, lot2 -->
+<!-- expect: Imputed: 382 gaps, RMSECV 1\.4608, RMSEP 0\.7494 -->
+<!-- expect: VIP > 1: 220 of 926 variables, RMSEP 0\.6715; crossValidate: refused \(FittedTemplate\) -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const rmsep = async (fitted, rows) => (await pw.evaluate(rows, await fitted.predict(rows))).rmse.toFixed(4);
+
+// 1) PQN undone: the test beers' dilution factors, and inverseTransform with them restores the spectra
+const pqn = await pw.fitSteps([pw.pqn()], cal);
+const factors = await pqn.dilutionFactors(test);
+const restored = await pqn.inverseTransform(await pqn.transform(test), { factors });
+const off = restored.X.reduce((m, v, k) => Math.max(m, Math.abs(v - test.X[k])), 0);
+print(`PQN dilution factors: ${Array.from(factors.slice(0, 3), (f) => f.toFixed(2)).join(", ")}; restored within ${off < 1e-12 ? "1e-12" : off}`);
+
+// 2) GroupCenter as a pipeline step: made-up lots, the lot means refitted on every training fold
+const lot = (ids) => ids.map((_, i) => `lot${i % 3}`);
+const calLots = new pw.Dataset({ ...cal, groups: lot(cal.ids) }), testLots = new pw.Dataset({ ...test, groups: lot(test.ids) });
+const centred = pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 4 }));
+const cvLots = await pw.crossValidate(centred, calLots, { method: "venetian", folds: 5 });
+const fitLots = await centred.fit(calLots);
+print(`GroupCenter + PLS: RMSECV ${cvLots.rmse.toFixed(4)}, RMSEP ${await rmsep(fitLots, testLots)}; lots ${fitLots.prepSteps[0].groupNames.join(", ")}`);
+
+// 3) Missing values: 1 % of the calibration values knocked out; the imputer learns its
+//    column means inside every training fold
+const gappy = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => (k % 97 === 3 ? NaN : v)) });
+const icv = await pw.imputedCrossValidate(pw.pipeline(pw.pls({ components: 4 })), gappy, { method: "venetian", folds: 5 });
+const fitGappy = await pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: 4 })).fit(gappy);
+print(`Imputed: ${gappy.X.filter(Number.isNaN).length} gaps, RMSECV ${icv.rmse.toFixed(4)}, RMSEP ${await rmsep(fitGappy, test)}`);
+
+// 4) VIPSelector as a step: the variables of a fitted 4-LV PLS with VIP above 1, then PLS on them;
+//    the selection saw every row, so cross-validating it is refused (use foldPLSSelector)
+const full = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+const vipTpl = pw.pipeline(pw.vipSelector(full), pw.pls({ components: 4 }));
+const onVip = await vipTpl.fit(cal);
+const refused = await pw.crossValidate(vipTpl, cal).catch((e) => e);
+print(`VIP > 1: ${onVip.keptColumns.length} of ${cal.cols} variables, RMSEP ${await rmsep(onVip, test)}; crossValidate: ${/FittedTemplate/.test(refused.message) ? "refused (FittedTemplate)" : "ran"}`);
+```
