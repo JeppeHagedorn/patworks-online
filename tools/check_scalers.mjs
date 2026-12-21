@@ -606,6 +606,94 @@ console.log("\nAPI:");
   check("... and its errors are rejections", refused instanceof Promise && (await outcome(() => refused)).error !== undefined);
 }
 
+{
+  // fitOn of a fitted source is compared with the calibration rows' raw
+  // spectra, bit for bit: MSC and EMSC map a row scaled by -1 or by a power
+  // of two to the same output, so a check through the fitted steps would
+  // pass such a fitOn and the report would refit on other rows.
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];   // all 926 variables
+  const scans = test.take([0, 1, 2]);
+  const p = cal.cols;
+  const rowChanged = (dataset, i, f) => new pw.Dataset({ ...dataset, X: Float64Array.from(dataset.X, (v, k) => (Math.floor(k / p) === i ? f(v, k % p) : v)) });
+  const doubled = rowChanged(cal, 5, (v) => 2 * v);
+  const negated = rowChanged(cal, 5, (v) => -v);
+  const otherValues = (r) => r.error instanceof pw.PatworksError && r.error.code === "INVALID_OPTION" && /other values/.test(r.error.message);
+  const mscPipe = await pw.pipeline(pw.msc(), pw.pls({ components: 3 })).fit(cal);
+  const mscSteps = await pw.fitSteps([pw.msc()], cal);
+  const emscPipe = await pw.pipeline(pw.emsc(), pw.pls({ components: 3 })).fit(cal);
+  const own = await outcome(() => pw.normalizationReport(mscPipe, scans, { fitOn: cal }));
+  const direct = await mscSteps.transform(scans);
+  const fittedDivisors = own.value?.scans.every((s, i) => {
+    const row = scans.X.subarray(i * p, (i + 1) * p);
+    const out = direct.X.subarray(i * p, (i + 1) * p);
+    // (x - a) / b at two columns gives b.
+    return Math.abs((row[0] - row[500]) / (out[0] - out[500]) - s.divisor) <= 1e-9 * Math.abs(s.divisor);
+  });
+  check("fitted MSC pipeline, fitOn its calibration rows: the fitted MSC's divisors", fittedDivisors === true, own.error ? shown(own.error) : own.value.scans.map((s) => s.divisor).join());
+  for (const [name, source] of [["fitted MSC pipeline", mscPipe], ["fitSteps([msc()])", mscSteps], ["fitted EMSC pipeline", emscPipe]]) {
+    for (const [what, fitOn] of [["a doubled row", doubled], ["a negated row", negated]]) {
+      const r = await outcome(() => pw.normalizationReport(source, scans, { fitOn }));
+      check(`${name} refuses fitOn with the calibration ids and ${what} (INVALID_OPTION, other values)`, otherValues(r), r.error ? shown(r.error) : `accepted: ${r.value.scans.map((s) => s.divisor).join()}`);
+    }
+  }
+  const ids = Array.from({ length: 20 }, (_, i) => `S${i + 1}`);
+  const classes = Array.from({ length: 20 }, (_, i) => (i % 2 ? "a" : "b"));
+  const A = new pw.Dataset({ X: cal.X.slice(0, 20 * p), axis: cal.axis, y: cal.y.slice(0, 20), ids, classes });
+  const mscClassifier = await pw.pipeline(pw.msc(), pw.plsda({ components: 2 })).fit(A);
+  for (const [what, fitOn] of [["a doubled row", rowChanged(A, 5, (v) => 2 * v)], ["a negated row", rowChanged(A, 5, (v) => -v)]]) {
+    const r = await outcome(() => pw.normalizationReport(mscClassifier, scans, { fitOn }));
+    check(`fitted MSC classifier refuses fitOn with its ids and ${what}`, otherValues(r), r.error ? shown(r.error) : "accepted");
+  }
+  const classifierOwn = await outcome(() => pw.normalizationReport(mscClassifier, scans, { fitOn: A }));
+  check("fitted MSC classifier with its calibration rows is accepted", classifierOwn.value?.scans.length === 3, shown(classifierOwn.error));
+
+  // Every refusal of fitOn is a typed PatworksError naming rows by id: NaN
+  // first (NON_FINITE), then rows that are not the calibration rows.
+  const nanRow = rowChanged(cal, 0, (v, j) => (j === 10 ? NaN : v));
+  const flatRow = rowChanged(cal, 0, () => 1);
+  const pqnPipe = await pw.pipeline(pw.pqn(), pw.pls({ components: 2 })).fit(cal);
+  const chainPipe = await pw.pipeline(pw.minMaxScale(), pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  const pqnSteps = await pw.fitSteps([pw.pqn()], cal);
+  const nonFinite = (r) =>
+    r.error instanceof pw.PatworksError && r.error.code === "NON_FINITE" && /^fitOn: /.test(r.error.message) && r.error.message.includes(cal.ids[0]) && !/0-based/.test(r.error.message);
+  for (const [name, source, options] of [
+    ["fitted MSC pipeline", mscPipe, {}],
+    ["fitted PQN pipeline", pqnPipe, {}],
+    ["fitted minMaxScale + snv pipeline", chainPipe, { step: 1 }],
+    ["fitSteps([msc()])", mscSteps, {}],
+    ["fitSteps([pqn()])", pqnSteps, {}],
+  ]) {
+    const r = await outcome(() => pw.normalizationReport(source, scans, { ...options, fitOn: nanRow }));
+    check(`${name}, fitOn with a NaN row: NON_FINITE, the row named by id`, nonFinite(r), shown(r.error));
+  }
+  const nanClassifier = await outcome(() => pw.normalizationReport(mscClassifier, scans, { fitOn: rowChanged(A, 0, (v, j) => (j === 10 ? NaN : v)) }));
+  check("fitted MSC classifier, fitOn with a NaN row: NON_FINITE", nanClassifier.error?.code === "NON_FINITE" && /^fitOn: /.test(nanClassifier.error.message), shown(nanClassifier.error));
+  for (const [name, source, fitOn] of [
+    ["fitted MSC pipeline, fitOn with a flat row", mscPipe, flatRow],
+    ["fitted PQN pipeline, fitOn with a negated row (non-positive quotient)", pqnPipe, negated],
+    ["fitSteps([msc()]), fitOn with a flat row", mscSteps, flatRow],
+    ["fitSteps([pqn()]), fitOn with a negated row", pqnSteps, negated],
+  ]) {
+    const r = await outcome(() => pw.normalizationReport(source, scans, { fitOn }));
+    check(`${name}: a typed refusal (INVALID_OPTION, other values)`, otherValues(r) && !/0-based/.test(r.error.message), r.error ? `${r.error.constructor.name} ${r.error.code}: ${r.error.message}` : "accepted");
+  }
+  for (const f of [mscPipe, mscSteps, emscPipe, mscClassifier, pqnPipe, chainPipe, pqnSteps]) f.dispose();
+
+  // A disposed fitted source is refused (STALE_HANDLE), with row-wise steps too.
+  const stale = [
+    ["fitSteps([snv()])", await pw.fitSteps([pw.snv()], cal), {}],
+    ["fitted snv pipeline", await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal), {}],
+    ["fitted snv classifier", await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(A), {}],
+    ["fitSteps([pqn()])", await pw.fitSteps([pw.pqn()], cal), { fitOn: cal }],
+    ["fitted PQN pipeline", await pw.pipeline(pw.pqn(), pw.pls({ components: 2 })).fit(cal), { fitOn: cal }],
+  ];
+  for (const [name, source, options] of stale) {
+    source.dispose();
+    const r = await outcome(() => pw.normalizationReport(source, scans, options));
+    check(`a disposed ${name} is refused (STALE_HANDLE)`, r.error?.code === "STALE_HANDLE", r.error ? shown(r.error) : "accepted");
+  }
+}
+
 // ------------------------------------------------------------ timings
 console.log("\nTimings (WebAssembly under Node):");
 {

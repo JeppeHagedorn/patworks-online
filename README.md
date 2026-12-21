@@ -1605,12 +1605,14 @@ identifiers:
   (selectRange's columns, bandNormalize in axis units). When a step up to
   `step` learns from the calibration rows (PQN, MSC, EMSC, the column
   scalers), `fitOn` is required and must be exactly those rows: same ids in
-  the same order, same axis, and the same values, checked by mapping them
-  through the fitted steps, which must give the calibration output bit for
-  bit (the output a fitted pipeline or fitSteps keeps; for a classifier,
-  which keeps none, a fresh fit of its steps on `fitOn`). Refitting on them
-  gives the same state, as fitting is deterministic. With row-wise steps
-  only, `fitOn` is not needed.
+  the same order, same axis, finite (`NON_FINITE` otherwise), and the same
+  raw spectra, checked against a 128-bit digest (MurmurHash3 x86_128, not
+  cryptographic) of the calibration spectra's bits that every fitted
+  pipeline, classifier and fitSteps keeps; a row scaled by −1 or 2, which
+  MSC and EMSC would map to the same output, is refused (`INVALID_OPTION`).
+  Refitting on them gives the same state, as fitting is deterministic. With
+  row-wise steps only, `fitOn` is not needed. A disposed fitted source is
+  refused (`STALE_HANDLE`); `fitSteps(...).disposed` tells.
 - **groupCenter({ mode, pooledScale, unseenGroup })** subtracts from each row
   its group's calibration mean ("within") or the centroid of the group means
   ("centroid"), optionally divided by the pooled within-group standard
@@ -3676,7 +3678,8 @@ identifiers. Indices and fold numbers are 0-based.
     fitted pipeline's state (the fitted preprocessing lives in the start
     module, the report in the extras module); for a fitted source with a
     learned step it requires `fitOn` and checks that it is the calibration
-    rows, so the numbers are the fitted pipeline's. `scanIds` defaults to the
+    rows (same ids, order and axis, and a digest of the raw spectra equal to
+    the one taken at fit), so the numbers are the fitted pipeline's. `scanIds` defaults to the
     dataset's ids (PATworks: the row numbers). It returns an
     array of scan objects for PATworks' `Scans` table, has no
     `FeatureNames` column (datasets carry no feature names), and checks the

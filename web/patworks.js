@@ -1410,14 +1410,66 @@ function requireFittedAxis(fitted, dataset, what) {
 }
 
 /**
+ * A 128-bit digest of a matrix's bits (MurmurHash3 x86_128 over its 32-bit
+ * words), kept by every fitted source for its raw calibration spectra so
+ * that a later `fitOn` can be compared with them without a second copy.
+ * Not cryptographic: it guards against passing other rows by mistake.
+ */
+function spectraDigest(X) {
+  const words = new Uint32Array(X.buffer, X.byteOffset, X.length * 2);
+  const [c1, c2, c3, c4] = [0x239b961b, 0xab0e9789, 0x38b34ae5, 0xa1e38b93];
+  const rotl = (x, r) => (x << r) | (x >>> (32 - r));
+  const fmix = (h) => {
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return (h ^ (h >>> 16)) >>> 0;
+  };
+  let [h1, h2, h3, h4] = [0, 0, 0, 0];
+  const blocks = words.length - (words.length % 4);
+  for (let k = 0; k < blocks; k += 4) {
+    h1 ^= Math.imul(rotl(Math.imul(words[k], c1), 15), c2);
+    h1 = (Math.imul(rotl(h1, 19) + h2, 5) + 0x561ccd1b) | 0;
+    h2 ^= Math.imul(rotl(Math.imul(words[k + 1], c2), 16), c3);
+    h2 = (Math.imul(rotl(h2, 17) + h3, 5) + 0x0bcaa747) | 0;
+    h3 ^= Math.imul(rotl(Math.imul(words[k + 2], c3), 17), c4);
+    h3 = (Math.imul(rotl(h3, 15) + h4, 5) + 0x96cd1c35) | 0;
+    h4 ^= Math.imul(rotl(Math.imul(words[k + 3], c4), 18), c1);
+    h4 = (Math.imul(rotl(h4, 13) + h1, 5) + 0x32ac3b17) | 0;
+  }
+  // A tail of one double (two words).
+  if (blocks < words.length) {
+    h2 ^= Math.imul(rotl(Math.imul(words[blocks + 1], c2), 16), c3);
+    h1 ^= Math.imul(rotl(Math.imul(words[blocks], c1), 15), c2);
+  }
+  const bytes = (words.length * 4) | 0;
+  [h1, h2, h3, h4] = [h1 ^ bytes, h2 ^ bytes, h3 ^ bytes, h4 ^ bytes];
+  h1 = (h1 + h2 + h3 + h4) | 0;
+  [h2, h3, h4] = [(h2 + h1) | 0, (h3 + h1) | 0, (h4 + h1) | 0];
+  [h1, h2, h3, h4] = [fmix(h1), fmix(h2), fmix(h3), fmix(h4)];
+  h1 = (h1 + h2 + h3 + h4) | 0;
+  [h2, h3, h4] = [(h2 + h1) | 0, (h3 + h1) | 0, (h4 + h1) | 0];
+  return [h1, h2, h3, h4].map((h) => (h >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+/** The digest of the raw calibration spectra of each fitted source (spectraDigest). */
+const calibrationDigests = new WeakMap();
+
+/** A disposed fitted source is refused, as its own predict and transform refuse it. */
+function requireLiveSource(fitted) {
+  if (fitted instanceof FittedSteps ? fitted.disposed : !fitted.model) {
+    throw new PatworksError("STALE_HANDLE", fitted instanceof FittedSteps ? "These fitted steps were disposed." : "This fitted pipeline was disposed.");
+  }
+}
+
+/**
  * A fitted pipeline, classifier or fitSteps reported through steps that
  * learn from the calibration rows: the report refits them, so `fitOn` must
- * be those rows, unchanged. Checked by their ids and axis and by their
- * values: the fitted steps must map `fitOn` to the calibration output bit
- * for bit (the fit transforms its rows with the state it learned, and
- * fitting is deterministic), other rows do not. The calibration output is
- * the one the fitted object keeps or, for a classifier (which keeps none),
- * a fresh fit of its steps on `fitOn`.
+ * be those rows, unchanged. Checked by their ids and axis, their finiteness,
+ * and their raw spectra: the digest of `fitOn.X` must equal the one the
+ * fitted source took of its calibration spectra (any changed bit changes
+ * it). Comparing transformed values would not do: MSC and EMSC map a row
+ * scaled by -1 or a power of two to the same output. Refitting on the same
+ * spectra gives the fitted state, as fitting is deterministic.
  */
 async function requireCalibrationRows(fitted, fitOn, learned) {
   const what = fitted instanceof FittedSteps ? "These fitted steps were" : "This pipeline was";
@@ -1433,31 +1485,8 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
   if (!same) {
     throw new PatworksError("INVALID_OPTION", `options.fitOn must be the rows the steps were fitted on (${rows}, in that order, on the same axis).`);
   }
-  let stored;
-  let mine;
-  if (fitted instanceof FittedPipeline) {
-    if (!fitted.preprocessor) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    stored = fitted.calibration.X;
-    mine = fitted.preprocessor.transform(fitOn.X, fitOn.rows);
-  } else if (fitted instanceof FittedSteps) {
-    stored = fitted.transformed.X;
-    mine = (await fitted.transform(fitOn)).X;
-  } else {
-    if (!fitted.model || !fitted.preprocessor) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    requireFiniteSpectra(fitOn, "fitOn");
-    const fresh = fitPreprocessing(fitted.steps.slice(0, -1), fitOn);
-    try {
-      stored = Float64Array.from(fresh.X);
-    } finally {
-      fresh.handle?.free();
-    }
-    try {
-      mine = fitted.preprocessor.transform(fitOn.X, fitOn.rows);
-    } catch (error) {
-      throw preprocessError(error, fitOn);
-    }
-  }
-  if (mine.length !== stored.length || mine.some((v, k) => !Object.is(v, stored[k]))) {
+  requireFiniteSpectra(fitOn, "fitOn");
+  if (spectraDigest(fitOn.X) !== calibrationDigests.get(fitted)) {
     throw new PatworksError("INVALID_OPTION", `options.fitOn has the ids of the rows the steps were fitted on (${rows}) but other values.`);
   }
 }
@@ -1476,8 +1505,9 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
  * and the scans carried through the steps before it. Unfitted steps default
  * to the scans' finite rows. A fitted source whose steps up to `step` learn
  * from the calibration rows (pqn, msc, the column scalers) needs `fitOn`:
- * those rows, unchanged (checked), so that the report uses the fitted state;
- * with row-wise steps only, it is not needed. The scans (and `fitOn`) of a
+ * those rows, unchanged (ids, order, axis and raw spectra checked), so that
+ * the report uses the fitted state; with row-wise steps only, it is not
+ * needed. A disposed fitted source is refused (STALE_HANDLE). The scans (and `fitOn`) of a
  * fitted source must be on its axis (AXIS_MISMATCH otherwise). Normalisers: vectorNormalize,
  * rangeNormalize, snv, rnv, msc, emsc, bandNormalize, peakNormalize, subsetSNV,
  * centeredVectorNormalize, pqn and poissonScale({ dimension: "samples" }).
@@ -1504,6 +1534,7 @@ export function normalizationReport(...args) {
     // calibration rows are refitted on fitOn, which must be those rows.
     const fitted = fittedSource(source);
     if (fitted) {
+      requireLiveSource(fitted);
       requireFittedAxis(fitted, dataset, "these scans");
       let rowwise;
       try {
@@ -1613,6 +1644,12 @@ class FittedSteps {
     this.outputAxis = Float64Array.from(prepared.axis);
     this.kept = prepared.kept ? prepared.kept.slice() : null;
     this.transformed = new Dataset({ ...dataset, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
+    calibrationDigests.set(this, spectraDigest(dataset.X));
+  }
+
+  /** Whether dispose() was called (transform then refuses, STALE_HANDLE). */
+  get disposed() {
+    return !this.#handle;
   }
 
   /** Apply the fitted steps to other spectra on the same axis: a dataset on the steps' output axis. */
@@ -2056,6 +2093,7 @@ class FittedPipeline {
     this.outputAxis = prepared.axis;
     // The preprocessed calibration rows: the outlier limits come from them.
     this.calibration = { X: Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
+    calibrationDigests.set(this, spectraDigest(dataset.X));
   }
 
   /**
@@ -4913,6 +4951,7 @@ class FittedClassifier {
     this.preprocessor = prepared.handle;
     this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
     this.outputAxis = prepared.axis;
+    calibrationDigests.set(this, spectraDigest(dataset.X));
   }
 
   /**
