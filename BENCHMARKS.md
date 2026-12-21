@@ -270,9 +270,10 @@ outliers, VIP/SR, the metrics, and the option checks behind the API's
 synchronous functions) and with `extra` (`pkg/patworks_extra`, compiled on
 first use: diagnostics, workflows, PLS-DA, the interval searches and bias
 correction, transfer, the monitoring models, sample selection, regression
-statistics, PLS2). Each module carries its own copy of the runtime, the
-JSON code and the preprocessing the extras also need. After the merge of
-the Krylov PCA route:
+statistics, PLS2, and every later wave's functions). Each module carries
+its own copy of the runtime, the JSON code and the preprocessing the extras
+also need. Measured on 2026-12-17 (commit a705cf9), after the merge of the
+Krylov PCA route:
 
 | Module | raw | gzip | brotli | bindings (JS) |
 |---|--:|--:|--:|--:|
@@ -281,13 +282,28 @@ the Krylov PCA route:
 | extras ("s", shared sorts) | 975,080 | 350,309 | 282,021 | 200,551 |
 | extras with SIMCA, k-NN and discriminant analysis | 1,040,329 | 370,981 | 297,949 | 242,362 |
 
+On 2026-12-21 (after the wave-7 merges; gzip -9, brotli not measured):
+
+| Module | raw | gzip | bindings (JS) | bindings gzip |
+|---|--:|--:|--:|--:|
+| start | 657,828 | 240,962 | 111,995 | 11,338 |
+| extras | 2,363,336 | 819,790 | 477,754 | 41,382 |
+
+The start module grew 17 % since the split (the steps of the smoothers and
+scaler sections parse there for `describe()`); the extras 2.4-fold.
+
 Before that merge, an extras module without the monitoring models measured
 871,622 bytes against 945,458: a third module for monitoring would save its
 users 74 kB but cost another copy of the shared code (about 300 kB), so
 there is one extras module.
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
-yet; medians of 4 interleaved loads; ms):
+yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the
+modules of the first table (extras 350 kB gzipped). They have not been
+measured again: the repository has no harness for these load timings, and
+the page's first view still loads only the start module (now 241 kB
+gzipped against 211), while a script's first call that needs the extras
+downloads 820 kB gzipped against 350:
 
 | | main (one module, opt-level 3) | split |
 |---|--:|--:|
@@ -298,7 +314,8 @@ yet; medians of 4 interleaved loads; ms):
 | the same, unthrottled | 65 | 72 |
 
 A script whose first call needs the extras downloads more than the single
-module (the two modules repeat the shared code), so it waits 9–14 % longer.
+module (the two modules repeat the shared code), so it waited 9–14 % longer
+then (against a single module that would have grown too).
 `pw.load()` starts the extras download alongside the start module for that
 reason (without it: 2,208 and 907 ms); the page does not
 (`pw.load({ prefetch: false })`), as sharing the connection made its first
@@ -306,8 +323,10 @@ result 29 % later at 3 Mbit/s (2,661 ms).
 
 Compiling the start module takes 2.5 ms in Chromium (4.3 ms for the single
 opt-level 3 module); with lazy compilation off in Node, 14 ms against 26 ms.
-The extras module compiles in about 3 ms (20 ms eagerly). The offline copy
-stores both (installing it downloads 561 kB gzipped instead of 481 kB), and
+The extras module compiled in about 3 ms (20 ms eagerly) at the split. The offline copy
+stores both (installing it downloaded 561 kB gzipped of WebAssembly at the
+split instead of 481 kB; on 2026-12-21 it is 1,061 kB, plus 53 kB of gzipped
+bindings), and
 sw.js stores a copy only when every engine file matches `pkg/build.json`, so
 a refresh during a deploy never saves modules of two builds. The page asks only a worker of this
 version to refresh (an older worker, still active during the upgrade, would

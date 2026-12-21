@@ -896,6 +896,39 @@ console.log("\nWith the main line's selectors, filters, smoothers, models and wo
   }
   const osc = await outcome(() => pw.normalizationReport([pw.osc(), pw.snv()], test, { step: 1 }));
   check("normalizationReport with OSC among the steps: INVALID_OPTION naming it", osc.error?.code === "INVALID_OPTION" && osc.error.message.includes("OSC"), osc.error?.message);
+  // A normaliser before a selector or smoother of a fitted pipeline is
+  // reported (the report runs the steps up to the normaliser only), with
+  // fitOn checked as for any fitted source; at or after one it is refused.
+  const plainReport = await pw.normalizationReport([pw.pqn()], test, { fitOn: cal });
+  for (const [label, chain] of [["CARSSelector", () => pw.carsSelector({ stopIteration: 15 })], ["LOWESSSmoother", () => pw.lowessSmoother({ span: 0.03 })]]) {
+    const fitted = await P(pw.pqn(), chain(), pw.pls({ components: 3 })).fit(cal);
+    const r = await outcome(() => pw.normalizationReport(fitted, test, { step: 0, fitOn: cal }));
+    check(`normalizationReport of a fitted [pqn, ${label}, pls], step 0: PQN's divisors as fitted on fitOn`, !!r.value && r.value.scans.every((x, i) => x.divisor === plainReport.scans[i].divisor), shown(r.error));
+    const without = await outcome(() => pw.normalizationReport(fitted, test, { step: 0 }));
+    check(`… without fitOn: INVALID_OPTION asking for it`, without.error?.code === "INVALID_OPTION" && without.error.message.includes("fitOn"), shown(without.error));
+    const after = await outcome(() => pw.normalizationReport(fitted, test, { step: 1, fitOn: cal }));
+    check(`… with step 1 (${label} itself): INVALID_OPTION naming it`, after.error?.code === "INVALID_OPTION" && after.error.message.includes(label) && /report a step before it/.test(after.error.message), shown(after.error));
+    fitted.dispose();
+  }
+  // Fitted sources whose reportable steps are row-wise keep no digest of their
+  // calibration spectra (none is needed); a source that holds none where the
+  // report needs one is refused, typed, never accepted unchecked. (An object
+  // with a fitted pipeline's prototype and fields but no digest stands in.)
+  const rowwise = await P(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+  const noFitOn = await outcome(() => pw.normalizationReport(rowwise, test));
+  check("normalizationReport of a fitted [snv, pls]: no fitOn needed", noFitOn.value?.scans.length === test.rows, shown(noFitOn.error));
+  const learned = await P(pw.pqn(), pw.pls({ components: 3 })).fit(cal);
+  const stand = Object.assign(Object.create(Object.getPrototypeOf(learned)), learned);
+  const unrecorded = await outcome(() => pw.normalizationReport(stand, test, { fitOn: cal }));
+  check(
+    "a fitted source with PQN but no calibration digest: UNSUPPORTED_MODEL saying fitOn cannot be checked",
+    unrecorded.error?.code === "UNSUPPORTED_MODEL" && /without a record of its calibration spectra/.test(unrecorded.error.message),
+    shown(unrecorded.error),
+  );
+  const recorded = await outcome(() => pw.normalizationReport(learned, test, { fitOn: cal }));
+  check("… while the fitted pipeline itself (its digest kept) is reported", recorded.value?.scans.every((x, i) => x.divisor === plainReport.scans[i].divisor), shown(recorded.error));
+  learned.dispose();
+  rowwise.dispose();
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll scaler checks passed.");

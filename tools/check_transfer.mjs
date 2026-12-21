@@ -240,6 +240,24 @@ const direct = await model.predict(await pds.transform(testSecondary));
 check("withModel(model).predict equals model.predict(transfer.transform(...))", viaModel.values.every((v, i) => Object.is(v, direct.values[i])));
 const diagnostics = await withModel.diagnostics(testSecondary);
 check("withModel(model).diagnostics scores the mapped rows", diagnostics.rows.length === test.rows && diagnostics.rows[0].id === "T1");
+{
+  // Models without outlier diagnostics (an ensemble, a conformal model):
+  // withModel still predicts, and its diagnostics is refused, typed.
+  const ensemble = await pw.predictionEnsemble([pw.pipeline(pw.snv(), pw.pls({ components: 3 })), pw.pipeline(pw.snv(), pw.pcr({ components: 3 }))]).fit(cal);
+  const conformal = await pw.splitConformal(pw.pipeline(pw.snv(), pw.pls({ components: 3 }))).fit(cal);
+  for (const [name, m] of [["a fitted predictionEnsemble()", ensemble], ["a fitted splitConformal()", conformal]]) {
+    const w = pds.withModel(m);
+    const p = await outcome(() => w.predict(testSecondary));
+    const d = await outcome(() => w.diagnostics(testSecondary));
+    check(
+      `withModel(${name}): predict works, diagnostics is UNSUPPORTED_MODEL naming the model`,
+      !p.error && d.error?.code === "UNSUPPORTED_MODEL" && /^diagnostics\(\) needs a model with outlier diagnostics/.test(d.error.message),
+      p.error?.message ?? (d.error ? `${d.error.code ?? d.error.constructor.name}: ${d.error.message}` : "no error"),
+    );
+  }
+  ensemble.dispose();
+  conformal.dispose();
+}
 const description = JSON.parse(JSON.stringify(pds.describe()));
 check("describe() records the method, resolved options and standard ids",
   description.op === "PiecewiseDirectStandardization" && description.windowLength === 7 && description.poolingWindow === 1 &&

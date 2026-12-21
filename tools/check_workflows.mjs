@@ -540,5 +540,28 @@ console.log("\nReview fixes");
   check("and keep them frozen", Object.isFrozen(r.results[0].parameters));
 }
 
+// recipe() validates its arguments with typed errors (no TypeError from study.role).
+{
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  const window = [1100, 1600];
+  const fittedTemplate = await template.fit(cal);
+  for (const [what, options] of [
+    ["recipe() without options", undefined],
+    ['recipe() with study "beer"', { study: "beer", window, template }],
+    ["recipe() with study [1, 2]", { study: [1, 2], window, template }],
+    ["recipe() with study {}", { study: {}, window, template }],
+    ["recipe() without a study", { window, template }],
+    ["recipe() without a window", { study: cal, template }],
+    ["recipe() with window [1100]", { study: cal, window: [1100], template }],
+    ["recipe() with a fitted template", { study: cal, window, template: fittedTemplate }],
+    ["recipe() with validation 5", { study: cal, window, template, validation: 5 }],
+  ]) {
+    await fails(what, () => pw.recipe(options), { code: "INVALID_OPTION" });
+  }
+  fittedTemplate.dispose();
+  const r = pw.recipe({ study: cal, window, template });
+  check("recipe() with a dataset, a window and a template still records the steps", r.schema === "patworks.recipe" && r.steps.length === 2 && r.input.window.from === 1100);
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall workflow checks passed");
 process.exit(failures ? 1 : 0);

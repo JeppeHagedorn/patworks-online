@@ -643,6 +643,72 @@ await guard("k-NN regression crossValidate", async () => {
   check(`out-of-fold predictions equal fold-by-fold fits; RMSECV ${cv.rmse.toFixed(4)} = evaluate's RMSE`, same(Array.from(cv.predictions.values), Array.from(values)) && Math.abs(ev.rmse - cv.rmse) <= 1e-14);
 });
 
+console.log("API: selectors that learn from a response, and knnRegression() in the refitting workflows");
+{
+  // PATworks' Pipeline gives a classifier pipeline's steps the class labels,
+  // which CARS, MC-UVE, CovSel, rPLS, interval and fold PLS refuse (numeric
+  // responses only): refused when built, naming the step and the model,
+  // instead of selecting from the dataset's numeric reference values.
+  const responseSelectors = [pw.carsSelector({ stopIteration: 15 }), pw.mcuveSelector({ topK: 20 }), pw.covSelSelector({ topK: 20 }), pw.recursivePLSSelector(), pw.intervalPLSSelector({ width: 100 }), pw.foldPLSSelector({ topK: 20 })];
+  for (const model of [() => pw.simca({ components: 2 }), () => pw.knn({ neighbors: 3 }), () => pw.discriminantAnalysis({ type: "linear", regularization: 0.1 })]) {
+    for (const step of responseSelectors) {
+      let error = null;
+      try {
+        pw.pipeline(pw.snv(), step, model());
+      } catch (e) {
+        error = e;
+      }
+      check(
+        `${step.op} in a ${model().op}() pipeline: UNSUPPORTED_PIPELINE when built, naming both`,
+        error?.code === "UNSUPPORTED_PIPELINE" && error.message.startsWith(`${step.op} is not available in a ${model().op}() pipeline`),
+        error ? `${error.code}: ${error.message}` : "built",
+      );
+    }
+    // SPASelector learns no response: it stays, and selects the same columns whatever y holds.
+    const spa = pw.pipeline(pw.snv(), pw.spaSelector({ numVariables: 6 }), model());
+    const a = await spa.fit(cal);
+    const b = await spa.fit(new pw.Dataset({ ...cal, y: Float64Array.from(cal.y).reverse() }));
+    check(`spaSelector in a ${model().op}() pipeline still fits, the same columns for any y`, same(a.keptColumns, b.keptColumns) && a.keptColumns.length === 6, JSON.stringify([a.keptColumns, b.keptColumns]));
+    a.dispose();
+    b.dispose();
+  }
+  // knnRegression() in gridSearch, permutationTest and correctBias: refitted
+  // on every training fold, as its crossValidate is (same out-of-fold values).
+  const reg = cal.take(Array.from({ length: cal.rows }, (_, i) => i));
+  const knnReg = (k) => pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: k }));
+  const cv = await pw.crossValidate(knnReg(3), reg, { method: "venetian", folds: 5 });
+  const grid = await pw.gridSearch((s) => knnReg(s.k), { k: [3, 5] }, reg, { method: "venetian", folds: 5 });
+  const row = grid.results.find((r) => r.parameters.k === 3);
+  check(
+    "gridSearch of knnRegression() candidates: passed, the k = 3 score equals crossValidate's RMSE (1e-12)",
+    grid.results.every((r) => r.status === "passed") && Math.abs(row.score - cv.rmse) <= 1e-12 * cv.rmse,
+    JSON.stringify(grid.results.map((r) => [r.status, r.score, r.errorMessage])) + ` cv ${cv.rmse}`,
+  );
+  grid.bestEstimator?.dispose();
+  const perm = await pw.permutationTest(knnReg(3), reg, { numPermutations: 4, cv: { method: "venetian", folds: 5 } });
+  check("permutationTest of a knnRegression() pipeline: its observed RMSE is crossValidate's", Math.abs(perm.observedStatistic - cv.rmse) <= 1e-12 * cv.rmse && perm.nullStatistics.length === 4, `${perm.observedStatistic} vs ${cv.rmse}`);
+  const fittedReg = await knnReg(3).fit(reg);
+  const shifted = new pw.Dataset({ ...test, y: Float64Array.from(test.y, (v) => v + 0.5) });
+  const bias = await pw.correctBias(fittedReg, shifted);
+  check("correctBias of a fitted knnRegression() pipeline: fitted, predictions shifted by its intercept", Number.isFinite(bias.statistics.intercept) && (await bias.model.predict(test)).values.length === test.rows);
+  fittedReg.dispose();
+  // A classifier pipeline is named in permutationTest's and correctBias' refusals.
+  const knnCls = await pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })).fit(cal);
+  for (const [what, run, code, pattern] of [
+    ["permutationTest of a knn() pipeline", () => pw.permutationTest(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cal, { numPermutations: 2 }), "UNSUPPORTED_PIPELINE", /a classification pipeline \(knn\(\)\).*classification pipelines are not taken/],
+    ["correctBias of a fitted knn() pipeline", () => pw.correctBias(knnCls, test), "BIAS_MODEL", /needs a regression model; knn\(\) predicts class labels/],
+  ]) {
+    let error = null;
+    try {
+      await run();
+    } catch (e) {
+      error = e;
+    }
+    check(`${what}: ${code} naming it`, error?.code === code && pattern.test(error.message), error ? `${error.code}: ${error.message}` : "no error");
+  }
+  knnCls.dispose();
+}
+
 // ------------------------------------------------------------------ timings
 console.log("Timings (wall time on a shared VM)");
 {

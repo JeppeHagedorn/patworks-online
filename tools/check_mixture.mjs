@@ -623,6 +623,21 @@ console.log("\n3. API contract\n");
   const mcrR2 = await m3.score(ds);
   truth("mcr score(dataset) uses the dataset's reference values", Number.isFinite(mcrR2) && mcrR2 === (await m3.score(ds, Array.from(ds.y, (v) => [v]))));
   m3.dispose();
+  // cls() and pacls() pipelines in gridSearch, permutationTest and
+  // correctBias: refitted on every training fold, as their crossValidate is.
+  const split = { method: "venetian", folds: 5 };
+  const template = (k) => pw.pipeline(pw.snv(), pw.pacls({ numResidualComponents: k }));
+  const grid = await outcome(() => pw.gridSearch((s) => template(s.k), { k: [1, 2] }, ds, split));
+  const cv2 = await pw.crossValidate(template(2), ds, split);
+  const row = grid.value?.results.find((r) => r.parameters.k === 2);
+  truth("gridSearch of pacls() candidates: passed, the k = 2 score equals crossValidate's RMSE (1e-12)", !!row && grid.value.results.every((r) => r.status === "passed") && Math.abs(row.score - cv2.rmse) <= 1e-12 * cv2.rmse, grid.error?.message ?? JSON.stringify(grid.value.results.map((r) => [r.status, r.score, r.errorMessage])));
+  grid.value?.bestEstimator?.dispose();
+  const perm = await outcome(() => pw.permutationTest(template(2), ds, { numPermutations: 3, cv: split }));
+  truth("permutationTest of a pacls() pipeline: its observed RMSE is crossValidate's (1e-12)", !!perm.value && Math.abs(perm.value.observedStatistic - cv2.rmse) <= 1e-12 * cv2.rmse, perm.error?.message);
+  const clsFit = await pw.pipeline(pw.cls({ pureSpectra: S, component: 1 })).fit(ds);
+  const bias = await outcome(() => pw.correctBias(clsFit, new pw.Dataset({ ...ds, y: Float64Array.from(ds.y, (v) => 1.1 * v + 0.2) })));
+  truth("correctBias of a fitted cls() pipeline (fixed library): slope 1/1.1 and intercept -0.2/1.1 for references scaled by 1.1 plus 0.2 (1e-3)", !!bias.value && Math.abs(bias.value.statistics.slope - 1 / 1.1) < 1e-3 && Math.abs(bias.value.statistics.intercept + 0.2 / 1.1) < 1e-3, bias.error?.message ?? String(bias.value?.statistics.slope));
+  clsFit.dispose();
 }
 
 // ------------------------------------------------------------ timings

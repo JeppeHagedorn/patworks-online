@@ -757,6 +757,78 @@ for (const s of reference.sbc) {
   fs.dispose();
 }
 
+// ------------------------------------------------------------------ pipeline refusals and fitted properties
+console.log("\nPipelines: the model list, objects that are not steps, selectors and filters of every fitted kind");
+{
+  const refusal = (run) => {
+    try {
+      run();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  // The model list names the wave-7 regressors, whatever the pipeline ends with.
+  const ensemble = pw.predictionEnsemble([pw.pipeline(pw.snv(), pw.pls({ components: 3 })), pw.pipeline(pw.msc(), pw.pls({ components: 3 }))]);
+  for (const [what, run, named] of [
+    ["pw.pipeline(pw.snv())", () => pw.pipeline(pw.snv()), "Its last step is snv."],
+    ["pw.pipeline(pw.snv(), predictionEnsemble)", () => pw.pipeline(pw.snv(), ensemble), "Its last step, PredictionEnsemble (EnsembleTemplate), is not a model a pipeline can end with: it is a model of its own"],
+  ]) {
+    const e = refusal(run);
+    truth(
+      `${what}: UNSUPPORTED_PIPELINE listing every model, the wave-7 regressors too, and naming the last step`,
+      e?.code === "UNSUPPORTED_PIPELINE" && e.message.startsWith("A pipeline must end with a model: pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), plsda(),") && e.message.includes(named),
+      e ? `${e.code}: ${e.message}` : "built",
+    );
+  }
+  // What is not a preprocessing step is named when it comes before the model, whatever the model.
+  const transfer = pw.directStandardization();
+  for (const [name, make, pattern] of [
+    ["groupCenter()", () => pw.groupCenter(), /^Step 0 of the pipeline, GroupCenter \(GroupCenterTemplate\), is not a preprocessing step, so it cannot come before the model: it is fitted and applied on its own/],
+    ["fittedImputer()", () => pw.fittedImputer(), /^Step 0 of the pipeline, FittedImputer \(ImputerTemplate\), is not a preprocessing step/],
+    ["featureSchema()", () => pw.featureSchema(), /^Step 0 of the pipeline, FeatureSchema \(FeatureSchemaTemplate\), is not a preprocessing step/],
+    ["directStandardization()", () => transfer, /^Step 0 of the pipeline, DirectStandardization \(TransferTemplate\), is not a preprocessing step, so it cannot come before the model: a transfer or registration is fitted on its own/],
+    ["predictionEnsemble()", () => ensemble, /^Step 0 of the pipeline, PredictionEnsemble \(EnsembleTemplate\), is not a preprocessing step, so it cannot come before the model: it is a model of its own/],
+  ]) {
+    for (const model of [() => pw.pls({ components: 3 }), () => pw.huberPls({ components: 3 }), () => pw.knnRegression({ neighbors: 3 }), () => pw.cls(), () => pw.simca({ components: 2 }), () => pw.plsda({ components: 2 })]) {
+      const e = refusal(() => pw.pipeline(make(), model()));
+      truth(`${name} before ${model().op}(): UNSUPPORTED_PIPELINE naming it`, e?.code === "UNSUPPORTED_PIPELINE" && pattern.test(e.message), e ? `${e.code}: ${e.message}` : "built");
+    }
+  }
+  const twoModels = refusal(() => pw.pipeline(pw.snv(), pw.huberPls({ components: 2 }), pw.pls({ components: 2 })));
+  truth("a model before the last step: UNSUPPORTED_PIPELINE naming it and its position", twoModels?.code === "UNSUPPORTED_PIPELINE" && /; step 1 is a model \(HuberPLS\)\.$/.test(twoModels.message), twoModels?.message);
+  // Every fitted kind lists its selectors and orthogonal filters as a fitted pls() pipeline does.
+  const classed = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (cal.y[i] > 12 ? "hi" : "lo")) });
+  const reference = await pw.pipeline(pw.snv(), pw.carsSelector({ stopIteration: 15 }), pw.osc({ numComponents: 1 }), pw.pls({ components: 3 })).fit(cal);
+  for (const [name, make, hasFilter] of [
+    ["huberPls()", () => pw.pipeline(pw.snv(), pw.carsSelector({ stopIteration: 15 }), pw.osc({ numComponents: 1 }), pw.huberPls({ components: 3 })).fit(cal), true],
+    ["kernelPls()", () => pw.pipeline(pw.snv(), pw.carsSelector({ stopIteration: 15 }), pw.osc({ numComponents: 1 }), pw.kernelPls({ components: 3 })).fit(cal), true],
+    ["knnRegression()", () => pw.pipeline(pw.snv(), pw.carsSelector({ stopIteration: 15 }), pw.knnRegression({ neighbors: 3 })).fit(cal), false],
+    ["cls()", () => pw.pipeline(pw.snv(), pw.carsSelector({ stopIteration: 15 }), pw.cls()).fit(cal), false],
+    ["simca() (spaSelector)", () => pw.pipeline(pw.snv(), pw.spaSelector({ numVariables: 6 }), pw.simca({ components: 2 })).fit(classed), false],
+  ]) {
+    const fitted = await make();
+    const sel = fitted.selectors;
+    const filters = fitted.filters;
+    const expected = name.startsWith("simca") ? null : reference.selectors[0].columns;
+    truth(
+      `a fitted ${name} pipeline: .selectors and .filters as a fitted pls() pipeline's`,
+      Array.isArray(sel) && sel.length === 1 && (expected ? JSON.stringify(sel[0].columns) === JSON.stringify(expected) : sel[0].kind === "SPASelector" && sel[0].columns.length === 6) &&
+        Array.isArray(filters) && filters.length === (hasFilter ? 1 : 0) && (!hasFilter || (filters[0].kind === "OSC" && filters[0].numRemoved === reference.filters[0].numRemoved)),
+      JSON.stringify([sel?.map((s) => [s.kind, s.columns.length]), filters?.map((f) => f.kind)]),
+    );
+    fitted.dispose();
+    let stale = null;
+    try {
+      void fitted.selectors;
+    } catch (error) {
+      stale = error;
+    }
+    truth(`… disposed: STALE_HANDLE`, stale?.code === "STALE_HANDLE", stale?.message);
+  }
+  reference.dispose();
+}
+
 // ------------------------------------------------------------------ glucose cost
 if (existsSync(root + "local-data/glucose.json")) {
   const meta = JSON.parse(readFileSync(root + "local-data/glucose.json", "utf8"));

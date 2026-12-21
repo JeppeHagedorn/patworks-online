@@ -416,12 +416,44 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
   const fittedDa = await outcome(() => template.fit(classed));
   check("a plsda() pipeline with SNIPBaseline fits", !!fittedDa.value, fittedDa.error?.message);
   fittedDa.value?.dispose();
-  const cvDa = await outcome(() => pw.crossValidate(template, classed, { method: "venetian", folds: 5 }));
-  check(
-    "crossValidate of a plsda() pipeline with SNIPBaseline: INVALID_STEP saying it is not supported there yet",
-    cvDa.error?.code === "INVALID_STEP" && /PLS-DA cross-validation .* does not take SNIPBaseline yet/.test(cvDa.error.message),
-    cvDa.error?.message,
-  );
+  // crossValidate of a plsda() pipeline with a smoother refits every training
+  // fold: its out-of-fold labels at each count are those of manual per-fold
+  // fits (exactly). The same manual fits reproduce the engine's path search
+  // for plain steps, which fits the largest count once per fold: the first a
+  // PLS components do not depend on how many follow.
+  const threeClass = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => ["a", "b", "c"][i % 3]) });
+  const manualDa = async (pre, data, foldIds, count) => {
+    const labels = new Array(data.rows);
+    for (let k = 0; k <= Math.max(...foldIds); k++) {
+      const train = [];
+      const held = [];
+      foldIds.forEach((f, i) => (f === k ? held : train).push(i));
+      const f = await pw.pipeline(...pre(), pw.plsda({ components: count })).fit(data.take(train));
+      (await f.predict(data.take(held))).labels.forEach((l, j) => (labels[held[j]] = l));
+      f.dispose();
+    }
+    return labels;
+  };
+  for (const [label, pre, data] of [
+    ["SNIPBaseline", () => [pw.snipBaseline({ maxHalfWidth: 40 })], classed],
+    ["LOWESSSmoother + SNV (three classes)", () => [pw.lowessSmoother({ span: 0.03 }), pw.snv()], threeClass],
+    ["plain SNV (the engine's path search)", () => [pw.snv()], threeClass],
+  ]) {
+    const cvDa = await outcome(() => pw.crossValidate(pw.pipeline(...pre(), pw.plsda({ components: 3 })), data, { method: "venetian", folds: 5 }));
+    let agree = !!cvDa.value;
+    for (let a = 1; agree && a <= 3; a++) agree = JSON.stringify(await manualDa(pre, data, cvDa.value.foldIds, a)) === JSON.stringify(cvDa.value.outOfFold[a - 1]);
+    const fittedCv = cvDa.value && (await outcome(async () => pw.crossValidate(await pw.pipeline(...pre(), pw.plsda({ components: 3 })).fit(data), data, { method: "venetian", folds: 5 })));
+    check(
+      `crossValidate of a plsda() pipeline with ${label}: out-of-fold labels at 1-3 LV = manual per-fold fits, the curve scored from them, the fitted pipeline the same`,
+      agree &&
+        cvDa.value.score === cvDa.value.curve.balancedAccuracy[2] &&
+        cvDa.value.bestComponents === 1 + Array.from(cvDa.value.scores).indexOf(Math.max(...cvDa.value.scores)) &&
+        JSON.stringify(fittedCv?.value?.outOfFold) === JSON.stringify(cvDa.value.outOfFold),
+      cvDa.error?.message ?? fittedCv?.error?.message,
+    );
+  }
+  const pathDa = await outcome(() => pw.plsdaPathSearch([[pw.snv()], [pw.snipBaseline({ maxHalfWidth: 40 })]], [1, 2], classed, { folds: 5 }));
+  check("plsdaPathSearch with SNIPBaseline: INVALID_STEP saying it is not supported there yet", pathDa.error?.code === "INVALID_STEP" && /^plsdaPathSearch does not take SNIPBaseline yet/.test(pathDa.error.message), pathDa.error?.message);
   // Review round 2: EISC (without constituentSpectra) and OPLEC learn from a numeric response; a plsda() pipeline has class labels.
   for (const [name, make] of [["EISC", () => pw.eisc()], ["OPLEC", () => pw.oplec()]]) {
     for (const [what, d] of [["with reference values", classed], ["without", new pw.Dataset({ ...cal, y: new Float64Array(cal.rows).fill(NaN), classes: classed.classes })]]) {

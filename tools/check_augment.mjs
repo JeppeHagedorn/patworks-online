@@ -835,7 +835,14 @@ console.log("\nWith the main line's selectors, filters, smoothers and regressors
     check(`crossValidate of ${name} on augmented data, whole origins held out`, r.value?.numFolds === cal.rows && r.value.predictions.values.every(Number.isFinite), r.error?.message);
   }
   const noise = pw.augmentation.addNoise({ scale: 0.001 });
-  for (const [where, run] of [["a pipeline", async () => P(noise, pw.pls({ components: 2 }))], ["preprocess()", async () => pw.preprocess(cal, [noise])]]) {
+  for (const [where, run] of [
+    ["a pipeline", async () => P(noise, pw.pls({ components: 2 }))],
+    ["preprocess()", async () => pw.preprocess(cal, [noise])],
+    ["intervalPLSSearch()", () => pw.intervalPLSSearch(cal, { width: 100, steps: [pw.snv(), noise], components: [1, 2], folds: 4 })],
+    ["multiIntervalPLSSearch()", () => pw.multiIntervalPLSSearch(cal, { width: 200, preprocessingCandidates: [[pw.snv()], [noise]], components: [1, 2], folds: 4 })],
+    ["selectSamples()", () => pw.selectSamples(cal, { count: 10, steps: [pw.snv(), noise] })],
+    ["batchMonitor()", async () => pw.batchMonitor({ preprocessing: [pw.snv(), noise] })],
+  ]) {
     const r = await outcome(run);
     check(`an augmenter in ${where}: UNSUPPORTED_PIPELINE naming it`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`AddNoise is an augmenter, not a step of ${where}`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
   }

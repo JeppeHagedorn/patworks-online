@@ -1398,20 +1398,30 @@ function normalizerSteps(source) {
   if (!pre.length || pre.some((s) => !s || typeof s.op !== "string" || isAnyModel(s))) {
     throw new PatworksError("INVALID_OPTION", "normalizationReport needs at least one preprocessing step, and no model before the last step.");
   }
-  // Selectors, orthogonal filters and the smoothers section's steps are chain items the report does not run.
-  const chained = pre.find((s) => hasSelectorSteps([s]));
+  return pre;
+}
+
+/**
+ * The steps a report runs: those up to the normaliser `step`. Selectors,
+ * orthogonal filters and the smoothers section's steps are chain items the
+ * report does not run: one at or before `step` is refused; after it, it is
+ * not needed (the report carries the scans through the steps before the
+ * normaliser only).
+ */
+function reportedSteps(steps, step) {
+  const chained = steps.slice(0, step + 1).find((s) => hasSelectorSteps([s]));
   if (chained) {
     throw new PatworksError(
       "INVALID_OPTION",
-      `normalizationReport takes plain preprocessing steps; ${smootherOp(chained) ?? chained.op} (a selector, orthogonal filter or a baseline/smoother of pw.fitStep) is not one: report the steps before it.`,
+      `normalizationReport takes plain preprocessing steps; ${smootherOp(chained) ?? chained.op} (a selector, orthogonal filter or a baseline/smoother of pw.fitStep) is not one: report a step before it.`,
     );
   }
-  return pre;
+  return steps.slice(0, step + 1);
 }
 
 /** A fitted source of a report (its steps were fitted on its calibration rows), or null. */
 function fittedSource(source) {
-  // Every fitted class below records the digest of its raw calibration spectra (calibrationDigests).
+  // Every fitted class below records the digest of its raw calibration spectra when a report can need it (recordCalibrationDigest).
   return source instanceof FittedPipeline ||
     source instanceof FittedClassifier ||
     source instanceof FittedNativeClassifier ||
@@ -1490,8 +1500,31 @@ function spectraDigest(X) {
   return [h1, h2, h3, h4].map((h) => (h >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
-/** The digest of the raw calibration spectra of each fitted source (spectraDigest). */
+/** The digest of the raw calibration spectra of a fitted source (spectraDigest), when it may need one (recordCalibrationDigest). */
 const calibrationDigests = new WeakMap();
+
+/**
+ * Record the digest of a fitted source's raw calibration spectra only when
+ * normalizationReport's fitOn check can need it: when one of the plain steps
+ * a report can run (those before the first selector, filter or smoother)
+ * learns from the calibration rows (pqn, msc, emsc, the column scalers, ...;
+ * the engine's rowwiseSteps). A row-wise chain needs none, and hashing every
+ * fit, fold refits included, costs about 10 ms at 786 x 2729. A step the
+ * start module cannot classify counts as learned (the digest is kept).
+ */
+function recordCalibrationDigest(fitted, steps, dataset) {
+  const pre = steps.length && isAnyModel(steps[steps.length - 1]) ? steps.slice(0, -1) : steps;
+  const first = pre.findIndex((s) => hasSelectorSteps([s]));
+  const plain = first < 0 ? pre : pre.slice(0, first);
+  if (!plain.length) return;
+  let learned;
+  try {
+    learned = Array.from(engine.rowwiseSteps(engineSteps(plain))).some((rowwise) => !rowwise);
+  } catch {
+    learned = true;
+  }
+  if (learned) calibrationDigests.set(fitted, spectraDigest(dataset.X));
+}
 
 /** A disposed fitted source is refused, as its own predict and transform refuse it. */
 function requireLiveSource(fitted) {
@@ -1525,6 +1558,13 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
     throw new PatworksError("INVALID_OPTION", `options.fitOn must be the rows the steps were fitted on (${rows}, in that order, on the same axis).`);
   }
   requireFiniteSpectra(fitOn, "fitOn");
+  // Every fitted source whose reportable steps learn from the calibration rows keeps a digest (recordCalibrationDigest); one without it is refused, never accepted unchecked.
+  if (!calibrationDigests.has(fitted)) {
+    throw new PatworksError(
+      "UNSUPPORTED_MODEL",
+      `${what} fitted without a record of its calibration spectra, so options.fitOn cannot be checked against them: report through the steps themselves (normalizationReport(steps, scans, { fitOn })).`,
+    );
+  }
   if (spectraDigest(fitOn.X) !== calibrationDigests.get(fitted)) {
     throw new PatworksError("INVALID_OPTION", `options.fitOn has the ids of the rows the steps were fitted on (${rows}) but other values.`);
   }
@@ -1559,16 +1599,17 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
  */
 export function normalizationReport(...args) {
   const run = async (source, dataset, options = {}) => {
-    const steps = normalizerSteps(source);
+    const all = normalizerSteps(source);
     checkDataset(dataset, "normalizationReport");
     onlyOptions("normalizationReport()", options ?? {}, ["step", "fitOn", "scanIds", "absDivisorLimits"]);
-    const { step = steps.length === 1 ? 0 : undefined, scanIds = dataset.ids, absDivisorLimits = [0, Infinity] } = options;
+    const { step = all.length === 1 ? 0 : undefined, scanIds = dataset.ids, absDivisorLimits = [0, Infinity] } = options;
     // Default: fitted on the scans' own finite rows (row-wise steps learn nothing from them).
-    if (!Number.isInteger(step) || step < 0 || step >= steps.length) {
-      throw new PatworksError("INVALID_OPTION", `step must name the normaliser by its 0-based position among the ${steps.length} steps (0 to ${steps.length - 1}); got ${shown(step)}.`, {
+    if (!Number.isInteger(step) || step < 0 || step >= all.length) {
+      throw new PatworksError("INVALID_OPTION", `step must name the normaliser by its 0-based position among the ${all.length} steps (0 to ${all.length - 1}); got ${shown(step)}.`, {
         id: "patworks:preprocessing:NormalizationStep",
       });
     }
+    const steps = reportedSteps(all, step);
     // A fitted source: the steps up to `step` that learn from the
     // calibration rows are refitted on fitOn, which must be those rows.
     const fitted = fittedSource(source);
@@ -1683,7 +1724,7 @@ class FittedSteps {
     this.outputAxis = Float64Array.from(prepared.axis);
     this.kept = prepared.kept ? prepared.kept.slice() : null;
     this.transformed = new Dataset({ ...dataset, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
-    calibrationDigests.set(this, spectraDigest(dataset.X));
+    recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
   }
 
   /** Whether dispose() was called (transform then refuses, STALE_HANDLE). */
@@ -2154,7 +2195,7 @@ class FittedPipeline {
     this.outputAxis = prepared.axis;
     // The preprocessed calibration rows: the outlier limits come from them.
     this.calibration = { X: Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
-    calibrationDigests.set(this, spectraDigest(dataset.X));
+    recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
   }
 
   /**
@@ -2349,17 +2390,72 @@ class FittedPipeline {
   }
 }
 
+/** The regression models of the workflows that refit (gridSearch, permutationTest, nestedValidate, correctBias), for their messages. */
+const REFIT_REGRESSION_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls() or pacls()";
+
+/** What a workflow argument is, for a refusal ("a fitted pipeline", "a classifier pipeline (simca())", a value). */
+function describeWorkflow(value) {
+  const last = Array.isArray(value?.steps) ? value.steps[value.steps.length - 1] : null;
+  if (value instanceof ClassifierPipeline) return `a classification pipeline (${last?.op}())`;
+  if (value && typeof value === "object" && /^Fitted/.test(value.constructor?.name ?? "")) {
+    const disposed = "model" in value && !value.model;
+    return `a fitted ${value.modelType ? `${value.modelType} ` : ""}model (${value.constructor.name}${disposed ? ", disposed" : ""})`;
+  }
+  if (value && typeof value === "object") return value.constructor?.name ?? "an object";
+  return shown(value);
+}
+
+/** The models a pipeline may end with, for its refusals. */
+const PIPELINE_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), plsda(), simca(), knn(), discriminantAnalysis(), cls() or pacls()";
+
+/**
+ * What an object that is not a pipeline step is, and how it is used
+ * instead, for a refusal: groupCenter(), fittedImputer(), featureSchema(),
+ * transfers, ensembles and the like are objects with their own fit, not
+ * steps (a step is a plain { op, ... } object such as pw.snv()).
+ */
+function notAStep(item, last = false) {
+  const what = last ? "is not a model a pipeline can end with" : "is not a preprocessing step, so it cannot come before the model";
+  if (!item || typeof item !== "object") return `${shown(item)}, ${what}.`;
+  let op = null;
+  try {
+    op = typeof item.describe === "function" ? item.describe()?.op ?? null : null;
+  } catch {
+    op = null;
+  }
+  const kind = item.constructor?.name ?? "Object";
+  const name = typeof op === "string" && op !== kind ? `${op} (${kind})` : kind;
+  const model = item instanceof EnsembleTemplate || item instanceof FittedEnsemble || item instanceof ConformalTemplate || item instanceof FittedConformal || Array.isArray(item.steps) || Array.isArray(item.members);
+  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || item instanceof LssTemplate || item instanceof FittedLss || item instanceof RegistrationTemplate || item instanceof PiecewiseRegistrationTemplate || item instanceof FittedRegistration;
+  const advice = model
+    ? `it is a model of its own, built from whole pipelines, and cannot be a step of one; give it the pipelines it combines${last ? " (it is fitted on its own)" : ""}.`
+    : transfer
+      ? "a transfer or registration is fitted on its own: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
+      : typeof item.fit === "function" || typeof item.transform === "function"
+        ? "it is fitted and applied on its own: fit it, and fit the pipeline on what its transform() returns."
+        : "only preprocessing steps (pw.snv(), pw.savgol(...), a selector or a filter) may come before the model.";
+  return `${name}, ${what}: ${advice}`;
+}
+
+/** Refuse what may not come before a pipeline's model: another model, or an object that is not a step (named, with how to use it). */
+function refuseNonSteps(pre) {
+  pre.forEach((step, k) => {
+    if (isAnyModel(step)) {
+      throw new PatworksError("UNSUPPORTED_PIPELINE", `Only the last step of a pipeline may be a model (${PIPELINE_MODELS}); step ${k} is a model (${step.op}).`);
+    }
+    if (!step || typeof step.op !== "string") throw new PatworksError("UNSUPPORTED_PIPELINE", `Step ${k} of the pipeline, ${notAStep(step)}`);
+  });
+}
+
 class Pipeline {
   constructor(steps) {
     if (!steps.length || !isModel(steps[steps.length - 1])) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", "A pipeline must end with a model: pls(), pcr(), mlr(), knnRegression(), plsda(), simca(), knn(), discriminantAnalysis(), cls() or pacls().");
+      const last = steps[steps.length - 1];
+      const named = !steps.length ? "" : last && typeof last.op === "string" ? ` Its last step is ${last.op}.` : ` Its last step, ${notAStep(last, true)}`;
+      throw new PatworksError("UNSUPPORTED_PIPELINE", `A pipeline must end with a model: ${PIPELINE_MODELS}.${named}`);
     }
     checkModelStep(steps[steps.length - 1]);
-    for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isAnyModel(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model (pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), plsda(), simca(), knn(), discriminantAnalysis(), cls() or pacls()); the others must be preprocessing steps.");
-      }
-    }
+    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
@@ -3149,6 +3245,7 @@ export function selectSamples(...args) {
     if (solver !== undefined && (on !== "scores" || !["auto", "full"].includes(solver))) {
       throw new PatworksError("INVALID_OPTION", on === "scores" ? `solver must be "auto" or "full"; got "${solver}".` : `solver applies to on: "scores" only.`);
     }
+    refuseAugmenters(steps, "selectSamples()");
     if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s))) {
       throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
     }
@@ -3413,7 +3510,17 @@ export function preprocess(dataset, steps) {
  * cannot silently change an old analysis. It names the study and its source
  * digest but is not itself the data.
  */
-export function recipe({ study, window, template, validation = {}, evaluation }) {
+export function recipe(options) {
+  if (!isPlainObject(options)) throw new PatworksError("INVALID_OPTION", "recipe() takes one options object: { study, window, template, validation, evaluation }.");
+  const { study, window, template, validation = {} } = options;
+  let { evaluation } = options;
+  if (!(study instanceof Dataset)) {
+    throw new PatworksError("INVALID_OPTION", `study of recipe() must be a dataset (the study the template is fitted on: pw.datasets.load, fromCSV, new pw.Dataset(...)); got ${study instanceof Object ? study.constructor?.name ?? "an object" : shown(study)}.`);
+  }
+  if (!(Array.isArray(window) || ArrayBuffer.isView(window)) || window.length !== 2 || !Array.from(window).every((v) => typeof v === "number" && Number.isFinite(v))) {
+    throw new PatworksError("INVALID_OPTION", `window of recipe() must be [from, to]: two finite axis values; got ${Array.isArray(window) ? `[${window.map(shown).join(", ")}]` : shown(window)}.`);
+  }
+  if (!isPlainObject(validation)) throw new PatworksError("INVALID_OPTION", "validation of recipe() must be an object (crossValidate's split options, scoring, selection).");
   const fitting = study.role("calibration");
   const fitRows = fitting.rows;
   // A classifier records its classes and is scored by class metrics: the
@@ -3422,6 +3529,9 @@ export function recipe({ study, window, template, validation = {}, evaluation })
   // as PATworks' crossValidate) unless validation.scoring says otherwise.
   if (template instanceof EnsembleTemplate) {
     throw new PatworksError("INVALID_OPTION", "recipe() records a pipeline template; a predictionEnsemble() is recorded by its describe().");
+  }
+  if (![Pipeline, ClassifierPipeline, MixturePipeline, NeighborRegressionPipeline, RegressorPipeline].some((kind) => template instanceof kind)) {
+    throw new PatworksError("INVALID_OPTION", `template of recipe() must be a pipeline template (pw.pipeline(...), not fitted); got ${template instanceof Object ? template.constructor?.name ?? "an object" : shown(template)}.`);
   }
   const classifier = template instanceof ClassifierPipeline;
   const model = template.steps[template.steps.length - 1].op;
@@ -3484,9 +3594,9 @@ export function recipe({ study, window, template, validation = {}, evaluation })
 // step here. They are chain items (hasSelectorSteps), so gridSearch,
 // permutationTest, nestedValidate and splitConformal refit them per fold
 // through the chain, with selectors and orthogonal filters before or after
-// them. The interval searches, crossValidate of plsda() pipelines and the
-// PLS-DA searches do not take them yet (plsda() pipelines with them fit and
-// predict); the bootstraps, batchMonitor and the deletion refit run plain
+// them. crossValidate of a plsda() pipeline with them refits every training
+// fold (crossValidateClassesByRefit); the interval searches and
+// plsdaPathSearch do not take them yet; the bootstraps, batchMonitor and the deletion refit run plain
 // steps and refuse them (refuseSmootherSteps); selectSamples refuses EISC
 // without constituentSpectra and OPLEC (refuseReferenceSteps).
 
@@ -4030,7 +4140,13 @@ class FittedTransfer {
       transfer: this,
       model: fitted,
       predict: async (dataset) => fitted.predict(await this.transform(dataset)),
-      diagnostics: async (dataset, options) => fitted.diagnostics(await this.transform(dataset), options),
+      // Models without outlier diagnostics (ensembles, conformal and bias-corrected models, ...) are refused, typed, as the others refuse in their own diagnostics().
+      diagnostics: async (dataset, options) => {
+        if (typeof fitted.diagnostics !== "function") {
+          throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs a model with outlier diagnostics (a pls() or pcr() pipeline); ${fitted.modelType ?? fitted.constructor?.name ?? "this model"} has none (predict() works).`);
+        }
+        return fitted.diagnostics(await this.transform(dataset), options);
+      },
     });
   }
 
@@ -7710,15 +7826,16 @@ export function gridSearch(...args) {
     for (let k = 0; k < total; k++) {
       try {
         const template = await factory(plainCopy(grid[k]));
-        if (template instanceof MixturePipeline) {
-          throw new PatworksError("INVALID_ESTIMATOR", `gridSearch takes regression pipelines (pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport()) and predictionEnsemble(); for cls() or pacls(), cross-validate each candidate with pw.crossValidate (candidate ${k}).`);
-        }
         if (!(template instanceof Pipeline) && !isRefitTemplate(template)) {
-          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a regression pipeline template (pw.pipeline(...) ending with a regression model) or pw.predictionEnsemble(...); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : template instanceof ClassifierPipeline ? "a classification pipeline" : shown(template)}.`);
+          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REFIT_REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${describeWorkflow(template)}.`);
         }
         const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
-        if (isRefitTemplate(template)) {
+        // pls(), pcr() and mlr() pipelines with orthogonal filters take this
+        // route too (the chain route below would take the filters as
+        // selectors): as crossValidate, the filters are fitted on every
+        // training fold, with its nuisance matrices and groups.
+        if (isRefitTemplate(template) || pre.some(isOrthogonalStep)) {
           // Refitted per fold through template.fit: selectors, filters and
           // smoothers are fitted on each training fold with its groups and
           // nuisance matrices.
@@ -7726,9 +7843,6 @@ export function gridSearch(...args) {
           refitted.push(k);
           continue;
         }
-        // Orthogonal filters are refused here, before the chain route below
-        // (which would otherwise take them as selectors): marked failed and named in result.warnings.
-        refuseOrthogonalSteps(pre, "gridSearch");
         templates[k] = template;
         // Templates with selector steps run the chain cross-validation, which
         // refits every selector on each training fold.
@@ -7846,7 +7960,7 @@ export function gridSearch(...args) {
       ...splitRecord(plan),
       numCandidates: total,
       numCrossValidations,
-      warnings: [...plan.warnings, ...refusedFilterCandidates(outcomes)],
+      warnings: plan.warnings,
     };
   };
   return viaExtras(run, this, args);
@@ -8104,7 +8218,10 @@ export function permutationTest(...args) {
       // function: "custom").
       let evaluate;
       let warnings = [];
-      if (workflow instanceof Pipeline) {
+      if (workflow instanceof Pipeline && workflow.steps.slice(0, -1).some(isOrthogonalStep)) {
+        // pls(), pcr() and mlr() pipelines with orthogonal filters: every fold refitted per shuffle (the filters learn from the shuffled responses), as for the wave-7 regressors.
+        ({ evaluate, warnings } = refitPermutationEvaluator(workflow, dataset, o, requested));
+      } else if (workflow instanceof Pipeline) {
         const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
         // A scoring function names no metric: permutationTest's direction
         // must then be given (PATworks: an unnamed Scoring).
@@ -8116,7 +8233,6 @@ export function permutationTest(...args) {
         const weights = rowWeights(cv.weights, n);
         const last = workflow.steps[workflow.steps.length - 1];
         const pre = workflow.steps.slice(0, -1);
-        refuseOrthogonalSteps(pre, "permutationTest");
         checkFlat(pre, dataset);
         if (hasSelectorSteps(pre)) {
           // Selector steps learn from the responses: each shuffle refits them
@@ -8168,7 +8284,10 @@ export function permutationTest(...args) {
           return [value, scoring];
         };
       } else {
-        throw new PatworksError("INVALID_OPTION", "permutationTest needs a workflow: a pipeline template, or (dataset) => number | { score, scoring }.");
+        throw new PatworksError(
+          workflow instanceof ClassifierPipeline ? "UNSUPPORTED_PIPELINE" : "INVALID_OPTION",
+          `permutationTest needs a workflow: a regression pipeline template (ending with ${REFIT_REGRESSION_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${describeWorkflow(workflow)}${workflow instanceof ClassifierPipeline ? " (it permutes the reference values; classification pipelines are not taken)" : ""}.`,
+        );
       }
 
       const y = Float64Array.from(dataset.y);
@@ -9551,7 +9670,7 @@ class FittedClassifier {
     this.preprocessor = prepared.handle;
     this.keptColumns = prepared.kept ?? dataset.axis.map((_, j) => j);
     this.outputAxis = prepared.axis;
-    calibrationDigests.set(this, spectraDigest(dataset.X));
+    recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
   }
 
   /**
@@ -9618,11 +9737,11 @@ class ClassifierPipeline {
     refuseOrthogonalSteps(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
     // PLS-DA's cross-validation and searches run the engine's plain chains (no selector refitted per fold).
     if (steps[steps.length - 1]?.op === "plsda") refuseSelectorSteps(steps.slice(0, -1), "plsda()");
-    for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isAnyModel(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
-      }
-    }
+    // PATworks' Pipeline gives every step of a classifier pipeline the class
+    // labels (patworks.internal.dataResponses), which the selectors that
+    // learn from a response refuse: SPASelector (no response) may stay.
+    else refuseResponseSelectors(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
+    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
@@ -9710,7 +9829,7 @@ function groupWarnings(dataset, split, foldIds, names) {
 /** Run the engine's path search; `search.free()` is the caller's. */
 function runClassSearch(dataset, candidates, components, foldIds, model, settings) {
   const smoother = candidates.flat().map(smootherOp).find((op) => op !== null); // smoothers section
-  if (smoother) throw new PatworksError("INVALID_STEP", `PLS-DA cross-validation (crossValidate of a plsda() pipeline and the PLS-DA searches) does not take ${smoother} yet; a plsda() pipeline with it can be fitted (fit, predict), and regression pipelines with it cross-validated.`);
+  if (smoother) throw new PatworksError("INVALID_STEP", `plsdaPathSearch does not take ${smoother} yet (its candidates run the engine's plain chains); crossValidate of a plsda() pipeline with it refits every training fold.`);
   const classes = requireClasses(dataset, "PLS-DA cross-validation");
   requireFinite(dataset);
   for (const steps of candidates) checkFlat(steps, dataset);
@@ -9769,6 +9888,9 @@ async function crossValidateClasses(template, dataset, options) {
   requireClasses(dataset, "crossValidate of plsda()");
   const foldIds = classFolds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
+  // The smoothers section's steps run in the extras module's chain, which the
+  // engine's PLS-DA path search does not take: refitted on every training fold.
+  if (template.steps.slice(0, -1).some((s) => smootherOp(s) !== null)) return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring);
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
   try {
     const summary = JSON.parse(search.summary);
@@ -9793,6 +9915,79 @@ async function crossValidateClasses(template, dataset, options) {
   } finally {
     search.free();
   }
+}
+
+/**
+ * crossValidateClasses for steps the engine's path search does not take (the
+ * smoothers section's): in every training fold the preprocessing is fitted
+ * on the training rows, as plsda().fit fits it, and PLS-DA with 1..components
+ * components (one fit per count: the first a components of a PLS fit do not
+ * depend on how many follow) classifies the held-out rows. Same result
+ * object, scored on all held-out rows together, as the engine's route.
+ */
+function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring) {
+  const last = template.steps[template.steps.length - 1];
+  const pre = template.steps.slice(0, -1);
+  const classes = classMetric(requireClasses(dataset, "PLS-DA cross-validation"), dataset.classes, "accuracy").classOrder;
+  requireFinite(dataset);
+  checkFlat(pre, dataset);
+  const numFolds = Math.max(...foldIds) + 1;
+  const outOfFold = Array.from({ length: last.components }, () => new Array(dataset.rows).fill(null));
+  for (let k = 0; k < numFolds; k++) {
+    const train = [];
+    const test = [];
+    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
+    if (!test.length) continue;
+    const trainSet = dataset.take(train);
+    const testSet = dataset.take(test);
+    const prepared = fitPreprocessing(pre, trainSet);
+    try {
+      const X = prepared.handle ? engineCall("PREDICT_FAILED", () => prepared.handle.transform(testSet.X, testSet.rows)) : testSet.X;
+      const limit = Math.min(trainSet.rows, prepared.cols);
+      if (last.components > limit) {
+        throw new PatworksError(
+          "COMPONENTS_UNAVAILABLE",
+          `plsda() with ${last.components} components needs at least that many rows and variables in every training fold; fold ${k + 1} of ${numFolds} gives min(${trainSet.rows}, ${prepared.cols}) = ${limit}.`,
+        );
+      }
+      for (let a = 1; a <= last.components; a++) {
+        let model;
+        try {
+          model = xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), a, last.scale, last.algorithm);
+          const fold = JSON.parse(model.classes);
+          const codes = model.predict(X, testSet.rows);
+          test.forEach((row, j) => (outOfFold[a - 1][row] = fold[codes[j]]));
+        } catch (error) {
+          throw error instanceof PatworksError ? error : classError(error, "CV_FAILED");
+        } finally {
+          model?.free();
+        }
+      }
+    } finally {
+      prepared.handle?.free();
+    }
+  }
+  const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
+  const scores = curve[scoring];
+  // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
+  if (!scores.every(Number.isFinite)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
+  let best = 0;
+  scores.forEach((v, a) => v > scores[best] && (best = a));
+  return {
+    ...split,
+    ...(split.method === "groups" ? { foldNames: names } : {}),
+    warnings: groupWarnings(dataset, split, foldIds, names),
+    numFolds,
+    foldIds: Array.from(foldIds),
+    scoring,
+    components: last.components,
+    predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: classes.slice(), className: dataset.className, components: last.components }),
+    score: scores[last.components - 1],
+    scores: Float64Array.from(scores),
+    curve,
+    bestComponents: best + 1,
+    outOfFold,
+  };
 }
 
 /**
@@ -10298,7 +10493,7 @@ function fitNativeClassifier(steps, dataset) {
 /** A fitted simca(), knn() or discriminantAnalysis() pipeline. */
 class FittedNativeClassifier {
   constructor(steps, model, dataset, prepared) {
-    calibrationDigests.set(this, spectraDigest(dataset.X)); // normalizationReport's fitOn check
+    recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
     const last = steps[steps.length - 1];
     this.steps = steps;
     this.modelType = last.op;
@@ -10617,11 +10812,7 @@ class NeighborRegressionPipeline {
     if (version !== undefined && version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
     knnRegression(options);
     refuseOrthogonalSteps(steps.slice(0, -1), "knnRegression()");
-    for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isAnyModel(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
-      }
-    }
+    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
@@ -10654,7 +10845,7 @@ class NeighborRegressionPipeline {
 /** A fitted knnRegression() pipeline. */
 class FittedNeighborRegression {
   constructor(steps, model, dataset, prepared) {
-    calibrationDigests.set(this, spectraDigest(dataset.X)); // normalizationReport's fitOn check
+    recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
     const last = steps[steps.length - 1];
     this.steps = steps;
     this.modelType = "knnRegression";
@@ -12987,6 +13178,25 @@ function refuseSelectorSteps(steps, where) {
 }
 
 /**
+ * Refuse the selectors that learn which variables to keep from a numeric
+ * response (all but SPASelector) in a classifier pipeline (simca(), knn(),
+ * discriminantAnalysis()). PATworks' Pipeline passes such a pipeline's steps
+ * the class labels, and CARS, MC-UVE, CovSel, rPLS, interval PLS and fold
+ * PLS (with its PLS support model) refuse text labels as their response
+ * (responseMatrix's mustBeNumeric); here they would select from the
+ * dataset's numeric reference values, which the classifier never sees.
+ */
+function refuseResponseSelectors(steps, where) {
+  const found = steps.find((s) => isSelectorStep(s) && String(s.op).replace(/^patworks\.featureSelection\./, "").toLowerCase() !== "spaselector");
+  if (found) {
+    throw new PatworksError(
+      "UNSUPPORTED_PIPELINE",
+      `${found.op} is not available in a ${where} pipeline: it learns which variables to keep from a numeric response, and a ${where} pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`,
+    );
+  }
+}
+
+/**
  * Numbers of these options must be finite: JSON (how options reach the
  * engine) writes Infinity and NaN as null, which reads as "not given".
  */
@@ -13147,7 +13357,13 @@ function requireFittedModel(model) {
   if (isRefitFitted(model)) return; // wave-7 regressors (their section)
   const fitted = model instanceof FittedPipeline || model instanceof FittedBiasCorrected;
   if (!fitted || (model instanceof FittedPipeline && !model.model) || (model instanceof FittedBiasCorrected && !model.handle)) {
-    throw new PatworksError("BIAS_MODEL", "Supply a fitted model: a pipeline after fit(), or a fitted bias correction (not a template, not disposed).");
+    const classifier = model instanceof FittedClassifier || model instanceof FittedNativeClassifier;
+    throw new PatworksError(
+      "BIAS_MODEL",
+      classifier
+        ? `A slope and bias correction needs a regression model; ${model.modelType}() predicts class labels.`
+        : `Supply a fitted model: a regression pipeline after fit() (ending with ${REFIT_REGRESSION_MODELS}), a fitted predictionEnsemble(), or a fitted bias correction (not a template, not disposed); got ${describeWorkflow(model)}.`,
+    );
   }
 }
 
@@ -13316,6 +13532,7 @@ function searchRequest(kind, options, extra) {
     throw new PatworksError("INVALID_OPTION", "preprocessingCandidates must be a nonempty list of step lists.");
   }
   for (const recipe of recipes) {
+    refuseAugmenters(recipe, `${kind}()`);
     const smoother = recipe.map(smootherOp).find((op) => op !== null); // smoothers section
     if (smoother) throw new PatworksError("INVALID_OPTION", `Interval searches do not take ${smoother} yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep).`);
     if (recipe.some((s) => isModel(s) || hasSelectorSteps([s]))) {
@@ -14593,7 +14810,7 @@ export function mcr(...args) {
 /** A fitted pipeline ending with cls() or pacls(). */
 class FittedMixturePipeline {
   constructor(steps, handle, dataset, prepared) {
-    calibrationDigests.set(this, spectraDigest(dataset.X)); // normalizationReport's fitOn check
+    recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
     const last = steps[steps.length - 1];
     this.steps = steps;
     this.modelType = last.op;
@@ -14689,8 +14906,7 @@ class FittedMixturePipeline {
   }
 }
 
-// What the selectors of a fitted mixture pipeline chose (as FittedPipeline's).
-Object.defineProperty(FittedMixturePipeline.prototype, "selectors", Object.getOwnPropertyDescriptor(FittedPipeline.prototype, "selectors"));
+// What the selectors of a fitted mixture pipeline chose: as FittedPipeline's (set in the selection workflows section).
 
 class MixturePipeline {
   constructor(steps) {
@@ -14704,11 +14920,7 @@ class MixturePipeline {
     // names, every default and the component filled in.
     const resolved = Object.freeze({ op, version: 1, ...(op === "cls" ? clsOptions : paclsOptions)(`${op}()`, options, { pipelineStep: true }) });
     refuseOrthogonalSteps(steps.slice(0, -1), `${op}()`);
-    for (const step of steps.slice(0, -1)) {
-      if (!step || typeof step.op !== "string" || isAnyModel(step)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
-      }
-    }
+    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze([...steps.slice(0, -1), resolved]);
     Object.freeze(this);
   }
@@ -14901,13 +15113,13 @@ function isOrthogonalStep(step) {
   return ORTHOGONAL_OPS.some((op) => op.toLowerCase() === name);
 }
 
-/** Refuse orthogonal filters where only plain preprocessing chains run (PLS-DA, the classifiers, the searches, the deletion refit, monitoring). */
+/** Refuse orthogonal filters where only plain preprocessing chains run (PLS-DA, the classifiers, knnRegression, cls/pacls, plsdaPathSearch, the bootstraps, the deletion refit, monitoring). */
 function refuseOrthogonalSteps(steps, where) {
   const found = steps.find(isOrthogonalStep);
   if (found) {
     throw new PatworksError(
       "UNSUPPORTED_PIPELINE",
-      `${found.op} is not available in ${where}: the orthogonal filters work in regression pipelines (pls(), pcr(), mlr()) with fit, predict and crossValidate.`,
+      `${found.op} is not available in ${where}: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate.`,
     );
   }
 }
@@ -15117,14 +15329,6 @@ function filterWarnings(handle) {
   return JSON.parse(handle.filterWarnings).map((w) => `${w.message.startsWith(`${w.kind}:`) ? "" : `${w.kind}: `}${w.message} (${w.id})`);
 }
 
-/** gridSearch's warning when candidates were refused for their orthogonal filters (they are marked failed). */
-function refusedFilterCandidates(outcomes) {
-  const refused = outcomes.flatMap((o, k) => (o.error?.code === "UNSUPPORTED_PIPELINE" && /orthogonal filters/.test(o.error.message) ? [k] : []));
-  if (!refused.length) return [];
-  return [
-    `${refused.length} of ${outcomes.length} candidates (${refused.slice(0, 5).join(", ")}${refused.length > 5 ? ", …" : ""}) hold orthogonal filters, which gridSearch does not cross-validate: they are marked failed and the best of the others is returned. Cross-validate them with crossValidate.`,
-  ];
-}
 
 /** Option names of a filter: camelCase or PATworks' capitalisation, mapped to camelCase. */
 function filterOptions(name, options, allowed) {
@@ -15539,7 +15743,7 @@ function regressorRows(fitted, dataset) {
 
 class FittedRegressor {
   constructor(steps, model, dataset, prepared) {
-    calibrationDigests.set(this, spectraDigest(dataset.X)); // normalizationReport's fitOn check
+    recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
     const last = steps[steps.length - 1];
     this.steps = steps;
     this.modelType = last.op;
@@ -15633,11 +15837,7 @@ class FittedRegressor {
 class RegressorPipeline {
   constructor(steps) {
     checkRegressorStep(steps[steps.length - 1]);
-    for (const s of steps.slice(0, -1)) {
-      if (!s || typeof s.op !== "string" || isAnyModel(s)) {
-        throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
-      }
-    }
+    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
@@ -15669,11 +15869,14 @@ class RegressorPipeline {
 }
 
 /** A template these regressors' refitting workflows take: a pipeline ending with one of them, or an ensemble. */
-const isRefitTemplate = (template) => template instanceof RegressorPipeline || template instanceof EnsembleTemplate;
+// knnRegression() and cls()/pacls() pipelines too: their crossValidate refits them on every training fold as well (crossValidateNeighbors, crossValidateMixture).
+const isRefitTemplate = (template) =>
+  template instanceof RegressorPipeline || template instanceof EnsembleTemplate || template instanceof NeighborRegressionPipeline || template instanceof MixturePipeline;
 
 /** A fitted model of this section that predicts a dataset and was not disposed (for correctBias, nestedValidate). */
 const isRefitFitted = (model) =>
-  ((model instanceof FittedRegressor || model instanceof FittedStandalone) && Boolean(model.model)) || (model instanceof FittedEnsemble && !model.disposed);
+  ((model instanceof FittedRegressor || model instanceof FittedStandalone || model instanceof FittedNeighborRegression || model instanceof FittedMixturePipeline) && Boolean(model.model)) ||
+  (model instanceof FittedEnsemble && !model.disposed);
 
 /** `error` of fold k (fit or predict), naming what the fold holds out as crossValidate does. */
 function foldFailure(error, stage, k, dataset, plan) {
@@ -16542,6 +16745,15 @@ export function recursivePLSSelector(options = {}) {
       });
     },
   });
+}
+
+// The other fitted pipelines list their selectors and orthogonal filters as
+// a fitted regression pipeline does (FittedPipeline's getters read only
+// model, preprocessor, axis and trainIds, which they all hold): an empty
+// list where the pipeline holds none (classifiers and knnRegression() refuse
+// the filters, plsda() the selectors).
+for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
+  for (const name of ["selectors", "filters"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }
 
 /** The kept columns of a mask, with their axis values. */
@@ -17803,6 +18015,7 @@ export function batchMonitor(options = {}) {
   const o = monitoringOptions("batchMonitor", options, BATCH_MONITOR_OPTIONS);
   const resolved = { numComponents: 3, numBins: 10, confidence: 0.99, pseudoCount: 0.5, psiThreshold: 0.2, meanShiftThreshold: 3, limitMethod: "crossvalidated", ...o };
   const steps = resolved.preprocessing ?? [];
+  refuseAugmenters(steps, "batchMonitor()");
   if (!Array.isArray(steps) || steps.some((s) => !s?.op || isModel(s))) {
     throw new PatworksError("INVALID_OPTION", "preprocessing must be a list of preprocessing steps (pw.snv(), pw.msc(), …), without a model.");
   }

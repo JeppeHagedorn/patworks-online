@@ -997,8 +997,8 @@ section("With the main line's selectors, filters, smoothers, regressors and clas
   }
   const a = await pw.crossValidate(P(pw.snv(), pw.plsda({ components: 2 })), classed, { folds: 5 });
   const b = await pw.crossValidate(P(pw.snv(), pw.simca({ components: 2 })), classed, { folds: 5 });
-  const k = await pw.crossValidate(P(pw.carsSelector({ numIterations: 10 }), pw.knn({ neighbors: 3 })), classed, { folds: 5 });
-  for (const [what, x, y] of [["plsda() vs simca()", a, b], ["CARS + knn() vs simca()", k, b]]) {
+  const k = await pw.crossValidate(P(pw.spaSelector({ numVariables: 8 }), pw.knn({ neighbors: 3 })), classed, { folds: 5 });
+  for (const [what, x, y] of [["plsda() vs simca()", a, b], ["SPA + knn() vs simca()", k, b]]) {
     const r = await outcome(() => pw.pairedClassifierComparison(x, y, { dataset: classed }));
     check(`pairedClassifierComparison of crossValidate results, ${what}`, Number.isFinite(r.value?.summary?.pValueExact), r.error?.message);
   }

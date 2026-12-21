@@ -453,11 +453,66 @@ for (const s of [pw.osc(), pw.epo({ xExternal: external }), pw.glsw()]) {
   const r = await outcome(async () => pw.batchMonitor({ preprocessing: [pw.snv(), s] }));
   truth(`${s.op} in batchMonitor's preprocessing: UNSUPPORTED_PIPELINE naming it`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`${s.op} is not available in batchMonitor():`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
 }
+// gridSearch, permutationTest and nestedValidate refit pls(), pcr() and mlr()
+// pipelines with filters on every training fold, as crossValidate and the
+// wave-7 regressors' route do: their scores are those of manual per-fold
+// fits (fit on the training rows, predict the held-out ones), to 1e-12.
 {
-  const r = await outcome(() => pw.gridSearch((s) => pw.pipeline(pw.osc({ numComponents: s.k }), pw.pls({ components: 2 })), { k: [1, 2] }, cal, { folds: 5 }));
-  truth("in gridSearch: every candidate fails with UNSUPPORTED_PIPELINE", r.error?.code === "NO_SUCCESSFUL_CANDIDATES" && /UNSUPPORTED_PIPELINE/.test(r.error?.message), r.error?.message ?? "no error");
+  const split = { method: "venetian", folds: 5 };
+  const perFold = async (template, foldIds, data = cal) => {
+    const values = new Float64Array(data.rows);
+    for (let k = 0; k <= Math.max(...foldIds); k++) {
+      const train = [];
+      const held = [];
+      foldIds.forEach((f, i) => (f === k ? held : train).push(i));
+      const f = await template.fit(data.take(train));
+      (await f.predict(data.take(held))).values.forEach((v, j) => (values[held[j]] = v));
+      f.dispose();
+    }
+    return Math.sqrt(values.reduce((t, v, i) => t + (v - data.y[i]) ** 2, 0) / data.rows);
+  };
+  const filters = {
+    osc: (k) => pw.osc({ numComponents: k }),
+    opls: (k) => pw.oplsFilter({ numComponents: k }),
+    epo: (k) => pw.epo({ xExternal: external, numComponents: k }),
+  };
+  const models = { pls: () => pw.pls({ components: 2 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr() };
+  const factory = (s) => pw.pipeline(filters[s.f](s.k), ...(s.m === "mlr" ? [pw.selectRange({ start: 1100, end: 1140 })] : []), models[s.m]());
+  const grid = await outcome(() => pw.gridSearch(factory, { f: ["osc", "opls", "epo"], k: [1, 2], m: ["pls", "pcr", "mlr"] }, cal, split));
+  let worst = 0;
+  if (grid.value) {
+    for (const row of grid.value.results) {
+      if (row.status !== "passed") {
+        worst = Infinity;
+        continue;
+      }
+      const manual = await perFold(factory(row.parameters), grid.value.foldIds);
+      worst = Math.max(worst, Math.abs(row.score - manual) / manual);
+    }
+  }
+  truth(`gridSearch of pls/pcr/mlr pipelines with OSC, OPLSFilter and EPO (18 candidates): every one passed, scores = manual per-fold fits (${worst.toExponential(1)})`, worst <= 1e-12 && grid.value?.warnings.length === 0, grid.error?.message ?? JSON.stringify(grid.value?.results.filter((r) => r.status !== "passed").map((r) => r.errorMessage)));
+  const foldIds = grid.value?.foldIds ?? [];
+  const template = pw.pipeline(pw.oplsFilter(), pw.pls({ components: 2 }));
+  const perm = await outcome(() => pw.permutationTest(template, cal, { numPermutations: 3, cv: split }));
+  const manual = await perFold(template, foldIds);
+  truth("permutationTest of OPLSFilter + pls(): runs, its observed RMSE = manual per-fold fits (1e-12)", !!perm.value && Math.abs(perm.value.observedStatistic - manual) <= 1e-12 * manual && perm.value.nullStatistics.every(Number.isFinite), perm.error?.message ?? `${perm.value?.observedStatistic} vs ${manual}`);
+  // Each shuffle refits the filter on the shuffled responses: a supplied order gives the manual fits on the permuted y.
+  const order = Array.from({ length: cal.rows }, (_, i) => (i * 7) % cal.rows);
+  const one = await outcome(() => pw.permutationTest(template, cal, { permutations: [order], cv: split }));
+  const shuffled = new pw.Dataset({ ...cal, y: Float64Array.from(order, (r) => cal.y[r]) });
+  const manualShuffled = await perFold(template, foldIds, shuffled);
+  truth("… a supplied row order: its null statistic = manual per-fold fits on the permuted responses (1e-12)", !!one.value && Math.abs(one.value.nullStatistics[0] - manualShuffled) <= 1e-12 * manualShuffled, one.error?.message ?? `${one.value?.nullStatistics[0]} vs ${manualShuffled}`);
+  const nested = await outcome(() => pw.nestedValidate((train, inner) => pw.gridSearch((s) => pw.pipeline(pw.osc({ numComponents: s.k }), pw.pls({ components: 2 })), { k: [1, 2] }, train, inner), cal, { method: "venetian", folds: 4 }));
+  truth("nestedValidate of a gridSearch over OSC + pls(): every row predicted, a finite score", !!nested.value && nested.value.predictions.values.every(Number.isFinite) && Number.isFinite(nested.value.score), nested.error?.message);
+  // The refusal elsewhere names every pipeline the filters work in.
+  const knn = await outcome(async () => pw.pipeline(pw.osc(), pw.knnRegression({ neighbors: 3 })));
+  truth("the filters' refusal names the pipelines and workflows they work in", knn.error?.code === "UNSUPPORTED_PIPELINE" && /work in pls\(\), pcr\(\), mlr\(\), huberPls\(\), kernelPls\(\), locallyWeightedPls\(\), lssvm\(\) and sport\(\) pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate/.test(knn.error.message), knn.error?.message);
+  for (const [name, model] of [["lssvm", () => pw.lssvm({ gamma: 10 })], ["sport", () => pw.sport({ views: [[], [pw.snv()]], components: [2, 2] })]]) {
+    const t = pw.pipeline(pw.osc({ numComponents: 1 }), model());
+    const cv = await outcome(() => pw.crossValidate(t, cal, split));
+    truth(`OSC + ${name}(): crossValidate = manual per-fold fits (1e-12)`, !!cv.value && Math.abs(cv.value.rmse - (await perFold(t, cv.value.foldIds))) <= 1e-12 * cv.value.rmse, cv.error?.message);
+  }
 }
-await expectError("in permutationTest", () => pw.permutationTest(pw.pipeline(pw.oplsFilter(), pw.pls({ components: 2 })), cal, { numPermutations: 5 }), "UNSUPPORTED_PIPELINE");
 
 // PATworks' capitalisation, pw.step and the helper give one step.
 const viaStep = pw.step("OSC", { NumComponents: 1, Method: "fearn" });
@@ -647,13 +702,19 @@ for (const sel of [pw.spaSelector({ numVariables: 12 }), pw.carsSelector({ numIt
   truth("EPO: missing text labels stay apart (1 direction), missing numbers merge (2)", (await removed(["a", "a", "b", null, null, "c"])) === 1 && (await removed([1, 1, 2, null, null, 3])) === 2);
   await expectError("GLSW with an empty xExternal (mustBeNonempty)", () => pw.pipeline(pw.glsw({ xExternal: [] }), pw.pls({ components: 2 })).fit(cal), "INVALID_OPTION", "patworks:preprocessing:InvalidOption");
 }
-// Warnings name the filter once; gridSearch says which candidates it refused.
+// Warnings name the filter once; gridSearch ranks filter candidates with the others.
 {
   const f = await pw.pipeline(pw.epo({ xExternal: external.slice(0, 3), externalSampleIDs: ["a", "b", "c"] }), pw.pls({ components: 2 })).fit(cal);
   truth("a warning names its filter once", f.warnings.length === 1 && f.warnings[0].startsWith("EPO: every group") && !f.warnings[0].startsWith("EPO: EPO"), JSON.stringify(f.warnings));
   f.dispose();
   const g = await pw.gridSearch((s) => pw.pipeline(...(s.f ? [pw.osc({ numComponents: 1 })] : [pw.snv()]), pw.pls({ components: 2 })), { f: [true, false] }, cal, { folds: 5 });
-  truth("gridSearch mixing filter and other candidates: the refused ones in result.warnings", g.warnings.some((w) => /1 of 2 candidates \(0\) hold orthogonal filters/.test(w)), JSON.stringify(g.warnings));
+  const cvOsc = await pw.crossValidate(pw.pipeline(pw.osc({ numComponents: 1 }), pw.pls({ components: 2 })), cal, { folds: 5 });
+  truth(
+    "gridSearch mixing filter and other candidates: both ranked, the filter candidate's score is crossValidate's RMSECV at 2 LV (1e-12), no warning",
+    g.results.every((r) => r.status === "passed" && r.rank !== null) && Math.abs(g.results[0].score - cvOsc.rmsecv[1]) <= 1e-12 * cvOsc.rmsecv[1] && g.warnings.length === 0,
+    JSON.stringify([g.results.map((r) => [r.status, r.score]), cvOsc.rmsecv[1], g.warnings]),
+  );
+  g.bestEstimator?.dispose();
 }
 // Negative zero: JSON writes -0 as 0, so a nuisance matrix holds +0 (its
 // digest then holds for the values read back). -0 comes from fixed-decimal
