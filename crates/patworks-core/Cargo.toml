@@ -6,6 +6,14 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# The fitting and transforming code of the wave-7 scaler steps
+# (preprocess/scalers.rs). Without it the steps parse and resolve (so the
+# WebAssembly start module can describe a recipe) but refuse to fit:
+# patworks-wasm enables it in its extras module only (see its Cargo.toml).
+default = ["scaler-steps"]
+scaler-steps = []
+
 [dependencies]
 
 [dev-dependencies]

@@ -1105,3 +1105,64 @@ const back = await fs.transform(reversed);
 print(`reorder: restored exactly ${back.X.every((v, k) => v === test.X[k])}`);
 try { await (await pw.featureSchema().fit(cal)).transform(reversed); } catch (e) { print(`strict: ${e.code} (${e.details.id})`); }
 ```
+
+## Scalers, PQN, normalization report, GroupCenter and FittedImputer
+
+The wave-7 preprocessing ports: column scalers (MinMax, Vast, Poisson, block scaling), PQN and band-restricted SNV in front of a 4-LV PLS (scalers that learn from the data are refitted on every training fold), a normalisation report that rejects a broken scan instead of stopping, GroupCenter with made-up lots, and interpolation of knocked-out values. SNV must give RMSECV 1.1864 and RMSEP 0.7922 as everywhere else.
+
+<!-- expect: SNV \(reference\): RMSECV 1\.1864, RMSEP 0\.7922 -->
+<!-- expect: PQN: RMSECV 1\.3317, RMSEP 0\.6331 -->
+<!-- expect: SubsetSNV 1100-1300 nm: RMSECV 0\.6644, RMSEP 0\.4680 -->
+<!-- expect: MinMax: RMSECV 0\.9934, RMSEP 0\.5511 -->
+<!-- expect: Two blocks, equal weight: RMSECV 0\.8555, RMSEP 0\.7872 -->
+<!-- expect: PQN factors: T2 1858\.14, T3 1840\.99, T4 1835\.46; T1: reject \(nonfinite input\) -->
+<!-- expect: GroupCenter: lot0, lot1, lot2 \(14, 13, 13 beers\); lot0 mean at 1200 nm after centring: 0 -->
+<!-- expect: Interpolated 371 gaps; largest error 0\.082 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const nm = (lo, hi) => Array.from(cal.axis.keys()).filter((j) => cal.axis[j] >= lo && cal.axis[j] <= hi);  // 0-based columns
+
+// 1) Scalers and normalisers in front of a 4-LV PLS: 5-fold venetian RMSECV
+//    (those that learn from the data are refitted on every training fold) and test RMSEP
+const chains = {
+  "SNV (reference)": [pw.snv()],
+  "PQN": [pw.pqn()],
+  "SubsetSNV 1100-1300 nm": [pw.subsetSNV({ variables: nm(1100, 1300) })],
+  "Centred vector norm 1100-1300 nm": [pw.centeredVectorNormalize({ variables: nm(1100, 1300) })],  // SubsetSNV x a constant: the same PLS
+  "Constant baseline 1100-1110 nm": [pw.constantBaseline({ start: 1100, end: 1110 })],
+  "MinMax": [pw.minMaxScale()],
+  "Vast (mean, vast)": [pw.vastScale({ center: "mean", scaling: "vast" })],
+  "Poisson": [pw.poissonScale()],
+  "Two blocks, equal weight": [pw.blockScale({ variableGroups: Array.from(cal.axis, (x) => (x < 1300 ? "short" : "long")) })],
+};
+for (const [name, steps] of Object.entries(chains)) {
+  const tpl = pw.pipeline(...steps, pw.pls({ components: 4 }));
+  const cv = await pw.crossValidate(tpl, cal, { method: "venetian", folds: 5 });
+  const fitted = await tpl.fit(cal);
+  print(`${name}: RMSECV ${cv.rmse.toFixed(4)}, RMSEP ${(await pw.evaluate(test, await fitted.predict(test))).rmse.toFixed(4)}`);
+  fitted.dispose();
+}
+
+// 2) normalizationReport: each test beer's PQN dilution factor; a scan with a
+//    NaN is rejected and reported, the others still are
+const broken = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k === 5 ? NaN : v)) });
+const report = await pw.normalizationReport([pw.pqn()], broken, { fitOn: cal });
+print(`PQN factors: ${report.scans.slice(1, 4).map((s) => `${s.scanId} ${s.divisor.toFixed(2)}`).join(", ")}; ${report.scans[0].scanId}: ${report.scans[0].action} (${report.scans[0].reason})`);
+
+// 3) GroupCenter: each made-up "lot" minus its calibration mean, pooled within-lot scale
+const lots = Array.from(cal.ids, (_, i) => `lot${i % 3}`);
+const centre = await pw.groupCenter({ pooledScale: true }).fit(cal, { groups: lots });
+const centred = await centre.transform(cal, { groups: lots });
+const lot0 = lots.flatMap((g, i) => (g === "lot0" ? [centred.X[i * cal.cols + 400]] : []));
+print(`GroupCenter: ${centre.groupNames.join(", ")} (${centre.groupCounts.join(", ")} beers); lot0 mean at ${cal.axis[400]} nm after centring: ${Math.abs(lot0.reduce((a, b) => a + b) / lot0.length) < 1e-12 ? "0" : "not 0"}`);
+
+// 4) FittedImputer: every 50th test value knocked out, filled along the axis
+const gappy = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k % 50 === 7 ? NaN : v)) });
+const imputer = await pw.fittedImputer({ strategy: "interpolate" }).fit(gappy);
+const filled = await imputer.transform(gappy);
+const worst = filled.X.reduce((m, v, k) => Math.max(m, Math.abs(v - test.X[k])), 0);
+print(`Interpolated ${gappy.X.filter(Number.isNaN).length} gaps; largest error ${worst.toFixed(3)} (absorbance)`);
+```

@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 15 not yet scheduled, 2 planned, 48 not planned for the browser, 3 later, 128 ported, 47 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 5 not yet scheduled, 2 planned, 48 not planned for the browser, 0 later, 133 ported, 55 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -44,38 +44,38 @@ Summary: 15 not yet scheduled, 2 planned, 48 not planned for the browser, 3 late
 | `WhittakerFilter` | ported | medium | easy | with selectLambda |
 | `BackgroundFit` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `BEADS` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `BlockScaler` | not yet scheduled | medium | easy |  |
-| `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
-| `ConstantBaseline` | later | low | easy |  |
+| `BlockScaler` | partly ported | medium | easy | inverseTransform not ported; pw.blockScale |
+| `CenteredVectorNormalizer` | ported | low | easy | pw.centeredVectorNormalize |
+| `ConstantBaseline` | ported | low | easy | index positions 0-based; pw.constantBaseline |
 | `DirectOrthogonalization` | partly ported | medium | moderate | `pw.directOrthogonalization`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); directions beyond the residual's rank removed as zero (PATworks: arbitrary) |
 | `EISC` | ported | low | moderate | one response column |
 | `EPO` | partly ported | high | moderate | `pw.epo` with `xExternal` / `externalSampleIDs` as step options (PATworks' fit metadata; no legacy `SampleIDs` fallback); pipeline step refitted on every training fold, the external spectra whole in each; refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` refuses it (`INVALID_OPTION`); allowed in `selectSamples` steps (learns no references) |
 | `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `FeatureModeScaler` | not yet scheduled | low | easy |  |
-| `FittedImputer` | not yet scheduled | medium | easy |  |
+| `FeatureModeScaler` | partly ported | low | easy | fiberCenters and inverseTransform not ported; pw.featureModeScale |
+| `FittedImputer` | partly ported | medium | easy | a fitted object (pw.fittedImputer), not a pipeline step: no crossValidate of a pipeline with missing values |
 | `GaussianSmoother` | ported | low | easy |  |
 | `GLSW` | partly ported | high | moderate | `pw.glsw`, every Mode/Normalization/Center/ApplyMean; `xExternal`, `externalSampleIDs`, `xReference` as step options, grouped mode on `dataset.groups`; pipeline step refitted on every training fold; refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` refuses it (`INVALID_OPTION`); allowed in `selectSamples` steps (learns no references) (PATworks' BatchMonitor takes it as a template) |
-| `GroupCenter` | not yet scheduled | medium | easy |  |
+| `GroupCenter` | partly ported | medium | easy | a fitted object with explicit groups (pw.groupCenter), not a pipeline step: no crossValidate with SampleMetadata |
 | `IModPolyBaseline` | ported | medium | easy |  |
 | `LOWESSSmoother` | ported | low | easy |  |
-| `MinMaxScaler` | later | low | easy |  |
+| `MinMaxScaler` | partly ported | low | easy | inverseTransform not ported; pw.minMaxScale |
 | `ModifiedSincFilter` | ported | medium | easy |  |
-| `normalizationReport` | not yet scheduled | medium | easy |  |
+| `normalizationReport` | ported | medium | easy | every ported normaliser (VSN is not); no FeatureNames column; pw.normalizationReport |
 | `OPLEC` | ported | medium | moderate | one response column; warnings in `warnings` |
 | `OPLSFilter` | partly ported | medium | easy | `pw.oplsFilter`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`) |
 | `OSC` | partly ported | medium | moderate | `pw.osc`, wold / sjoblom / fearn; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); fearn beyond min(n, p) components refused |
-| `PoissonScaler` | not yet scheduled | medium | easy |  |
-| `PQN` | not yet scheduled | medium | easy |  |
+| `PoissonScaler` | partly ported | medium | easy | scaleFactors through normalizationReport; inverseTransform not ported; pw.poissonScale |
+| `PQN` | partly ported | medium | easy | dilutionFactors through normalizationReport; inverseTransform not ported; pw.pqn |
 | `PSplineSmoother` | ported | low | easy | Lambda=0 on a singular system: dense LU fallback (arbitrary numbers, as MATLAB's `\`) |
-| `ReferenceBaseline` | later | medium | easy |  |
+| `ReferenceBaseline` | ported | medium | easy | index End exclusive and 0-based; pw.referenceBaseline |
 | `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `SIMCADerivative` | ported | medium | easy |  |
 | `SNIPBaseline` | ported | medium | easy |  |
 | `SpectralBandFeatures` | partly ported | medium | easy | pw.fitStep only: not a pipeline step (PATworks' is a Pipeline transformer); no intensity units, so no FeatureUnits on the output and no BandUnits check (mixed units in a band) |
 | `SplineBaseline` | ported | low | easy | Indices 0-based |
-| `SubsetSNV` | not yet scheduled | medium | easy |  |
+| `SubsetSNV` | ported | medium | easy | pw.subsetSNV |
 | `TopHatBaseline` | ported | low | easy |  |
-| `VastScaler` | not yet scheduled | low | easy |  |
+| `VastScaler` | partly ported | low | easy | inverseTransform not ported; pw.vastScale |
 | `VSN` | not planned for the browser | medium | hard | bit parity needs MATLAB mrg32k3a randi/randperm. Port the transform-from-fitted-weights only if asked. |
 | `WaveletDenoiser` | ported | low | easy |  |
 

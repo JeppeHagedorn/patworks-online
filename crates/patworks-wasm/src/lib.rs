@@ -40,6 +40,8 @@ mod precision;
 #[cfg(feature = "extra")]
 mod regressors;
 #[cfg(feature = "extra")]
+mod scalers;
+#[cfg(feature = "extra")]
 mod selection_workflows;
 #[cfg(feature = "extra")]
 mod selectors;

@@ -37,6 +37,11 @@ use crate::json::Value;
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
 
+// ---- wave 7: scalers, row normalisers, fixed baselines (scalers.rs)
+pub mod normalization;
+pub mod scalers;
+// ---- end wave 7 scalers
+
 /// End handling of the window filters (scipy.ndimage names).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Padding {
@@ -377,6 +382,12 @@ pub enum Step {
         units: PositionUnits,
         axis: Option<Vec<f64>>,
     },
+    // ---- wave 7 scalers
+    /// MinMaxScaler, VastScaler, PoissonScaler, BlockScaler,
+    /// FeatureModeScaler, PQN, SubsetSNV, CenteredVectorNormalizer,
+    /// ConstantBaseline and ReferenceBaseline (see [`scalers`]).
+    Scaler(scalers::Scaler),
+    // ---- end wave 7 scalers
 }
 
 const INTERFERENCE_SIZE: &str = "patworks:preprocessing:InterferenceSize";
@@ -754,6 +765,18 @@ pub const STEP_NAMES: &[&str] = &[
     "HampelFilter",
     "BandNormalizer",
     "PeakNormalizer",
+    // ---- wave 7 scalers (scalers::NAMES)
+    "MinMaxScaler",
+    "VastScaler",
+    "PoissonScaler",
+    "BlockScaler",
+    "FeatureModeScaler",
+    "PQN",
+    "SubsetSNV",
+    "CenteredVectorNormalizer",
+    "ConstantBaseline",
+    "ReferenceBaseline",
+    // ---- end wave 7 scalers
 ];
 
 impl Step {
@@ -1293,6 +1316,9 @@ impl Step {
                     axis: o.axis_option()?,
                 }
             }
+            // ---- wave 7 scalers
+            name if scalers::NAMES.contains(&name) => Step::Scaler(scalers::Scaler::from_json(&o)?),
+            // ---- end wave 7 scalers
             _ => unreachable!(),
         };
         Ok(step)
@@ -1563,6 +1589,9 @@ impl Step {
                 put("PositionUnits", position_units(*units));
                 put("Axis", optional(axis));
             }
+            // ---- wave 7 scalers
+            Step::Scaler(s) => s.write(&mut put),
+            // ---- end wave 7 scalers
         }
         Value::Object(members)
     }
@@ -1597,6 +1626,9 @@ impl Step {
             Step::HampelFilter { .. } => "HampelFilter",
             Step::BandNormalizer { .. } => "BandNormalizer",
             Step::PeakNormalizer { .. } => "PeakNormalizer",
+            // ---- wave 7 scalers
+            Step::Scaler(s) => s.name(),
+            // ---- end wave 7 scalers
         }
     }
 
@@ -1620,6 +1652,11 @@ impl Step {
     /// True when every output row depends on its own input row alone, so the
     /// step may be applied to all rows before a cross-validation.
     pub fn is_rowwise(&self) -> bool {
+        // ---- wave 7 scalers
+        if let Step::Scaler(s) = self {
+            return s.is_rowwise();
+        }
+        // ---- end wave 7 scalers
         !matches!(
             self,
             Step::Msc { .. }
@@ -2244,6 +2281,9 @@ impl Step {
                 };
                 State::Peak(index)
             }
+            // ---- wave 7 scalers
+            Step::Scaler(s) => s.fit(x, axis)?,
+            // ---- end wave 7 scalers
             _ => State::None,
         };
         Ok(Fitted {
@@ -2287,6 +2327,9 @@ enum State {
         coordinates: Option<Vec<f64>>,
     },
     Peak(usize),
+    // ---- wave 7 scalers
+    Scaler(scalers::Fit),
+    // ---- end wave 7 scalers
 }
 
 /// A fitted step.
@@ -2382,6 +2425,16 @@ impl Fitted {
             _ => None,
         }
     }
+
+    // ---- wave 7 scalers
+    /// What a step of [`scalers`] learned at fit.
+    pub fn scaler_fit(&self) -> Option<&scalers::Fit> {
+        match &self.state {
+            State::Scaler(fit) => Some(fit),
+            _ => None,
+        }
+    }
+    // ---- end wave 7 scalers
 
     /// Steps of porting batch 5 (input already checked to be finite).
     fn transform_batch5(&self, x: &Mat) -> Result<Mat> {
@@ -2599,6 +2652,11 @@ impl Fitted {
             require_finite(x)?;
             return self.transform_batch5(x);
         }
+        // ---- wave 7 scalers
+        if let (Step::Scaler(s), State::Scaler(fit)) = (&self.step, &self.state) {
+            return s.transform(fit, x);
+        }
+        // ---- end wave 7 scalers
         let mut out = match &self.state {
             State::Select(columns) => {
                 let mut out = Mat::zeros(n, columns.len());

@@ -109,6 +109,10 @@ jobs:
         run: node tools/check_adaptation.mjs
       - name: Augmentation, multiway PCA, design of experiments and FeatureSchema against their references
         run: node tools/check_augment.mjs
+      # ---- wave 7: scalers, row normalisers, fixed baselines
+      - name: Scalers, normalizationReport, GroupCenter and FittedImputer against their references
+        run: node tools/check_scalers.mjs
+      # ---- end wave 7 scalers
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script

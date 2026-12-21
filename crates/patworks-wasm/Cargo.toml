@@ -13,9 +13,11 @@ crate-type = ["cdylib", "rlib"]
 # See src/lib.rs: tools/build.sh builds `start` and `extra` as two modules.
 default = ["start", "extra"]
 start = []
-extra = []
+# The extras module also fits and applies the wave-7 scaler steps
+# (patworks-core's `scaler-steps`); the start module only parses them.
+extra = ["patworks-core/scaler-steps"]
 
 [dependencies]
-patworks-core = { path = "../patworks-core" }
+patworks-core = { path = "../patworks-core", default-features = false }
 # Must match the installed wasm-bindgen CLI exactly (see tools/build.sh).
 wasm-bindgen = "=0.2.100"
