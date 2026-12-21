@@ -8724,7 +8724,8 @@ function splitDesign(design, n) {
  *   blockSize       "venetian": rows per blind (default 1)
  *   testFraction    "holdout": share of rows or groups tested (default 0.2)
  *   initialTrainSize, testSize, gap   "time" and "group-time" windows
- * Returns { method, numFolds, seed, splits: [{ trainIndices, testIndices,
+ * Returns { method, numFolds (the folds drawn per repeat; null for
+ * "holdout"), seed, splits: [{ trainIndices, testIndices,
  * gapIndices? ("group-time"), repeat?, fold? (numRepeats > 1) }],
  * testCounts, isPartition, foldIds } with 0-based rows, folds and repeats;
  * foldIds (the split that tests each row) only for a partition, else null.
@@ -8832,7 +8833,8 @@ export function makeSplits(...args) {
     }
     return frozenCopy({
       method,
-      numFolds: numFolds || null,
+      // The folds drawn per repeat (the default 5, loo's units, time windows); none for a holdout.
+      numFolds: method === "holdout" ? null : splits.length / numRepeats,
       seed,
       numSplits: splits.length,
       splits,
@@ -8845,8 +8847,30 @@ export function makeSplits(...args) {
 }
 
 /**
- * resolveSplit for predefined folds: `foldIds` (one label per row, coded by
- * first appearance as makeSplits' FoldIDs; or a makeSplits partition) alone,
+ * resolveSplits' FoldIDs: one fold per row, numbers (whole, 0 or more) coded
+ * by their sorted values (unique(ids, 'sorted'), so the 0-based fold k of a
+ * makeSplits partition stays fold k), text and booleans by first appearance
+ * (unique(ids, 'stable')); at least two folds (patworks:modelSelection:InvalidFolds).
+ */
+function foldIdCodes(given, rows) {
+  const id = "patworks:modelSelection:InvalidFolds";
+  const list = given && typeof given === "object" && typeof given.length === "number" ? Array.from(given) : null;
+  if (!list || list.length !== rows) throw splitError(id, `Supply one fold identifier per row (${rows}) or an explicit split array.`);
+  let codes;
+  if (list.every((v) => typeof v === "number")) {
+    if (!list.every((v) => Number.isInteger(v) && v >= 0)) throw splitError(id, "Numeric FoldIDs must be finite whole numbers of at least 0 (0-based folds).");
+    const values = [...new Set(list)].sort((a, b) => a - b);
+    const code = new Map(values.map((v, k) => [v, k]));
+    codes = Uint32Array.from(list, (v) => code.get(v));
+  } else codes = splitCodes(list, rows, "FoldIDs", id);
+  if (Math.max(...codes) + 1 < 2) throw splitError(id, "FoldIDs must identify at least two folds.");
+  return codes;
+}
+
+/**
+ * resolveSplit for predefined folds: `foldIds` (one fold per row, coded as
+ * resolveSplits codes PATworks' FoldIDs: numbers by sorted value, text by
+ * first appearance; or a makeSplits partition, fold k = split k) alone,
  * without the other split options.
  */
 function predefinedSplit(rows, options) {
@@ -8862,11 +8886,8 @@ function predefinedSplit(rows, options) {
     given = given.foldIds;
   }
   if (given === undefined) throw new PatworksError("INVALID_SPLIT", 'method "foldIds" needs foldIds: one fold label per row.');
-  const codes = splitCodes(given, rows, "FoldIDs", "patworks:modelSelection:InvalidSplitSettings");
-  if (!codes) throw new PatworksError("INVALID_SPLIT", `foldIds must hold one fold label per row (${rows}).`);
-  const folds = Math.max(...codes) + 1;
-  if (folds < 2) throw splitError("patworks:modelSelection:InvalidSplitSettings", "The implied number of folds must be at least two and match any explicit NumFolds.");
-  return { method: "foldIds", folds, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
+  const codes = foldIdCodes(given, rows);
+  return { method: "foldIds", folds: Math.max(...codes) + 1, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
 }
 
 const SPLITS_CV_OPTIONS = ["splits", "scoring", "aggregation", "weights"];
@@ -8882,15 +8903,25 @@ const SPLITS_CV_OPTIONS = ["splits", "scoring", "aggregation", "weights"];
  * isPartition; `predictions` (one per row) only for a partition.
  */
 async function crossValidateSplits(template, dataset, options, runPartition) {
+  for (const key of ["foldIds", "method", "folds", "blockSize", "seed"]) {
+    if (options?.[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or FoldIDs and the split options (${key}), not both.`);
+  }
   const o = workflowOptions("crossValidate with splits", options, SPLITS_CV_OPTIONS);
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
   const design = splitDesign(o.splits, dataset.rows);
-  if (design.foldIds) {
+  const classifier = template instanceof ClassifierPipeline || template instanceof MixturePipeline;
+  // runCVFolds scores every design with Scoring, Aggregation and SampleWeights:
+  // a regression partition given any of them runs through the split loop below.
+  const scored = ["scoring", "aggregation", "weights"].some((k) => o[k] !== undefined);
+  if (design.foldIds && (classifier || !scored)) {
+    if (classifier && (o.aggregation !== undefined || o.weights !== undefined)) {
+      throw new PatworksError("INVALID_OPTION", "aggregation and weights with splits are taken for regression pipelines; a classifier's partition is scored as crossValidate scores it (scoring only).");
+    }
     const rest = Object.fromEntries(Object.entries(options).filter(([k]) => k !== "splits"));
     const out = await runPartition({ ...rest, foldIds: design.foldIds });
     return { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
   }
-  if (template instanceof ClassifierPipeline || template instanceof MixturePipeline) {
+  if (classifier) {
     throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, ensembles); give a partition, or { foldIds }.");
   }
   requireFinite(dataset, { response: true });
@@ -8903,12 +8934,20 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
     metric = def.name;
   } else if (typeof scoringName !== "function") throw new PatworksError("INVALID_OPTION", "scoring must be a regression metric name or a function (truth, predictions[, weights]) => number.");
   const weights = rowWeights(o.weights, dataset.rows);
+  // scoreFold of runCVFolds: a split without positive weight is NaN when
+  // pooled and an error under mean-fold; a score must be finite (NaN allowed
+  // for a pooled run's folds).
   const score = async (rows, values, allowNaN) => {
     const truth = Float64Array.from(rows, (i) => dataset.y[i]);
     const w = weights && Float64Array.from(rows, (i) => weights[i]);
+    if (w && !w.some((v) => v > 0)) {
+      if (!allowNaN) throw workflowError("patworks:modelSelection:InvalidWeights", "Every test split needs positive total weight.");
+      return NaN;
+    }
     if (metric) {
-      if (w && !w.some((v) => v > 0)) return NaN;
-      return scoreResponse(truth, values, w)[metric];
+      const value = scoreResponse(truth, values, w)[metric];
+      if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw workflowError("patworks:modelSelection:InvalidScore", "Scoring must return a finite real numeric scalar.");
+      return value;
     }
     return callScore(scoringName, truth, values, w, allowNaN);
   };
@@ -8934,7 +8973,9 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
     pooledRows.push(...testIndices);
     pooledValues.push(...values);
   }
-  const pooledScore = await score(pooledRows, Float64Array.from(pooledValues), false);
+  // finalizeCVScore: the pooled score is needed (and must be finite) only when pooled.
+  const pooledScore = aggregation === "pooled" || metric ? await score(pooledRows, Float64Array.from(pooledValues), aggregation !== "pooled") : null;
+  if (aggregation === "pooled" && !Number.isFinite(pooledScore)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
   const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
   const warnings = [];
   if (dataset.groups) {
@@ -8949,7 +8990,8 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
     numSplits: design.splits.length,
     splits: frozenCopy(design.splits),
     testCounts: design.testCounts,
-    isPartition: false,
+    isPartition: design.isPartition,
+    foldIds: design.foldIds,
     scoring: metric ?? "custom",
     aggregation,
     score: aggregation === "pooled" ? pooledScore : meanScore,
@@ -8957,7 +8999,7 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
     meanScore,
     foldScores,
     rmse: metric === "rmse" && aggregation === "pooled" ? pooledScore : undefined,
-    predictions: null,
+    predictions: design.foldIds ? new Predictions(dataset.ids, pooledRows.reduce((out, i, k) => ((out[i] = pooledValues[k]), out), new Float64Array(dataset.rows)), dataset.responseName, dataset.responseUnit) : null,
     splitPredictions,
     pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
     pooledSampleIndices: pooledRows,
@@ -8995,7 +9037,7 @@ function nestedInnerDesign(o, inner, n) {
   const asFolds = (given, rows) => {
     let d;
     try {
-      d = Array.isArray(given) && given.every((v) => typeof v === "number" || typeof v === "string") ? { foldIds: Array.from(splitCodes(given, rows, "FoldIDs")) } : splitDesign(given, rows);
+      d = Array.isArray(given) && given.every((v) => typeof v === "number" || typeof v === "string") ? { foldIds: Array.from(foldIdCodes(given, rows)) } : splitDesign(given, rows);
     } catch (error) {
       throw error instanceof PatworksError && error.details?.id ? error : design("patworks:modelSelection:InvalidSplits", error?.message ?? String(error));
     }
@@ -9013,8 +9055,8 @@ function nestedInnerDesign(o, inner, n) {
   return async (train, rows, context, defaultFolds) => {
     const foldIds = sliced(inner.foldIds, rows);
     const labels = sliced(inner.labels, rows);
-    // FoldIDs alone: the folds as given (the port's foldIds).
-    if (inner.method === undefined && foldIds && !labels) return asFolds(foldIds, train.rows);
+    // FoldIDs without a Method: PATworks' default kfold, the ids as locks
+    // (0 = free, k = fold k); inner.method "predefined" takes them as folds.
     const method = inner.method === "groups" ? "group" : (inner.method ?? "kfold");
     const options = { method, seed: context.seed };
     if (inner.folds !== undefined) options.numFolds = inner.folds;
@@ -9065,8 +9107,8 @@ function plsdaPathSplits(dataset, options, names) {
   return { split: { method: "splits", numSplits: design.splits.length }, foldIds: null, design };
 }
 
-/** checkSplitGroups: no split may put one group (Groups; true for the dataset's) in training and test. */
-function checkSplitGroups(dataset, groups, splits) {
+/** checkSplitGroups: no split may put one group (Groups; true for the dataset's) in training and test; `takes` names the caller's design options. */
+function checkSplitGroups(dataset, groups, splits, takes = "foldIds or splits") {
   if (groups === undefined || groups === null || groups === false) return;
   let codes;
   if (groups === true) {
@@ -9078,7 +9120,7 @@ function checkSplitGroups(dataset, groups, splits) {
     if (s.trainIndices.some((i) => test.has(codes[i]))) {
       throw new PatworksError(
         "GROUP_LEAKAGE",
-        `Split ${k + 1} places observations from the same group in training and test. Build group folds with makeSplits(n, { method: "group", groups }) and pass them as foldIds or splits. (patworks:modelSelection:GroupLeakage)`,
+        `Split ${k + 1} places observations from the same group in training and test. Build group folds with makeSplits(n, { method: "group", groups }) and pass them as ${takes}. (patworks:modelSelection:GroupLeakage)`,
         { id: "patworks:modelSelection:GroupLeakage", split: k },
       );
     }
@@ -9263,7 +9305,7 @@ async function screenFolds(dataset, splitOptions, groups) {
     const design = await makeSplits(dataset.rows, { method: "venetian", numFolds: Math.min(5, count), groups: labels });
     plan = workflowFolds(dataset, { foldIds: design.foldIds });
   }
-  checkSplitGroups(dataset, groups, foldSplits(plan.foldIds));
+  checkSplitGroups(dataset, groups, foldSplits(plan.foldIds), "foldIds");
   return plan;
 }
 
@@ -9296,10 +9338,14 @@ function rowMetadata(metadata, sampleMetadata, n) {
   };
 }
 
-/** selectionStability's XAxis: metadata.xAxis (or XAxis), one finite number per variable; else 1..p. */
-function stabilityAxis(metadata, p) {
+/**
+ * selectionStability's XAxis: metadata.xAxis (or XAxis), one finite number
+ * per variable; else the dataset's axis (PATworks' unwrapData puts the data's
+ * axis in Metadata.XAxis), and 1..p only without one.
+ */
+function stabilityAxis(metadata, p, axis) {
   const given = metadata.xAxis ?? metadata.XAxis;
-  if (given === undefined) return Array.from({ length: p }, (_, j) => j + 1);
+  if (given === undefined) return axis && axis.length === p ? Array.from(axis) : Array.from({ length: p }, (_, j) => j + 1);
   const list = given && typeof given.length === "number" ? Array.from(given) : null;
   if (!list || list.length !== p || !list.every((v) => typeof v === "number" && Number.isFinite(v))) {
     throw workflowError("patworks:modelSelection:StabilityAxis", "XAxis must match original feature columns.");
@@ -9578,7 +9624,7 @@ export function plsPathSearch(...args) {
     const splitOptions = Object.fromEntries(SPLIT_KEYS.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
     if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
       const plan = workflowFolds(dataset, splitOptions);
-      checkSplitGroups(dataset, o.groups, foldSplits(plan.foldIds));
+      checkSplitGroups(dataset, o.groups, foldSplits(plan.foldIds), "foldIds");
     }
     const search = await gridSearch(factory, grid, dataset, {
       ...splitOptions,
@@ -17994,7 +18040,9 @@ export function selectionStability(...args) {
     const weights = rowWeights(o.weights, n);
     // Metadata and SampleMetadata (model-selection completions section).
     const meta = rowMetadata(o.metadata, o.sampleMetadata, n);
-    const xAxis = stabilityAxis(meta.metadata, p);
+    const xAxis = stabilityAxis(meta.metadata, p, dataset.axis);
+    // unwrapData: a dataset's axis is the metadata's XAxis unless one is given.
+    const contextMetadata = meta.metadata.xAxis === undefined && meta.metadata.XAxis === undefined ? Object.freeze({ ...meta.metadata, xAxis: Object.freeze(xAxis.slice()) }) : meta.metadata;
     const groupLabels = o.groups === true ? dataset.groups : o.groups === false ? null : o.groups ?? null;
     if (o.groups === true && !dataset.groups) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
     const groups = groupLabels ? selectionLabelCodes(groupLabels, n, "Groups", "patworks:modelSelection:StabilityGroups").codes : null;
@@ -18036,7 +18084,7 @@ export function selectionStability(...args) {
         seed: (seed + k) % 4294967296,
         weights: weights ? Float64Array.from(rows, (i) => weights[i]) : null,
         groups: groups ? Uint32Array.from(rows, (i) => groups[i]) : null,
-        metadata: meta.metadata,
+        metadata: contextMetadata,
         sampleMetadata: meta.slice(rows),
       };
       try {

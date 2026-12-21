@@ -383,6 +383,68 @@ console.log("makeSplits: options");
   check("gridSearch on makeSplits folds equals crossValidate on them", rel(grid.bestScore, direct.rmse) <= 1e-12 && grid.method === "foldIds");
 }
 
+console.log("review round 1: partitions scored as asked, fold numbering, inner locks, runCVFolds errors");
+{
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  const d = await pw.makeSplits(cal.rows, { numFolds: 5 });
+  check("makeSplits without numFolds reports the 5 folds drawn", (await pw.makeSplits(10, {})).numFolds === 5 && (await pw.makeSplits(10, { method: "holdout" })).numFolds === null);
+  // A partition given scoring, aggregation or weights is scored as asked (runCVFolds).
+  const plain = await pw.crossValidate(template, cal, { foldIds: d.foldIds });
+  const err = Array.from(plain.predictions.values, (v, i) => Math.abs(v - cal.y[i]));
+  const mae = err.reduce((t, v) => t + v, 0) / err.length;
+  const byFold = d.splits.map((s) => s.testIndices.reduce((t, i) => t + err[i], 0) / s.testIndices.length);
+  const w = cal.ids.map((_, i) => 1 + (i % 3));
+  const wmae = err.reduce((t, v, i) => t + w[i] * v, 0) / w.reduce((t, v) => t + v, 0);
+  const m = await pw.crossValidate(template, cal, { splits: d, scoring: "mae" });
+  const mf = await pw.crossValidate(template, cal, { splits: d, scoring: "mae", aggregation: "mean-fold" });
+  const mw = await pw.crossValidate(template, cal, { splits: d, scoring: "mae", weights: w });
+  check(
+    `a partition with scoring "mae": the MAE of its out-of-fold predictions, ${rel(m.score, mae).toExponential(2)} (limit 1e-12)`,
+    m.scoring === "mae" && rel(m.score, mae) <= 1e-12 && m.isPartition && rel(m.predictions.values[7], plain.predictions.values[7]) <= 1e-12,
+  );
+  check("... mean-fold: the mean of the split MAEs; weights: the weighted MAE", rel(mf.score, byFold.reduce((t, v) => t + v, 0) / byFold.length) <= 1e-12 && rel(mw.score, wmae) <= 1e-12);
+  // Fold numbering: fold k of a design is split k (resolveSplits: Splits order; numeric FoldIDs sorted).
+  const r = await pw.crossValidate(template, cal, { splits: d });
+  check("crossValidate({ splits }) of a partition: result.foldIds[i] = k exactly when splits[k] tests row i", same(r.foldIds, d.foldIds) && r.splits.every((s, k) => same(s.testIndices, r.foldIds.flatMap((f, i) => (f === k ? [i] : [])))));
+  const sorted = await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), cal, { foldIds: cal.ids.map((_, i) => (i < 20 ? 7 : 3)) });
+  check("numeric foldIds coded by sorted value: fold 0 holds the rows with id 3", same(sorted.foldIds.slice(0, 21), [...Array(20).fill(1), 0]));
+  const cls = pw.datasets.withClasses(cal, cal.ids.map((_, i) => ((i * 7) % 3 === 0 ? "a" : "b")));
+  const design = await pw.makeSplits(cls, { method: "stratified", labels: true, numFolds: 4, seed: 11 });
+  const engine = await pw.plsdaPathSearch([[]], [1, 2], cls, { splits: design });
+  const callback = await pw.plsdaPathSearch([[]], [1, 2], cls, { splits: design, scoring: (t, p) => pw.balancedAccuracy(t, p), direction: "maximize" });
+  check("plsdaPathSearch({ splits }): the same fold order on the engine and refit routes", engine.results.every((row, k) => row.foldScores.every((v, f) => Math.abs(v - callback.results[k].foldScores[f]) <= 1e-12)));
+  const one = await thrown(() => pw.crossValidate(template, cal, { foldIds: cal.ids.map(() => 1) }));
+  check("foldIds with one fold: patworks:modelSelection:InvalidFolds", one?.details?.id === "patworks:modelSelection:InvalidFolds", one?.message);
+  const amb = await thrown(() => pw.crossValidate(template, cal, { splits: d, foldIds: d.foldIds }));
+  check("splits with foldIds: patworks:modelSelection:AmbiguousSplits", amb?.details?.id === "patworks:modelSelection:AmbiguousSplits", amb?.message);
+  const clsWeights = await thrown(() => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), cls, { splits: design, weights: w }));
+  check("a classifier partition with weights: INVALID_OPTION (not dropped)", clsWeights?.code === "INVALID_OPTION");
+  // runCVFolds' scoreFold errors in the split loop.
+  const hold = await pw.makeSplits(cal.rows, { method: "holdout", numRepeats: 2 });
+  const zero = cal.ids.map((_, i) => (hold.splits[0].testIndices.includes(i) ? 0 : 1));
+  const zw = await thrown(() => pw.crossValidate(template, cal, { splits: hold, weights: zero, aggregation: "mean-fold" }));
+  check("mean-fold with a split of zero weight: patworks:modelSelection:InvalidWeights", zw?.details?.id === "patworks:modelSelection:InvalidWeights", zw?.message);
+  // r2 of one test row is undefined (PATworks' evaluate: NaN for fewer than two samples; a constant truth gives 0).
+  const all = [...Array(cal.rows).keys()];
+  const single = [{ trainIndices: all.slice(1), testIndices: [0] }, { trainIndices: all.slice(4), testIndices: [1, 2, 3] }];
+  const r2 = await thrown(() => pw.crossValidate(template, cal, { splits: single, scoring: "r2", aggregation: "mean-fold" }));
+  check("mean-fold r2 of a one-row split: patworks:modelSelection:InvalidScore", r2?.details?.id === "patworks:modelSelection:InvalidScore", r2?.message);
+  // nestedValidate: inner.foldIds without a method are kfold locks (buildInnerSplits' default).
+  const search = (train, inner) => pw.gridSearch(() => pw.pipeline(pw.pls({ components: 1 })), [{}], train, inner);
+  const locks = cal.ids.map((_, i) => (i < 6 ? (i % 2) + 1 : 0));
+  const bare = await pw.nestedValidate(search, cal, { method: "venetian", folds: 3, inner: { foldIds: locks } });
+  const kfold = await pw.nestedValidate(search, cal, { method: "venetian", folds: 3, inner: { method: "kfold", foldIds: locks } });
+  const asFolds = bare.outerFolds.some((f) => f.innerFoldIds.every((v) => v <= 1));
+  check("inner.foldIds alone: locks on PATworks' default kfold, not fixed folds", same(bare.outerFolds.map((f) => f.innerFoldIds), kfold.outerFolds.map((f) => f.innerFoldIds)) && !asFolds);
+  // selectionStability: the dataset's axis by default (unwrapData's XAxis).
+  let seen = null;
+  const st = await pw.selectionStability((train, context) => ((seen = context.metadata.xAxis), [0, 1]), cal, { numResamples: 2 });
+  check("selectionStability without metadata.xAxis: xAxis is the dataset's axis, in context.metadata too", same(st.xAxis, Array.from(cal.axis)) && same(Array.from(seen), Array.from(cal.axis)));
+  // screenPLS's leakage message names only what screenPLS takes.
+  const leak = await thrown(() => pw.screenPLS({ prep: [null] }, [2], cal, { groups: cal.ids.map((_, i) => Math.floor(i / 3)), method: "venetian", folds: 5 }));
+  check("screenPLS GROUP_LEAKAGE names foldIds, not splits", leak?.code === "GROUP_LEAKAGE" && /as foldIds\./.test(leak.message) && !/splits\./.test(leak.message), leak?.message);
+}
+
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall model-selection completion checks passed");
 process.exit(failures ? 1 : 0);

@@ -4236,9 +4236,10 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   `numRepeats`, `foldIds` ("predefined": any labels; otherwise 0 = free,
   k = lock the row in fold k, 1-based as PATworks), `blockSize`,
   `testFraction`, `initialTrainSize`, `testSize`, `gap`. It returns
-  `{ splits: [{ trainIndices, testIndices, gapIndices?, repeat?, fold? }],
-  testCounts, isPartition, foldIds }` with 0-based rows, folds and repeats
-  (`foldIds` only for a partition). Every check and identifier of
+  `{ numFolds, splits: [{ trainIndices, testIndices, gapIndices?, repeat?,
+  fold? }], testCounts, isPartition, foldIds }` with 0-based rows, folds
+  and repeats (`numFolds` the folds drawn per repeat, null for a holdout;
+  `foldIds` only for a partition, fold k = split k). Every check and identifier of
   makeSplits.m is kept (`INVALID_SPLIT` with `details.id`:
   `InvalidSplitSettings`, `InsufficientClasses`, `ConflictingFolds`,
   `InvalidGroupTimeOrder`, `InvalidSplits`). makeSplits draws only
@@ -4246,18 +4247,26 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   the shuffled designs are PATworks' own (not just its algorithm).
 - `foldIds` is now a split option of `crossValidate`, `gridSearch`,
   `nestedValidate` (outer and inner), `permutationTest`'s `cv`, `screenPLS`,
-  `plsPathSearch` and `plsdaPathSearch`: one fold label per row (any
-  labels, numbered by first appearance as PATworks' FoldIDs), or a
-  makeSplits partition; with other split options it is refused.
+  `plsPathSearch` and `plsdaPathSearch`: one fold per row, coded as
+  resolveSplits codes PATworks' FoldIDs (whole numbers by sorted value, so
+  a makeSplits partition's fold k is fold k and split k; text by first
+  appearance), or a makeSplits partition; fewer than two folds is
+  `InvalidFolds`, and with other split options it is refused
+  (`AmbiguousSplits` next to `splits`).
   `crossValidate(template, dataset, { splits })` takes any design: a
-  partition runs as its fold ids (every template kind); any other
+  partition runs as its fold ids (every template kind; a regression
+  pipeline's partition with `scoring`, `aggregation` or `weights` runs
+  through the split loop, so it is scored as asked); any other
   (holdout, repeats, time windows, partial masks) refits a regression
   pipeline on each split's training rows and predicts its test rows, as
   runCVFolds does, with `scoring` (a regression metric or a function),
   `aggregation` and `weights`: `score`, `pooledScore` (all held-out
   appearances in split order), `meanScore`, `foldScores`,
   `splitPredictions`, `pooledPredictions`, `testCounts`, `isPartition`,
-  and no `predictions` (PATworks' empty OutOfFoldPredictions).
+  and no `predictions` (PATworks' empty OutOfFoldPredictions) unless a
+  partition. As runCVFolds, a split with no positive weight is
+  `InvalidWeights` under "mean-fold", and a non-finite score
+  `InvalidScore`.
 - `plsPathSearch(candidates, components, dataset, options)` ports
   `modelSelection.plsPathSearch` on gridSearch (one PLS fit per fold and
   recipe gives every count): recipes are step lists, `scoring`,
@@ -4269,7 +4278,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
 - `nestedValidate`: `innerSplits(train, context)` (InnerSplitsFcn) returns
   a makeSplits result, a list of splits or fold ids over the training rows;
   `inner.labels` / `inner.foldIds` are given for every original row and
-  sliced to each outer training set, and an inner design with them (or a
+  sliced to each outer training set (`inner.foldIds` without a method are
+  locks on PATworks' default kfold, 0 = free and k = fold k; `method:
+  "predefined"` takes them as the folds), and an inner design with them (or a
   makeSplits-only method such as "stratified") is made by makeSplits with
   the training rows' groups and the outer fold's seed, as PATworks'
   buildInnerSplits. The port's searches take fold ids, so inner designs must
@@ -4293,7 +4304,8 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   labelled by its steps' labels joined with "+".
 - `selectionStability(..., { metadata, sampleMetadata })`: `metadata` goes
   to every selector call (`context.metadata`; its `xAxis` is checked and
-  returned as `xAxis`), `sampleMetadata` fields (one entry per row) are
+  returned as `xAxis`, and without one the dataset's axis is both, as
+  unwrapData's XAxis), `sampleMetadata` fields (one entry per row) are
   sliced to each subset (`context.sampleMetadata`); the ids of
   sliceMetadata (`MetadataOverlap`, `SampleMetadataSize`, `StabilityAxis`).
 - `summarizeWorkflow(fitted, calibration, options)` ports
@@ -6247,7 +6259,9 @@ identifiers. Indices and fold numbers are 0-based.
 - **Model-selection completions** (`pw.makeSplits` and the rest of the
   model-selection section):
   - Rows, folds and repeats of `makeSplits` are 0-based; partial `foldIds`
-    locks keep PATworks' 1-based fold numbers (0 = free).
+    locks keep PATworks' 1-based fold numbers (0 = free). The `foldIds`
+    split option of crossValidate and the searches takes whole numbers from
+    0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - The searches take fold ids, so designs that are not partitions
     (holdout, repeats, time windows) are taken by `crossValidate({ splits })`
     of regression pipelines and by `plsdaPathSearch({ splits })` only;

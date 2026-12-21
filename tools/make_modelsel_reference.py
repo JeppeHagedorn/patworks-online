@@ -210,6 +210,12 @@ def main():
         ("holdout, 3 repeats, text labels", 20, {"method": "holdout", "labels": ["low"] * 10 + ["high"] * 10, "testFraction": 0.2, "numRepeats": 3}, holdout(20, 0.2, labels=np.array(["low"] * 10 + ["high"] * 10), repeats=3)),
         ("holdout of groups, 4 repeats", 27, {"method": "holdout", "groups": groups27.tolist(), "testFraction": 0.5, "numRepeats": 4}, holdout(27, 0.5, groups=groups27, repeats=4)),
         ("holdout 40 rows, seed 7", 40, {"method": "holdout", "seed": 7, "testFraction": 0.25}, holdout(40, 0.25, seed=7)),
+        # MATLAB's round of a half (2.5 -> 3, 3.5 -> 4 per class), not floor.
+        ("holdout 10 rows, 0.25 (round 2.5)", 10, {"method": "holdout", "testFraction": 0.25}, holdout(10, 0.25)),
+        ("holdout 14 rows, 2 classes, 0.5 (round 3.5)", 14, {"method": "holdout", "testFraction": 0.5, "labels": ["a"] * 7 + ["b"] * 7}, holdout(14, 0.5, labels=np.array(["a"] * 7 + ["b"] * 7))),
+        # applyLocks repairs an empty fold from the LAST free unit of a largest fold.
+        ("venetian 8 rows, locks empty fold 3", 8, {"method": "venetian", "numFolds": 3, "foldIds": [0, 0, 1, 0, 0, 1, 0, 0]}, venetian_locked(8, 3, None, np.zeros(8, dtype=int), [0, 0, 1, 0, 0, 1, 0, 0])),
+        ("venetian 12 rows, 2 classes, locks empty a class's fold 2", 12, {"method": "venetian", "numFolds": 3, "labels": ["a", "b"] * 6, "foldIds": [0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0]}, venetian_locked(12, 3, None, np.array(["a", "b"] * 6), [0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0])),
     ]
     for name, n, options, splits in cases:
         out["designs"].append({"name": name, "n": n, "options": options, "splits": splits})
