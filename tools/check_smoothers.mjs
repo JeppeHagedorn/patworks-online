@@ -452,8 +452,16 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
       cvDa.error?.message ?? fittedCv?.error?.message,
     );
   }
+  // Wave 8 (model-selection completions): plsdaPathSearch refits smoother candidates on every fold.
   const pathDa = await outcome(() => pw.plsdaPathSearch([[pw.snv()], [pw.snipBaseline({ maxHalfWidth: 40 })]], [1, 2], classed, { folds: 5 }));
-  check("plsdaPathSearch with SNIPBaseline: INVALID_STEP saying it is not supported there yet", pathDa.error?.code === "INVALID_STEP" && /^plsdaPathSearch does not take SNIPBaseline yet/.test(pathDa.error.message), pathDa.error?.message);
+  const snvOnly = await outcome(() => pw.plsdaPathSearch([[pw.snv()]], [1, 2], classed, { folds: 5 }));
+  const snipCv = await outcome(() => pw.crossValidate(pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.plsda({ components: 2 })), classed, { folds: 5 }));
+  check(
+    "plsdaPathSearch with SNIPBaseline: refitted per fold, its rows = crossValidate of the plsda() pipeline, the SNV rows = the engine's path search",
+    Boolean(pathDa.value && snvOnly.value && snipCv.value) &&
+      [0, 1].every((a) => Math.abs(pathDa.value.results[2 + a].selectionScore - snipCv.value.curve.balancedAccuracy[a]) <= 1e-12 && Math.abs(pathDa.value.results[a].selectionScore - snvOnly.value.results[a].selectionScore) <= 1e-12),
+    pathDa.error?.message ?? snipCv.error?.message,
+  );
   // Review round 2: EISC (without constituentSpectra) and OPLEC learn from a numeric response; a plsda() pipeline has class labels.
   for (const [name, make] of [["EISC", () => pw.eisc()], ["OPLEC", () => pw.oplec()]]) {
     for (const [what, d] of [["with reference values", classed], ["without", new pw.Dataset({ ...cal, y: new Float64Array(cal.rows).fill(NaN), classes: classed.classes })]]) {

@@ -139,7 +139,9 @@ for (const c of patworks.pipelines) {
   }
   const steps = c.steps.map(stepOf);
   const template = pw.pipeline(...steps, pw.pls({ components: c.components }));
-  const run = await outcome(() => (c.imputed ? pw.imputedCrossValidate(template, data, c.split) : pw.crossValidate(template, data, c.split)));
+  // The split options only: c.split.foldIds is the design they must give (foldIds and split options together are refused, AmbiguousSplits).
+  const { foldIds: _wanted, ...split } = c.split;
+  const run = await outcome(() => (c.imputed ? pw.imputedCrossValidate(template, data, split) : pw.crossValidate(template, data, split)));
   if (run.error) {
     check(c.name, false, shown(run.error));
     continue;

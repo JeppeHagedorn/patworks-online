@@ -10,6 +10,7 @@
 //! | [`pls2`]  | `PLS.m` for q >= 1 responses, IKPLS algorithms 1 and 2      |
 //! | [`pca`]   | `+patworks/+decomposition/PCA.m` (Solver="full")            |
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
+//! | [`split_designs`] | every `makeSplits.m` design (Groups, Labels, FoldIDs, holdout, time), MATLAB's stream |
 //! | [`selection`]| `+patworks/+modelSelection/selectSamples.m`              |
 //! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"` (PLS1, PCR, MLR) |
 //! | [`metrics`]| `+patworks/+metrics/{evaluate,definition}.m` (regression)  |
@@ -160,6 +161,7 @@ pub mod sort;
 pub mod specfun;
 pub mod spectral_distance;
 pub mod spectral_precision;
+pub mod split_designs;
 pub mod splits;
 pub mod stability;
 pub mod supervised_pipeline;

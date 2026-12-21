@@ -2150,8 +2150,8 @@ steps do, so `gridSearch`, `nestedValidate`, `permutationTest` and
 `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()`
 pipelines take them; a `plsda()` pipeline fits, predicts and
 cross-validates with them (its `crossValidate` then refits every training
-fold, one PLS-DA fit per component count), `plsdaPathSearch` refuses them
-for now (`INVALID_STEP`), and the classifier pipelines' `fit` refuses EISC without
+fold, one PLS-DA fit per component count), `plsdaPathSearch` refits them
+on every fold (model-selection completions), and the classifier pipelines' `fit` refuses EISC without
 `constituentSpectra` and OPLEC, which need a numeric response.
 `bootstrapPLS` and `bootstrapPCA` refit them on every replicate (see
 "Uncertainty and filter completions"). Where only
@@ -4423,6 +4423,159 @@ mode, Stop, a worker that cannot load, a study opened during a run, the
 stale and pending marking (also after a fit that fails), the window buttons' labels, and that *Use this window* and *Apply*
 give the model and tiles the card promised.
 
+<!-- ---- wave 8: model-selection completions -->
+## Model selection, part 2: every split design, path searches, nested designs, workflow summary
+
+The rest of PATworks' model-selection pieces: `makeSplits` with every
+design, those designs in `crossValidate` and the searches, `plsPathSearch`,
+and the remaining options of `nestedValidate`, `plsdaPathSearch`,
+`screenPLS`, `screeningPlan` and `selectionStability`, and
+`summarizeWorkflow`:
+
+```js
+// PATworks' designs on MATLAB's mt19937ar stream: the folds PATworks draws.
+const strat = await pw.makeSplits(cls, { method: "stratified", labels: true, numFolds: 5, seed: 2300 });
+await pw.crossValidate(template, cls, { foldIds: strat.foldIds });          // a partition: fold ids
+const time = await pw.makeSplits(cal.rows, { method: "time", numFolds: 3 });
+const fwd = await pw.crossValidate(template, cal, { splits: time });        // any design: refit per split
+fwd.pooledScore; fwd.foldScores; fwd.testCounts; fwd.isPartition;           // false: no out-of-fold column
+
+// Several recipes x component counts; the fewest components within 0.1 of the best RMSECV.
+const path = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { method: "venetian", folds: 5, scoreTolerance: 0.1 });
+path.bestNumComponents; path.optimalNumComponents; path.bestEstimator;
+
+// nestedValidate with an inner design of your own, or class-wise inner blinds.
+await pw.nestedValidate(search, cal, { folds: 4, innerSplits: (train) => pw.makeSplits(train.rows, { method: "contiguous", numFolds: 3 }) });
+await pw.nestedValidate(search, cal, { folds: 4, inner: { method: "venetian", folds: 2, labels } });
+
+// One machine-readable summary of a fitted model and its checks.
+const { summary, json } = await pw.summarizeWorkflow(fitted, cal, { test, crossValidation: cv });
+summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialAssaySuspects
+```
+
+- `makeSplits(n | dataset, options)` ports `modelSelection.makeSplits`
+  (Rust `split_designs`): `method` "kfold" (default; "random" the same),
+  "group", "stratified", "venetian", "contiguous", "loo", "predefined",
+  "holdout", "time", "group-time"; `numFolds` (5), `seed` (2300), `groups`,
+  `labels` (or `classes`; `true` takes a dataset's groups or classes),
+  `numRepeats`, `foldIds` ("predefined": any labels; otherwise 0 = free,
+  k = lock the row in fold k, 1-based as PATworks), `blockSize`,
+  `testFraction`, `initialTrainSize`, `testSize`, `gap`. It returns
+  `{ numFolds, splits: [{ trainIndices, testIndices, gapIndices?, repeat?,
+  fold? }], testCounts, isPartition, foldIds }` with 0-based rows, folds
+  and repeats (`numFolds` the folds drawn per repeat, null for a holdout;
+  `foldIds` only for a partition, fold k = split k). Every check and identifier of
+  makeSplits.m is kept (`INVALID_SPLIT` with `details.id`:
+  `InvalidSplitSettings`, `InsufficientClasses`, `ConflictingFolds`,
+  `InvalidGroupTimeOrder`, `InvalidSplits`). makeSplits draws only
+  `randperm(stream, n)` of whole unit lists, which the port reproduces, so
+  the shuffled designs are PATworks' own (not just its algorithm).
+- `foldIds` is now a split option of `crossValidate`, `gridSearch`,
+  `nestedValidate` (outer and inner), `permutationTest`'s `cv`, `screenPLS`,
+  `plsPathSearch` and `plsdaPathSearch`: one fold per row, coded as
+  resolveSplits codes PATworks' FoldIDs (whole numbers by sorted value, so
+  a makeSplits partition's fold k is fold k and split k; text by first
+  appearance), or a makeSplits partition; fewer than two folds is
+  `InvalidFolds`, and with other split options it is refused
+  (`AmbiguousSplits` next to `splits`).
+  `crossValidate(template, dataset, { splits })` takes any design: a
+  partition runs as its fold ids (every template kind), with
+  crossValidate's usual result (pooled RMSE; with `scoring: "rmse"` spelled
+  out it adds `score`, `pooledScore`, `meanScore` and `foldScores`); a
+  regression pipeline's partition with another metric, a callback,
+  `aggregation: "mean-fold"` or `weights` runs through the split loop, so
+  it is scored as asked, and returns the split-loop result below (no
+  `rmsecv` / `rmsec` curve); any other design (holdout, repeats, time
+  windows, partial masks) refits a regression pipeline (`cls()` and
+  `pacls()` included: one value per row) on each split's training rows and
+  predicts its test rows, as
+  runCVFolds does, with `scoring` (a regression metric or a function),
+  `aggregation` and `weights`: `score`, `pooledScore` (all held-out
+  appearances in split order), `meanScore`, `foldScores`,
+  `splitPredictions`, `pooledPredictions`, `testCounts`, `isPartition`,
+  and no `predictions` (PATworks' empty OutOfFoldPredictions) unless a
+  partition. As runCVFolds, a split with no positive weight is
+  `InvalidWeights` under "mean-fold", and a non-finite score
+  `InvalidScore`.
+- `plsPathSearch(candidates, components, dataset, options)` ports
+  `modelSelection.plsPathSearch` on gridSearch (one PLS fit per fold and
+  recipe gives every count): recipes are step lists, `scoring`,
+  `direction`, `aggregation`, `scoreTolerance` (absolute: the fewest
+  components within it of the best, then the best of those), `modelOptions`
+  ({ scale }), `refit`, `errorAction`, `groups` (`GROUP_LEAKAGE` if a fold
+  splits one), `weights`. Results are recipe-major; `optimal*` is the best
+  row, `best*` the choice.
+- `nestedValidate`: `innerSplits(train, context)` (InnerSplitsFcn) returns
+  a makeSplits result, a list of splits or fold ids (an Array or a typed
+  array) over the training rows;
+  `inner.labels` / `inner.foldIds` are given for every original row and
+  sliced to each outer training set (`inner.foldIds` without a method are
+  locks on PATworks' default kfold, 0 = free and k = fold k; `method:
+  "predefined"` takes them as the folds), and an inner design with them (or a
+  makeSplits-only method such as "stratified") is made by makeSplits with
+  the training rows' groups and the outer fold's seed, as PATworks'
+  buildInnerSplits. The port's searches take fold ids, so inner designs must
+  be partitions (`NESTED_INNER_DESIGN` otherwise); `inner.groups` is refused
+  as in PATworks.
+- `plsdaPathSearch`: `scoring` may be a function `(truth, predicted[,
+  weights])` with an explicit `direction`; `foldIds` and `splits` (any
+  design: stratified, partial or repeated, with `testCounts`,
+  `bestSplitPredictions` and no `bestPredictions` when not a partition);
+  `groups` checks every split (`GROUP_LEAKAGE`); smoother candidates
+  (`gaussianSmoother`, `lowessSmoother`, ...) are refitted on each split.
+  These run the candidates through `fitPreprocessing` and one PLS-DA fit per
+  count; plain candidates with a metric name keep the engine's path search.
+  Selector and orthogonal-filter candidates stay refused
+  (`UNSUPPORTED_PIPELINE`): PATworks' selectors refuse class labels.
+- `screenPLS(..., { groups })`: without split options the folds are
+  venetian over whole groups, min(5, groups) of them (runScreen's default);
+  with them a fold that splits a group is `GROUP_LEAKAGE`. `foldIds` is
+  taken too. `pw.stepChain(a, b, ...)` is several steps as one stage
+  option of screeningPlan and screenPLS (PATworks: a Pipeline in a stage),
+  labelled by its steps' labels joined with "+".
+- `selectionStability(..., { metadata, sampleMetadata })`: `metadata` goes
+  to every selector call (`context.metadata`; its `xAxis` is checked and
+  returned as `xAxis`, and without one the dataset's axis is both, as
+  unwrapData's XAxis), `sampleMetadata` fields (one entry per row) are
+  sliced to each subset (`context.sampleMetadata`); the ids of
+  sliceMetadata (`MetadataOverlap`, `SampleMetadataSize`, `StabilityAxis`).
+- `summarizeWorkflow(fitted, calibration, options)` ports
+  `diagnostics.summarizeWorkflow` for fitted pls/pcr/mlr and plsda()
+  pipelines: `test`, `crossValidation` (a crossValidate result), `groups`,
+  `confidence`, `responseUnits`, `axisUnits`, `prettyJSON`. It returns
+  `{ summary, json }`: the model (steps with roles, components, maximum
+  stable components, feature counts, PCR's explained variance), the data,
+  calibration / cross-validation / test metrics (RMSE, MAE, R², bias, SEP,
+  Syx, slope, intercept, RPD; accuracy and balanced accuracy for PLS-DA),
+  the outlier triage of a pls() model (from `fitted.sampleDiagnostics`, the
+  same kernel PATworks' outlierTriage uses) and the warnings with PATworks'
+  codes, severities and remediations.
+
+Checked against two references (`tools/check_modelsel.mjs`, 147 checks;
+`tests/modelsel_reference.rs`): the cases of PATworks' tests
+(`tools/extract_modelsel_fixtures.py`: SplitsTest, ChemometricCVTest,
+Release013SelectionTest, DemoNumbersTest, PLSDAPathSearchTest,
+ScreeningPlanTest, SummarizeWorkflowTest: 22 error identifiers, 9 exact
+designs, 10 structural properties of the shuffled designs, 14 workflow
+cases), among them the folds and RMSEs of PATworks' cross-validation demo
+(class-wise blinds over specimens with a lock, and group-time windows:
+pooled RMSE 0.012053027260354426, mean fold 0.012505762208828056, forward
+0.013588761259876368, matched to 10⁻⁹ relative, PATworks' own tolerance);
+and an independent NumPy / ikpls recomputation
+(`tools/make_modelsel_reference.py`): 11 shuffled designs on NumPy's
+`RandomState` (MATLAB's `mt19937ar`) with randperm as a stable argsort,
+equal split for split; crossValidate of holdout, repeated and stratified
+designs on beer, and the path search with a tolerance, to 10⁻⁹ relative.
+The new routes agree with the old ones to 10⁻¹²: a plsdaPathSearch scoring
+callback with the named metric (weighted and not, pooled and mean-fold), a
+smoother candidate with crossValidate of its plsda() pipeline, a stepChain
+option with crossValidate of its steps, gridSearch on makeSplits folds with
+crossValidate on them, and summarizeWorkflow's triage with
+sampleDiagnostics. The check runs in about 1 s. The extras module
+grew by 23 kB (8 kB gzipped).
+
+<!-- ---- end wave 8 modelsel -->
+
 ## Prediction intervals, limit of detection, bootstrap and paired comparison
 
 PATworks' prediction-uncertainty and model-comparison tools
@@ -5635,7 +5788,9 @@ identifiers. Indices and fold numbers are 0-based.
 
 - **Shuffled k-fold gives different folds for the same seed.** The assignment
   algorithm is PATworks', but the random numbers are not MATLAB's `mt19937ar`
-  stream. The deterministic designs match exactly.
+  stream. The deterministic designs match exactly. (This is the split option
+  `method: "kfold"` of crossValidate and the searches; `pw.makeSplits` draws
+  PATworks' own designs, and its folds go in as `foldIds`.)
 - **PCA beyond the numerical rank returns zero loadings**, where LAPACK
   returns an arbitrary orthonormal vector. PATworks already excludes such
   components from T².
@@ -6514,6 +6669,33 @@ identifiers. Indices and fold numbers are 0-based.
     (`ZeroNormalizationScale`, `InvalidDilution`, `UnseenGroup`,
     `AllMissingRow`) name its row.
 <!-- ---- end wave 7 scalers -->
+<!-- ---- wave 8: model-selection completions -->
+- **Model-selection completions** (`pw.makeSplits` and the rest of the
+  model-selection section):
+  - Rows, folds and repeats of `makeSplits` are 0-based; partial `foldIds`
+    locks keep PATworks' 1-based fold numbers (0 = free). The `foldIds`
+    split option of crossValidate and the searches takes whole numbers from
+    0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
+  - The searches take fold ids, so designs that are not partitions
+    (holdout, repeats, time windows) are taken by `crossValidate({ splits })`
+    of regression pipelines (cls and pacls included) and by `plsdaPathSearch({ splits })` only;
+    `gridSearch`, `plsPathSearch`, `screenPLS`, `nestedValidate` (outer
+    and inner) and `pairedModelComparison` refuse them. `screenPLS` has no
+    repeated designs.
+  - `crossValidate` has no `groups` refusal (it warns, as before), no
+    Metadata, ReturnModels or per-fold seeds; `plsdaPathSearch`,
+    `plsPathSearch`, `screenPLS` and `nestedValidate` no Metadata.
+  - `plsdaPathSearch` with a callback, a design that is not a partition or a
+    smoother candidate fits one PLS-DA model per count and split (PATworks:
+    one per split with the largest count; the components are nested, so the
+    labels are the same).
+  - `pw.stepChain` stands for PATworks' Pipeline of steps as a stage
+    option (the port's pipelines end with a model).
+  - `summarizeWorkflow` covers pls/pcr/mlr and plsda() pipelines, reports
+    PCR's explained variance only, gives rows as 0-based positions and ids
+    (PATworks: 1-based rows), names the toolbox as the port, and returns
+    `{ summary, json }` (PATworks: `[S, JSON]`).
+<!-- ---- end wave 8 modelsel -->
 
 ## Reference data
 

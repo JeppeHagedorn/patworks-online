@@ -2250,6 +2250,62 @@ export function mixtureMetrics(truth, prediction, rows, cols) {
 }
 
 /**
+ * `makeSplits(n, ...)`. `num_folds` 0 = not given; `initial_train_size`
+ * and `test_size` NaN = not given; empty arrays = not given. Returns
+ * `{ splits: [{ train, test, gap?, repeat?, fold? }], testCounts }`
+ * (0-based rows).
+ * @param {number} n
+ * @param {string} method
+ * @param {number} num_folds
+ * @param {number} block_size
+ * @param {number} seed
+ * @param {number} test_fraction
+ * @param {number} num_repeats
+ * @param {number} initial_train_size
+ * @param {number} test_size
+ * @param {number} gap
+ * @param {Uint32Array} groups
+ * @param {Uint32Array} labels
+ * @param {Uint32Array} fold_codes
+ * @param {Float64Array} fold_locks
+ * @returns {string}
+ */
+export function makeSplitDesigns(n, method, num_folds, block_size, seed, test_fraction, num_repeats, initial_train_size, test_size, gap, groups, labels, fold_codes, fold_locks) {
+    let deferred7_0;
+    let deferred7_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(method, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArray32ToWasm0(labels, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passArray32ToWasm0(fold_codes, wasm.__wbindgen_export_1);
+        const len3 = WASM_VECTOR_LEN;
+        const ptr4 = passArrayF64ToWasm0(fold_locks, wasm.__wbindgen_export_1);
+        const len4 = WASM_VECTOR_LEN;
+        wasm.makeSplitDesigns(retptr, n, ptr0, len0, num_folds, block_size, seed, test_fraction, num_repeats, initial_train_size, test_size, gap, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr6 = r0;
+        var len6 = r1;
+        if (r3) {
+            ptr6 = 0; len6 = 0;
+            throw takeObject(r2);
+        }
+        deferred7_0 = ptr6;
+        deferred7_1 = len6;
+        return getStringFromWasm0(ptr6, len6);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export_0(deferred7_0, deferred7_1, 1);
+    }
+}
+
+/**
  * 1 for every scan the study uses (no exclusion reason), 0 otherwise.
  * @param {Float64Array} x
  * @param {number} rows

@@ -122,6 +122,10 @@ jobs:
       - name: Inverse transforms, GroupCenter / FittedImputer / VIP / SR steps against their references
         run: node tools/check_prep.mjs
       # ---- end wave 8 preprocessing completions
+      # ---- wave 8: model-selection completions
+      - name: makeSplits designs, crossValidate of any design, path searches, nested inner designs and summarizeWorkflow against their references
+        run: node tools/check_modelsel.mjs
+      # ---- end wave 8 modelsel
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API
