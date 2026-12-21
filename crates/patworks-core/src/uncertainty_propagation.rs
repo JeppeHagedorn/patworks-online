@@ -148,7 +148,8 @@ impl Propagation {
         } else {
             (Mat::zeros(n, p), Mat::zeros(n, p))
         };
-        let grid: Vec<f64> = if p == 1 { vec![-1.0] } else { (0..p).map(|j| -1.0 + 2.0 * j as f64 / (p - 1) as f64).collect() };
+        // MATLAB's linspace(-1, 1, 1) is 1.
+        let grid: Vec<f64> = if p == 1 { vec![1.0] } else { (0..p).map(|j| -1.0 + 2.0 * j as f64 / (p - 1) as f64).collect() };
         let all = Spec { noise: options.noise_sd.clone(), shift: options.shift_sd, offset: options.offset_sd, slope: options.slope_sd, mult: options.mult_sd };
         let zero = Spec { noise: vec![0.0], shift: 0.0, offset: 0.0, slope: 0.0, mult: 0.0 };
         let b = options.num_simulations;
