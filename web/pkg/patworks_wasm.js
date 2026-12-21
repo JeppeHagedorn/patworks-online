@@ -2296,6 +2296,28 @@ export class PlsModel {
         }
     }
     /**
+     * The model `state()` describes, the same bit for bit.
+     * @param {Float64Array} state
+     * @returns {PlsModel}
+     */
+    static fromState(state) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(state, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.plsmodel_fromState(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return PlsModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Selectivity ratio of every variable on the rows `x` (normally the
      * calibration rows the model was fitted on), centred on their own
      * column means when `center`, with the variables above `threshold`.

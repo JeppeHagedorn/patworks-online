@@ -110,7 +110,8 @@ impl<'a> Reader<'a> {
     }
 }
 
-#[cfg(feature = "start")]
+// Both modules (wave 8): the extras module fits PLS with the other
+// algorithms and the start module rebuilds the model from this state.
 #[wasm_bindgen]
 impl PlsModel {
     /// The fitted model as numbers, for `fromState` in another module.
@@ -156,7 +157,6 @@ impl PlsModel {
     }
 }
 
-#[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl PlsModel {
     /// The model `state()` describes, the same bit for bit.

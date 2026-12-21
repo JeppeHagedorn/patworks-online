@@ -33,6 +33,16 @@ enum Inner {
 #[wasm_bindgen]
 pub struct RegressorModel(Inner);
 
+impl RegressorModel {
+    /// The KernelPLS model, for its sampleDiagnostics (wave 8, models.rs).
+    pub(crate) fn kernel_pls(&self) -> Option<&KernelPls> {
+        match &self.0 {
+            Inner::Kernel(m) => Some(m),
+            _ => None,
+        }
+    }
+}
+
 fn shaped(x: &[f64], rows: usize, cols: usize) -> Result<Mat, JsError> {
     Mat::new(rows, cols, x.to_vec()).map_err(js_error)
 }

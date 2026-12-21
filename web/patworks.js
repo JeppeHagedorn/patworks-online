@@ -1054,13 +1054,15 @@ export function snv() {
 export function pls(options = {}) {
   // center: true is accepted (it is what pls() records), so that a step
   // from describe() or a recipe round-trips through pls().
-  onlyOptions("pls()", options, ["components", "scale", "center"], ["scale", "center"]);
+  onlyOptions("pls()", options, ["components", "scale", "center", "algorithm"], ["scale", "center"]);
   const { components, scale = false, center = true } = options;
   if (center !== true) throw new PatworksError("INVALID_OPTION", "PLS is always mean-centred: center must be true.");
   if (!Number.isInteger(components) || components < 1) {
     throw new PatworksError("INVALID_OPTION", "pls() needs a whole number of components, at least 1.");
   }
-  return Object.freeze({ op: "pls1", version: 1, components, center: true, scale });
+  // wave 8: PATworks' Algorithm (see the model completions section); "ikpls1" is the default and is not recorded.
+  const algorithm = options.algorithm === undefined ? "ikpls1" : plsAlgorithmName(options.algorithm);
+  return Object.freeze({ op: "pls1", version: 1, components, center: true, scale, ...(algorithm === "ikpls1" ? {} : { algorithm }) });
 }
 
 /** A value as an error message shows it: strings quoted, so "1" is not 1. */
@@ -1152,7 +1154,7 @@ const MODELS = {
   pls1: {
     name: "pls()",
     engine: "pls",
-    fit: (m, X, y, rows, cols) => engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale),
+    fit: (m, X, y, rows, cols) => (m.algorithm ? fitPlsAlgorithm(m, X, y, rows, cols) : engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale)),
   },
   pcr: {
     name: "pcr()",
@@ -2485,7 +2487,8 @@ class Pipeline {
       }
       return new FittedPipeline(this.steps, model, dataset, prepared);
     };
-    return runsInExtras(this.steps.slice(0, -1)) ? viaExtras(run, this, args) : run.apply(this, args);
+    // pls({ algorithm }) other than ikpls1 is fitted in the extras module (wave 8).
+    return runsInExtras(this.steps.slice(0, -1)) || this.steps[this.steps.length - 1].algorithm ? viaExtras(run, this, args) : run.apply(this, args);
   }
 
   /** The steps with every parameter resolved, for a recipe. */
@@ -16541,6 +16544,592 @@ class FittedEnsemble {
 }
 
 // ============================================================ end of regressors (wave 7)
+
+// ============================================================ wave 8: model completions
+// Ports (Rust: patworks_core::{pls_algorithms, pca_model, missing,
+// model_completions}; bindings crates/patworks-wasm/src/models.rs, extras
+// module): PLS's Algorithm option for one response ("ikpls2", "simpls",
+// "dspls"), patworks.decomposition.PCA with every deterministic option
+// (pw.pca), LinearRegressor.diagnostics(X, Y) and score (MLR, PCR) and
+// PLS.score, the scores of PLS and PCR (transform), sampleDiagnostics of
+// PLS-DA and KernelPLS, and modelContributions(SIMCA, X, Class=).
+
+const MODELS_CODES = {
+  "patworks:regression:InvalidAlgorithm": "INVALID_OPTION",
+  "patworks:decomposition:InvalidComponentCount": "INVALID_OPTION",
+  "patworks:decomposition:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+  "patworks:decomposition:TooFewSamples": "TOO_FEW_ROWS",
+  "patworks:decomposition:ZeroVariance": "ZERO_VARIANCE",
+  "patworks:decomposition:ScoreSize": "SHAPE_MISMATCH",
+  "patworks:missing:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+  "patworks:missing:AllVariablesMissing": "ALL_MISSING",
+  "patworks:missing:AllSamplesMissing": "ALL_MISSING",
+  "patworks:missing:CovarianceNotStored": "INVALID_OPTION",
+  "patworks:diagnostics:InvalidTarget": "INVALID_OPTION",
+  "patworks:diagnostics:UnknownClass": "INVALID_OPTION",
+  "patworks:diagnostics:ClassRequired": "INVALID_OPTION",
+  "patworks:diagnostics:RankDeficientLoadings": "SINGULAR_SCORES",
+  "patworks:diagnostics:NativeOnly": "INVALID_OPTION",
+  "patworks:regression:InvalidSampleWeight": "INVALID_OPTION",
+  "patworks:metrics:InvalidWeights": "INVALID_OPTION",
+  "MATLAB:validators:mustBeFinite": "NON_FINITE",
+};
+
+/** A PatworksError of this section, typed by its PATworks id (kept in details.id). */
+function modelsFail(id, message) {
+  return new PatworksError(MODELS_CODES[id] ?? (id.startsWith("MATLAB:") ? "INVALID_OPTION" : "INVALID_OPTION"), message, { id });
+}
+
+/** An engine error of this section as a PatworksError. */
+function modelsError(error, fallback) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (id && id in MODELS_CODES) return modelsFail(id, message.replace(/ \((patworks:[\w:]+|MATLAB:[\w:]+)\)$/, ""));
+  return diagnosticsError(error, fallback);
+}
+
+function modelsCall(code, run) {
+  try {
+    return run();
+  } catch (error) {
+    throw modelsError(error, code);
+  }
+}
+
+// ---------------------------------------------------------------- PLS Algorithm
+
+const PLS_ALGORITHMS = ["ikpls1", "ikpls2", "simpls", "dspls"];
+
+/** PATworks' parsePLSAlgorithm: 1, 2, or "ikpls1", "ikpls2", "simpls", "dspls" (any case). */
+function plsAlgorithmName(value) {
+  if (value === 1 || value === 2) return `ikpls${value}`;
+  if (typeof value === "string" && PLS_ALGORITHMS.includes(value.toLowerCase())) return value.toLowerCase();
+  throw modelsFail("patworks:regression:InvalidAlgorithm", `Algorithm must be 1 ("ikpls1"), 2 ("ikpls2"), "simpls", or "dspls"; got ${shown(value)}.`);
+}
+
+/**
+ * Fit pls({ algorithm }) other than "ikpls1": in the extras module, then
+ * rebuilt in the start module from its state (every field copied), so the
+ * fitted pipeline works as one fitted with algorithm 1.
+ */
+function fitPlsAlgorithm(m, X, y, rows, cols) {
+  const fitted = modelsCall("FIT_FAILED", () => xengine().PlsModel.fitAlgorithm(X, y, rows, cols, m.components, m.scale, m.algorithm));
+  try {
+    return engine.PlsModel.fromState(fitted.state());
+  } finally {
+    fitted.free();
+  }
+}
+
+// ---------------------------------------------------------------- methods of fitted pls(), pcr(), mlr() pipelines
+
+const METRIC_NAMES = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "numSamples"];
+
+Object.assign(FittedPipeline.prototype, {
+  /**
+   * Scores of the rows of `dataset` (PATworks PLS.transform and
+   * PCR.transform): for pls() the scaled, centred rows times XRotations, for
+   * pcr() the centred (scaled) rows times its loadings. mlr() has none.
+   * Returns { ids, scores (rows x columns, row-major), columns }.
+   */
+  async transform(dataset) {
+    if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "transform() gives the scores of pls() and pcr(); mlr() regresses on the variables themselves.");
+    const X = modelInput(this, dataset, "transform()");
+    const scores = Float64Array.from(modelsCall("PREDICT_FAILED", () => this.model.transform(X, dataset.rows)));
+    return { ids: dataset.ids.slice(), scores, columns: this.components };
+  },
+
+  /**
+   * The latent variables of the model. pls(): { algorithm, numComponents,
+   * maxStableComponents, xScores (n x A), xWeights, xRotations, xLoadings
+   * (p x A, row-major), yLoadings (A), explainedXVarianceRatio,
+   * explainedYVarianceRatio }; the score scale follows the algorithm
+   * (PATworks "Score scale": ikpls1/ikpls2 unnormalised, simpls/dspls
+   * orthonormal). pcr(): { numComponents, xScores, xLoadings,
+   * explainedVariance, explainedVarianceRatio, singularValues,
+   * scoreCoefficients (PATworks ScoreCoefficients) }.
+   */
+  async latentVariables() {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (this.modelType === "pcr") {
+      return withExtrasModel(this, (model) => ({
+        numComponents: this.components,
+        xScores: Float64Array.from(model.scores),
+        xLoadings: Float64Array.from(model.loadings),
+        explainedVariance: Float64Array.from(model.explainedVariance),
+        explainedVarianceRatio: Float64Array.from(model.explainedVarianceRatio),
+        singularValues: Float64Array.from(model.singularValues),
+        scoreCoefficients: Float64Array.from(model.scoreCoefficients()),
+      }));
+    }
+    if (this.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", "latentVariables() is for pls() and pcr() pipelines; mlr() has no latent variables.");
+    return withExtrasModel(this, (model) => {
+      const v = model.latentState();
+      const [n, p, a] = v;
+      let at = 3;
+      const take = (count) => v.slice(at, (at += count));
+      return {
+        algorithm: this.algorithm,
+        numComponents: a,
+        maxStableComponents: this.maxStableComponents,
+        xWeights: take(p * a),
+        xRotations: take(p * a),
+        xLoadings: take(p * a),
+        yLoadings: take(a),
+        xScores: take(n * a),
+        explainedXVarianceRatio: take(a),
+        explainedYVarianceRatio: take(a),
+      };
+    });
+  },
+
+  /**
+   * PATworks' diagnostics(X, Y) of MLR and PCR (LinearRegressor.diagnostics:
+   * predictions, residuals Y - prediction, their squares and the metrics of
+   * predictionMetrics), for a pls(), pcr() or mlr() pipeline (the
+   * prediction part of PLS.diagnostics). `dataset` needs finite references.
+   * (diagnostics() of a fitted pipeline is the outlier statistics.)
+   * Returns { ids, predictions, residuals, squaredResiduals, metrics:
+   * { rmse, mae, bias, sep, syx, r2, slope, intercept, numSamples } }.
+   */
+  async predictionDiagnostics(dataset) {
+    const X = modelInput(this, dataset, "predictionDiagnostics()", { response: true });
+    const predictions = Float64Array.from(modelsCall("PREDICT_FAILED", () => (this.modelType === "mlr" ? this.model.predict(X, dataset.rows) : this.model.predict(X, dataset.rows, this.components))));
+    const residuals = Float64Array.from(dataset.y, (y, i) => y - predictions[i]);
+    const squaredResiduals = residuals.map((e) => e * e);
+    const run = (x) => {
+      const v = modelsCall("DIAGNOSTICS_FAILED", () => x.predictionMetrics(Float64Array.from(dataset.y), predictions));
+      return Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
+    };
+    const metrics = extraModule ? run(extraModule) : await extras().then(run);
+    return { ids: dataset.ids.slice(), predictions, residuals, squaredResiduals, metrics };
+  },
+
+  /**
+   * R² of the predictions of `dataset` (PATworks score): pls() as PLS.score
+   * (NaN with fewer than two rows; one positive weight: 1 when that row is
+   * predicted exactly, else 0), pcr() and mlr() as LinearRegressor.score
+   * (metrics.r2). `sampleWeights`: one nonnegative weight per row.
+   */
+  async score(dataset, options = {}) {
+    onlyOptions("score()", options, ["sampleWeights"]);
+    const X = modelInput(this, dataset, "score()", { response: true });
+    const weights = options.sampleWeights === undefined ? new Float64Array(0) : Float64Array.from(options.sampleWeights);
+    const predictions = Float64Array.from(modelsCall("PREDICT_FAILED", () => (this.modelType === "mlr" ? this.model.predict(X, dataset.rows) : this.model.predict(X, dataset.rows, this.components))));
+    const run = (x) => modelsCall("DIAGNOSTICS_FAILED", () => x.r2Score(Float64Array.from(dataset.y), predictions, weights, this.modelType === "pls1"));
+    return extraModule ? run(extraModule) : extras().then(run);
+  },
+});
+
+/** The PLS algorithm of a fitted pls() pipeline ("ikpls1" unless pls({ algorithm }) said otherwise); undefined for other models. */
+Object.defineProperty(FittedPipeline.prototype, "algorithm", {
+  get() {
+    return this.modelType === "pls1" ? this.steps[this.steps.length - 1].algorithm ?? "ikpls1" : undefined;
+  },
+});
+
+// ---------------------------------------------------------------- sampleDiagnostics of PLS-DA and KernelPLS
+
+// The training rows of `dataset` (default role "calibration"; or ids), then the others: [order, n].
+function trainingOrder(dataset, trainingRows) {
+  const training = new Array(dataset.rows).fill(false);
+  if (trainingRows === undefined) dataset.roles.forEach((role, i) => (training[i] = role === "calibration"));
+  else idPositions(dataset, trainingRows, "trainingRows").forEach((i) => (training[i] = true));
+  const order = [...dataset.ids.keys()].filter((i) => training[i]);
+  if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
+  const n = order.length;
+  order.push(...[...dataset.ids.keys()].filter((i) => !training[i]));
+  return { training, order, n };
+}
+
+function rowBlock(X, p, positions) {
+  const out = new Float64Array(positions.length * p);
+  positions.forEach((i, k) => out.set(X.subarray(i * p, (i + 1) * p), k * p));
+  return out;
+}
+
+// The table of sampleDiagnostics (the layout of the PLS/PCR binding).
+function readSampleTable(dataset, order, training, v, codes, kind, extra) {
+  const [t2Calibration, t2Prediction, q, cooksDistance, studentized, confidence, numTraining, components, stableComponents] = v;
+  const rows = new Array(dataset.rows);
+  order.forEach((i, k) => {
+    const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
+    SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
+    row.archetype = ARCHETYPES[codes[k]];
+    extra?.(row, k);
+    rows[i] = row;
+  });
+  return { modelKind: kind, method: "conditional", confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
+}
+
+Object.assign(FittedClassifier.prototype, {
+  /**
+   * patworks.diagnostics.sampleDiagnostics of a plsda() pipeline
+   * (plsdaStatistics): per row the 0/1 indicator of class `response`
+   * (1-based, into `classes`; default 1) as reference, its PLS2 fitted value
+   * as prediction and their difference, the leverage of the scores (training
+   * rows: hat value with the intercept; others: against the centred
+   * calibration scores), Hotelling T² (N-1 score variances, the calibration
+   * and new-row limits) and Q (Jackson-Mudholkar), each over its limit, the
+   * archetype, and `class` / `predictedClass` (nearest centroid). No
+   * studentized residual or Cook's distance (NaN: 0/1 responses). Training
+   * rows (role "calibration", or `trainingRows` ids) must be the model's own
+   * calibration rows in order (NOT_CALIBRATION otherwise); a row of another
+   * role without a class label (or with a label the model does not have)
+   * gets NaN in its reference columns.
+   */
+  async sampleDiagnostics(dataset, options = {}) {
+    onlyOptions("sampleDiagnostics()", options, ["confidence", "response", "trainingRows"]);
+    dataset = stableUntilLoaded(dataset);
+    const { confidence = 0.95, response = 1, trainingRows } = options;
+    checkConfidence(confidence);
+    if (!Number.isInteger(response) || response < 1) throw modelsFail("patworks:diagnostics:InvalidTarget", `response must be a 1-based class index; got ${shown(response)}.`);
+    const X = modelInput(this, dataset, "sampleDiagnostics()");
+    const { training, order, n } = trainingOrder(dataset, trainingRows);
+    const labels = dataset.classes ?? new Array(dataset.rows).fill(null);
+    const index = (label) => (label === null || label === undefined || label === "" || Number.isNaN(label) ? -1 : this.classes.findIndex((c) => c === label));
+    const train = order.slice(0, n);
+    const others = order.slice(n);
+    const trainLabels = train.map((i) => index(labels[i]));
+    const missing = train.filter((i, k) => trainLabels[k] < 0).map((i) => dataset.ids[i]);
+    if (missing.length) throw new PatworksError("NOT_CALIBRATION", `Every training row needs a class label of the model (${this.classes.map(shown).join(", ")}): ${missing.join(", ")}.`, { ids: missing, id: "patworks:diagnostics:InfluenceCalibrationOnly" });
+    const p = X.length / dataset.rows;
+    return viaExtras(() =>
+      diagnosticsCall(
+        "DIAGNOSTICS_FAILED",
+        () => {
+          try {
+            return xengine().plsdaSampleDiagnostics(this.model, rowBlock(X, p, train), n, Float64Array.from(trainLabels), rowBlock(X, p, others), others.length, Float64Array.from(others, (i) => index(labels[i])), response, confidence);
+          } catch (error) {
+            throw modelsError(error, "DIAGNOSTICS_FAILED");
+          }
+        },
+        (v, codes, kind) => {
+          const base = 9 + order.length * SAMPLE_COLUMNS.length;
+          const out = readSampleTable(dataset, order, training, v, codes, kind, (row, k) => {
+            const c = v[base + 2 * k];
+            row.class = Number.isNaN(c) ? null : this.classes[c];
+            row.predictedClass = this.classes[v[base + 2 * k + 1]];
+          });
+          return { ...out, classes: this.classes.slice(), class: this.classes[response - 1] };
+        },
+      ),
+    this, []);
+  },
+});
+
+Object.assign(FittedRegressor.prototype, {
+  /**
+   * patworks.diagnostics.sampleDiagnostics of a kernelPls() pipeline
+   * (kernelStatistics): the exact feature-space leverage (Rosipal & Trejo
+   * 2001: the fit is the projection on [1 T], so h = 1/N + t inv(T'T) t',
+   * for other rows with their projected scores, not capped) and the
+   * studentized residual (s² = SSE/(N-A-1); training e/sqrt(s²(1-h)),
+   * others e/sqrt(s²(1+h))); no T², Q or Cook's distance (NaN), so every
+   * archetype is "not-assessed". Other regressors are refused
+   * (UNSUPPORTED_MODEL). Training rows as for pls() pipelines.
+   */
+  async sampleDiagnostics(dataset, options = {}) {
+    onlyOptions("sampleDiagnostics()", options, ["confidence", "trainingRows"]);
+    dataset = stableUntilLoaded(dataset);
+    const { confidence = 0.95, trainingRows } = options;
+    checkConfidence(confidence);
+    if (this.modelType !== "KernelPLS") throw new PatworksError("UNSUPPORTED_MODEL", `sampleDiagnostics() of ${this.modelType} is not defined (PATworks: PLS, PCR, PLS-DA, RobustPLS and KernelPLS).`, { id: "patworks:diagnostics:UnsupportedModel" });
+    const X = regressorRows(this, dataset);
+    const { training, order, n } = trainingOrder(dataset, trainingRows);
+    const train = order.slice(0, n);
+    const others = order.slice(n);
+    const bad = train.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
+    if (bad.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${bad.join(", ")}.`, { ids: bad });
+    const p = X.length / dataset.rows;
+    const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
+    return diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => {
+        try {
+          return xengine().kernelPlsSampleDiagnostics(this.model, rowBlock(X, p, train), n, yOf(train), rowBlock(X, p, others), others.length, yOf(others));
+        } catch (error) {
+          throw modelsError(error, "DIAGNOSTICS_FAILED");
+        }
+      },
+      (v, codes, kind) => readSampleTable(dataset, order, training, v, codes, kind),
+    );
+  },
+});
+
+// ---------------------------------------------------------------- modelContributions of PCA and SIMCA
+
+// The contributions layout of the bindings: see crates/patworks-wasm/src/models.rs.
+function readContributions(v, codes, ids, axis, columns, units) {
+  const [n, p, a, defined] = v;
+  let at = 4;
+  const block = (count, width) => {
+    const out = rowsOf2(v, count, width, at);
+    at += count * width;
+    return out;
+  };
+  const qAmplitude = block(n, p);
+  const t2Amplitude = block(n, p);
+  const qResiduals = v.slice(at, (at += n));
+  const hotellingT2 = v.slice(at, (at += n));
+  const scores = block(n, a);
+  return {
+    ids,
+    axis,
+    columns,
+    qAmplitude,
+    t2Amplitude,
+    qContributions: qAmplitude.map((row) => row.map((x) => x * x)),
+    t2Contributions: t2Amplitude.map((row) => row.map((x) => x * x)),
+    qResiduals,
+    hotellingT2,
+    scores,
+    definedT2: defined === 1,
+    validComponents: Array.from(codes, Boolean),
+    convention: "native",
+    units: { qAmplitude: units, t2Amplitude: "dimensionless normalized-score amplitudes" },
+  };
+}
+
+Object.assign(FittedNativeClassifier.prototype, {
+  /**
+   * patworks.diagnostics.modelContributions(SIMCA, X, Class=) of a simca()
+   * pipeline: the Q and T² split of one class PCA (`class`, a label of the
+   * model; required), in that class's centred (with scale: true,
+   * autoscaled) units, so that the row sums are that class's Q and T² in
+   * predict(). Same result as modelContributions() of a pls() pipeline,
+   * plus `class`.
+   */
+  async modelContributions(dataset, options = {}) {
+    onlyOptions("modelContributions()", options, ["class", "convention"]);
+    dataset = stableUntilLoaded(dataset);
+    const { convention = "native" } = options;
+    if (convention !== "native") throw modelsFail("patworks:diagnostics:NativeOnly", 'External contribution conventions are retired. Use convention "native".');
+    if (this.modelType !== "simca") throw modelsFail("patworks:diagnostics:ClassOption", `modelContributions() with a class is for simca() pipelines; this one ends with ${this.modelType}().`);
+    if (!("class" in options)) throw modelsFail("patworks:diagnostics:ClassRequired", `A SIMCA model has one PCA per class: give class (one of ${this.classes.map(shown).join(", ")}).`);
+    const k = this.classes.findIndex((c) => c === options.class);
+    if (k < 0) throw modelsFail("patworks:diagnostics:UnknownClass", `Unknown class ${shown(options.class)} (the model has ${this.classes.map(shown).join(", ")}).`);
+    const X = modelInput(this, dataset, "modelContributions()");
+    const scaled = this.steps[this.steps.length - 1].scale;
+    return viaExtras(() => {
+      const out = modelsCall("DIAGNOSTICS_FAILED", () => xengine().simcaClassContributions(this.model, k, X, dataset.rows));
+      const result = unpack(out, (v, codes) => readContributions(v, codes, dataset.ids.slice(), Float64Array.from(this.outputAxis), this.keptColumns.slice(), scaled ? "class-autoscaled estimator-input units" : "class-centred estimator-input units"));
+      return { ...result, class: this.classes[k] };
+    }, this, []);
+  },
+});
+
+// ---------------------------------------------------------------- PCA
+
+const PCA_DEFAULTS = { numComponents: null, whiten: false, solver: "full", storeCovariance: false, missingX: "error", maxIterations: 500, tolerance: 1e-8 };
+const PCA_SOLVERS = ["full", "covariance_eigh", "auto"];
+
+function pcaOptions(options) {
+  const o = w7Options("pca()", options, PCA_DEFAULTS);
+  const count = o.numComponents;
+  if (count !== null && (typeof count !== "number" || !Number.isFinite(count) || count <= 0 || (count >= 1 && !Number.isInteger(count)))) {
+    throw modelsFail("patworks:decomposition:InvalidComponentCount", `numComponents must be null (all), a positive whole number or a variance fraction in (0, 1); got ${shown(count)}.`);
+  }
+  for (const key of ["whiten", "storeCovariance"]) {
+    if (typeof o[key] !== "boolean") throw modelsFail("MATLAB:validators:mustBeA", `${key} of pca() must be true or false; got ${shown(o[key])}.`);
+  }
+  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is not ported (it draws from MATLAB\'s randn stream); use "full", "covariance_eigh" or "auto".');
+  if (!PCA_SOLVERS.includes(o.solver)) throw modelsFail("MATLAB:validators:mustBeMember", `solver of pca() must be one of ${PCA_SOLVERS.join(", ")}; got ${shown(o.solver)}.`);
+  if (o.missingX !== "error" && o.missingX !== "em") throw modelsFail("MATLAB:validators:mustBeMember", `missingX of pca() must be "error" or "em"; got ${shown(o.missingX)}.`);
+  if (!Number.isInteger(o.maxIterations) || o.maxIterations < 1) throw modelsFail("MATLAB:validators:mustBePositive", `maxIterations of pca() must be a positive whole number; got ${shown(o.maxIterations)}.`);
+  if (typeof o.tolerance !== "number" || !Number.isFinite(o.tolerance) || o.tolerance <= 0) throw modelsFail("MATLAB:validators:mustBePositive", `tolerance of pca() must be a positive number; got ${shown(o.tolerance)}.`);
+  return Object.freeze(o);
+}
+
+const MISSING_METHODS = ["error", "tsr", "pmp"];
+function missingOption(what, options) {
+  onlyOptions(what, options, ["missingX"]);
+  const { missingX } = options;
+  if (missingX !== undefined && !MISSING_METHODS.includes(missingX)) throw modelsFail("MATLAB:validators:mustBeMember", `missingX must be "error", "tsr" or "pmp"; got ${shown(missingX)}.`);
+  return missingX ?? "";
+}
+
+const ILL_CONDITIONED = (count) => `The observed variables of some rows cannot determine all ${count} scores; the minimum-norm estimate is used. Fewer components or fewer missing variables give unique scores. (patworks:missing:IllConditioned)`;
+
+class PcaTemplate {
+  constructor(options) {
+    this.options = pcaOptions(options);
+    Object.freeze(this);
+  }
+
+  /** The options with every default filled in. */
+  describe() {
+    return { op: "PCA", version: 1, ...this.options };
+  }
+
+  /**
+   * Fit on the rows of `dataset` (centred, not scaled; NaN only with
+   * missingX: "em", Inf never). Returns a FittedPca.
+   */
+  fit(...args) {
+    const run = async function (dataset) {
+      checkDataset(dataset, "pca().fit()");
+      if (dataset.X.some((v) => v === Infinity || v === -Infinity) || (this.options.missingX !== "em" && dataset.X.some(Number.isNaN))) {
+        requireFinite(dataset);
+      }
+      const handle = modelsCall("FIT_FAILED", () => xengine().PcaEstimator.fit(dataset.X, dataset.rows, dataset.cols, JSON.stringify(this.options)));
+      return new FittedPca(this, handle, dataset);
+    };
+    return viaExtras(run, this, args);
+  }
+}
+
+class FittedPca {
+  #handle;
+  constructor(template, handle, dataset) {
+    this.#handle = handle;
+    this.options = template.options;
+    const d = JSON.parse(handle.details());
+    const num = (v) => (v === null ? NaN : v);
+    this.numComponents = template.options.numComponents;
+    this.numComponentsFitted = d.numComponentsFitted;
+    this.numSamples = d.numSamples;
+    this.solverFitted = d.solverFitted;
+    this.whiten = d.whiten;
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
+    this.trainIds = dataset.ids.slice();
+    this.components = Float64Array.from(handle.components);
+    this.scores = Float64Array.from(handle.scores);
+    this.mean = Float64Array.from(d.mean);
+    this.explainedVariance = Float64Array.from(d.explainedVariance, num);
+    this.explainedVarianceRatio = Float64Array.from(d.explainedVarianceRatio, num);
+    this.singularValues = Float64Array.from(d.singularValues, num);
+    this.noiseVariance = num(d.noiseVariance);
+    this.numIterations = d.numIterations;
+    this.terminationReason = d.terminationReason;
+    this.numMissing = d.numMissing;
+    this.missingFraction = d.missingFraction;
+    this.missingEntries = d.missingEntries.map(([row, column]) => ({ id: dataset.ids[row], row, column, axis: dataset.axis[column] }));
+    this.imputedValues = Float64Array.from(d.imputedValues);
+    this.covarianceFactorColumns = d.covarianceFactorColumns;
+    this.warnings = d.warnings.slice();
+  }
+
+  #live() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted PCA was disposed.");
+    return this.#handle;
+  }
+
+  #rows(dataset, what) {
+    this.#live();
+    checkDataset(dataset, what);
+    if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+    if (dataset.X.some((v) => v === Infinity || v === -Infinity)) requireFinite(dataset);
+    return dataset.X;
+  }
+
+  /** p x r covariance factor (row-major) and its columns r, or null when not stored. */
+  get covarianceFactor() {
+    const f = this.#live().covarianceFactor;
+    return f.length ? Float64Array.from(f) : null;
+  }
+
+  /** XLoadings (p x A, row-major): the components transposed. */
+  get loadings() {
+    const [a, p] = [this.numComponentsFitted, this.axis.length];
+    const out = new Float64Array(p * a);
+    for (let c = 0; c < a; c++) for (let j = 0; j < p; j++) out[j * a + c] = this.components[c * p + j];
+    return out;
+  }
+
+  #scores(dataset, options, latent, what) {
+    const missing = missingOption(what, options);
+    const X = this.#rows(dataset, what);
+    const out = modelsCall("PREDICT_FAILED", () => this.#live().transform(X, dataset.rows, missing, latent));
+    return unpack(out, (v, codes) => ({ ids: dataset.ids.slice(), scores: Float64Array.from(v), columns: this.numComponentsFitted, warnings: codes[0] ? [ILL_CONDITIONED(this.numComponentsFitted)] : [] }));
+  }
+
+  /**
+   * Scores of the rows of `dataset` (whitened when whiten: unit variance,
+   * numerically null components 0). `missingX`: "error" (default, unless
+   * fitted with missingX "em": then "tsr" for rows with gaps), "tsr" or
+   * "pmp" (complete rows give exactly the "error" scores).
+   * Returns { ids, scores (rows x A, row-major), columns, warnings }.
+   */
+  async transform(dataset, options = {}) {
+    return this.#scores(dataset, options, false, "transform()");
+  }
+
+  /** The raw (never whitened) scores; as transform(). */
+  async transformLatent(dataset, options = {}) {
+    return this.#scores(dataset, options, true, "transformLatent()");
+  }
+
+  /** Spectra from scores (rows x A, row-major, or an array of rows; whitened scores when whiten): { X, rows, cols, axis }. */
+  async inverseTransform(scores) {
+    const a = this.numComponentsFitted;
+    const flat = Array.isArray(scores) && scores.length && typeof scores[0] !== "number" ? Float64Array.from(scores.flatMap((row) => Array.from(row))) : Float64Array.from(scores ?? []);
+    if (flat.length % a !== 0) throw modelsFail("patworks:decomposition:ScoreSize", "Scores must have one column per retained component.");
+    const rows = flat.length / a;
+    const X = Float64Array.from(modelsCall("PREDICT_FAILED", () => this.#live().inverseTransform(flat, rows)));
+    return { X, rows, cols: this.axis.length, axis: Float64Array.from(this.axis) };
+  }
+
+  /**
+   * PATworks PCA.diagnostics: { ids, scores (raw), reconstruction,
+   * residuals (NaN at gaps), qResiduals (over the observed variables),
+   * hotellingT2 (over the components above the numerical rank), columns,
+   * warnings }; matrices row-major. `missingX` as transform().
+   */
+  async diagnostics(dataset, options = {}) {
+    const missing = missingOption("diagnostics()", options);
+    const X = this.#rows(dataset, "diagnostics()");
+    const out = modelsCall("DIAGNOSTICS_FAILED", () => this.#live().diagnostics(X, dataset.rows, missing));
+    return unpack(out, (v, codes) => {
+      const [m, a, p] = [dataset.rows, this.numComponentsFitted, this.axis.length];
+      let at = 0;
+      const take = (count) => v.slice(at, (at += count));
+      return { ids: dataset.ids.slice(), scores: take(m * a), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: a, warnings: codes[0] ? [ILL_CONDITIONED(a)] : [] };
+    });
+  }
+
+  /**
+   * patworks.diagnostics.modelContributions of complete rows: Q and T²
+   * amplitudes per variable (T² with the explained variances and the polar
+   * factor of the loadings), as for a pls() pipeline.
+   */
+  async modelContributions(dataset, options = {}) {
+    onlyOptions("modelContributions()", options, ["convention"]);
+    const { convention = "native" } = options;
+    if (convention !== "native") throw modelsFail("patworks:diagnostics:NativeOnly", 'External contribution conventions are retired. Use convention "native".');
+    const X = this.#rows(dataset, "modelContributions()");
+    requireFinite(dataset);
+    const out = modelsCall("DIAGNOSTICS_FAILED", () => this.#live().modelContributions(X, dataset.rows));
+    return unpack(out, (v, codes) => readContributions(v, codes, dataset.ids.slice(), Float64Array.from(this.axis), this.axis.map((_, j) => j), "original estimator-input units"));
+  }
+
+  describe() {
+    return { op: "PCA", version: 1, ...this.options };
+  }
+
+  /** Release the engine's copy of the model. */
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/**
+ * patworks.decomposition.PCA: { numComponents (null: all; a whole number;
+ * or a variance fraction in (0, 1): the fewest components explaining more),
+ * whiten (false), solver ("full", PATworks' default; "covariance_eigh";
+ * "auto", this port's fastest certified route), storeCovariance (false;
+ * needed by missingX "tsr"), missingX ("error" or "em": EM imputation of
+ * calibration gaps), maxIterations (500), tolerance (1e-8) }. MATLAB
+ * capitalisation of the names works too. `fit(dataset)` returns a FittedPca.
+ */
+export function pca(options = {}) {
+  return new PcaTemplate(options);
+}
+
+// ============================================================ end of wave 8: model completions
 
 // ================================================= selection workflows
 //

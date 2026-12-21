@@ -1,0 +1,637 @@
+#!/usr/bin/env node
+// The wave-8 model completions through the public API (web/patworks.js) on
+// the built WebAssembly modules: pls({ algorithm }) ("ikpls2", "simpls",
+// "dspls"), pw.pca() (fraction counts, whitening, "covariance_eigh", the
+// covariance factor, EM imputation, TSR and PMP), transform /
+// latentVariables / predictionDiagnostics / score of pls(), pcr() and mlr()
+// pipelines, sampleDiagnostics of plsda() and kernelPls() pipelines, and
+// modelContributions of PCA and of one SIMCA class:
+//
+// 1. PATworks: crates/patworks-core/tests/fixtures/models_patworks.json
+//    (tools/extract_models_fixtures.py, pinned to PATworks 987286c): the
+//    NumPy NIPALS XWeights and VIP of every algorithm (AbsTol 1e-10, as
+//    PLSVIPAlgorithmTest), scikit-learn's PCA cases (EcosystemCompanionTest's
+//    tolerances), the NumPy PLS-DA sampleDiagnostics (SampleDiagnosticsTest's
+//    tolerances), the KernelPLS closed forms, the SIMCA class contributions
+//    of AppDiagnosticsTest (iris) and the assertions of PATworks'
+//    missing-data tests (on deterministic data);
+// 2. the independent NumPy/SciPy reference models_reference.json
+//    (tools/make_models_reference.py) on SNV beer spectra, with the
+//    tolerances (and why) it records;
+// 3. the API's contract: options, refusals, recipes, disposal.
+//
+//   node tools/check_models.mjs
+//
+// Exits non-zero on any failure.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
+const fixtures = root + "crates/patworks-core/tests/fixtures/";
+const patworks = JSON.parse(readFileSync(fixtures + "models_patworks.json", "utf8"));
+const reference = JSON.parse(readFileSync(fixtures + "models_reference.json", "utf8"));
+const beerJson = JSON.parse(readFileSync(root + "web/data/beer.json", "utf8"));
+const beer = pw.datasets.fromJSON(beerJson);
+
+let failures = 0;
+let count = 0;
+const check = (what, ok, detail = "") => {
+  count++;
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+const num = (v) => (v === null ? NaN : v);
+const flat = (value) => (Array.isArray(value) || ArrayBuffer.isView(value) ? Array.from(value).flatMap((v) => flat(v)) : [num(value)]);
+/** Largest |a - e| / scale, or Infinity on a length mismatch or NaN disagreement. */
+const worst = (actual, expected, scale = 1) => {
+  const a = flat(actual);
+  const e = flat(expected);
+  if (a.length !== e.length) return Infinity;
+  let w = 0;
+  for (let k = 0; k < e.length; k++) {
+    if (Number.isNaN(e[k]) || Number.isNaN(a[k])) {
+      if (!(Number.isNaN(e[k]) && Number.isNaN(a[k]))) return Infinity;
+      continue;
+    }
+    w = Math.max(w, Math.abs(a[k] - e[k]) / scale);
+  }
+  return w;
+};
+/** PATworks' verifyEqual with RelTol and AbsTol: every |a - e| <= max(abs, rel |e|). */
+const within = (actual, expected, { abs = 0, rel = 0 }) => {
+  const a = flat(actual);
+  const e = flat(expected);
+  if (a.length !== e.length) return false;
+  return e.every((x, k) => (Number.isNaN(x) ? Number.isNaN(a[k]) : Math.abs(a[k] - x) <= Math.max(abs, rel * Math.abs(x))));
+};
+const maxAbs = (v) => flat(v).reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+const relWorst = (actual, expected) => worst(actual, expected, Math.max(maxAbs(expected), Number.MIN_VALUE));
+const sci = (x) => (Number.isFinite(x) ? x.toExponential(1) : String(x));
+async function outcome(run) {
+  try {
+    return { value: await run() };
+  } catch (error) {
+    return { error };
+  }
+}
+const shown = (e) => (e ? `${e.code}: ${e.message}` : "no error");
+
+function dataset(name, X, { y, roles, classes, axis } = {}) {
+  const n = X.length;
+  return new pw.Dataset({
+    name,
+    axis: Float64Array.from(axis ?? X[0].map((_, j) => j + 1)),
+    axisName: "variable",
+    axisUnit: "",
+    responseName: "y",
+    responseUnit: "",
+    X: Float64Array.from(X.flat()),
+    y: Float64Array.from(y ?? new Array(n).fill(NaN)),
+    ids: X.map((_, i) => `R${i + 1}`),
+    roles: roles ?? X.map(() => "calibration"),
+    sourceRows: X.map((_, i) => i),
+    source: {},
+    classes: classes ?? null,
+  });
+}
+/** p x A (row-major) from an array of p rows of A. */
+const pxa = (rows) => Float64Array.from(rows.flat());
+
+// ============================================================ 1. PATworks
+console.log("PATworks' own test values (models_patworks.json)");
+
+// ---- PLSVIPAlgorithmTest: XWeights and VIP for every algorithm.
+{
+  const c = patworks.pls;
+  const d = dataset("vip", c.X, { y: c.y });
+  const base = await pw.pipeline(pw.pls({ components: c.numComponents })).fit(d);
+  for (const algorithm of c.algorithms) {
+    const fitted = await pw.pipeline(pw.pls({ components: c.numComponents, algorithm })).fit(d);
+    const lv = await fitted.latentVariables();
+    const w = worst(lv.xWeights, pxa(c.xWeights));
+    check(`PLS ${algorithm}: XWeights = NumPy NIPALS (${sci(w)} <= ${c.absTol})`, w <= c.absTol);
+    const vip = await fitted.vip();
+    const v = worst(vip.scores, c.vip);
+    const meanSquare = Array.from(vip.scores).reduce((s, x) => s + x * x, 0) / vip.scores.length;
+    check(`PLS ${algorithm}: VIP = NumPy NIPALS (${sci(v)}), mean VIP² = 1 (${sci(Math.abs(meanSquare - 1))})`, v <= c.absTol && Math.abs(meanSquare - 1) <= c.vipMeanSquareTol);
+    check(`PLS ${algorithm}: fitted.algorithm`, fitted.algorithm === algorithm, fitted.algorithm);
+    if (algorithm === "simpls" || algorithm === "dspls") {
+      const { orthonormalScoresTol, coefRelTol, coefAbsTol, varianceRatioTol } = c.properties;
+      const a = c.numComponents;
+      const n = c.X.length;
+      let gram = 0;
+      for (let i = 0; i < a; i++) for (let j = 0; j < a; j++) {
+        let s = 0;
+        for (let r = 0; r < n; r++) s += lv.xScores[r * a + i] * lv.xScores[r * a + j];
+        gram = Math.max(gram, Math.abs(s - (i === j ? 1 : 0)));
+      }
+      check(`PLS ${algorithm}: T'T = I (${sci(gram)} <= ${orthonormalScoresTol})`, gram <= orthonormalScoresTol);
+      check(`PLS ${algorithm}: coefficients = IKPLS's (RelTol ${coefRelTol}, AbsTol ${coefAbsTol})`, within(fitted.coef, base.coef, { abs: coefAbsTol, rel: coefRelTol }), sci(relWorst(fitted.coef, base.coef)));
+      const baseLv = await base.latentVariables();
+      const ex = Math.max(worst(lv.explainedXVarianceRatio, baseLv.explainedXVarianceRatio), worst(lv.explainedYVarianceRatio, baseLv.explainedYVarianceRatio));
+      check(`PLS ${algorithm}: explained X and Y variance ratios = IKPLS's (${sci(ex)} <= ${varianceRatioTol})`, ex <= varianceRatioTol);
+    }
+    fitted.dispose();
+  }
+  // DirectScoresAndTriageTest: direct-scores inner relations have unit-norm X scores.
+  const inner = await base.plsInnerRelations(d, { yScoreMode: "direct-scores" });
+  const norms = Array.from({ length: c.numComponents }, (_, k) => Math.hypot(...inner.xScores.map((row) => row[k])));
+  check(`plsInnerRelations direct-scores: |t_a| = 1 (${sci(worst(norms, norms.map(() => 1)))})`, worst(norms, norms.map(() => 1)) <= c.properties.directScoresNormTol);
+  base.dispose();
+}
+
+// ---- EcosystemCompanionTest: PCA against scikit-learn.
+{
+  const c = patworks.pca;
+  const d = dataset("eco", c.X);
+  const dt = dataset("ecoTest", c.XTest);
+  const tol = c.tolerances;
+  for (const k of c.cases) {
+    const m = await pw.pca({ numComponents: k.numComponents, solver: k.solver, whiten: k.whiten }).fit(d);
+    const t = await m.transform(dt);
+    const back = await m.inverseTransform(t.scores);
+    const errs = {
+      components: worst(m.components, k.components.flat()),
+      variance: worst(m.explainedVariance, k.variance),
+      ratio: worst(m.explainedVarianceRatio, k.ratio),
+      noise: Math.abs(m.noiseVariance - k.noise),
+      transformed: worst(t.scores, k.transformed.flat()),
+      reconstructed: worst(back.X, k.reconstructed.flat()),
+    };
+    const ok = Object.entries(errs).every(([key, e]) => e <= tol[key]);
+    check(`PCA ${k.solver}${k.whiten ? " whitened" : ""} = scikit-learn (${Object.entries(errs).map(([key, e]) => `${key} ${sci(e)}`).join(", ")})`, ok);
+    m.dispose();
+  }
+  const f = await pw.pca({ numComponents: c.fraction.numComponents }).fit(d);
+  const total = Array.from(f.explainedVarianceRatio).reduce((s, v) => s + v, 0);
+  check(`PCA NumComponents=.95 keeps ${c.fraction.count} components, explaining ${total.toFixed(4)} > .95`, f.numComponentsFitted === c.fraction.count && total > 0.95, `${f.numComponentsFitted}`);
+  const plain = await pw.pca({ numComponents: 3 }).fit(d);
+  const white = await pw.pca({ numComponents: 3, whiten: true }).fit(d);
+  const w = c.whitening;
+  const ws = (await white.transform(d)).scores;
+  const variances = [0, 1, 2].map((k) => {
+    const col = Array.from({ length: d.rows }, (_, i) => ws[i * 3 + k]);
+    const mean = col.reduce((s, v) => s + v, 0) / col.length;
+    return col.reduce((s, v) => s + (v - mean) ** 2, 0) / (col.length - 1);
+  });
+  check(`whitened calibration scores have unit variance (${sci(worst(variances, [1, 1, 1]))} <= ${w.unitVarianceTol})`, worst(variances, [1, 1, 1]) <= w.unitVarianceTol);
+  const latent = worst((await white.transformLatent(dt)).scores, (await plain.transform(dt)).scores);
+  check(`transformLatent of the whitened model = plain scores (${sci(latent)} <= ${w.latentTol})`, latent <= w.latentTol);
+  const rec = worst((await white.inverseTransform((await white.transform(dt)).scores)).X, (await plain.inverseTransform((await plain.transform(dt)).scores)).X);
+  check(`whitened reconstruction = plain reconstruction (${sci(rec)} <= ${w.reconstructionTol})`, rec <= w.reconstructionTol);
+  const t2 = worst((await white.diagnostics(dt)).hotellingT2, (await plain.diagnostics(dt)).hotellingT2);
+  check(`Hotelling T² does not depend on whitening (${sci(t2)} <= ${w.t2Tol})`, t2 <= w.t2Tol);
+  const flatData = dataset("constant", c.constant.X);
+  const cw = await pw.pca({ whiten: true }).fit(flatData);
+  const cs = await cw.transform(flatData);
+  const back = await cw.inverseTransform(cs.scores);
+  check("constant data: whitened scores are zero, inverseTransform gives X exactly", cs.scores.every((v) => v === 0) && back.X.every((v, k) => v === c.constant.X.flat()[k]));
+  const zero = await outcome(() => pw.pca({ numComponents: 0.9 }).fit(flatData));
+  check(`constant data with a fraction: ZERO_VARIANCE (${c.constant.fractionError})`, zero.error?.code === "ZERO_VARIANCE" && zero.error.details?.id === c.constant.fractionError, shown(zero.error));
+  for (const m of [f, plain, white, cw]) m.dispose();
+}
+
+// ---- SampleDiagnosticsTest: PLS-DA against NumPy, KernelPLS closed forms.
+{
+  const c = patworks.sampleDiagnostics;
+  const roles = c.X.map((_, i) => (c.testPositions.includes(i) ? "test" : "calibration"));
+  const pd = c.plsda;
+  const d = dataset("sd", c.X, { y: c.y, roles, classes: pd.labels, axis: c.axis });
+  const cal = d.role("calibration");
+  const model = await pw.pipeline(pw.plsda({ components: pd.numComponents })).fit(cal);
+  const sd = await model.sampleDiagnostics(d, { response: pd.response });
+  const col = (name) => sd.rows.map((r) => r[name]);
+  for (const name of ["reference", "predicted", "leverage", "t2", "q"]) {
+    check(`PLS-DA sampleDiagnostics ${name} = NumPy (RelTol ${pd.relTol}, AbsTol ${pd.absTol}; ${sci(relWorst(col(name), pd[name]))} rel.)`, within(col(name), pd[name], { abs: pd.absTol, rel: pd.relTol }));
+  }
+  check("PLS-DA residual = reference - predicted", sd.rows.every((r) => Math.abs(r.residual - (r.reference - r.predicted)) <= 1e-14));
+  check("PLS-DA class and predictedClass columns", sd.rows.every((r, i) => r.class === pd.labels[i] && r.predictedClass === pd.predictedClass[i]));
+  check("PLS-DA: studentized residual, Cook's distance and its ratio are NaN", sd.rows.every((r) => Number.isNaN(r.studentizedResidual) && Number.isNaN(r.cooksDistance) && Number.isNaN(r.normalizedCooksD)));
+  check(`PLS-DA limits: T² calibration and prediction (RelTol ${pd.limitRelTol}), Q (RelTol ${pd.qRelTol})`,
+    within([sd.limits.t2Calibration, sd.limits.t2Prediction], [pd.t2CalibrationLimit, pd.t2PredictionLimit], { rel: pd.limitRelTol }) && within([sd.limits.q], [pd.qCritical], { rel: pd.qRelTol }) && Number.isNaN(sd.limits.cooksDistance),
+    JSON.stringify(sd.limits));
+  check(`PLS-DA: modelKind "plsda", class "${pd.classes[pd.response - 1]}", reduced T² against each cohort's limit`,
+    sd.modelKind === "plsda" && sd.class === pd.classes[pd.response - 1] && sd.rows.every((r) => Math.abs(r.reducedT2 - r.t2 / (r.training ? sd.limits.t2Calibration : sd.limits.t2Prediction)) <= 1e-14 * Math.abs(r.reducedT2)));
+  const wrong = await outcome(() => model.sampleDiagnostics(d, { response: 4 }));
+  check("PLS-DA response beyond the classes: INVALID_OPTION (InvalidTarget)", wrong.error?.code === "INVALID_OPTION" && wrong.error.details?.id === "patworks:diagnostics:InvalidTarget", shown(wrong.error));
+  const relabelled = dataset("sd", c.X, { y: c.y, roles, classes: pd.labels.map((l, i) => (i === 0 ? (l === "a" ? "b" : "a") : l)), axis: c.axis });
+  const moved = await outcome(() => model.sampleDiagnostics(relabelled));
+  check("PLS-DA training labels that are not the model's: NOT_CALIBRATION", moved.error?.code === "NOT_CALIBRATION", shown(moved.error));
+  model.dispose();
+
+  // KernelPLS: the fit is the projection on [1 T] (Rosipal & Trejo 2001).
+  const kc = c.kernel;
+  const kd = dataset("sd", c.X, { y: c.y, roles, axis: c.axis });
+  const kcal = kd.role("calibration");
+  const ktest = kd.role("test");
+  const kernel = await pw.pipeline(pw.kernelPls({ components: kc.numComponents, kernel: "rbf" })).fit(kcal);
+  const ks = await kernel.sampleDiagnostics(kd);
+  const T = kernel.details.xScores;
+  const n = T.length;
+  const a = T[0].length;
+  const yc = kcal.y;
+  const ym = yc.reduce((s, v) => s + v, 0) / n;
+  const gram = Array.from({ length: a }, (_, i) => Array.from({ length: a }, (_, j) => T.reduce((s, row) => s + row[i] * row[j], 0)));
+  const inv2 = (g) => {
+    const det = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+    return [[g[1][1] / det, -g[0][1] / det], [-g[1][0] / det, g[0][0] / det]];
+  };
+  const G = inv2(gram);
+  const ty = [0, 1].map((k) => T.reduce((s, row, i) => s + row[k] * (yc[i] - ym), 0));
+  const coefT = [0, 1].map((k) => G[k][0] * ty[0] + G[k][1] * ty[1]);
+  const fittedCal = T.map((row) => ym + row[0] * coefT[0] + row[1] * coefT[1]);
+  const quad = (t) => t[0] * (G[0][0] * t[0] + G[0][1] * t[1]) + t[1] * (G[1][0] * t[0] + G[1][1] * t[1]);
+  const hat = T.map((row) => 1 / n + quad(row));
+  const training = ks.rows.filter((r) => r.training);
+  const others = ks.rows.filter((r) => !r.training);
+  check(`KernelPLS training predictions = projection on [1 T] (AbsTol ${kc.predictedAbsTol})`, within(training.map((r) => r.predicted), fittedCal, { abs: kc.predictedAbsTol }));
+  check(`KernelPLS training leverage = hat values of [1 T] (AbsTol ${kc.leverageAbsTol})`, within(training.map((r) => r.leverage), hat, { abs: kc.leverageAbsTol }));
+  const tt = await kernel.transform(ktest);
+  const hNew = Array.from({ length: ktest.rows }, (_, i) => 1 / n + quad([tt.scores[i * a], tt.scores[i * a + 1]]));
+  check(`KernelPLS new-row leverage = 1/N + t (T'T)^-1 t' (RelTol ${kc.newLeverageRelTol})`, within(others.map((r) => r.leverage), hNew, { rel: kc.newLeverageRelTol }));
+  const e = yc.map((v, i) => v - fittedCal[i]);
+  const s2 = e.reduce((s, v) => s + v * v, 0) / (n - a - 1);
+  check(`KernelPLS studentized residual e/sqrt(s²(1-h)) (RelTol ${kc.studentizedRelTol})`, within(training.map((r) => r.studentizedResidual), e.map((v, i) => v / Math.sqrt(s2 * (1 - hat[i]))), { rel: kc.studentizedRelTol }));
+  check('KernelPLS: no T², Q or Cook\'s distance; every archetype "not-assessed"', ks.rows.every((r) => Number.isNaN(r.t2) && Number.isNaN(r.q) && Number.isNaN(r.cooksDistance) && r.archetype === "not-assessed") && ks.modelKind === "kernelpls");
+  const linear = await pw.pipeline(pw.kernelPls({ components: 2, kernel: "linear" })).fit(kcal);
+  const pls = await pw.pipeline(pw.pls({ components: 2 })).fit(kcal);
+  const L = await linear.sampleDiagnostics(kd);
+  const P = await pls.sampleDiagnostics(kd);
+  check(`a linear kernel gives PLS's leverage (RelTol ${kc.linearLeverageRelTol}) and studentized residuals (RelTol ${kc.studentizedRelTol})`,
+    within(L.rows.filter((r) => r.training).map((r) => r.leverage), P.rows.filter((r) => r.training).map((r) => r.leverage), { rel: kc.linearLeverageRelTol }) &&
+      within(L.rows.map((r) => r.studentizedResidual), P.rows.map((r) => r.studentizedResidual), { rel: kc.studentizedRelTol }));
+  const huber = await pw.pipeline(pw.huberPls({ components: 2 })).fit(kcal);
+  const refused = await outcome(() => huber.sampleDiagnostics(kd));
+  check("sampleDiagnostics of huberPls(): UNSUPPORTED_MODEL", refused.error?.code === "UNSUPPORTED_MODEL", shown(refused.error));
+  for (const m of [kernel, linear, pls, huber]) m.dispose();
+}
+
+// ---- AppDiagnosticsTest: modelContributions(SIMCA, X, Class=) against each class's PCA (iris).
+{
+  const c = patworks.simca;
+  const d = dataset("iris", c.X, { classes: c.labels });
+  for (const scale of [false, true]) {
+    const simca = await pw.pipeline(pw.simca({ components: c.numComponents, scale })).fit(d);
+    const info = await simca.predict(d);
+    const classes = info.classes;
+    for (const k of c.cases.filter((x) => x.scale === scale)) {
+      const C = await simca.modelContributions(d, { class: k.class });
+      const j = classes.indexOf(k.class);
+      const qInfo = Array.from({ length: d.rows }, (_, i) => info.q[i * classes.length + j]);
+      const tInfo = Array.from({ length: d.rows }, (_, i) => info.t2[i * classes.length + j]);
+      const amp = Math.max(worst(C.qAmplitude, k.qAmplitude), worst(C.t2Amplitude, k.t2Amplitude));
+      check(`SIMCA${scale ? " (scale)" : ""} class ${k.class}: Q and T² amplitudes = its PCA (${sci(amp)} <= ${c.absTol}), sums = SIMCA's Q and T²`,
+        amp <= c.absTol && within(C.qResiduals, qInfo, { rel: c.sumRelTol, abs: c.sumAbsTol }) && within(C.hotellingT2, tInfo, { rel: c.sumRelTol, abs: c.sumAbsTol }) && C.class === k.class);
+    }
+    if (!scale) {
+      const none = await outcome(() => simca.modelContributions(d));
+      check("SIMCA without a class: INVALID_OPTION (ClassRequired)", none.error?.details?.id === "patworks:diagnostics:ClassRequired", shown(none.error));
+      const rose = await outcome(() => simca.modelContributions(d, { class: "rose" }));
+      check("SIMCA with an unknown class: INVALID_OPTION (UnknownClass)", rose.error?.details?.id === "patworks:diagnostics:UnknownClass", shown(rose.error));
+    }
+    simca.dispose();
+  }
+  const pls = await pw.pipeline(pw.pls({ components: 2 })).fit(dataset("iris", c.X, { y: c.labels.map((l) => (l === "setosa" ? 1 : 0)) }));
+  const option = await outcome(() => pls.modelContributions(pls.calibration ? dataset("iris", c.X) : null, { class: "setosa" }));
+  check("a class for a pls() pipeline: INVALID_OPTION", option.error?.code === "INVALID_OPTION", shown(option.error));
+  pls.dispose();
+}
+
+// ---- MissingDataTest / MissingDataFitTest assertions on deterministic rank-3 data.
+{
+  const m = patworks.missing;
+  const tol = m.tolerances;
+  // A deterministic stand-in for randn (the tests' mt19937ar randn draws are not reproduced).
+  const draw = (seed) => {
+    let k = seed;
+    return () => {
+      k++;
+      return Math.sin(k * 12.9898 + seed * 78.233) * 1.7 + Math.cos(k * 4.1414) * 0.9;
+    };
+  };
+  const lowRank = (noise) => {
+    const r = draw(42);
+    const p = 12;
+    const L = Array.from({ length: p }, () => [r(), r(), r()]);
+    const offset = Array.from({ length: p }, () => 10 + r());
+    const scales = [5, 3, 2];
+    const make = (rows) => Array.from({ length: rows }, () => {
+      const t = scales.map((s) => s * r());
+      return Array.from({ length: p }, (_, j) => t[0] * L[j][0] + t[1] * L[j][1] + t[2] * L[j][2] + offset[j] + noise * r());
+    });
+    return { X: make(30), Xnew: make(6) };
+  };
+  const withGaps = (X) => {
+    const g = X.map((row) => row.slice());
+    for (const [i, cols] of m.gaps) for (const j of cols) g[i][j] = NaN;
+    return g;
+  };
+  const same = (a, b) => a.length === b.length && a.every((v, k) => Object.is(v, b[k]));
+  {
+    const { X, Xnew } = lowRank(0.05);
+    const model = await pw.pca({ numComponents: 3, storeCovariance: true }).fit(dataset("X", X));
+    const dn = dataset("new", Xnew);
+    const ref = (await model.transform(dn)).scores;
+    const tsr = (await model.transform(dn, { missingX: "tsr" })).scores;
+    const pmp = (await model.transform(dn, { missingX: "pmp" })).scores;
+    const lat = same((await model.transformLatent(dn, { missingX: "tsr" })).scores, (await model.transformLatent(dn)).scores);
+    check("complete rows: transform with tsr and pmp = the default, bit for bit", same(tsr, ref) && same(pmp, ref) && lat);
+    const mixed = Xnew.map((row) => row.slice());
+    mixed[1][2] = NaN;
+    mixed[1][6] = NaN;
+    const ms = (await model.transform(dataset("mixed", mixed), { missingX: "tsr" })).scores;
+    check("complete rows of a mixed input keep the default scores exactly", [0, 2, 3, 4, 5].every((i) => same(ms.slice(i * 3, i * 3 + 3), ref.slice(i * 3, i * 3 + 3))));
+    const def = await outcome(() => model.transform(dataset("mixed", mixed)));
+    check("NaN with the default missingX (model not fitted with em): NON_FINITE", def.error?.code === "NON_FINITE", shown(def.error));
+    const noCov = await pw.pca({ numComponents: 3 }).fit(dataset("X", X));
+    const need = await outcome(() => noCov.transform(dataset("mixed", mixed), { missingX: "tsr" }));
+    check("tsr without the stored covariance: INVALID_OPTION (CovarianceNotStored)", need.error?.details?.id === "patworks:missing:CovarianceNotStored", shown(need.error));
+    const allMissing = Xnew.map((row, i) => (i === 0 ? row.map(() => NaN) : row));
+    const empty = await outcome(() => model.transform(dataset("empty", allMissing), { missingX: "pmp" }));
+    check("a row with every variable missing: ALL_MISSING (AllVariablesMissing)", empty.error?.details?.id === "patworks:missing:AllVariablesMissing", shown(empty.error));
+    const few = Xnew.map((row, i) => (i === 0 ? row.map((v, j) => (j < 2 ? v : NaN)) : row));
+    const ill = await model.transform(dataset("few", few), { missingX: "pmp" });
+    check("fewer observed variables than components: minimum-norm estimate and the IllConditioned warning", ill.warnings.length === 1 && /IllConditioned/.test(ill.warnings[0]));
+    // pcaDiagnosticsUseObservedVariablesOnly (noisy part)
+    const row = [Xnew[0].map((v, j) => (j >= 3 && j <= 5 ? NaN : v))];
+    const dg = await model.diagnostics(dataset("row", row), { missingX: "pmp" });
+    let qObserved = 0;
+    row[0].forEach((v, j) => {
+      if (!Number.isNaN(v)) qObserved += (v - dg.reconstruction[j]) ** 2;
+    });
+    check(`Q of a gapped noisy row sums the observed residuals only (RelTol ${tol.qObservedRelTol})`, within([dg.qResiduals[0]], [qObserved], { rel: tol.qObservedRelTol }));
+    model.dispose();
+    noCov.dispose();
+  }
+  {
+    const { X, Xnew } = lowRank(0);
+    const model = await pw.pca({ numComponents: 3, storeCovariance: true }).fit(dataset("X", X));
+    const dn = dataset("new", Xnew);
+    const gapped = dataset("gapped", withGaps(Xnew));
+    const ref = (await model.transform(dn)).scores;
+    const et = worst((await model.transform(gapped, { missingX: "tsr" })).scores, ref);
+    const ep = worst((await model.transform(gapped, { missingX: "pmp" })).scores, ref);
+    check(`exact rank-3 rows with gaps: tsr (${sci(et)}) and pmp (${sci(ep)}) recover the scores (AbsTol ${tol.scores})`, et <= tol.scores && ep <= tol.scores);
+    const dg = await model.diagnostics(gapped, { missingX: "tsr" });
+    const full = await model.diagnostics(dn);
+    const nanAtGaps = withGaps(Xnew).flat().every((v, k) => !Number.isNaN(v) || Number.isNaN(dg.residuals[k]));
+    check(`diagnostics with gaps: reconstruction = the complete rows (AbsTol ${tol.reconstruction}), Q = 0 (${tol.q}), residuals NaN at the gaps, T² = the complete rows' (RelTol ${tol.t2RelTol})`,
+      worst(dg.reconstruction, Xnew.flat()) <= tol.reconstruction && worst(dg.qResiduals, new Array(6).fill(0)) <= tol.q && nanAtGaps && within(dg.hotellingT2, full.hotellingT2, { rel: tol.t2RelTol }));
+    // emPcaRecoversExactLowRankData (a deterministic 10% mask)
+    const mask = X.map((row, i) => row.map((_, j) => (i * 7 + j * 3) % 10 === 0 && j !== 11));
+    const gx = X.map((row, i) => row.map((v, j) => (mask[i][j] ? NaN : v)));
+    const em = await pw.pca({ numComponents: 3, missingX: "em", tolerance: 1e-13, maxIterations: 20000 }).fit(dataset("gx", gx));
+    const truth = [];
+    for (let j = 0; j < 12; j++) for (let i = 0; i < 30; i++) if (mask[i][j]) truth.push(X[i][j]);
+    const plain = await pw.pca({ numComponents: 3 }).fit(dataset("X", X));
+    const entriesOk = em.missingEntries.length === truth.length && em.numMissing === truth.length && Math.abs(em.missingFraction - truth.length / 360) <= 1e-15;
+    check(`EM-PCA: ${truth.length} gaps imputed to the exact values (${sci(worst(em.imputedValues, truth))} <= ${tol.imputed}), explained variance (RelTol ${tol.varianceRelTol}), covariance factor stored (${em.terminationReason} after ${em.numIterations} iterations)`,
+      entriesOk && worst(em.imputedValues, truth) <= tol.imputed && within(em.explainedVariance, plain.explainedVariance, { rel: tol.varianceRelTol }) && em.covarianceFactorColumns > 0);
+    const emDefault = await pw.pca({ numComponents: 3, missingX: "em" }).fit(dataset("X", X));
+    check("EM on complete data is the default model bit for bit (components, scores, transform)",
+      same(emDefault.components, plain.components) && same(emDefault.scores, plain.scores) && same((await emDefault.transform(dn)).scores, (await plain.transform(dn)).scores) && emDefault.terminationReason === "complete-data");
+    const all = await outcome(() => pw.pca({ missingX: "em" }).fit(dataset("gx", gx)));
+    check("EM with every component: COMPONENTS_UNAVAILABLE (missing:TooManyComponents)", all.error?.details?.id === "patworks:missing:TooManyComponents", shown(all.error));
+    const nan = await outcome(() => pw.pca({ numComponents: 2 }).fit(dataset("gx", gx)));
+    check("NaN in the calibration without missingX em: NON_FINITE", nan.error?.code === "NON_FINITE", shown(nan.error));
+    for (const x of [model, em, plain, emDefault]) x.dispose();
+  }
+}
+
+// ============================================================ 2. independent reference
+console.log("\nIndependent NumPy/SciPy reference (models_reference.json)");
+const snv = async (d) => pw.preprocess(d, [pw.snv()]);
+const cal = beer.role("calibration");
+const test = beer.role("test");
+const scal = await snv(cal);
+const stest = await snv(test);
+{
+  const r = reference.pls;
+  const t = r.tolerances;
+  for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    const started = performance.now();
+    const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: r.components, algorithm })).fit(cal);
+    const ms = performance.now() - started;
+    const lv = await fitted.latentVariables();
+    const pred = (await fitted.predict(test)).values;
+    const unit = algorithm === "simpls" || algorithm === "dspls";
+    const errs = {
+      coef: relWorst(fitted.coef, r.coef),
+      weights: worst(lv.xWeights, pxa(r.xWeights)),
+      scores: relWorst(lv.xScores, pxa(unit ? r.unitScores : r.scores)),
+      predictions: relWorst(pred, r.testPredictions),
+      explained: Math.max(worst(lv.explainedXVarianceRatio, r.explainedX), worst(lv.explainedYVarianceRatio, r.explainedY)),
+    };
+    const ok = errs.coef <= t.coefRel && errs.weights <= t.weights && errs.scores <= t.scores && errs.predictions <= t.predictions && errs.explained <= t.explained;
+    check(`PLS ${algorithm} on SNV beer = NIPALS (${Object.entries(errs).map(([k, e]) => `${k} ${sci(e)}`).join(", ")}; fit ${ms.toFixed(0)} ms)`, ok);
+    if (algorithm === "simpls") {
+      const s = Math.max(relWorst(lv.xScores, pxa(r.simplsScores)), relWorst(fitted.coef, r.simplsCoef));
+      check(`PLS simpls = textbook SIMPLS (de Jong 1993) scores and coefficients (${sci(s)} <= ${t.scores})`, s <= t.scores);
+    }
+    fitted.dispose();
+  }
+}
+{
+  const r = reference.pca;
+  const t = r.tolerances;
+  const started = performance.now();
+  const f = await pw.pca({ numComponents: r.fraction }).fit(scal);
+  const fitMs = performance.now() - started;
+  check(`PCA fraction ${r.fraction} on SNV beer keeps ${r.fractionCount} components with NumPy's ratios (${sci(worst(f.explainedVarianceRatio, r.fractionRatio))}; fit ${fitMs.toFixed(0)} ms)`, f.numComponentsFitted === r.fractionCount && worst(f.explainedVarianceRatio, r.fractionRatio) <= t.variance);
+  const m = await pw.pca({ numComponents: r.components }).fit(scal);
+  const scale = Math.max(...flat(r.scores).map(Math.abs));
+  const errs = {
+    loadings: worst(m.loadings, pxa(r.loadings)),
+    variance: relWorst(m.explainedVariance, r.variance),
+    ratio: worst(m.explainedVarianceRatio, r.ratio),
+    noise: Math.abs(m.noiseVariance - r.noise) / r.noise,
+    scores: worst((await m.transform(stest)).scores, pxa(r.scores), scale),
+  };
+  const dg = await m.diagnostics(stest);
+  errs.q = relWorst(dg.qResiduals, r.q);
+  errs.t2 = relWorst(dg.hotellingT2, r.t2);
+  check(`PCA full on SNV beer = NumPy SVD (${Object.entries(errs).map(([k, e]) => `${k} ${sci(e)}`).join(", ")})`, errs.loadings <= t.loadings && errs.variance <= t.variance && errs.ratio <= t.variance && errs.noise <= t.variance * 10 && errs.scores <= t.scores && errs.q <= t.q && errs.t2 <= t.q);
+  const w = await pw.pca({ numComponents: r.components, whiten: true }).fit(scal);
+  const ew = relWorst((await w.transform(stest)).scores, pxa(r.whitened));
+  check(`whitened test scores = NumPy's (${sci(ew)} <= ${t.scores})`, ew <= t.scores);
+  const e = await pw.pca({ numComponents: r.components, solver: "covariance_eigh" }).fit(scal);
+  const ee = worst(e.loadings, pxa(r.eighLoadings));
+  check(`covariance_eigh loadings = numpy.linalg.eigh's (${sci(ee)} <= ${t.eigh})`, ee <= t.eigh);
+  const few = stest.take([0, 1, 2, 3, 4]);
+  const C = await m.modelContributions(few);
+  const ec = Math.max(worst(C.qAmplitude, r.qAmplitude), worst(C.t2Amplitude, r.t2Amplitude));
+  check(`PCA modelContributions amplitudes = NumPy's (${sci(ec)} <= ${t.loadings})`, ec <= t.loadings);
+  for (const x of [f, m, w, e]) x.dispose();
+}
+{
+  const r = reference.missing;
+  const t = r.tolerances;
+  const X = Float64Array.from(scal.X);
+  for (const [i, j] of r.gaps) X[i * scal.cols + j] = NaN;
+  const gapped = new pw.Dataset({ ...scal, X });
+  const started = performance.now();
+  const em = await pw.pca({ numComponents: r.components, missingX: "em", tolerance: 1e-12, maxIterations: 20000 }).fit(gapped);
+  const ms = performance.now() - started;
+  const orderOk = em.missingEntries.every((e, k) => e.row === r.imputedOrder[k][0] && e.column === r.imputedOrder[k][1]);
+  const ei = worst(em.imputedValues, r.imputed);
+  check(`EM-PCA of ${r.gaps.length} gaps in SNV beer = NumPy's (${sci(ei)} <= ${t.imputed}; ${em.numIterations} iterations, NumPy ${r.iterationsNumPy}; ${ms.toFixed(0)} ms)`, orderOk && ei <= t.imputed);
+  const m = await pw.pca({ numComponents: r.components, storeCovariance: true }).fit(scal);
+  const Xt = Float64Array.from(stest.X);
+  for (const [row, cols] of Object.entries(r.testGaps)) for (const j of cols) Xt[Number(row) * stest.cols + j] = NaN;
+  const gt = new pw.Dataset({ ...stest, X: Xt });
+  const scale = Math.max(...flat(r.tsr).map(Math.abs));
+  const es = worst((await m.transform(gt, { missingX: "tsr" })).scores, pxa(r.tsr), scale);
+  const ep = worst((await m.transform(gt, { missingX: "pmp" })).scores, pxa(r.pmp), scale);
+  check(`TSR (${sci(es)}) and PMP (${sci(ep)}) scores of gapped test rows = the dense formulas (<= ${t.scores})`, es <= t.scores && ep <= t.scores);
+  em.dispose();
+  m.dispose();
+}
+const classify = (row) => (row.reference < 9 ? "low" : row.reference < 13 ? "medium" : "high");
+const classed = pw.datasets.withClasses(beer, classify, { name: "extract class" });
+{
+  const r = reference.plsda;
+  const t = r.tolerances;
+  const model = await pw.pipeline(pw.snv(), pw.plsda({ components: r.components })).fit(classed.role("calibration"));
+  const started = performance.now();
+  // PATworks sorts the classes ("high", "low", "medium"); the reference names its class.
+  const response = model.classes.indexOf(r.classes[r.response - 1]) + 1;
+  const sd = await model.sampleDiagnostics(classed, { response });
+  const ms = performance.now() - started;
+  const order = [...sd.rows.filter((x) => x.training), ...sd.rows.filter((x) => !x.training)];
+  const errs = Object.fromEntries(["t2", "q", "leverage", "reference", "predicted"].map((k) => [k, relWorst(order.map((x) => x[k]), r[k])]));
+  check(`PLS-DA sampleDiagnostics on SNV beer = NumPy PLS2 (${Object.entries(errs).map(([k, e]) => `${k} ${sci(e)}`).join(", ")}; ${ms.toFixed(0)} ms)`, Object.values(errs).every((e) => e <= t.values));
+  const el = Math.max(Math.abs(sd.limits.t2Calibration / r.t2CalibrationLimit - 1), Math.abs(sd.limits.t2Prediction / r.t2PredictionLimit - 1));
+  const eq = Math.abs(sd.limits.q / r.qCritical - 1);
+  check(`PLS-DA limits = SciPy's T² limits (${sci(el)} <= ${t.limits}) and Jackson-Mudholkar Q (${sci(eq)} <= ${t.q})`, el <= t.limits && eq <= t.q);
+  check("PLS-DA predicted classes of the test rows = NumPy's nearest centroids", order.filter((x) => !x.training).every((x, i) => x.predictedClass === r.classes[r.testPredictedClass[i]]));
+  model.dispose();
+}
+{
+  const r = reference.kernel;
+  const model = await pw.pipeline(pw.snv(), pw.kernelPls({ components: r.components, kernel: "rbf", kernelScale: r.kernelScale })).fit(cal);
+  const sd = await model.sampleDiagnostics(beer);
+  const order = [...sd.rows.filter((x) => x.training), ...sd.rows.filter((x) => !x.training)];
+  const errs = Object.fromEntries([["predicted", "predicted"], ["leverage", "leverage"], ["studentized", "studentizedResidual"]].map(([k, c]) => [k, relWorst(order.map((x) => x[c]), r[k])]));
+  check(`KernelPLS (rbf, width ${r.kernelScale}) sampleDiagnostics = Rosipal's kernel NIPALS in NumPy (${Object.entries(errs).map(([k, e]) => `${k} ${sci(e)}`).join(", ")})`, Object.values(errs).every((e) => e <= r.tolerances.values));
+  model.dispose();
+}
+{
+  const r = reference.simca;
+  const model = await pw.pipeline(pw.snv(), pw.simca({ components: r.components })).fit(classed.role("calibration"));
+  const C = await model.modelContributions(classed.role("test"), { class: r.class });
+  const errs = [relWorst(C.qResiduals, r.q), relWorst(C.hotellingT2, r.t2), worst(C.qAmplitude.slice(0, 5), r.qAmplitude), worst(C.t2Amplitude.slice(0, 5), r.t2Amplitude)];
+  check(`SIMCA class "${r.class}" contributions on SNV beer = NumPy's class PCA (${errs.map(sci).join(", ")} <= ${r.tolerances.values})`, errs.every((e) => e <= r.tolerances.values));
+  model.dispose();
+}
+{
+  const r = reference.metrics;
+  const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+  const d = await fitted.predictionDiagnostics(test);
+  const names = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept"];
+  const e = Math.max(...names.map((k) => Math.abs(d.metrics[k] - r[k]) / Math.max(1, Math.abs(r[k]))));
+  check(`predictionDiagnostics metrics = NumPy's (${sci(e)} <= ${r.tolerances.values}), residuals = y - prediction`, e <= r.tolerances.values && d.metrics.numSamples === 20 && d.residuals.every((v, i) => v === test.y[i] - d.predictions[i]));
+  const s = await fitted.score(test, { sampleWeights: r.weights });
+  check(`weighted R² score = NumPy's (${sci(Math.abs(s - r.weightedR2))})`, Math.abs(s - r.weightedR2) <= r.tolerances.values);
+  check("unweighted score = the metrics' R²", (await fitted.score(test)) === d.metrics.r2 || Math.abs((await fitted.score(test)) - d.metrics.r2) <= 1e-15);
+  fitted.dispose();
+}
+
+// ============================================================ 3. contract
+console.log("\nThe API's contract");
+{
+  const bad = await outcome(() => pw.pls({ components: 2, algorithm: "nipals" }));
+  check("pls({ algorithm: \"nipals\" }): INVALID_OPTION (InvalidAlgorithm)", bad.error?.code === "INVALID_OPTION" && bad.error.details?.id === "patworks:regression:InvalidAlgorithm", shown(bad.error));
+  check("pls() records no algorithm by default (recipes unchanged); 1 and \"IKPLS1\" are the default", !("algorithm" in pw.pls({ components: 2 })) && !("algorithm" in pw.pls({ components: 2, algorithm: 1 })) && !("algorithm" in pw.pls({ components: 2, algorithm: "IKPLS1" })));
+  const step = pw.pls({ components: 3, algorithm: "SIMPLS" });
+  check("pls({ algorithm: \"SIMPLS\" }) records \"simpls\" and round-trips through pls()", step.algorithm === "simpls" && pw.pls(Object.fromEntries(Object.entries(step).filter(([k]) => k !== "op" && k !== "version"))).algorithm === "simpls");
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 5, algorithm: "simpls" }));
+  check("describe() of a simpls pipeline keeps the algorithm", template.describe().at(-1).algorithm === "simpls");
+  const a = await pw.crossValidate(template, cal, { folds: 5 });
+  const b = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 5 })), cal, { folds: 5 });
+  check("crossValidate refits algorithm 1 in the folds (documented): the same RMSECV as ikpls1", a.rmse === b.rmse && a.rmsecv.every((v, k) => v === b.rmsecv[k]));
+  const fitted = await template.fit(cal);
+  const dg = await fitted.diagnostics(test);
+  const base = await pw.pipeline(pw.snv(), pw.pls({ components: 5 })).fit(cal);
+  const bg = await base.diagnostics(test);
+  check(`diagnostics() (T², Q) of a simpls model = ikpls1's (${sci(relWorst(dg.rows.map((r) => r.t2), bg.rows.map((r) => r.t2)))})`, relWorst(dg.rows.map((r) => r.t2), bg.rows.map((r) => r.t2)) <= 1e-9 && relWorst(dg.rows.map((r) => r.q), bg.rows.map((r) => r.q)) <= 1e-9);
+  const tr = await base.transform(test);
+  check("transform() of a pls() pipeline: rows x components scores", tr.scores.length === 100 && tr.columns === 5);
+  fitted.dispose();
+  base.dispose();
+  const mlr = await pw.pipeline(pw.selectFeatures({ features: [11, 201, 401, 601] }), pw.mlr()).fit(cal);
+  const md = await mlr.predictionDiagnostics(test);
+  check("predictionDiagnostics() of mlr() (PATworks MLR.diagnostics): predictions, residuals, metrics", md.predictions.length === 20 && Number.isFinite(md.metrics.r2) && md.squaredResiduals.every((v, i) => v === md.residuals[i] ** 2));
+  const ms = await mlr.score(test);
+  check("score() of mlr() = metrics.r2 of its predictions", Math.abs(ms - md.metrics.r2) <= 1e-12, `${ms} ${md.metrics.r2}`);
+  const t = await outcome(() => mlr.transform(test));
+  check("transform() of mlr(): UNSUPPORTED_MODEL", t.error?.code === "UNSUPPORTED_MODEL", shown(t.error));
+  const sw = await outcome(() => mlr.score(test, { sampleWeights: [1, -1] }));
+  check("score() of mlr() with bad sample weights: INVALID_OPTION (metrics:InvalidWeights, as metrics.r2)", sw.error?.code === "INVALID_OPTION" && sw.error.details?.id === "patworks:metrics:InvalidWeights", shown(sw.error));
+  const plsScore = await pw.pipeline(pw.pls({ components: 2 })).fit(cal);
+  const pw2 = await outcome(() => plsScore.score(test, { sampleWeights: new Array(20).fill(-1) }));
+  check("score() of pls() with bad sample weights: INVALID_OPTION (regression:InvalidSampleWeight, as PLS.score)", pw2.error?.code === "INVALID_OPTION" && pw2.error.details?.id === "patworks:regression:InvalidSampleWeight", shown(pw2.error));
+  const single = await plsScore.score(test.take([0]));
+  check("score() of pls() on one row: NaN (PLS.score's undefined R²)", Number.isNaN(single), String(single));
+  plsScore.dispose();
+  mlr.dispose();
+  const pcr = await pw.pipeline(pw.snv(), pw.pcr({ components: 4 })).fit(cal);
+  const pl = await pcr.latentVariables();
+  let recon = 0;
+  for (let j = 0; j < pcr.coef.length; j++) {
+    let b = 0;
+    for (let a = 0; a < 4; a++) b += pl.xLoadings[j * 4 + a] * pl.scoreCoefficients[a];
+    recon = Math.max(recon, Math.abs(b - pcr.coef[j]));
+  }
+  check(`pcr(): Coef = XLoadings ScoreCoefficients (${sci(recon / maxAbs(pcr.coef))} rel.)`, pl.scoreCoefficients.length === 4 && recon <= 1e-12 * maxAbs(pcr.coef));
+  const ptr = await pcr.transform(cal);
+  check("pcr(): transform() of the calibration rows = its XScores", worst(ptr.scores, pl.xScores, maxAbs(pl.xScores)) <= 1e-12);
+  pcr.dispose();
+  for (const [options, id] of [
+    [{ numComponents: 1.5 }, "patworks:decomposition:InvalidComponentCount"],
+    [{ numComponents: 0 }, "patworks:decomposition:InvalidComponentCount"],
+    [{ solver: "randomized" }, "MATLAB:validators:mustBeMember"],
+    [{ missingX: "tsr" }, "MATLAB:validators:mustBeMember"],
+    [{ whiten: 1 }, "MATLAB:validators:mustBeA"],
+  ]) {
+    const r = await outcome(() => pw.pca(options));
+    check(`pca(${JSON.stringify(options)}): INVALID_OPTION (${id})`, r.error?.code === "INVALID_OPTION" && r.error.details?.id === id, shown(r.error));
+  }
+  const typo = await outcome(() => pw.pca({ numComponent: 2 }));
+  check("pca() with a misspelt option: INVALID_OPTION", typo.error?.code === "INVALID_OPTION", shown(typo.error));
+  const capital = pw.pca({ NumComponents: 2, Whiten: true });
+  check("pca() takes MATLAB's capitalisation; describe() fills every default", capital.describe().numComponents === 2 && capital.describe().whiten === true && capital.describe().solver === "full" && capital.describe().tolerance === 1e-8);
+  const many = await outcome(() => pw.pca({ numComponents: 41 }).fit(cal));
+  check("pca() with more components than rows: COMPONENTS_UNAVAILABLE", many.error?.code === "COMPONENTS_UNAVAILABLE", shown(many.error));
+  const m = await pw.pca({ numComponents: 2 }).fit(cal);
+  const axis = await outcome(() => m.transform(dataset("other", [[1, 2, 3]])));
+  check("transform() on another axis: AXIS_MISMATCH", axis.error?.code === "AXIS_MISMATCH", shown(axis.error));
+  m.dispose();
+  const gone = await outcome(() => m.transform(cal));
+  check("a disposed PCA: STALE_HANDLE", gone.error?.code === "STALE_HANDLE", shown(gone.error));
+}
+// Timing at glucose size (786 spectra x 2729 variables, the handoff's glucose study;
+// a synthetic block of that shape here, so the check needs no local data).
+{
+  const rows = 786;
+  const cols = 2729;
+  const X = Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => Math.sin(0.01 * i * (1 + (j % 7))) + Math.cos(0.003 * j * (1 + (i % 5))) + 1e-3 * Math.sin(i * 7.1 + j * 3.3)));
+  const big = dataset("big", X, { y: X.map((row) => row[100] + row[2000]) });
+  for (const solver of ["auto", "full"]) {
+    const started = performance.now();
+    const m = await pw.pca({ numComponents: 12, solver }).fit(big);
+    console.log(`    time PCA ${solver}, 12 components of ${rows} x ${cols}: ${(performance.now() - started).toFixed(0)} ms`);
+    m.dispose();
+  }
+  for (const algorithm of ["ikpls1", "simpls", "dspls", "ikpls2"]) {
+    const started = performance.now();
+    const m = await pw.pipeline(pw.pls({ components: 12, algorithm })).fit(big);
+    console.log(`    time PLS ${algorithm}, 12 components of ${rows} x ${cols}: ${(performance.now() - started).toFixed(0)} ms`);
+    m.dispose();
+  }
+}
+
+console.log(failures ? `\n${failures} of ${count} model check(s) FAILED` : `\nAll ${count} model checks passed.`);
+process.exit(failures ? 1 : 0);
