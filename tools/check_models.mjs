@@ -296,8 +296,12 @@ console.log("PATworks' own test values (models_patworks.json)");
   }
   const pls = await pw.pipeline(pw.pls({ components: 2 })).fit(dataset("iris", c.X, { y: c.labels.map((l) => (l === "setosa" ? 1 : 0)) }));
   const option = await outcome(() => pls.modelContributions(pls.calibration ? dataset("iris", c.X) : null, { class: "setosa" }));
-  check("a class for a pls() pipeline: INVALID_OPTION", option.error?.code === "INVALID_OPTION", shown(option.error));
+  check("a class for a pls() pipeline: INVALID_OPTION (ClassOption, modelContributions.m:176-178)", option.error?.code === "INVALID_OPTION" && option.error.details?.id === "patworks:diagnostics:ClassOption", shown(option.error));
   pls.dispose();
+  const irisPca = await pw.pca({ numComponents: 2 }).fit(dataset("iris", c.X));
+  const pcaOption = await outcome(() => irisPca.modelContributions(dataset("iris", c.X), { class: "setosa" }));
+  check("a class for a pw.pca() model: INVALID_OPTION (ClassOption)", pcaOption.error?.code === "INVALID_OPTION" && pcaOption.error.details?.id === "patworks:diagnostics:ClassOption", shown(pcaOption.error));
+  irisPca.dispose();
 }
 
 // ---- MissingDataTest / MissingDataFitTest assertions on deterministic rank-3 data.
@@ -623,6 +627,20 @@ console.log("\nThe API's contract");
     const started = performance.now();
     const m = await pw.pca({ numComponents: 12, solver }).fit(big);
     console.log(`    time PCA ${solver}, 12 components of ${rows} x ${cols}: ${(performance.now() - started).toFixed(0)} ms`);
+    m.dispose();
+  }
+  {
+    // MissingX="em" does one exact PCA of the whole block per iteration, as
+    // PCA.m does; time three iterations so the per-iteration cost (and the
+    // worst case of MaxIterations=500 of them) is on record.
+    const gappy = X.map((row) => row.slice());
+    for (let k = 0; k < 30; k += 1) gappy[(k * 97) % rows][(k * 211 + 13) % cols] = NaN;
+    const holes = dataset("gappy", gappy);
+    const iterations = 3;
+    const started = performance.now();
+    const m = await pw.pca({ numComponents: 12, missingX: "em", maxIterations: iterations }).fit(holes);
+    const ms = performance.now() - started;
+    console.log(`    time PCA missingX "em", 12 components of ${rows} x ${cols} with 30 gaps: ${(ms / iterations).toFixed(0)} ms per iteration (${iterations} iterations, ${ms.toFixed(0)} ms; MaxIterations=500 would be about ${((500 * ms) / iterations / 60000).toFixed(0)} min)`);
     m.dispose();
   }
   for (const algorithm of ["ikpls1", "simpls", "dspls", "ikpls2"]) {

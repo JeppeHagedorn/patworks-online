@@ -2396,13 +2396,19 @@ min(n, p)); `whiten` (unit-variance scores, numerically null components 0;
 `transformLatent` gives the raw ones; `inverseTransform` takes whitened
 scores); `solver` "full" (PATworks' default, the exact SVD of the existing
 `pca` module), "covariance_eigh" (the eigenvectors of X'X/(n−1), from the
-SVD of that symmetric matrix) or "auto" (this port's fastest certified
+SVD of that symmetric matrix; it costs O(p³) and, as PATworks says, is meant
+for few variables: one 12-component fit of 786 × 2729 spectra took about
+53 s, "full" about 4 s, so use "full" or "auto" for spectra) or "auto" (this port's fastest certified
 route; a fraction always takes "full"); `storeCovariance` (the factor F,
 F F' = Xc'Xc/(n−1), on the numerically nonzero singular values);
 `missingX` "em" (EM-PCA, Walczak & Massart 2001: column means first, then
 the reconstruction of a model with the asked components until the relative
 change is at most `tolerance`, at most `maxIterations`; fewer than
-min(n−1, p) components; a warning when it does not converge). New rows with
+min(n−1, p) components; a warning when it does not converge; each
+iteration is one exact PCA of the whole block, as in PCA.m, so at 786 × 2729
+an iteration took 1.8–3 s on a shared 4-core machine and a fit that runs to
+the default 500 iterations 15–25 minutes; `tools/check_models.mjs` times
+three iterations). New rows with
 gaps take `missingX` "tsr" (Arteaga & Ferrer 2002; needs the stored
 covariance) or "pmp" (Nelson et al. 1996); complete rows give exactly the
 scores of "error", Q sums the observed variables only, and a row whose
@@ -2425,7 +2431,7 @@ residual; no T² or Q, so every archetype is "not-assessed").
 `modelContributions(dataset, { class })` of a simca() pipeline splits that
 class PCA's Q and T² (class-centred, or autoscaled with `scale: true`).
 
-Checked by `tools/check_models.mjs` (116 checks) against PATworks' own
+Checked by `tools/check_models.mjs` (117 checks) against PATworks' own
 values, `models_patworks.json` (`tools/extract_models_fixtures.py`, pinned to
 987286c): the NumPy NIPALS XWeights and VIP of all four algorithms
 (AbsTol 1e-10, as PLSVIPAlgorithmTest; measured below 1e-14), SIMPLS and
@@ -6238,8 +6244,10 @@ identifiers. Indices and fold numbers are 0-based.
   - sampleDiagnostics of PLS-DA takes the class as `response` (1-based, into
     `classes`, which PATworks sorts) and reports labels in `class` and
     `predictedClass`.
-  - modelContributions of a pls() or pcr() pipeline given `class` is
-    `INVALID_OPTION` without PATworks' `ClassOption` identifier.
+  - sampleDiagnostics of kernelPls() refuses a non-finite training
+    response (`MissingResponses`; kernelStatistics.m would give NaN s² and
+    NaN studentized residuals), and a non-finite reference of another row is
+    NaN in `reference`, so an Inf reference reads as NaN, not Inf.
 <!-- wave 8 models: end -->
 ## Reference data
 

@@ -11875,6 +11875,7 @@ Object.assign(FittedPipeline.prototype, {
    * validComponents, convention, units }.
    */
   async modelContributions(dataset, options = {}) {
+    if (options?.class !== undefined) throw vfail("patworks:diagnostics:ClassOption", `Class= selects a class model of a fitted SIMCA; this model is a ${this.modelType}().`);
     onlyOptions("modelContributions()", options, ["convention"]);
     dataset = stableUntilLoaded(dataset);
     const { convention = "native" } = options;
@@ -17096,6 +17097,7 @@ class FittedPca {
    * factor of the loadings), as for a pls() pipeline.
    */
   async modelContributions(dataset, options = {}) {
+    if (options?.class !== undefined) throw modelsFail("patworks:diagnostics:ClassOption", "Class= selects a class model of a fitted SIMCA; this model is a pca().");
     onlyOptions("modelContributions()", options, ["convention"]);
     const { convention = "native" } = options;
     if (convention !== "native") throw modelsFail("patworks:diagnostics:NativeOnly", 'External contribution conventions are retired. Use convention "native".');

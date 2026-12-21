@@ -50,18 +50,28 @@ pub enum PlsAlgorithm {
 }
 
 impl PlsAlgorithm {
-    /// 1, 2, "ikpls1", "ikpls2", "simpls" or "dspls" (any case), as
-    /// `parsePLSAlgorithm` in PLS.m.
+    /// The text form of `parsePLSAlgorithm` in PLS.m: "ikpls1", "ikpls2",
+    /// "simpls" or "dspls" in any case, nothing else (no trimming; the
+    /// string "1" is refused there too, since only the numbers 1 and 2 are
+    /// accepted: see [`PlsAlgorithm::from_number`]).
     pub fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "ikpls1" => Ok(Self::Ikpls1),
-            "2" | "ikpls2" => Ok(Self::Ikpls2),
+        match value.to_ascii_lowercase().as_str() {
+            "ikpls1" => Ok(Self::Ikpls1),
+            "ikpls2" => Ok(Self::Ikpls2),
             "simpls" => Ok(Self::Simpls),
             "dspls" => Ok(Self::Dspls),
-            _ => Err(Error::new(
-                "patworks:regression:InvalidAlgorithm",
-                "Algorithm must be 1 (\"ikpls1\"), 2 (\"ikpls2\"), \"simpls\", or \"dspls\".",
-            )),
+            _ => Err(invalid_algorithm()),
+        }
+    }
+
+    /// The numeric form of `parsePLSAlgorithm`: 1 or 2.
+    pub fn from_number(value: f64) -> Result<Self> {
+        if value == 1.0 {
+            Ok(Self::Ikpls1)
+        } else if value == 2.0 {
+            Ok(Self::Ikpls2)
+        } else {
+            Err(invalid_algorithm())
         }
     }
 
@@ -74,6 +84,13 @@ impl PlsAlgorithm {
             Self::Dspls => "dspls",
         }
     }
+}
+
+fn invalid_algorithm() -> Error {
+    Error::new(
+        "patworks:regression:InvalidAlgorithm",
+        "Algorithm must be 1 (\"ikpls1\"), 2 (\"ikpls2\"), \"simpls\", or \"dspls\".",
+    )
 }
 
 /// Fit a one-response PLS with any of PATworks' four algorithms.
@@ -507,11 +524,24 @@ mod tests {
         let b = Pls::fit(&x, &y, 3, false).unwrap();
         assert_eq!(a.coef, b.coef);
         assert_eq!(PlsAlgorithm::parse("SIMPLS").unwrap(), PlsAlgorithm::Simpls);
-        assert_eq!(PlsAlgorithm::parse("2").unwrap(), PlsAlgorithm::Ikpls2);
-        assert_eq!(
-            PlsAlgorithm::parse("nipals").unwrap_err().id,
-            "patworks:regression:InvalidAlgorithm"
-        );
+        assert_eq!(PlsAlgorithm::parse("IKPLS2").unwrap(), PlsAlgorithm::Ikpls2);
+        assert_eq!(PlsAlgorithm::from_number(2.0).unwrap(), PlsAlgorithm::Ikpls2);
+        assert_eq!(PlsAlgorithm::from_number(1.0).unwrap(), PlsAlgorithm::Ikpls1);
+        // PLS.m:785-805 takes only the numbers 1 and 2 and the four names:
+        // the strings "1"/"2", padded names and other numbers are refused.
+        for text in ["nipals", "1", "2", " simpls", "dspls "] {
+            assert_eq!(
+                PlsAlgorithm::parse(text).unwrap_err().id,
+                "patworks:regression:InvalidAlgorithm",
+                "{text:?}"
+            );
+        }
+        for number in [0.0, 3.0, 1.5, f64::NAN] {
+            assert_eq!(
+                PlsAlgorithm::from_number(number).unwrap_err().id,
+                "patworks:regression:InvalidAlgorithm"
+            );
+        }
     }
 
     #[test]
