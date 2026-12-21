@@ -1396,12 +1396,28 @@ function fittedSource(source) {
 }
 
 /**
- * A fitted pipeline (or fitSteps) reported through steps that learn from the
- * calibration rows: the report refits them, so `fitOn` must be those rows,
- * unchanged. Checked by their ids and axis and, where the fitted object keeps
- * its preprocessed calibration rows, by transforming `fitOn` with the fitted
- * steps: the same rows give the same values bit for bit (the fit transforms
- * its rows with the state it learned), other rows do not.
+ * Data reported through a fitted source must be on the axis it was fitted on,
+ * as its own predict/transform require: even row-wise steps depend on that
+ * axis (selectRange's kept columns, bandNormalize in axis units).
+ */
+function requireFittedAxis(fitted, dataset, what) {
+  if (dataset.cols !== fitted.axis.length) {
+    throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${fitted.axis.length} variables; ${what} have ${dataset.cols}.`, { id: "patworks:estimator:FeatureMismatch" });
+  }
+  if (!sameAxis(dataset.axis, fitted.axis)) {
+    throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${describeAxis(fitted.axis, fitted.axisUnit)}; ${what} have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
+  }
+}
+
+/**
+ * A fitted pipeline, classifier or fitSteps reported through steps that
+ * learn from the calibration rows: the report refits them, so `fitOn` must
+ * be those rows, unchanged. Checked by their ids and axis and by their
+ * values: the fitted steps must map `fitOn` to the calibration output bit
+ * for bit (the fit transforms its rows with the state it learned, and
+ * fitting is deterministic), other rows do not. The calibration output is
+ * the one the fitted object keeps or, for a classifier (which keeps none),
+ * a fresh fit of its steps on `fitOn`.
  */
 async function requireCalibrationRows(fitted, fitOn, learned) {
   const what = fitted instanceof FittedSteps ? "These fitted steps were" : "This pipeline was";
@@ -1417,8 +1433,8 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
   if (!same) {
     throw new PatworksError("INVALID_OPTION", `options.fitOn must be the rows the steps were fitted on (${rows}, in that order, on the same axis).`);
   }
-  let stored = null;
-  let mine = null;
+  let stored;
+  let mine;
   if (fitted instanceof FittedPipeline) {
     if (!fitted.preprocessor) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     stored = fitted.calibration.X;
@@ -1426,8 +1442,22 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
   } else if (fitted instanceof FittedSteps) {
     stored = fitted.transformed.X;
     mine = (await fitted.transform(fitOn)).X;
+  } else {
+    if (!fitted.model || !fitted.preprocessor) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    requireFiniteSpectra(fitOn, "fitOn");
+    const fresh = fitPreprocessing(fitted.steps.slice(0, -1), fitOn);
+    try {
+      stored = Float64Array.from(fresh.X);
+    } finally {
+      fresh.handle?.free();
+    }
+    try {
+      mine = fitted.preprocessor.transform(fitOn.X, fitOn.rows);
+    } catch (error) {
+      throw preprocessError(error, fitOn);
+    }
   }
-  if (stored && (mine.length !== stored.length || mine.some((v, k) => !Object.is(v, stored[k])))) {
+  if (mine.length !== stored.length || mine.some((v, k) => !Object.is(v, stored[k]))) {
     throw new PatworksError("INVALID_OPTION", `options.fitOn has the ids of the rows the steps were fitted on (${rows}) but other values.`);
   }
 }
@@ -1447,7 +1477,8 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
  * to the scans' finite rows. A fitted source whose steps up to `step` learn
  * from the calibration rows (pqn, msc, the column scalers) needs `fitOn`:
  * those rows, unchanged (checked), so that the report uses the fitted state;
- * with row-wise steps only, it is not needed. Normalisers: vectorNormalize,
+ * with row-wise steps only, it is not needed. The scans (and `fitOn`) of a
+ * fitted source must be on its axis (AXIS_MISMATCH otherwise). Normalisers: vectorNormalize,
  * rangeNormalize, snv, rnv, msc, emsc, bandNormalize, peakNormalize, subsetSNV,
  * centeredVectorNormalize, pqn and poissonScale({ dimension: "samples" }).
  * `scanIds` (default the dataset's ids), `absDivisorLimits: [low, high]`
@@ -1473,6 +1504,7 @@ export function normalizationReport(...args) {
     // calibration rows are refitted on fitOn, which must be those rows.
     const fitted = fittedSource(source);
     if (fitted) {
+      requireFittedAxis(fitted, dataset, "these scans");
       let rowwise;
       try {
         rowwise = Array.from(engine.rowwiseSteps(engineSteps(steps.slice(0, step + 1))));
@@ -1481,6 +1513,10 @@ export function normalizationReport(...args) {
       }
       const k = rowwise.findIndex((r) => !r);
       if (k >= 0) await requireCalibrationRows(fitted, options.fitOn, `step ${k} (${steps[k].op})`);
+      else if (options.fitOn !== undefined) {
+        checkDataset(options.fitOn, "fitOn");
+        requireFittedAxis(fitted, options.fitOn, "the rows of options.fitOn");
+      }
     }
     const finiteRows = [];
     for (let i = 0; i < dataset.rows; i++) if (dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols).every(Number.isFinite)) finiteRows.push(i);

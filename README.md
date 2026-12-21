@@ -1599,11 +1599,17 @@ identifiers:
   poissonScale({ dimension: "samples" }); others are refused
   (`NormalizationMethod`). Unfitted steps are fitted on `fitOn`, by default
   the scans' own finite rows. A fitted source is reported with its fitted
-  state: when a step up to `step` learns from the calibration rows (PQN,
-  MSC, EMSC, the column scalers), `fitOn` is required and must be exactly
-  those rows (same ids in the same order, same axis, and the fitted steps
-  map them to the stored calibration output bit for bit; refitting on them
-  gives the same state, as fitting is deterministic). With row-wise steps
+  state. Its scans, and `fitOn` when given, must be on the axis it was
+  fitted on (`AXIS_MISMATCH`, `FeatureMismatch` for another width), as its
+  own predict and transform require: row-wise steps depend on that axis too
+  (selectRange's columns, bandNormalize in axis units). When a step up to
+  `step` learns from the calibration rows (PQN, MSC, EMSC, the column
+  scalers), `fitOn` is required and must be exactly those rows: same ids in
+  the same order, same axis, and the same values, checked by mapping them
+  through the fitted steps, which must give the calibration output bit for
+  bit (the output a fitted pipeline or fitSteps keeps; for a classifier,
+  which keeps none, a fresh fit of its steps on `fitOn`). Refitting on them
+  gives the same state, as fitting is deterministic. With row-wise steps
   only, `fitOn` is not needed.
 - **groupCenter({ mode, pooledScale, unseenGroup })** subtracts from each row
   its group's calibration mean ("within") or the centroid of the group means

@@ -531,6 +531,64 @@ console.log("\nAPI:");
   for (const f of [pqnPipe, fittedPqn, later, minmax, rowwise]) f.dispose();
 }
 {
+  // A fitted source's scans (and fitOn) must be on the axis it was fitted
+  // on, even when every step is row-wise: as its own predict/transform.
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];   // all 926 variables
+  const scans = test.take([0, 1, 2]);
+  const shifted = new pw.Dataset({ ...scans, axis: Float64Array.from(scans.axis, (v) => v + 20) });
+  const shiftedCal = new pw.Dataset({ ...cal, axis: Float64Array.from(cal.axis, (v) => v + 20) });
+  const snvPipe = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+  const narrow = await outcome(() => pw.normalizationReport(snvPipe, scans.window(400, 1398)));
+  check(
+    "a fitted row-wise pipeline refuses scans of another width (AXIS_MISMATCH, FeatureMismatch)",
+    narrow.error?.code === "AXIS_MISMATCH" && hasId(narrow.error, "patworks:estimator:FeatureMismatch"),
+    shown(narrow.error),
+  );
+  const cutPipe = await pw.pipeline(pw.selectRange({ start: 1100, end: 1300 }), pw.snv(), pw.pls({ components: 3 })).fit(cal);
+  const cutOk = await pw.normalizationReport(cutPipe, scans, { step: 1 });
+  const cutSteps = await pw.fitSteps([pw.selectRange({ start: 1100, end: 1300 }), pw.snv()], cal);
+  const cutTruth = (await cutSteps.transform(scans)).X;
+  const cutCols = cutTruth.length / scans.rows;
+  const cutAgrees = cutOk.scans.every((s, i) => {
+    const row = cutSteps.kept.map((j) => scans.X[i * scans.cols + j]);
+    const mean = row.reduce((a, b) => a + b, 0) / row.length;
+    return Math.abs((row[0] - mean) / s.divisor - cutTruth[i * cutCols]) <= 1e-12 * Math.max(1, Math.abs(cutTruth[i * cutCols]));
+  });
+  check("selectRange + snv, scans on the fitted axis: the fitted selector's divisors", cutAgrees, cutOk.scans.map((s) => s.divisor).join());
+  const cutShifted = await outcome(() => pw.normalizationReport(cutPipe, shifted, { step: 1 }));
+  check("selectRange + snv refuses scans on a shifted axis (AXIS_MISMATCH)", cutShifted.error?.code === "AXIS_MISMATCH", shown(cutShifted.error));
+  const band = await pw.fitSteps([pw.bandNormalize({ start: 1100, end: 1200 })], cal);
+  const bandShifted = await outcome(() => pw.normalizationReport(band, shifted));
+  check("fitted bandNormalize refuses scans on a shifted axis (AXIS_MISMATCH)", bandShifted.error?.code === "AXIS_MISMATCH", shown(bandShifted.error));
+  const bandBoth = await outcome(() => pw.normalizationReport(band, shifted, { fitOn: shiftedCal }));
+  check("... also with fitOn on the shifted axis", bandBoth.error?.code === "AXIS_MISMATCH", shown(bandBoth.error));
+  const bandFitOn = await outcome(() => pw.normalizationReport(band, scans, { fitOn: shiftedCal }));
+  check("a row-wise fitted chain refuses fitOn on another axis (AXIS_MISMATCH)", bandFitOn.error?.code === "AXIS_MISMATCH", shown(bandFitOn.error));
+  for (const f of [snvPipe, cutPipe, cutSteps, band]) f.dispose();
+}
+{
+  // A fitted classifier keeps no preprocessed calibration rows: fitOn is
+  // still checked by its values (a fresh fit of its steps on fitOn).
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];   // all 926 variables
+  const scans = test.take([0, 1, 2]);
+  const ids = Array.from({ length: 20 }, (_, i) => `S${i + 1}`);
+  const classes = Array.from({ length: 20 }, (_, i) => (i % 2 ? "a" : "b"));
+  const half = (from) =>
+    new pw.Dataset({ X: cal.X.slice(from * cal.cols, (from + 20) * cal.cols), axis: cal.axis, y: cal.y.slice(from, from + 20), ids, classes });
+  const [A, B] = [half(0), half(20)];
+  const fc = await pw.pipeline(pw.pqn(), pw.plsda({ components: 2 })).fit(A);
+  const good = await outcome(() => pw.normalizationReport(fc, scans, { fitOn: A }));
+  const truth = await pw.fitSteps([pw.pqn()], A);
+  const direct = await truth.transform(scans);
+  const agrees = good.value?.scans.every((s, i) => Math.abs(scans.X[i * scans.cols] / s.divisor - direct.X[i * scans.cols]) <= 1e-12 * Math.abs(direct.X[i * scans.cols]));
+  check("a fitted classifier with PQN and its calibration rows: the fitted divisors", agrees === true, good.error ? shown(good.error) : good.value.scans.map((s) => s.divisor).join());
+  const other = await outcome(() => pw.normalizationReport(fc, scans, { fitOn: B }));
+  check("a fitted classifier refuses fitOn with its ids but other values", other.error?.code === "INVALID_OPTION" && /other values/.test(other.error.message), shown(other.error));
+  const missing = await outcome(() => pw.normalizationReport(fc, scans));
+  check("a fitted classifier with PQN needs fitOn", missing.error?.code === "INVALID_OPTION" && /fitOn/.test(missing.error.message), shown(missing.error));
+  for (const f of [fc, truth]) f.dispose();
+}
+{
   // The scans' axis is compared after the steps before the normaliser; the
   // index axis 0..p-1 is no axis; a real difference is still refused.
   const cut = cal.window(1050, 1100).axis;
