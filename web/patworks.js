@@ -4464,7 +4464,201 @@ export const doe = Object.freeze({
     });
     return { X, rows: planned.length, cols: x.cols, info: { runIds: planned.slice(), replicateCounts: observed.map((r) => r.length), observedRows: observed, replicatePolicy: o.replicates, order: "StandardOrder" } };
   },
+
+  /**
+   * planRunSheet(plan): the runs in execution order, { runs (row objects:
+   * RunID, Block, StandardOrder, RunOrder, RunType, ReplicateGroup,
+   * ReplicateIndex, then one physical value per factor), variableNames,
+   * variableUnits }. plan: { schema, physicalRuns, runIds, runOrder
+   * (1-based standard-order row of each execution position), blocks,
+   * runTypes, replicateGroup, replicateIndex }; what is left out is filled
+   * in as design() does without randomisation (see planRecord).
+   */
+  planRunSheet(plan) {
+    return runSheetOf(planRecord(plan, "planRunSheet()"));
+  },
+
+  /**
+   * exportPlan(plan, format: "csv" | "json"): the text PATworks' exportPlan
+   * writes to a .csv or .json file: the run sheet as CSV, or the plan record
+   * (FormatVersion "1.0", Factors, Model, Terms, ModelInfo, Provenance,
+   * Diagnostics, Runs, CodedRuns, CodedRunOrder) as pretty-printed JSON,
+   * nonfinite numbers as null. Nothing is written: save the text yourself.
+   */
+  exportPlan(...args) {
+    const run = async (plan, format) => {
+      if (typeof format !== "string") throw w7Fail("patworks:doe:ExportFormat", "Use a .csv or .json destination (format \"csv\" or \"json\").");
+      const kind = format.toLowerCase().replace(/^.*\./, "");
+      if (kind !== "csv" && kind !== "json") throw w7Fail("patworks:doe:ExportFormat", "Use a .csv or .json destination (format \"csv\" or \"json\").");
+      const record = planRecord(plan, "exportPlan()");
+      const sheet = runSheetOf(record);
+      if (kind === "csv") return planCSV(sheet);
+      return planJSON(record, sheet);
+    };
+    return viaExtras(run, this, args);
+  },
 });
+
+// ---------------------------------------------------- run sheets and plan exports
+
+/** A field of a caller's plan by its camelCase or MATLAB name. */
+const planField = (plan, camel, matlab) => (plan[camel] !== undefined ? plan[camel] : plan[matlab]);
+
+/**
+ * A caller's plan, checked and completed: the fields design() would have
+ * set, for runs in standard order without randomisation, when left out:
+ * runIds "RUN-000001", ..., runOrder 1..n, blocks 1, runTypes "design",
+ * replicateGroup the index of each run's coded settings among the sorted
+ * distinct settings (MATLAB's unique(codes, 'rows')), replicateIndex its
+ * occurrence within the group.
+ */
+function planRecord(plan, what) {
+  if (!plan || typeof plan !== "object" || Array.isArray(plan)) throw new PatworksError("INVALID_OPTION", `${what} needs a plan { schema, physicalRuns, runIds, runOrder, ... }.`);
+  const schema = planField(plan, "schema", "Schema");
+  checkSchema(schema, what);
+  const physical = planField(plan, "physicalRuns", "PhysicalRuns");
+  const coded = schema.codedMatrix(physical);
+  const table = doeTable(physical, "physicalRuns");
+  const n = coded.rows;
+  const p = coded.cols;
+  const list = (camel, matlab, fallback, check) => {
+    const value = planField(plan, camel, matlab);
+    if (value === undefined || value === null) return fallback();
+    const values = Array.from(ArrayBuffer.isView(value) ? value : Array.isArray(value) ? value : [value]);
+    if (values.length !== n || !values.every(check)) throw w7Fail("patworks:doe:RunIdentity", `${camel} of ${what} needs one valid entry per standard-order run.`);
+    return values;
+  };
+  const positiveInteger = (v) => Number.isInteger(v) && v >= 1;
+  const runIds = list("runIds", "RunIDs", () => Array.from({ length: n }, (_, i) => `RUN-${String(i + 1).padStart(6, "0")}`), (v) => typeof v === "string" && v !== "");
+  const runOrder = list("runOrder", "RunOrder", () => Array.from({ length: n }, (_, i) => i + 1), positiveInteger);
+  if (runOrder.slice().sort((a, b) => a - b).some((v, i) => v !== i + 1) || new Set(runIds).size !== n) {
+    throw w7Fail("patworks:doe:RunIdentity", "Plan IDs and execution order must identify every run exactly once.");
+  }
+  const blocks = list("blocks", "Blocks", () => Array(n).fill(1), (v) => (typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean" || (typeof v === "string" && v !== ""));
+  const runTypes = list("runTypes", "RunTypes", () => Array(n).fill("design"), (v) => typeof v === "string" && v !== "");
+  let defaultGroups = null;
+  const groups = () => {
+    if (defaultGroups) return defaultGroups;
+    const row = (i) => Array.from(coded.X.subarray(i * p, (i + 1) * p));
+    const compare = (a, b) => {
+      for (let k = 0; k < p; k++) if (a[k] !== b[k]) return a[k] - b[k];
+      return 0;
+    };
+    const distinct = [];
+    for (const r of Array.from({ length: n }, (_, i) => row(i)).sort(compare)) if (!distinct.length || compare(distinct[distinct.length - 1], r) !== 0) distinct.push(r);
+    const group = Array.from({ length: n }, (_, i) => distinct.findIndex((d) => compare(d, row(i)) === 0) + 1);
+    const seen = new Map();
+    const index = group.map((g) => {
+      seen.set(g, (seen.get(g) ?? 0) + 1);
+      return seen.get(g);
+    });
+    defaultGroups = { group, index };
+    return defaultGroups;
+  };
+  const replicateGroup = list("replicateGroup", "ReplicateGroup", () => groups().group, positiveInteger);
+  const replicateIndex = list("replicateIndex", "ReplicateIndex", () => groups().index, positiveInteger);
+  const { model, terms } = modelOptions(what, { model: planField(plan, "model", "Model") ?? "linear", terms: planField(plan, "terms", "Terms") ?? null });
+  const provenance = planField(plan, "provenance", "Provenance") ?? {};
+  return {
+    schema,
+    physicalRuns: rowsOfColumns(schema.names, schema.names.map((name) => table.column(name)), n),
+    n,
+    runIds,
+    runOrder,
+    blocks,
+    runTypes,
+    replicateGroup,
+    replicateIndex,
+    model,
+    terms,
+    provenance,
+  };
+}
+
+function runSheetOf(record) {
+  const { schema, runOrder } = record;
+  const runs = runOrder.map((standard, position) => {
+    const i = standard - 1;
+    const row = {
+      RunID: record.runIds[i],
+      Block: record.blocks[i],
+      StandardOrder: standard,
+      RunOrder: position + 1,
+      RunType: record.runTypes[i],
+      ReplicateGroup: record.replicateGroup[i],
+      ReplicateIndex: record.replicateIndex[i],
+    };
+    for (const name of schema.names) row[name] = record.physicalRuns[i][name];
+    return row;
+  });
+  return { runs, variableNames: [...RUN_SHEET_NAMES, ...schema.names], variableUnits: [...Array(RUN_SHEET_NAMES.length).fill(""), ...schema.units] };
+}
+
+/** C's %.15g (writetable's numbers). */
+function formatG15(x) {
+  if (!Number.isFinite(x)) return Number.isNaN(x) ? "NaN" : x > 0 ? "Inf" : "-Inf";
+  if (x === 0) return Object.is(x, -0) ? "-0" : "0";
+  const exponent = Math.floor(Math.log10(Math.abs(Number(x.toPrecision(15)))));
+  if (exponent < -4 || exponent >= 15) {
+    const [mantissa, e] = x.toExponential(14).split("e");
+    const trimmed = mantissa.includes(".") ? mantissa.replace(/0+$/, "").replace(/\.$/, "") : mantissa;
+    const power = Number(e);
+    return `${trimmed}e${power < 0 ? "-" : "+"}${String(Math.abs(power)).padStart(2, "0")}`;
+  }
+  const fixed = x.toFixed(Math.max(0, 14 - exponent));
+  return fixed.includes(".") ? fixed.replace(/0+$/, "").replace(/\.$/, "") : fixed;
+}
+
+function planCSV(sheet) {
+  const cell = (v) => {
+    if (typeof v === "number") return formatG15(v);
+    if (typeof v === "boolean") return v ? "1" : "0";
+    const text = String(v);
+    return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const lines = [sheet.variableNames.join(","), ...sheet.runs.map((row) => sheet.variableNames.map((name) => cell(row[name])).join(","))];
+  return lines.join("\n") + "\n";
+}
+
+/** A row-major { X, rows, cols } as nested rows (jsonencode of a matrix; an empty one is []). */
+const nestedRows = (m) => (m.rows === 0 || m.cols === 0 ? [] : Array.from({ length: m.rows }, (_, i) => Array.from(m.X.subarray(i * m.cols, (i + 1) * m.cols))));
+
+async function planJSON(record, sheet) {
+  const { schema } = record;
+  const plan = { schema, physicalRuns: record.physicalRuns, model: record.model, terms: record.terms };
+  const [{ info }, d] = await Promise.all([doe.modelMatrix(schema, record.physicalRuns, { model: record.model, terms: record.terms }), doe.diagnostics(plan)]);
+  const s = schema.toStruct();
+  const value = {
+    FormatVersion: "1.0",
+    Factors: { Names: s.names, Types: s.types, Bounds: s.bounds, Levels: s.levels.map((l) => l ?? []), Units: s.units, MixtureGroups: s.mixtureGroups },
+    Model: record.model,
+    Terms: info.terms,
+    ModelInfo: { Terms: info.terms, TermNames: info.termNames, BasisNames: info.basisNames, BasisFactorIndices: info.basisFactorIndices, DroppedMixtureFactors: info.droppedMixtureFactors, Model: record.model },
+    Provenance: record.provenance,
+    Diagnostics: {
+      Rank: d.rank,
+      NumTerms: d.numTerms,
+      NumRuns: d.numRuns,
+      ResidualDegreesOfFreedom: d.residualDegreesOfFreedom,
+      IsFullRank: d.isFullRank,
+      ConditionNumber: d.conditionNumber,
+      SingularValues: Array.from(d.singularValues),
+      AliasDirections: nestedRows(d.aliasDirections),
+      NormalizedTermGram: nestedRows(d.normalizedTermGram),
+      PredictionVariance: [],
+      Leverage: Array.from(d.leverage),
+      LogDetInformation: d.logDetInformation,
+      TermNames: d.termNames,
+      DroppedMixtureFactors: d.droppedMixtureFactors,
+      Scope: d.scope,
+    },
+    Runs: sheet.runs,
+    CodedRuns: schema.encode(record.physicalRuns),
+    CodedRunOrder: "StandardOrder",
+  };
+  // JSON.stringify writes NaN and ±Infinity as null, as jsonencode does.
+  return JSON.stringify(value, null, 2) + "\n";
+}
 // ============================================================ end of augmentation, MultiwayPCA, design of experiments, FeatureSchema
 
 // ================================================= model-selection workflows

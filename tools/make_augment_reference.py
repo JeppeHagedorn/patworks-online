@@ -30,7 +30,9 @@ the libraries' own routines), not from the Rust code:
   scipy.linalg.null_space (as a projector), log det by slogdet(C'C);
 * desirability from Derringer and Suich's definitions (bounded ramps, a
   weighted geometric mean);
-* ASCA: cell and level means by indexing, sums of squares, numpy SVD.
+* ASCA: cell and level means by indexing, sums of squares, numpy SVD;
+* run sheets: replicate groups from numpy.unique(coded rows, axis=0), the
+  CSV text by Python's csv module with %.15g numbers.
 
 Writes crates/patworks-core/tests/fixtures/augment_reference.json, read by
 tools/check_augment.mjs and crates/patworks-core/tests/augment_reference.rs.
@@ -396,7 +398,50 @@ def doe_cases():
              "Acetone": [0, 0, 1, 0, .5, .5, 1 / 3, .5], "Temperature": [20, 80, 50, 20, 80, 50, 50, 35]}
     Cm, tm = model_columns(mschema, mruns, "interactions")
     out["mixture"] = {"schema": mjs, "runs": mruns, "model": "interactions", "matrix": Cm, "termNames": tm, "dropped": ["Acetone"]}
+    out["runSheet"] = run_sheet_case()
     return out
+
+
+def g15(x):
+    """C's %.15g, writetable's number format."""
+    return "%.15g" % x
+
+
+def run_sheet_case():
+    # planRunSheet / exportPlan of a replicated plan with a categorical factor
+    # and a given execution order: rows in run order, replicate groups as
+    # numpy.unique(coded rows, axis=0)'s inverse (MATLAB's unique(...,'rows')),
+    # the occurrence within each group, and the CSV text of csv.writer.
+    import csv
+    import io
+    schema = [("Temperature", "continuous", (20, 80)), ("Catalyst", "categorical", ["A", "B"])]
+    js_schema = {"names": ["Temperature", "Catalyst"], "types": ["continuous", "categorical"],
+                 "bounds": [[20, 80], [None, None]], "levels": [None, ["A", "B"]], "units": ["degC", ""]}
+    runs = {"Temperature": [20, 80, 20, 80, 50, 20, 80, 50.123456789012345],
+            "Catalyst": ["A", "A", "B", "B", "A", "A", "B", "B"]}
+    n = len(runs["Temperature"])
+    codes = coded(schema, runs)
+    _, inverse = np.unique(codes, axis=0, return_inverse=True)
+    group = inverse.ravel() + 1
+    index = np.array([np.sum(group[:i + 1] == group[i]) for i in range(n)])
+    order = [5, 2, 8, 1, 3, 7, 4, 6]
+    blocks = [1, 1, 1, 1, 2, 2, 2, 2]
+    types = ["design"] * 6 + ["center", "center"]
+    ids = [f"RUN-{i + 1:06d}" for i in range(n)]
+    names = ["RunID", "Block", "StandardOrder", "RunOrder", "RunType", "ReplicateGroup", "ReplicateIndex", "Temperature", "Catalyst"]
+    rows = []
+    for position, standard in enumerate(order):
+        i = standard - 1
+        rows.append([ids[i], blocks[i], standard, position + 1, types[i], int(group[i]), int(index[i]),
+                     runs["Temperature"][i], runs["Catalyst"][i]])
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\n")
+    writer.writerow(names)
+    for row in rows:
+        writer.writerow([g15(v) if isinstance(v, float) else v for v in row])
+    return {"schema": js_schema, "physicalRuns": runs, "runOrder": order, "blocks": blocks, "runTypes": types,
+            "variableNames": names, "rows": rows, "replicateGroup": group, "replicateIndex": index, "csv": text.getvalue(),
+            "coded": codes}
 
 
 def desirability_cases():

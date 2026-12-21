@@ -9,13 +9,14 @@
 //! indices.
 //!
 //! Linear algebra is this crate's: singular values by one-sided Jacobi
-//! ([`svd_partial`]), the R factor by an unpivoted Householder QR (as MATLAB's
+//! ([`svd_partial`]), the R factor by the crate's unpivoted Householder QR ([`Qr`], as MATLAB's
 //! `qr(C, 0)`; only products that do not depend on its signs are reported).
 //! ASCA's components follow the sign convention of this crate's PCA (the
 //! loading of largest magnitude is positive); MATLAB's `svd` signs are
 //! LAPACK's.
 
 use crate::error::{Error, Result};
+use crate::lstsq::Qr;
 use crate::matrix::{dot, Mat};
 use crate::specfun::beta_inc_inv;
 use crate::svd::svd_partial;
@@ -271,81 +272,11 @@ pub fn model_matrix(
 
 // ------------------------------------------------------------ QR, rank
 
-/// Unpivoted Householder QR of an m x q matrix (m >= q): R and Q' b.
-struct Householder {
-    vectors: Vec<Vec<f64>>,
-    betas: Vec<f64>,
-    /// q x q, row-major, upper triangular.
-    r: Vec<f64>,
-    q: usize,
-}
-
-impl Householder {
-    fn new(a: &Mat) -> Householder {
-        let (m, q) = (a.rows, a.cols);
-        let mut columns: Vec<Vec<f64>> = (0..q).map(|j| a.column(j)).collect();
-        let mut vectors = Vec::with_capacity(q);
-        let mut betas = Vec::with_capacity(q);
-        let mut r = vec![0.0; q * q];
-        for j in 0..q.min(m) {
-            let x = columns[j][j..].to_vec();
-            let norm = dot(&x, &x).sqrt();
-            let mut v = x.clone();
-            let beta = if norm == 0.0 {
-                0.0
-            } else {
-                let alpha = if x[0] > 0.0 { -norm } else { norm };
-                v[0] -= alpha;
-                2.0 / dot(&v, &v)
-            };
-            for column in columns.iter_mut().skip(j) {
-                let tail = &mut column[j..];
-                let projection = beta * dot(&v, tail);
-                for (t, vi) in tail.iter_mut().zip(&v) {
-                    *t -= projection * vi;
-                }
-            }
-            for c in j..q {
-                r[j * q + c] = columns[c][j];
-            }
-            vectors.push(v);
-            betas.push(beta);
-        }
-        Householder {
-            vectors,
-            betas,
-            r,
-            q,
-        }
-    }
-
-    /// The first q entries of Q' b.
-    fn qt(&self, b: &[f64]) -> Vec<f64> {
-        let mut work = b.to_vec();
-        for (j, (v, beta)) in self.vectors.iter().zip(&self.betas).enumerate() {
-            let tail = &mut work[j..];
-            let projection = beta * dot(v, tail);
-            for (t, vi) in tail.iter_mut().zip(v) {
-                *t -= projection * vi;
-            }
-        }
-        work.truncate(self.q);
-        work
-    }
-
-    /// R \ z.
-    fn back(&self, z: &[f64]) -> Vec<f64> {
-        let q = self.q;
-        let mut x = vec![0.0; q];
-        for i in (0..q).rev() {
-            let mut value = z[i];
-            for c in i + 1..q {
-                value -= self.r[i * q + c] * x[c];
-            }
-            x[i] = value / self.r[i * q + i];
-        }
-        x
-    }
+/// The unpivoted Householder QR of a full-column-rank model matrix (as
+/// MATLAB's `qr(C, 0)`): the crate's [`Qr`].
+fn householder(a: &Mat) -> Qr {
+    let columns: Vec<Vec<f64>> = (0..a.cols).map(|j| a.column(j)).collect();
+    Qr::new(&columns)
 }
 
 /// `sum((M / R).^2, 2)` for an upper-triangular q x q `r` (row-major).
@@ -434,11 +365,11 @@ impl ResponseSurface {
                 "Response surface terms are aliased; inspect design diagnostics.",
             ));
         }
-        let qr = Householder::new(matrix);
+        let qr = householder(matrix);
         let (n, q, r) = (matrix.rows, matrix.cols, y.cols);
         let mut coefficients = Mat::zeros(q, r);
         for k in 0..r {
-            let b = qr.back(&qr.qt(&y.column(k)));
+            let b = qr.solve(&y.column(k));
             for j in 0..q {
                 coefficients.data[j * r + k] = b[j];
             }
@@ -472,7 +403,7 @@ impl ResponseSurface {
             fitted,
             rank,
             condition_number: s[0] / s[s.len() - 1],
-            r_factor: qr.r,
+            r_factor: qr.r_by_rows(),
         })
     }
 
@@ -626,11 +557,11 @@ pub fn design_diagnostics(matrix: &Mat, prediction: Option<&Mat>) -> Result<Desi
     let mut variance = Vec::new();
     if full {
         condition = s[0] / s[q - 1];
-        let qr = Householder::new(matrix);
-        leverage = row_leverage(matrix, &qr.r);
-        log_det = 2.0 * (0..q).map(|i| qr.r[i * q + i].abs().ln()).sum::<f64>();
+        let r = householder(matrix).r_by_rows();
+        leverage = row_leverage(matrix, &r);
+        log_det = 2.0 * (0..q).map(|i| r[i * q + i].abs().ln()).sum::<f64>();
         if let Some(p) = prediction {
-            variance = row_leverage(p, &qr.r);
+            variance = row_leverage(p, &r);
         }
     } else if let Some(p) = prediction {
         variance = vec![f64::NAN; p.rows];

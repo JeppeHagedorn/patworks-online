@@ -395,7 +395,7 @@ for (const c of P.featureSchema.cases) {
   }
 }
 
-section("1. PATworks' tests: FactorSchema, response surfaces, desirability, ASCA, joinSpectra");
+section("1. PATworks' tests: FactorSchema, response surfaces, desirability, ASCA, joinSpectra, run sheets");
 for (const c of P.doe.factorSchema) {
   const made = await outcome(() => schemaOf(c.schema));
   if (c.schemaError) {
@@ -518,6 +518,32 @@ for (const c of P.doe.join) {
   close(`joinSpectra, ${c.name}`, r.value.X, c.expected, c.absTol);
   check(`joinSpectra, ${c.name}: replicate counts`, r.value.info.replicateCounts.join() === c.counts.join());
 }
+for (const c of P.doe.sheets) {
+  // Run-sheet fields of plans design() makes without randomisation, the
+  // plans written out (design is not ported): exact.
+  const sheet = pw.doe.planRunSheet({ schema: schemaOf(c.schema), physicalRuns: c.physicalRuns, ...(c.runOrder ? { runOrder: c.runOrder } : {}) });
+  const runs = sheet.runs;
+  if (c.expectedRunOrder) {
+    check(`planRunSheet, ${c.name}: RunOrder 1..4 in standard order`, runs.map((r) => r.StandardOrder).join() === c.expectedRunOrder.join());
+    check(`planRunSheet, ${c.name}: ${c.uniqueRunIds} distinct run ids`, new Set(runs.map((r) => r.RunID)).size === c.uniqueRunIds);
+  }
+  if (c.replicateGroups) {
+    const index = runs.map((r) => r.ReplicateIndex).sort((a, b) => a - b);
+    check(`planRunSheet, ${c.name}: ${c.height} runs, ${c.replicateGroups} replicate groups, indices 1 and 2`, runs.length === c.height && new Set(runs.map((r) => r.ReplicateGroup)).size === c.replicateGroups && index.join() === c.sortedReplicateIndex.join());
+  }
+}
+{
+  const c = P.doe.export;
+  const plan = { schema: schemaOf(c.schema), physicalRuns: c.physicalRuns, runOrder: c.runOrder, runIds: c.runIds };
+  const csv = (await pw.doe.exportPlan(plan, "runs.csv")).trim().split("\n");
+  const ids = csv.slice(1).map((line) => line.split(",")[0]);
+  check(`exportPlan csv: ${c.height} runs, the plan's run ids`, csv.length - 1 === c.height && ids.slice().sort().join() === c.runIds.slice().sort().join(), csv.join(" | "));
+  const saved = JSON.parse(await pw.doe.exportPlan(plan, "plan.json"));
+  check(`exportPlan json: FormatVersion ${c.formatVersion}, ${c.runs} runs`, saved.FormatVersion === c.formatVersion && saved.Runs.length === c.runs);
+  await fails("exportPlan: another format", () => pw.doe.exportPlan(plan, "plan.xlsx"), "patworks:doe:ExportFormat");
+  await fails("planRunSheet: a run order that repeats a run", async () => pw.doe.planRunSheet({ ...plan, runOrder: [1, 1, 2, 3] }), "patworks:doe:RunIdentity");
+  await fails("planRunSheet: duplicate run ids", async () => pw.doe.planRunSheet({ ...plan, runIds: ["a", "a", "b", "c"] }), "patworks:doe:RunIdentity");
+}
 
 // ================================================================ 2. reference
 section("2. Independent NumPy/SciPy reference: the stream");
@@ -633,6 +659,19 @@ section("2. Independent NumPy/SciPy reference: response surfaces and diagnostics
   const mm = await pw.doe.modelMatrix(schemaOf(M.schema), M.runs, { model: M.model });
   close("mixture and process factor, interactions", mm.matrix.X, M.matrix, 1e-15);
   check("mixture: term names and the part left out", mm.info.termNames.join() === M.termNames.join() && mm.info.droppedMixtureFactors.join() === M.dropped.join(), mm.info.termNames.join());
+  // Run sheet and CSV export: rows in run order, replicate groups as
+  // numpy.unique(coded rows, axis=0), the CSV text of Python's csv module
+  // with %.15g numbers (text: exact).
+  const W = D.runSheet;
+  const wplan = { schema: schemaOf(W.schema), physicalRuns: W.physicalRuns, runOrder: W.runOrder, blocks: W.blocks, runTypes: W.runTypes };
+  const sheet = pw.doe.planRunSheet(wplan);
+  check("planRunSheet: variable names", sheet.variableNames.join() === W.variableNames.join(), sheet.variableNames.join());
+  check("planRunSheet: units of the factors", sheet.variableUnits.join() === ["", "", "", "", "", "", "", "degC", ""].join());
+  check("planRunSheet: every row in run order, replicate groups and indices as numpy.unique's", JSON.stringify(sheet.runs.map((r) => W.variableNames.map((n) => r[n]))) === JSON.stringify(W.rows), JSON.stringify(sheet.runs[0]));
+  check("exportPlan csv: the text of Python's csv module, %.15g numbers", (await pw.doe.exportPlan(wplan, "csv")) === W.csv, JSON.stringify(await pw.doe.exportPlan(wplan, "csv")));
+  const record = JSON.parse(await pw.doe.exportPlan(wplan, "json"));
+  close("exportPlan json: CodedRuns", record.CodedRuns.map((r) => [r.Temperature, r.Catalyst]), W.coded, 1e-15);
+  check("exportPlan json: Runs are the run sheet", JSON.stringify(record.Runs) === JSON.stringify(sheet.runs));
 }
 
 section("2. Independent NumPy/SciPy reference: desirability and ASCA");

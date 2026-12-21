@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 61 not yet scheduled, 11 planned, 48 not planned for the browser, 23 later, 80 ported, 20 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 61 not yet scheduled, 11 planned, 48 not planned for the browser, 23 later, 81 ported, 19 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -334,5 +334,5 @@ Summary: 61 not yet scheduled, 11 planned, 48 not planned for the browser, 23 la
 | `desirability / optimizeCandidates` | ported | low | easy | `pw.doe.desirability`, `pw.doe.optimizeCandidates` (constraint as a function of row objects) |
 | `FactorSchema` | ported | low | easy | `pw.doe.factorSchema`: encode, decode, toStruct; tables as row objects or columns |
 | `fitResponseSurface / ResponseSurfaceModel` | ported | low | moderate | `pw.doe.fitResponseSurface`, `predict` with mean and prediction intervals |
-| `joinSpectra / planRunSheet / exportPlan` | partly ported | low | easy | `pw.doe.joinSpectra` on a plan's runIds; planRunSheet and exportPlan need design's plans (design is not planned for the browser) |
+| `joinSpectra / planRunSheet / exportPlan` | ported | low | easy | `pw.doe.joinSpectra`, `pw.doe.planRunSheet`, `pw.doe.exportPlan` (CSV or JSON text; nothing written to disk) on plans the caller writes (design is not planned for the browser; fields design sets are filled in as it does without randomisation) |
 | `modelMatrix / diagnostics` | ported | low | moderate | `pw.doe.modelMatrix`, `pw.doe.diagnostics` of a caller's plan { schema, physicalRuns, model, terms } |

@@ -79,6 +79,11 @@ impl Qr {
             .count()
     }
 
+    /// R (k x k, upper triangular) by rows, as one row-major vector.
+    pub fn r_by_rows(&self) -> Vec<f64> {
+        self.r.concat()
+    }
+
     /// b <- Q' b.
     fn apply_qt(&self, b: &mut [f64]) {
         for (j, (v, beta)) in self.vectors.iter().zip(&self.betas).enumerate() {

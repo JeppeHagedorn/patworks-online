@@ -25,14 +25,16 @@ Sources in the PATworks repository (tests/):
                                        predict, diagnostics
   DOEDesirabilityTest.m                desirability, optimizeCandidates
   ASCATest.m                           asca
-  DOEHandoffTest.m                     joinSpectra
+  DOEHandoffTest.m                     joinSpectra, exportPlan
+  DOEDesignTest.m                      planRunSheet fields of unrandomised plans
   +doetest/processSchema.m, +doetest/mixtureSchema.m   the schemas they use
 Not transcribed: drawsLeaveTheGlobalStreamUntouched (MATLAB's global rng;
 JavaScript has none to touch), the PARAFAC/NPLS/Tucker lines of
 samplesAreInTheFirstModeByDefault (not ported), the Pipeline cases of
 FeatureSchema and the augmenters (the port has neither as pipeline steps; the
-check runs the same sequence through augment()), exportPlan (writes files;
-needs design, which is not ported) and every test of design itself. Plans
+check runs the same sequence through augment()), exportPlan's refusal to
+overwrite files (the port returns text and writes none), and every test of
+design itself (only the run-sheet fields of two unrandomised plans). Plans
 that the DOE tests build with design() are written out here by hand: the
 full factorial of processSchema in standard order (Temperature fastest) and
 its run ids RUN-000001..RUN-000004, as design.m documents them.
@@ -590,8 +592,31 @@ def doe_cases(root):
         {"name": "extra run", "runIds": RUN_IDS + ["unknown"], "X": [[1], [2], [3], [4], [5]], "error": "patworks:doe:ExtraRunID",
          "source": h.pin("missingAndExtraRunIDsFailExplicitly", "[plan.RunIDs;\"unknown\"],(1:5).'),'patworks:doe:ExtraRunID');")},
     ]
+    d = Source(root, "DOEDesignTest.m")
+    # Plans of design() written out: the full factorial of processSchema in
+    # standard order; design(Seed=2) randomises the order, which these
+    # assertions do not depend on, so a fixed permutation stands in for it.
+    sheets = [
+        {"name": "unrandomised full factorial", "schema": "process", "physicalRuns": FACTORIAL,
+         "runOrder": [1, 2, 3, 4], "expectedRunOrder": [1, 2, 3, 4], "uniqueRunIds": 4,
+         "source": d.pin("fullFactorialContainsEveryKnownCorner", "testCase.verifyEqual(plan.RunOrder,(1:4).');",
+                         "testCase.verifyEqual(numel(unique(plan.RunIDs)),4);")},
+        {"name": "categorical replicates", "schema": {"names": ["Dose", "Catalyst"], "types": ["continuous", "categorical"],
+                                                      "bounds": [[1, 3], [None, None]], "levels": [[1, 2, 3], ["A", "B"]]},
+         "physicalRuns": {"Dose": [1, 2, 3, 1, 2, 3] * 2, "Catalyst": ["A"] * 3 + ["B"] * 3 + ["A"] * 3 + ["B"] * 3},
+         "height": 12, "replicateGroups": 6, "sortedReplicateIndex": [1] * 6 + [2] * 6,
+         "source": d.pin("levelsCategoricalFactorsAndReplicatesAreExplicit", "testCase.verifyEqual(height(plan.PhysicalRuns),12);",
+                         "testCase.verifyEqual(numel(unique(plan.ReplicateGroup)),6);",
+                         "testCase.verifyEqual(sort(plan.ReplicateIndex),[ones(6,1);2*ones(6,1)]);")},
+    ]
+    export = {"schema": "process", "physicalRuns": FACTORIAL, "runOrder": [3, 1, 4, 2], "runIds": RUN_IDS,
+              "height": 4, "formatVersion": "1.0", "runs": 4,
+              "source": h.pin("csvAndJsonExportWithoutOverwriting", "plan=patworks.doe.design(doetest.processSchema(),Seed=2);",
+                              "testCase.verifyEqual(height(sheet),4);", "testCase.verifyEqual(sort(sheet.RunID),sort(plan.RunIDs));",
+                              "testCase.verifyEqual(string(saved.FormatVersion),\"1.0\");", "testCase.verifyEqual(numel(saved.Runs),4);")}
     return {"schemas": schemas, "factorSchema": factor, "surface": surface, "desirability": desirability,
-            "optimize": optimize, "asca": asca, "join": join, "plan": {"runIds": RUN_IDS, "factorial": FACTORIAL}}
+            "optimize": optimize, "asca": asca, "join": join, "sheets": sheets, "export": export,
+            "plan": {"runIds": RUN_IDS, "factorial": FACTORIAL}}
 
 
 def main():

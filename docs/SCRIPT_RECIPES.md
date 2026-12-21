@@ -441,7 +441,7 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 ## Augmentation, design of experiments, ASCA, multiway PCA, FeatureSchema
 
 - Three seeded, perturbed copies of every calibration beer (noise and scatter), each with its own id and grouped with its original; the model refitted on the 160 rows.
-- A 2 × 2 factorial run twice with an exact interaction model, the Student-t interval of a straight-line fit (PATworks' own test case) and candidates ranked by desirability.
+- A 2 × 2 factorial run twice with an exact interaction model, the Student-t interval of a straight-line fit (PATworks' own test case), candidates ranked by desirability, and the plan's run sheet and CSV export in a chosen run order.
 - ASCA of eight beers under a made-up Lot × Day design, MultiwayPCA of the calibration spectra read as a batch array, and FeatureSchema putting reversed columns back (or refusing them).
 
 <!-- expect: augmented: 160 rows \(C1, C1~aug1, \.\.\., C40~aug3\), grouped by origin -->
@@ -449,6 +449,8 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 <!-- expect: rng default; rand: 0\.8147236863931789 -->
 <!-- expect: Temperature:pH: 2 3 -4 5 \(expect 2 3 -4 5\), DFE 4 -->
 <!-- expect: 95 % mean interval -0\.3882 to 2\.3882 -->
+<!-- expect: run sheet: runs 3 1 4 2 7 5 8 6, 4 replicate groups -->
+<!-- expect: exported: RUN-000003,1,3,1,design,2,1,20,8; JSON format 1\.0 -->
 <!-- expect: ASCA shares sum to 100\.000000 % -->
 <!-- expect: reorder: restored exactly true -->
 <!-- expect: strict: AXIS_MISMATCH \(patworks:io:FeatureAxis\) -->
@@ -480,6 +482,10 @@ const candidates = [];
 for (let t = 20; t <= 80; t += 10) for (let ph = 4; ph <= 8; ph += 1) candidates.push({ Temperature: t, pH: ph });
 const best = await pw.doe.optimizeCandidates(rsm, candidates, { goals: "maximize", bounds: [[-10, 10]], topK: 3 });
 table(best.physicalRuns.map((r, k) => ({ ...r, predicted: +best.prediction.X[k].toFixed(3), desirability: +best.desirability[k].toFixed(3) })));
+const plan = { schema: factors, physicalRuns: runs, runOrder: [3, 1, 4, 2, 7, 5, 8, 6], model: "interactions" };
+const sheet = pw.doe.planRunSheet(plan);
+print(`run sheet: runs ${sheet.runs.map((r) => r.StandardOrder).join(" ")}, ${new Set(sheet.runs.map((r) => r.ReplicateGroup)).size} replicate groups`);
+print(`exported: ${(await pw.doe.exportPlan(plan, "csv")).split("\n")[1]}; JSON format ${JSON.parse(await pw.doe.exportPlan(plan, "json")).FormatVersion}`);
 
 // 3) ASCA of eight test beers under a made-up 2 x 2 design (Lot x Day, 2 replicates)
 const asca = await pw.doe.asca(test.take([0, 1, 2, 3, 4, 5, 6, 7]), { Lot: ["a", "a", "a", "a", "b", "b", "b", "b"], Day: [1, 1, 2, 2, 1, 1, 2, 2] });
