@@ -319,3 +319,60 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
     },
   };
 }
+
+// ---------------------------------------------------------------- Run it here
+
+/**
+ * "Run it here" of the code panel: run `source`, the code shown, as it is
+ * shown, in a fresh worker of its own (script-worker.js, the script cell's):
+ * never on the page, so nothing in it can reach the page, its storage or its
+ * logs. Only its last line, `({ a, b });`, changes: instead of showing its
+ * results it prints them, as JSON after a marker made for this run, and this
+ * resolves to that object for the page to compare. Typed arrays arrive as
+ * arrays; non-finite numbers as tagged objects ({ "$num": "NaN" }) turned
+ * back into numbers, so that a class label written "NaN" or "Infinity" stays
+ * text. `files` go with it, as in the script cell. Rejects with the error the
+ * code threw (its message as the worker gives it), or when it took more
+ * than `timeoutMs`.
+ */
+export function runShownCode(source, files = {}, { timeoutMs = 120000 } = {}) {
+  const lastLine = /\n\(\{ ([^}]*) \}\);$/;
+  if (typeof source !== "string" || !lastLine.test(source)) return Promise.reject(new Error("The code shown does not end with its results."));
+  const marker = `patworks-run-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}:`;
+  const encode = `(key, value) => (ArrayBuffer.isView(value) ? Array.from(value) : typeof value === "number" && !Number.isFinite(value) ? { $num: String(value) } : value)`;
+  const body = source.replace(lastLine, `\nprint(${JSON.stringify(marker)} + JSON.stringify({ $1 }, ${encode}));`);
+  const decode = (key, value) => (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && typeof value.$num === "string" ? Number(value.$num) : value);
+  return new Promise((resolve, reject) => {
+    let worker;
+    try {
+      worker = new Worker(new URL("script-worker.js", import.meta.url), { type: "module" });
+    } catch (error) {
+      reject(new Error(`code cannot run here: ${error.message}`));
+      return;
+    }
+    let found = null;
+    const end = (fn, value) => {
+      clearTimeout(timer);
+      worker.terminate();
+      fn(value);
+    };
+    const timer = setTimeout(() => end(reject, new Error(`it took more than ${Math.round(timeoutMs / 60000)} minutes`)), timeoutMs);
+    worker.onerror = (event) => {
+      event.preventDefault?.();
+      end(reject, new Error(event.message || "the worker failed"));
+    };
+    worker.onmessage = ({ data }) => {
+      if (data?.type === "ready") worker.postMessage({ type: "run", code: body, files });
+      else if (data?.type === "print" && typeof data.text === "string" && data.text.startsWith(marker)) found = data.text.slice(marker.length);
+      else if (data?.type === "failed") end(reject, new Error(data.message));
+      else if (data?.type === "done") {
+        if (found === null) return end(reject, new Error("the code shown printed no results"));
+        try {
+          end(resolve, JSON.parse(found, decode));
+        } catch (error) {
+          end(reject, error);
+        }
+      }
+    };
+  });
+}

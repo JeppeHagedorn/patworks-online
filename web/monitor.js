@@ -9,7 +9,7 @@
 // its origin with the workbench and its signed logs.
 
 import { Chart, padded } from "./plot.js";
-import { describePreprocess, isPreprocessToken, preprocessCalls } from "./analysis.js";
+import { describePreprocess, isPreprocessToken, preprocessCalls, acceptMinusSign } from "./analysis.js";
 
 const $ = (id) => document.getElementById(id);
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -531,10 +531,13 @@ function errorText(error) {
   return error.stopped ? "Stopped." : `${error.code && !/^INVALID_FILES$/.test(error.code) ? `${error.code}: ` : ""}${error.message}`;
 }
 
+// An empty or unreadable field (Safari's value of "−5" without acceptMinusSign) is NaN, not 0.
 const numberOf = (id) => {
   const value = $(id).value.trim();
-  return value === "" ? NaN : Number(value);
+  return value === "" || $(id).validity?.badInput ? NaN : Number(value);
 };
+// Every number field takes U+2212 as "-" (where only positive values are meant, the field then refuses it rather than taking a positive number).
+acceptMinusSign(document);
 
 // ================================================================== 1. blend end point
 

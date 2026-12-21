@@ -8,6 +8,7 @@
 
 import { Chart, marker, padded, readTheme } from "./plot.js";
 import { thresholdRanges, parseClasses, oneLine } from "./analysis.js";
+import { runShownCode } from "./script-cell.js";
 
 // The categorical slots of the page's palette, in fixed order (light, dark).
 const PALETTE = {
@@ -672,59 +673,33 @@ export function attachClassView(host) {
     return out;
   }
 
-  /** Make the calls the code shows, through patworks.js, and compare every class and number with the page. */
   /**
-   * Run the code shown, as it is shown, in a worker of its own (the script
-   * cell's, script-worker.js): never on the page, so nothing in it can reach
-   * the page, its storage or its logs. Only its last line changes: instead
-   * of showing its results it prints them, as JSON after a marker made for
-   * this run, and the page compares them. Attached files go with it, as in
-   * the script cell. Resolves to { cv, evaluation, excludedPredictions }.
+   * Run the code shown in the code panel, as it is shown, in a worker of its
+   * own (runShownCode, script-cell.js): never on the page. Resolves to
+   * { cv, evaluation, excludedPredictions } as that code computes them.
    */
   function runShown() {
-    const source = code({ relative: true });
-    const lastLine = /\n\(\{ ([^}]*) \}\);$/;
-    if (!lastLine.test(source)) return Promise.reject(new Error("The code shown does not end with its results."));
-    const marker = `patworks-run-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}:`;
-    // Non-finite numbers travel as tagged objects ({ "$num": "NaN" }), so that a class label written "NaN" or "Infinity" stays text.
-    const encode = `(key, value) => (ArrayBuffer.isView(value) ? Array.from(value) : typeof value === "number" && !Number.isFinite(value) ? { $num: String(value) } : value)`;
-    const body = source.replace(lastLine, `\nprint(${JSON.stringify(marker)} + JSON.stringify({ $1 }, ${encode}));`);
-    const decode = (key, value) => (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && typeof value.$num === "string" ? Number(value.$num) : value);
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL("script-worker.js", import.meta.url), { type: "module" });
-      let found = null;
-      const end = (fn, value) => {
-        clearTimeout(timer);
-        worker.terminate();
-        fn(value);
-      };
-      const timer = setTimeout(() => end(reject, new Error("it took more than 2 minutes")), 120000);
-      worker.onerror = (event) => {
-        event.preventDefault?.();
-        end(reject, new Error(event.message || "the worker failed"));
-      };
-      worker.onmessage = ({ data }) => {
-        if (data?.type === "ready") worker.postMessage({ type: "run", code: body, files: host.files() });
-        else if (data?.type === "print" && typeof data.text === "string" && data.text.startsWith(marker)) found = data.text.slice(marker.length);
-        else if (data?.type === "failed") end(reject, new Error(data.message));
-        else if (data?.type === "done") {
-          if (found === null) return end(reject, new Error("the code shown printed no results"));
-          try {
-            end(resolve, JSON.parse(found, decode));
-          } catch (error) {
-            end(reject, error);
-          }
-        }
-      };
-    });
+    return runShownCode(host.shownCode(), host.files());
   }
 
   async function runCode(status) {
     const k = lv();
     const shownResult = R();
     const max = shownResult.pls.maxComponents;
+    const split = host.info().split ?? null;
     const startTime = performance.now();
-    const { cv, evaluation = null, excludedPredictions = null } = await runShown();
+    let ran;
+    try {
+      ran = await runShown();
+    } catch (error) {
+      // The code shown checks that selectSamples gives the page's split, and throws if not (as for regression).
+      if (!split || !/selectSamples gives another split than the one chosen in the page/.test(error.message)) throw error;
+      if (shownResult !== R()) return;
+      status.className = "code-status fail";
+      status.textContent = `Different results: another split from selectSamples than the one chosen in the page (${split.testIds.length} test). ${(performance.now() - startTime).toFixed(1)} ms.`;
+      return;
+    }
+    const { cv, evaluation = null, excludedPredictions = null } = ran;
     const excludedLabels = excludedPredictions ? excludedPredictions.map((entry) => entry.predicted) : null;
     const elapsed = performance.now() - startTime;
     if (shownResult !== R()) return; // the settings changed meanwhile
@@ -732,32 +707,40 @@ export function attachClassView(host) {
     const included = (labels) => labels.filter((_, i) => !shownResult.excluded[i]);
     let differ = 0;
     let compared = 0;
+    // Every position of either list; one the other lacks counts as different.
     const compareLabels = (a, b) => {
       compared += a.length;
-      a.forEach((v, i) => (differ += same(v, b[i]) ? 0 : 1));
+      for (let i = 0; i < Math.max(a.length, b.length); i++) differ += i < a.length && i < b.length && same(a[i], b[i]) ? 0 : 1;
     };
-    for (let a = 0; a < max; a++) compareLabels(cv.outOfFold[a], included(C2.calibration[a]));
+    // What the page has and the code does not give counts as different too.
+    const missing = [];
+    const curves = Array.isArray(cv.outOfFold) ? cv.outOfFold : [];
+    if (curves.length !== max) missing.push(`cross-validation with ${curves.length} counts, the page ${max}`);
+    for (let a = 0; a < max; a++) compareLabels(curves[a] ?? [], included(C2.calibration[a]));
     let worst = 0;
+    const gap = (x, y) => (x === y || (Number.isNaN(x) && Number.isNaN(y)) ? 0 : Math.abs(x - y) || Infinity);
     for (const [name, page] of [["accuracy", shownResult.cv.accuracy], ["balancedAccuracy", shownResult.cv.balancedAccuracy], ["mcc", shownResult.cv.mcc]]) {
-      for (let a = 0; a < max; a++) worst = Math.max(worst, Number.isNaN(page[a]) && Number.isNaN(cv.curve[name][a]) ? 0 : Math.abs(page[a] - cv.curve[name][a]) || (page[a] === cv.curve[name][a] ? 0 : Infinity));
+      for (let a = 0; a < max; a++) worst = Math.max(worst, gap(page[a], cv.curve?.[name]?.[a]));
     }
     const bestSame = cv.bestComponents === shownResult.cv.best;
     if (excludedLabels) compareLabels(excludedLabels, C2.calibration[k - 1].filter((_, i) => shownResult.excluded[i]));
+    else if (shownResult.excluded.some(Boolean)) missing.push("no predictions of the excluded rows");
     if (evaluation) {
       compareLabels(evaluation.rows.map((row) => row.predicted), C2.test[k - 1]);
-      for (const name of ["accuracy", "balancedAccuracy", "mcc"]) {
-        const page = C2.testCurve[name][k - 1];
-        worst = Math.max(worst, Number.isNaN(page) && Number.isNaN(evaluation[name]) ? 0 : Math.abs(page - evaluation[name]) || (page === evaluation[name] ? 0 : Infinity));
-      }
+      for (const name of ["accuracy", "balancedAccuracy", "mcc"]) worst = Math.max(worst, gap(C2.testCurve[name][k - 1], evaluation[name]));
       if (JSON.stringify(evaluation.confusion) !== JSON.stringify(reorder(evaluation, C2.testScore))) differ++;
-    }
-    const ok = differ === 0 && worst <= 1e-12 && bestSame;
+    } else if (host.hasTest()) missing.push("no test predictions");
+    // A split: its test rows are the page's, and the code's.
+    const pageTest = Array.from({ length: C2.test[k - 1]?.length ?? 0 }, (_, i) => host.idOf("test", i));
+    const splitSame = !split || (JSON.stringify(pageTest) === JSON.stringify(split.testIds) && (!evaluation || JSON.stringify(evaluation.rows.map((row) => row.id)) === JSON.stringify(split.testIds)));
+    const ok = differ === 0 && worst <= 1e-12 && bestSame && splitSame && !missing.length;
     status.className = `code-status ${ok ? "ok" : "fail"}`;
     status.textContent =
-      `${ok ? "Same results" : "Different results"}: ${compared} class predictions (cross-validation with 1–${max} LV` +
-      `${excludedLabels ? `, ${excludedLabels.length} excluded` : ""}${evaluation ? `, ${evaluation.n} test` : ""}), ${differ} different; ` +
+      `${ok ? "Same results" : "Different results"}: ${split ? `${splitSame ? "the same" : "another"} split from selectSamples (${split.testIds.length} test), ` : ""}` +
+      `${compared} class predictions (cross-validation with 1–${max} LV` +
+      `${excludedLabels ? `, ${excludedLabels.length} excluded` : ""}${evaluation ? `, ${evaluation.n} test` : ""}), ${differ} different${missing.length ? ` (the code gives ${missing.join("; ")})` : ""}; ` +
       `largest difference in the accuracy, balanced accuracy and MCC ${worst.toExponential(1)}; the library chooses ${cv.bestComponents} LV${bestSame ? ", as the page" : `, the page ${shownResult.cv.best}`}. ` +
-      `Balanced accuracy CV ${three(cv.curve.balancedAccuracy[k - 1])} with ${k} LV` +
+      `Balanced accuracy CV ${three(cv.curve?.balancedAccuracy?.[k - 1])} with ${k} LV` +
       `${!evaluation ? "" : hidden() ? " (test results hidden: blind)" : `, test ${three(evaluation.balancedAccuracy)}`}. ${elapsed.toFixed(1)} ms.`;
   }
 
@@ -870,5 +853,5 @@ export function attachClassView(host) {
     };
   }
 
-  return { update, clear, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, runShown, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
+  return { update, clear, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
 }

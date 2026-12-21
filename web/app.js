@@ -7,8 +7,10 @@ import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { oneLine, analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
+// The minus sign U+2212 in numeric fields (see acceptMinusSign).
+import { asciiMinus, acceptMinusSign } from "./analysis.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
-import { attachScriptCell } from "./script-cell.js";
+import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
@@ -704,12 +706,19 @@ const recordKey = (studyKey) => `patworks-online:${studyKey}:logs:v4`;
 // it stops writing and asks to be reloaded. Earlier builds of the record
 // (…:logs:v3, which an open tab of such a build may still write) are read,
 // never written: entries they add are taken, once each.
-const RECORD_SCHEMA = 4;
-// A split chosen in the page keeps its logs in a record of schema 5: entries a
-// page of an earlier build cannot read (it would drop them when it rewrote the
-// record), so such a page, finding one, takes itself as outdated and never
-// writes over it (see the split section). Files' own records stay schema 4.
-const schemaFor = (studyKey) => (isSplitKey(studyKey) ? 5 : RECORD_SCHEMA);
+// 5: records carry blindGen (see resolveBlind); a tab of an earlier build,
+// which would drop it and write its own stale blind state, takes itself as
+// outdated on reading one and stops writing. Records of schema 4 are read
+// as before (their blindGen counts as 0).
+const RECORD_SCHEMA = 5;
+// How far above RECORD_SCHEMA another tab's "build" message may be and still be taken as a newer build on its word (see the BroadcastChannel).
+const NEWER_SCHEMA_STEP = 3;
+// A split chosen in the page keeps its logs in a record one schema above the
+// files' (6; 5 before blindGen): entries a page of an earlier build cannot
+// read (it would drop them when it rewrote the record), so such a page,
+// finding one, takes itself as outdated and never writes over it (see the
+// split section).
+const schemaFor = (studyKey) => (isSplitKey(studyKey) ? 6 : RECORD_SCHEMA);
 // A summary in the previous build's record (…:logs:v3) is never taken as
 // this browser's own: its own entries replay from this build's summaries
 // only, so one written by a test build of other rules cannot set the
@@ -740,7 +749,7 @@ function markOutdated() {
   updateOutdated();
 }
 /** Does this page hold own entries that are not stored? */
-const holdingUnstored = () => Boolean(study?.info) && (unstored || unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0);
+const holdingUnstored = () => Boolean(study?.info) && (unstored || heldElsewhere.size > 0 || unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0);
 /** The outdated bar: Reload, and Save analysis first while entries of models shown here are only on this page. */
 function updateOutdated() {
   if (!outdated || !study?.info) return;
@@ -812,6 +821,10 @@ function readRecord(studyKey = info().key, { fresh = false } = {}) {
       audit: parsed.audit === true,
       blind: parsed.blind === true,
       revealed: parsed.revealed === true,
+      // Bumped by every write that changes blind or revealed (none before this build: 0).
+      blindGen: Number.isSafeInteger(parsed.blindGen) && parsed.blindGen >= 0 ? parsed.blindGen : 0,
+      // A record written by an earlier build has no blindGen (see resolveBlind).
+      hasBlindGen: Number.isSafeInteger(parsed.blindGen) && parsed.blindGen >= 0,
       exposures: mergeLogs(parsed.exposures),
       curation: mergeCurationLogs(parsed.curation),
     };
@@ -887,16 +900,17 @@ const heldRecord = () => ({
  * generation (a removal or summary made in another tab) replaces the page's,
  * except the page's own entries that were never stored, which it adds.
  */
-function combine(stored, held, { storedBlind = false } = {}) {
+function combine(stored, held, { storedBlind = false, studyKey = info().key } = {}) {
   if (!stored) return held;
   if (stored.generation > held.generation) {
-    return { ...stored, exposures: mergeLogs(stored.exposures, unstoredOwn(held.exposures)), curation: mergeCurationLogs(stored.curation, unstoredOwn(held.curation)) };
+    return { ...stored, exposures: mergeLogs(stored.exposures, unstoredOwn(held.exposures, studyKey)), curation: mergeCurationLogs(stored.curation, unstoredOwn(held.curation, studyKey)) };
   }
-  if (stored.generation < held.generation) return { ...held, version: stored.version };
+  if (stored.generation < held.generation) return { ...held, version: stored.version, blindGen: stored.blindGen ?? 0, ...(storedBlind ? { blind: stored.blind, revealed: stored.revealed } : {}) };
   const blind = storedBlind ? stored : held;
   return {
     generation: held.generation,
     version: stored.version,
+    blindGen: stored.blindGen ?? 0,
     resetAt: stored.resetAt,
     audit: held.audit || stored.audit,
     blind: blind.blind,
@@ -908,6 +922,8 @@ function combine(stored, held, { storedBlind = false } = {}) {
 
 /** Make a stored record what this page holds. */
 function holdRecord(record) {
+  // The page shows the record's blind state with this page's owed changes (resolveBlind): another tab's Lock or Blind again is taken on.
+  showBlindState(resolveBlind(info().key, record));
   generations.set(info().key, record.generation);
   state.exposures = record.exposures;
   const changed = state.curationLog !== record.curation;
@@ -921,6 +937,22 @@ function holdRecord(record) {
     followLog("taking the stored log");
     modelFollowsLog();
   }
+}
+
+/** Make the page's blind state `next` (from storage, with this page's owed changes); hiding clears what showed test outcomes. */
+function showBlindState(next) {
+  const blind = hasTest() && next.blind;
+  const revealed = blind && next.revealed;
+  if (state.blind === blind && state.revealed === revealed) return;
+  const hiding = !testHidden() && blind && !revealed;
+  state.blind = blind;
+  state.revealed = revealed;
+  if (blind) state.audit = true;
+  if (hiding) {
+    if (state.selected?.set === "test") state.selected = null;
+    concealOutputs();
+  }
+  if (result && !holdWrites) queueMicrotask(() => result && update());
 }
 
 /** The exclusions of the last fit asked for, to know whether the model on screen (or coming) follows the log. */
@@ -944,10 +976,13 @@ function writeRecord(record, studyKey = info().key) {
   }
   // (A split's record is named as such, so storage warnings tell it from its file's.)
   const name = studyKey === info().key ? (info().recordName ?? info().name) : record.name ?? null;
-  const raw = JSON.stringify({ v: 4, schema: schemaFor(studyKey), name, ...record, ...(name ? { name } : {}) });
+  const { hasBlindGen: _derived, ...plain } = record; // (derived on reading, never stored)
+  const raw = JSON.stringify({ v: 4, schema: schemaFor(studyKey), name, ...plain, ...(name ? { name } : {}) });
   const ok = writeStore(recordKey(studyKey), raw, studyKey === info().key ? "logs" : `logs of ${studyKey}`, { raw: true });
   if (ok) {
-    recordCache.set(studyKey, { raw, legacy: readRaw(legacyKey(studyKey, "exposures")), v3: readRaw(legacyKey(studyKey, "logs:v3")), aside: readRaw(asideKey(studyKey)), record, trusted: true });
+    // (As readRecord would give it back: with hasBlindGen.)
+    const cached = { ...record, hasBlindGen: Number.isSafeInteger(record.blindGen) && record.blindGen >= 0 };
+    recordCache.set(studyKey, { raw, legacy: readRaw(legacyKey(studyKey, "exposures")), v3: readRaw(legacyKey(studyKey, "logs:v3")), aside: readRaw(asideKey(studyKey)), record: cached, trusted: true });
     rememberStored(studyKey, record);
   }
   return ok;
@@ -982,11 +1017,17 @@ function writeMerged(build, studyKey = info().key) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const before = readRaw(recordKey(studyKey));
     const stored = readRecord(studyKey, { fresh: true });
-    const next = build(stored);
-    if (!next) return null;
+    const owed = owedBlind.get(studyKey)?.length ?? 0;
+    const built = build(stored);
+    if (!built) return null;
+    // The blind state is decided here, for every write: the stored one with this page's owed changes (resolveBlind).
+    const next = withBlindState(studyKey, stored, built);
     next.version = (stored?.version ?? 0) + 1;
     if (readRaw(recordKey(studyKey)) !== before) continue;
-    return writeRecord(next, studyKey) ? next : null;
+    if (!writeRecord(next, studyKey)) return null;
+    // (An outdated page beside a newer build's record stores only its entries, aside: its blind changes stay owed, and the page as it shows them.)
+    if (!(outdated && newerRecordStored(studyKey))) settleBlind(studyKey, owed);
+    return next;
   }
   return null;
 }
@@ -1008,6 +1049,7 @@ const sameAsStored = (stored, next) =>
   stored.curation.length === next.curation.length &&
   stored.blind === next.blind &&
   stored.revealed === next.revealed &&
+  (stored.blindGen ?? 0) === (next.blindGen ?? 0) &&
   stored.audit === next.audit;
 
 /**
@@ -1042,29 +1084,219 @@ async function withStudyLock(studyKey, fn) {
 const hasLocks = () => Boolean(navigator.locks?.request);
 const NO_LOCKS = "This browser lacks Web Locks; summarising and removing copied entries are unavailable here (without them another tab's entries could be lost).";
 
-/** saveNow, in its turn. */
-function saveLogs() {
+// ---- The blind state of a record, decided the same way everywhere.
+//
+// A blind change made in this page (Lock, blind mode on or off, Blind
+// again, ?blind=1) is owed to its study's record until a write of that
+// record has decided it (owedBlind, in the order made). Every write takes
+// the stored blind state and applies the owed changes in order:
+//   1. a change that hides (the target state is blind and not revealed)
+//      always applies, whatever was written since;
+//   2. a change that reveals (Lock, blind off) applies only if no other page
+//      changed the stored blind state since the change was made: the record's
+//      blindGen, bumped only by writes that change blind or revealed (never by
+//      log entries), is still the one the page knew then (a missing record or
+//      field counts as 0). This page's own earlier changes of the queue are
+//      applied in the same write, so they never cancel its later ones.
+// What the page shows follows the same rule (holdRecord, switchStudy,
+// recordHidden): remembered state never reveals what the store hides.
+// So in doubt the stored state is the more cautious one: a hide is never
+// lost (also one whose write failed: it stays owed), a reveal only when it
+// is the latest change of the blind state.
+const owedBlind = new Map(); // study key -> [{ target: { blind, revealed }, baseGen, baseVersion }]
+const isHiddenState = (s) => Boolean(s?.blind && !s?.revealed);
+/**
+ * May an owed reveal still apply over `latest`? Only if no other page made a
+ * blind change since it was made: blindGen is still its base. A record
+ * without blindGen was written by an earlier build, which neither keeps nor
+ * bumps it; then only if nobody wrote the record at all since (same version).
+ */
+function revealStands(change, latest) {
+  if (!latest) return change.baseGen === 0;
+  if (!latest.hasBlindGen) return change.baseGen === 0 && latest.version === change.baseVersion;
+  return change.baseGen === latest.blindGen;
+}
+/** The blind state a record of `studyKey` holds: `latest` (stored; null: none, then `fallback`, the page's own) with the owed changes applied. */
+function resolveBlind(studyKey, latest, fallback = null) {
+  let state_ = latest ? { blind: latest.blind === true, revealed: latest.revealed === true } : { blind: fallback?.blind === true, revealed: fallback?.revealed === true };
+  for (const change of owedBlind.get(studyKey) ?? []) {
+    if (isHiddenState(change.target) || revealStands(change, latest)) state_ = { ...change.target };
+  }
+  return state_;
+}
+/**
+ * `next` with the blind state resolveBlind gives, and blindGen bumped when
+ * this write decides owed blind changes (even when the net state is the
+ * stored one: a hide over a hidden record, an off and on that cancel) or
+ * changes the stored state; a write of log entries alone keeps it.
+ */
+function withBlindState(studyKey, stored, next) {
+  const resolved = resolveBlind(studyKey, stored, next);
+  const before = stored ? { blind: stored.blind === true, revealed: stored.revealed === true } : { blind: false, revealed: false };
+  const gen = stored?.blindGen ?? 0;
+  const decides = (owedBlind.get(studyKey)?.length ?? 0) > 0 || resolved.blind !== before.blind || resolved.revealed !== before.revealed;
+  // A record without blindGen (an earlier build's) keeps it absent until this build writes a blind decision,
+  // so that the version rule of revealStands still applies to it after a write of log entries alone.
+  if (stored && !stored.hasBlindGen && !decides) return { ...next, ...resolved, blindGen: undefined };
+  return { ...next, ...resolved, blindGen: decides ? gen + 1 : gen };
+}
+/** The first `count` owed changes of a study are decided (its record was written, or already held their outcome). */
+function settleBlind(studyKey, count) {
+  const list = owedBlind.get(studyKey);
+  if (!list || !count) return;
+  list.splice(0, count);
+  if (!list.length) owedBlind.delete(studyKey);
+  keepOwedBlind();
+}
+/** Owe a study's record a blind change just made here: its target is the page's state now. Returns the entry. */
+function oweBlind(studyKey) {
+  const list = owedBlind.get(studyKey) ?? [];
+  const known = readRecord(studyKey, { fresh: true });
+  const entry = { target: { blind: state.blind, revealed: state.revealed }, baseGen: known?.blindGen ?? 0, baseVersion: known?.version ?? 0 };
+  list.push(entry);
+  owedBlind.set(studyKey, list);
+  keepOwedBlind();
+  return entry;
+}
+/** Forget an owed change that did not happen after all (a file whose opening was refused). */
+function dropOwedBlind(studyKey, entry) {
+  const list = owedBlind.get(studyKey);
+  const at = list?.indexOf(entry) ?? -1;
+  if (at < 0) return;
+  list.splice(at, 1);
+  if (!list.length) owedBlind.delete(studyKey);
+  keepOwedBlind();
+}
+// The owed changes are kept in this tab's sessionStorage too (a quota of its
+// own), so a hide whose write failed survives a reload of the tab; closing
+// the tab forgets them. When even that write fails, the page keeps them in
+// memory and the storage warning says that closing or reloading forgets them.
+const OWED_KEY = "patworks-online:owed-blind:v1";
+let owedKept = true;
+function keepOwedBlind() {
+  // Hides only: a reveal (Lock, blind off) lost on a reload is pressed again, safely; restored, it would come back
+  // without its log entry. A duplicated tab, which copies sessionStorage, can so only hide again.
+  const hides = [...owedBlind].map(([key, list]) => [key, list.filter((c) => isHiddenState(c.target))]).filter(([, list]) => list.length);
+  try {
+    if (hides.length) sessionStorage.setItem(OWED_KEY, JSON.stringify(Object.fromEntries(hides)));
+    else sessionStorage.removeItem(OWED_KEY);
+    owedKept = true;
+  } catch {
+    owedKept = false;
+  }
+}
+/** The owed changes a reload of this tab left in its sessionStorage (well-formed entries only). */
+function restoreOwedBlind() {
+  let raw = null;
+  try {
+    raw = JSON.parse(sessionStorage.getItem(OWED_KEY) ?? "null");
+  } catch {
+    raw = null;
+  }
+  if (!raw || typeof raw !== "object") return;
+  const int = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  for (const [key, list] of Object.entries(raw)) {
+    if (typeof key !== "string" || !Array.isArray(list)) continue;
+    const entries = list
+      .filter((e) => e && typeof e === "object" && e.target && typeof e.target === "object" && isHiddenState(e.target))
+      .map((e) => ({ target: { blind: e.target.blind === true, revealed: e.target.revealed === true }, baseGen: int(e.baseGen), baseVersion: int(e.baseVersion) }));
+    if (entries.length) owedBlind.set(key, entries);
+  }
+}
+/** Write the records this tab owes blind changes (after a reload): the one on screen as always, the others from what is stored. */
+function flushOwedBlind() {
+  for (const studyKey of [...owedBlind.keys()]) {
+    if (studyKey === study?.info?.key) saveLogs();
+    else {
+      withStudyLock(studyKey, () =>
+        writeMerged((latest) => latest ?? { generation: 0, resetAt: null, audit: true, blind: false, revealed: false, exposures: [], curation: [] }, studyKey),
+      );
+    }
+  }
+}
+/** Hides owed to records (their write failed so far), for the storage warning. */
+const owedHides = () =>
+  [...owedBlind.keys()].filter((key) => {
+    const stored = readRecord(key);
+    return isHiddenState(resolveBlind(key, stored, studyRecords.get(key))) && !isHiddenState(stored);
+  });
+restoreOwedBlind();
+
+/**
+ * saveNow, in its turn. What is to be stored is taken when this is called:
+ * if another study is on screen by the time the study's lock is held (a
+ * switch right after a Lock, an exclusion or a result shown), that record
+ * is still stored, under its own key (saveHeld), never dropped.
+ * `blindChanged`: a change of the blind state was just made here; it is
+ * owed to the record (oweBlind) until a write decides it.
+ */
+function saveLogs({ blindChanged = false } = {}) {
+  if (blindChanged && study?.info) oweBlind(info().key);
   if (holdWrites || !study?.info) return Promise.resolve(false);
   const studyKey = info().key;
-  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : false));
+  const capture = {
+    held: { ...heldRecord(), exposures: state.exposures.slice(), curation: state.curationLog.slice() },
+    name: info().recordName ?? info().name ?? null,
+  };
+  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, capture)));
+}
+
+// Records of studies no longer on screen that could not be stored (storage
+// full): study key -> the latest capture. Said in the storage warning (their
+// entries are only on this page), tried again before the page is hidden, and
+// forgotten once that study's record is stored. (Their blind changes stay
+// owed in owedBlind.)
+const heldElsewhere = new Map();
+
+/**
+ * Store a study's record as this page held it when its write was asked for,
+ * once another study is on screen: merged with what is stored (a union of
+ * entries, as saveNow), under that study's key, with the blind state
+ * resolveBlind decides (writeMerged). (Opening a saved analysis holds the
+ * writes of the study it opens, not of one left before.) Call with that
+ * study's lock held.
+ */
+function saveHeld(studyKey, { held, name }) {
+  const build = (latest) => ({ ...combine(latest, held, { studyKey, storedBlind: true }), ...(name ? { name } : {}) });
+  const stored = readRecord(studyKey, { fresh: true });
+  const owed = owedBlind.get(studyKey)?.length ?? 0;
+  let done = !outdated && sameAsStored(stored, withBlindState(studyKey, stored, build(stored)));
+  if (done) settleBlind(studyKey, owed);
+  else done = Boolean(writeMerged(build, studyKey));
+  if (done) heldElsewhere.delete(studyKey);
+  else heldElsewhere.set(studyKey, { held, name });
+  showStorageWarning();
+  return done;
+}
+/** Try again to store the records of studies left whose write failed (in each one's lock). */
+function retryHeldElsewhere() {
+  for (const [studyKey, capture] of heldElsewhere) {
+    if (studyKey !== study?.info?.key) withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, heldElsewhere.get(studyKey) ?? capture)));
+  }
 }
 
 function saveNow() {
   if (holdWrites || !study?.info) return false;
-  const stored = readRecord();
+  // (Read afresh: the blind state is decided against what is stored now, not a cache a storage event has not yet cleared.)
+  const stored = readRecord(info().key, { fresh: true });
+  const owed = owedBlind.get(info().key)?.length ?? 0;
+  const candidate = withBlindState(info().key, stored, combine(stored, heldRecord(), { storedBlind: true }));
   // (An outdated page always writes: what is stored may be a newer build's record.)
-  if (!outdated && sameAsStored(stored, combine(stored, heldRecord()))) {
-    holdRecord(combine(stored, heldRecord()));
+  if (!outdated && sameAsStored(stored, candidate)) {
+    settleBlind(info().key, owed);
+    holdRecord(candidate);
     unstored = false;
     // All this page holds is stored: an earlier failed write of it no longer matters.
     failedWrites.delete(recordKey(info().key));
+    heldElsewhere.delete(info().key);
     showStorageWarning();
     return true;
   }
-  const next = writeMerged((latest) => combine(latest, heldRecord()));
+  const next = writeMerged((latest) => combine(latest, heldRecord(), { storedBlind: true }));
   if (next) {
     holdRecord(next);
     unstored = false;
+    heldElsewhere.delete(info().key);
   } else unstored = unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0;
   showStorageWarning();
   snapshot();
@@ -1172,7 +1404,7 @@ function showStorageWarning() {
   updateOutdated();
   const box = $("storage-warning");
   if (!box) return;
-  const full = failedWrites.size > 0 || refusedForSpace || unstored;
+  const full = failedWrites.size > 0 || refusedForSpace || unstored || heldElsewhere.size > 0;
   const show = full || roomWanted !== null;
   box.hidden = !show;
   if (!show) return;
@@ -1191,7 +1423,17 @@ function showStorageWarning() {
       ? " Nothing was changed."
       : unstored
         ? " Entries of models shown since are only on this page, and a reload would lose them; Save analysis keeps them (the file holds both logs and the exclusions)."
-        : " Nothing was lost: what could not be stored was refused.",
+        : heldElsewhere.size
+          ? ""
+          : " Nothing was lost: what could not be stored was refused.",
+    // A hide that could not be stored yet: this tab keeps it (sessionStorage, across a reload), until a write stores it.
+    full && owedHides().length
+      ? ` ${owedHides().map((key) => capital(studyName(key, studyRecords.get(key)?.name ?? null))).join(", ")}: the test set is kept hidden in this tab, but that is not stored yet${owedKept ? "; a reload keeps it, closing the tab forgets it" : ", and closing or reloading the tab forgets it"}.`
+      : "",
+    // Entries of a study left (a Lock, then another file at once) that could not be stored.
+    full && heldElsewhere.size
+      ? ` Entries of ${[...heldElsewhere].map(([key, c]) => studyName(key, c.name)).join(", ")}, which this page left, are only on this page, and closing or reloading it would lose them: go back to ${heldElsewhere.size > 1 ? "each" : "it"} (stored then, once there is room) and Save analysis there.`
+      : "",
     full ? " Until there is room, exclusions and restores, and opening a saved analysis that would change the curation or add to the logs, are refused." : "",
     ` This site's storage holds ${kB(site.total)}: this study's logs ${own ? kB(own.size) : "nothing yet"}${copied ? ` (${kB(copied)} of them copied from saved analyses)` : ""}` +
       `${others.length ? `, other studies' logs ${others.slice(0, 4).map((u) => `${studyName(u.study, u.name)} ${kB(u.size)}`).join(", ")}` : ""}` +
@@ -1269,7 +1511,10 @@ function roomFreed(message) {
       failedWrites.delete(key);
       continue;
     }
-    writeRecord({ ...(stored ?? { generation: 0, resetAt: null, audit: true, blind: false, revealed: false, curation: [] }), exposures: mergeLogs(stored?.exposures, memory.exposures) }, studyKey);
+    // (Lock-free, as before; the blind state is decided as for every write.)
+    const base = { ...(stored ?? { generation: 0, resetAt: null, audit: true, blind: memory.blind === true, revealed: memory.revealed === true, curation: [] }), exposures: mergeLogs(stored?.exposures, memory.exposures), version: (stored?.version ?? 0) + 1 };
+    const owed = owedBlind.get(studyKey)?.length ?? 0;
+    if (writeRecord(withBlindState(studyKey, stored, base), studyKey)) settleBlind(studyKey, owed);
   }
   showStorageWarning();
   updateBlind();
@@ -1435,10 +1680,10 @@ function checkShownModel(where) {
   return ok;
 }
 
-function logExposure(how) {
+function logExposure(how, { blindChanged = false } = {}) {
   if (!result || outdated) return; // nothing has been shown yet, or this page may not log
   state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: modelText(), key: modelKey() })];
-  saveExposures();
+  saveExposures({ blindChanged });
 }
 
 /**
@@ -1472,9 +1717,11 @@ function recordExposure() {
 
 function lockAndReveal() {
   if (outdated) return;
+  const wasHidden = testHidden();
   state.revealed = true;
-  logExposure("locked");
+  logExposure("locked", { blindChanged: true });
   update();
+  if (wasHidden) resumeSplitLater(); // split section
 }
 
 /**
@@ -1488,19 +1735,23 @@ function concealOutputs() {
 }
 
 function setBlind(on) {
+  let wasHidden = false;
   if (on) {
     state.blind = true;
     state.audit = true;
     state.revealed = false;
     if (state.selected?.set === "test") state.selected = null;
-    saveExposures();
+    saveExposures({ blindChanged: true });
     concealOutputs();
   } else {
-    if (testHidden()) logExposure("blind mode switched off");
+    // Only a change that unblinds (logged here) can bring back a split that waited for it.
+    wasHidden = testHidden();
+    if (wasHidden) logExposure("blind mode switched off");
     state.blind = false;
-    saveExposures();
+    saveExposures({ blindChanged: true });
   }
   update();
+  if (wasHidden) resumeSplitLater(); // split section
 }
 
 function updateBlind() {
@@ -2485,6 +2736,8 @@ async function compute() {
   update();
   setBusy(false);
   snapshot();
+  // Blind changes whose write failed (storage full) are tried again after every fit, until stored.
+  if (owedBlind.size && failedWrites.size && !holdWrites) flushOwedBlind();
   return true;
 }
 
@@ -3301,10 +3554,13 @@ async function openAnalysis(file) {
   // The file's log entries are stored (and enter this page's logs) only
   // together with the changes the file makes, once it has been fitted.
   const wasHidden = testHidden();
+  // The file's blind state is a blind change of this page: owed to the record (and dropped if the file is refused).
+  let fileBlind = null;
   if (!wasHidden && b.blind === true) {
     state.blind = true;
     state.audit = true;
     state.revealed = b.revealed === true;
+    fileBlind = oweBlind(info().key);
   }
   if (state.blind) state.audit = true;
   state.audit = state.audit || Boolean(b.audit) || ownExposures().length > 0;
@@ -3335,6 +3591,7 @@ async function openAnalysis(file) {
   /** Back to what was on screen; the blind-mode entries of what was shown meanwhile stay. */
   const revert = async () => {
     holdWrites = false;
+    if (fileBlind) dropOwedBlind(info().key, fileBlind);
     const shown = state.exposures.filter((entry) => isOwn(entry));
     const log = state.curationLog;
     Object.assign(state, previous);
@@ -3705,8 +3962,22 @@ function settingsFromAddress() {
   return out;
 }
 
-/** Make the calls the code shows, through patworks.js, and compare. */
+/**
+ * Run it here: run the code shown in the code panel, as it is shown, in a
+ * worker (runShownCode, script-cell.js; never on the page), and compare its
+ * results with the plots. One run at a time: the button waits for it.
+ */
 async function runCode() {
+  if ($("code-run").disabled) return;
+  $("code-run").disabled = true;
+  try {
+    await runCodeOnce();
+  } finally {
+    $("code-run").disabled = false;
+  }
+}
+
+async function runCodeOnce() {
   const status = $("code-status");
   status.className = "code-status";
   if (!result) {
@@ -3723,64 +3994,53 @@ async function runCode() {
     }
     return;
   }
-  const model = displayed();
   const lv = result.pls.numComponents;
   const shown = result;
+  const split = info().split;
+  const testIds = study.test.ids.slice();
+  // The code shown checks that selectSamples gives the page's split and throws if not (splitSource).
+  const anotherSplit = /selectSamples gives another split than the one chosen in the page/;
   try {
     const start = performance.now();
-    const data = studyDataset.window(model.from, model.to);
-    const calibration = data.role("calibration");
-    const cal = curatedDataset(calibration);
-    const excludedIds = shownCuration().ids;
-    const test = hasTest() ? data.role("test") : null;
-    const template = templateFor(lv);
-    const cv = await pw.crossValidate(template, cal, cvOptions());
-    let evaluation = null;
-    let excludedPredictions = null;
-    if (test || excludedIds.length) {
-      const fitted = await template.fit(cal);
-      if (test) evaluation = await pw.evaluate(test, await fitted.predict(test));
-      if (excludedIds.length) {
-        // One at a time, as the generated code does: a spectrum the
-        // preprocessing cannot take gets NaN, as on the page.
-        const values = [];
-        for (const id of excludedIds) {
-          try {
-            values.push((await fitted.predict(calibration.select([id]))).values[0]);
-          } catch {
-            values.push(NaN);
-          }
-        }
-        excludedPredictions = { values };
-      }
-      fitted.dispose();
+    let ran;
+    try {
+      ran = await runShownCode($("code").textContent, Object.fromEntries(attachedFiles));
+    } catch (error) {
+      if (!split || !anotherSplit.test(error.message)) throw error;
+      ran = null;
     }
-    // A split chosen in the page: selectSamples, called as the code shows, gives its test ids again.
-    const split = info().split;
-    const splitAgain = split ? await splitSelection(split, split.base.dataset) : null;
-    const splitSame = !split || (JSON.stringify(splitAgain.testIds) === JSON.stringify(split.testIds) && JSON.stringify(study.test.ids) === JSON.stringify(split.testIds));
     const elapsed = performance.now() - start;
     if (shown !== result) return; // the settings changed meanwhile
+    if (!ran) {
+      status.className = "code-status fail";
+      status.textContent = `Different results: another split from selectSamples than the one chosen in the page (${split.testIds.length} test). ${elapsed.toFixed(1)} ms.`;
+      return;
+    }
+    const { cv, evaluation = null, excludedPredictions = null } = ran;
+    // The split's test rows are the page's test rows, and the code's.
+    const splitSame = !split || (JSON.stringify(testIds) === JSON.stringify(split.testIds) && (!evaluation || JSON.stringify(evaluation.rows.map((row) => row.id)) === JSON.stringify(split.testIds)));
     let worst = 0;
+    // Both without a value, or both the same (equal infinities too); arrays of different lengths differ.
     const compare = (a, b) => {
-      for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      if (a.length !== b.length) worst = Infinity;
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        worst = Math.max(worst, a[i] === b[i] || (Number.isNaN(a[i]) && Number.isNaN(b[i])) ? 0 : Math.abs(a[i] - b[i]) || Infinity);
+      }
     };
     compare(cv.predictions.values, includedValues(shown.cv.outOfFold[lv - 1], shown));
     compare([cv.rmse], [shown.cv.rmsecv[lv - 1]]);
-    if (excludedPredictions) {
-      const page = excludedValues(shown.pls.excludedPredicted[lv - 1], shown);
-      // Both without a prediction, or both with the same one.
-      excludedPredictions.values.forEach((v, i) => (worst = Number.isNaN(v) && Number.isNaN(page[i]) ? worst : Math.max(worst, Math.abs(v - page[i]) || (Number.isNaN(v - page[i]) ? Infinity : 0))));
-    }
+    const excludedCount = excludedPredictions ? excludedPredictions.length : 0;
+    if (excludedPredictions) compare(excludedPredictions.map((entry) => entry.predicted), excludedValues(shown.pls.excludedPredicted[lv - 1], shown));
+    else if (shown.n !== shown.nIncluded) worst = Infinity; // the page excludes rows that the code does not
     if (evaluation) {
-      compare(Float64Array.from(evaluation.rows, (row) => row.predicted), shown.pls.predicted[lv - 1]);
+      compare(evaluation.rows.map((row) => row.predicted), shown.pls.predicted[lv - 1]);
       compare([evaluation.rmse], [shown.pls.rmsep[lv - 1]]);
-    }
+    } else if (hasTest()) worst = Infinity; // the page has test rows that the code does not predict
     const ok = worst <= 1e-9 && splitSame;
     status.className = `code-status ${ok ? "ok" : "fail"}`;
     status.textContent =
       `${ok ? "Same results" : "Different results"}: ${split ? `${splitSame ? "the same" : "another"} split from selectSamples (${split.testIds.length} test), ` : ""}${cv.predictions.values.length} cross-validation` +
-      `${excludedPredictions ? `, ${excludedPredictions.values.length} excluded` : ""}` +
+      `${excludedPredictions ? `, ${excludedCount} excluded` : ""}` +
       `${evaluation ? ` and ${evaluation.n} test` : ""} predictions, ` +
       `largest difference from the plots ${withUnit(worst.toExponential(1))}. RMSECV ${cv.rmse.toFixed(4)}` +
       `${!evaluation ? "" : testHidden() ? " (RMSEP hidden: blind)" : `, RMSEP ${evaluation.rmse.toFixed(4)}`}. ` +
@@ -4121,7 +4381,8 @@ function bindClassControls() {
     use(current?.kind === "cut" ? state.classes : defaultCuts());
   });
   $("class-cuts").addEventListener("change", (event) => {
-    const typed = event.target.value;
+    // "−1.5" (U+2212, as the page writes negative numbers) is -1.5.
+    const typed = asciiMinus(event.target.value);
     // "1,5" (or "1,5.0") could be a decimal comma or two cut points: a comma right between digits
     // is accepted only between two numbers that both have a decimal point ("10.6,11.5").
     const squeezed = [...typed.matchAll(/([\d.]+),(?=([\d.]+))/g)].some((m) => !m[1].includes(".") || !m[2].includes("."));
@@ -4188,6 +4449,8 @@ function classHost() {
     unitTag,
     // The files Open spectra… attached (what the code shown reads).
     files: () => Object.fromEntries(attachedFiles),
+    // The code panel's text: what Run it here runs.
+    shownCode: () => $("code").textContent,
     csv: { cell: csvCell, num, flag, text: csvText },
   };
 }
@@ -5043,9 +5306,12 @@ function bindControls() {
     compute();
   });
   bindClassControls();
+  // Every number field (also those cards add later) takes the minus sign U+2212 as "-"; an empty or unreadable field changes nothing (it is not 0).
+  acceptMinusSign(document);
+  const typedNumber = (id) => ($(id).validity?.badInput || $(id).value.trim() === "" ? NaN : Number($(id).value));
   const windowChanged = () => {
-    const from = Number($("window-from").value);
-    const to = Number($("window-to").value);
+    const from = typedNumber("window-from");
+    const to = typedNumber("window-to");
     if (Number.isFinite(from) && Number.isFinite(to)) setWindow(from, to);
   };
   $("window-from").addEventListener("change", windowChanged);
@@ -5124,8 +5390,7 @@ function bindControls() {
     }
   });
   const excludeTyped = async () => {
-    const read = (id) => ($(id).value.trim() === "" ? NaN : Number($(id).value));
-    if (await excludeRange(read("range-from"), read("range-to"))) {
+    if (await excludeRange(typedNumber("range-from"), typedNumber("range-to"))) {
       $("range-from").value = "";
       $("range-to").value = "";
     }
@@ -5163,10 +5428,17 @@ function bindControls() {
     followStorage();
   });
   // A newer build in another tab says so; this one then stops writing.
+  // Not a security boundary (any script of this origin can post here, or
+  // write a record of a newer schema): a newer build is one or a few record
+  // schemas ahead, so a schema far above this page's is not taken from the
+  // message alone; it counts once that build's record is stored (read
+  // afresh here, and on every storage event: readRecord marks the page).
   try {
     const channel = new BroadcastChannel("patworks-online");
     channel.onmessage = ({ data }) => {
-      if (data?.type === "build" && Number.isSafeInteger(data.schema) && data.schema > RECORD_SCHEMA) markOutdated();
+      if (data?.type !== "build" || !Number.isSafeInteger(data.schema) || data.schema <= RECORD_SCHEMA) return;
+      if (data.schema <= RECORD_SCHEMA + NEWER_SCHEMA_STEP) markOutdated();
+      else if (study?.info) readRecord(info().key, { fresh: true });
     };
     channel.postMessage({ type: "build", schema: RECORD_SCHEMA });
   } catch {
@@ -5176,6 +5448,8 @@ function bindControls() {
   // Before the page is hidden or closed, try once more to store what could not be.
   const retry = () => {
     if (failedWrites.size && study?.info) saveLogs();
+    retryHeldElsewhere();
+    if (owedBlind.size) flushOwedBlind();
   };
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && retry());
   window.addEventListener("pagehide", retry);
@@ -5195,7 +5469,7 @@ function bindControls() {
   $("reblind").addEventListener("click", () => {
     state.revealed = false;
     if (state.selected?.set === "test") state.selected = null;
-    saveExposures();
+    saveExposures({ blindChanged: true });
     concealOutputs();
     update();
   });
@@ -5342,16 +5616,24 @@ const hiddenBeerKeys = () => ["beer", activeSplit("beer")?.key].filter((key) => 
  */
 function logToBeer(how, key = "beer") {
   if (outdated) return;
-  const stored = readRecord(key);
+  const stored = readRecord(key, { fresh: true });
   const memory = studyRecords.get(key);
   const held = mergeLogs(memory?.exposures, stored?.exposures);
   const what = key === "beer" ? "beer" : isSplitKey(key) ? (stored?.name ?? "a split chosen in the page") : (stored?.name ?? info().name);
   const entry = signEntry({ at: new Date().toISOString(), seq: nextSeq(held), how, model: `${what}, not on screen`, key: key === "beer" ? "beer:offscreen" : `${key}:offscreen`.slice(0, 300) }, { studyKey: key });
-  const blind = memory?.blind ?? stored?.blind ?? false;
-  const revealed = memory?.revealed ?? stored?.revealed ?? false;
-  const record = { generation: stored?.generation ?? 0, resetAt: stored?.resetAt ?? null, audit: true, blind, revealed, exposures: mergeLogs(held, [entry]), curation: stored?.curation ?? [] };
-  studyRecords.set(key, { ...(memory ?? {}), blind, revealed, audit: true, exposures: record.exposures });
-  writeRecord(record, key);
+  studyRecords.set(key, { ...(memory ?? {}), audit: true, exposures: mergeLogs(held, [entry]) });
+  // Stored at once, before the script runs (not behind another tab's lock), from the record read afresh
+  // just before the write (writeMerged), with only this entry added: a summary or removal made elsewhere
+  // stays, and the blind state is decided as for every write (a stored hide stays, blindGen never goes back).
+  // Storage full: the entry is in failedWrites, and roomFreed writes it once there is room.
+  writeMerged(
+    (latest) => ({
+      ...(latest ?? { generation: 0, resetAt: null, blind: memory?.blind === true, revealed: memory?.revealed === true, curation: [], exposures: [] }),
+      audit: true,
+      exposures: mergeLogs(latest?.exposures, [entry]),
+    }),
+    key,
+  );
 }
 
 /** Placeholders while a new study is fitted: nothing of the previous one stays. */
@@ -5425,8 +5707,8 @@ function setStudyText() {
   label("chart-scores", `PCA score plot, coloured by ${i.responseName}`);
   label("chart-coef", `PLS regression coefficients against ${i.axisName}`);
   $("code-hint").textContent = i.bundled
-    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here makes the same calls and compares every prediction with the plots."
-    : `The same analysis written against patworks.js, with the settings above and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here makes the same calls and compares every prediction with the plots.`;
+    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here runs this code, as shown, in a worker and compares every prediction with the plots."
+    : `The same analysis written against patworks.js, with the settings above and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here runs this code, as shown, in a worker and compares every prediction with the plots.`;
   $("window-legend").textContent = i.bundled ? "Wavelength window (nm)" : i.axisUnit ? `Window (${i.axisUnit})` : "Window";
   for (const item of document.querySelectorAll(".test-only")) item.hidden = !nTest;
   $("test-set-controls").hidden = !nTest;
@@ -5467,8 +5749,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   state.exposures = mergeLogs(record?.exposures, stored?.exposures);
   if (!generations.has(nextInfo.key)) generations.set(nextInfo.key, stored?.generation ?? 0);
   state.audit = Boolean(record?.audit || stored?.audit) || ownExposures().length > 0;
-  state.blind = hasTest() && (record ? record.blind : stored?.blind === true);
-  state.revealed = state.blind && (record ? record.revealed : stored?.revealed === true);
+  // The blind state is the stored one (another tab may have locked or blinded the study again since this
+  // page left it) with this page's owed changes (resolveBlind); remembered state counts only without a record.
+  const blindNow = resolveBlind(nextInfo.key, stored, record);
+  state.blind = hasTest() && blindNow.blind;
+  state.revealed = state.blind && blindNow.revealed;
   // Settings carried over must fit the new study: no more folds than rows.
   if (state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, study.cal.y.length));
   // Classes are the study's own: its class column if it has one (thresholds belong to another response).
@@ -6284,10 +6569,44 @@ function activeSplitStudy(base) {
   const next = active && splitStudy(base, active.entry.split, { at: active.entry.at, testSeen: active.entry.testSeen, chosenAgain: active.entry.chosenAgain, previewed: active.entry.previewed, file: active.entry.file });
   return next?.info.key === active?.key ? next : null;
 }
+/**
+ * The file's own roles were just unblinded in this tab (Lock, or blind mode
+ * off; logged in the file's blind-mode log): a split in use for the file that
+ * was not resumed while they were blind (activeSplitStudy) is shown again at
+ * once, as a reload would show it, with its own record's blind state and
+ * logs. Nothing new is logged for the switch itself (a reload logs none
+ * either); the file's status line says it.
+ */
+async function resumeSplitAfterUnblind() {
+  if (outdated || !study?.info || info().split || !result || holdWrites || splitBusy) return;
+  const base = splitBase();
+  if (fileRecordHidden(base.info.key) || !activeSplit(base.info.key, { fresh: true })) return;
+  if (!activeSplitStudy(base)) return;
+  splitBusy = true;
+  operations++;
+  refreshBusy();
+  try {
+    // The unblinding is stored in the file's record first (its write waits for the record's lock and is
+    // dropped once another study is on screen): if it cannot be stored, the page stays on the file's roles.
+    if (!(await saveLogs()) || outdated || holdWrites || info().key !== base.info.key || fileRecordHidden(base.info.key) || !activeSplitStudy(base)) return;
+    await switchStudy(base.study, base.dataset, base.info, { keep: true });
+  } finally {
+    splitBusy = false;
+    operations--;
+    refreshBusy();
+  }
+  if (info().split && info().split.baseKey === base.info.key) $("file-status").textContent = `The file's own test results are no longer blind (in its blind-mode log), so the split chosen in this page for it is back: ${splitWords(info().split)}.`;
+}
+/** resumeSplitAfterUnblind from an event handler: a failure is said on the status line, never left unhandled. */
+function resumeSplitLater() {
+  resumeSplitAfterUnblind().catch((error) => {
+    $("file-status").textContent = `The split chosen in this page for this file could not be shown again (${error?.message ?? error}); reload to return to it.`;
+  });
+}
 /** Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record. */
 function fileRecordHidden(baseKey) {
-  const record = study?.info?.key === baseKey && result ? { blind: state.blind, revealed: state.revealed } : (studyRecords.get(baseKey) ?? readRecord(baseKey));
-  return Boolean(record?.blind && !record?.revealed);
+  if (study?.info?.key === baseKey && result) return Boolean(state.blind && !state.revealed);
+  return isHiddenState(resolveBlind(baseKey, readRecord(baseKey), studyRecords.get(baseKey)));
 }
 /** A sequence number after every own curation entry of the file and its splits. */
 function familyNextSeq(baseKey) {
@@ -6321,8 +6640,8 @@ const splitLate = () => familySeen() || splitBefore(splitBase().info.key);
 /** Is a study's test set blind (hidden until locked)? From the page for the study on screen, else from its record. */
 function recordHidden(key) {
   if (key === info().key) return hasTest() && testHidden();
-  const record = studyRecords.get(key) ?? readRecord(key);
-  return Boolean(record?.blind && !record?.revealed);
+  // The stored state with this page's owed changes: what this page remembers never reveals what the store hides.
+  return isHiddenState(resolveBlind(key, readRecord(key), studyRecords.get(key)));
 }
 
 /** After every redraw: what was shown (noted, signed, for reloads and other tabs), the line, the banner, the card. */
@@ -6382,7 +6701,7 @@ function updateSplitLine() {
       full += waiting
         ? fileRecordHidden(base.info.key)
           ? ` ${what} while the file's own test set is blind: lock and show test results (or switch blind mode off) to return to it.`
-          : ` ${what}: it was chosen in another tab; reload to return to it.`
+          : ` ${what} in this tab, which opened the file with its own roles; reload to return to it.`
         : ` ${applied} split${applied > 1 ? "s" : ""} chosen in this page before, the file's roles restored ${shortTime(history[history.length - 1].at)} (in the splits' logs).`;
     }
     const previewed = previewCount(base.info.key);
@@ -6977,12 +7296,16 @@ async function start(saved) {
   generations.set(info().key, stored?.generation ?? 0);
   state.exposures = mergeLogs(saved?.exposures, stored?.exposures);
   state.audit = state.audit || Boolean(stored?.audit) || ownExposures().length > 0;
-  if (!new URLSearchParams(location.search).has("blind") && stored && typeof stored.blind === "boolean") {
-    state.blind = stored.blind;
-    state.revealed = state.blind && stored.revealed === true;
+  // (With the blind changes this tab still owes the record, kept across a reload: resolveBlind.)
+  if (!new URLSearchParams(location.search).has("blind") && ((stored && typeof stored.blind === "boolean") || owedBlind.has(info().key))) {
+    const shown = resolveBlind(info().key, stored, { blind: state.blind, revealed: state.revealed });
+    state.blind = shown.blind;
+    state.revealed = state.blind && shown.revealed;
   }
   if (state.blind) state.audit = true;
-  if (new URLSearchParams(location.search).get("blind") === "1") saveExposures();
+  if (new URLSearchParams(location.search).get("blind") === "1") saveExposures({ blindChanged: true });
+  // Blind changes a reload of this tab left owed: written now (each in its study's lock).
+  flushOwedBlind();
   // Curation: what is stored for beer, and the session's own if it has one.
   loadCuration();
   if (saved?.studyKey === info().key && Array.isArray(saved.curationLog)) {

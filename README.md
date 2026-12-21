@@ -320,6 +320,17 @@ whose fit is stopped this way stays in the log (the log only grows): the
 page then says that the model on screen does not include it yet and offers
 *Fit again with the curation*; the next fit of any change includes it.
 
+Negative numbers can be typed or pasted with the minus sign U+2212 (−, as
+the page and typeset text write them), an en dash or a full-width minus:
+every number field (the window ends, the variable ranges, the band and
+peak positions, also those of the cards and the monitoring view) and the
+PLS-DA cut points take them as "-". Without this a browser's number field
+dropped the sign (Chromium made a pasted "−500" 500, also in a field for
+positive numbers such as the folds, which then took 3 for "−3") or the
+value (Safari); now such a field gets the negative number and refuses it. Text being
+composed and text dragged onto a field are left as the browser takes them.
+An emptied or unreadable window field changes nothing (it is not 0).
+
 ## Curation
 
 Select a calibration beer (in any plot, a spectrum, or by `select("C12")`
@@ -428,6 +439,50 @@ made, and the page says so. Every read-merge-write of a study's record runs
 holding that study's Web Lock (`navigator.locks`, in Chromium, Firefox and
 Safari 15.4 and later), so no other tab of the browser reads or writes the
 record meanwhile; inside it the record is read again, merged and written.
+What a write stores is taken when it is asked for: when the lock is held
+only after the page has moved to another study (a Lock, then at once
+another file, *Back to beer* or a split applied or left), that record is
+still stored under its own study, not dropped. If storage is full then,
+the storage warning says that the entries of that study are only on this
+page, until going back to it stores them.
+
+The blind state of a record follows one rule, in every write and in what
+every tab shows. A change of the blind state made in a tab (Lock, blind
+mode on or off, *Blind again*, or a saved analysis made in blind mode
+opened on a page that is not hidden) is owed to the record until a write has
+decided it, in the order made, also when its write failed for want of
+room. A change that hides (*Blind again*, blind mode on) always applies,
+whatever was written since. A change that reveals (Lock, blind mode off)
+applies only if no other tab changed the record's blind state since it was
+made: the record counts its blind changes (`blindGen`, raised by every
+write that decides a blind change, also one that leaves the stored state
+as it was, such as a hide over a hidden record or an off and on that
+cancel, and never by a write of log entries alone; a record without it, one
+an earlier build wrote, counts as 0, and a reveal then stands only if
+nobody wrote the record since). A tab's own
+changes are applied in order in the same write, so its earlier ones never
+cancel its later ones. What a tab shows is the stored state with its owed
+changes: a tab that shows the study takes another tab's Lock or *Blind
+again* at once, and coming back to a study, or deciding which blind records
+a script run is logged in, uses the stored state, never what the tab
+remembered. So the stored state never shows results that the latest change
+of the blind state hid, while the hiding tab is open and this build is
+current: a hide is never lost (an owed hide is also kept in the tab's
+`sessionStorage`, a quota of its own, so a reload keeps it; reveals are
+not kept there: one lost on a reload is pressed again, and a duplicated
+tab, which copies `sessionStorage`, can only hide again), and a reveal
+stands only when it is the latest such change. Owed changes are tried
+again after every fit and before the tab is hidden, until they are stored.
+The limits: a hide that could not be stored (storage full) is forgotten
+when its tab is closed, and the storage warning says so ("the test set is
+kept hidden in this tab, but that is not stored yet"), also when even
+`sessionStorage` is full (then a reload forgets it too); and a tab made
+outdated by a newer build cannot write into that build's record: it keeps
+its hide on screen only. When two changes cross (a Lock made before
+another tab's *Blind again* but written after it) the hide wins. Log
+entries are always merged. A record without `blindGen` keeps it absent
+through writes of log entries alone, so the version rule above still
+applies to it.
 Where Web Locks are missing, the page re-reads the record just before
 writing and builds the write again if another tab wrote meanwhile, which
 narrows but does not close the window: writes there are unions, so what one
@@ -452,10 +507,15 @@ it since. A file refused
 on the way leaves the exclusions on the replay of the log (with what other
 tabs decided meanwhile), never a list saved before.
 
-The record carries the format it is written in (`schema`). A page of an
-earlier build that finds a newer one, or hears from a newer build's tab
+The record carries the format it is written in (`schema`: 5 for a file's
+record, 6 for a split's, since records carry `blindGen`; 4 and 5 before,
+which are still read). A page of an earlier build that finds a newer one, or hears from a newer build's tab
 (`BroadcastChannel`), shows "This page was updated in another tab — reload
-to continue" with a *Reload* button. Nothing new can start there: it hides
+to continue" with a *Reload* button. A message is taken on its word only
+for a schema up to three above the page's (a newer build is one or a few
+ahead); one far above is checked against storage instead and counts once
+that build's record is stored. This is not a security boundary: any script
+of the site's origin could post the message, or write such a record. Nothing new can start there: it hides
 test results (as blind mode does), offers no *Lock*, and refuses new
 decisions (saying it is outdated), opening files and script runs. What it
 already owes is still stored: blind-mode entries of results it had shown, a
@@ -714,8 +774,17 @@ preprocessed spectra.
 Calls return promises; they run on the thread that calls them (the script
 cell's worker, a page, or Node). On the page,
 *Reproduce this analysis from code* shows the script and a versioned recipe
-for the current settings, and *Run it here* makes the same calls and reports
-the largest difference from the plots.
+for the current settings, and *Run it here* runs that code, exactly as
+shown in the panel, in a worker of its own (the script cell's,
+`script-worker.js`; never on the page), with the files the page attached,
+and reports the largest difference from the plots. Only the code's last
+line changes: it prints its results (after a marker made for that run, as
+JSON with non-finite numbers tagged) for the page to compare. So an edit to
+the code shown would show as *Different results*; the page checks test
+this by altering the panel's text. What the page has and the code does not
+give (test predictions, predictions of excluded rows, counts) and arrays of
+another length count as different too, for PLS-DA as for regression. One
+run at a time: the button waits until the run ends.
 
 The page itself fits through `web/analysis.js`, which computes every number
 of latent variables at once for the plots; `patworks.js` fits one model at a
@@ -804,7 +873,11 @@ blind-mode log the record of what was shown with it; the banner keeps the
 default address from passing for A2). A split is not resumed while its
 file's own test set is blind (made blind in a tab opened before the split):
 the file's roles are shown, hidden, and the card says that the split waits
-until the test results are locked and shown. While the file's own test set is blind
+until the test results are locked and shown. Locking them (or switching
+blind mode off) in that tab returns to the split at once, as a reload
+would, with the split's own blind state; the lock (or the switch) is in the
+file's blind-mode log, and the return itself adds no entry (a reload adds
+none either); the status line under the file actions says so. While the file's own test set is blind
 (hidden until locked), no split is applied: a split makes some of the file's
 test rows calibration rows, whose references are then on screen. Lock and
 show the test results, or switch blind mode off, with the file's roles first;
@@ -814,7 +887,7 @@ A split chosen in the page is a study of its own: the same rows with the
 test ids as test and every other row calibration, keyed
 `<file's key>~split-<the first 16 hex digits of the SHA-256 of its test ids>`,
 with its own blind state, blind-mode log and curation log
-(`patworks-online:<that key>:logs:v4`, written with `schema` 5 and named
+(`patworks-online:<that key>:logs:v4`, written with `schema` 6 and named
 "<file>, split chosen in the page (DUPLEX, 20 test)"); its model keys end in
 `s:` and that digest, and its model text names the split. So no entry about
 one test set can count for another: the file's record and other splits'
@@ -845,9 +918,11 @@ file cannot choose them (exclude those rows first, each exclusion logged).
 Choosing by the outcome. Every row's cross-validation residual is on screen,
 so comparing previews is a way of choosing the test set by its error. The
 card says to choose the method and the size first and apply the first split
-previewed; every distinct split previewed in the card (by its test ids; the
-card's previews only: selections made in the script cell or the browser
-console are not counted, so this is a record, not a lock) is noted in the
+previewed. Only previews in the card are counted. Choosing a split by its
+outcome in the script cell or the browser console (calling
+`pw.selectSamples` and comparing test errors there) is not counted: the
+count is a record, not a lock. Every distinct split previewed in the card
+(by its test ids) is noted in the
 file's split notes (`patworks-online:<file's key>:split-notes:v1`; each note
 signed when the browser has its secret, and counted either way, since a note
 can only make the page more cautious),
@@ -883,19 +958,20 @@ is logged in each blind record it can read (the file's, beer's, the split's).
 Reproduced: the generated code (and the script cell's) calls
 `pw.selectSamples` with the split's options, checks that it gives the logged
 test ids, and fits on `file.assignRoles({ ids, testIds })`; *Run it here*
-repeats the selection and says "the same split from selectSamples"; the
+runs that code, so it repeats the selection and says "the same split from
+selectSamples" (or "another split" when the code's check throws); the
 recipe carries it under `selection.split`. Saved analyses carry it (`split`,
 from version 4, with `"split"` in the file's `requires`; a version 4 file
 may have none, and one whose `split` and `requires` disagree is refused); an analysis saved with
 another split (or with the file's roles while a split is in use) is refused,
 naming the split, and the card offers the file's split once `selectSamples`
 gives its test ids again here (so a split saved in a file is always one the
-spectra alone produce). A page of an earlier build reads only the file's
-record, so it shows the file's roles, never sees a split entry, and refuses
-a version-4 file. Should it read a split's record (its storage warning
-lists the site's records, under their names), the schema 5 tells it that a
-newer build exists: it says "reload to continue" and writes nothing over
-it. Splits by group (`by: "group"`) are left to the script cell.
+spectra alone produce). A page of an earlier build that reads a record of
+this build (a file's, schema 5, or a split's, schema 6) takes itself as
+outdated: it says "reload to continue" and writes nothing over it. (A page
+of a build before the split card, which knows only schema 4, does so on
+reading the file's record; so a tab of an earlier build left open never
+drops `blindGen` or writes its own stale blind state.) Splits by group (`by: "group"`) are left to the script cell.
 
 ## Outliers: Hotelling T², Q residuals, DModX
 
@@ -4988,6 +5064,9 @@ node tools/check_glucose.mjs
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are
   refused.
+- `tools/check_porting.mjs` checks `docs/PORTING.md`: its Summary line
+  counts the table's statuses, every `pw.` name in a note is an export of
+  `web/patworks.js`, and no row that is not (partly) ported names an export.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares
