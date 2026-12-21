@@ -1,8 +1,8 @@
 {
  "files": {
   "patworks_extra.js": "398f9e7373b5e1f820c89b75e18b1c4cca5736bd7039f9bc79ae27bcdf90d2f7",
-  "patworks_extra_bg.wasm": "9c7a3d80a357536eb8a76a85661620f0cc63c95adc7a62756679c9af095a9949",
+  "patworks_extra_bg.wasm": "05ee9de619888b03081ac74ff96780419f6140038d2e58f06e7f2ae445906052",
   "patworks_wasm.js": "3597901ac1bd7c0924381c841170973565a5bdb1cf44cf4183d78b50c399c95f",
-  "patworks_wasm_bg.wasm": "919a8f8d82f12accba4f8fb3bd903ccdf50856b6cf7e7e05b1d0f354bcd6abeb"
+  "patworks_wasm_bg.wasm": "6a5b127a3bb17046fc9d0a7cdcf8f6efe959ad9ac5ab88e7028ad850ed5147a4"
  }
 }

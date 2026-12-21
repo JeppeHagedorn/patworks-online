@@ -164,6 +164,36 @@ fn inverse_transform_errors_carry_patworks_ids() {
         id(inverse_transform(&fm.fitted[0], &x, None, None)),
         "MATLAB:incorrectSize"
     );
+    // Empty factors or centers are MATLAB's defaults ([]), so absent:
+    // PoissonScaler.m:76 (~isempty(RowFactors)), FeatureModeScaler.m:90.
+    let poisson_back = inverse_transform(&poisson.fitted[0], &x, Some(&[]), None).unwrap();
+    assert_eq!(
+        poisson_back.data,
+        inverse_transform(&poisson.fitted[0], &x, None, None)
+            .unwrap()
+            .data
+    );
+    assert_eq!(
+        id(inverse_transform(
+            &fm.fitted[0],
+            &x,
+            None,
+            Some(&Mat::zeros(0, 0))
+        )),
+        "MATLAB:incorrectSize"
+    );
+    let fm_none = fit_one(
+        &Value::parse(r#"{"step":"FeatureModeScaler","Center":"none"}"#).unwrap(),
+        &x,
+    );
+    assert_eq!(
+        inverse_transform(&fm_none.fitted[0], &x, None, Some(&Mat::zeros(0, 0)))
+            .unwrap()
+            .data,
+        inverse_transform(&fm_none.fitted[0], &x, None, None)
+            .unwrap()
+            .data
+    );
     let snv = fit_one(&Value::parse(r#"{"step":"SNV"}"#).unwrap(), &x);
     assert_eq!(
         id(inverse_transform(&snv.fitted[0], &x, None, None)),
@@ -245,8 +275,35 @@ fn inverse_transforms_match_the_independent_reference() {
     }
 }
 
-fn codes(n: usize) -> Vec<usize> {
-    (0..n).map(|i| i % 3).collect()
+/// The fixture's calibration and test lot names as group codes, numbered by
+/// first appearance in the calibration rows (as patworks.js codes them).
+fn lot_codes(data: &Value) -> (Vec<usize>, Vec<usize>) {
+    let names = |key: &str| -> Vec<String> {
+        data.get_ci(key)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect()
+    };
+    let (cal, test) = (names("lots"), names("testLots"));
+    let mut order: Vec<String> = Vec::new();
+    for n in &cal {
+        if !order.contains(n) {
+            order.push(n.clone());
+        }
+    }
+    let code = |n: &String| {
+        order
+            .iter()
+            .position(|o| o == n)
+            .expect("a calibration lot")
+    };
+    (
+        cal.iter().map(code).collect(),
+        test.iter().map(code).collect(),
+    )
 }
 
 /// Every 97th (calibration) or 89th (test) value NaN, row-major.
@@ -265,6 +322,7 @@ fn chains_with_group_center_and_imputer_match_the_independent_reference() {
     let all = fixture("prep_reference.json");
     let b = beer();
     let folds: Vec<usize> = (0..b.full.rows).map(|i| i % 5).collect();
+    let (lots, test_lots) = lot_codes(all.get_ci("data").unwrap());
     for c in all.get_ci("crossValidation").unwrap().as_array().unwrap() {
         let name = c.get_ci("name").unwrap().as_str().unwrap();
         let chain = Chain::from_json(c.get_ci("steps").unwrap()).unwrap();
@@ -274,7 +332,7 @@ fn chains_with_group_center_and_imputer_match_the_independent_reference() {
         } else {
             (gappy(&b.full, 97), gappy(&b.full_test, 89))
         };
-        let groups = grouped.then(|| codes(x.rows));
+        let groups = grouped.then(|| lots.clone());
         let cv = cross_validate_chain_grouped(
             &x,
             &b.y,
@@ -297,7 +355,7 @@ fn chains_with_group_center_and_imputer_match_the_independent_reference() {
             .fit_transform_grouped(&x, &b.y, None, groups.as_deref())
             .unwrap();
         let model = Pls::fit(&out, &b.y, 3, false).unwrap();
-        let test_groups = grouped.then(|| codes(x_test.rows));
+        let test_groups = grouped.then(|| test_lots.clone());
         let t = fitted
             .transform_grouped(&x_test, test_groups.as_deref())
             .unwrap();

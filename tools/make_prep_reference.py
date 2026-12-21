@@ -15,13 +15,14 @@ Cases:
   Y = 0.01 * test + 0.5 (an arbitrary matrix, not a transform output) with
   those factors (MinMaxScaler, VastScaler, BlockScaler, PoissonScaler both
   dimensions, PQN, FeatureModeScaler on a [6 10] unfolding, both modes);
-- crossValidation: RMSECV (1-5 LV) of GroupCenter + PLS (made-up lots
-  "lot0".."lot2", row i in lot i mod 3) and of FittedImputer + PLS (every
-  97th value of the calibration spectra NaN), all 926 variables, venetian
-  folds (row i in fold i mod 5), the step refitted on each training fold;
-  and the predictions of the 20 test rows by the pipelines fitted on all 40
-  calibration rows (test lots: row i in lot i mod 3; FittedImputer: every
-  89th test value NaN);
+- crossValidation: RMSECV (1-5 LV) of GroupCenter + PLS (made-up lots:
+  calibration row i in ["lotB", "lotA", "lotC"][i mod 3]) and of
+  FittedImputer + PLS (every 97th value of the calibration spectra NaN),
+  all 926 variables, venetian folds (row i in fold i mod 5), the step
+  refitted on each training fold; and the predictions of the 20 test rows
+  by the pipelines fitted on all 40 calibration rows (test row i in
+  ["lotC", "lotB", "lotA"][i mod 3]; FittedImputer: every 89th test value
+  NaN);
 - selectors: VIPSelector (threshold 1) and SRSelector (threshold 2) of a
   3-LV PLS fitted on the 40 calibration rows, as the first step of a 3-LV
   PLS pipeline fitted on the same rows: the scores, the kept variables and
@@ -207,8 +208,13 @@ def group_centroid(state, X, g):
     return (X - centroid) / s
 
 
-lots = np.array([f"lot{i % 3}" for i in range(FULL.shape[0])])
-test_lots = np.array([f"lot{i % 3}" for i in range(FULL_TEST.shape[0])])
+# Lots whose order of first appearance is neither sorted nor the same in the
+# calibration and test rows, so that coding groups by sorted name in one
+# place and by first appearance in another cannot pass.
+LOTS = ["lotB", "lotA", "lotC"]
+TEST_LOTS = ["lotC", "lotB", "lotA"]
+lots = np.array([LOTS[i % 3] for i in range(FULL.shape[0])])
+test_lots = np.array([TEST_LOTS[i % 3] for i in range(FULL_TEST.shape[0])])
 gappy = FULL.copy()
 gappy.reshape(-1)[::97] = np.nan
 gappy_test = FULL_TEST.copy()
@@ -270,7 +276,8 @@ out = {
     "numpy": np.__version__,
     "data": {"file": "web/data/beer.json", "inverse": "fit calibration[:, 300:360]; factors of test[0:5, 300:360]; "
              "Y = 0.01 * test[0:5, 300:360] + 0.5", "crossValidation": "all 40 calibration rows, 926 variables, venetian 5",
-             "gaps": "calibration: every 97th value (row-major) NaN; test: every 89th", "lots": "lot{i mod 3}"},
+             "gaps": "calibration: every 97th value (row-major) NaN; test: every 89th",
+             "lots": lots.tolist(), "testLots": test_lots.tolist()},
     "tolerance": "inverse and factors: |port - reference| <= 1e-12 * max(1, |reference|) (the same formulas, summed "
                  "in another order); RMSECV and predictions: relative 1e-9 (NIPALS here, IKPLS in the port); "
                  "selector scores relative 1e-9 (VIP and SR of two PLS algorithms), kept variables exact "

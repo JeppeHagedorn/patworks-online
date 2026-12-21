@@ -229,8 +229,8 @@ for (const c of reference.inverse) {
   check(`${c.name}: inverseTransform (max ${d.toExponential(1)})`, Number.isFinite(d));
 }
 
-const lots = cal.ids.map((_, i) => `lot${i % 3}`);
-const testLots = test.ids.map((_, i) => `lot${i % 3}`);
+// Lots in an order of first appearance that is not sorted, and another in the test rows (make_prep_reference.py).
+const { lots, testLots } = reference.data;
 const gap = (dataset, every) => new pw.Dataset({ ...dataset, X: Float64Array.from(dataset.X, (v, k) => (k % every === 0 ? NaN : v)) });
 console.log("  cross-validation and predictions (1e-9 relative):");
 for (const c of reference.crossValidation) {
@@ -300,6 +300,16 @@ await expectError("PoissonScaler (samples) without rowFactors", () => poissonRow
 const fm = await pw.fitSteps([pw.featureModeScale()], tiny);
 await expectError("FeatureModeScaler (mean centre) without centers", () => fm.inverseTransform(tiny), "SHAPE_MISMATCH", "MATLAB:incorrectSize");
 await expectError("FeatureModeScaler centers of the wrong size", () => fm.inverseTransform(tiny, { centers: [[1, 2], [1, 2], [1, 2], [1, 2]] }), "SHAPE_MISMATCH", "MATLAB:incorrectSize");
+// An empty list is MATLAB's default ([]), so absent (PoissonScaler.m:76, FeatureModeScaler.m:90).
+const sameAs = async (what, run, expected) => {
+  const r = await outcome(run);
+  check(what, !r.error && JSON.stringify(Array.from(r.value.X)) === JSON.stringify(Array.from((await expected()).X)), shown(r.error));
+};
+await sameAs("PoissonScaler (variables) with rowFactors [] = without", () => poisson.inverseTransform(tiny, { rowFactors: [] }), () => poisson.inverseTransform(tiny));
+await expectError("FeatureModeScaler (mean centre) with centers []", () => fm.inverseTransform(tiny, { centers: [] }), "SHAPE_MISMATCH", "MATLAB:incorrectSize");
+const fmNone = await pw.fitSteps([pw.featureModeScale({ center: "none" })], tiny);
+await sameAs("FeatureModeScaler (no centre) with centers [] = without", () => fmNone.inverseTransform(tiny, { centers: [] }), () => fmNone.inverseTransform(tiny));
+fmNone.dispose();
 const mm = await pw.fitSteps([pw.minMaxScale()], tiny);
 await expectError("MinMaxScaler inverseTransform with factors", () => mm.inverseTransform(tiny, { factors: [1, 1, 1, 1] }), "INVALID_OPTION", "MATLAB:TooManyInputs");
 await expectError("inverseTransform of data on another axis", () => mm.inverseTransform(datasetOf([[1, 2]], "W")), "AXIS_MISMATCH");
@@ -327,7 +337,7 @@ const shuffled = new pw.Dataset({ ...test, groups: testLots.slice().reverse() })
 const ps = await gc.predict(shuffled);
 const byRow = await Promise.all(test.ids.map((id, i) => gc.predict(new pw.Dataset({ ...test.take([i]), groups: [shuffled.groups[i]] }))));
 check("GroupCenter predict codes the groups by name (row by row = all at once)", worst(ps.values, byRow.map((p) => p.values[0]), scaled(1e-12)) < Infinity);
-check("GroupCenter prepSteps: sorted names and counts", JSON.stringify(gc.prepSteps[0].groupNames) === '["lot0","lot1","lot2"]' && JSON.stringify(gc.prepSteps[0].groupCounts) === "[14,13,13]");
+check("GroupCenter prepSteps: sorted names and counts", JSON.stringify(gc.prepSteps[0].groupNames) === '["lotA","lotB","lotC"]' && JSON.stringify(gc.prepSteps[0].groupCounts) === "[13,14,13]", JSON.stringify(gc.prepSteps[0]).slice(0, 200));
 const described = pw.pipeline(pw.step("GroupCenter", {}), pw.pls({ components: 3 })).describe();
 check("describe() resolves GroupCenter's options", described[0].op === "GroupCenter" && described[0].Mode === "within" && described[0].PooledScale === false, JSON.stringify(described[0]));
 for (const f of [gc, unseen, centroidRun]) f.dispose();
@@ -345,6 +355,48 @@ const icv = await pw.imputedCrossValidate(pw.pipeline(pw.pls({ components: 3 }))
 const pcv = await pw.crossValidate(pw.pipeline(pw.fittedImputerStep({ strategy: "median" }), pw.pls({ components: 3 })), gappy, { method: "venetian", folds: 5 });
 check("imputedCrossValidate = crossValidate with the imputer first", icv.rmse === pcv.rmse && icv.imputer.strategy === "median", `${icv.rmse} ${pcv.rmse}`);
 imputerFit.dispose();
+
+// GroupCenter and FittedImputer outside pls(), pcr() and mlr() pipelines:
+// refused when built, except GroupCenter in mode "centroid" before the
+// models other than plsda(), which is refitted per fold.
+const classes = new pw.Dataset({ ...grouped, classes: Array.from(cal.y, (v) => (v > 12 ? "hi" : "lo")) });
+for (const [what, build] of [
+  ["GroupCenter before plsda()", () => pw.pipeline(pw.groupCenterStep(), pw.plsda({ components: 2 }))],
+  ['GroupCenter (centroid) before plsda()', () => pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.plsda({ components: 2 }))],
+  ['GroupCenter (within) before knn()', () => pw.pipeline(pw.groupCenterStep(), pw.knn({ neighbors: 3 }))],
+  ['GroupCenter (within, raw step) before knnRegression()', () => pw.pipeline(pw.step("GroupCenter", {}), pw.knnRegression({ neighbors: 3 }))],
+  ['GroupCenter (within) before huberPls()', () => pw.pipeline(pw.groupCenterStep(), pw.huberPls({ components: 2 }))],
+  ["FittedImputer before simca()", () => pw.pipeline(pw.fittedImputerStep(), pw.simca({ components: 2 }))],
+  ["FittedImputer before kernelPls()", () => pw.pipeline(pw.fittedImputerStep(), pw.kernelPls({ components: 2 }))],
+]) {
+  await expectError(`${what} is refused when built`, build, "UNSUPPORTED_PIPELINE");
+}
+for (const [what, template, data] of [
+  ["knn()", pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knn({ neighbors: 3 })), classes],
+  ["knnRegression()", pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knnRegression({ neighbors: 3 })), grouped],
+  ["huberPls()", pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.huberPls({ components: 2 })), grouped],
+]) {
+  const r = await outcome(() => pw.crossValidate(template, data, { method: "venetian", folds: 5 }));
+  check(`GroupCenter (centroid) before ${what} cross-validates`, !r.error, shown(r.error));
+}
+
+// VIPSelector and SRSelector hold a PLS model fitted on all rows: every
+// route that refits per fold or calibrates refuses them, as PATworks'
+// validateEstimator.requireUnfitted (patworks:modelSelection:FittedTemplate).
+const holding = (model) => pw.pipeline(pw.vipSelector(pls3), model);
+for (const [what, run, code] of [
+  ["crossValidate of a pls() pipeline", () => pw.crossValidate(holding(pw.pls({ components: 2 })), cal, { folds: 5 }), "CV_FAILED"],
+  ["crossValidate of a knnRegression() pipeline", () => pw.crossValidate(holding(pw.knnRegression({ neighbors: 3 })), cal, { folds: 5 }), "CV_FAILED"],
+  ["crossValidate of a huberPls() pipeline", () => pw.crossValidate(holding(pw.huberPls({ components: 2 })), cal, { folds: 5 }), "CV_FAILED"],
+  ["crossValidate of a kernelPls() pipeline (SRSelector)", () => pw.crossValidate(pw.pipeline(pw.srSelector(pls3), pw.kernelPls({ components: 2 })), cal, { folds: 5 }), "CV_FAILED"],
+  ["splitConformal()", () => pw.splitConformal(holding(pw.pls({ components: 2 }))), "FITTED_TEMPLATE"],
+  ["predictionEnsemble()", () => pw.predictionEnsemble([holding(pw.pls({ components: 2 })), pw.pls({ components: 2 })], { cvWeighting: true }), "FITTED_TEMPLATE"],
+]) {
+  await expectError(`VIPSelector/SRSelector refused in ${what}`, run, code, "patworks:modelSelection:FittedTemplate");
+}
+const grid = await pw.gridSearch((s) => (s.vip ? holding(pw.huberPls({ components: 2 })) : pw.pipeline(pw.huberPls({ components: 2 }))), { vip: [true, false] }, cal, { folds: 5 });
+const failedCandidate = grid.results.find((r) => r.parameters.vip);
+check("gridSearch records VIPSelector before huberPls() as that candidate's failure", failedCandidate?.status === "failed" && /\(patworks:modelSelection:FittedTemplate\)/.test(failedCandidate.errorMessage), JSON.stringify(failedCandidate)?.slice(0, 200));
 
 const pcrFit = await pw.pipeline(pw.pcr({ components: 3 })).fit(cal);
 await expectError("vipSelector of a pcr() pipeline", () => pw.vipSelector(pcrFit), "INVALID_OPTION", "patworks:featureSelection:InvalidModel");

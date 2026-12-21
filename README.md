@@ -6178,11 +6178,16 @@ identifiers. Indices and fold numbers are 0-based.
     sliced per fold; the engine codes them by first appearance, and the
     fitted pipeline's `prepSteps` lists them sorted as MATLAB's `unique`.
     Mode "within" predicts with the rows' groups in `pls()`, `pcr()` and
-    `mlr()` pipelines; the other pipeline kinds pass no groups at predict
-    and refuse it there (`MissingGroupLabels`). NaN spectra (FittedImputer
-    first) fit, predict and cross-validate in `pls()`, `pcr()` and `mlr()`
-    pipelines; the other pipeline kinds and workflows refuse NaN as before.
-    `gridSearch`'s chain route passes the groups.
+    `mlr()` pipelines; NaN spectra (FittedImputer first) fit, predict and
+    cross-validate there. The other pipeline kinds pass neither the groups
+    nor missing values through their steps (a port limitation), so
+    `pw.pipeline(...)` refuses FittedImputer before any of their models,
+    and GroupCenter before `plsda()` and in mode "within" before the others
+    (`UNSUPPORTED_PIPELINE`); GroupCenter in mode "centroid" fits, predicts
+    and cross-validates, refitted per fold, before `knn()`, `simca()`,
+    `discriminantAnalysis()`, `knnRegression()` and the wave-7 regressors.
+    Other workflows refuse NaN as before. `gridSearch`'s chain route passes
+    the groups.
   - `imputedCrossValidate` is crossValidate of the template with the imputer
     as its first step (PATworks fits the imputer and the template per fold:
     the same computation); `pls()`, `pcr()` and `mlr()` templates only, with
@@ -6191,14 +6196,17 @@ identifiers. Indices and fold numbers are 0-based.
   - The VIPSelector and SRSelector steps (`pw.vipSelector(fitted)`,
     `pw.srSelector(fitted)`) take a fitted `pls()` pipeline and keep its VIP
     or its regression vector in the step (a recipe records them); PLS-DA and
-    PLS2 models are refused. As in PATworks they are not refitted, so
-    crossValidate and the chain route of the searches refuse a pipeline
-    holding one (`patworks:modelSelection:FittedTemplate`, code `CV_FAILED`;
-    `gridSearch` records it as each candidate's failure), even though the
-    wave-8 plan asked for steps refitted per fold: that selection is
-    `foldPLSSelector({ method: "vip" | "sr" })`, already ported. Workflows
-    that refit a pipeline fold by fold in JavaScript (the wave-7 regressors'
-    route) do not check for them. A selection that keeps no variable is an
+    PLS2 models are refused. As in PATworks they are not refitted, so, as
+    PATworks' `validateEstimator`, the routes that refit or calibrate refuse
+    a pipeline holding one (`patworks:modelSelection:FittedTemplate`):
+    crossValidate of every pipeline kind, `permutationTest` and `gridSearch`
+    (code `CV_FAILED`; `gridSearch` records it as each candidate's failure),
+    and `splitConformal(...)` and `predictionEnsemble([...])` when built
+    (code `FITTED_TEMPLATE`); `mccvOutlierMap`, `bootstrapPLS` and the
+    `plsda()` pipelines refuse selector steps altogether. This is so even
+    though the wave-8 plan asked for steps refitted per fold: that
+    selection is `foldPLSSelector({ method: "vip" | "sr" })`, already
+    ported. A selection that keeps no variable is an
     error (`NoFeaturesSelected`), as for the other chain selectors (PATworks
     warns).
   - Not done: SpectralBandFeatures as a pipeline step (the chain maps its

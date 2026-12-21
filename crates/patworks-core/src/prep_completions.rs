@@ -215,7 +215,8 @@ pub fn inverse_transform(
             }
         }
         (_, Fit::Divide(scale)) => {
-            if factors.is_some() {
+            // `~isempty(RowFactors)`: an empty list is the default, absent.
+            if factors.is_some_and(|f| !f.is_empty()) {
                 return Err(Error::new(
                     "patworks:preprocessing:UnexpectedRowFactors",
                     "Variable-mode inverse uses its stored column factors.",
@@ -243,9 +244,11 @@ pub fn inverse_transform(
             },
         ) => {
             let fibers = Fibers::new(shape, *mode);
+            // `~isempty(centers) || Center ~= "none"`: empty centers are the
+            // default, absent (and refused below unless Center is "none").
             let add = match centers {
-                Some(c) => Some(c),
-                None if *center != Location::None => {
+                Some(c) if c.rows * c.cols > 0 => Some(c),
+                _ if *center != Location::None => {
                     return Err(Error::new(
                         "MATLAB:incorrectSize",
                         format!(
@@ -255,7 +258,7 @@ pub fn inverse_transform(
                         ),
                     ))
                 }
-                None => None,
+                _ => None,
             };
             if let Some(c) = add {
                 if c.rows != y.rows || c.cols != fibers.bases.len() {
@@ -410,14 +413,25 @@ fn options_of(value: &Value) -> Value {
 }
 
 /// `{mustBeNumeric, mustBeReal, mustBeNonnegative}` and the NaN check of
-/// the selectors' Threshold (default 1).
+/// the selectors' Threshold (default 1): a negative one fails the
+/// arguments-block validator first (MATLAB:validators:mustBeNonnegative);
+/// NaN, which JSON writes as null, is InvalidThreshold.
+fn invalid_threshold() -> Error {
+    Error::new(
+        "patworks:featureSelection:InvalidThreshold",
+        "Threshold must be nonnegative.",
+    )
+}
+
 fn threshold_of(o: &Value, what: &str) -> Result<f64> {
-    match o.get_ci("Threshold").filter(|v| !matches!(v, Value::Null)) {
+    match o.get_ci("Threshold") {
         None => Ok(1.0),
         Some(Value::Number(t)) if *t >= 0.0 => Ok(*t),
+        Some(Value::Number(t)) if t.is_nan() => Err(invalid_threshold()),
+        Some(Value::Null) => Err(invalid_threshold()),
         Some(Value::Number(_)) => Err(Error::new(
-            "patworks:featureSelection:InvalidThreshold",
-            "Threshold must be nonnegative.",
+            "MATLAB:validators:mustBeNonnegative",
+            format!("{what}: Threshold must be nonnegative."),
         )),
         Some(other) => Err(Error::new(
             "MATLAB:validators:mustBeNumeric",
@@ -742,8 +756,14 @@ mod tests {
                 s.to_json().to_json()
             );
         }
+        // mustBeNonnegative fires before the NaN check (VIPSelector.m:70-76).
         let bad =
             Value::parse(r#"{"op":"VIPSelector","threshold":-1,"featureScores":[1]}"#).unwrap();
+        assert_eq!(
+            PrepStep::from_json(&bad).unwrap_err().id,
+            "MATLAB:validators:mustBeNonnegative"
+        );
+        let bad = Value::parse(r#"{"op":"SRSelector","threshold":null,"coef":[1]}"#).unwrap();
         assert_eq!(
             PrepStep::from_json(&bad).unwrap_err().id,
             "patworks:featureSelection:InvalidThreshold"
