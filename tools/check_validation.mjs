@@ -4,6 +4,10 @@
 // pw.spectralDistance, pw.detectionPerformance,
 // pw.pairedClassifierComparison, fitted.modelContributions(),
 // fitted.plsInnerRelations() and pw.mccvOutlierMap.
+// Part 2 (its own section at the end): pw.assessSpectralPrecision,
+// pw.writeSpectralPrecisionReport and pw.propagateSpectralUncertainty against
+// precision_patworks.json (tools/extract_precision_fixtures.py) and
+// precision_reference.json (tools/make_precision_reference.py).
 //
 // 1. PATworks' own cases, crates/patworks-core/tests/fixtures/validation_patworks.json
 //    (tools/extract_validation_fixtures.py: the hand cases of
@@ -599,6 +603,357 @@ section("API contract");
   await expectError("detection labels", () => pw.detectionPerformance([1, 2], [0.1, 0.2]), "patworks:metrics:DetectionLabels");
   await expectError("distance axes", () => pw.spectralDistance(test, datasetOf([[1, 2]], "Z")), "patworks:metrics:DistanceWidth");
   await expectError("paired names", () => pw.pairedClassifierComparison([], [], { modelNames: ["A", "A"] }), "patworks:metrics:PairNames");
+}
+
+// ================================================== validation group, part 2: assessSpectralPrecision, writeSpectralPrecisionReport, propagateSpectralUncertainty
+//
+// 1. PATworks' cases, precision_patworks.json (tools/extract_precision_fixtures.py):
+//    spectral_precision_reference.json (the NumPy port PATworks pins its
+//    estimator to; AbsTol 1e-10, RelTol 1e-9 as SpectralPrecisionTest) and
+//    the hand cases of SpectralPrecisionTest and MonteCarloSuiteTest with
+//    their tolerances and error ids.
+// 2. The independent NumPy/SciPy reference precision_reference.json
+//    (tools/make_precision_reference.py): the bootstrap intervals and the
+//    propagation on the documented mt19937ar streams.
+const precisionFixture = JSON.parse(readFileSync(fixtures + "precision_patworks.json", "utf8"), revive);
+const precisionReference = JSON.parse(readFileSync(fixtures + "precision_reference.json", "utf8"), revive);
+const P = precisionFixture.precision.cases;
+const nestedX = precisionFixture.precision.nestedStudy.X;
+const nestedStudy = precisionFixture.precision.nestedStudy.study;
+const pick = (study, rows) => Object.fromEntries(Object.entries(study).map(([k, v]) => [k, rows.map((i) => v[i])]));
+const where = (table, pred) => table.filter(pred);
+const col = (rows, key, j) => rows.map((r) => (j === undefined ? r[key] : r[key][j]));
+
+section("validation part 2: PATworks' cases (SpectralPrecisionTest, MonteCarloSuiteTest)");
+{
+  // The NumPy port PATworks pins its estimator to.
+  for (const c of P.reference.cases) {
+    const p = c.X[0].length;
+    const study = { Material: c.Material, AcquisitionOrder: c.Order, ...c.IDs };
+    const scans = [...new Set(c.Scans)];
+    const preps = [...new Set(c.Preparations)];
+    const rr = await pw.assessSpectralPrecision(matrix(c.X), study, { scansPerResult: scans, preparationsPerResult: preps, numSimulations: 0, ...(c.Coefficients ? { model: c.Coefficients } : {}) });
+    same(`${c.Name}: sources`, col(rr.components, "source"), c.Sources);
+    same(`${c.Name}: pairs, patterns`, [rr.design.counts[0].pairs, rr.design.counts[0].patterns], [c.Pairs, c.Patterns]);
+    const signed = c.Signed.slice(0, p);
+    close(`${c.Name}: signed components (AbsTol 1e-10, RelTol 1e-9)`, rr.components.map((r) => r.signedVariance), signed[0].map((_, j) => signed.map((row) => row[j])), 1e-10, 1e-9);
+    const cons = c.Constrained.slice(0, p);
+    close(`${c.Name}: nonnegative components`, rr.components.map((r) => r.variance), cons[0].map((_, j) => cons.map((row) => row[j])), 1e-10, 1e-9);
+    const scope = c.Scope.map((s, t) => where(rr.precision, (r) => r.scope === s && r.preparations === c.Preparations[t] && r.scans === c.Scans[t]));
+    check(`${c.Name}: one precision row per scope`, scope.every((rows) => rows.length === 1));
+    close(`${c.Name}: scope variances`, scope.map((rows) => rows[0].variance), c.Scope.map((_, t) => c.ScopeVariance.slice(0, p).map((row) => row[t])), 1e-10, 1e-9);
+    if (c.Coefficients) {
+      close(`${c.Name}: response components`, rr.response.components.map((r) => [r.signedVariance, r.variance]), c.Signed[p].map((s, j) => [s, c.Constrained[p][j]]), 1e-10, 1e-9);
+    }
+    for (const a of c.Averaging) {
+      const row = where(rr.averagingCheck, (r) => r.scans === a.Scans)[0];
+      same(`${c.Name}: averaging m=${a.Scans} df, blocks`, [row.df, row.blocks], [a.DF, a.Blocks]);
+      if (a.DF > 0) close(`${c.Name}: averaging m=${a.Scans} observed (AbsTol 1e-12, RelTol 1e-10)`, row.observedMeanVariance, a.Observed.slice(0, p).reduce((s, v) => s + v, 0) / p, 1e-12, 1e-10);
+      else check(`${c.Name}: averaging m=${a.Scans} observed NaN`, Number.isNaN(row.observedMeanVariance));
+    }
+    if (c.Name === "negative") {
+      const prep = rr.components[1];
+      check("negative: preparation on the boundary, variance 0", prep.boundary.every(Boolean) && prep.variance.every((v) => v === 0));
+    }
+  }
+  const X = matrix(nestedX);
+  const study = nestedStudy;
+  // Closed forms of the balanced nested study.
+  const v = P.nested.variance;
+  let rr = await pw.assessSpectralPrecision(X, study, { scansPerResult: [4], numSimulations: 0 });
+  same("nested: sources", col(rr.components, "source"), ["Scan", "Preparation", "Day", "Lab"]);
+  close("nested: channel 1 components 2, 7, 28, 112 (AbsTol 1e-9)", col(rr.components, "variance", 0), v, 1e-9);
+  close("nested: channel 2 four times (AbsTol 1e-8)", col(rr.components, "variance", 1), v.map((x) => 4 * x), 1e-8);
+  close("nested: signed = nonnegative", rr.components.map((r) => r.signedVariance), rr.components.map((r) => r.variance), 1e-9);
+  const four = where(rr.precision, (r) => r.scans === 4);
+  same("nested: scopes", col(four, "scope"), P.nested.fourScopes);
+  close("nested: SD of four scans (AbsTol 1e-8)", col(four, "sd", 0), P.nested.fourSD, 1e-8);
+  close("nested: SD of channel 2", col(four, "sd", 1), P.nested.fourSD.map((x) => 2 * x), 1e-8);
+  same("nested: includes", four[1].includes, P.nested.includes2);
+  same("nested: pairs", rr.design.counts[0].pairs, 120);
+  check("nested: four scans noted as a projection", rr.design.notes.some((n) => n.includes("4") && n.includes("projection")), rr.design.notes.join(" | "));
+  // Spectra to result through b = [2, -1].
+  rr = await pw.assessSpectralPrecision(X, study, { model: [2, -1], numSimulations: 0 });
+  close("projection: no response variance (AbsTol 1e-12)", col(rr.response.components, "variance"), [0, 0, 0, 0], 1e-12);
+  close("projection: no response SD", where(rr.response.precision, (r) => r.estimable).map((r) => r.sd), where(rr.response.precision, (r) => r.estimable).map(() => 0), 1e-12);
+  close("projection: diagonal-only would claim 8 times", rr.components.map((r) => 4 * r.variance[0] + r.variance[1]), v.map((x) => 8 * x), 1e-8);
+  same("projection: every prediction -7", rr.observations.map((o) => o.prediction[0]), Array(16).fill(-7));
+  // Drift: consecutive rescans alike.
+  const drift = P.reference.cases.find((c) => c.Name === "drift");
+  const dstudy = { Material: drift.Material, Preparation: drift.IDs.Preparation, AcquisitionOrder: drift.Order };
+  rr = await pw.assessSpectralPrecision(matrix(drift.X), dstudy, { model: [1, 0], scansPerResult: [1, 2, 4], numSimulations: 0 });
+  const chk = rr.response.averagingCheck;
+  close("drift: observed variance of 4-scan means (RelTol 1e-10)", chk[2].observedVariance, drift.Averaging[2].Observed[0], 0, 1e-10);
+  close("drift: projected s2_scan/4 (RelTol 1e-9)", chk[2].projectedVariance, drift.Constrained[0][0] / 4, 0, 1e-9);
+  check("drift: ratio above 5", chk[2].ratio > 5, String(chk[2].ratio));
+  close("drift: ratio 1 for single scans", chk[0].ratio, 1, 1e-10);
+  same("drift: order basis", rr.design.orderBasis, "AcquisitionOrder");
+  const plain = await pw.assessSpectralPrecision(matrix(drift.X), { Material: drift.Material, Preparation: drift.IDs.Preparation }, { model: [1, 0], scansPerResult: [1, 2, 4], numSimulations: 0 });
+  same("drift: row order without AcquisitionOrder", plain.design.orderBasis, "row order");
+  close("drift: single-scan check unchanged", plain.response.averagingCheck[0].observedVariance, chk[0].observedVariance, 0, 1e-10);
+  // Aliased factors keep their sum.
+  rr = await pw.assessSpectralPrecision(X, { ...study, Analyst: study.Day }, { numSimulations: 0 });
+  const da = where(rr.components, (r) => r.source === "Day" || r.source === "Analyst");
+  check("aliased: Day and Analyst not estimable, NaN", da.every((r) => !r.estimable && r.variance.every(Number.isNaN)));
+  const inter = where(rr.precision, (r) => r.scope === "intermediate" && r.scans === 1)[0];
+  check("aliased: intermediate estimable", inter.estimable);
+  close("aliased: intermediate SD sqrt(37) (AbsTol 1e-8)", inter.sd[0], P.aliased.interSD, 1e-8);
+  check("aliased: Day's note names Analyst", where(rr.design.sources, (r) => r.source === "Day")[0].note.includes("Analyst"));
+  check("aliased: design note", rr.design.notes.some((n) => n.includes("Day") && n.includes("Analyst")));
+  // Inadequate replication is disclosed.
+  rr = await pw.assessSpectralPrecision(matrix(P.inadequate.lab1Rows.map((i) => nestedX[i])), pick(study, P.inadequate.lab1Rows), { numSimulations: 0 });
+  const repro = where(rr.precision, (r) => r.scope === "reproducibility");
+  check("one lab: reproducibility not estimable, NaN, reason names laboratories", repro.every((r) => !r.estimable && r.sd.every(Number.isNaN) && r.reason.includes("laboratories")));
+  rr = await pw.assessSpectralPrecision(matrix(P.inadequate.singleRows.map((i) => nestedX[i])), pick(study, P.inadequate.singleRows), { scansPerResult: [1, 4], numSimulations: 0 });
+  check("single scans: scan not estimable", !rr.components[0].estimable);
+  check("single scans: note names Preparation", where(rr.design.sources, (r) => r.source === "Scan")[0].note.includes("Preparation"));
+  same("single scans: repeatability estimable [1 4]", col(where(rr.precision, (r) => r.scope === "repeatability"), "estimable"), [true, false]);
+  check("single scans: no scan scope", !where(rr.precision, (r) => r.scope === "scan").some((r) => r.estimable));
+  // Row order and identity.
+  const base = await pw.assessSpectralPrecision(X, study, { numSimulations: 0 });
+  const order = P.rowOrder.order;
+  const moved = await pw.assessSpectralPrecision(matrix(order.map((i) => nestedX[i])), pick(study, order), { numSimulations: 0 });
+  close("row order changes nothing", moved.components.map((r) => r.variance), base.components.map((r) => r.variance), 1e-10);
+  const ids = Array.from({ length: 16 }, (_, i) => `S${i + 1}`);
+  const d = new pw.Dataset({ ...datasetOf(nestedX, "S", { axis: [1100, 1200] }), axisUnit: "nm" });
+  const withIds = { ...study, ScanID: ids };
+  const joined = await pw.assessSpectralPrecision(d, pick(withIds, order), { numSimulations: 0 });
+  close("joined on ScanID: same components", joined.components.map((r) => r.variance), base.components.map((r) => r.variance), 1e-10);
+  same("joined: alignment", joined.design.alignment, "joined on ScanID = SampleID");
+  same("joined: scan ids in dataset order", joined.observations.map((o) => o.scanId), ids);
+  same("joined: axis units", joined.axisUnits, "nm");
+  await expectError("15 study rows for 16 scans (dataset)", () => pw.assessSpectralPrecision(d, pick(withIds, order.slice(0, 15))), "patworks:validation:ScanAlignment");
+  await expectError("unknown ScanID", () => pw.assessSpectralPrecision(d, { ...withIds, ScanID: ids.map((s, i) => (i === 2 ? "S99" : s)) }), "patworks:validation:ScanAlignment");
+  await expectError("duplicate ScanID", () => pw.assessSpectralPrecision(X, { ...withIds, ScanID: ids.map((s, i) => (i === 1 ? ids[0] : s)) }), "patworks:validation:ScanID");
+  await expectError("15 study rows for 16 scans", () => pw.assessSpectralPrecision(X, pick(withIds, order.slice(0, 15))), "patworks:validation:ScanAlignment");
+  await expectError("axis of 3 for 2 channels", () => pw.assessSpectralPrecision(X, study, { axis: [1, 2, 3] }), "patworks:validation:AxisMismatch");
+  const { Material, ...noMaterial } = study;
+  await expectError("no Material", () => pw.assessSpectralPrecision(X, noMaterial), "patworks:validation:Material");
+  // Exclusions are traced.
+  const ex = nestedX.map((r) => r.slice());
+  ex[2][1] = NaN;
+  rr = await pw.assessSpectralPrecision(matrix(ex), { ...study, ExclusionReason: Array.from({ length: 16 }, (_, i) => (i === 4 ? "probe fouled" : "")), Preparation: study.Preparation.map((p, i) => (i === 6 ? null : p)) }, { numSimulations: 0 });
+  same("exclusions: rows", col(rr.exclusions, "originalRow"), P.exclusions.rows);
+  same("exclusions: reasons", col(rr.exclusions, "reason"), P.exclusions.reasons);
+  same("exclusions: 13 scans used", [rr.observations.length, rr.design.counts[0].scans], [13, 13]);
+  // Conditions keep their sign.
+  const k = P.contrasts;
+  rr = await pw.assessSpectralPrecision(matrix(k.X), k.study, { numSimulations: 0 });
+  close("moving: components 8, 4, 28, 112 (AbsTol 1e-9)", col(where(rr.components, (r) => r.condition === "moving"), "variance", 0), k.moving, 1e-9);
+  same("contrasts: baseline, materials, unmatched", [rr.contrasts[0].baseline, col(rr.contrasts, "materials"), col(rr.contrasts, "unmatchedMaterials")], ["static", [1, 1, 1, 1], [1, 1, 1, 1]]);
+  close("contrasts: channel 1 [6 -3 0 0]", col(rr.contrasts, "signedDifference", 0), k.signed1, 1e-9);
+  close("contrasts: channel 2 [24 -12 0 0]", col(rr.contrasts, "signedDifference", 1), k.signed2, 1e-9);
+  const reverse = await pw.assessSpectralPrecision(matrix(k.X), k.study, { numSimulations: 0, baselineCondition: "moving" });
+  close("contrasts: reversed baseline", col(reverse.contrasts, "signedDifference", 0), k.reverse1, 1e-9);
+  await expectError("unknown baseline condition", () => pw.assessSpectralPrecision(matrix(k.X), k.study, { baselineCondition: "dynamic" }), "patworks:validation:Condition");
+  // Planning reduces only the scan term.
+  const pl = P.planning;
+  rr = await pw.assessSpectralPrecision(X, study, { model: [1, 0], scansPerResult: [1, 2, 4, 8, 16], preparationsPerResult: [1, 2], targetSD: 2.5, cost: [10, 1], numSimulations: 0 });
+  const one = where(rr.planning, (r) => r.preparations === 1);
+  close("planning: SD² = 7 + 2/m (AbsTol 1e-9)", one.map((r) => r.sd ** 2), pl.variance1, 1e-9);
+  close("planning: floor sqrt(7)", col(one, "floorSD"), one.map(() => pl.floor), 1e-9);
+  close("planning: scan share 2/9 (AbsTol 1e-12)", one[0].scanShare, pl.share, 1e-12);
+  same("planning: cost 10 + m", col(one, "cost"), pl.cost);
+  close("planning: two preparations 3.5 + 1/m", where(rr.planning, (r) => r.preparations === 2).map((r) => r.sd ** 2), pl.variance2, 1e-9);
+  let advice = rr.recommendation[0];
+  check("planning: no tested scan count meets 2.5, required Inf", Number.isNaN(advice.firstScansMeetingTarget) && advice.requiredScans === Infinity);
+  same("planning: suggested design and basis", [advice.suggestedDesign, advice.suggestedBasis], [pl.suggested, pl.basis]);
+  close("planning: optimal scans sqrt(20/7)", advice.optimalScansPerPreparation, pl.optimal, 1e-9);
+  check("planning: average preparations", advice.decision.includes("Average preparations"), advice.decision);
+  rr = await pw.assessSpectralPrecision(X, study, { model: [1, 0], scansPerResult: [1, 2, 4, 8], targetSD: pl.reachable.targetSD, numSimulations: 0 });
+  advice = rr.recommendation[0];
+  same("planning 2.8: first 4, required 3", [advice.firstScansMeetingTarget, advice.requiredScans], [pl.reachable.first, pl.reachable.required]);
+  check("planning 2.8: more scans help", advice.decision.startsWith(pl.reachable.startsWith), advice.decision);
+  rr = await pw.assessSpectralPrecision(X, study, { model: [1, 0], targetSD: pl.below.targetSD, numSimulations: 0 });
+  check("planning 1: below the floor, nothing suggested", rr.recommendation[0].decision.includes(pl.below.contains) && rr.recommendation[0].suggestedDesign === "");
+  // Spectra only.
+  rr = await pw.assessSpectralPrecision(X, study, { numSimulations: 0 });
+  check("spectra only: no response tables", rr.response.components.length === 0 && rr.response.precision.length === 0);
+  same("spectra only: quantity", rr.planning[0].quantity, "RMS over channels");
+  close("spectra only: SD sqrt(mean([9 36]))", rr.planning[0].sd, P.spectraOnly.sd, 1e-9);
+  check("spectra only: no planning intervals", rr.planning.every((r) => Number.isNaN(r.lower)));
+  close("spectra only: RMSSD", where(rr.precision, (r) => r.scope === "repeatability" && r.scans === 1)[0].rmsSD, P.spectraOnly.sd, 1e-9);
+  close("spectra only: shares [2 7 28 112]/149 (AbsTol 1e-12)", col(rr.components, "share"), P.spectraOnly.share, 1e-12);
+  // Wide spectra.
+  const pw3000 = P.wide.p;
+  const scale = Array.from({ length: pw3000 }, (_, j) => 1 + j / pw3000);
+  const wide = { X: Float64Array.from(nestedX.flatMap((r) => scale.map((s) => r[0] * s))), rows: 16, cols: pw3000 };
+  rr = await timed("precision 16 x 3000", () => pw.assessSpectralPrecision(wide, study, { numSimulations: 0 }));
+  close("wide: components [2 7 28 112] scale² (RelTol 1e-9)", rr.components.map((r) => r.variance), v.map((x) => scale.map((s) => x * s * s)), 0, 1e-9);
+  check("wide: under 30 s (PATworks' bound)", timings["precision 16 x 3000"] < 30000);
+  // Invalid settings.
+  await expectError("one bootstrap draw", () => pw.assessSpectralPrecision(X, study, { numSimulations: 1 }), "patworks:validation:Simulations");
+  await expectError("negative target", () => pw.assessSpectralPrecision(X, study, { targetSD: -1 }), "patworks:validation:Limit");
+  await expectError("half a cost", () => pw.assessSpectralPrecision(X, study, { cost: [1, NaN] }), "patworks:validation:Cost");
+  await expectError("coefficients of 3 channels", () => pw.assessSpectralPrecision(X, study, { model: [1, 1, 1] }), "patworks:validation:Model");
+  await expectError("one name for two responses", () => pw.assessSpectralPrecision(X, study, { model: [[1, 1], [1, 1]], responseNames: "a" }), "patworks:validation:Model");
+  await expectError("a model that is neither", () => pw.assessSpectralPrecision(X, study, { model: { a: 1 } }), "patworks:validation:Model");
+  await expectError("no study", () => pw.assessSpectralPrecision(X), "patworks:validation:Input");
+  await expectError("not spectra", () => pw.assessSpectralPrecision("X", study), "patworks:validation:Input");
+  await expectError("unknown mapped field", () => pw.assessSpectralPrecision(X, study, { columnMap: { Unknown: "Lab" } }), "patworks:validation:Mapping");
+  await expectError("every scan excluded", () => pw.assessSpectralPrecision(X, { ...study, ExclusionReason: Array(16).fill("bad") }), "patworks:validation:NoScans");
+  // ColumnMap.
+  const renamed = { Blend: study.Material, Cup: study.Preparation, Day: study.Day, Lab: study.Lab };
+  rr = await pw.assessSpectralPrecision(X, renamed, { columnMap: { Material: "Blend", Preparation: "Cup" }, numSimulations: 0 });
+  close("columnMap: renamed headings", col(rr.components, "variance", 0), v, 1e-9);
+  // By material.
+  const m = P.byMaterial;
+  const pooled = await pw.assessSpectralPrecision(matrix(m.X), m.study, { model: [1, 0], numSimulations: 40 });
+  rr = await pw.assessSpectralPrecision(matrix(m.X), m.study, { model: [1, 0], numSimulations: 40, byMaterial: true });
+  close("byMaterial: pooled [10 35 140 560] (AbsTol 1e-8)", col(rr.components, "variance", 0), m.pooled, 1e-8);
+  same("byMaterial: pooled tables unchanged", [rr.components, rr.precision, rr.response, rr.planning], [pooled.components, pooled.precision, pooled.response, pooled.planning]);
+  check("byMaterial: off by default", pooled.byMaterial.components.length === 0);
+  const by = rr.byMaterial.components;
+  same("byMaterial: materials and sources", [col(by, "material"), col(by, "source")], [["1", "1", "1", "1", "2", "2", "2", "2"], ["Scan", "Preparation", "Day", "Lab", "Scan", "Preparation", "Day", "Lab"]]);
+  close("byMaterial: material 1 (AbsTol 1e-9)", col(by.slice(0, 4), "variance", 0), m.material1, 1e-9);
+  close("byMaterial: material 2 = 9 v (AbsTol 1e-8)", col(by.slice(4), "variance", 0), m.material2, 1e-8);
+  close("byMaterial: material 2 channel 2 = 36 v (AbsTol 1e-7)", col(by.slice(4), "variance", 1), m.material2ch2, 1e-7);
+  const rep = where(rr.byMaterial.precision, (r) => r.scope === "repeatability" && r.scans === 1);
+  same("byMaterial: repeatability materials", col(rep, "material"), ["1", "2"]);
+  close("byMaterial: repeatability SD sqrt([9 81])", col(rep, "sd", 0), m.repSD, 1e-9);
+  close("byMaterial: response components [v; 9v]", col(rr.byMaterial.response.components, "variance"), [...m.material1, ...m.material2], 1e-8);
+  const h = rr.byMaterial.homogeneity;
+  same("homogeneity: 8 rows, largest 2, smallest 1", [h.length, [...new Set(col(h, "largestMaterial"))], [...new Set(col(h, "smallestMaterial"))]], [8, ["2"], ["1"]]);
+  close("homogeneity: ratio 9 (RelTol 1e-9)", col(h, "ratio"), Array(8).fill(9), 0, 1e-9);
+  close("homogeneity: median channel ratio 9", col(h.slice(0, 4), "medianChannelRatio"), Array(4).fill(9), 0, 1e-9);
+  check("homogeneity: no channel ratio for responses", h.slice(4).every((r) => Number.isNaN(r.medianChannelRatio)));
+  check("homogeneity: checks", h.slice(0, 4).every((r) => r.check === "not tested") && h.slice(4).every((r) => ["consistent", "different"].includes(r.check)));
+  const noDraws = await pw.assessSpectralPrecision(matrix(m.X), m.study, { model: [1, 0], numSimulations: 0, byMaterial: true });
+  check("homogeneity: not tested without intervals", noDraws.byMaterial.homogeneity.every((r) => r.check === "not tested"));
+  // Spectral intervals.
+  const si = P.spectralIntervals;
+  rr = await pw.assessSpectralPrecision(matrix(si.X), si.study, { numSimulations: 50, seed: 5, spectralIntervals: true });
+  const lowers = rr.components.flatMap((r) => r.lower.map((lo, j) => [lo, r.sd[j], r.upper[j]]));
+  check("intervals: some bounded", lowers.some(([lo]) => Number.isFinite(lo)));
+  check("intervals: lower <= SD <= upper (1e-12)", lowers.every(([lo, sd, hi]) => !Number.isFinite(lo) || (lo <= sd + 1e-12 && hi >= sd - 1e-12)));
+  check("intervals: lower and upper finite together", lowers.every(([lo, , hi]) => Number.isFinite(lo) === Number.isFinite(hi)));
+  const precRows = where(rr.precision, (r) => r.estimable).flatMap((r) => r.lower.map((lo, j) => [lo, r.sd[j], r.upper[j]]));
+  check("intervals: scopes bounded and contain the SD", precRows.some(([lo]) => Number.isFinite(lo)) && precRows.every(([lo, sd, hi]) => !Number.isFinite(lo) || (lo <= sd + 1e-12 && hi >= sd - 1e-12)));
+  const off = await pw.assessSpectralPrecision(matrix(si.X), si.study, { numSimulations: 50, seed: 5 });
+  check("intervals: off by default", off.components.every((r) => r.lower.every(Number.isNaN)));
+  same("intervals: same SDs", col(off.components, "sd"), col(rr.components, "sd"));
+  const none = await pw.assessSpectralPrecision(matrix(si.X), si.study, { numSimulations: 0, spectralIntervals: true });
+  check("intervals: none without draws", none.precision.every((r) => r.upper.every(Number.isNaN)));
+  const small = await pw.assessSpectralPrecision(matrix(si.X), si.study, { numSimulations: 40, seed: 2, spectralIntervals: true, maxMemoryMB: 0.05 });
+  const large = await pw.assessSpectralPrecision(matrix(si.X), si.study, { numSimulations: 40, seed: 2, spectralIntervals: true, maxMemoryMB: 64 });
+  same("intervals: independent of maxMemoryMB", [col(small.components, "lower"), col(small.precision, "upper")], [col(large.components, "lower"), col(large.precision, "upper")]);
+  const im = P.intervalsMatchResponse;
+  rr = await pw.assessSpectralPrecision(matrix(im.X), im.study, { model: [1, 0, 0], scansPerResult: [1, 2], numSimulations: 60, seed: 9, spectralIntervals: true });
+  check("intervals: response bounded", rr.response.components.every((r) => Number.isFinite(r.lower)));
+  close("intervals: channel 1 = the response (AbsTol 1e-10)", [col(rr.components, "lower", 0), col(rr.components, "upper", 0)], [col(rr.response.components, "lower"), col(rr.response.components, "upper")], 1e-10);
+  close("intervals: channel 1 scopes = the response", [col(rr.precision, "lower", 0), col(rr.precision, "upper", 0)], [col(rr.response.precision, "lower"), col(rr.response.precision, "upper")], 1e-10);
+  // One scan per preparation: scan and preparation aliased.
+  const as = P.aliasedScan;
+  rr = await pw.assessSpectralPrecision(matrix(as.X), as.study, { model: [1, 0], scansPerResult: [1, 2, 4], targetSD: 1, numSimulations: 0 });
+  close("aliased scan: one scan SD sqrt(4.55) (AbsTol 1e-12)", rr.planning[0].sd, as.sd, 1e-12);
+  check("aliased scan: more scans not estimable, no floor or share", rr.planning.slice(1).every((r) => !r.estimable) && rr.planning.every((r) => Number.isNaN(r.floorSD) && Number.isNaN(r.scanShare)));
+  advice = rr.recommendation[0];
+  check("aliased scan: no floor, share or required scans", [advice.floorSD, advice.scanShare, advice.requiredScans].every(Number.isNaN));
+  check("aliased scan: decision asks for rescans", advice.decision.includes("rescans") && advice.decision.includes("cannot be separated"), advice.decision);
+  same("aliased scan: repeatability estimable", col(where(rr.response.precision, (r) => r.scope === "repeatability"), "estimable"), [true, false, false]);
+  // Reused nested labels.
+  const nl = P.nestedLabels;
+  await expectError("preparation labels reused across days", () => pw.assessSpectralPrecision(X, { ...study, Preparation: nl.reusedPreparation }, { numSimulations: 0 }), "patworks:validation:NestedIdentity");
+  await expectError("day labels reused across labs", () => pw.assessSpectralPrecision(X, { ...study, Day: nl.reusedDay }, { numSimulations: 0 }), "patworks:validation:NestedIdentity");
+  const twice = Object.fromEntries(Object.entries(study).map(([key, values]) => [key, key === "Material" ? [...values, ...Array(16).fill("60")] : [...values, ...values]]));
+  rr = await pw.assessSpectralPrecision(matrix([...nestedX, ...nestedX.map((r) => r.map((x) => x + 10))]), twice, { numSimulations: 0 });
+  close("labels reused across materials are harmless", col(rr.components, "variance", 0), v, 1e-9);
+  rr = await pw.assessSpectralPrecision(X, { ...study, Preparation: nl.compound }, { numSimulations: 0 });
+  close("compound IDs restore the closed form", col(rr.components, "variance", 0), v, 1e-9);
+  rr = await pw.assessSpectralPrecision(X, { ...study, Instrument: Array.from({ length: 16 }, (_, i) => (i % 2 ? "I2" : "I1")) }, { numSimulations: 0 });
+  same("a preparation on two instruments is crossed", col(rr.components, "source"), ["Scan", "Preparation", "Day", "Instrument", "Lab"]);
+  // Deterministic.
+  const sinX = matrix(nestedX.map((r, i) => [r[0] + 0.1 * Math.sin(i + 1), r[1]]));
+  const a1 = await pw.assessSpectralPrecision(sinX, study, { model: [1, 1], numSimulations: 40, seed: 3 });
+  const a2 = await pw.assessSpectralPrecision(sinX, study, { model: [1, 1], numSimulations: 40, seed: 3 });
+  same("same seed, same intervals", a1.response.precision, a2.response.precision);
+  const a3 = await pw.assessSpectralPrecision(sinX, study, { model: [1, 1], numSimulations: 40, seed: 4 });
+  check("another seed, other intervals", JSON.stringify(a3.response.precision) !== JSON.stringify(a1.response.precision));
+  // The report (writeSpectralPrecisionReport), as content.
+  const rs = P.report;
+  const two = { ...m.study, Condition: Array(32).fill("static") };
+  const otherCondition = { ...m.study, Condition: Array(32).fill("moving"), Preparation: m.study.Preparation.map((p) => String(Number(p) + 1000)) };
+  const both = Object.fromEntries(Object.keys(two).map((key) => [key, [...two[key], ...otherCondition[key]]]));
+  rr = await pw.assessSpectralPrecision(matrix([...m.X, ...m.X.map((r) => r.map((x) => 1.5 * x))]), both, { model: [1, 0], numSimulations: 20, byMaterial: true });
+  const report = pw.writeSpectralPrecisionReport(rr);
+  same("report: every table of PATworks' list (PNG and .mat not ported)", [...report.tables].sort(), [...rs.tables].sort());
+  check("report: index.html and settings.json", "index.html" in report.files && "settings.json" in report.files && report.html === report.files["index.html"]);
+  const spectraRows = report.files["sd-spectra.csv"].trim().split("\n").length - 1;
+  same("report: sd-spectra rows 2 x 4 x 2", spectraRows, rs.spectraRows);
+  check("report: HTML has the recommendation", report.html.includes("Recommendation"));
+  check("report: no figures", report.figures.length === 0);
+  const quick = pw.writeSpectralPrecisionReport(await pw.assessSpectralPrecision(matrix(m.X), m.study, { numSimulations: 0 }), { includePlots: false });
+  check("report: spectra only has no response tables", !("response-components.csv" in quick.files) && "components.csv" in quick.files);
+  const r = await outcome(() => pw.writeSpectralPrecisionReport({ a: 1 }));
+  check("report: not a result (patworks:validation:PrecisionResult)", hasId(r.error, "patworks:validation:PrecisionResult"), r.error?.message);
+  // propagateSpectralUncertainty: MonteCarloSuiteTest's relations.
+  const mc = precisionFixture.propagation.decomposes;
+  const calMC = datasetOf(mc.X, "M", { axis: mc.axis, y: mc.y });
+  const snvPls = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(calMC);
+  const rep6 = await timed("propagation 6 x 200, 300 copies", () => pw.propagateSpectralUncertainty(snvPls, calMC.take([0, 1, 2, 3, 4, 5]), mc.options));
+  same("propagation: one SD per spectrum", rep6.totalAnalyticalSD.length, 6);
+  check("propagation: lower < upper", rep6.intervalLower.every((lo, i) => lo < rep6.intervalUpper[i]));
+  check("propagation: shift and noise contribute", rep6.components.shiftSD.reduce((s, x) => s + x, 0) > 0 && rep6.components.noiseSD.reduce((s, x) => s + x, 0) > 0);
+  check("propagation: SNV removes a constant offset (baseline SD < 1e-9)", rep6.components.baselineSD.every((x) => x < 1e-9), Array.from(rep6.components.baselineSD).join(","));
+  close("propagation: nominal prediction = predict", rep6.nominalPrediction, (await snvPls.predict(calMC.take([0, 1, 2, 3, 4, 5]))).values, 1e-10);
+  await expectError("propagation of a template", () => pw.propagateSpectralUncertainty(pw.pipeline(pw.pls({ components: 2 })), calMC, { noiseSD: 0.01 }), "patworks:validation:UnfittedModel");
+  await expectError("propagation axis mismatch", () => pw.propagateSpectralUncertainty(snvPls, calMC, { axis: [1, 2, 3] }), "patworks:validation:AxisMismatch");
+  await expectError("propagation noise per channel", () => pw.propagateSpectralUncertainty(snvPls, calMC, { noiseSD: [0.1, 0.2] }), "patworks:validation:NoiseDimension");
+  await expectError("propagation with 10 copies", () => pw.propagateSpectralUncertainty(snvPls, calMC, { noiseSD: 0.1, numSimulations: 10 }), "MATLAB:validators:mustBeGreaterThanOrEqual");
+  snvPls.dispose();
+}
+
+section("validation part 2: independent NumPy/SciPy reference (precision_reference.json)");
+{
+  for (const c of precisionReference.precision) {
+    const options = { scansPerResult: c.scansPerResult, numSimulations: c.numSimulations, seed: c.seed, spectralIntervals: c.spectralIntervals, targetSD: c.targetSD };
+    const label = `${c.name}`;
+    const e = c.expected;
+    const rr = await timed(`precision: ${label}`, () => pw.assessSpectralPrecision(matrix(c.X), c.study, { ...options, ...(c.coefficients ? { model: c.coefficients } : {}) }));
+    // Pair moments and NNLS: rounding only (1e-10 absolute, 1e-9 relative, PATworks' tolerance on the same estimator).
+    close(`${label}: components`, rr.components.map((r) => r.variance), e.variance, 1e-10, 1e-9);
+    close(`${label}: signed components`, rr.components.map((r) => r.signedVariance), e.signed, 1e-10, 1e-9);
+    close(`${label}: scope variances`, rr.precision.map((r) => r.variance), e.scopeVariance, 1e-10, 1e-9);
+    close(`${label}: component intervals`, [rr.components.map((r) => r.lower), rr.components.map((r) => r.upper)], [e.componentLower, e.componentUpper], 1e-10, 1e-9);
+    close(`${label}: scope intervals`, [rr.precision.map((r) => r.lower), rr.precision.map((r) => r.upper)], [e.scopeLower, e.scopeUpper], 1e-10, 1e-9);
+    if (c.coefficients) close(`${label}: response intervals`, [col(rr.response.components, "lower"), col(rr.response.components, "upper")], [e.responseLower, e.responseUpper], 1e-10, 1e-9);
+  }
+  // The beer replicate study with the fitted 4-LV PLS pipeline instead of its coefficients:
+  // predictions differ from ikpls's X B by rounding (about 1e-12 of y), which moves
+  // variances and their bootstrap quantiles by about 1e-9 relative: RelTol 1e-7.
+  const bc = precisionReference.precision.find((c) => c.name.startsWith("beer"));
+  const plsFit = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+  const bd = datasetOf(bc.X, "B", { axis: cal.axis });
+  const rb = await timed("precision: beer 48 x 926, PLS pipeline, 200 draws", () => pw.assessSpectralPrecision(bd, bc.study, { model: plsFit, scansPerResult: bc.scansPerResult, numSimulations: bc.numSimulations, seed: bc.seed, targetSD: bc.targetSD }));
+  close("beer with the PLS pipeline: response components (RelTol 1e-7)", col(rb.response.components, "variance"), bc.expected.responseVariance, 1e-14, 1e-7);
+  close("beer with the PLS pipeline: response intervals (RelTol 1e-7)", [col(rb.response.components, "lower"), col(rb.response.components, "upper")], [bc.expected.responseLower, bc.expected.responseUpper], 1e-14, 1e-7);
+  close("beer with the PLS pipeline: scope intervals", [col(rb.response.precision, "lower"), col(rb.response.precision, "upper")], [bc.expected.responseScopeLower, bc.expected.responseScopeUpper], 1e-14, 1e-7);
+  same("beer: options record the model", rb.options.model, "FittedPipeline");
+  for (const c of precisionReference.propagation) {
+    const o = c.options;
+    const ds = datasetOf(c.X, "P", { axis: c.axis });
+    const b = Float64Array.from(c.coefficients);
+    // The reference's own linear model, as a JavaScript model: the draws and the summary to rounding.
+    const linear = { predict: async (d) => ({ values: Float64Array.from({ length: d.rows }, (_, i) => { let s = c.intercept; for (let j = 0; j < d.cols; j++) s += d.X[i * d.cols + j] * b[j]; return s; }) }) };
+    const out = await timed(`propagation: ${c.name}`, () => pw.propagateSpectralUncertainty(linear, ds, o));
+    const e = c.expected;
+    close(`${c.name}: mean, bias (AbsTol 1e-10, RelTol 1e-9)`, [out.monteCarloMean, out.perturbationBias], [e.mean, e.bias], 1e-10, 1e-9);
+    close(`${c.name}: SD (RelTol 1e-8)`, out.totalAnalyticalSD, e.sd, 1e-12, 1e-8);
+    close(`${c.name}: interval`, [out.intervalLower, out.intervalUpper], [e.lower, e.upper], 1e-10, 1e-9);
+    close(`${c.name}: components`, ["noiseSD", "shiftSD", "baselineSD", "multiplicativeSD"].map((k) => out.components[k]), ["noiseSD", "shiftSD", "baselineSD", "multiplicativeSD"].map((k) => e.components[k]), 1e-12, 1e-8);
+    const t = out.summaryTable[0];
+    close(`${c.name}: summary table`, [t.totalAnalyticalRMSD, t.noiseRMSD, t.shiftRMSD, t.baselineRMSD, t.multiplicativeRMSD, t.meanAbsBias], Object.values(e.summary), 1e-12, 1e-8);
+  }
+  // Beer with the fitted PLS pipeline: ikpls's coefficients versus the port's
+  // PLS differ by rounding (predictions about 1e-12 apart), so SDs of about
+  // 0.006 agree to about 1e-9 relative: RelTol 1e-6.
+  const c = precisionReference.propagation[0];
+  const out = await timed("propagation: beer test 20 x 926, PLS pipeline, 100 copies", () => pw.propagateSpectralUncertainty(plsFit, test, c.options));
+  close("beer with the PLS pipeline: SD, components (RelTol 1e-6)", [out.totalAnalyticalSD, out.components.shiftSD, out.components.noiseSD], [c.expected.sd, c.expected.components.shiftSD, c.expected.components.noiseSD], 1e-12, 1e-6);
+  close("beer with the PLS pipeline: interval", [out.intervalLower, out.intervalUpper], [c.expected.lower, c.expected.upper], 1e-9, 1e-9);
+  const again = await pw.propagateSpectralUncertainty(plsFit, test, { ...c.options, maxBatchRows: 4096 });
+  same("propagation: draws do not depend on maxBatchRows", Array.from(again.totalAnalyticalSD), Array.from(out.totalAnalyticalSD));
+  plsFit.dispose();
 }
 
 console.log(`\ntimings (ms): ${Object.entries(timings).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(", ")}`);

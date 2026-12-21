@@ -24,6 +24,9 @@ mod classification;
 mod diagnostics;
 mod monitoring;
 mod plsfam;
+// Validation group, part 2 (wave 7): assessSpectralPrecision, propagateSpectralUncertainty.
+#[cfg(feature = "extra")]
+mod precision;
 mod state;
 mod transfer;
 #[cfg(feature = "extra")]
