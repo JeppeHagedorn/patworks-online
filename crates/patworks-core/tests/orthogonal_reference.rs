@@ -856,6 +856,38 @@ fn epo_keeps_missing_text_labels_apart_and_merges_missing_numbers() {
 }
 
 #[test]
+fn epo_singleton_warning_counts_labels_as_matlab_unique() {
+    // warnSingletonGroups warns when numel(unique(ids)) == numel(ids).
+    // MATLAB's unique keeps every <missing> text label and every NaN apart,
+    // so a missing label is always a label of its own there (whereas EPO's
+    // grouping merges missing numbers).
+    let x = noise(20, 50, 3);
+    let ext = noise(4, 50, 4);
+    let rows =
+        serde_json::to_string(&(0..4).map(|i| ext.row(i).to_vec()).collect::<Vec<_>>()).unwrap();
+    let warns = |ids: &str| {
+        filter(&format!(
+            r#"{{"step":"EPO","XExternal":{rows},"ExternalSampleIDs":{ids}}}"#
+        ))
+        .fit(&x, None, None)
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|w| w.id == "patworks:preprocessing:SingletonGroups")
+    };
+    // Text: unique(["a" "b" <missing> <missing>]) has 4 elements.
+    assert!(warns(r#"["a","b",null,null]"#));
+    assert!(warns(r#"["a",null,null,null]"#));
+    // unique(["a" "a" <missing> "b"]) has 3 elements of 4.
+    assert!(!warns(r#"["a","a",null,"b"]"#));
+    assert!(!warns(r#"["a","a",null,null]"#));
+    // Numbers: unique([1 2 NaN NaN]) has 4 elements too.
+    assert!(warns(r#"[1,2,null,null]"#));
+    assert!(!warns(r#"[1,1,null,null]"#));
+    assert!(!warns(r#"["a","a","b","b"]"#));
+}
+
+#[test]
 fn glsw_refuses_empty_nuisance_blocks() {
     for json in [
         r#"{"step":"GLSW","XExternal":[]}"#,
@@ -968,8 +1000,35 @@ fn a_filter_that_leaves_no_variation_is_refused_in_a_chain() {
         "{}",
         e.message
     );
+    assert!(
+        e.message.ends_with("Use fewer components or more rows."),
+        "{}",
+        e.message
+    );
     // On its own (PATworks' fit) the filter fits.
     assert!(filter(r#"{"step":"DirectOrthogonalization"}"#)
         .fit(&x, Some(&column(&y)), None)
         .is_ok());
+    // GLSW with a tiny Alpha shrinks every direction to nothing, whatever its
+    // component count: the advice is a larger Alpha.
+    let x = noise(12, 8, 12);
+    let y: Vec<f64> = (0..12).map(|i| i as f64).collect();
+    let chain =
+        Chain::from_json(&CoreValue::parse(r#"[{"step":"GLSW","Alpha":1e-11}]"#).unwrap()).unwrap();
+    let e = chain.fit_transform(&x, &y, None).unwrap_err();
+    assert_eq!(
+        e.id, "patworks:preprocessing:NoVariationLeft",
+        "{}",
+        e.message
+    );
+    assert!(
+        e.message.starts_with("GLSW removed all the variation")
+            && e.message
+                .ends_with("Use a larger Alpha or fewer components."),
+        "{}",
+        e.message
+    );
+    let chain =
+        Chain::from_json(&CoreValue::parse(r#"[{"step":"GLSW","Alpha":1e-3}]"#).unwrap()).unwrap();
+    assert!(chain.fit_transform(&x, &y, None).is_ok());
 }

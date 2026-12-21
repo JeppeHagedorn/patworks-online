@@ -5992,7 +5992,9 @@ function nuisanceDigest(rows, cols, values) {
 }
 
 class NuisanceMatrix {
+  /** `values` is the matrix's own copy; -0 becomes 0 there (JSON writes -0 as 0, and the digest must hold for the values read back). */
   constructor(rows, cols, values, axis = null) {
+    for (let k = 0; k < values.length; k++) if (values[k] === 0) values[k] = 0;
     nuisanceValues.set(this, values);
     this.rows = rows;
     this.cols = cols;
@@ -6020,22 +6022,32 @@ class NuisanceMatrix {
 function asNuisance(name, key, value) {
   if (value instanceof NuisanceMatrix) return value;
   const bad = (why = "") => new PatworksError("INVALID_OPTION", `${key} of ${name} must be a dataset or a list of spectra (rows of finite numbers, all of one length)${why}.`);
-  if (value instanceof Dataset) return new NuisanceMatrix(value.rows, value.cols, Float64Array.from(value.X), value.axis);
+  // Numbers only, finite (patworks.internal.matrix: mustBeNumeric,
+  // mustBeFinite): Float64Array.from would turn null, "", "1.5" and true
+  // into numbers.
+  const finite = (r) => {
+    for (let k = 0; k < r.length; k++) if (typeof r[k] !== "number" || !Number.isFinite(r[k])) return false;
+    return true;
+  };
+  if (value instanceof Dataset) {
+    if (!finite(value.X)) throw bad();
+    return new NuisanceMatrix(value.rows, value.cols, Float64Array.from(value.X), value.axis);
+  }
   if (isPlainObject(value) && Number.isInteger(value.rows) && Number.isInteger(value.cols) && (Array.isArray(value.values) || ArrayBuffer.isView(value.values))) {
-    const values = Float64Array.from(value.values);
-    if (values.length !== value.rows * value.cols || !values.every(Number.isFinite)) throw bad(": its values do not fill rows x cols with finite numbers");
-    const m = new NuisanceMatrix(value.rows, value.cols, values, value.axis ?? null);
+    if (value.values.length !== value.rows * value.cols || !finite(value.values)) throw bad(": its values do not fill rows x cols with finite numbers");
+    const m = new NuisanceMatrix(value.rows, value.cols, Float64Array.from(value.values), value.axis ?? null);
     if (value.digest !== undefined && value.digest !== m.digest) throw bad(`: its values do not match its digest ${value.digest}`);
     return m;
   }
   if (!Array.isArray(value) && !ArrayBuffer.isView(value)) throw bad();
   const list = Array.from(value);
-  const matrix = list.every((v) => typeof v === "number") ? (list.length ? [list] : []) : list.map((r) => (Array.isArray(r) || ArrayBuffer.isView(r) ? r : null));
-  const cols = matrix.length ? matrix[0].length : 0;
-  if (matrix.some((r) => !r || r.length !== cols)) throw bad();
+  const isRow = (r) => Array.isArray(r) || ArrayBuffer.isView(r);
+  // One flat list (no row in it) is one row.
+  const matrix = list.some(isRow) ? list : list.length ? [list] : [];
+  const cols = matrix.length && isRow(matrix[0]) ? matrix[0].length : 0;
+  if (matrix.some((r) => !isRow(r) || r.length !== cols || !finite(r))) throw bad();
   const values = new Float64Array(matrix.length * cols);
   matrix.forEach((r, i) => values.set(r, i * cols));
-  if (!values.every(Number.isFinite)) throw bad();
   return new NuisanceMatrix(matrix.length, cols, values);
 }
 

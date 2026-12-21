@@ -1587,7 +1587,11 @@ spectra being validated. A dataset given as `xExternal` or `xReference`
 must be on the axis of the data the pipeline is fitted on (`AXIS_MISMATCH`
 otherwise). The matrices reach the engine as numbers beside the steps'
 JSON, so a block costs about its own size in the engine while a fit runs.
-`describe()` keeps the step's matrix itself (an object with `rows`,
+Their values must be numbers and finite (`INVALID_OPTION` otherwise: null,
+text and booleans are refused, not converted; PATworks' `mustBeNumeric`,
+`mustBeFinite`), and a -0 among them is held as 0 (`JSON.stringify` writes
+-0 as 0, so the digest holds for the values read back; the results are
+the same). `describe()` keeps the step's matrix itself (an object with `rows`,
 `cols`, `axis` and a 64-bit non-cryptographic `digest` of the values; its
 `values()` gives a copy), so a recipe in memory costs nothing more; a
 recipe written with `JSON.stringify` holds the values in full (about ten
@@ -1603,7 +1607,8 @@ references) but refuses OSC, OPLSFilter, DirectOrthogonalization and the
 PLS selectors: fitted on every candidate row, the references of the rows
 that end up as test rows would shape the split. A filter that leaves no
 variation in the rows it was fitted on (all of it removed: too many
-components for these rows) is refused in a pipeline
+components for these rows, or for GLSW an Alpha so small that every
+direction shrinks to nothing) is refused in a pipeline
 (`NoVariationLeft`), since the model after it would fit rounding noise.
 In `gridSearch` a candidate with a filter fails (`UNSUPPORTED_PIPELINE`) and
 `result.warnings` names such candidates.

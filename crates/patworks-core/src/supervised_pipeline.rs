@@ -605,10 +605,16 @@ impl Chain {
                     // 1e14. Refused (a port addition; PATworks has no guard).
                     let (before, after) = (centred_squares(input), centred_squares(&out));
                     if before > 0.0 && after <= 1e-20 * before {
+                        // GLSW shrinks rather than removes: a tiny Alpha
+                        // leaves nothing whatever its component count.
+                        let advice = match filter {
+                            Filter::Glsw(_) => "Use a larger Alpha or fewer components.",
+                            _ => "Use fewer components or more rows.",
+                        };
                         return Err(Error::new(
                             "patworks:preprocessing:NoVariationLeft",
                             format!(
-                                "{} removed all the variation of the {} rows it was fitted on (retained {after:.1e} of {before:.1e}); a model after it would fit rounding noise. Use fewer components or more rows.",
+                                "{} removed all the variation of the {} rows it was fitted on (retained {after:.1e} of {before:.1e}); a model after it would fit rounding noise. {advice}",
                                 filter.name(),
                                 input.rows
                             ),

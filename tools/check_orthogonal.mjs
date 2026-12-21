@@ -558,6 +558,84 @@ for (const sel of [pw.foldPLSSelector({ topK: 120 }), pw.intervalPLSSelector({ w
   const g = await pw.gridSearch((s) => pw.pipeline(...(s.f ? [pw.osc({ numComponents: 1 })] : [pw.snv()]), pw.pls({ components: 2 })), { f: [true, false] }, cal, { folds: 5 });
   truth("gridSearch mixing filter and other candidates: the refused ones in result.warnings", g.warnings.some((w) => /1 of 2 candidates \(0\) hold orthogonal filters/.test(w)), JSON.stringify(g.warnings));
 }
+// Negative zero: JSON writes -0 as 0, so a nuisance matrix holds +0 (its
+// digest then holds for the values read back). -0 comes from fixed-decimal
+// exports ("-0.0000") read with fromCSV.
+{
+  const rows = external.slice(0, 6).map((r, i) => r.map((v, j) => (j % 9 === i ? -0 : v)));
+  const lines = ["id," + Array.from(cal.axis).join(","), ...rows.map((r, i) => `n${i},` + r.map((v, j) => (j === 3 ? "-0.0000" : v.toFixed(6))).join(","))];
+  const csv = pw.datasets.fromCSV(lines.join("\n"));
+  truth("fromCSV keeps '-0.0000' as -0 (the case below)", Object.is(csv.X[3], -0));
+  for (const [label, s] of [
+    ["EPO, rows with -0", pw.epo({ xExternal: rows })],
+    ["GLSW paired, rows with -0", pw.glsw({ mode: "paired", xExternal: rows, xReference: rows.map((r) => r.map((v) => -v)) })],
+    ["EPO, a fromCSV dataset with -0.0000", pw.epo({ xExternal: csv })],
+  ]) {
+    const t = pw.pipeline(s, pw.pls({ components: 3 }));
+    const m = t.describe()[0].XExternal;
+    const back = JSON.parse(JSON.stringify(t.describe()));
+    const r1 = await outcome(() => t.fit(cal));
+    const r2 = await outcome(() => pw.pipeline(...back).fit(cal));
+    truth(`${label}: held as +0, and its recipe read back from JSON refits the same model`, !m.values().some((v) => Object.is(v, -0)) && !r1.error && !r2.error && r1.value.coef.every((v, j) => Object.is(v, r2.value.coef[j])), r2.error?.message ?? r1.error?.message);
+    r1.value?.dispose();
+    r2.value?.dispose();
+  }
+}
+// Nuisance spectra are numbers: null, text and booleans are refused, not
+// turned into numbers (patworks.internal.matrix: mustBeNumeric, mustBeFinite).
+{
+  const row = (v) => { const r = external[0].slice(); r[2] = v; return r; };
+  for (const [label, value] of [
+    ["a null in a row (NaN through JSON)", [external[1], row(null)]],
+    ["a numeric string in a row", [row("1.5")]],
+    ["an empty string in a row", [row("")]],
+    ["a boolean in a row", [row(true)]],
+    ["NaN in a row", [row(NaN)]],
+    ["a null in one flat row", row(null)],
+    ["a null in a short flat row", [1, null, 3]],
+    ["a row beside a number", [external[0], 3]],
+    ["{ rows, cols, values } with a null", { rows: 1, cols: 3, values: [1, null, 3] }],
+  ]) {
+    for (const f of [pw.epo, pw.glsw]) await expectError(`${f.name}() xExternal with ${label}`, () => f({ xExternal: value }), "INVALID_OPTION");
+  }
+  const r = await outcome(async () => pw.glsw({ mode: "paired", xExternal: [[1, 2]], xReference: [[1, "2"]] }));
+  truth("the refusal names the option and asks for finite numbers", r.error?.code === "INVALID_OPTION" && /^xReference of glsw\(\) must be a dataset or a list of spectra \(rows of finite numbers, all of one length\)\.$/.test(r.error.message), r.error?.message);
+}
+// fitted.warnings reads the filters' warnings alone, not fitted.filters
+// (whose JSON holds every fitted vector: hundreds of MB at the glucose shape).
+{
+  const proto = extra.SupervisedPreprocessor.prototype;
+  const getter = Object.getOwnPropertyDescriptor(proto, "filters");
+  let reads = 0;
+  Object.defineProperty(proto, "filters", { ...getter, get() { reads++; return getter.get.call(this); } });
+  try {
+    const f = await pw.pipeline(pw.epo({ xExternal: external.slice(0, 3), externalSampleIDs: ["a", "b", "c"] }), pw.pls({ components: 2 })).fit(cal);
+    const before = reads;
+    const k = f.filters.length;
+    truth("a fit and its fitted.warnings never read the filters' full JSON (fitted.filters does)", before === 0 && f.warnings.length === 1 && k === 1 && reads > 0, `reads: ${before} then ${reads}`);
+    f.dispose();
+  } finally {
+    Object.defineProperty(proto, "filters", getter);
+  }
+}
+// SingletonGroups counts labels as MATLAB's unique: each missing label alone.
+{
+  const warns = async (ids) => {
+    const f = await pw.pipeline(pw.epo({ xExternal: external.slice(0, ids.length), externalSampleIDs: ids }), pw.pls({ components: 2 })).fit(cal);
+    const w = f.warnings.some((x) => x.includes("SingletonGroups"));
+    f.dispose();
+    return w;
+  };
+  const cases = [[["a", "b", null, null], true], [["a", null, null], true], [["a", "a", null], false], [["a", "a", null, null], false], [[1, 2, null, null], true], [[1, 1, null], false]];
+  const got = [];
+  for (const [ids] of cases) got.push(await warns(ids));
+  truth("EPO SingletonGroups with missing labels (text and numbers) as MATLAB's unique", cases.every(([, w], k) => got[k] === w), JSON.stringify(got));
+}
+// GLSW with a tiny Alpha leaves nothing whatever its component count: the refusal says to raise Alpha.
+{
+  const r = await outcome(() => pw.pipeline(pw.glsw({ alpha: 1e-11 }), pw.pls({ components: 1 })).fit(cal));
+  truth("GLSW with Alpha 1e-11: NoVariationLeft (COMPONENTS_UNAVAILABLE) advising a larger Alpha", r.error?.code === "COMPONENTS_UNAVAILABLE" && r.error?.details?.id === "patworks:preprocessing:NoVariationLeft" && /Use a larger Alpha or fewer components\./.test(r.error.message), r.error?.message);
+}
 // Disposal.
 fo.dispose();
 await expectError("filters of a disposed pipeline", async () => fo.filters, "STALE_HANDLE");
