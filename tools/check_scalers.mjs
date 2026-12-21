@@ -694,6 +694,94 @@ console.log("\nAPI:");
   }
 }
 
+{
+  // The calibration digest is of the numbers, whatever the array type of X
+  // (a plain Array and a Float32Array fit as before), with -0 as 0; and it
+  // covers every bit of every value: an odd number of doubles (the hash's
+  // one-double tail), the last value, the low 32-bit word of a value.
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];
+  const scans = test.take([0, 1, 2]);
+  const p = cal.cols;
+  const ids = Array.from({ length: 20 }, (_, i) => `S${i + 1}`);
+  const classes = Array.from({ length: 20 }, (_, i) => (i % 2 ? "a" : "b"));
+  const A = new pw.Dataset({ X: cal.X.slice(0, 20 * p), axis: cal.axis, y: cal.y.slice(0, 20), ids, classes });
+  const otherValues = (r) => r.error instanceof pw.PatworksError && r.error.code === "INVALID_OPTION" && /other values/.test(r.error.message);
+  const divisors = (r) => (r.error ? shown(r.error) : r.value.scans.map((s) => s.divisor).join());
+  const withX = (dataset, X) => new pw.Dataset({ ...dataset, X });
+  const altered = (X) => X.map((v, k) => (Math.floor(k / p) === 5 ? 3 * v + 1 : v));
+  const f32 = (dataset) => withX(dataset, Float32Array.from(dataset.X));
+  for (const [kind, make] of [
+    ["a plain Array", (d) => withX(d, Array.from(d.X))],
+    ["a Float32Array", f32],
+  ]) {
+    const typedCal = make(cal);
+    const pipe = await outcome(() => pw.pipeline(pw.msc(), pw.pls({ components: 3 })).fit(typedCal));
+    const steps = await outcome(() => pw.fitSteps([pw.msc()], typedCal));
+    const classifier = await outcome(() => pw.pipeline(pw.msc(), pw.plsda({ components: 2 })).fit(make(A)));
+    check(`X as ${kind}: pipeline, fitSteps and classifier fit`, !pipe.error && !steps.error && !classifier.error, [pipe, steps, classifier].map((r) => shown(r.error)).join(" | "));
+    if (pipe.error || steps.error || classifier.error) continue;
+    const numbers = withX(cal, Float64Array.from(typedCal.X));   // the same numbers as a Float64Array
+    const truth = await pw.normalizationReport(pipe.value, scans, { fitOn: typedCal });
+    for (const [name, source] of [["pipeline", pipe.value], ["fitSteps", steps.value]]) {
+      const same = await outcome(() => pw.normalizationReport(source, scans, { fitOn: numbers }));
+      check(`X as ${kind}, ${name}: fitOn with the same numbers as a Float64Array is accepted, same divisors`, divisors(same) === divisors({ value: truth }), divisors(same));
+      const other = await outcome(() => pw.normalizationReport(source, scans, { fitOn: make(withX(cal, altered(Float64Array.from(typedCal.X)))) }));
+      check(`X as ${kind}, ${name}: fitOn of that type with an altered row is refused`, otherValues(other), divisors(other));
+    }
+    const back = await outcome(() => pw.normalizationReport(steps.value, scans, { fitOn: make(numbers) }));
+    check(`X as ${kind}, fitSteps: fitOn with the same numbers as ${kind} again is accepted`, !back.error, shown(back.error));
+    const classSame = await outcome(() => pw.normalizationReport(classifier.value, scans, { fitOn: withX(A, Float64Array.from(make(A).X)) }));
+    check(`X as ${kind}, classifier: fitOn with the same numbers as a Float64Array is accepted`, !classSame.error, shown(classSame.error));
+    const classOther = await outcome(() => pw.normalizationReport(classifier.value, scans, { fitOn: make(withX(A, altered(Float64Array.from(make(A).X)))) }));
+    check(`X as ${kind}, classifier: fitOn with an altered row is refused`, otherValues(classOther), divisors(classOther));
+    for (const f of [pipe.value, steps.value, classifier.value]) f.dispose();
+  }
+  // Float64Array calibration, plain-Array fitOn of the same numbers.
+  const plainSteps = await pw.fitSteps([pw.msc()], cal);
+  const plainBack = await outcome(() => pw.normalizationReport(plainSteps, scans, { fitOn: withX(cal, Array.from(cal.X)) }));
+  check("Float64Array calibration, fitOn with the same numbers as a plain Array: accepted", !plainBack.error, shown(plainBack.error));
+  plainSteps.dispose();
+
+  // -0 counts as 0: a calibration holding -0, fitOn rebuilt through JSON.
+  const zero = withX(cal, Float64Array.from(cal.X, (v, k) => (k === 7 ? -0 : v)));
+  const rebuilt = withX(cal, Float64Array.from(JSON.parse(JSON.stringify(Array.from(zero.X)))));
+  check("the JSON round trip writes -0 as +0", Object.is(zero.X[7], -0) && Object.is(rebuilt.X[7], 0));
+  const zeroPipe = await pw.pipeline(pw.msc(), pw.pls({ components: 3 })).fit(zero);
+  const zeroOwn = await outcome(() => pw.normalizationReport(zeroPipe, scans, { fitOn: zero }));
+  const zeroJSON = await outcome(() => pw.normalizationReport(zeroPipe, scans, { fitOn: rebuilt }));
+  check("a calibration holding -0, fitOn rebuilt via JSON: accepted with the same divisors", !zeroOwn.error && divisors(zeroJSON) === divisors(zeroOwn), divisors(zeroJSON));
+  zeroPipe.dispose();
+
+  // Every bit counts: an odd number of doubles (39 rows x an odd width).
+  const oddCols = cal.cols % 2 ? cal : cal.window(cal.axis[0], cal.axis[cal.cols - 2]);
+  const odd = oddCols.take(Array.from({ length: 39 }, (_, i) => i));
+  const oddScans = scans.window(odd.axis[0], odd.axis[odd.cols - 1]);
+  check("odd calibration: an odd number of doubles", (odd.rows * odd.cols) % 2 === 1, `${odd.rows} x ${odd.cols}`);
+  /** The next float64 above a positive v: only its low 32-bit word changes (checked). */
+  const nextUp = (v) => {
+    const bits = new BigUint64Array(Float64Array.of(v).buffer);
+    bits[0] += 1n;
+    return new Float64Array(bits.buffer)[0];
+  };
+  const highWord = (v) => new Uint32Array(Float64Array.of(v).buffer)[1];
+  const oddPipe = await pw.pipeline(pw.msc(), pw.pls({ components: 3 })).fit(odd);
+  const oddSteps = await pw.fitSteps([pw.msc()], odd);
+  const n = odd.X.length;
+  for (const [what, k] of [["only the last value", n - 1], ["only a middle value", (n - 1) / 2]]) {
+    const v = odd.X[k];
+    const nudged = withX(odd, Float64Array.from(odd.X, (x, j) => (j === k ? nextUp(x) : x)));
+    const lowOnly = v > 0 && nudged.X[k] !== v && highWord(nudged.X[k]) === highWord(v);
+    check(`odd calibration, ${what} moved to the next float64 (low 32-bit word only)`, lowOnly, `${v} -> ${nudged.X[k]}`);
+    for (const [name, source] of [["pipeline", oddPipe], ["fitSteps", oddSteps]]) {
+      const r = await outcome(() => pw.normalizationReport(source, oddScans, { fitOn: nudged }));
+      check(`odd calibration, ${what} moved up one float64: refused by the fitted MSC ${name}`, otherValues(r), divisors(r));
+    }
+  }
+  const oddOwn = await outcome(() => pw.normalizationReport(oddPipe, oddScans, { fitOn: odd }));
+  check("odd calibration, fitOn its own rows: accepted", !oddOwn.error, shown(oddOwn.error));
+  for (const f of [oddPipe, oddSteps]) f.dispose();
+}
+
 // ------------------------------------------------------------ timings
 console.log("\nTimings (WebAssembly under Node):");
 {

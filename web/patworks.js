@@ -1410,13 +1410,24 @@ function requireFittedAxis(fitted, dataset, what) {
 }
 
 /**
- * A 128-bit digest of a matrix's bits (MurmurHash3 x86_128 over its 32-bit
- * words), kept by every fitted source for its raw calibration spectra so
- * that a later `fitOn` can be compared with them without a second copy.
- * Not cryptographic: it guards against passing other rows by mistake.
+ * A 128-bit digest of a matrix's numbers (MurmurHash3 x86_128 over the
+ * 32-bit words of their float64 bits), kept by every fitted source for its
+ * raw calibration spectra so that a later `fitOn` can be compared with them
+ * without a second copy. Any array of numbers (a Float64Array, a
+ * Float32Array, a plain Array) gives the digest of the same numbers as
+ * float64, and -0 counts as 0 (a JSON round trip writes it as 0). NaN does
+ * not reach it (fitOn's finiteness is checked first). Not cryptographic: it
+ * guards against passing other rows by mistake.
  */
 function spectraDigest(X) {
-  const words = new Uint32Array(X.buffer, X.byteOffset, X.length * 2);
+  let values = X instanceof Float64Array ? X : Float64Array.from(X);
+  for (let k = 0; k < values.length; k++) {
+    if (values[k] === 0 && Object.is(values[k], -0)) {
+      values = Float64Array.from(values, (v) => (v === 0 ? 0 : v));
+      break;
+    }
+  }
+  const words = new Uint32Array(values.buffer, values.byteOffset, values.length * 2);
   const [c1, c2, c3, c4] = [0x239b961b, 0xab0e9789, 0x38b34ae5, 0xa1e38b93];
   const rotl = (x, r) => (x << r) | (x >>> (32 - r));
   const fmix = (h) => {

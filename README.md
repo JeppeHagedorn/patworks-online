@@ -1606,8 +1606,9 @@ identifiers:
   `step` learns from the calibration rows (PQN, MSC, EMSC, the column
   scalers), `fitOn` is required and must be exactly those rows: same ids in
   the same order, same axis, finite (`NON_FINITE` otherwise), and the same
-  raw spectra, checked against a 128-bit digest (MurmurHash3 x86_128, not
-  cryptographic) of the calibration spectra's bits that every fitted
+  raw spectra, checked against a 128-bit digest (MurmurHash3 x86_128 of the
+  values as float64, not cryptographic; −0 counts as 0, and the array type
+  of `X` does not matter) of the calibration spectra that every fitted
   pipeline, classifier and fitSteps keeps; a row scaled by −1 or 2, which
   MSC and EMSC would map to the same output, is refused (`INVALID_OPTION`).
   Refitting on them gives the same state, as fitting is deterministic. With
