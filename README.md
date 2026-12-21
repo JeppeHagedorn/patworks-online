@@ -3860,6 +3860,126 @@ formats and PATworks' documentation, compares every value and every
 per-row detail, and tries every truncated prefix and thousands of mutated
 copies.
 
+## Your own spectra (Excel workbooks and importSpectra)
+
+Two more ways in, from code (the page does not open workbooks yet):
+`pw.datasets.fromXLSX` reads a tidy table from an Excel workbook, as
+PATworks' `readTable` reads an `.xlsx` file, and `pw.datasets.importSpectra`
+reads one file of any supported format, as PATworks' `importSpectra`. Both
+are async: a workbook is a zip of XML parts, unpacked with the platform's
+`DecompressionStream("deflate-raw")` (Safari 16.4, Chrome 103, Node 21; no
+library):
+
+```js
+// A tidy table in a workbook: the first worksheet, or { sheet: "Lab" } / { sheet: 2 }.
+const cal = await pw.datasets.fromXLSX({ name: "lab.xlsx", bytes: files["lab.xlsx"] }, { response: "Moisture", axisName: "Wavelength", axisUnit: "nm" });
+cal.source.workbook;                           // { sheet: "Sheet1", sheets: ["Sheet1"], firstColumn: 1, date1904: false }
+
+// One file of any format, the reader chosen by the extension.
+const d = await pw.datasets.importSpectra({ name: "run.jdx", bytes: files["run.jdx"] });
+d.source.import;                               // { method: "jcamp", bytes, sha256, excludedVariables, ... }
+```
+
+- **Workbooks** (`fromXLSX`, the workbook section of `web/table.js`): the zip
+  directory, the package and workbook relationships, the shared strings
+  (rich-text runs joined, phonetic runs left out), the cell styles and the
+  chosen sheet are read; the sheet's used range (from the first row and
+  column that hold a cell; rows without a cell skipped, as `readtable`
+  finds the data) becomes rows of cell text that `fromTable`'s reading
+  takes, with every `fromTable` option except `delimiter`, and the same
+  errors. A number cell is its shortest round-trip text, so the table holds
+  the very double the workbook holds; a number in a date or time format
+  (built-in formats 14–22, 27–36, 45–58; a custom format whose first
+  section, without quoted text, escapes and bracketed parts other than
+  `[h]`, `[m]`, `[s]`, has a d, m, y, h or s) is ISO 8601 text
+  (`2024-03-01`, `2024-03-01T08:30:00`, `08:30:00` for a time format below
+  one day; the 1900 system with its phantom 29 February, or the 1904
+  system), as `readtable` reads it as a `datetime`: not a number, so a
+  spectrum or response column of dates is `TABLE_SPECTRA` or
+  `TABLE_RESPONSES`, as PATworks refuses a non-numeric column. `TRUE` and
+  `FALSE` are 1 and 0, but a column of `TRUE`/`FALSE` only is MATLAB's
+  `logical`, which `isnumeric` refuses, so as a spectrum or response
+  column it is `TABLE_SPECTRA` or `TABLE_RESPONSES` (as a sample column it
+  is 1 and 0); error cells (`#N/A`) and formulas without a cached
+  value are missing (NaN), inline strings, `t="str"` and `t="d"` cells are
+  their text, Office's `_x000D_` escapes are decoded. `{ sheet }` names a
+  sheet (exactly, else ignoring case) or its position among the worksheets;
+  hidden sheets count, a chart sheet is `NOT_A_WORKSHEET`, an absent one
+  `UNKNOWN_SHEET`. Refused, each with its own message: a legacy `.xls` or
+  password-protected file (an OLE container), `.xlsb`, ZIP64, encrypted
+  entries and compression other than stored or deflate
+  (`XLSX_UNSUPPORTED`); a file that is not a zip, a zip without a
+  workbook, a part that is cut short, fails its CRC-32, unpacks to another
+  size than its directory says or holds malformed XML (`INVALID_XLSX`).
+  Without `DecompressionStream` a deflated workbook is `XLSX_UNSUPPORTED`
+  (a stored one still reads). Limits: a workbook up to 64 MB, an unpacked
+  part up to 160 MB (checked before it is unpacked, and again while it
+  is), the sheet, shared strings and styles up to 240 MB together (checked
+  before any of them is unpacked), the used range at most 200,000 rows
+  and 50 million cells (checked as the cells are read, each going straight
+  into its row).
+- **importSpectra**: `{ name, bytes }` (or `{ name, text }`; MRSpectra
+  `{ name, bytes, json }`). `{ method }` as PATworks' `Method`: `"auto"` by
+  the extension (`.jdx`/`.dx`/`.jcamp`, `.spc`, `.0`, `.1`, …/`.opus`,
+  `.mrspectra`, and `.csv`/`.tsv`/`.txt`/`.xlsx`/`.xlsm` as a table, a
+  tidy one when some but not all names of the first row are numbers,
+  otherwise a plain numeric matrix), or `"jcamp"`, `"spc"`, `"opus"`,
+  `"mrspectra"`, `"table"`, `"text"`; an unknown extension is
+  `UNSUPPORTED_FORMAT`. A tidy table is read with `readTable`'s defaults
+  (no response; `fromTable`/`fromXLSX` take the options). A plain matrix
+  (`"text"`) must be numeric throughout (`NON_NUMERIC_SPECTRA`), its column
+  names are kept in `source.import.featureNames`, its axis is 1..p and its
+  ids 1..n; a first row of numbers only is data, named `Var1`, `Var2`, …,
+  as `readtable` takes it (use `{ method: "table" }` for a tidy table whose
+  header is all axis values). Variables that are not finite in some
+  spectrum of a JCAMP-DX, SPC or OPUS file are dropped
+  (`{ missingVariables: "exclude" }`, the default), refused (`"error"`,
+  `NON_FINITE_VARIABLES`) or kept (`"keep"`), their 0-based positions in
+  `source.import.excludedVariables` (MRSpectra applies the option itself).
+  `{ metadata }` is PATworks' `Metadata` overlay: `XAxis`, `AxisLabel`,
+  `XAxisUnits`, `FeatureNames` (or camelCase) replace the axis, its name
+  and unit and the feature names, one value per variable
+  (`IMPORT_METADATA` otherwise; a number or a text counts as one value,
+  as MATLAB's `numel`). As in PATworks the overlay replaces the reader's
+  own axis, and `spectralData` then uses an `XAxis` only when it is numeric
+  and finite throughout: otherwise the axis is 1..p, and an `AxisLabel`
+  of no characters makes the axis name `Variable`. Every field is kept in
+  `source.import.metadata`. `{ sortByTime: true }` orders an SPC file's
+  spectra by acquisition time, those without one last (`sourceRows` keep
+  the file's order, as PATworks' `Rows`). `{ peakTables, block,
+  singleChannel, sheet }` go to their readers; `{ maxBytes }` (default
+  1 GiB) is `TOO_LARGE` beyond it, besides each reader's own limits;
+  `{ engine: "plstoolbox" }` is `NATIVE_ONLY`, refused before the file is
+  looked at. `source.import` records the method, file name, byte count,
+  SHA-256 (of the bytes, or of the UTF-8 of a text; `null` where
+  `crypto.subtle` is missing) and the kept columns (0-based positions in
+  the file, MRSpectra's too). A text file whose first line has no comma,
+  semicolon or tab is one column, as `readtable` reads it.
+
+`node tools/check_xlsx.mjs` checks both against PATworks' own tests of
+`readTable` and `importSpectra` (`tools/fixtures/xlsx/patworks.json`, copied
+by `python3 -I tools/extract_xlsx_patworks_fixtures.py` from
+`ReadTableTest.m`, `ImportReportHandoffExpansionTest.m` and
+`NativeOnlyContractsTest.m`, every case quoting its MATLAB lines; the
+tables the tests write, as `.csv` and as `.xlsx`; the tests' `AbsTol`),
+and against an independent reading of 39 workbooks
+(`python3 -I tools/make_xlsx_fixtures.py`: written by openpyxl 3.1.5 or byte by
+byte from ECMA-376, their cells read back by openpyxl and readTable's rules
+applied in Python; every number bit for bit, every date, sample column and
+error code, the sheet list, first column and date system), every truncated prefix of three workbooks and 300 mutated
+copies (a dataset or a typed error), the 138 single-file JCAMP-DX, SPC,
+OPUS and MRSpectra fixtures through `importSpectra` (as their readers read
+them, then the missing variables dropped and the kept columns), the
+metadata overlay, `sortByTime` on a file out of time order, the option
+errors, and timings: under Node a workbook of the beer study's shape
+(60 × 926) reads in about 0.1 s, one of the glucose study's shape
+(786 × 2729, 52 MB of sheet XML, 9.6 MB zipped) in about 3 s. Memory is
+the larger cost at that size: a glucose-shaped workbook as openpyxl
+writes it (a reference on every cell, 17-digit doubles: 27 MB zipped,
+about 75 MB of sheet XML) reads in 4–6 s with a peak of about 380 MB
+resident under Node 22 (575 MB before each cell went straight into its
+row); the sheet's XML is held whole, as text, while it is read.
+
 ## Batches: grouped validation and scoring
 
 In process data the independent unit is usually the batch or run, not the
@@ -5026,6 +5146,7 @@ NODE_PATH=$(npm root -g) node tools/check_monitor_page.mjs
 
 ```bash
 node tools/check_io.mjs
+node tools/check_xlsx.mjs
 ```
 
 ```bash
@@ -5089,6 +5210,10 @@ node tools/check_glucose.mjs
   hundreds of mutated copies (a dataset or a typed error, never a hang);
   then `pw.datasets.stack` and `withReferences` (matching by id and by file
   name, delimiters, decimal commas, every table error).
+- `tools/check_xlsx.mjs` reads Excel workbooks with `fromXLSX` and every
+  format through `importSpectra`, against PATworks' tests of `readTable`
+  and `importSpectra` and an independent openpyxl reading of the fixtures in
+  `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
 - `tools/check_readers.mjs` reads the OPUS, MRSpectra and tidy-table
   fixtures in `tools/fixtures/readers` (written by
   `python3 -I tools/make_reader_fixtures.py`, byte by byte from public
@@ -5394,8 +5519,8 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks' rounding, for up to 2^24 additions per table, and beyond that in
   one step, which can change which of the two errors a refused file gets),
   give no timestamp for an impossible date (MATLAB rolls
-  31 February over), have fixed size limits instead of `MaxBytes`, and no
-  `SortByTime`. Ids are titles or file names (`run1.spc#2`), not full paths.
+  31 February over), have fixed size limits instead of `MaxBytes`, and
+  `SortByTime` only through `pw.datasets.importSpectra`. Ids are titles or file names (`run1.spc#2`), not full paths.
   They accept two files PATworks refuses: JCAMP-DX bytes that start with a
   UTF-8 byte-order mark (the mark is dropped), and an SQZ table whose values
   all start with 5 or -5, so that its only letters are `E` and `e`: read as
@@ -5428,8 +5553,9 @@ identifiers. Indices and fold numbers are 0-based.
   (numbers are ignored, MATLAB converts them; one text of as many
   characters as dimensions is `INVALID_METADATA`, where MATLAB fails on an
   index error), and the limits above on dimensions, label length and
-  nesting depth have no PATworks counterpart. Tidy tables: text only (CSV, TSV, TXT; no
-  Excel workbooks, no MATLAB `table` input), one response (`response` with
+  nesting depth have no PATworks counterpart. Tidy tables: CSV, TSV and TXT text (`fromTable`)
+  and `.xlsx`/`.xlsm` workbooks (`fromXLSX`), no legacy `.xls` and no MATLAB
+  `table` input, one response (`response` with
   several names is `INVALID_OPTION`: read the table once per response),
   unique non-empty ids (PATworks allows repeated `SampleID`s; here
   `DUPLICATE_ID`), `{ role }` and `{ group }` name columns that become the
@@ -5441,6 +5567,35 @@ identifiers. Indices and fold numbers are 0-based.
   makes such a column text), column names as strict numbers (`1d3`,
   `1+0i` and names over 256 characters are not), and SampleIDs are kept as written (`007`, where MATLAB
   reads the number 7).
+- **Excel workbooks and importSpectra** (`table.js`, `fromXLSX`,
+  `importSpectra`) follow `readTable` on an Excel file and `importSpectra`
+  with `patworks:io:UnsupportedImportFormat` as `UNSUPPORTED_FORMAT`,
+  `NonNumericSpectra` as `NON_NUMERIC_SPECTRA`, `ImportMetadata` as
+  `IMPORT_METADATA`, `MemoryBudget` as `TOO_LARGE`, `NativeOnly` as
+  `NATIVE_ONLY`. The cells of a sheet are read as `readtable` reads them
+  where that is specified (numbers, text, the used range, dates as
+  `datetime`), and then as `fromTable` reads a CSV file: date cells are ISO
+  8601 text, not MATLAB `datetime` values (a whole serial is a date, a
+  fraction adds the time, to the millisecond); booleans are 1 and 0 (MATLAB
+  `logical`), except that a spectrum or response column of booleans only
+  is refused as PATworks refuses it (a column mixing booleans with numbers
+  is read as numbers: how `readtable` types such a column is not
+  checked); text that is a number in a spectrum column is that number and
+  other text is refused (`readtable` infers a column's type from its cells
+  and may make it text or fill NaN). `readtable`'s detection of a header
+  row is MATLAB's own; here the first row of the used range is always the
+  header for a tidy table, and for `importSpectra`'s plain matrix the first
+  row is data only when all its cells are numbers. `{ sheet }` is an
+  addition (PATworks' `readTable` reads the first sheet; `readtable` has
+  `Sheet`). Legacy `.xls`, `.xlsb` and encrypted workbooks are refused
+  (MATLAB reads `.xls` through Excel or its own BIFF reader). `importSpectra`
+  returns a `Dataset` (PATworks' second output) with the first output's
+  details in `source.import`; it reads one file given as bytes or text,
+  not a path, and its `SampleMetadata`, `Rows` and `Columns` are the
+  dataset's `source.spectra`, `sourceRows` and `source.import.columns`
+  (0-based). A tidy table's `Metadata.SampleIDs` are the ids. The `XAxis`
+  of `metadata` must be monotonic (`AXIS_NOT_MONOTONIC`), as every axis of
+  a dataset here.
 - **Autoscaling treats a constant column as constant only if its computed
   standard deviation is at most eps** (`Pls2`, `scale = true`), as PATworks'
   `preparePLSBlocks` does; this is PATworks behaviour, kept for parity. A

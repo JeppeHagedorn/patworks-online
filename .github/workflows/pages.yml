@@ -73,6 +73,8 @@ jobs:
         run: node tools/check_io.mjs
       - name: OPUS, MRSpectra and table readers against their fixtures
         run: node tools/check_readers.mjs
+      - name: Excel workbooks and importSpectra against PATworks' tests and openpyxl
+        run: node tools/check_xlsx.mjs
       - name: Calibration transfer against its references
         run: node tools/check_transfer.mjs
       - name: Model-selection workflows against their references

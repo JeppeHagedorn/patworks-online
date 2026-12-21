@@ -1,0 +1,1149 @@
+{
+ "generator": "tools/make_xlsx_fixtures.py",
+ "openpyxl": "3.1.5",
+ "cases": [
+  {
+   "name": "dates, date-times and times are ISO text in sample columns",
+   "file": "dates.xlsx",
+   "options": {
+    "response": "Moisture"
+   },
+   "expect": {
+    "ids": [
+     "L1",
+     "L2",
+     "L3"
+    ],
+    "axis": [
+     1000.0,
+     1010.0,
+     1020.0
+    ],
+    "X": [
+     [
+      0.5,
+      0.0,
+      0.0
+     ],
+     [
+      1.5,
+      0.25,
+      -1.0
+     ],
+     [
+      2.5,
+      0.5,
+      -2.0
+     ]
+    ],
+    "y": [
+     11.5,
+     12.25,
+     9.0
+    ],
+    "samples": [
+     {
+      "Measured": "2024-03-01",
+      "Logged": "2024-03-01T08:30:00",
+      "Shift": "06:00:00"
+     },
+     {
+      "Measured": "1999-12-31",
+      "Logged": "2000-02-29T23:59:59.250",
+      "Shift": "14:15:30"
+     },
+     {
+      "Measured": "1900-03-01",
+      "Logged": "1900-01-01T12:00:00",
+      "Shift": "22:00:00"
+     }
+    ],
+    "sheet": "Lab",
+    "lines": [
+     2,
+     3,
+     4
+    ],
+    "workbook": {
+     "sheet": "Lab",
+     "sheets": [
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "a date column as the response is not numeric",
+   "file": "dates.xlsx",
+   "options": {
+    "response": "Measured"
+   },
+   "error": "TABLE_RESPONSES"
+  },
+  {
+   "name": "a date in a spectrum column is not numeric",
+   "file": "date_spectrum.xlsx",
+   "options": {},
+   "error": "TABLE_SPECTRA"
+  },
+  {
+   "name": "the 1904 date system",
+   "file": "date1904.xlsx",
+   "options": {},
+   "expect": {
+    "ids": [
+     "m1",
+     "m2"
+    ],
+    "axis": [
+     1000.0,
+     1001.0
+    ],
+    "X": [
+     [
+      1.0,
+      2.0
+     ],
+     [
+      3.0,
+      4.0
+     ]
+    ],
+    "y": [
+     null,
+     null
+    ],
+    "samples": [
+     {
+      "Day": "2010-06-15"
+     },
+     {
+      "Day": "1904-01-02T06:00:00"
+     }
+    ],
+    "sheet": "Sheet",
+    "lines": [
+     2,
+     3
+    ],
+    "workbook": {
+     "sheet": "Sheet",
+     "sheets": [
+      "Sheet"
+     ],
+     "firstColumn": 1,
+     "date1904": true
+    }
+   }
+  },
+  {
+   "name": "sheet by name",
+   "file": "sheets.xlsx",
+   "options": {
+    "sheet": "Spectra",
+    "response": "Protein"
+   },
+   "expect": {
+    "ids": [
+     "s1",
+     "s2",
+     "s3",
+     "s4"
+    ],
+    "axis": [
+     1100.0,
+     1200.0,
+     1300.0
+    ],
+    "X": [
+     [
+      0.0,
+      1.0,
+      2.0
+     ],
+     [
+      0.1,
+      1.2,
+      2.3
+     ],
+     [
+      0.2,
+      1.4,
+      2.6
+     ],
+     [
+      0.3,
+      1.6,
+      2.9
+     ]
+    ],
+    "y": [
+     10.0,
+     11.0,
+     12.0,
+     13.0
+    ],
+    "samples": [
+     {},
+     {},
+     {},
+     {}
+    ],
+    "sheet": "Spectra",
+    "lines": [
+     2,
+     3,
+     4,
+     5
+    ],
+    "workbook": {
+     "sheet": "Spectra",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "sheet by position",
+   "file": "sheets.xlsx",
+   "options": {
+    "sheet": 2,
+    "response": "Protein"
+   },
+   "expect": {
+    "ids": [
+     "s1",
+     "s2",
+     "s3",
+     "s4"
+    ],
+    "axis": [
+     1100.0,
+     1200.0,
+     1300.0
+    ],
+    "X": [
+     [
+      0.0,
+      1.0,
+      2.0
+     ],
+     [
+      0.1,
+      1.2,
+      2.3
+     ],
+     [
+      0.2,
+      1.4,
+      2.6
+     ],
+     [
+      0.3,
+      1.6,
+      2.9
+     ]
+    ],
+    "y": [
+     10.0,
+     11.0,
+     12.0,
+     13.0
+    ],
+    "samples": [
+     {},
+     {},
+     {},
+     {}
+    ],
+    "sheet": "Spectra",
+    "lines": [
+     2,
+     3,
+     4,
+     5
+    ],
+    "workbook": {
+     "sheet": "Spectra",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "sheet by name in another case",
+   "file": "sheets.xlsx",
+   "options": {
+    "sheet": "SPECTRA",
+    "response": "Protein"
+   },
+   "expect": {
+    "ids": [
+     "s1",
+     "s2",
+     "s3",
+     "s4"
+    ],
+    "axis": [
+     1100.0,
+     1200.0,
+     1300.0
+    ],
+    "X": [
+     [
+      0.0,
+      1.0,
+      2.0
+     ],
+     [
+      0.1,
+      1.2,
+      2.3
+     ],
+     [
+      0.2,
+      1.4,
+      2.6
+     ],
+     [
+      0.3,
+      1.6,
+      2.9
+     ]
+    ],
+    "y": [
+     10.0,
+     11.0,
+     12.0,
+     13.0
+    ],
+    "samples": [
+     {},
+     {},
+     {},
+     {}
+    ],
+    "sheet": "Spectra",
+    "lines": [
+     2,
+     3,
+     4,
+     5
+    ],
+    "workbook": {
+     "sheet": "Spectra",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "a hidden sheet is a sheet",
+   "file": "sheets.xlsx",
+   "options": {
+    "sheet": "Lab"
+   },
+   "expect": {
+    "ids": [
+     "h1"
+    ],
+    "axis": [
+     400.0,
+     500.0
+    ],
+    "X": [
+     [
+      7.0,
+      8.0
+     ]
+    ],
+    "y": [
+     null
+    ],
+    "samples": [
+     {}
+    ],
+    "sheet": "Lab",
+    "lines": [
+     2
+    ],
+    "workbook": {
+     "sheet": "Lab",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "the first sheet by default: notes, no spectrum column",
+   "file": "sheets.xlsx",
+   "options": {},
+   "error": "TABLE_NO_SPECTRA"
+  },
+  {
+   "name": "a sheet that is not there",
+   "file": "sheets.xlsx",
+   "options": {
+    "sheet": "Results"
+   },
+   "error": "UNKNOWN_SHEET"
+  },
+  {
+   "name": "a position past the worksheets",
+   "file": "sheets.xlsx",
+   "options": {
+    "sheet": 4
+   },
+   "error": "UNKNOWN_SHEET"
+  },
+  {
+   "name": "a chart sheet is not a worksheet",
+   "file": "sheets.xlsx",
+   "options": {
+    "sheet": "Chart"
+   },
+   "error": "NOT_A_WORKSHEET"
+  },
+  {
+   "name": "a table at C4: used range, empty row, unnamed column, booleans, errors, formulas, Unicode",
+   "file": "layout.xlsx",
+   "options": {
+    "response": "Fat"
+   },
+   "expect": {
+    "ids": [
+     "Prøve-1",
+     "样品 2",
+     "Sé3"
+    ],
+    "axis": [
+     1500.0,
+     1510.0,
+     1520.0
+    ],
+    "X": [
+     [
+      0.11,
+      0.55,
+      1.25
+     ],
+     [
+      0.21,
+      0.31,
+      null
+     ],
+     [
+      null,
+      0.32,
+      0.42
+     ]
+    ],
+    "y": [
+     3.5,
+     null,
+     4.75
+    ],
+    "samples": [
+     {
+      "Checked": 1.0,
+      "Note": "a < b & c > \"d\" 'e'"
+     },
+     {
+      "Checked": 0.0,
+      "Note": "padded"
+     },
+     {
+      "Checked": 1.0,
+      "Note": "Ωmega"
+     }
+    ],
+    "sheet": "Export",
+    "lines": [
+     5,
+     7,
+     8
+    ],
+    "workbook": {
+     "sheet": "Export",
+     "sheets": [
+      "Export"
+     ],
+     "firstColumn": 3,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "PATworks' tidy.xlsx through openpyxl",
+   "file": "pw_tidy.xlsx",
+   "options": {
+    "response": "Moisture"
+   },
+   "expect": {
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "axis": [
+     1100.0,
+     1102.5,
+     1105.0
+    ],
+    "X": [
+     [
+      0.1,
+      0.2,
+      0.3
+     ],
+     [
+      0.4,
+      0.5,
+      0.6
+     ],
+     [
+      0.7,
+      0.8,
+      0.9
+     ]
+    ],
+    "y": [
+     2.5,
+     3.1,
+     2.8
+    ],
+    "samples": [
+     {
+      "Batch": "lot1",
+      "Day": 1.0
+     },
+     {
+      "Batch": "lot1",
+      "Day": 1.0
+     },
+     {
+      "Batch": "lot2",
+      "Day": 2.0
+     }
+    ],
+    "sheet": "Sheet1",
+    "lines": [
+     2,
+     3,
+     4
+    ],
+    "workbook": {
+     "sheet": "Sheet1",
+     "sheets": [
+      "Sheet1"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "written by hand: stored parts, x: prefixes, inline strings, no references, every cell type",
+   "file": "handmade_stored.xlsx",
+   "options": {},
+   "expect": {
+    "ids": [
+     "<one>",
+     "α-2"
+    ],
+    "axis": [
+     2000.0,
+     2000.5,
+     2001.0
+    ],
+    "X": [
+     [
+      1.0,
+      2.0,
+      3.0
+     ],
+     [
+      -0.0015,
+      null,
+      0.25
+     ]
+    ],
+    "y": [
+     null,
+     null
+    ],
+    "samples": [
+     {
+      "Code": "k1",
+      "Flag": 1.0,
+      "When": "2024-05-06",
+      "Text": "a<b"
+     },
+     {
+      "Code": "k2",
+      "Flag": 0.0,
+      "When": "2024-05-06T07:08:09",
+      "Text": "line\rbreak"
+     }
+    ],
+    "sheet": "Data",
+    "lines": [
+     2,
+     3
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "a response column of TRUE/FALSE only (MATLAB logical) is not numeric",
+   "file": "booleans.xlsx",
+   "options": {
+    "response": "Wet"
+   },
+   "error": "TABLE_RESPONSES"
+  },
+  {
+   "name": "booleans: a logical sample column and a spectrum column of booleans and numbers are 1 and 0",
+   "file": "booleans.xlsx",
+   "options": {},
+   "expect": {
+    "ids": [
+     "b1",
+     "b2",
+     "b3"
+    ],
+    "axis": [
+     1000.0,
+     1001.0
+    ],
+    "X": [
+     [
+      0.5,
+      1.0
+     ],
+     [
+      1.5,
+      7.0
+     ],
+     [
+      2.5,
+      0.0
+     ]
+    ],
+    "y": [
+     null,
+     null,
+     null
+    ],
+    "samples": [
+     {
+      "Flag": 1.0,
+      "Wet": 1.0,
+      "Note": 2.0
+     },
+     {
+      "Flag": 0.0,
+      "Wet": 0.0,
+      "Note": 0.0
+     },
+     {
+      "Flag": 1.0,
+      "Wet": 1.0,
+      "Note": 3.0
+     }
+    ],
+    "sheet": "Sheet",
+    "lines": [
+     2,
+     3,
+     4
+    ],
+    "workbook": {
+     "sheet": "Sheet",
+     "sheets": [
+      "Sheet"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "a spectrum column of TRUE/FALSE only (MATLAB logical) is not numeric",
+   "file": "boolean_spectrum.xlsx",
+   "options": {},
+   "error": "TABLE_SPECTRA"
+  },
+  {
+   "name": "number formats: dates, times and numbers by the format code",
+   "file": "formats.xlsx",
+   "options": {},
+   "expect": {
+    "ids": [
+     "f0",
+     "f1",
+     "f2",
+     "f3",
+     "f4",
+     "f5",
+     "f6",
+     "f7",
+     "f8",
+     "f9",
+     "f10",
+     "f11",
+     "f12",
+     "f13",
+     "f14",
+     "f15",
+     "f16"
+    ],
+    "axis": [
+     1000.0,
+     1001.0
+    ],
+    "X": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      -1.0
+     ],
+     [
+      2.0,
+      -2.0
+     ],
+     [
+      3.0,
+      -3.0
+     ],
+     [
+      4.0,
+      -4.0
+     ],
+     [
+      5.0,
+      -5.0
+     ],
+     [
+      6.0,
+      -6.0
+     ],
+     [
+      7.0,
+      -7.0
+     ],
+     [
+      8.0,
+      -8.0
+     ],
+     [
+      9.0,
+      -9.0
+     ],
+     [
+      10.0,
+      -10.0
+     ],
+     [
+      11.0,
+      -11.0
+     ],
+     [
+      12.0,
+      -12.0
+     ],
+     [
+      13.0,
+      -13.0
+     ],
+     [
+      14.0,
+      -14.0
+     ],
+     [
+      15.0,
+      -15.0
+     ],
+     [
+      16.0,
+      -16.0
+     ]
+    ],
+    "y": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "samples": [
+     {
+      "Value": "2024-03-01"
+     },
+     {
+      "Value": "2024-03-01T12:00:00"
+     },
+     {
+      "Value": "45352"
+     },
+     {
+      "Value": "45352.25"
+     },
+     {
+      "Value": "18:00:00"
+     },
+     {
+      "Value": "00:01:00"
+     },
+     {
+      "Value": "3"
+     },
+     {
+      "Value": "2024-03-01T00:00:01"
+     },
+     {
+      "Value": "45352"
+     },
+     {
+      "Value": "59"
+     },
+     {
+      "Value": "1900-02-28"
+     },
+     {
+      "Value": "1900-02-28"
+     },
+     {
+      "Value": "1900-03-01"
+     },
+     {
+      "Value": "1900-01-01"
+     },
+     {
+      "Value": "2024-03-01"
+     },
+     {
+      "Value": "12:00:00"
+     },
+     {
+      "Value": "45352"
+     }
+    ],
+    "sheet": "Data",
+    "lines": [
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "awkward doubles come back bit for bit",
+   "file": "numbers.xlsx",
+   "options": {
+    "response": "Fat"
+   },
+   "expect": {
+    "ids": [
+     "n1",
+     "n2",
+     "n3"
+    ],
+    "axis": [
+     900.0,
+     902.0,
+     904.0,
+     906.0,
+     908.0,
+     910.0,
+     912.0,
+     914.0,
+     916.0,
+     918.0,
+     920.0,
+     922.0
+    ],
+    "X": [
+     [
+      0.30000000000000004,
+      0.3333333333333333,
+      1e-300,
+      5e-324,
+      1.7976931348623157e+308,
+      -2.5e-08,
+      1.2345678901234568e+20,
+      -0.0,
+      9007199254740994.0,
+      1e+21,
+      1e-07,
+      6.02214076e+23
+     ],
+     [
+      -0.30000000000000004,
+      -0.3333333333333333,
+      -1e-300,
+      -5e-324,
+      -1.7976931348623157e+308,
+      2.5e-08,
+      -1.2345678901234568e+20,
+      0.0,
+      -9007199254740994.0,
+      -1e+21,
+      -1e-07,
+      -6.02214076e+23
+     ],
+     [
+      0.10000000000000002,
+      0.1111111111111111,
+      3.3333333333333334e-301,
+      0.0,
+      5.992310449541053e+307,
+      -8.333333333333334e-09,
+      4.115226300411523e+19,
+      -0.0,
+      3002399751580331.5,
+      3.333333333333333e+20,
+      3.3333333333333334e-08,
+      2.0073802533333334e+23
+     ]
+    ],
+    "y": [
+     4.25,
+     -1e-12,
+     1000000000000000.5
+    ],
+    "samples": [
+     {},
+     {},
+     {}
+    ],
+    "sheet": "Data",
+    "lines": [
+     2,
+     3,
+     4
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "no styles and no shared strings",
+   "file": "bare.xlsx",
+   "options": {},
+   "expect": {
+    "ids": [
+     "q"
+    ],
+    "axis": [
+     7.5,
+     8.5
+    ],
+    "X": [
+     [
+      1.0,
+      2.0
+     ]
+    ],
+    "y": [
+     null
+    ],
+    "samples": [
+     {}
+    ],
+    "sheet": "Data",
+    "lines": [
+     2
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "a part whose CRC-32 is wrong",
+   "file": "bad_crc.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "an encrypted part",
+   "file": "bad_encrypted.xlsx",
+   "options": {},
+   "error": "XLSX_UNSUPPORTED"
+  },
+  {
+   "name": "a part compressed with bzip2 (method 12)",
+   "file": "bad_method.xlsx",
+   "options": {},
+   "error": "XLSX_UNSUPPORTED"
+  },
+  {
+   "name": "a part that unpacks to more than its directory says",
+   "file": "bad_size.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "a part that says it unpacks to 200 MB",
+   "file": "bad_large.xlsx",
+   "options": {},
+   "error": "TOO_LARGE"
+  },
+  {
+   "name": "a sheet and styles that say they unpack to 260 MB together",
+   "file": "bad_total.xlsx",
+   "options": {},
+   "error": "TOO_LARGE"
+  },
+  {
+   "name": "a ZIP64 marker",
+   "file": "bad_zip64.xlsx",
+   "options": {},
+   "error": "XLSX_UNSUPPORTED"
+  },
+  {
+   "name": "a legacy .xls (OLE) file",
+   "file": "bad_xls.xls",
+   "options": {},
+   "error": "XLSX_UNSUPPORTED"
+  },
+  {
+   "name": "a zip that holds no workbook",
+   "file": "bad_docx.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "a binary workbook (.xlsb)",
+   "file": "bad_xlsb.xlsx",
+   "options": {},
+   "error": "XLSX_UNSUPPORTED"
+  },
+  {
+   "name": "a CSV file named .xlsx",
+   "file": "bad_text.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "a workbook cut in half",
+   "file": "bad_cut.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "a cell that refers to a shared string that is not there",
+   "file": "bad_shared.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "a sheet whose XML ends inside a tag",
+   "file": "bad_xml.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "a cell beyond column XFD",
+   "file": "bad_ref.xlsx",
+   "options": {},
+   "error": "INVALID_XLSX"
+  },
+  {
+   "name": "a header and no rows",
+   "file": "header_only.xlsx",
+   "options": {},
+   "error": "INVALID_CSV"
+  },
+  {
+   "name": "an empty sheet",
+   "file": "empty_sheet.xlsx",
+   "options": {},
+   "error": "INVALID_CSV"
+  },
+  {
+   "name": "a column name twice",
+   "file": "dup_header.xlsx",
+   "options": {},
+   "error": "TABLE_COLUMNS"
+  }
+ ]
+}

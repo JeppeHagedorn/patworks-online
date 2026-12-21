@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 4 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later, 134 ported, 57 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 4 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later, 135 ported, 56 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -285,10 +285,10 @@ Summary: 4 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later
 | `readJCAMP` | ported | high | easy | `pw.datasets.fromJCAMP` (`web/jcamp.js`); the page opens JCAMP-DX files with a reference table |
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
 | `FeatureSchema` | ported | high | easy | `pw.featureSchema()`: strict or reorder, axisTolerance, names, axis and units; a fitted object with transform and transformMetadata, not a pipeline step (datasets carry axis and unit; names and per-variable units through metadata) |
-| `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX, SPC, OPUS and MRSpectra (`fromCSV`, `fromJCAMP`, `fromSPC`, `fromOPUS`, `fromMRSpectra`, `stack`, `withReferences` for a reference table); the page opens all five (the instrument formats with a reference table, mixed when on one axis), choosing the reader by extension and checking the contents; no single dispatching function, and tidy tables (`fromTable`) from code only |
+| `importSpectra` | ported | high | easy | `pw.datasets.importSpectra` (async): one file, the reader by extension or `method` (jcamp, spc, opus, mrspectra, table, text: a tidy table told from a plain numeric matrix by its header, CSV or `.xlsx`), MissingVariables after JCAMP-DX/SPC/OPUS, the Metadata overlay, SortByTime, MaxBytes, the retired engine, SHA-256 in `source.import`; returns a Dataset; the page opens the five instrument formats, tables and workbooks from code only |
 | `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; opened by the page with its sidecar and a reference table |
 | `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; opened by the page (the automatic block) with a reference table, handed to scripts as bytes |
-| `readTable` | partly ported | core | easy | `pw.datasets.fromTable` (`web/table.js`): CSV/TSV/TXT text, SpectraColumns, SampleIDColumn, one response, MetadataColumns (per-row `samples`), Role and group columns; no Excel workbooks or MATLAB tables, one response per dataset |
+| `readTable` | partly ported | core | easy | `pw.datasets.fromTable` (CSV/TSV/TXT text, `web/table.js`) and `pw.datasets.fromXLSX` (`.xlsx`/`.xlsm` workbooks, the workbook section of `web/table.js`, a named or numbered sheet): SpectraColumns, SampleIDColumn, MetadataColumns, Role and group columns, dates as ISO text, TRUE/FALSE-only spectrum and response columns refused (MATLAB logical). Missing: several ResponseColumns (one response per dataset; datasets with several responses are a cross-cutting change left for later); no MATLAB table input (no such thing in JS) or legacy `.xls` |
 
 ## detection
 
