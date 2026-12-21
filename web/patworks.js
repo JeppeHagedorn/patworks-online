@@ -3289,7 +3289,11 @@ class RandomState {
     this.#words.set(next);
   }
 
-  /** The engine call `run(words)`, which advances the words only when it succeeds. */
+  /**
+   * The engine call `run(words)`. The words advance by every draw made, also
+   * when the call then fails (as PATworks' handle stream: an augmenter that
+   * fails at a row has drawn for the rows before it and for that row).
+   */
   _draw(run) {
     return w7Call("AUGMENT_FAILED", () => run(this.#words));
   }
@@ -3392,7 +3396,10 @@ function augmenterOptions(op, options) {
   return o;
 }
 
-/** The input of an augmenter: a dataset, or { X, rows, cols }, or rows (array of arrays). */
+/**
+ * The input of an augmenter or FeatureSchema: a dataset, or { X, rows, cols },
+ * or rows (array of arrays); finite and nonempty (patworks.internal.matrix).
+ */
 function augmentInput(data, what) {
   const m = w7Matrix(data, what);
   if (m.rows === 0 || m.cols === 0) throw w7Fail("MATLAB:validators:mustBeNonempty", `${what}: the spectra are empty.`);
@@ -3514,7 +3521,8 @@ const augmenter = (op) => (options = {}) => new AugmenterTemplate(op, options);
  * are grouped by their original (groupName "origin") unless groupByOrigin
  * is false. source.augmentation records the augmenters (steps), the copies
  * and each row's original id (origins); an earlier record is kept in
- * previous.
+ * previous. Augmenting an augmented dataset again needs another idSuffix
+ * (copy ids that clash with existing rows are refused, DUPLICATE_ID).
  */
 async function augmentDataset(dataset, augmenters, options = {}) {
   checkDataset(dataset, "augment()");
@@ -3526,19 +3534,33 @@ async function augmentDataset(dataset, augmenters, options = {}) {
   w7Number(o.copies, "copies of augment()", { integer: true, nonnegative: true, min: 1 });
   if (typeof o.keepOriginal !== "boolean" || typeof o.groupByOrigin !== "boolean") throw new PatworksError("INVALID_OPTION", "keepOriginal and groupByOrigin of augment() must be true or false.");
   if (typeof o.idSuffix !== "string" || o.idSuffix === "") throw new PatworksError("INVALID_OPTION", "idSuffix of augment() must be a non-empty string.");
+  const suffixes = [...(o.keepOriginal ? [""] : []), ...Array.from({ length: o.copies }, (_, k) => `${o.idSuffix}${k + 1}`)];
+  const ids = suffixes.flatMap((suffix) => dataset.ids.map((id) => id + suffix));
+  // A copy named like an existing row (re-augmenting with the same idSuffix:
+  // the copy of "C1" is "C1~aug1" again) is refused before anything is drawn.
+  const seen = new Set();
+  const clashes = new Set();
+  for (const id of ids) (seen.has(id) ? clashes : seen).add(id);
+  if (clashes.size) {
+    const shownIds = [...clashes];
+    throw new PatworksError(
+      "DUPLICATE_ID",
+      `augment() would name copies like existing rows (${shownIds.slice(0, 5).join(", ")}${shownIds.length > 5 ? ", ..." : ""}); choose another idSuffix (it is "${o.idSuffix}"), e.g. when augmenting an augmented dataset again.`,
+      { ids: shownIds, option: "idSuffix" },
+    );
+  }
   const fitted = [];
   for (const a of list) fitted.push(await a.fit(dataset));
-  const parts = o.keepOriginal ? [{ X: dataset.X, suffix: "" }] : [];
+  const parts = o.keepOriginal ? [{ X: dataset.X }] : [];
   for (let k = 1; k <= o.copies; k++) {
     let X = { X: dataset.X, rows: dataset.rows, cols: dataset.cols };
     for (const f of fitted) X = await f.transform(X);
-    parts.push({ X: X.X, suffix: `${o.idSuffix}${k}` });
+    parts.push({ X: X.X });
   }
   const n = dataset.rows;
   const X = new Float64Array(parts.length * n * dataset.cols);
   parts.forEach((part, k) => X.set(part.X, k * n * dataset.cols));
   const repeat = (values) => (values ? parts.flatMap(() => values) : null);
-  const ids = parts.flatMap((part) => dataset.ids.map((id) => id + part.suffix));
   const origins = parts.flatMap(() => dataset.ids);
   const groups = dataset.groups ? repeat(dataset.groups) : o.groupByOrigin ? origins.slice() : null;
   return new Dataset({
@@ -3798,11 +3820,12 @@ class FeatureSchemaTemplate {
 
   /**
    * Learn the variable identities of calibration spectra: a dataset
-   * (its axis and axisUnit) or { X, rows, cols }, with options.metadata
-   * ({ featureNames, xAxis, xAxisUnits, featureUnits }) over them.
+   * (its axis and axisUnit) or { X, rows, cols }, finite and nonempty, with
+   * options.metadata ({ featureNames, xAxis, xAxisUnits, featureUnits })
+   * over them.
    */
   async fit(input, { metadata } = {}) {
-    const m = w7Matrix(input, "featureSchema().fit()");
+    const m = augmentInput(input, "featureSchema().fit()");
     const schema = readFeatureSchema(inputMetadata(input, metadata, "fit()"), m.cols, this.axisTolerance);
     if (!schema.featureNames && !schema.xAxis) throw w7Fail("patworks:io:MissingFeatureMetadata", "Calibration needs Metadata.FeatureNames or Metadata.XAxis.");
     return new FittedFeatureSchema(this, schema, m.cols);
@@ -3846,12 +3869,13 @@ class FittedFeatureSchema {
   }
 
   /**
-   * Check new spectra (and put their columns back in calibration order with
-   * alignment "reorder"): a dataset gives a dataset on the calibration axis
-   * (and axis unit), a matrix a matrix. Values are never changed.
+   * Check new spectra (finite and nonempty; and put their columns back in
+   * calibration order with alignment "reorder"): a dataset gives a dataset
+   * on the calibration axis (and axis unit), a matrix a matrix. Values are
+   * never changed.
    */
   async transform(input, { metadata } = {}) {
-    const m = w7Matrix(input, "featureSchema().transform()");
+    const m = augmentInput(input, "featureSchema().transform()");
     if (m.cols !== this.numFeaturesIn) throw w7Fail("patworks:estimator:FeatureMismatch", `Expected ${this.numFeaturesIn} variables, received ${m.cols}.`);
     const order = this.order(inputMetadata(input, metadata, "transform()"));
     const X = new Float64Array(m.X.length);
@@ -4272,7 +4296,7 @@ export const doe = Object.freeze({
    * directions (an orthonormal basis of the null space, terms x count),
    * normalized term Gram matrix, leverage, log det of the information and
    * the prediction variance (in units of the error variance) of
-   * predictionRuns.
+   * predictionRuns (none when null or a table without rows).
    */
   diagnostics(...args) {
     const run = async (plan, options = {}) => {
@@ -4281,7 +4305,9 @@ export const doe = Object.freeze({
       const o = w7Options("diagnostics()", options, { predictionRuns: null });
       const { model, terms } = modelOptions("diagnostics()", { model: plan.model ?? "linear", terms: plan.terms ?? null });
       const { matrix, info } = engineModelMatrix(plan.schema, plan.physicalRuns, model, terms);
-      const prediction = o.predictionRuns === null ? null : engineModelMatrix(plan.schema, o.predictionRuns, model, info.terms).matrix;
+      // PATworks skips an empty PredictionRuns table (its default), whatever its columns.
+      const none = o.predictionRuns === null || doeTable(o.predictionRuns, "predictionRuns").rows === 0;
+      const prediction = none ? null : engineModelMatrix(plan.schema, o.predictionRuns, model, info.terms).matrix;
       const d = JSON.parse(
         w7Call("DIAGNOSTICS_FAILED", () => xengine().doeDiagnostics(matrix.X, matrix.rows, matrix.cols, prediction ? prediction.X : new Float64Array(0), prediction ? prediction.rows : -1)),
       );
@@ -4438,7 +4464,8 @@ export const doe = Object.freeze({
    * measured in any order put in the plan's order (plan.runIds), by run id,
    * never by position; duplicates are averaged only with replicates "mean".
    * X: a dataset, { X, rows, cols } or rows. Returns { X, rows, cols, info
-   * ({ runIds, replicateCounts, observedRows (0-based), replicatePolicy }) }.
+   * ({ runIds, replicateCounts, observedRows (1-based rows of X, as
+   * PATworks' find()), replicatePolicy }) }.
    */
   async joinSpectra(plan, runIds, data, options = {}) {
     const o = w7Options("joinSpectra()", options, { replicates: "error" });
@@ -4462,7 +4489,7 @@ export const doe = Object.freeze({
     observed.forEach((rows, run) => {
       for (let j = 0; j < x.cols; j++) X[run * x.cols + j] = rows.reduce((s, i) => s + x.X[i * x.cols + j], 0) / rows.length;
     });
-    return { X, rows: planned.length, cols: x.cols, info: { runIds: planned.slice(), replicateCounts: observed.map((r) => r.length), observedRows: observed, replicatePolicy: o.replicates, order: "StandardOrder" } };
+    return { X, rows: planned.length, cols: x.cols, info: { runIds: planned.slice(), replicateCounts: observed.map((r) => r.length), observedRows: observed.map((rows) => rows.map((i) => i + 1)), replicatePolicy: o.replicates, order: "StandardOrder" } };
   },
 
   /**

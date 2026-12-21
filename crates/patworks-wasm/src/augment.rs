@@ -6,8 +6,10 @@
 //!
 //! A random stream lives in JS as `RandomState::WORDS` 32-bit words: every
 //! call that draws takes them as a `Uint32Array`, which wasm-bindgen copies
-//! back after the call. The words change only when the call succeeds, so a
-//! refused call leaves the stream where it was (as PATworks').
+//! back after the call. `augmentTransform` stores the words also when it
+//! fails, so the stream keeps every draw made before the error, as PATworks'
+//! handle stream does (an IndexShift or FractionalShift row that fails has
+//! drawn its shift first); checks made before any draw leave it unchanged.
 
 use super::{js_error, number, whole};
 use patworks_core::augment::{scatter_basis, Augmenter, RandomState};
@@ -90,9 +92,9 @@ pub fn augment_transform(
     let augmenter = Augmenter::from_json(&parse(op)?).map_err(js_error)?;
     let x = shaped(x, rows, cols)?;
     let mut stream = stream_of(words)?;
-    let out = augmenter.transform(&x, &mut stream).map_err(js_error)?;
+    let out = augmenter.transform(&x, &mut stream);
     store(&stream, words);
-    Ok(out.data)
+    Ok(out.map_err(js_error)?.data)
 }
 
 /// Check an augmenter's options (the constructor): its name, or an error.

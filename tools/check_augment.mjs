@@ -747,6 +747,63 @@ section("3. API contract and timings");
   const restored = await fs.transform(reversed);
   check("FeatureSchema on beer: reversed columns restored, axis and unit the calibration's", worst(restored.X, test.X) === 0 && worst(restored.axis, test.axis) === 0 && restored.axisUnit === cal.axisUnit);
   await fails("FeatureSchema strict on reversed beer", async () => (await pw.featureSchema().fit(cal)).transform(reversed), "patworks:io:FeatureAxis");
+  // Review round 1. FeatureSchema takes finite, nonempty spectra
+  // (patworks.internal.matrix in Transformer.fit and validateTransformInput).
+  const named = { metadata: { featureNames: ["a", "b"] } };
+  await fails("FeatureSchema fit of NaN spectra", () => pw.featureSchema().fit(mat([[NaN, 2]]), named), "MATLAB:validators:mustBeFinite");
+  await fails("FeatureSchema fit of empty spectra", () => pw.featureSchema().fit({ X: new Float64Array(0), rows: 0, cols: 2 }, named), "MATLAB:validators:mustBeNonempty");
+  const ab = await pw.featureSchema().fit(mat([[1, 2], [3, 4]]), named);
+  await fails("FeatureSchema transform of Inf spectra", () => ab.transform(mat([[Infinity, 2]]), named), "MATLAB:validators:mustBeFinite");
+  const nanBeer = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k === 3 ? NaN : v)) });
+  const nanRow = await outcome(() => fs.transform(nanBeer));
+  check("FeatureSchema transform of a dataset with NaN: NON_FINITE naming the row", nanRow.error?.code === "NON_FINITE" && nanRow.error.details?.ids?.[0] === test.ids[0], nanRow.error?.message ?? "no error");
+  // A transform that fails at a row keeps the draws made before (and for)
+  // that row, as PATworks' handle stream: IndexShift mirror on 2 variables
+  // fails at the first shift of -2 or lower; FractionalShift on one
+  // variable draws row 1's shift, then fails.
+  {
+    const ten = mat(Array.from({ length: 10 }, (_, i) => [2 * i, 2 * i + 1]));
+    const shifts = Array.from(await A.randomState(5).randint(-3, 4, 10));
+    const failing = shifts.findIndex((v) => v <= -2);
+    const stream = A.randomState(5);
+    await fails("IndexShift mirror, 2 variables", async () => (await A.indexShift({ shift: 3, paddingMode: "mirror", seed: stream }).fit(ten)).transform(ten), "patworks:augmentation:InvalidMirrorShift");
+    const replay = A.randomState(5);
+    await replay.randint(-3, 4, failing + 1);
+    check(`IndexShift failing at row ${failing + 1}: the stream holds that row's draw and those before`, failing >= 0 && sameState(stream.getState(), replay.getState()));
+    const one = A.randomState(1);
+    await fails("FractionalShift of one variable", async () => (await A.fractionalShift({ shift: 1, seed: one }).fit(mat([[1], [2]]))).transform(mat([[1], [2]])), "patworks:augmentation:TooFewFeatures");
+    const replayOne = A.randomState(1);
+    await replayOne.uniform(-1, 1, 1);
+    check("FractionalShift of one variable: row 1's shift was drawn", sameState(one.getState(), replayOne.getState()));
+    // This port's work limit for GaussianBroadening is checked before any draw.
+    const wide = A.randomState(3);
+    const before = wide.getState();
+    await fails("GaussianBroadening above 2e9 multiply-adds", async () => (await A.gaussianBroadening({ sigma: 2500, seed: wide }).fit({ X: new Float64Array(100 * 1000), rows: 100, cols: 1000 })).transform({ X: new Float64Array(100 * 1000), rows: 100, cols: 1000 }), "patworks:augmentation:TooLarge");
+    check("GaussianBroadening work limit: refused before any draw", sameState(wide.getState(), before));
+  }
+  // Re-augmenting with the same idSuffix would name the copy of "C1" "C1~aug1"
+  // again: refused before any draw, naming idSuffix; another suffix works.
+  {
+    const stream = A.randomState(9);
+    const before = stream.getState();
+    const again2 = await outcome(() => A.augment(bigger, A.addNoise({ scale: 0.001, seed: stream })));
+    check("augment() of an augmented dataset, same idSuffix: DUPLICATE_ID naming idSuffix, nothing drawn", again2.error?.code === "DUPLICATE_ID" && again2.error.details?.option === "idSuffix" && again2.error.details.ids.includes("C1~aug1") && /idSuffix/.test(again2.error.message) && sameState(stream.getState(), before), again2.error?.message ?? "no error");
+    const twice = await A.augment(bigger, A.addNoise({ scale: 0.001, seed: 3 }), { idSuffix: "~b" });
+    check("augment() again with idSuffix \"~b\": 320 rows, the earlier record in previous", twice.rows === 320 && twice.ids[319] === "C40~aug3~b1" && twice.source.augmentation.previous.copies === 3);
+  }
+  // joinSpectra's observedRows are 1-based, as PATworks' find().
+  {
+    const joined = await pw.doe.joinSpectra({ runIds: ["A", "B"] }, ["B", "A", "B"], [[1, 2], [3, 4], [5, 6]], { replicates: "mean" });
+    check("joinSpectra: observedRows 1-based ([2], [1, 3])", JSON.stringify(joined.info.observedRows) === "[[2],[1,3]]", JSON.stringify(joined.info.observedRows));
+  }
+  // diagnostics skips an empty predictionRuns table, as PATworks.
+  {
+    const plan = { schema: pw.doe.factorSchema(["x"]), physicalRuns: { x: [-1, 0, 1] } };
+    for (const [name, runs] of [["[]", []], ["{}", {}], ["{ x: [] }", { x: [] }]]) {
+      const d = await outcome(() => pw.doe.diagnostics(plan, { predictionRuns: runs }));
+      check(`diagnostics with predictionRuns ${name}: no prediction variance`, d.value?.predictionVariance.length === 0 && d.value.rank === 2, d.error?.message ?? "");
+    }
+  }
   // Glucose size (786 x 2729), synthetic: one draw per value.
   const n = 786;
   const q = 2729;

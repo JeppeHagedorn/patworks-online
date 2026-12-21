@@ -34,6 +34,10 @@ use crate::specfun::ln_gamma;
 const FLINTMAX: f64 = 9007199254740992.0;
 /// The largest GaussianBroadening kernel radius (this port's limit: memory).
 const MAX_RADIUS: f64 = 1_000_000.0;
+/// The most multiply-adds one GaussianBroadening transform may take, rows x
+/// variables x (2 radius + 1) at the widest kernel `Sigma` allows (this
+/// port's limit: a page that does not hang; about seconds in WebAssembly).
+pub const MAX_BROADENING_WORK: f64 = 2e9;
 
 /// The augmentation stream: MATLAB's `mt19937ar` and the polar method's
 /// spare normal.
@@ -737,12 +741,8 @@ impl Augmenter {
                 padding,
                 pad_value,
             } => {
-                if p < 2 {
-                    return Err(Error::new(
-                        "patworks:augmentation:TooFewFeatures",
-                        "FractionalShift requires at least two spectral variables.",
-                    ));
-                }
+                // fractional_shift_row refuses fewer than two variables
+                // after the row's shift is drawn, as PATworks'.
                 for i in 0..n {
                     let s = match min_shift {
                         None => stream.uniform(-shift, shift, 1)?[0],
@@ -762,6 +762,16 @@ impl Augmenter {
                 pad_value,
                 truncate,
             } => {
+                // Refused before any draw: the widest kernel Sigma allows
+                // (a drawn width is below Sigma) over every value.
+                let widest = (truncate * sigma + 0.5).floor();
+                let work = n as f64 * p as f64 * (2.0 * widest + 1.0);
+                if work > MAX_BROADENING_WORK {
+                    return Err(Error::new(
+                        "patworks:augmentation:TooLarge",
+                        format!("GaussianBroadening of {n} x {p} values with kernels up to radius floor(Truncate*Sigma + 0.5) = {widest} takes up to {work:e} multiply-adds, above this port's {MAX_BROADENING_WORK:e} (lower Sigma or Truncate, or transform fewer rows at a time)."),
+                    ));
+                }
                 for i in 0..n {
                     let s = stream.uniform(0.0, sigma, 1)?[0];
                     if s == 0.0 {
@@ -1140,6 +1150,63 @@ mod tests {
         assert_eq!(s.randint(5.0, 6.0, 6).unwrap(), vec![5.0; 6]);
         assert_eq!(s.poisson(&[0.0; 6]).unwrap(), vec![0.0; 6]);
         assert_eq!(s.words(), before);
+    }
+
+    /// The stream after a failed transform holds every draw made before the
+    /// error (PATworks' stream is a handle): one rand per row drawn.
+    #[test]
+    fn a_failing_row_keeps_the_draws_before_it() {
+        let one = Mat::new(2, 1, vec![1.0, 2.0]).unwrap();
+        let fractional = Augmenter::from_json(
+            &Value::parse(r#"{"op": "FractionalShift", "Shift": 1, "Seed": 1}"#).unwrap(),
+        )
+        .unwrap();
+        let mut s = RandomState::new(1);
+        let error = fractional.transform(&one, &mut s).unwrap_err();
+        assert_eq!(error.id, "patworks:augmentation:TooFewFeatures");
+        let mut t = RandomState::new(1);
+        t.uniform(0.0, 1.0, 1).unwrap();
+        assert_eq!(
+            s.words(),
+            t.words(),
+            "FractionalShift draws row 1's shift before refusing it"
+        );
+        // IndexShift, mirror padding, 2 variables: the first row whose shift is
+        // -2 or lower is refused after its draw.
+        let x = Mat::new(10, 2, (0..20).map(f64::from).collect()).unwrap();
+        let index = Augmenter::from_json(
+            &Value::parse(r#"{"op": "IndexShift", "Shift": 3, "PaddingMode": "mirror"}"#).unwrap(),
+        )
+        .unwrap();
+        let shifts = RandomState::new(5).randint(-3.0, 4.0, 10).unwrap();
+        let failing = shifts
+            .iter()
+            .position(|&v| v <= -2.0)
+            .expect("seed 5 draws a shift of -2 or lower");
+        let mut s = RandomState::new(5);
+        let error = index.transform(&x, &mut s).unwrap_err();
+        assert_eq!(error.id, "patworks:augmentation:InvalidMirrorShift");
+        let mut t = RandomState::new(5);
+        t.randint(-3.0, 4.0, failing + 1).unwrap();
+        assert_eq!(s.words(), t.words());
+    }
+
+    #[test]
+    fn gaussian_broadening_bounds_the_work_before_drawing() {
+        let x = Mat::new(100, 1000, vec![1.0; 100_000]).unwrap();
+        // 100 x 1000 x (2 * floor(4 * 2500 + 0.5) + 1) = 2.0001e9 > 2e9.
+        let wide = Augmenter::from_json(
+            &Value::parse(r#"{"op": "GaussianBroadening", "Sigma": 2500}"#).unwrap(),
+        )
+        .unwrap();
+        let mut s = RandomState::new(3);
+        let before = s.words();
+        let error = wide.transform(&x, &mut s).unwrap_err();
+        assert_eq!(error.id, "patworks:augmentation:TooLarge");
+        assert_eq!(s.words(), before, "refused before any draw");
+        // The same kernels on one row (2e7 multiply-adds) run.
+        let row = Mat::new(1, 1000, vec![1.0; 1000]).unwrap();
+        assert!(wide.transform(&row, &mut RandomState::new(3)).is_ok());
     }
 
     #[test]

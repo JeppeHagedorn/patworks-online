@@ -1386,10 +1386,12 @@ again and run the transfer. A secondary file is not part of the study's
 digest, so a saved analysis could not check that it is the same file, and
 adding it would need a new file version.
 
-`patworks.io.FeatureSchema` is not ported: it checks that new spectra have
-the calibration axis, column order and units (or reorders named columns) and
-never aligns axes, and the API's fitted pipelines and transfers already
-refuse any other axis exactly; `pw.interpolateAxis` is the aligning step.
+`patworks.io.FeatureSchema` (it checks that new spectra have the calibration
+axis, column order and units, or reorders named columns, and never aligns
+axes) is `pw.featureSchema()`, in "Augmentation, multiway PCA, design of
+experiments, FeatureSchema" below; the API's fitted pipelines and transfers
+already refuse any other axis exactly; `pw.interpolateAxis` is the aligning
+step.
 
 ## PLS family: bias correction, selection inside the folds, interval PLS
 
@@ -1773,7 +1775,9 @@ const aligned = await schema.transform(newSpectra);   // columns put back in cal
   grouped with its original (`groupName` "origin"), so a grouped
   cross-validation never separates a copy from its original.
   `source.augmentation` records the augmenters, the copy count and each
-  row's original id.
+  row's original id (an earlier record is kept in `previous`). Augmenting
+  an augmented dataset again needs another `idSuffix`: copy ids that clash
+  with existing rows are refused before anything is drawn (`DUPLICATE_ID`).
 - **MultiwayPCA** takes an array as `{ data, shape }` in C order (the last
   index fastest) or as nested arrays, unfolds it as PATworks'
   `reshape(permute(X, [SampleMode, others]), n, [])` (in a row the first
@@ -1796,7 +1800,8 @@ const aligned = await schema.transform(newSpectra);   // columns put back in cal
   freedom (none without them). **diagnostics** of a plan `{ schema,
   physicalRuns, model, terms }` gives rank, condition number, alias
   directions, leverage, log det of the information matrix and the
-  prediction variance of `predictionRuns`. **desirability** is Derringer and
+  prediction variance of `predictionRuns` (none for `null` or a table
+  without rows, PATworks' empty default). **desirability** is Derringer and
   Suich's bounded ramps (maximize, minimize, target) with weights and an
   importance-weighted geometric mean; **optimizeCandidates** ranks supplied
   candidates by it (a `constraint` function filters them; ties keep
@@ -1804,7 +1809,8 @@ const aligned = await schema.transform(newSpectra);   // columns put back in cal
   (optionally scaled) spectra into main effects, the interaction and the
   residual of one or two crossed, equally replicated factors, with an SVD of
   each effect. **joinSpectra** puts measured spectra in a plan's run order by
-  run id (`replicates: "mean"` averages repeats). **planRunSheet** lists a
+  run id (`replicates: "mean"` averages repeats; `info.observedRows` lists
+  the rows of X used for each run, 1-based as PATworks'). **planRunSheet** lists a
   plan's runs in execution order (RunID, Block, StandardOrder, RunOrder,
   RunType, ReplicateGroup, ReplicateIndex, then the physical settings, with
   the factors' units); **exportPlan** returns that sheet as CSV text or the
@@ -1817,7 +1823,8 @@ const aligned = await schema.transform(newSpectra);   // columns put back in cal
   "design", replicate groups from the distinct coded settings).
 - **featureSchema** learns the calibration's axis and axis unit (a dataset)
   or the `metadata` given (`featureNames`, `xAxis`, `xAxisUnits`,
-  `featureUnits`), and refuses new spectra whose names, axis (beyond
+  `featureUnits`); `fit` and `transform` take finite, nonempty spectra
+  (`NON_FINITE`, `EMPTY`), and `transform` refuses new spectra whose names, axis (beyond
   `axisTolerance`), order or units differ; with `alignment: "reorder"` it
   puts columns back in calibration order by name or axis value. It never
   interpolates or converts.
@@ -3651,13 +3658,20 @@ identifiers. Indices and fold numbers are 0-based.
   MATLAB's `RandStream.State` word for word. The shared stream of seed-less
   augmenters is seeded once from the platform's random source (PATworks:
   from MATLAB's global stream, without advancing it); scripts that need
-  reproducible numbers give a seed or call `seedGlobalRandomState`.
+  reproducible numbers give a seed or call `seedGlobalRandomState`. A
+  transform that fails partway (IndexShift's `InvalidMirrorShift` or
+  `ShiftTooLarge`, FractionalShift on one variable) keeps the draws made
+  before the error, as PATworks' handle stream; this port's own limits
+  below are checked before any draw.
 - **Augmenters are not pipeline steps.** In PATworks an augmenter inside a
   `Pipeline` perturbs every prediction too; here they transform datasets and
   matrices, and `pw.augmentation.augment()` (not in PATworks) stacks copies
   with their own ids, groups and provenance. `GaussianBroadening` refuses a
-  kernel radius above 10⁶ points and `ScatterShift` an `Order` above 64
-  (`TooLarge`, `InvalidOrder`; PATworks has no limit).
+  kernel radius above 10⁶ points, and a transform whose widest possible
+  kernel (radius `floor(Truncate · Sigma + 0.5)`) would take more than
+  2 · 10⁹ multiply-adds (rows × variables × (2 · radius + 1)), before any
+  draw; `ScatterShift` refuses an `Order` above 64 (`TooLarge`,
+  `InvalidOrder`; PATworks has no limit).
 - **MultiwayPCA** takes arrays in C order (`{ data, shape }` or nested
   arrays) rather than MATLAB's column-major arrays; the unfolding and the
   order of the loadings' rows are PATworks'. The PCA is always `Solver
@@ -3668,8 +3682,11 @@ identifiers. Indices and fold numbers are 0-based.
   `planRunSheet` and `exportPlan` the run fields too, or design's
   unrandomised defaults. `exportPlan(plan, "csv" | "json")` returns the
   text and writes no file (so no `FileExists` or `ExportFolder`); vectors
-  and matrices are always JSON arrays (MATLAB's `jsonencode` writes a
-  single value as a scalar), CSV numbers are `%.15g`, and `Provenance` is
+  and matrices keep their shape: a matrix is always an array of rows and a
+  vector a flat array, also with one row, one column or one element, where
+  MATLAB's `jsonencode` writes a 1-element value as a scalar and a 1 × n or
+  n × 1 matrix as a flat array (so a one-factor plan's `Bounds` is
+  `[[-1, 1]]` here, `[-1,1]` there, and `Names` `["x"]`, `"x"` there). CSV numbers are `%.15g`, and `Provenance` is
   whatever the plan carries (`{}` without one). Tables are lists of row objects or
   objects of columns (names matched exactly, as MATLAB's); categorical
   settings are strings. `optimizeCandidates`' `constraint` gets the
