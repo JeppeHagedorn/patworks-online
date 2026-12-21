@@ -154,7 +154,7 @@ Summary: 65 not yet scheduled, 11 planned, 48 not planned for the browser, 25 la
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
 | `bootstrapPCA` | not yet scheduled | medium | moderate |  |
 | `bootstrapPLS` | not yet scheduled | medium | moderate |  |
-| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
+| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; candidates with selector steps (FoldPLS, IntervalPLS, CovSel, rPLS) through crossValidate's chain route; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
 | `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
 | `intervalSteps` | not yet scheduled | medium | easy |  |

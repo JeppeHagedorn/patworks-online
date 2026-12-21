@@ -502,7 +502,7 @@ def statistics(y, cal, cv, w):
     return out
 
 
-def screen(pipelines, counts, folds, w=None, tolerance=0.05, max_ratio=1.25, choose="fewest-components"):
+def screen(pipelines, counts, folds, w=None, tolerance=0.05, max_ratio=1.25, choose="fewest-components", top_k=25):
     y = CAL_Y
     n = len(y)
     fold_ids = np.arange(n) % folds
@@ -563,7 +563,14 @@ def screen(pipelines, counts, folds, w=None, tolerance=0.05, max_ratio=1.25, cho
         m["isPareto"] = i in pareto
         m["inSweetSpot"] = i in sweet
         m["rank"] = ranked.index(i) + 1 if i in passed else None
-    return {"models": models, "best": ranked[0], "minRmsecvModel": lo, "limit": limit, "tolerance": fraction, "standardError": se}
+    # The elite pool: the top_k ranked models, then the Pareto models in model
+    # order, each once (first occurrence kept).
+    elite = []
+    for i in ranked[:top_k] + sorted(pareto):
+        if i not in elite:
+            elite.append(i)
+    return {"models": models, "best": ranked[0], "minRmsecvModel": lo, "limit": limit, "tolerance": fraction, "standardError": se,
+            "eliteIds": elite}
 
 
 def screen_cases():
@@ -593,7 +600,7 @@ def screen_cases():
     counts = [1, 2, 3, 4, 5, 6, 7, 8]
     w = np.linspace(0.5, 2.0, N)
     for name, kwargs in [("default", {}), ("lowest-rmsecv", {"choose": "lowest-rmsecv"}), ("1se", {"tolerance": "1se"}),
-                         ("loose", {"tolerance": 0.5, "max_ratio": 10}), ("weighted", {"w": w})]:
+                         ("loose", {"tolerance": 0.5, "max_ratio": 10, "top_k": 7}), ("weighted", {"w": w})]:
         ref = screen(pipes, counts, 5, **kwargs)
         out.append({"name": name, "stages": "scatter x derivative x scaling", "recipes": recipes, "components": counts, "folds": 5,
                     "options": {k: v for k, v in kwargs.items() if k != "w"}, "weighted": "w" in kwargs,

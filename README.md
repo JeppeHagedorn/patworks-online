@@ -2458,7 +2458,11 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   Candidates sharing their leading row-wise steps (SNV, derivatives,
   selectors) compute them once, and candidates differing only in the
   component count share one fit per fold, as `plsPathSearch` does: 15
-  candidates of the example above are 3 cross-validations. Everything that
+  candidates of the example above are 3 cross-validations. A candidate with
+  a selector step that learns from the responses (`foldPLSSelector`,
+  `intervalPLSSelector`, `covSelSelector`, `recursivePLSSelector`) is
+  cross-validated on its own, as `crossValidate` does it, on the same folds
+  (so `randomSearch` can tune a selector's `topK`). Everything that
   learns from the data is fitted in each training fold. More than 1000
   candidates are refused (`GRID_TOO_LARGE`, `pw.MAX_GRID_CANDIDATES`), as
   are grids of more combinations in `parameterGrid` and `stepGrid`.
@@ -2687,8 +2691,10 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
   (`method`, `folds`, `blockSize`, `splitSeed`), `exclude`, `labels`,
   `choose`, `rmsecvTolerance`, `maxRatio`, `topK`, `mode` ("grid" or
   "random"), `maxPipelines` (250000), `numPipelines` (500), `seed` (2300, the
-  random draw), `modelOptions` (`{ scale }`), `refit`, `errorAction`,
-  `weights`, `onProgress`.
+  random draw), `modelOptions` (`{ scale }`), `refit`, `errorAction`
+  ("record"; "error" stops at the first failing pipeline and throws its
+  error, typed as its own: `FLAT_SPECTRUM` for a flat SNV), `weights`,
+  `onProgress`.
 - **screeningPlan** gives the pipelines as rows (`{ <stage>: label, recipe,
   steps }`, the first stage varying fastest) to filter, concatenate (stages
   in another order screen each order) or extend with columns of your own,
@@ -2706,7 +2712,9 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
   least `threshold` (0.01). `fitted.selectors` gives CovSel's
   `selectionOrder` and rPLS's final `weights`.
 - **selectionStability** runs a selector (`(train, context) => mask, 0-based
-  indices or { supportMask }`) on `numResamples` (50) subsets of
+  indices or { supportMask }`; a mask is booleans, or a typed array such as
+  `Uint8Array` of 0s and 1s, of length p; other numbers are indices, which
+  must not repeat) on `numResamples` (50) subsets of
   `sampleFraction` (0.75) of the rows, or whole `groups`, or the given
   `resamples`, and returns the selection frequency per variable,
   `stableIndices` (frequency at least `threshold`, 0.8), the pairwise
@@ -2761,13 +2769,15 @@ projector, rPLS and the PLS scores on a deflation NIPALS, iGS and the
 assay batch from their definitions, the draws from NumPy's `RandomState`,
 the stability summaries, and six screens of 16–144 models with weights,
 "1se", both choose rules and a VIP selector stage): every order, selection,
-draw, rank, sweet spot and choice equal; CovSel contributions to 10⁻¹⁴ of
+draw, rank, sweet spot, choice and elite pool (`topK` 25, and 7 once) equal; CovSel contributions to 10⁻¹⁴ of
 the first step's (limit 10⁻⁹), rPLS weights to 2·10⁻¹³ (10⁻⁹), PLS scores to
 2·10⁻¹⁴ of the largest (PATworks' 10⁻⁸), screen statistics to 8·10⁻¹² (10⁻¹⁰),
 distances and variances to 4·10⁻¹⁴, natively
 (`tests/selection_workflows_reference.rs`) and through the module and the
 API (`tools/check_selection_workflows.mjs`, which also checks that the new
-selector steps are refitted in every training fold).
+selector steps are refitted in every training fold, and that `gridSearch`
+and `randomSearch` over selector candidates score each as `crossValidate`
+does).
 
 ## Classification: PLS-DA
 

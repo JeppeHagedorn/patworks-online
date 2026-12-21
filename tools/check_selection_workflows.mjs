@@ -187,6 +187,31 @@ for (const [name, step] of [["covSelSelector({ topK: 12 })", pw.covSelSelector({
   within(`${name}: crossValidate equals fitting each training fold alone`, cv.predictions.values, manual, 1e-12);
 }
 
+// gridSearch and randomSearch take candidates with selector steps (through
+// crossValidate's chain route), mixed with candidates without: each
+// candidate's held-out predictions equal crossValidate's on the same folds.
+{
+  console.log("\ngridSearch and randomSearch over selector steps");
+  const factory = (s) =>
+    s.kind === "covsel" ? pw.pipeline(pw.snv(), pw.covSelSelector({ topK: s.k }), pw.pls({ components: 2 }))
+      : s.kind === "rpls" ? pw.pipeline(pw.recursivePLSSelector({ maxIterations: s.k }), pw.pls({ components: 2 }))
+        : s.kind === "fold" ? pw.pipeline(pw.foldPLSSelector({ method: "vip", supportModel: pw.pls({ components: 2 }), topK: s.k }), pw.pls({ components: 2 }))
+          : pw.pipeline(pw.snv(), pw.pls({ components: s.k }));
+  const candidates = [{ kind: "covsel", k: 5 }, { kind: "plain", k: 2 }, { kind: "rpls", k: 3 }, { kind: "covsel", k: 20 }, { kind: "fold", k: 30 }, { kind: "plain", k: 4 }];
+  const split = { method: "venetian", folds: 5 };
+  const search = await pw.gridSearch(factory, candidates, cal, split);
+  same("gridSearch over selector and plain candidates: every candidate passes", search.results.map((r) => r.status), candidates.map(() => "passed"));
+  const direct = [];
+  for (const c of candidates) direct.push(await pw.crossValidate(factory(c), cal, split));
+  within("gridSearch: each candidate's score is crossValidate's RMSECV", search.results.map((r) => r.score), direct.map((d) => d.rmse), 1e-12);
+  within("gridSearch: the best candidate's held-out predictions are crossValidate's", search.bestCV.predictions.values, direct[search.bestIndex].predictions.values, 0);
+  const random = await pw.randomSearch(factory, candidates, cal, { ...split, numCandidates: 3, seed: 7 });
+  within("randomSearch over selector candidates: scores are crossValidate's", random.results.map((r) => r.score), random.candidateIndices.map((k) => direct[k].rmse), 1e-12);
+  const refit = await random.bestEstimator.predict(cal);
+  const alone = await (await factory(candidates[random.bestOriginalIndex]).fit(cal)).predict(cal);
+  within("randomSearch: bestEstimator is the best candidate refitted on all rows", refit.values, alone.values, 0);
+}
+
 // ================================================================ PLS selection
 console.log("\nplsSelectionWorkflow");
 for (const c of upstream.plsSelectionWorkflow) {
@@ -469,6 +494,12 @@ console.log("\nscreeningPlan");
   check(`PATworks random plans: ${a.length} distinct rows, reproducible`, a.length === P.random.rows && new Set(a.map((r) => r.recipe)).size === P.random.rows && JSON.stringify(a.map((r) => r.recipe)) === JSON.stringify(b.map((r) => r.recipe)));
   same("an empty stage means skip; one that flattens to nothing is refused", [pw.screeningPlan({ a: [], b: [pw.snv()] }).map((r) => r.recipe)], [["SNV"]]);
   await fails("a stage of only empty lists", () => pw.screeningPlan({ a: [[]] }), { id: "patworks:modelSelection:EmptyStage" });
+  // describeScreeningStep labels a logical Features "IndexSel" (isnumeric
+  // fails), numeric runs "Interval[...]".
+  const mask = Array.from({ length: 10 }, (_, j) => j >= 3 && j <= 5);
+  same("labels: IndexSelector of a boolean mask is IndexSel, of contiguous indices Interval, of others IndexSel(n vars)",
+    [pw.screeningPlan([[pw.selectFeatures({ features: mask })]])[0].stage1, pw.screeningPlan([[pw.selectFeatures({ features: [3, 4, 5] })]])[0].stage1, pw.screeningPlan([[pw.selectFeatures({ features: [3, 5] })]])[0].stage1],
+    ["IndexSel", "Interval[3:5]", "IndexSel(2 vars)"]);
   same("labels: CovSel(5) is a selection", [pw.screeningPlan([[pw.covSelSelector({ topK: 5 })]])[0].stage1], ["CovSel(5)"]);
 }
 
@@ -560,6 +591,15 @@ const rmsecvOf = async (pipeline, split) => (await pw.crossValidate(pipeline, ca
   const empty = await pw.screenPLS(emptyStages, [1, 2], cal, { ...split, labels: { Wavelengths: ["Full", "SR"] } });
   check("empty selection: its pipelines fail with NoVariablesSelected, the others pass",
     empty.models.every((m) => (m.Wavelengths === "SR" ? m.status === "failed" && m.errorId === "patworks:modelSelection:NoVariablesSelected" : m.status === "passed")));
+  {
+    // errorAction "error" rethrows the first failure as it happens (runScreen
+    // stops there), typed as its own error: SNV of one variable is flat.
+    const flatStages = { a: [pw.selectFeatures({ features: [0] }), pw.selectFeatures({ features: [0, 1, 2] })], b: [pw.snv(), null] };
+    const done = [];
+    const error = await thrown(() => pw.screenPLS(flatStages, [1, 2], cal, { ...split, errorAction: "error", onProgress: (p) => p.stage === "pipeline" && done.push(p.done) }));
+    check("errorAction \"error\": the screen stops at the first failing pipeline, which fails as FLAT_SPECTRUM with its PATworks id",
+      error?.code === "FLAT_SPECTRUM" && error.details?.id === "patworks:preprocessing:FlatSpectrum" && JSON.stringify(done) === "[1]", `${error?.code} ${JSON.stringify(error?.details)}; progress ${JSON.stringify(done)}`);
+  }
   await fails("empty selection with errorAction \"error\"", () => pw.screenPLS(emptyStages, [1, 2], cal, { ...split, errorAction: "error" }), { id: "patworks:modelSelection:NoVariablesSelected" });
 }
 
@@ -575,6 +615,7 @@ for (const c of reference.screenPLS) {
   if (c.options.choose) options.choose = c.options.choose;
   if (c.options.tolerance !== undefined) options.rmsecvTolerance = c.options.tolerance;
   if (c.options.max_ratio !== undefined) options.maxRatio = c.options.max_ratio;
+  if (c.options.top_k !== undefined) options.topK = c.options.top_k;
   if (c.weighted) options.weights = c.weights;
   const res = await timed(`screenPLS ${c.name} (${c.recipes.length} pipelines x ${c.components.length} LV)`, () => pw.screenPLS(stages, c.components, cal, options));
   same(`${c.name}: recipes in grid order`, res.plan.map((r) => r.recipe), c.recipes);
@@ -590,6 +631,9 @@ for (const c of reference.screenPLS) {
   same(`${c.name}: Pareto front, sweet spot and ranks`, res.models.map((m) => [m.isPareto, m.inSweetSpot, m.rank]), e.map((m) => [m.isPareto, m.inSweetSpot, m.rank]));
   same(`${c.name}: best model ${c.expect.best} and lowest-RMSECV model ${c.expect.minRmsecvModel}`, [res.bestModelId, res.minRmsecvModelId], [c.expect.best, c.expect.minRmsecvModel]);
   within(`${c.name}: RMSECV limit and tolerance`, [res.thresholds.rmsecvLimit, res.thresholds.rmsecvTolerance], [c.expect.limit, c.expect.tolerance], 1e-10);
+  // runScreen.m: unique([ranked(1:min(TopK, end)); find(isPareto)], 'stable').
+  same(`${c.name}: elite pool of the top ${c.options.top_k ?? 25} ranked and the Pareto models (${c.expect.eliteIds.length} ids, in order)`, Array.from(res.elitePool.modelIds), c.expect.eliteIds);
+  check(`${c.name}: one support mask and one set of held-out predictions per elite model`, res.elitePool.supportMasks.length === c.expect.eliteIds.length && res.elitePool.outOfFoldPredictions.length === c.expect.eliteIds.length);
   if (c.stages === "scatter x selection") {
     const elite = res.elitePool;
     const modelsWithSelector = elite.modelIds.filter((id) => res.models[id].selection !== "None");
@@ -619,6 +663,22 @@ await fails("covSel: one weight per response", () => pw.covSel(cal, { responseWe
 await fails("recursivePLS: threshold above 1", () => pw.recursivePLS(cal, { threshold: 2 }), { code: "INVALID_OPTION" });
 await fails("recursivePLS: more LVs than rows - 1", () => pw.recursivePLS(cal.take([0, 1, 2]), { numComponents: 3 }), { id: "patworks:featureSelection:Rank" });
 await fails("selectionStability: indices beyond the variables", () => pw.selectionStability(() => [cal.cols], cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
+// Masks as Uint8Array (as this section returns them) are masks, not the
+// indices {0, 1}; a 0/1 mask in a plain number array repeats indices and
+// is refused (MATLAB refuses a numeric 0/1 vector: values below 1).
+{
+  const cols = Array.from({ length: 10 }, (_, k) => 100 + k);
+  const asBool = await pw.selectionStability(() => Array.from({ length: cal.cols }, (_, j) => j >= 100 && j < 110), cal, { numResamples: 3 });
+  const asU8 = await pw.selectionStability(() => { const m = new Uint8Array(cal.cols); cols.forEach((j) => (m[j] = 1)); return m; }, cal, { numResamples: 3 });
+  const asIdx = await pw.selectionStability(() => cols, cal, { numResamples: 3 });
+  const asObj = await pw.selectionStability(() => { const m = new Uint8Array(cal.cols); cols.forEach((j) => (m[j] = 1)); return { supportMask: m }; }, cal, { numResamples: 3 });
+  for (const [name, r] of [["Uint8Array mask", asU8], ["0-based indices", asIdx], ["{ supportMask: Uint8Array }", asObj]]) {
+    same(`selectionStability: a ${name} reads as the boolean mask (stableIndices)`, Array.from(r.stableIndices), Array.from(asBool.stableIndices));
+    same(`selectionStability: a ${name} reads as the boolean mask (selectedCounts)`, Array.from(r.selectedCounts), [10, 10, 10]);
+  }
+}
+await fails("selectionStability: a 0/1 mask as a plain number array (repeated indices)", () => pw.selectionStability(() => Array.from({ length: cal.cols }, (_, j) => (j >= 100 && j < 110 ? 1 : 0)), cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
+await fails("selectionStability: repeated indices", () => pw.selectionStability(() => [3, 5, 3], cal, { numResamples: 2 }), { id: "patworks:modelSelection:StabilitySupport" });
 await fails("randomSearch: more draws than candidates", () => pw.randomSearch(() => pw.pipeline(pw.pls({ components: 1 })), [{}, {}], cal, { numCandidates: 3 }), { id: "patworks:modelSelection:InvalidCandidateCount" });
 
 console.log(`\nTimings (WebAssembly under Node): ${timings.join("; ")}`);

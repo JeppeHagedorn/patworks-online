@@ -3564,8 +3564,10 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  *   onProgress   ({ stage, done, total }) after each cross-validation
  * Candidates that share their leading row-wise steps (SNV, derivatives,
  * selectors) compute them once, and candidates that differ only in the
- * component count share one fit per fold; everything that learns from the
- * data is fitted in each training fold. Ties keep the earlier candidate.
+ * component count share one fit per fold; a candidate with a selector step
+ * that learns from the responses (foldPLSSelector, covSelSelector, ...) is
+ * cross-validated on its own as crossValidate does; everything that learns
+ * from the data is fitted in each training fold. Ties keep the earlier candidate.
  * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
  * bestScore is optimistic, since it was used to choose: validate the whole
  * search with nestedValidate.
@@ -3617,6 +3619,33 @@ export function gridSearch(...args) {
       }
     }
     let numCrossValidations = 0;
+    // ---- selection workflows: candidates with selector steps
+    // (FoldPLSSelector, CovSelSelector, ...) learn from the responses, which
+    // the shared grid run does not take: each is cross-validated on its own
+    // through the chain route crossValidate uses, on the same folds.
+    const chained = built.filter((k) => hasSelectorSteps(templates[k].steps.slice(0, -1)));
+    if (chained.length) {
+      const factoryFailures = total - built.length;
+      const kept = built.map((k, j) => [k, specs[j]]).filter(([k]) => !chained.includes(k));
+      built.splice(0, built.length, ...kept.map(([k]) => k));
+      specs.splice(0, specs.length, ...kept.map(([, spec]) => spec));
+      for (const [i, k] of chained.entries()) {
+        const spec = candidateSpec(templates[k]);
+        let out;
+        try {
+          out = xengine().crossValidateChain(JSON.stringify(spec.steps), spec.model, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, spec.components, spec.fitIntercept, spec.scale);
+          if (out.maxComponents < spec.components) throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
+          outcomes[k].predictions = Float64Array.from(out.outOfFoldPredictions.subarray((spec.components - 1) * dataset.rows, spec.components * dataset.rows));
+        } catch (error) {
+          outcomes[k].error = engineFailure(error, "CV_FAILED", dataset, plan);
+        } finally {
+          out?.free();
+        }
+        numCrossValidations++;
+        await report(onProgress, { stage: "cross-validation", done: factoryFailures + i + 1, total });
+      }
+    }
+    // ---- end of selection workflows: candidates with selector steps
     if (built.length) {
       let run;
       try {
@@ -3626,7 +3655,7 @@ export function gridSearch(...args) {
         throw engineFailure(error, "GRID_SEARCH_FAILED", dataset, plan);
       }
       try {
-        numCrossValidations = run.numUnits;
+        numCrossValidations += run.numUnits;
         const failed = total - built.length;
         while (run.step()) await report(onProgress, { stage: "cross-validation", done: failed + run.numEvaluated, total });
         built.forEach((k, j) => {
@@ -6156,11 +6185,21 @@ function selectionMask(value, p) {
   if (value && typeof value === "object" && !Array.isArray(value) && !ArrayBuffer.isView(value)) {
     value = value.supportMask ?? value.SupportMask ?? value.selectedIndices ?? value.SelectedIndices ?? NaN;
   }
+  const typed = ArrayBuffer.isView(value) && !(value instanceof DataView);
   const list = value && typeof value.length === "number" ? Array.from(value) : typeof value === "number" ? [value] : null;
+  // A mask: booleans of length p, or a typed array (Uint8Array, ...) of
+  // length p holding only 0s and 1s (this section's own masks are
+  // Uint8Array). Anything else numeric is a list of 0-based indices, which
+  // must not repeat: a 0/1 mask in a plain array always repeats, and would
+  // otherwise be read as the selection {0, 1}.
   if (list && list.length === p && list.every((v) => typeof v === "boolean")) return Uint8Array.from(list, Number);
+  if (typed && list.length === p && list.every((v) => v === 0 || v === 1)) return Uint8Array.from(list);
   if (list && list.every((v) => Number.isInteger(v) && v >= 0 && v < p)) {
     const mask = new Uint8Array(p);
-    list.forEach((j) => (mask[j] = 1));
+    for (const j of list) {
+      if (mask[j]) throw selectionError("patworks:modelSelection:StabilitySupport", `Selection indices repeat column ${j}: return 0-based column indices, a boolean mask, or a Uint8Array mask of length ${p}.`);
+      mask[j] = 1;
+    }
     return mask;
   }
   throw selectionError("patworks:modelSelection:StabilitySupport", "Selection must reference original feature columns (0-based) or a matching boolean mask.");
@@ -6172,8 +6211,10 @@ function selectionMask(value, p) {
  * them, or of the groups with `groups`, without replacement) and reports
  * how often each variable is selected and how alike the selections are.
  * `selector(train, context)` gets the subset (a dataset) and { trainIndices,
- * resampleIndex, seed, weights, groups } and returns a boolean mask, 0-based
- * column indices, or an object with supportMask or selectedIndices (a
+ * resampleIndex, seed, weights, groups } and returns a mask of length p
+ * (booleans, or a typed array such as Uint8Array of 0s and 1s), 0-based
+ * column indices (a plain array or a typed array that is not such a mask;
+ * repeats are refused), or an object with supportMask or selectedIndices (a
  * plsSelectionWorkflow selector, for example). options: numResamples,
  * sampleFraction, resamples (lists of 0-based rows instead of random
  * subsets), groups (true: the dataset's; or one label per row; subsets keep
@@ -6562,8 +6603,9 @@ function describeScreeningStep(step, axis) {
       label = `PolyBase(Ord=${r.Order})`;
       break;
     case "IndexSelector": {
-      let feats = Array.isArray(r.Features) ? r.Features : [];
-      if (feats.length && feats.every((v) => typeof v === "boolean")) feats = feats.flatMap((v, j) => (v ? [j] : []));
+      // A boolean mask is "IndexSel", as PATworks labels a logical Features
+      // (formatShortLabel tests isnumeric).
+      const feats = Array.isArray(r.Features) && r.Features.every((v) => typeof v === "number") ? r.Features : [];
       if (feats.length > 1 && feats.every((v, i) => i === 0 || v - feats[i - 1] === 1)) {
         label = axis && Math.max(...feats) < axis.length ? `Interval[${g4(axis[feats[0]])}..${g4(axis[feats[feats.length - 1]])}](${feats.length})` : `Interval[${feats[0]}:${feats[feats.length - 1]}]`;
       } else label = feats.length ? `IndexSel(${feats.length} vars)` : "IndexSel";
@@ -6806,7 +6848,8 @@ const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.
  *   mode, maxPipelines, numPipelines, seed  as screeningPlan
  *   modelOptions          { scale } of the PLS (default unscaled)
  *   refit                 fit the rank-1 pipeline on all rows (true)
- *   errorAction           "record" (default) or "error"
+ *   errorAction           "record" (default) or "error" (stop at the first
+ *                         failing pipeline and throw its error)
  *   weights               one nonnegative weight per row (the statistics)
  *   onProgress            ({ stage: "pipeline", done, total })
  * Returns models (one row per pipeline and count: modelId, pipelineId, the
@@ -6957,6 +7000,14 @@ export function screenPLS(...args) {
         outcomes.push(outcome);
         oof.push(counts.map((_, c) => (outcome.counts[c].status === "passed" ? screen.predictions(k, c) : null)));
         await report(onProgress, { stage: "pipeline", done: k + 1, total: pipes.length });
+        // errorAction "error": PATworks rethrows the first failure as it
+        // happens, so the screen stops at the first pipeline with one, and
+        // the error keeps its own type (a preprocessing id its typed code).
+        const failure = errorAction === "error" ? outcome.counts.find((r) => r.status === "failed") : undefined;
+        if (failure) {
+          const e = selectionEngineError(new Error(`${failure.errorMessage} (${failure.errorId})`), "SCREEN_FAILED", dataset);
+          throw new PatworksError(e.code, e.message, { ...(e.details ?? {}), id: failure.errorId });
+        }
       }
     } finally {
       screen.free();
@@ -6997,10 +7048,6 @@ export function screenPLS(...args) {
         models.push(m);
       });
     });
-    if (errorAction === "error") {
-      const failed = models.find((m) => m.status === "failed");
-      if (failed) throw selectionError(failed.errorId, failed.errorMessage);
-    }
     let ranking;
     try {
       ranking = JSON.parse(
