@@ -104,6 +104,9 @@ jobs:
         run: node tools/check_regressors.mjs
       - name: Validation group (challenges, distances, detection, contributions, MCCV; spectral precision, uncertainty propagation) against its references
         run: node tools/check_validation.mjs
+      # wave 7, adaptation group
+      - name: TOP, DOP, CCA, LSS, registration, variogram, kernel test and NAS against their references
+        run: node tools/check_adaptation.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script

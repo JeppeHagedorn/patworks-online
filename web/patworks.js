@@ -3134,6 +3134,8 @@ function transferOptions(method, options) {
       });
     }
   }
+  // Methods registered by the wave-7 adaptation section check their own options.
+  Object.assign(resolved, TRANSFER_METHODS[method].check?.(resolved, factory));
   return Object.freeze(resolved);
 }
 
@@ -3215,7 +3217,7 @@ class TransferTemplate {
         PiecewiseDirectStandardization: () =>
           xengine().TransferModel.fitPiecewise(secondary.X, primary.X, primary.rows, primary.cols, o.windowLength, o.numComponents, o.scale, o.poolingWindow, o.backgroundCorrection),
         SpectralSpaceTransform: () => xengine().TransferModel.fitSpectralSpace(secondary.X, primary.X, primary.rows, primary.cols, o.numComponents, o.withMean, o.withStd),
-      }[this.method];
+      }[this.method] ?? (() => TRANSFER_METHODS[this.method].fit(o, primary, secondary));
       let handle;
       try {
         handle = fit();
@@ -3242,6 +3244,8 @@ class FittedTransfer {
     // PATworks' warnings (PDS windows with fewer stable components, SST constant variables).
     this.warnings = handle.warnings;
     this.unstableWindows = handle.unstableWindows;
+    // TOP, DOP and CCA (wave-7 adaptation section): their fitted properties.
+    if (handle.details !== undefined) this.details = JSON.parse(handle.details);
   }
 
   #live() {
@@ -3342,7 +3346,7 @@ export function transferTemplate(description) {
     throw new PatworksError("INVALID_OPTION", `Unknown transfer method ${shown(op)}; known: ${Object.keys(TRANSFER_METHODS).join(", ")}.`);
   }
   if (version !== undefined && version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 transfers; got version ${shown(version)}.`);
-  return new TransferTemplate(op, options);
+  return new (TRANSFER_METHODS[op].Template ?? TransferTemplate)(op, options);
 }
 
 /**
@@ -3491,6 +3495,1410 @@ export const divideByReference = referenceHelper("divideByReference", "reference
 export const scaleByFactor = referenceHelper("scaleByFactor", "factor", (x, f) => x * f);
 /** X + offset (addOffset). */
 export const addOffset = referenceHelper("addOffset", "offset", (x, o) => x + o);
+
+// ============================== wave 7: adaptation, registration, variogram, kernel test, NAS
+//
+// Ports of patworks.adaptation's TransferOrthogonalProjection,
+// DynamicOrthogonalProjection, CanonicalCorrelationTransfer,
+// LoadingSpaceStandardization, SpectralRegistration,
+// PiecewiseSpectralRegistration, MetadataFunctionTransformer and
+// checkMetadataFunction; patworks.monitoring's variogram,
+// kernelTwoSampleTest and replayReferenceRun; patworks.detection's
+// fitNetAnalyteSignal and applyNetAnalyteSignal (Rust: transfer_projection,
+// lss, registration, variogram, kernel_two_sample, net_analyte,
+// reference_run; JavaScript only for the metadata functions).
+//
+// TOP, DOP and CCA are transfer methods of the section above: templates with
+// fit({ primary, secondary }), and fitted transfers with transform, map,
+// withModel, describe (pw.refitTransfer reads them) and dispose; their fitted
+// properties are in `details`. TOP and DOP remove directions from any
+// spectrum, of either instrument: refit the model on transformed calibration
+// spectra (as PATworks' tests do) before transfer.withModel(model).
+//
+//   const top = await pw.transferOrthogonalProjection({ basis: "differences", numComponents: 5 }).fit({ primary: std1, secondary: std2 });
+//   const model = await pw.pipeline(pw.pls({ components: 4 })).fit(await top.transform(calibration));
+//   const predictions = await top.withModel(model).predict(secondaryTest);
+
+const ADAPTATION_CODES = {
+  "patworks:adaptation:InvalidComponents": "INVALID_OPTION",
+  "patworks:adaptation:InvalidKernelWidth": "INVALID_OPTION",
+  "patworks:adaptation:SourceWidth": "SHAPE_MISMATCH",
+  "patworks:adaptation:MissingResponses": "MISSING_RESPONSES",
+  "patworks:adaptation:MissingSourceResponses": "MISSING_RESPONSES",
+  "patworks:adaptation:InvalidResponses": "NON_FINITE",
+  "patworks:adaptation:MissingTemperature": "MISSING_TEMPERATURE",
+  "patworks:adaptation:InvalidTemperature": "INVALID_TEMPERATURE",
+  "patworks:adaptation:TemperatureSize": "SHAPE_MISMATCH",
+  "patworks:adaptation:TemperatureOutOfRange": "OUT_OF_RANGE",
+  "patworks:adaptation:ReferenceOutOfRange": "INVALID_OPTION",
+  "patworks:adaptation:MissingSampleIDs": "INVALID_LABELS",
+  "patworks:adaptation:InvalidSampleIDs": "INVALID_LABELS",
+  "patworks:adaptation:SampleIDsSize": "SHAPE_MISMATCH",
+  "patworks:adaptation:TooFewLevels": "INVALID_DESIGN",
+  "patworks:adaptation:IncompleteDesign": "INVALID_DESIGN",
+  "patworks:adaptation:RegistrationAxis": "AXIS_MISMATCH",
+  "patworks:adaptation:RegistrationUnits": "AXIS_MISMATCH",
+  "patworks:adaptation:RegistrationSupport": "INVALID_OPTION",
+  "patworks:adaptation:RegistrationReference": "SHAPE_MISMATCH",
+  "patworks:adaptation:NoSpectralStructure": "FLAT_SPECTRUM",
+  "patworks:adaptation:AnchorWindows": "INVALID_OPTION",
+  "patworks:adaptation:AnchorSettings": "INVALID_OPTION",
+  "patworks:adaptation:AnchorNames": "INVALID_OPTION",
+  "patworks:adaptation:ReferenceAnchor": "UNRESOLVED_ANCHOR",
+  "patworks:adaptation:UnresolvedAnchor": "UNRESOLVED_ANCHOR",
+  "patworks:adaptation:InvalidFunction": "INVALID_OPTION",
+  "patworks:adaptation:FunctionSignature": "INVALID_OPTION",
+  "patworks:adaptation:MetadataNames": "INVALID_OPTION",
+  "patworks:adaptation:MissingMetadata": "NO_METADATA",
+  "patworks:adaptation:OutputContract": "OUTPUT_CONTRACT",
+  "patworks:monitoring:VariogramLength": "TOO_FEW_ROWS",
+  "patworks:monitoring:VariogramMaxLag": "INVALID_OPTION",
+  "patworks:monitoring:VariogramMass": "SHAPE_MISMATCH",
+  "patworks:monitoring:VariogramInput": "INVALID_INPUT",
+  "patworks:monitoring:VariogramZeroMean": "ZERO_MEAN",
+  "patworks:monitoring:KernelWidth": "SHAPE_MISMATCH",
+  "patworks:monitoring:KernelBandwidth": "INVALID_OPTION",
+  "patworks:monitoring:KernelSpecimens": "INVALID_LABELS",
+  "patworks:monitoring:KernelUnits": "TOO_FEW_ROWS",
+  "patworks:monitoring:KernelMemory": "TOO_LARGE",
+  "patworks:monitoring:KernelScale": "NON_FINITE",
+  "patworks:detection:NASWidth": "SHAPE_MISMATCH",
+  "patworks:detection:NASRank": "COMPONENTS_UNAVAILABLE",
+  "patworks:detection:UnresolvedNAS": "UNRESOLVED_NAS",
+  "patworks:detection:NASRange": "NON_FINITE",
+  "patworks:detection:NASModel": "INVALID_MODEL",
+  "patworks:io:FeatureAxis": "AXIS_MISMATCH",
+  "patworks:estimator:NotFitted": "NOT_FITTED",
+};
+// TOP, DOP and CCA errors come through transferError.
+Object.assign(TRANSFER_CODES, ADAPTATION_CODES);
+
+/** An engine (or JavaScript-side) error of this section, typed by its PATworks id. */
+function adaptationError(error, fallback = "ADAPTATION_FAILED") {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  if (!id) {
+    const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    return new PatworksError(trapped ? "ENGINE_FAILED" : fallback, trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
+  }
+  const code = ADAPTATION_CODES[id] ?? TRANSFER_CODES[id] ?? (id === "MATLAB:validators:mustBeFinite" ? "NON_FINITE" : id.startsWith("MATLAB:validators:") ? "INVALID_OPTION" : fallback);
+  return new PatworksError(code, message, { id });
+}
+
+/** A PatworksError with a PATworks id appended to its message. */
+const adaptationFail = (id, message) => adaptationError(new Error(`${message} (${id})`));
+
+function adaptationCall(run, fallback) {
+  try {
+    return run();
+  } catch (error) {
+    throw adaptationError(error, fallback);
+  }
+}
+
+/** Options by camelCase name (PATworks' capitalisation accepted), unknown names refused, defaults filled in. */
+function adaptationOptions(what, options, defaults) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PatworksError("INVALID_OPTION", `Options of ${what} must be an object.`);
+  }
+  const out = { ...defaults };
+  const seen = new Map();
+  for (const [key, value] of Object.entries(options)) {
+    const name = Object.keys(defaults).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${what} (${Object.keys(defaults).join(", ")}).`);
+    if (seen.has(name)) throw new PatworksError("INVALID_OPTION", `${what} got ${name} twice ("${seen.get(name)}" and "${key}"): names ignore case.`);
+    seen.set(name, key);
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
+const adaptationWhole = (value, minimum) => typeof value === "number" && Number.isInteger(value) && value >= minimum;
+const positiveFinite = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
+
+function requireWhole(what, name, value, minimum) {
+  if (!adaptationWhole(value, minimum)) {
+    throw adaptationFail(minimum > 0 ? "MATLAB:validators:mustBePositive" : "MATLAB:validators:mustBeNonnegative", `${name} of ${what} must be a whole number of at least ${minimum}; got ${shown(value)}.`);
+  }
+}
+
+function requireBoolean(what, name, value) {
+  if (typeof value !== "boolean") throw adaptationFail("MATLAB:validators:mustBeA", `${name} of ${what} must be true or false; got ${shown(value)}.`);
+}
+
+/**
+ * Spectra as { X (row-major copy), rows, cols, axis, axisUnit, ids, dataset }:
+ * a Dataset, { X, rows, cols } or a list of rows (a flat list of numbers is
+ * one column, as MATLAB's [a; b; c]).
+ */
+function spectraOf(input, what) {
+  if (input instanceof Dataset) {
+    return { X: Float64Array.from(input.X), rows: input.rows, cols: input.cols, axis: Float64Array.from(input.axis), axisUnit: input.axisUnit, ids: input.ids, dataset: input };
+  }
+  if (Array.isArray(input) || (ArrayBuffer.isView(input) && !(input instanceof DataView))) {
+    const list = Array.from(input);
+    if (list.length && list.every((v) => typeof v === "number")) return { X: Float64Array.from(list), rows: list.length, cols: 1, axis: null, axisUnit: null, ids: null, dataset: null };
+    if (!list.length || !list.every((row) => Array.isArray(row) || ArrayBuffer.isView(row))) {
+      throw new PatworksError("INVALID_INPUT", `${what} must be a dataset, { X, rows, cols }, a list of rows or a list of numbers.`);
+    }
+    const cols = list[0].length;
+    if (!list.every((row) => row.length === cols)) throw adaptationFail("patworks:arguments:Size", `${what}: every row must have the same length.`);
+    const X = new Float64Array(list.length * cols);
+    list.forEach((row, i) => {
+      Array.from(row).forEach((v, j) => {
+        if (typeof v !== "number" && v !== null) throw new PatworksError("INVALID_INPUT", `${what} must hold numbers.`);
+        X[i * cols + j] = v === null ? NaN : v;
+      });
+    });
+    return { X, rows: list.length, cols, axis: null, axisUnit: null, ids: null, dataset: null };
+  }
+  const { X, rows, cols } = plainMatrix(input, what);
+  return { X: Float64Array.from(X), rows, cols, axis: input.axis ? Float64Array.from(input.axis) : null, axisUnit: input.axisUnit ?? null, ids: input.ids ?? null, dataset: null };
+}
+
+/** A list of rows of a row-major block (a typed array or a list). */
+const rowList = (X, rows, cols) => Array.from({ length: rows }, (_, i) => Array.from(X.slice(i * cols, (i + 1) * cols)));
+
+/** A result like its input: a Dataset (same rows, `axis`) or { X, rows, cols }. */
+function likeInput(source, X, cols, axis) {
+  if (source.dataset) return new Dataset({ ...source.dataset, X, axis: axis ?? source.dataset.axis });
+  return { X, rows: source.rows, cols, ...(axis ? { axis } : {}) };
+}
+
+/** Labels (strings or numbers, one per row) as 0-based codes in order of first appearance, or sorted (`sorted`). */
+function adaptationLabelCodes(labels, rows, what, id, sorted = false) {
+  if (!Array.isArray(labels) && !ArrayBuffer.isView(labels)) throw adaptationFail(id, `${what} must be a list of labels (strings or numbers), one per row.`);
+  const list = Array.from(labels);
+  const numbers = list.every((v) => typeof v === "number");
+  const strings = list.every((v) => typeof v === "string");
+  if (!(numbers || strings) || list.some((v) => (numbers ? Number.isNaN(v) : v === ""))) {
+    throw adaptationFail(id, `${what} must be strings or numbers (not mixed), with no missing labels.`);
+  }
+  if (list.length !== rows) return { size: list.length };
+  let distinct = [...new Set(list)];
+  if (sorted) distinct = numbers ? distinct.sort((a, b) => a - b) : distinct.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const code = new Map(distinct.map((v, k) => [v, k]));
+  return { codes: Uint32Array.from(list, (v) => code.get(v)), distinct, counts: distinct.map((d) => list.filter((v) => v === d).length) };
+}
+
+// ------------------------------------------------- TOP, CCA and DOP
+
+function checkTopOptions(o, factory) {
+  if (o.basis !== "means" && o.basis !== "differences") throw adaptationFail("MATLAB:validators:mustBeMember", `basis of ${factory} must be "means" or "differences"; got ${shown(o.basis)}.`);
+  if (o.numComponents !== null && !adaptationWhole(o.numComponents, 1)) {
+    throw adaptationFail("patworks:adaptation:InvalidComponents", `numComponents of ${factory} must be a positive whole number or null (PATworks' []); got ${shown(o.numComponents)}.`);
+  }
+}
+
+function checkCcaOptions(o, factory) {
+  const count = o.numCanonical;
+  if (count === Infinity) return { numCanonical: null };
+  if (count !== null && !adaptationWhole(count, 1)) {
+    throw adaptationFail("patworks:adaptation:InvalidComponents", `numCanonical of ${factory} must be a positive whole number, Infinity or null (all pairs); got ${shown(count)}.`);
+  }
+}
+
+function checkDopOptions(o, factory) {
+  if (o.kernelScale !== null && !positiveFinite(o.kernelScale)) {
+    throw adaptationFail("patworks:adaptation:InvalidKernelWidth", `kernelScale of ${factory} must be null (Silverman's rule) or a positive finite number; got ${shown(o.kernelScale)}.`);
+  }
+}
+
+/**
+ * DOP fits on unpaired data: `primary` holds the calibration spectra with
+ * their reference values (PATworks' Metadata.XSource and YSource), and
+ * `secondary` a few samples measured under the new conditions, with
+ * reference values (X and y). The two may have different rows.
+ */
+class DopTemplate extends TransferTemplate {
+  fit(...args) {
+    const run = async function (data) {
+      if (!data || typeof data !== "object" || !("primary" in data) || !("secondary" in data)) {
+        throw new PatworksError(
+          "INVALID_OPTION",
+          "fit() needs { primary, secondary }: the calibration spectra with reference values (primary instrument) and new-condition samples with reference values (secondary).",
+        );
+      }
+      const { primary, secondary } = data;
+      checkDataset(primary, "primary");
+      checkDataset(secondary, "secondary");
+      if (!sameAxis(primary.axis, secondary.axis)) {
+        throw adaptationFail("patworks:adaptation:SourceWidth", `The calibration and new-condition spectra are on different axes (${describeAxis(primary.axis, primary.axisUnit)}; ${describeAxis(secondary.axis, secondary.axisUnit)}).`);
+      }
+      requireFiniteSpectra(primary, "calibration spectra");
+      requireFiniteSpectra(secondary, "new-condition spectra");
+      // No reference values at all is PATworks' missing y / YSource.
+      if (secondary.y.every(Number.isNaN)) throw adaptationFail("patworks:adaptation:MissingResponses", "The new-condition samples (secondary) need reference values.");
+      if (primary.y.every(Number.isNaN)) throw adaptationFail("patworks:adaptation:MissingSourceResponses", "The calibration spectra (primary) need reference values (PATworks' Metadata.YSource).");
+      const o = this.options;
+      let handle;
+      try {
+        handle = xengine().ProjectionTransfer.fitDop(secondary.X, secondary.rows, secondary.cols, secondary.y, primary.X, primary.rows, primary.y, o.numComponents, o.kernelScale ?? NaN);
+      } catch (error) {
+        throw transferError(error, "FIT_FAILED");
+      }
+      const fitted = new FittedTransfer(this, handle, primary, secondary);
+      fitted.standards.count = secondary.rows;
+      return fitted;
+    };
+    return viaExtras(run, this, args);
+  }
+}
+
+Object.assign(TRANSFER_METHODS, {
+  TransferOrthogonalProjection: {
+    factory: "transferOrthogonalProjection()",
+    defaults: { basis: "means", numComponents: null },
+    check: checkTopOptions,
+    fit: (o, primary, secondary) => xengine().ProjectionTransfer.fitTop(secondary.X, primary.X, primary.rows, primary.cols, o.basis, o.numComponents ?? NaN),
+  },
+  CanonicalCorrelationTransfer: {
+    factory: "canonicalCorrelationTransfer()",
+    defaults: { numComponents: 3, numCanonical: null },
+    check: checkCcaOptions,
+    fit: (o, primary, secondary) => xengine().ProjectionTransfer.fitCca(secondary.X, primary.X, primary.rows, primary.cols, o.numComponents, o.numCanonical ?? NaN),
+  },
+  DynamicOrthogonalProjection: {
+    factory: "dynamicOrthogonalProjection()",
+    defaults: { numComponents: 2, kernelScale: null },
+    check: checkDopOptions,
+    Template: DopTemplate,
+  },
+});
+
+/**
+ * Transfer by orthogonal projection (TOP, Andrew and Fearn 2004): the
+ * directions in which the instruments differ, from paired standards,
+ * removed from every spectrum (X (I - P P')); { basis: "means" (the mean
+ * instrument difference, one direction) | "differences" (SVD of the paired
+ * differences primary - secondary), numComponents: null (1 for "means", 2
+ * for "differences") }. details: { xLoadings, singularValues }.
+ */
+export const transferOrthogonalProjection = (options = {}) => new TransferTemplate("TransferOrthogonalProjection", options);
+/**
+ * Dynamic orthogonal projection (DOP, Zeaiter, Roger and Bellon-Maurel
+ * 2006): fit({ primary: calibration (with reference values), secondary:
+ * new-condition samples (with reference values) }); each new sample's
+ * virtual standard is the Gaussian-kernel average (in the response) of the
+ * calibration spectra, and the leading numComponents directions of the
+ * new-minus-virtual differences are removed; { numComponents: 2,
+ * kernelScale: null (Silverman's rule 1.06 sd(y) m^(-1/5); 1 for a constant
+ * response) }. details: { xLoadings, singularValues, virtualStandards,
+ * effectiveKernelScale }.
+ */
+export const dynamicOrthogonalProjection = (options = {}) => new DopTemplate("DynamicOrthogonalProjection", options);
+/**
+ * Canonical correlation transfer (Fan et al. 2008): A principal components
+ * of each instrument's centred standards, correlated; secondary spectra map
+ * to SourceMean + (x - TargetMean) Weights Loadings; { numComponents: 3 (at
+ * most the standards minus one), numCanonical: null (all pairs; Infinity
+ * too) }. details: { canonicalCorrelations, weights, loadings, sourceMean,
+ * targetMean }.
+ */
+export const canonicalCorrelationTransfer = (options = {}) => new TransferTemplate("CanonicalCorrelationTransfer", options);
+
+// --------------------------------------- loading space standardization
+
+const LSS_DEFAULTS = { numComponents: 2, polynomialOrder: 2, referenceTemperature: null, extrapolation: "error", levelTolerance: 0 };
+
+/** One temperature per row (or one number for all, at transform), checked as PATworks' temperatureVector. */
+function temperatureList(value, what) {
+  if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) {
+    throw adaptationFail("patworks:adaptation:MissingTemperature", `${what} needs the temperature of every spectrum: { temperature: [...] } (one per row).`);
+  }
+  const list = typeof value === "number" ? [value] : Array.isArray(value) || ArrayBuffer.isView(value) ? Array.from(value) : null;
+  if (!list || !list.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    throw adaptationFail("patworks:adaptation:InvalidTemperature", `${what}: the temperature must be a finite real numeric vector.`);
+  }
+  return Float64Array.from(list);
+}
+
+class LssTemplate {
+  constructor(options) {
+    const o = adaptationOptions("loadingSpaceStandardization()", options, LSS_DEFAULTS);
+    const what = "loadingSpaceStandardization()";
+    requireWhole(what, "numComponents", o.numComponents, 1);
+    requireWhole(what, "polynomialOrder", o.polynomialOrder, 1);
+    if (o.referenceTemperature !== null && !(typeof o.referenceTemperature === "number" && Number.isFinite(o.referenceTemperature))) {
+      throw adaptationFail("MATLAB:validators:mustBeFinite", `referenceTemperature of ${what} must be null (the median level) or a finite number; got ${shown(o.referenceTemperature)}.`);
+    }
+    if (!["error", "warn", "allow"].includes(o.extrapolation)) throw adaptationFail("MATLAB:validators:mustBeMember", `extrapolation of ${what} must be "error", "warn" or "allow"; got ${shown(o.extrapolation)}.`);
+    if (!(typeof o.levelTolerance === "number" && Number.isFinite(o.levelTolerance) && o.levelTolerance >= 0)) {
+      throw adaptationFail("MATLAB:validators:mustBeNonnegative", `levelTolerance of ${what} must be a finite number of at least 0; got ${shown(o.levelTolerance)}.`);
+    }
+    this.options = Object.freeze(o);
+    Object.freeze(this);
+  }
+
+  describe() {
+    return { op: "LoadingSpaceStandardization", version: 1, ...this.options };
+  }
+
+  /**
+   * Fit on a designed set: `design` (a dataset: the same samples measured at
+   * several temperatures), `sampleIds` (one label per row, strings or
+   * numbers; default design.groups) and `temperature` (one per row). Every
+   * sample must be measured at every level; replicates are averaged.
+   */
+  fit(...args) {
+    const run = async (design, { sampleIds, temperature } = {}) => {
+      checkDataset(design, "fit()");
+      requireFiniteSpectra(design, "designed spectra");
+      const t = temperatureList(temperature, "fit()");
+      if (t.length !== design.rows) throw adaptationFail("patworks:adaptation:TemperatureSize", `The temperature must hold one value per designed spectrum (${design.rows}), not ${t.length}.`);
+      const labels = sampleIds ?? design.groups;
+      if (labels === undefined || labels === null || (Array.isArray(labels) && labels.length === 0)) {
+        throw adaptationFail("patworks:adaptation:MissingSampleIDs", "fit() needs sampleIds (or design.groups): rows with the same label are one sample at several temperatures.");
+      }
+      const coded = adaptationLabelCodes(labels, design.rows, "sampleIds", "patworks:adaptation:InvalidSampleIDs", true);
+      if (!coded.codes) throw adaptationFail("patworks:adaptation:SampleIDsSize", `sampleIds must hold one label per designed spectrum (${design.rows}), not ${coded.size}.`);
+      const o = this.options;
+      const handle = adaptationCall(
+        () => xengine().LssModel.fit(design.X, design.rows, design.cols, coded.codes, t, o.numComponents, o.polynomialOrder, o.referenceTemperature ?? NaN, o.extrapolation, o.levelTolerance),
+        "FIT_FAILED",
+      );
+      return new FittedLss(this, handle, design, Array.from(labels), Array.from(t));
+    };
+    return viaExtras(run, this, args);
+  }
+}
+
+class FittedLss {
+  #handle;
+
+  constructor(template, handle, design, sampleIds, temperature) {
+    this.#handle = handle;
+    this.options = template.options;
+    this.axis = Float64Array.from(design.axis);
+    this.axisUnit = design.axisUnit;
+    const d = JSON.parse(handle.details);
+    Object.assign(this, d);
+    this.design = { name: datasetName(design), ids: design.ids.slice(), sampleIds, temperature, ...(design.source?.sha256 ? { sha256: design.source.sha256 } : {}) };
+  }
+
+  #live() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted loading space standardization was disposed.");
+    return this.#handle;
+  }
+
+  /** The p x A loadings at a temperature, as a list of rows. */
+  loadingsAt(temperature) {
+    const handle = this.#live();
+    return rowList(Float64Array.from(handle.loadings(temperature)), this.axis.length, this.options.numComponents);
+  }
+
+  /** { data (spectra at the reference temperature, same rows), warnings }. */
+  async standardize(input, { temperature } = {}) {
+    const handle = this.#live();
+    const s = spectraOf(input, "transform()");
+    if (s.dataset && !sameAxis(s.axis, this.axis)) {
+      throw adaptationFail("patworks:estimator:FeatureMismatch", `The standardization was fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(s.axis, s.axisUnit)}.`);
+    }
+    if (s.cols !== this.axis.length) throw adaptationFail("patworks:estimator:FeatureMismatch", `Expected ${this.axis.length} variables, received ${s.cols}.`);
+    const t = temperatureList(temperature, "transform()");
+    if (!s.X.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "transform(): the spectra must be finite.");
+    const out = adaptationCall(() => handle.transform(s.X, s.rows, t), "TRANSFORM_FAILED");
+    try {
+      return { data: likeInput(s, Float64Array.from(out.X), s.cols), warnings: Array.from(out.warnings) };
+    } finally {
+      out.free();
+    }
+  }
+
+  /** Spectra measured at `temperature` (one per row, or one number) converted to the reference temperature. */
+  async transform(input, options = {}) {
+    return (await this.standardize(input, options)).data;
+  }
+
+  /** Options, the designed set (ids, sample labels, temperatures) and the axis, for a recipe. */
+  describe() {
+    const axis = this.axis;
+    return {
+      op: "LoadingSpaceStandardization",
+      version: 1,
+      ...this.options,
+      design: { ...this.design, ids: this.design.ids.slice(), sampleIds: this.design.sampleIds.slice(), temperature: this.design.temperature.slice() },
+      axis: { count: axis.length, first: axis[0], last: axis[axis.length - 1], unit: this.axisUnit, values: Array.from(axis) },
+    };
+  }
+
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/**
+ * Loading space standardization (LSS; Chen, Morris and Martin 2005):
+ * spectra measured at any temperature in a designed range converted to the
+ * spectrum at a reference temperature. fit(design, { sampleIds, temperature
+ * }); fitted.transform(data, { temperature }); options { numComponents: 2,
+ * polynomialOrder: 2, referenceTemperature: null (median designed level),
+ * extrapolation: "error" | "warn" | "allow", levelTolerance: 0 }. The
+ * temperature may be any measured continuous variable.
+ */
+export const loadingSpaceStandardization = (options = {}) => new LssTemplate(options);
+
+// ------------------------------------------------------ registration
+
+/** The dataset's axis and units as registration needs them (PATworks: XAxis and XAxisUnits). */
+function registrationContext(dataset, what) {
+  checkDataset(dataset, what);
+  if (typeof dataset.axisUnit !== "string" || dataset.axisUnit.trim() === "") {
+    throw adaptationFail("patworks:adaptation:RegistrationUnits", `${what}: registration needs the axis units (dataset.axisUnit), e.g. "nm".`);
+  }
+  requireFiniteSpectra(dataset, what);
+}
+
+function checkRegisteredAxis(fitted, dataset, what) {
+  registrationContext(dataset, what);
+  if (!sameAxis(dataset.axis, fitted.axis)) throw adaptationFail("patworks:adaptation:RegistrationAxis", "Prediction coordinates must equal the fitted axis.");
+  if (dataset.axisUnit !== fitted.axisUnit) throw adaptationFail("patworks:adaptation:RegistrationUnits", `Prediction axis units changed (${shown(fitted.axisUnit)} at fit, ${shown(dataset.axisUnit)} here).`);
+}
+
+function referenceOption(value, what) {
+  if (value === null) return new Float64Array(0);
+  if (!(Array.isArray(value) || ArrayBuffer.isView(value)) || !Array.from(value).every((v) => typeof v === "number" && Number.isFinite(v)) || value.length === 0) {
+    throw adaptationFail("MATLAB:validators:mustBeFinite", `reference of ${what} must be null (the mean calibration spectrum) or a list of finite numbers, one per variable.`);
+  }
+  return Float64Array.from(value);
+}
+
+const REGISTRATION_DEFAULTS = { maxShift: 1, reference: null, searchPoints: 21, shiftTolerance: 1e-5 };
+
+class RegistrationTemplate {
+  constructor(options) {
+    const what = "spectralRegistration()";
+    const o = adaptationOptions(what, options, REGISTRATION_DEFAULTS);
+    if (!positiveFinite(o.maxShift)) throw adaptationFail("MATLAB:validators:mustBePositive", `maxShift of ${what} must be a positive finite number; got ${shown(o.maxShift)}.`);
+    if (!adaptationWhole(o.searchPoints, 3)) throw adaptationFail("MATLAB:validators:mustBeGreaterThanOrEqual", `searchPoints of ${what} must be a whole number of at least 3; got ${shown(o.searchPoints)}.`);
+    if (!positiveFinite(o.shiftTolerance)) throw adaptationFail("MATLAB:validators:mustBePositive", `shiftTolerance of ${what} must be a positive finite number; got ${shown(o.shiftTolerance)}.`);
+    referenceOption(o.reference, what);
+    this.options = Object.freeze({ ...o, reference: o.reference === null ? null : Object.freeze(Array.from(o.reference)) });
+    Object.freeze(this);
+  }
+
+  describe() {
+    return { op: "SpectralRegistration", version: 1, ...this.options, reference: this.options.reference?.slice() ?? null };
+  }
+
+  /** Fit on calibration spectra (a dataset with axis units): the reference is their mean unless given. */
+  fit(...args) {
+    const run = async (dataset) => {
+      registrationContext(dataset, "fit()");
+      const o = this.options;
+      const handle = adaptationCall(
+        () => xengine().RegistrationModel.fit(dataset.X, dataset.rows, dataset.cols, dataset.axis, o.maxShift, referenceOption(o.reference, "spectralRegistration()"), o.searchPoints, o.shiftTolerance),
+        "FIT_FAILED",
+      );
+      return new FittedRegistration(this, handle, dataset, "SpectralRegistration");
+    };
+    return viaExtras(run, this, args);
+  }
+}
+
+class FittedRegistration {
+  #handle;
+
+  constructor(template, handle, dataset, op, names) {
+    this.#handle = handle;
+    this.op = op;
+    this.options = template.options;
+    this.axis = Float64Array.from(dataset.axis);
+    this.axisUnit = dataset.axisUnit;
+    this.outputAxis = Float64Array.from(handle.outputAxis);
+    this.referenceSpectrum = Float64Array.from(handle.referenceSpectrum);
+    if (names) {
+      this.anchorNames = names;
+      this.referencePositions = Array.from(handle.referencePositions);
+    }
+  }
+
+  #live() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted registration was disposed.");
+    return this.#handle;
+  }
+
+  #run(dataset, strict) {
+    const handle = this.#live();
+    checkRegisteredAxis(this, dataset, strict ? "transform()" : "register()");
+    const out = adaptationCall(() => (this.anchorNames ? handle.register(dataset.X, dataset.rows, strict) : handle.register(dataset.X, dataset.rows)), "TRANSFORM_FAILED");
+    try {
+      return { data: new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(out.X) }), details: JSON.parse(out.json) };
+    } finally {
+      out.free();
+    }
+  }
+
+  /** Aligned spectra on outputAxis (MaxShift cropped at each end). */
+  async transform(dataset) {
+    return this.#run(dataset, true).data;
+  }
+
+  /**
+   * Aligned spectra and per-spectrum diagnostics: SpectralRegistration gives
+   * { data, shifts, objective, atBoundary, outputAxis, axisUnit };
+   * PiecewiseSpectralRegistration gives { data (NaN rows for unresolved
+   * anchors), anchorNames, referencePositions, observedPositions,
+   * displacements, anchorStatus, candidatePositions, validRows, outputAxis,
+   * axisUnit }, rows as lists in the dataset's row order.
+   */
+  async register(dataset) {
+    const { data, details } = this.#run(dataset, false);
+    const common = { ids: dataset.ids.slice(), outputAxis: Float64Array.from(this.outputAxis), axisUnit: this.axisUnit };
+    if (!this.anchorNames) return { data, shifts: details.shifts, objective: details.objective, atBoundary: details.atBoundary, ...common };
+    const na = this.anchorNames.length;
+    const observed = details.positions.map((row) => row.map(nanOf));
+    const status = rowList(details.status, dataset.rows, na);
+    return {
+      data,
+      anchorNames: this.anchorNames.slice(),
+      referencePositions: this.referencePositions.slice(),
+      observedPositions: observed,
+      displacements: observed.map((row) => row.map((v, k) => v - this.referencePositions[k])),
+      anchorStatus: status,
+      candidatePositions: rowList(details.candidates, dataset.rows, na),
+      validRows: status.map((row) => row.every((s) => s === "matched")),
+      ...common,
+    };
+  }
+
+  describe() {
+    const axis = this.axis;
+    return {
+      op: this.op,
+      version: 1,
+      ...this.options,
+      reference: this.options.reference?.slice() ?? null,
+      axis: { count: axis.length, first: axis[0], last: axis[axis.length - 1], unit: this.axisUnit, values: Array.from(axis) },
+    };
+  }
+
+  dispose() {
+    this.#handle?.free();
+    this.#handle = null;
+  }
+}
+
+/**
+ * Constant axis shift of each spectrum against a reference
+ * (patworks.adaptation.SpectralRegistration): fit(calibration) takes the mean
+ * spectrum as reference; transform(data) finds the shift within ±maxShift
+ * axis units that best matches it (grid of searchPoints shifts, then
+ * fminbnd) and resamples, dropping maxShift at each end of the axis;
+ * register(data) adds the shifts. { maxShift: 1, reference: null,
+ * searchPoints: 21, shiftTolerance: 1e-5 }. Needs dataset.axisUnit.
+ */
+export const spectralRegistration = (options = {}) => new RegistrationTemplate(options);
+
+const PIECEWISE_DEFAULTS = { anchorWindows: null, maxShift: 1, polarity: "max", minProminence: 0, anchorNames: null, reference: null };
+
+/** A scalar or one value per anchor (PATworks' perAnchor). */
+function perAnchor(value, count, check, what) {
+  const list = Array.isArray(value) ? value.slice() : [value];
+  if (list.length === 1) return Array(count).fill(list[0]).map((v) => check(v));
+  if (list.length !== count) throw adaptationFail("patworks:adaptation:AnchorSettings", `${what}: supply a scalar or one value per anchor (${count}).`);
+  return list.map((v) => check(v));
+}
+
+class PiecewiseRegistrationTemplate {
+  constructor(options) {
+    const what = "piecewiseSpectralRegistration()";
+    const o = adaptationOptions(what, options, PIECEWISE_DEFAULTS);
+    const windows = o.anchorWindows;
+    const pairs = Array.isArray(windows) && windows.every((w) => Array.isArray(w) && w.length === 2 && w.every((v) => typeof v === "number" && Number.isFinite(v)));
+    if (!pairs || windows.length < 2 || windows.some((w) => w[0] >= w[1]) || windows.some((w, k) => k > 0 && w[0] <= windows[k - 1][1])) {
+      throw adaptationFail("patworks:adaptation:AnchorWindows", "anchorWindows: supply at least two disjoint [low, high] anchor windows in increasing physical order.");
+    }
+    const n = windows.length;
+    const names = o.anchorNames ?? Array.from({ length: n }, (_, k) => `Anchor ${k + 1}`);
+    if (!Array.isArray(names) || names.length !== n || !names.every((s) => typeof s === "string" && s.trim() !== "") || new Set(names).size !== n) {
+      throw adaptationFail("patworks:adaptation:AnchorNames", "anchorNames: supply one distinct name per anchor window.");
+    }
+    if (!positiveFinite(o.maxShift)) throw adaptationFail("MATLAB:validators:mustBePositive", `maxShift of ${what} must be a positive finite number; got ${shown(o.maxShift)}.`);
+    const polarity = perAnchor(o.polarity, n, (v) => {
+      if (v !== "max" && v !== "min") throw adaptationFail("MATLAB:validators:mustBeMember", `polarity must be "max" or "min"; got ${shown(v)}.`);
+      return v;
+    }, "polarity");
+    const minProminence = perAnchor(o.minProminence, n, (v) => {
+      if (!(typeof v === "number" && Number.isFinite(v) && v >= 0)) throw adaptationFail("MATLAB:validators:mustBeNonnegative", `minProminence must be a finite number of at least 0; got ${shown(v)}.`);
+      return v;
+    }, "minProminence");
+    referenceOption(o.reference, what);
+    this.options = Object.freeze({
+      anchorWindows: Object.freeze(windows.map((w) => Object.freeze(w.slice()))),
+      maxShift: o.maxShift,
+      polarity: Object.freeze(polarity),
+      minProminence: Object.freeze(minProminence),
+      anchorNames: Object.freeze(names.slice()),
+      reference: o.reference === null ? null : Object.freeze(Array.from(o.reference)),
+    });
+    Object.freeze(this);
+  }
+
+  describe() {
+    const o = this.options;
+    return { op: "PiecewiseSpectralRegistration", version: 1, ...o, anchorWindows: o.anchorWindows.map((w) => w.slice()), polarity: o.polarity.slice(), minProminence: o.minProminence.slice(), anchorNames: o.anchorNames.slice(), reference: o.reference?.slice() ?? null };
+  }
+
+  /** Fit on calibration spectra: locate the anchor peaks of their mean (or of `reference`). */
+  fit(...args) {
+    const run = async (dataset) => {
+      registrationContext(dataset, "fit()");
+      const o = this.options;
+      const handle = adaptationCall(
+        () =>
+          xengine().PiecewiseRegistrationModel.fit(
+            dataset.X, dataset.rows, dataset.cols, dataset.axis, Float64Array.from(o.anchorWindows.flat()), o.maxShift,
+            JSON.stringify(o.polarity), Float64Array.from(o.minProminence), referenceOption(o.reference, "piecewiseSpectralRegistration()"), JSON.stringify(o.anchorNames),
+          ),
+        "FIT_FAILED",
+      );
+      return new FittedRegistration(this, handle, dataset, "PiecewiseSpectralRegistration", o.anchorNames.slice());
+    };
+    return viaExtras(run, this, args);
+  }
+}
+
+/**
+ * Peak-anchored registration whose shift varies along the axis
+ * (patworks.adaptation.PiecewiseSpectralRegistration): one peak (or dip)
+ * per anchor window, found within ±maxShift of its reference position; the
+ * displacement is interpolated linearly between anchors (constant beyond the
+ * outer ones). transform(data) refuses a spectrum with a missing or
+ * ambiguous anchor (UNRESOLVED_ANCHOR); register(data) gives NaN rows and the
+ * anchor statuses instead. { anchorWindows: [[low, high], ...] (required, at
+ * least two, disjoint, increasing), maxShift: 1, polarity: "max" | "min" (or
+ * one per window), minProminence: 0 (or one per window), anchorNames,
+ * reference: null }.
+ */
+export const piecewiseSpectralRegistration = (options = {}) => new PiecewiseRegistrationTemplate(options);
+
+// ----------------------------------- metadata functions (JavaScript only)
+
+const METADATA_HELPERS = { subtractReference: "reference", divideByReference: "reference", scaleByFactor: "factor", addOffset: "offset" };
+const helperFunction = (name) => ({ subtractReference, divideByReference, scaleByFactor, addOffset })[name];
+
+/** PATworks' metadataNames: a name or a list of unique MATLAB field names, not X or y. */
+function metadataNameList(value) {
+  const fail = (message) => adaptationFail("patworks:adaptation:MetadataNames", message);
+  const list = value === undefined || value === null ? [] : typeof value === "string" ? [value] : Array.isArray(value) ? value.slice() : null;
+  if (!list || !list.every((v) => typeof v === "string")) throw fail("metadataFields must be a name or a list of names.");
+  if (!list.every((v) => /^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(v))) throw fail("Metadata names must be valid nonempty MATLAB structure field names.");
+  if (new Set(list).size !== list.length) throw fail("Metadata names must be unique.");
+  if (list.some((v) => v === "X" || v === "y")) throw fail("X and y are reserved and cannot be requested as metadata.");
+  return list;
+}
+
+/** PATworks' resolveFunction: the call convention, checked without calling the function. */
+function resolveMetadataFunction(func, names) {
+  let helper = null;
+  if (typeof func === "string") {
+    const short = func.replace(/^patworks\.adaptation\./, "");
+    if (!Object.hasOwn(METADATA_HELPERS, short)) throw adaptationFail("patworks:adaptation:InvalidFunction", `func must be a JavaScript function or a helper name (${Object.keys(METADATA_HELPERS).join(", ")}); got ${shown(func)}.`);
+    helper = short;
+  } else if (typeof func === "function") {
+    helper = Object.keys(METADATA_HELPERS).find((name) => helperFunction(name) === func) ?? null;
+  } else {
+    throw adaptationFail("patworks:adaptation:InvalidFunction", "func must be a JavaScript function (matrix, metadata) => matrix, or a helper name.");
+  }
+  if (helper) {
+    const key = METADATA_HELPERS[helper];
+    if (names.length !== 1 || names[0] !== key) throw adaptationFail("patworks:adaptation:FunctionSignature", `${helper} requires exactly the declared metadata name ${key}.`);
+    return { style: "builtin", key, call: helperFunction(helper), name: helper };
+  }
+  // fn.length counts the parameters before a default or rest one: 0 is
+  // taken as variadic (PATworks' varargin), 1 as (X), 2 as (X, metadata).
+  const count = func.length;
+  if (count === 1 && names.length === 0) return { style: "one", call: func };
+  if (count === 2) return { style: "struct", call: func };
+  if (count === 0) return { style: names.length === 0 ? "one" : "struct", call: func };
+  throw adaptationFail("patworks:adaptation:FunctionSignature", "A custom func must accept (matrix, metadata), or only the matrix when metadataFields is empty.");
+}
+
+/** PATworks' applyFunction: only the declared fields of `metadata` reach the function. */
+function applyMetadataFunction(config, names, X, metadata) {
+  const selected = {};
+  for (const name of names) if (metadata && Object.hasOwn(metadata, name)) selected[name] = metadata[name];
+  if (config.style === "builtin") {
+    if (!Object.hasOwn(selected, config.key)) throw adaptationFail("patworks:adaptation:MissingMetadata", `The requested metadata field ${config.key} was not supplied.`);
+    return config.call(X, selected[config.key]);
+  }
+  return config.style === "one" ? config.call(X) : config.call(X, selected);
+}
+
+/** The value a metadata function received: a copy of the dataset, or { X, rows, cols }. */
+function metadataInput(s) {
+  return s.dataset ? new Dataset({ ...s.dataset, X: Float64Array.from(s.X) }) : { X: Float64Array.from(s.X), rows: s.rows, cols: s.cols };
+}
+
+/** A function's result as { X, rows, cols } (a Dataset, { X, rows, cols } or a list of rows), or null when it is not a numeric matrix. */
+function metadataOutput(value) {
+  try {
+    if (value instanceof Dataset) return { X: value.X, rows: value.rows, cols: value.cols, dataset: value };
+    if (value && typeof value === "object" && !Array.isArray(value) && "X" in value) {
+      const { X, rows, cols } = plainMatrix(value, "the function's result");
+      return { X, rows, cols };
+    }
+    if (Array.isArray(value)) {
+      const s = spectraOf(value, "the function's result");
+      return { X: s.X, rows: s.rows, cols: s.cols };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+class MetadataFunctionTemplate {
+  constructor({ func, metadataFields = [], validate = true, ...rest } = {}) {
+    if (Object.keys(rest).length) throw new PatworksError("INVALID_OPTION", `"${Object.keys(rest)[0]}" is not an option of metadataFunction() (func, metadataFields, validate).`);
+    if (typeof validate !== "boolean") throw adaptationFail("MATLAB:validators:mustBeA", "validate must be true or false.");
+    this.func = func;
+    this.metadataFields = metadataFields;
+    this.validate = validate;
+    Object.freeze(this);
+  }
+
+  /** Nothing is learned and func is not called: checks the names and the call convention (and with validate, the input). */
+  fit(input) {
+    const names = metadataNameList(this.metadataFields);
+    const config = resolveMetadataFunction(this.func, names);
+    let width = 0;
+    if (this.validate) {
+      const s = spectraOf(input, "fit()");
+      if (!s.X.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "fit(): the spectra must be finite.");
+      width = s.cols;
+    }
+    return new FittedMetadataFunction(this, names, config, width);
+  }
+
+  /** fit(input) then transform(input, { metadata }). */
+  fitTransform(input, options = {}) {
+    return this.fit(input).transform(input, options);
+  }
+
+  describe() {
+    return { op: "MetadataFunctionTransformer", version: 1, func: typeof this.func === "string" ? this.func : (this.func?.name ?? "anonymous"), metadataFields: metadataNameList(this.metadataFields), validate: this.validate };
+  }
+}
+
+class FittedMetadataFunction {
+  #config;
+
+  constructor(template, names, config, width) {
+    this.#config = config;
+    this.func = template.func;
+    this.metadataFields = Object.freeze(names.slice());
+    this.validate = template.validate;
+    this.numFeaturesIn = width;
+    Object.freeze(this);
+  }
+
+  /**
+   * Call the function on `input` with the declared fields of `metadata`;
+   * returns its result as a dataset when the input was one and the columns
+   * are kept, else { X, rows, cols }. With validate false the input reaches
+   * the function unchanged and its result is returned as it is.
+   */
+  transform(input, { metadata = {} } = {}) {
+    if (metadata === null || typeof metadata !== "object") throw new PatworksError("INVALID_OPTION", "metadata must be an object of named values.");
+    if (!this.validate) return applyMetadataFunction(this.#config, this.metadataFields, input, metadata);
+    const s = spectraOf(input, "transform()");
+    if (s.cols !== this.numFeaturesIn) throw adaptationFail("patworks:estimator:FeatureMismatch", `Expected ${this.numFeaturesIn} variables, received ${s.cols}.`);
+    if (!s.X.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "transform(): the spectra must be finite.");
+    const result = applyMetadataFunction(this.#config, this.metadataFields, metadataInput(s), metadata);
+    const out = metadataOutput(result);
+    if (!out) return result;
+    if (s.dataset && out.rows === s.rows && out.cols === s.cols) return new Dataset({ ...s.dataset, X: Float64Array.from(out.X) });
+    return { X: Float64Array.from(out.X), rows: out.rows, cols: out.cols };
+  }
+
+  describe() {
+    return { op: "MetadataFunctionTransformer", version: 1, func: typeof this.func === "string" ? this.func : (this.func?.name ?? "anonymous"), metadataFields: this.metadataFields.slice(), validate: this.validate };
+  }
+}
+
+/**
+ * Your own function as a step whose values are passed per call
+ * (patworks.adaptation.MetadataFunctionTransformer): { func: (matrix,
+ * metadata) => matrix, or (matrix) => matrix without metadataFields, or a
+ * helper name "subtractReference" | "divideByReference" (field "reference"),
+ * "scaleByFactor" ("factor"), "addOffset" ("offset") or the pw function
+ * itself; metadataFields: names of the fields of transform's `metadata`
+ * passed to func (no others, X and y reserved); validate: true }. The
+ * function gets a dataset (or { X, rows, cols }) copy and returns a dataset,
+ * { X, rows, cols } or a list of rows. Nothing is evaluated from text.
+ */
+export const metadataFunction = (options = {}) => new MetadataFunctionTemplate(options);
+
+/**
+ * Run a metadata function once as metadataFunction() would, every field of
+ * `metadata` passed, and check its result: a finite numeric matrix with the
+ * rows of `input` (and its columns, unless preserveFeatures is false);
+ * OUTPUT_CONTRACT otherwise (patworks.adaptation.checkMetadataFunction).
+ * Returns the result as transform() does.
+ */
+export function checkMetadataFunction(func, input, { metadata = {}, preserveFeatures = true, ...rest } = {}) {
+  if (Object.keys(rest).length) throw new PatworksError("INVALID_OPTION", `"${Object.keys(rest)[0]}" is not an option of checkMetadataFunction() (metadata, preserveFeatures).`);
+  if (typeof preserveFeatures !== "boolean") throw adaptationFail("MATLAB:validators:mustBeA", "preserveFeatures must be true or false.");
+  if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) throw new PatworksError("INVALID_OPTION", "metadata must be an object of named values.");
+  const s = spectraOf(input, "checkMetadataFunction()");
+  const template = new MetadataFunctionTemplate({ func, metadataFields: Object.keys(metadata) });
+  const fitted = template.fit(input);
+  const result = applyMetadataFunction(resolveMetadataFunction(func, fitted.metadataFields), fitted.metadataFields, metadataInput(s), metadata);
+  const out = metadataOutput(result);
+  if (!out || out.rows === 0 || out.cols === 0 || !Array.from(out.X).every((v) => typeof v === "number" && Number.isFinite(v))) {
+    throw adaptationFail("patworks:adaptation:OutputContract", "The function must return a finite real numeric two-dimensional array.");
+  }
+  if (out.rows !== s.rows) throw adaptationFail("patworks:adaptation:OutputContract", "The function must preserve the input sample count.");
+  if (preserveFeatures && out.cols !== s.cols) throw adaptationFail("patworks:adaptation:OutputContract", "The function must preserve the input feature count.");
+  if (s.dataset && out.cols === s.cols) return new Dataset({ ...s.dataset, X: Float64Array.from(out.X) });
+  return { X: Float64Array.from(out.X), rows: out.rows, cols: out.cols };
+}
+
+// ------------------------------------------------------------ variogram
+
+const VARIOGRAM_DEFAULTS = { maxLag: null, relative: true, mass: null, nuggetLags: 5, spacing: 1, numIncrements: 1 };
+
+/**
+ * The process variogram of a series measured at equal intervals and Gy's
+ * sampling-error variances (patworks.monitoring.variogram): `series` is a
+ * list of numbers (one series) or a list of rows (one series per column,
+ * rows in process order). Options { maxLag: null (floor(N/2)), relative:
+ * true, mass: null (equal), nuggetLags: 5, spacing: 1, numIncrements: 1 }.
+ * Returns { lag, distance, V, numPairs, nugget, nuggetTruncated, sill,
+ * range, systematic, stratified, random, lotMean, heterogeneity, ... }: one
+ * series gives lists and numbers, several give lists of rows and one value
+ * per series.
+ */
+export function variogram(...args) {
+  const run = async (series, options = {}) => {
+    const o = adaptationOptions("variogram()", options, VARIOGRAM_DEFAULTS);
+    const what = "variogram()";
+    let rows;
+    let cols;
+    let data;
+    let vector = false;
+    if (Array.isArray(series) || ArrayBuffer.isView(series)) {
+      const list = Array.from(series);
+      if (list.every((v) => typeof v === "number")) {
+        vector = true;
+        rows = list.length;
+        cols = 1;
+        data = Float64Array.from(list);
+      } else if (list.every((r) => Array.isArray(r) || ArrayBuffer.isView(r)) && list.every((r) => Array.from(r).every((v) => typeof v === "number"))) {
+        rows = list.length;
+        cols = list[0]?.length ?? 0;
+        if (list.some((r) => r.length !== cols) || list.some((r) => Array.from(r).some((v) => Array.isArray(v)))) throw adaptationFail("patworks:monitoring:VariogramInput", "The series must be a vector or a matrix with one series per column.");
+        data = Float64Array.from(list.flatMap((r) => Array.from(r)));
+        // A single row is a series, as in MATLAB.
+        if (rows === 1) {
+          vector = true;
+          rows = cols;
+          cols = 1;
+        }
+      } else {
+        throw adaptationFail("patworks:monitoring:VariogramInput", "The series must be a list of numbers or a list of rows of numbers (one series per column).");
+      }
+    } else {
+      throw adaptationFail("patworks:monitoring:VariogramInput", "The series must be a list of numbers or a list of rows of numbers (one series per column).");
+    }
+    if (!data.length) throw adaptationFail("MATLAB:validators:mustBeNonempty", "The series must not be empty.");
+    if (!data.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "The series must be finite.");
+    if (o.maxLag !== null) requireWhole(what, "maxLag", o.maxLag, 1);
+    requireBoolean(what, "relative", o.relative);
+    requireWhole(what, "nuggetLags", o.nuggetLags, 2);
+    if (!positiveFinite(o.spacing)) throw adaptationFail("MATLAB:validators:mustBePositive", `spacing of ${what} must be a positive finite number.`);
+    requireWhole(what, "numIncrements", o.numIncrements, 1);
+    let mass = new Float64Array(0);
+    if (o.mass !== null) {
+      const list = Array.isArray(o.mass) || ArrayBuffer.isView(o.mass) ? Array.from(o.mass) : [o.mass];
+      if (!list.every((v) => positiveFinite(v))) throw adaptationFail("MATLAB:validators:mustBePositive", "mass must hold positive finite numbers.");
+      if (list.length !== rows) throw adaptationFail("patworks:monitoring:VariogramMass", `Mass must hold one positive value per increment (${rows}).`);
+      mass = Float64Array.from(list);
+    }
+    const json = adaptationCall(() => xengine().variogram(data, rows, cols, o.maxLag ?? NaN, o.relative, mass, o.nuggetLags, o.spacing, o.numIncrements), "MONITORING_FAILED");
+    const r = JSON.parse(json);
+    const column = (m) => (vector ? m.map((row) => row[0]) : m);
+    const scalar = (list) => (vector ? nanOf(list[0]) : list.map(nanOf));
+    return {
+      lag: r.lag,
+      distance: r.lag.map((j) => j * o.spacing),
+      V: column(r.V),
+      numPairs: r.numPairs,
+      nugget: scalar(r.nugget),
+      nuggetTruncated: vector ? r.nuggetTruncated[0] : r.nuggetTruncated,
+      sill: scalar(r.sill),
+      range: scalar(r.range),
+      systematic: column(r.systematic),
+      stratified: column(r.stratified),
+      random: scalar(r.random),
+      lotMean: scalar(r.lotMean),
+      heterogeneity: column(r.heterogeneity),
+      relative: o.relative,
+      nuggetLags: r.nuggetLags,
+      spacing: o.spacing,
+      numIncrements: o.numIncrements,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ------------------------------------------------------- kernel two-sample
+
+const KERNEL_TEST_DEFAULTS = { referenceSpecimenIds: null, newSpecimenIds: null, kernelScale: null, numPermutations: 0, seed: 2300, maxKernelBytes: 256 * 1024 * 1024 };
+
+/**
+ * Do two sets of spectra come from the same distribution
+ * (patworks.monitoring.kernelTwoSampleTest)? The unbiased squared maximum
+ * mean discrepancy with a Gaussian kernel, and with numPermutations a
+ * permutation p-value. `reference` and `incoming`: datasets, { X, rows,
+ * cols }, lists of rows, or lists of numbers (one variable). Options {
+ * referenceSpecimenIds, newSpecimenIds (both or neither: replicate scans are
+ * averaged per specimen), kernelScale: null (pooled median distance),
+ * numPermutations: 0, seed: 2300, maxKernelBytes: 256 MiB }. The subsets of
+ * the permutations are drawn from MATLAB's mt19937ar stream, but not by
+ * MATLAB's randperm: p-values match PATworks' in distribution, not draw for
+ * draw.
+ */
+export function kernelTwoSampleTest(...args) {
+  const run = async (reference, incoming, options = {}) => {
+    const o = adaptationOptions("kernelTwoSampleTest()", options, KERNEL_TEST_DEFAULTS);
+    const what = "kernelTwoSampleTest()";
+    const a = spectraOf(reference, "reference");
+    const b = spectraOf(incoming, "incoming");
+    if (a.cols !== b.cols) throw adaptationFail("patworks:monitoring:KernelWidth", "Both matrices must contain the same features.");
+    let scale = o.kernelScale;
+    if (Array.isArray(scale) || ArrayBuffer.isView(scale)) {
+      if (scale.length !== 1) throw adaptationFail("patworks:monitoring:KernelBandwidth", "Supply one positive kernel bandwidth.");
+      scale = scale[0];
+    }
+    if (scale !== null && !positiveFinite(scale)) throw adaptationFail("MATLAB:validators:mustBePositive", `kernelScale of ${what} must be null or a positive finite number; got ${shown(scale)}.`);
+    requireWhole(what, "numPermutations", o.numPermutations, 0);
+    if (!adaptationWhole(o.seed, 0) || o.seed > 4294967295) throw adaptationFail("MATLAB:validators:mustBeLessThanOrEqual", `seed of ${what} must be a whole number from 0 to 4294967295; got ${shown(o.seed)}.`);
+    requireWhole(what, "maxKernelBytes", o.maxKernelBytes, 1);
+    const useIds = o.referenceSpecimenIds !== null;
+    if (useIds !== (o.newSpecimenIds !== null)) throw adaptationFail("patworks:monitoring:KernelSpecimens", "Supply specimen identifiers for both populations.");
+    let groups = [new Uint32Array(0), new Uint32Array(0)];
+    let ids = [[], []];
+    let counts = [Array(a.rows).fill(1), Array(b.rows).fill(1)];
+    if (useIds) {
+      const coded = [
+        [o.referenceSpecimenIds, a.rows],
+        [o.newSpecimenIds, b.rows],
+      ].map(([labels, rows]) => {
+        const c = adaptationLabelCodes(labels, rows, "specimen IDs", "patworks:monitoring:KernelSpecimens");
+        if (!c.codes) throw adaptationFail("patworks:monitoring:KernelSpecimens", `Supply one specimen ID per row (${rows} rows, ${c.size} IDs).`);
+        return c;
+      });
+      const shared = coded[0].distinct.map(String).filter((id) => coded[1].distinct.map(String).includes(id));
+      if (shared.length) throw adaptationFail("patworks:monitoring:KernelSpecimens", `A specimen occurs in both populations (${shared.slice(0, 5).join(", ")}).`);
+      groups = coded.map((c) => c.codes);
+      ids = coded.map((c) => c.distinct.map(String));
+      counts = coded.map((c) => c.counts);
+    }
+    if (!a.X.every(Number.isFinite) || !b.X.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "The spectra must be finite.");
+    const json = adaptationCall(
+      () => xengine().kernelTwoSampleTest(a.X, a.rows, b.X, b.rows, a.cols, useIds, groups[0], groups[1], o.numPermutations, scale ?? NaN, o.seed, o.maxKernelBytes),
+      "MONITORING_FAILED",
+    );
+    const r = JSON.parse(json);
+    const permuted = o.numPermutations > 0;
+    return {
+      mmd2: r.mmd2,
+      pValue: permuted ? r.pValue : null,
+      extremeCount: permuted ? r.extremeCount : null,
+      kernel: "Gaussian",
+      bandwidth: r.bandwidth,
+      kernelScale: r.bandwidth,
+      bandwidthMethod: r.bandwidthMethod,
+      bandwidthUnits: "Euclidean distance in input feature units",
+      unit: useIds ? "specimen" : "row",
+      referenceUnits: r.referenceUnits,
+      newUnits: r.newUnits,
+      referenceScans: a.rows,
+      newScans: b.rows,
+      referenceSpecimenIds: ids[0],
+      newSpecimenIds: ids[1],
+      referenceScanCounts: counts[0],
+      newScanCounts: counts[1],
+      nullStatistics: r.nullStatistics,
+      numPermutations: o.numPermutations,
+      seed: o.seed,
+      estimatedPairwiseBytes: r.estimatedPairwiseBytes,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ------------------------------------------------------ net analyte signal
+
+/**
+ * A net analyte signal detector (patworks.detection.fitNetAnalyteSignal):
+ * the mean of the `reference` spectra (containing the analyte) with
+ * everything the uncentred `background` (blank) spectra can explain
+ * removed; signal 1 for the mean reference. Options { evaluationBlanks
+ * (blanks kept apart, for the blank RMS and SignalToError),
+ * numBackgroundComponents: null (the numerical rank of the blanks) }.
+ * Inputs: datasets (their axis is recorded and checked when applying),
+ * { X, rows, cols } or lists of rows. Returns the model as plain data
+ * (kind "NetAnalyteSignal", version 1), to keep in a recipe.
+ */
+export function fitNetAnalyteSignal(...args) {
+  const run = async (reference, background, options = {}) => {
+    const o = adaptationOptions("fitNetAnalyteSignal()", options, { evaluationBlanks: null, numBackgroundComponents: null });
+    const r = spectraOf(reference, "reference");
+    const b = spectraOf(background, "background");
+    if (b.cols !== r.cols) throw adaptationFail("patworks:detection:NASWidth", "Reference and background spectra must share a spectral grid.");
+    if (r.axis && b.axis && !sameAxis(r.axis, b.axis)) throw adaptationFail("patworks:io:FeatureAxis", "The reference and background spectra are on different axes.");
+    let blanks = { X: new Float64Array(0), rows: 0 };
+    if (o.evaluationBlanks !== null) {
+      blanks = spectraOf(o.evaluationBlanks, "evaluationBlanks");
+      if (blanks.cols !== r.cols) throw adaptationFail("patworks:detection:NASWidth", "Evaluation blanks must have the same channels as the reference.");
+    }
+    if (o.numBackgroundComponents !== null) requireWhole("fitNetAnalyteSignal()", "numBackgroundComponents", o.numBackgroundComponents, 0);
+    const json = adaptationCall(
+      () => xengine().fitNetAnalyteSignal(r.X, r.rows, b.X, b.rows, r.cols, blanks.X, blanks.rows, o.numBackgroundComponents ?? NaN),
+      "FIT_FAILED",
+    );
+    const m = JSON.parse(json);
+    return Object.freeze({
+      kind: "NetAnalyteSignal",
+      version: 1,
+      numFeatures: r.cols,
+      axis: r.axis ? Array.from(r.axis) : null,
+      axisUnit: r.axis ? r.axisUnit : null,
+      ...m,
+      blankRMS: nanOf(m.blankRMS),
+    });
+  };
+  return viaExtras(run, this, args);
+}
+
+/**
+ * Score spectra with a fitted net analyte signal model
+ * (applyNetAnalyteSignal): { signal (1 = the mean reference), signalToError
+ * (NaN unless the blank noise was resolved), blankRMS, signalToErrorStatus,
+ * netSpectra (lists of rows, with returnNetSpectra: true; else null), ids }.
+ */
+export function applyNetAnalyteSignal(...args) {
+  const run = async (model, input, options = {}) => {
+    const o = adaptationOptions("applyNetAnalyteSignal()", options, { returnNetSpectra: false });
+    requireBoolean("applyNetAnalyteSignal()", "returnNetSpectra", o.returnNetSpectra);
+    const fields = ["kind", "version", "numFeatures", "backgroundBasis", "coefficients", "blankRMS", "signalToErrorStatus"];
+    if (!model || typeof model !== "object" || !fields.every((f) => Object.hasOwn(model, f)) || model.kind !== "NetAnalyteSignal" || model.version !== 1) {
+      throw adaptationFail("patworks:detection:NASModel", "Supply a model returned by fitNetAnalyteSignal.");
+    }
+    const s = spectraOf(input, "applyNetAnalyteSignal()");
+    if (s.cols !== model.numFeatures) throw adaptationFail("patworks:detection:NASWidth", "The number of channels must match the fitted model.");
+    if (model.axis && s.axis && !sameAxis(s.axis, model.axis)) throw adaptationFail("patworks:io:FeatureAxis", "These spectra are not on the axis the model was fitted on.");
+    const basis = model.backgroundBasis;
+    const k = basis.length ? basis[0].length : 0;
+    const json = adaptationCall(
+      () =>
+        xengine().applyNetAnalyteSignal(s.X, s.rows, s.cols, Float64Array.from(model.coefficients), Float64Array.from(basis.flat()), k, nanOf(model.blankRMS), model.signalToErrorStatus === "available", o.returnNetSpectra),
+      "APPLY_FAILED",
+    );
+    const r = JSON.parse(json);
+    return {
+      signal: r.signal,
+      signalToError: r.signalToError.map(nanOf),
+      blankRMS: nanOf(model.blankRMS),
+      signalToErrorStatus: model.signalToErrorStatus,
+      netSpectra: r.netSpectra ?? null,
+      ids: s.ids ? s.ids.slice() : null,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ------------------------------------------------------- replayReferenceRun
+
+Object.assign(ADAPTATION_CODES, {
+  "patworks:monitoring:RunScans": "SHAPE_MISMATCH",
+  "patworks:monitoring:RunWindow": "INVALID_OPTION",
+  "patworks:monitoring:RunColumns": "INVALID_OPTION",
+  "patworks:monitoring:RunID": "INVALID_LABELS",
+  "patworks:monitoring:RunClock": "INVALID_TIME",
+  "patworks:monitoring:RunReference": "INVALID_REFERENCE",
+  "patworks:monitoring:RunGrid": "AXIS_MISMATCH",
+  "patworks:monitoring:RunPreprocessing": "INVALID_OPTION",
+  "patworks:monitoring:RunAssays": "INVALID_OPTION",
+  "patworks:regression:RankDeficientSpectra": "RANK_DEFICIENT",
+  "patworks:online:LoessSmoothing": "UNSUPPORTED_OPTION",
+  "MATLAB:svd:matrixWithNaNInf": "NON_FINITE",
+  "MATLAB:notLessEqual": "INVALID_OPTION",
+  "MATLAB:expectedFinite": "NON_FINITE",
+  "MATLAB:expectedNonempty": "INVALID_OPTION",
+  "MATLAB:invalidType": "INVALID_OPTION",
+  "MATLAB:incorrectNumel": "SHAPE_MISMATCH",
+});
+
+const REFERENCE_RUN_DEFAULTS = { referenceScanId: null, minAssays: 4, predictionWindow: 1, libraryVariables: null, scanAxis: null, libraryAxis: null, spectralMethod: "direct", spectralWindow: 1 };
+
+/** A table as named columns (a list of row objects or an object of columns); names ignore case. */
+function runTable(table, label) {
+  const shape = () => adaptationFail("patworks:monitoring:RunColumns", `The ${label} table must be a list of row objects or an object of columns (arrays).`);
+  let columns;
+  let rows;
+  if (Array.isArray(table)) {
+    const names = [];
+    for (const row of table) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw shape();
+      for (const key of Object.keys(row)) if (!names.includes(key)) names.push(key);
+    }
+    columns = Object.fromEntries(names.map((name) => [name, table.map((row) => row[name])]));
+    rows = table.length;
+  } else if (table && typeof table === "object" && !ArrayBuffer.isView(table) && !(table instanceof Dataset)) {
+    columns = { ...table };
+    const values = Object.values(columns);
+    if (values.some((v) => !Array.isArray(v) && !ArrayBuffer.isView(v))) throw shape();
+    if (new Set(values.map((v) => v.length)).size > 1) throw adaptationFail("patworks:monitoring:RunColumns", `Every column of the ${label} table needs one value per row.`);
+    rows = values[0]?.length ?? 0;
+  } else {
+    throw shape();
+  }
+  const names = Object.keys(columns);
+  const twice = names.find((n, k) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) !== k);
+  if (twice !== undefined) throw adaptationFail("patworks:monitoring:RunColumns", `The ${label} table has two columns named ${shown(twice)} (column names ignore case).`);
+  const find = (name) => names.find((key) => key.toLowerCase() === name.toLowerCase());
+  const record = (i) => Object.fromEntries(names.map((k) => [k, columns[k][i]]));
+  return { rows, width: names.length, find, record, get: (name) => Array.from(columns[find(name)] ?? []) };
+}
+
+function requireRunColumns(t, names, label) {
+  const absent = names.filter((name) => !t.find(name));
+  if (absent.length) throw adaptationFail("patworks:monitoring:RunColumns", `Missing table columns: ${absent.join(", ")} (the ${label} table).`);
+}
+
+/** Identifiers as text (strings, or finite numbers as %.17g), present and, with `unique`, distinct. */
+function runIds(values, name, unique = true) {
+  const text = values.map((v) => {
+    if (typeof v === "string") return v;
+    if (typeof v === "number" && Number.isFinite(v)) return formatG(v, 17);
+    throw adaptationFail("patworks:monitoring:RunID", `${name} must hold text or finite numbers, one per row; got ${shown(v)}.`);
+  });
+  if (text.some((t) => t.trim() === "") || (unique && new Set(text).size !== text.length)) throw adaptationFail("patworks:monitoring:RunID", `${name} must be present and unique.`);
+  return text;
+}
+
+/**
+ * Replay what a reference-scan calibration could have predicted during one
+ * run (patworks.monitoring.replayReferenceRun). Each scan of `intensity`
+ * (a dataset, { X, rows, cols } or a list of rows; one row per scan)
+ * becomes differential absorbance -log10(X / reference) on the library
+ * channels, the `library` (one row per component, or a list of numbers for
+ * one; a CLS library fitted by unconstrained least squares) gives its
+ * component scores, and each analyte's prediction is slope * score +
+ * intercept. Calibration assays
+ * refit slope and intercept from the first scan after both their matched
+ * scan and their availability; evaluation assays never do.
+ *
+ * Tables are lists of row objects or objects of columns (names ignore
+ * case): `scans` { scanId, scanTime } (times strictly increasing: numbers on
+ * one clock, or Dates), `initial` { analyte, component (0-based library
+ * row), slope, intercept }, `assays` { assayId, analyte, sampleTime,
+ * availableTime, value, role ("calibration" or "evaluation"), optional
+ * anchorScanId } ([] for none; null times or values are missing). Options
+ * { referenceScanId: null (the first scan), minAssays: 4, predictionWindow:
+ * 1 (odd), libraryVariables: null (0-based input columns; null = all),
+ * scanAxis, libraryAxis (both or neither), spectralMethod: "direct" or
+ * "centered-gradient", spectralWindow: 1 (PATworks' LOESS smoothing above 1
+ * is not ported) }.
+ *
+ * Returns { predictions, calibrations, updates, assays, scans (lists of row
+ * objects; rows and channels 0-based, null where PATworks has NaN), reference,
+ * referenceIntensity, componentScores, grid, initial, minAssays,
+ * endpointWeights }.
+ */
+export function replayReferenceRun(...args) {
+  const run = async (intensity, scans, library, initial, assays, options = {}) => {
+    const what = "replayReferenceRun()";
+    const o = adaptationOptions(what, options, REFERENCE_RUN_DEFAULTS);
+    const x = spectraOf(intensity, "intensity");
+    const st = runTable(scans, "scans");
+    if (x.rows !== st.rows) throw adaptationFail("patworks:monitoring:RunScans", `Provide one full intensity row per scan (${x.rows} rows, ${st.rows} scans).`);
+    requireWhole(what, "predictionWindow", o.predictionWindow, 1);
+    if (o.predictionWindow % 2 !== 1) throw adaptationFail("patworks:monitoring:RunWindow", "PredictionWindow must be an odd number of scans.");
+    requireWhole(what, "minAssays", o.minAssays, 2);
+    requireWhole(what, "spectralWindow", o.spectralWindow, 1);
+    if (!["direct", "centered-gradient"].includes(o.spectralMethod)) throw adaptationFail("MATLAB:validators:mustBeMember", `spectralMethod of ${what} must be "direct" or "centered-gradient"; got ${shown(o.spectralMethod)}.`);
+    // A flat list of numbers is one library row (MATLAB's S = exp(...) row vector).
+    const flatLibrary = (Array.isArray(library) || (ArrayBuffer.isView(library) && !(library instanceof DataView))) && Array.from(library).every((v) => typeof v === "number");
+    const lib = spectraOf(flatLibrary ? [Array.from(library)] : library, "library");
+    requireRunColumns(st, ["ScanID", "ScanTime"], "scans");
+    const scanIds = runIds(st.get("ScanID"), "ScanID");
+    // The clock: numbers, or Dates (seconds from the first scan).
+    const scanTimes = st.get("ScanTime");
+    const dates = scanTimes[0] instanceof Date;
+    if (!scanTimes.length || scanTimes[0] === null || scanTimes[0] === undefined || (!dates && typeof scanTimes[0] !== "number") || Number.isNaN(dates ? scanTimes[0].getTime() : scanTimes[0])) {
+      throw adaptationFail("patworks:monitoring:RunClock", "Supply a nonempty column of scan times.");
+    }
+    const origin = dates ? scanTimes[0].getTime() : scanTimes[0];
+    const onClock = (values, name) =>
+      values.map((t) => {
+        if (t === null || t === undefined) return NaN;
+        if (dates ? !(t instanceof Date) : typeof t !== "number") throw adaptationFail("patworks:monitoring:RunClock", `Use compatible numeric or Date clocks throughout (${name}).`);
+        const v = dates ? (t.getTime() - origin) / 1000 : t - origin;
+        if (v === Infinity || v === -Infinity) throw adaptationFail("patworks:monitoring:RunClock", "Times must be finite or missing.");
+        return v;
+      });
+    const clock = onClock(scanTimes, "ScanTime");
+    if (clock.some((v, i) => !Number.isFinite(v) || (i > 0 && !(v > clock[i - 1])))) throw adaptationFail("patworks:monitoring:RunClock", "Scan times must be finite and strictly increasing within a run.");
+    let ref = 0;
+    if (o.referenceScanId !== null) {
+      const [id] = runIds([o.referenceScanId], "ReferenceScanID");
+      ref = scanIds.indexOf(id);
+      if (ref < 0) throw adaptationFail("patworks:monitoring:RunReference", "Unknown reference scan ID.");
+    }
+    // initial: one row per analyte.
+    const it = runTable(initial, "initial");
+    requireRunColumns(it, ["Analyte", "Component", "Slope", "Intercept"], "initial");
+    const analytes = runIds(it.get("Analyte"), "Analyte");
+    const component = it.get("Component");
+    if (!component.every((c) => Number.isInteger(c) && c >= 0 && c < lib.rows)) throw adaptationFail("MATLAB:notLessEqual", `Component must name a library row (0-based, below ${lib.rows}); got ${shown(component)}.`);
+    const slope = it.get("Slope");
+    const intercept = it.get("Intercept");
+    if (![...slope, ...intercept].every((v) => typeof v === "number" && Number.isFinite(v))) throw adaptationFail("MATLAB:expectedFinite", "Slope and Intercept must be finite numbers.");
+    const list = (v, name) => {
+      if (v === null) return new Float64Array(0);
+      if ((!Array.isArray(v) && !ArrayBuffer.isView(v)) || !Array.from(v).every((e) => typeof e === "number")) throw adaptationFail("MATLAB:invalidType", `${name} of ${what} must be null or a list of numbers.`);
+      return Float64Array.from(v);
+    };
+    const variables = list(o.libraryVariables, "libraryVariables");
+    if (!variables.every((v) => Number.isInteger(v) && v >= 0 && v < x.cols)) throw adaptationFail("MATLAB:notLessEqual", `libraryVariables must be 0-based input columns below ${x.cols}.`);
+    const scanAxis = list(o.scanAxis, "scanAxis");
+    const libraryAxis = list(o.libraryAxis, "libraryAxis");
+    if (o.libraryVariables !== null && !variables.length) throw adaptationFail("MATLAB:expectedNonempty", "libraryVariables must not be empty (null for all input columns).");
+    const scored = JSON.parse(
+      adaptationCall(() => xengine().referenceRunScores(x.X, x.rows, x.cols, lib.X, lib.rows, lib.cols, ref, variables, scanAxis, libraryAxis, o.spectralMethod === "centered-gradient", o.spectralWindow), "MONITORING_FAILED"),
+    );
+    // Assays ([] or {} for none).
+    const at = runTable(assays, "assays");
+    const none = at.width === 0;
+    if (!none) requireRunColumns(at, ["AssayID", "Analyte", "SampleTime", "AvailableTime", "Value", "Role"], "assays");
+    const m = none ? 0 : at.rows;
+    const assayIds = m ? runIds(at.get("AssayID"), "AssayID", false) : [];
+    const assayAnalyte = m ? at.get("Analyte").map((v) => (typeof v === "number" && Number.isFinite(v) ? formatG(v, 17) : v)) : [];
+    const roles = m ? at.get("Role") : [];
+    if (assayAnalyte.some((v) => !analytes.includes(v)) || roles.some((r) => r !== "calibration" && r !== "evaluation")) {
+      throw adaptationFail("patworks:monitoring:RunAssays", "Assays require a configured analyte and calibration or evaluation role.");
+    }
+    if (new Set(assayIds.map((id, i) => JSON.stringify([assayAnalyte[i], id]))).size !== m) throw adaptationFail("patworks:monitoring:RunID", "AssayID must be present and unique within its analyte.");
+    const values = m ? at.get("Value") : [];
+    if (!values.every((v) => v === null || typeof v === "number")) throw adaptationFail("MATLAB:invalidType", "Value must be a column of numbers (null for a missing result).");
+    const sample = m ? onClock(at.get("SampleTime"), "SampleTime") : [];
+    const available = m ? onClock(at.get("AvailableTime"), "AvailableTime") : [];
+    const anchors = m && at.find("AnchorScanID")
+      ? at.get("AnchorScanID").map((v) => {
+          if (v === null || v === undefined || (typeof v === "number" && Number.isNaN(v)) || (typeof v === "string" && v.trim() === "")) return -1;
+          const [id] = runIds([v], "AnchorScanID");
+          const row = scanIds.indexOf(id);
+          return row < 0 ? -2 : row;
+        })
+      : Array(m).fill(-1);
+    const order = assayIds.map((_, i) => i).sort((a, b) => (assayIds[a] < assayIds[b] ? -1 : assayIds[a] > assayIds[b] ? 1 : 0));
+    const rank = new Float64Array(m);
+    order.forEach((i, r) => {
+      rank[i] = r > 0 && assayIds[order[r - 1]] === assayIds[i] ? rank[order[r - 1]] : r;
+    });
+    const k = lib.rows;
+    const scores = Float64Array.from(scored.scores.flat(), nanOf);
+    const replay = JSON.parse(
+      adaptationCall(
+        () =>
+          xengine().referenceRunReplay(
+            Float64Array.from(scored.status),
+            scores,
+            k,
+            Float64Array.from(clock),
+            Float64Array.from(component),
+            Float64Array.from(slope),
+            Float64Array.from(intercept),
+            Float64Array.from(assayAnalyte, (a) => analytes.indexOf(a)),
+            Float64Array.from(sample),
+            Float64Array.from(available),
+            Float64Array.from(values, nanOf),
+            Uint8Array.from(roles, (r) => (r === "evaluation" ? 1 : 0)),
+            Float64Array.from(anchors),
+            rank,
+            o.minAssays,
+            o.predictionWindow,
+          ),
+        "MONITORING_FAILED",
+      ),
+    );
+    const before = (i) => i < ref;
+    const scanRows = scanIds.map((id, i) => ({
+      scanId: id,
+      scanTime: scanTimes[i],
+      invalidChannels: scored.invalidChannels[i],
+      status: scored.statusLabel[i],
+      referenceScanId: before(i) ? null : scanIds[ref],
+      referenceTime: before(i) ? null : scanTimes[ref],
+    }));
+    const predictions = [];
+    const calibrations = [];
+    const updates = [];
+    replay.analytes.forEach((r, j) => {
+      for (let i = 0; i < x.rows; i++) {
+        predictions.push({
+          scanRow: i,
+          scanId: scanIds[i],
+          scanTime: scanTimes[i],
+          analyte: analytes[j],
+          referenceScanId: scanRows[i].referenceScanId,
+          referenceTime: scanRows[i].referenceTime,
+          version: r.version[i],
+          componentScore: scores[i * k + component[j]],
+          rawPrediction: nanOf(r.raw[i]),
+          prediction: nanOf(r.prediction[i]),
+          windowStartRow: r.windowStart[i],
+          status: r.status[i],
+        });
+      }
+      r.calibrations.forEach((c, v) =>
+        calibrations.push({ analyte: analytes[j], version: v, firstScanRow: c.firstRow, firstScanTime: scanTimes[c.firstRow], component: component[j], slope: c.slope, intercept: c.intercept, assayIds: c.assays.map((a) => assayIds[a]) }),
+      );
+      r.updates.forEach((u) => updates.push({ analyte: analytes[j], scanRow: u.row, scanTime: scanTimes[u.row], eligibleCount: u.eligible, status: u.status, activeVersion: u.activeVersion }));
+    });
+    const assayRows = replay.assays.map((a, i) => ({
+      ...at.record(i),
+      matchRule: a.explicit ? "explicit" : "at or before sample",
+      matchedScanRow: a.matchedRow,
+      matchedScanId: a.matchedRow === null ? null : scanIds[a.matchedRow],
+      matchedScanTime: a.matchedRow === null ? null : scanTimes[a.matchedRow],
+      firstEligibleRow: a.firstEligibleRow,
+      status: a.status,
+    }));
+    return {
+      predictions,
+      calibrations,
+      updates,
+      assays: assayRows,
+      scans: scanRows,
+      reference: { scanId: scanIds[ref], scanTime: scanTimes[ref] },
+      referenceIntensity: Array.from(x.X.subarray(ref * x.cols, (ref + 1) * x.cols)),
+      componentScores: rowList(scores, x.rows, k),
+      grid: {
+        libraryVariables: scored.variables,
+        scanAxis: o.scanAxis === null ? null : Array.from(scanAxis),
+        libraryAxis: o.libraryAxis === null ? null : Array.from(libraryAxis),
+        basis: scored.basis,
+        spectralMethod: o.spectralMethod,
+        spectralWindow: o.spectralWindow,
+      },
+      initial: analytes.map((a, j) => ({ analyte: a, component: component[j], slope: slope[j], intercept: intercept[j] })),
+      minAssays: o.minAssays,
+      endpointWeights: replay.weights,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ========================== end of wave 7: adaptation, registration, variogram, kernel test, NAS
 
 // ================================================= model-selection workflows
 //
@@ -12596,6 +14004,9 @@ class FittedEnsemble {
     this.weightFoldIds = weightFoldIds;
     this.responseName = dataset.responseName;
     this.responseUnit = dataset.responseUnit;
+    // The training axis, as the other fitted models carry it (a transfer's withModel checks it).
+    this.axis = dataset.axis.slice();
+    this.axisUnit = dataset.axisUnit;
     this.disposed = false;
   }
 

@@ -695,6 +695,85 @@ table(mb.blocks.filter((b, k) => k % 4 === 0).map((b) => ({ scans: `${b.first + 
 print(mb.endPoint ? `blend end point: scan ${mb.endPoint.scan + 1} (block ${mb.endPoint.block + 1})` : "no end point");
 ```
 
+<!-- wave 7: adaptation group -->
+## Registration, TOP and CCA transfer, kernel test, variogram and a run replay
+
+- Spectral registration recovers known shifts of the mean beer spectrum (to about 0.04 nm: the shifted spectrum is read by linear interpolation on beer's 2 nm grid).
+- A second instrument (gain 1.04, offset 0.03, a 1.2 nm drift) and ten standards: CCA maps its spectra for the primary PLS model; TOP removes the instrument directions from both, with the model refitted on projected calibration spectra.
+- The kernel two-sample test finds calibration and test beers one population, and the two instruments two.
+- The variogram of PATworks' help example: a 24-step cycle returns at lag 24.
+- `replayReferenceRun` on PATworks' help example: one band whose concentration rises 0.1 per hour and four assays reading 5 % high; the fourth result is out at 5 h, so the refitted calibration applies from the scan at 5.5 h. The score is the change since the reference (first) scan, so the refit is slope 1.05, intercept 1.05 (= 1.05 × the starting concentration 1).
+
+LSS, piecewise registration, DOP, the net analyte signal and metadata functions are in README "Adaptation, registration, variogram, kernel test and NAS".
+
+<!-- expect: registration shifts -1\.54, 0\.66, 2\.18 nm -->
+<!-- expect: secondary, no transfer: 13\.3623 -->
+<!-- expect: secondary \+ CCA \(5 PCs\): 1\.0079 -->
+<!-- expect: secondary \+ TOP \(3 directions\): 0\.7910 -->
+<!-- expect: calibration vs test p = 0\.9[0-9]+; primary vs secondary p = 0\.001 -->
+<!-- expect: variogram: minimum at lag 24 -->
+<!-- expect: replay: version 1 from 5\.5 h, slope 1\.0500, intercept 1\.0500; prediction at 10 h 2\.1000 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const ax = Array.from(cal.axis), p = ax.length;
+
+// 1) Registration: the mean calibration beer read 1.5 nm low, 0.7 and 2.2 nm high
+const mean = Float64Array.from(ax, (_, j) => { let s = 0; for (let i = 0; i < cal.rows; i++) s += cal.X[i * p + j]; return s / cal.rows; });
+const truth = [-1.5, 0.7, 2.2];
+const moved = truth.map((d) => Array.from(pw.interpolateAxis({ X: mean, rows: 1, cols: p, axis: ax },
+  { commonXAxis: ax.map((a) => a - d), method: "cubic", left: null, right: null }).X));
+const drifted = new pw.Dataset({ ...cal.take([0, 1, 2]), X: Float64Array.from(moved.flat()) });
+const reg = await pw.spectralRegistration({ maxShift: 3 }).fit(cal);
+const r = await reg.register(drifted);
+print(`registration shifts ${r.shifts.map((s) => s.toFixed(2)).join(", ")} nm (true ${truth.join(", ")}; read by linear interpolation on a 2 nm grid), output ${r.outputAxis.length} of ${p} wavelengths`);
+
+// 2) A second instrument: gain 1.04, offset 0.03 and a 1.2 nm drift; ten standards
+const second = (d) => pw.addOffset(pw.scaleByFactor(new pw.Dataset({ ...d,
+  X: pw.interpolateAxis(d, { commonXAxis: ax.map((a) => a + 1.2), method: "cubic", left: null, right: null }).X }), 1.04), 0.03);
+const cal2 = second(cal), test2 = second(test);
+const ids = Array.from({ length: 10 }, (_, k) => `C${4 * k + 1}`);
+const std = { primary: cal.select(ids), secondary: cal2.select(ids) };
+const rmsep = async (model, d) => (await pw.evaluate(test, await model.predict(d))).rmse;
+const primary = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+const cca = await pw.canonicalCorrelationTransfer({ numComponents: 5 }).fit(std);
+// TOP removes the instrument directions from both instruments: refit the model on projected spectra
+const top = await pw.transferOrthogonalProjection({ basis: "differences", numComponents: 3 }).fit(std);
+const topModel = await pw.pipeline(pw.pls({ components: 4 })).fit(await top.transform(cal));
+const rows = [
+  ["primary", await rmsep(primary, test)],
+  ["secondary, no transfer", await rmsep(primary, test2)],
+  ["secondary + CCA (5 PCs)", await rmsep(primary, await cca.transform(test2))],
+  ["secondary + TOP (3 directions)", await top.withModel(topModel).predict(test2).then((p) => pw.evaluate(test, p)).then((e) => e.rmse)],
+];
+print(rows.map(([name, v]) => `${name}: ${v.toFixed(4)} % Plato`).join("\n"));
+
+// 3) One population? Calibration vs test beers, and test beers on the two instruments (MMD², 999 permutations)
+const same = await pw.kernelTwoSampleTest(cal, test, { numPermutations: 999 });
+const other = await pw.kernelTwoSampleTest(test, test2, { numPermutations: 999 });
+print(`kernel test: calibration vs test p = ${same.pValue.toFixed(3)}; primary vs secondary p = ${other.pValue.toFixed(3)}`);
+
+// 4) Variogram of a process series with a 24-step cycle (PATworks' help example)
+const content = Array.from({ length: 120 }, (_, k) => 5 + 0.3 * Math.sin((2 * Math.PI * (k + 1)) / 24) + 0.05 * Math.cos(1.7 * (k + 1)));
+const v = await pw.variogram(content);
+const window = v.V.slice(12, 36);
+print(`variogram: minimum at lag ${13 + window.indexOf(Math.min(...window))}, RSD of one increment every 6 steps ${(100 * Math.sqrt(v.systematic[5])).toFixed(2)} %`);
+plot.line({ x: v.lag, ys: [v.V, v.systematic], names: ["V(j)", "systematic sampling"], xLabel: "lag", yLabel: "relative variance", title: "Process variogram" });
+
+// 5) Replay a run (PATworks' help example): which calibration applied at each scan?
+const xs = Array.from({ length: 30 }, (_, j) => j / 29), band = xs.map((x) => Math.exp(-(((x - 0.5) / 0.1) ** 2)));
+const hours = Array.from({ length: 21 }, (_, k) => k / 2);
+const intensity = hours.map((t) => band.map((b) => 10 ** (-(1 + 0.1 * t) * b)));
+const scans = hours.map((t, k) => ({ scanId: `scan-${k + 1}`, scanTime: t }));
+const assays = [1, 2, 3, 4].map((k) => ({ assayId: `a${k}`, analyte: "A", sampleTime: k, availableTime: k + 1, value: 1.05 * (1 + 0.1 * k), role: "calibration" }));
+const replay = await pw.replayReferenceRun(intensity, scans, [band], [{ analyte: "A", component: 0, slope: 1, intercept: 0 }], assays);
+const v1 = replay.calibrations[1];
+print(`replay: version 1 from ${v1.firstScanTime} h, slope ${v1.slope.toFixed(4)}, intercept ${v1.intercept.toFixed(4)}; prediction at 10 h ${replay.predictions.at(-1).prediction.toFixed(4)}`);
+```
+<!-- end of wave 7: adaptation group -->
+
 ## Readers: CSV, JCAMP-DX, tidy tables, MRSpectra
 
 The script round-trips beer through CSV, which leaves the numbers identical and RMSEP 0.7921665930. It also:

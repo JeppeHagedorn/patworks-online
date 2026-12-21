@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 636 kB of WebAssembly (234 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 2017 kB (703 kB gzipped) and 384 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, bootstraps / conformal intervals / limit of detection, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep` and pipelines, the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like, SBC, di-PLS, multi-block and ensembles, the selection workflows (screenPLS, CovSel / rPLS, selectionStability, randomSearch, nextReferenceSample, the validation group (challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation))). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped).) |
+| How big is it? | The page starts with 636 kB of WebAssembly (234 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 2154 kB (751 kB gzipped) and 429 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, bootstraps / conformal intervals / limit of detection, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep` and pipelines, the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like, SBC, di-PLS, multi-block and ensembles, the selection workflows (screenPLS, CovSel / rPLS, selectionStability, randomSearch, nextReferenceSample, the validation group (challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation, the adaptation group (TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay)))). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -2585,6 +2585,189 @@ identifier agrees. The false-alarm design of `BatchMonitorTest` (3 factors,
 3–5 % for cross-validated limits and 28 % (Q) and 12 % (T²) for
 resubstitution, inside the test's bands.
 
+<!-- wave 7: adaptation group -->
+## Adaptation, registration, variogram, kernel test and NAS
+
+Ports of `patworks.adaptation.TransferOrthogonalProjection`,
+`DynamicOrthogonalProjection`, `CanonicalCorrelationTransfer`,
+`LoadingSpaceStandardization`, `SpectralRegistration`,
+`PiecewiseSpectralRegistration`, `MetadataFunctionTransformer` and
+`checkMetadataFunction`; `patworks.monitoring.variogram`,
+`kernelTwoSampleTest` and `replayReferenceRun`;
+`patworks.detection.fitNetAnalyteSignal` and `applyNetAnalyteSignal` (Rust:
+`transfer_projection`, `lss`, `registration`, `variogram`,
+`kernel_two_sample`, `net_analyte`, `reference_run`; the metadata functions
+are JavaScript). All are in the extras module.
+
+```js
+// Transfer by orthogonal projection: remove the instrument directions from
+// every spectrum, refit the model on projected calibration spectra.
+const top = await pw.transferOrthogonalProjection({ basis: "differences", numComponents: 5 })
+  .fit({ primary: std1, secondary: std2 });
+const model = await pw.pipeline(pw.pls({ components: 4 })).fit(await top.transform(cal));
+await top.withModel(model).predict(secondaryTest);
+// DOP: no paired standards; the calibration and a few new samples, each with reference values.
+const dop = await pw.dynamicOrthogonalProjection({ numComponents: 2 }).fit({ primary: cal, secondary: fewNew });
+// CCA: map secondary spectra into the primary space (the primary model unchanged).
+const cca = await pw.canonicalCorrelationTransfer({ numComponents: 5 }).fit({ primary: std1, secondary: std2 });
+
+// Spectra measured at any temperature, standardised to a reference temperature.
+const lss = await pw.loadingSpaceStandardization({ numComponents: 3, referenceTemperature: 30 })
+  .fit(design, { sampleIds, temperature });          // the same samples at several temperatures
+const at30 = await lss.transform(spectra, { temperature: measuredTemperatures });
+
+// Axis registration against a reference (needs dataset.axisUnit).
+const reg = await pw.spectralRegistration({ maxShift: 2 }).fit(cal);
+const { data, shifts } = await reg.register(test);
+const piecewise = await pw.piecewiseSpectralRegistration({ anchorWindows: [[1030, 1070], [1130, 1170]], maxShift: 5 }).fit(cal);
+
+const v = await pw.variogram(contents, { relative: true });            // nugget, sill, range, sampling errors
+const k = await pw.kernelTwoSampleTest(oldSpectra, newSpectra, { numPermutations: 199 });
+const nas = await pw.fitNetAnalyteSignal(references, blanks, { evaluationBlanks });
+const s = await pw.applyNetAnalyteSignal(nas, newSpectra);               // signal, signalToError
+const step = pw.metadataFunction({ func: (x, m) => pw.scaleByFactor(x, m.dilution), metadataFields: "dilution" });
+// What could a reference-scan calibration have predicted at each scan of a run?
+const run = await pw.replayReferenceRun(intensities, scans, library, initial, assays, { minAssays: 4, predictionWindow: 1 });
+run.predictions;   // one row per scan and analyte: version, componentScore, rawPrediction, prediction, status
+run.calibrations;  // one row per calibration version: firstScanRow, slope, intercept, assayIds
+```
+
+- **TOP, DOP and CCA** are transfer methods like DS, PDS and SST (above):
+  `fit({ primary, secondary })`, `transform`, `map()`, `withModel`,
+  `describe()` / `pw.refitTransfer` (bit for bit), `dispose`; their fitted
+  properties are in `transfer.details` (`xLoadings`, `singularValues`,
+  DOP's `virtualStandards` and `effectiveKernelScale`, CCA's
+  `canonicalCorrelations`, `weights`, `loadings`). TOP (Andrew and Fearn
+  2004) removes X P P' with P from the two instruments' mean standard
+  spectra (`basis: "means"`, one direction) or from the SVD of the paired
+  differences (`"differences"`, default 2); DOP (Zeaiter et al. 2006) from
+  new-minus-virtual differences, each virtual standard the Gaussian-kernel
+  average in the response of the calibration spectra (`kernelScale`, or
+  Silverman's rule); directions at or below max(max(n, p)·eps(s₁),
+  10⁻¹²·s₁) are dropped, as PATworks' `differenceBasis` does. CCA (Fan et
+  al. 2008) keeps `numComponents` principal components of each instrument's
+  centred standards and `numCanonical` canonical pairs (all by default), and
+  warns `RankDeficientStandards` when an instrument has fewer. TOP and DOP
+  transform spectra of either instrument; refit the model on transformed
+  calibration spectra before `withModel`.
+- **`loadingSpaceStandardization`** (Chen, Morris and Martin 2005): the
+  level-averaged designed spectra by an uncentred SVD, loadings per level,
+  a polynomial of `polynomialOrder` in the scaled temperature per loading
+  element, and x + x pinv(P(t)') (P(ref) − P(t))'. Every sample must be
+  measured at every level (`levelTolerance` merges nearly equal
+  temperatures); replicates are averaged; `referenceTemperature` defaults to
+  the median level; outside the designed range `extrapolation` is "error"
+  (`OUT_OF_RANGE`), "warn" (`fitted.standardize()` returns the warning) or
+  "allow". Sample labels are strings or numbers (default `design.groups`).
+- **`spectralRegistration`** searches `searchPoints` shifts in ±`maxShift`,
+  refines between the best one's neighbours with MATLAB's `fminbnd`
+  (ported step for step) on mean-centred unit-length profiles, and reads
+  each spectrum at axis + shift on the axis without `maxShift` at each end;
+  `register()` adds `shifts`, `objective` and `atBoundary`.
+  **`piecewiseSpectralRegistration`** finds one peak or dip per window
+  (MATLAB's `islocalmax` with `MinProminence` and flat regions, refined by a
+  parabola), interpolates the displacement between anchors, and refuses an
+  unresolved anchor in `transform` (`UNRESOLVED_ANCHOR`); `register()` gives
+  NaN rows and each anchor's status ("matched", "missing",
+  "outside-bound", "ambiguous") and candidates instead.
+- **`variogram`** of a list of numbers (or one series per column): V(j),
+  the nugget (a line through the first `nuggetLags` points, zero when
+  negative), sill, range, and Gy's systematic, stratified and random
+  sampling-error variances, exact for the broken line; masses, spacing and
+  increments as PATworks.
+- **`kernelTwoSampleTest`**: the unbiased MMD² with a Gaussian kernel
+  (pooled median distance by default), specimen averaging, PATworks'
+  pairwise-distance route, memory limit and tie rule; with
+  `numPermutations`, a permutation p-value (see Differences).
+- **`fitNetAnalyteSignal`** returns the model as plain data (keep it in a
+  recipe); its axis is recorded when the inputs are datasets and checked by
+  `applyNetAnalyteSignal` (`patworks:io:FeatureAxis`).
+- **`metadataFunction`** / **`checkMetadataFunction`**: your own JavaScript
+  function as a step whose values come with each call (`transform(data, {
+  metadata })` passes only the declared `metadataFields`; X and y are
+  reserved), or one of the helper names "subtractReference",
+  "divideByReference", "scaleByFactor", "addOffset" (or the pw function
+  itself). The call convention is read from the function's parameter count
+  and checked at fit without calling it; nothing is evaluated from text.
+  `checkMetadataFunction` runs it once and checks the result
+  (`OUTPUT_CONTRACT`).
+- **`replayReferenceRun`**: each scan's differential absorbance
+  −log10(X / reference) on the library channels (`libraryVariables`,
+  checked against `scanAxis` / `libraryAxis` when given), scored by
+  unconstrained least squares on the library (PATworks' CLS
+  `Algorithm="ls"` projector, refused below full rank); with
+  `spectralMethod: "centered-gradient"` library and scans are centred,
+  differentiated along the channel positions and centred again. Each
+  analyte's prediction is slope · score + intercept; calibration assays
+  refit both (`minAssays`, at least 2) from the first scan after their
+  matched scan (`anchorScanId`, else the last scan at or before
+  `sampleTime`) and their `availableTime`; evaluation assays, missing
+  results and unknown availability never do; `predictionWindow` (odd) gives
+  the end point of a line through the trailing raw predictions after the
+  first refit. Tables are lists of row objects or objects of columns (names
+  ignore case), times numbers or Dates; the result's tables are lists of
+  rows with PATworks' statuses ("awaiting reference", "invalid intensity",
+  "too few assays", "indistinguishable anchor scores", …).
+
+Errors carry PATworks' identifiers in `details.id` (codes: `TooManyComponents`
+is `COMPONENTS_UNAVAILABLE`, `MissingTemperature` `MISSING_TEMPERATURE`,
+`IncompleteDesign` `INVALID_DESIGN`, `UnresolvedAnchor` `UNRESOLVED_ANCHOR`,
+`KernelMemory` `TOO_LARGE`, `UnresolvedNAS` `UNRESOLVED_NAS`, `RunClock`
+`INVALID_TIME`, `RunID` `INVALID_LABELS`, `RunGrid` `AXIS_MISMATCH`).
+
+Checked (`cargo test` `tests/adaptation_reference.rs`,
+`tests/reference_run_reference.rs`, `tools/check_adaptation.mjs` through
+the WebAssembly modules, 383 checks): 68 hand cases of PATworks' tests
+(`AdvancedTransferTest`, `AuditModelFixesTest`, `AxisAndBugFixesTest`,
+`LoadingSpaceStandardizationTest`, `RegistrationHandoffExpansionTest`,
+`PiecewiseRegistrationTest`, `KernelTwoSampleTest`, `VariogramTest`,
+`NetAnalyteSignalTest`, `ReferenceRunTest`, `AdaptationTest`) and the 13 chemotools cases of
+`metadata_validation_reference.json`, transcribed by
+`tools/extract_adaptation_fixtures.py` (which quotes the MATLAB lines), at
+the tests' tolerances and with their error ids: worst differences 1.4·10⁻¹⁴
+(transfer, AbsTol 10⁻¹⁰), 6.7·10⁻¹⁶ (LSS, 10⁻¹⁰ to 10⁻¹²; spectra at the
+reference temperature returned bit for bit), shifts and displacements within
+the tests' 0.012 axis units, 2.2·10⁻¹⁶ (kernel), 1.8·10⁻¹⁵ (variogram),
+2.2·10⁻¹⁶ (NAS), 3.6·10⁻¹⁵ (reference run, AbsTol 10⁻¹² to 10⁻¹⁵; versions,
+statuses, matched scans and the windows' contributors exactly). The
+reference-run assertions on `traceRunPrediction` (not in this group) are
+checked on the replay's own rows; the cases with `SpectralWindow` 3 and 9
+are not (LOESS not ported) and check that it is refused. The assertions of the tests whose data come from MATLAB's
+`randn` (`AdvancedTransferTest`'s paired instruments) are checked on the same
+construction drawn by NumPy: projections idempotent and orthogonal, the
+Eckart–Young residual, DOP's kernel averages and Silverman width, and each
+method at least halving the spectral difference and the RMSEP. Against an
+independent NumPy/SciPy reference (`tools/make_adaptation_reference.py`:
+TOP, DOP and CCA by other formulas, LSS by `lstsq` and `polyfit` on drifting
+bands, registration by SciPy's bounded Brent and `find_peaks`, the variogram
+by nested quadrature, MMD² by `cdist`, NAS by the pinv projector, the
+reference run by `lstsq`, `polyfit` and MATLAB's `gradient` as its help
+defines it on 30 scans with 22 assays of every status): worst 9.2·10⁻¹⁵
+(transfer, tolerance 10⁻⁹), 1.1·10⁻¹⁵ (LSS), 2.9·10⁻¹² (registration shifts,
+tolerance 10⁻⁴), 3.5·10⁻¹⁸ (variogram), 2.4·10⁻¹⁵ (kernel, the same
+p-values), 2.8·10⁻¹⁶ (NAS) and 2.1·10⁻¹⁴ (reference-run predictions,
+tolerance 10⁻⁹; scores 1.6·10⁻¹⁵, tolerance 10⁻¹²). On beer (40 + 20 spectra of 926 variables,
+Node on a shared VM): the kernel test of calibration against test beers with
+999 permutations takes about 15 ms (p > 0.01: one population), registering
+the 60 beers with `maxShift` 4 about 70 ms, replaying them as one run of
+intensities with three library rows and ten assays about 5 ms. At the
+glucose study's shape
+(786 × 2729, synthetic): the kernel test of two halves with 199 permutations
+about 4 s (the 786 × 786 distances), registering all 786 spectra about 3 s,
+TOP or CCA from 30 standards and transforming the 786 under 0.6 s, replaying
+786 scans of 2729 channels with five library rows and 60 assays about
+0.15 s. The group adds about 142 kB to the extras module (50 kB gzipped) and
+45 kB to its bindings.
+
+Not ported from this group: `replayReferenceRun`'s `SpectralWindow` above 1
+(MATLAB's `smoothdata` LOESS, whose window weights and end handling are not
+published: refused with `UNSUPPORTED_OPTION`), its `LibraryModel` (a CLS
+object; the CLS class is another branch's) and `traceRunPrediction` (not in
+this group); `applyTargetDetection` / `scoreTargetTiles` (they apply a model
+of `iterativeTargetDetection`, which is not planned for the browser, and
+need its NNLS `mixtureBlock`).
+<!-- end of wave 7: adaptation group -->
+
 ## Monitoring view
 
 `web/monitor.html` (the link *Monitoring* in the workbench's masthead; *Back
@@ -4692,6 +4875,13 @@ node tools/check_glucose.mjs
 | `erfc` | MATLAB `erfc` | Full relative accuracy in both tails (McNemar's chi-square p-value, the broadening edge rule). |
 | `spectral_precision` | `validation.assessSpectralPrecision` | Pair-contrast design (subset grouping, Moebius inversion), signed and nonnegative components, scopes, averaging check, contrasts, planning and recommendation, ByMaterial, the bootstrap. JS: `pw.assessSpectralPrecision`, `pw.writeSpectralPrecisionReport`. |
 | `uncertainty_propagation` | `validation.propagateSpectralUncertainty` | The perturbations, their draws and the summary. JS: `pw.propagateSpectralUncertainty`. |
+| `transfer_projection` | `adaptation.TransferOrthogonalProjection`, `DynamicOrthogonalProjection`, `CanonicalCorrelationTransfer`, `+internal/differenceBasis.m` | TOP (means or differences basis), DOP (kernel scale or Silverman's rule), CCA (`NumComponents`, `NumCanonical`, rank-deficiency warning). JS: `pw.transferOrthogonalProjection()` and the like, transfer methods. |
+| `lss` | `adaptation.LoadingSpaceStandardization`, `+internal/lssFit.m`, `lssLoadings.m`, `lssApply.m` | Levels with `LevelTolerance`, replicates averaged, every option but `TemperatureField`, PATworks' design checks and identifiers. JS: `pw.loadingSpaceStandardization()`. |
+| `registration` | `adaptation.SpectralRegistration`, `PiecewiseSpectralRegistration` | MATLAB's `fminbnd`, `interp1` linear and `islocalmax` (prominence, flat regions) ported; reversed and irregular axes. JS: `pw.spectralRegistration()`, `pw.piecewiseSpectralRegistration()`. |
+| `variogram` | `monitoring.variogram` | Every option and output, one series per column. JS: `pw.variogram()`. |
+| `kernel_two_sample` | `monitoring.kernelTwoSampleTest` | MMD², bandwidth rules, specimen means, memory limit, permutation p-value (own subset draws). JS: `pw.kernelTwoSampleTest()`. |
+| `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunction`, `pw.checkMetadataFunction`). |
+| `reference_run` | `monitoring.replayReferenceRun`, `+internal/referenceScores.m` | Differential absorbance, the CLS least-squares projector, centred gradient (no LOESS), assay matching and eligibility, calibration versions, trailing end-point weights. JS: `pw.replayReferenceRun()` (tables and IDs in JavaScript). |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -5278,6 +5468,39 @@ identifiers. Indices and fold numbers are 0-based.
   `writeSpectralPrecisionReport` returns its files as content (no PNG plots
   or .mat file); its CSVs write numbers with 15 significant digits,
   booleans as 1/0 and 0-based rows.
+<!-- wave 7: adaptation group -->
+- **TOP, DOP and CCA need their data**: without `Metadata.XSource` PATworks
+  warns `MissingSource` and returns an identity step; the port refuses to fit.
+  DOP's two data sets are datasets: `primary` the calibration (PATworks'
+  XSource and YSource), `secondary` the new samples (X and y); reference
+  values that are all NaN are PATworks' missing responses.
+- **LSS** takes the designed set itself (`fit(design, { sampleIds,
+  temperature })`: PATworks' X with SampleIDs, or Metadata.XExternal, which
+  give the same model) and temperatures per call; there is no
+  `TemperatureField`, and it is not a pipeline step. Labels sort as
+  numbers or by code unit (MATLAB `unique`); the model does not depend on
+  their order.
+- **Registration** needs a dataset with axis units (PATworks' `XAxisUnits`)
+  and is not a pipeline step; `register()` returns plain lists rather than a
+  struct of tables.
+- **kernelTwoSampleTest's permutations** draw their subsets from MATLAB's
+  `mt19937ar` stream with the given seed, by a partial Fisher–Yates shuffle
+  (`j = i + floor(rand·(N − i))`, afresh per permutation, then sorted), not by
+  MATLAB's `randperm(stream, N, k)`, whose algorithm is not published. The
+  null distribution is the same; individual null statistics and p-values for
+  a seed differ from MATLAB's (PATworks' tests assert only properties of
+  them, which hold).
+- **Metadata functions** are JavaScript functions; PATworks' `nargin` is the
+  function's `length` (0, a rest parameter only, counts as variadic). They
+  receive a dataset (or `{ X, rows, cols }`) copy, not a MATLAB matrix.
+- **replayReferenceRun** takes 0-based `component`, `libraryVariables`,
+  rows and channels (PATworks: 1-based), lists of rows instead of tables,
+  numbers or Dates instead of numbers, durations or datetimes, and null
+  where PATworks has NaN, NaT or missing. Numeric identifiers are written
+  with `%.17g` (also an assay's `Analyte`, which PATworks converts with
+  `string`). `SpectralWindow` above 1 is refused, `LibraryModel` is not
+  returned, and the reference-scan error lists 0-based channels.
+<!-- end of wave 7: adaptation group -->
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a

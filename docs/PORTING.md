@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 39 not yet scheduled, 3 planned, 48 not planned for the browser, 6 later, 103 ported, 44 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 27 not yet scheduled, 3 planned, 48 not planned for the browser, 6 later, 112 ported, 47 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -254,28 +254,28 @@ Summary: 39 not yet scheduled, 3 planned, 48 not planned for the browser, 6 late
 | `BatchMonitor` | ported | high | easy | JS `pw.batchMonitor`, with a spectrum-by-spectrum stream; axis checked by equality (no FeatureSchema units) |
 | `kalmanFilter` | ported | medium | easy | JS `pw.kalmanFilter`, `pw.kalmanStream`; F(dt), Q(dt) as JavaScript functions |
 | `kalmanModel` | ported | medium | easy | JS `pw.kalmanModel` |
-| `kernelTwoSampleTest` | not yet scheduled | medium | easy |  |
-| `replayReferenceRun` | not yet scheduled | medium | easy |  |
+| `kernelTwoSampleTest` | ported | medium | easy | JS `pw.kernelTwoSampleTest`; permutation subsets drawn by a partial Fisher-Yates shuffle on mt19937ar (MATLAB's `randperm(s, n, k)` is unpublished): same null distribution, other draws |
+| `replayReferenceRun` | partly ported | medium | easy | JS `pw.replayReferenceRun` (tables as rows or columns, numeric or Date clocks, 0-based rows, components and channels): every option but `SpectralWindow` above 1 (MATLAB's `smoothdata` LOESS, refused); the CLS library fit is its own least-squares projector; no `LibraryModel` object; `traceRunPrediction` not ported |
 | `ResidualControlChart` | ported | high | easy | JS `pw.residualControlChart`, with a check-by-check stream |
 | `traceRunPrediction` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
-| `variogram` | not yet scheduled | medium | easy |  |
+| `variogram` | ported | medium | easy | JS `pw.variogram`, every option; one series per column |
 
 ## adaptation
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `CanonicalCorrelationTransfer` | not yet scheduled | medium | easy |  |
-| `checkMetadataFunction` | not yet scheduled | low | easy |  |
+| `CanonicalCorrelationTransfer` | ported | medium | easy | `NumComponents`, `NumCanonical`, rank-deficiency warning; JS `pw.canonicalCorrelationTransfer()` (a transfer method); refuses a fit without the primary standards |
+| `checkMetadataFunction` | ported | low | easy | JavaScript `pw.checkMetadataFunction`; the 13 chemotools reference cases |
 | `DirectStandardization` | ported | high | easy | `BackgroundCorrection`; JS `pw.directStandardization().fit({ primary, secondary })`; refuses a fit without the primary standards (PATworks: identity) |
-| `DynamicOrthogonalProjection` | not yet scheduled | medium | easy |  |
-| `LoadingSpaceStandardization` | not yet scheduled | medium | easy |  |
-| `MetadataFunctionTransformer` | not yet scheduled | medium | easy |  |
+| `DynamicOrthogonalProjection` | ported | medium | easy | `KernelScale` or Silverman's rule; JS `pw.dynamicOrthogonalProjection().fit({ primary: calibration, secondary: new samples })` |
+| `LoadingSpaceStandardization` | partly ported | medium | easy | JS `pw.loadingSpaceStandardization()`: every option but `TemperatureField` (temperatures passed per call); not a pipeline step, so not refitted inside cross-validation folds |
+| `MetadataFunctionTransformer` | partly ported | medium | easy | JavaScript `pw.metadataFunction` (your function, or the four helper names; `Validate`); not a pipeline step |
 | `PiecewiseDirectStandardization` | ported | core | easy | every option, double-window pooling, through-origin maps, the unstable-window warning; coefficients always in band form (`Storage` recorded only) |
-| `PiecewiseSpectralRegistration` | not yet scheduled | medium | easy |  |
-| `SpectralRegistration` | not yet scheduled | medium | easy |  |
+| `PiecewiseSpectralRegistration` | ported | medium | easy | JS `pw.piecewiseSpectralRegistration()`: `register` with statuses and candidates, `transform` strict; not a pipeline step |
+| `SpectralRegistration` | ported | medium | easy | JS `pw.spectralRegistration()`, MATLAB's `fminbnd` ported; `register` with shifts; not a pipeline step |
 | `SpectralSpaceTransform` | ported | high | easy | `WithMean`, `WithStd`; JS `pw.spectralSpaceTransform()` |
-| `subtractReference / divideByReference / scaleByFactor / addOffset` | ported | medium | easy | JavaScript (`pw.subtractReference` and the like) on datasets; not through `MetadataFunctionTransformer` |
-| `TransferOrthogonalProjection` | not yet scheduled | medium | easy |  |
+| `subtractReference / divideByReference / scaleByFactor / addOffset` | ported | medium | easy | JavaScript (`pw.subtractReference` and the like) on datasets, and as helper names of `pw.metadataFunction` |
+| `TransferOrthogonalProjection` | ported | medium | easy | `Basis` means or differences; JS `pw.transferOrthogonalProjection()` (a transfer method); refuses a fit without the primary standards |
 | `XAxisInterpolator` | ported | high | easy | linear, cubic (not-a-knot), pchip, fills, descending and per-row axes; JS `pw.interpolateAxis`; no `NJobs` |
 
 ## io
@@ -294,8 +294,8 @@ Summary: 39 not yet scheduled, 3 planned, 48 not planned for the browser, 6 late
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `applyTargetDetection / scoreTargetTiles` | not yet scheduled | low | moderate |  |
-| `fitNetAnalyteSignal / applyNetAnalyteSignal` | not yet scheduled | medium | easy |  |
+| `applyTargetDetection / scoreTargetTiles` | not yet scheduled | low | moderate | wave 7 left it out: it applies a model of `iterativeTargetDetection`, which is not planned for the browser |
+| `fitNetAnalyteSignal / applyNetAnalyteSignal` | ported | medium | easy | JS `pw.fitNetAnalyteSignal` (a plain-data model, axis recorded from datasets), `pw.applyNetAnalyteSignal` |
 | `iterativeTargetDetection` | not planned for the browser | low | moderate | imaging, out of scope. SAM alone is trivial if wanted. |
 | `spectralSimilarity` | not planned for the browser | medium | easy | imaging, out of scope. SAM alone is trivial if wanted. |
 | `StreamingRX` | not planned for the browser | low | easy | imaging, out of scope. SAM alone is trivial if wanted. |

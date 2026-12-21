@@ -72,6 +72,13 @@
 //! | [`erfc`](mod@erfc) | MATLAB `erfc`                                       |
 //! | [`spectral_precision`] | `+patworks/+validation/assessSpectralPrecision.m` (validation group, part 2) |
 //! | [`uncertainty_propagation`] | `+patworks/+validation/propagateSpectralUncertainty.m` (validation group, part 2) |
+//! | [`transfer_projection`] | `adaptation.{TransferOrthogonalProjection,DynamicOrthogonalProjection,CanonicalCorrelationTransfer}` |
+//! | [`lss`] | `adaptation.LoadingSpaceStandardization`                       |
+//! | [`registration`] | `adaptation.{SpectralRegistration,PiecewiseSpectralRegistration}` |
+//! | [`variogram`](mod@variogram) | `monitoring.variogram`                     |
+//! | [`kernel_two_sample`] | `monitoring.kernelTwoSampleTest`                  |
+//! | [`net_analyte`] | `detection.{fitNetAnalyteSignal,applyNetAnalyteSignal}`   |
+//! | [`reference_run`] | `monitoring.replayReferenceRun`, `monitoring.internal.referenceScores` |
 
 pub mod acquisition;
 pub mod align;
@@ -99,11 +106,13 @@ pub mod interpolate;
 pub mod interval_pls;
 pub mod json;
 pub mod kalman;
+pub mod kernel_two_sample;
 pub mod knn;
 pub mod krylov;
 pub mod latent_diagnostics;
 pub mod linear;
 pub mod lod;
+pub mod lss;
 pub mod lstsq;
 pub mod matrix;
 pub mod mbsd;
@@ -112,6 +121,7 @@ pub mod metrics;
 pub mod mixture;
 pub mod mlr;
 pub mod mt19937;
+pub mod net_analyte;
 pub mod orthogonal;
 pub mod outliers;
 pub mod paired_comparison;
@@ -125,6 +135,8 @@ pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
 pub mod recursive_pls;
+pub mod reference_run;
+pub mod registration;
 pub mod regression_statistics;
 pub mod regressors;
 pub mod sample_diagnostics;
@@ -145,8 +157,10 @@ pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;
 pub mod transfer;
+pub mod transfer_projection;
 pub mod uncertainty_propagation;
 pub mod variable_selection;
+pub mod variogram;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
