@@ -453,7 +453,7 @@ console.log("API");
     try {
       pw.preprocess(cal, [pw.snv(), pw.carsSelector()]);
     } catch (error) {
-      if (!/^preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector and MCUVESelector do/.test(error.message)) throw new pw.PatworksError("WRONG_MESSAGE", error.message);
+      if (!/^preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector, MCUVESelector, CovSelSelector and RecursivePLSSelector do/.test(error.message)) throw new pw.PatworksError("WRONG_MESSAGE", error.message);
       throw error;
     }
   }));

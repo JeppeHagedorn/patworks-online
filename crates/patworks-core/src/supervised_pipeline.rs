@@ -53,6 +53,9 @@ pub enum Selector {
     Cars(CarsSelector),
     Mcuve(McuveSelector),
     Spa(SpaSelector),
+    // ---- selection workflows (CovSel, rPLS): crate::covsel, crate::recursive_pls
+    CovSel(crate::covsel::CovSelOptions),
+    RecursivePls(crate::recursive_pls::RecursivePlsOptions),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,6 +235,9 @@ fn selector_name(value: &Value) -> Option<&'static str> {
         "CARSSelector",
         "MCUVESelector",
         "SPASelector",
+        // ---- selection workflows
+        "CovSelSelector",
+        "RecursivePLSSelector",
     ]
     .into_iter()
     .find(|n| n.eq_ignore_ascii_case(name))
@@ -298,6 +304,41 @@ impl Selector {
             Some("CARSSelector") => cars_from_json(value).map(Selector::Cars),
             Some("MCUVESelector") => mcuve_from_json(value).map(Selector::Mcuve),
             Some("SPASelector") => spa_from_json(value).map(Selector::Spa),
+            // ---- selection workflows: CovSelSelector, RecursivePLSSelector
+            Some("CovSelSelector") => {
+                let o = Opts {
+                    value,
+                    what: "CovSelSelector",
+                };
+                o.only(&["TopK", "ScaleResponses", "ResponseWeights"])?;
+                let weights = match o.get("ResponseWeights") {
+                    None => Vec::new(),
+                    Some(v) => v.as_f64_vec().ok_or_else(|| {
+                        option_error("CovSelSelector: ResponseWeights must be a list of numbers.")
+                    })?,
+                };
+                crate::covsel::CovSelOptions::new(
+                    o.whole("TopK", 1)?.unwrap_or(1),
+                    o.flag("ScaleResponses", true)?,
+                    weights,
+                )
+                .map(Selector::CovSel)
+            }
+            Some("RecursivePLSSelector") => {
+                let o = Opts {
+                    value,
+                    what: "RecursivePLSSelector",
+                };
+                o.only(&["NumComponents", "MaxIterations", "Threshold", "Tolerance"])?;
+                let d = crate::recursive_pls::RecursivePlsOptions::default();
+                crate::recursive_pls::RecursivePlsOptions::new(
+                    o.whole("NumComponents", 1)?.unwrap_or(d.components),
+                    o.whole("MaxIterations", 1)?.unwrap_or(d.max_iterations),
+                    o.number("Threshold")?.unwrap_or(d.threshold),
+                    o.number("Tolerance")?.unwrap_or(d.tolerance),
+                )
+                .map(Selector::RecursivePls)
+            }
             Some(_) => {
                 let o = Opts {
                     value,
@@ -426,6 +467,28 @@ impl Selector {
                 ("NumVariables".to_string(), num(p.num_variables)),
                 ("StartIndex".to_string(), opt(p.start_index)),
             ]),
+            // ---- selection workflows
+            Selector::CovSel(c) => Value::Object(vec![
+                ("step".to_string(), s("CovSelSelector")),
+                ("TopK".to_string(), num(c.top_k)),
+                ("ScaleResponses".to_string(), Value::Bool(c.scale_responses)),
+                (
+                    "ResponseWeights".to_string(),
+                    Value::Array(
+                        c.response_weights
+                            .iter()
+                            .map(|w| Value::Number(*w))
+                            .collect(),
+                    ),
+                ),
+            ]),
+            Selector::RecursivePls(r) => Value::Object(vec![
+                ("step".to_string(), s("RecursivePLSSelector")),
+                ("NumComponents".to_string(), num(r.components)),
+                ("MaxIterations".to_string(), num(r.max_iterations)),
+                ("Threshold".to_string(), Value::Number(r.threshold)),
+                ("Tolerance".to_string(), Value::Number(r.tolerance)),
+            ]),
         }
     }
 
@@ -454,6 +517,7 @@ impl Selector {
             selected_intervals: Vec::new(),
             best_components: None,
             details: Value::Null,
+            selection_order: Vec::new(),
         };
         Ok(match self {
             Selector::FoldPls(f) => {
@@ -492,6 +556,23 @@ impl Selector {
                 SelectorFit {
                     details: fitted.details(),
                     ..base("SPASelector", fitted.mask)
+                }
+            }
+            // ---- selection workflows: one response here
+            Selector::CovSel(c) => {
+                let ym = Mat::new(y.len(), 1, y.to_vec())?;
+                let fitted = crate::covsel::fit(input, &ym, c)?;
+                SelectorFit {
+                    selection_order: fitted.selection_order,
+                    ..base("CovSelSelector", fitted.mask)
+                }
+            }
+            Selector::RecursivePls(r) => {
+                let fitted = crate::recursive_pls::fit(input, y, r)?;
+                let last = fitted.weight_path.rows - 1;
+                SelectorFit {
+                    scores: fitted.weight_path.row(last).to_vec(),
+                    ..base("RecursivePLSSelector", fitted.mask)
                 }
             }
         })
@@ -710,6 +791,8 @@ pub struct SelectorFit {
     /// (Path, BestIteration, coefficient moments, ProjectionOrder, ...) as
     /// JSON, indices among the selector's input variables; Null otherwise.
     pub details: Value,
+    /// CovSelSelector: `SelectionOrder` (0-based positions of its input).
+    pub selection_order: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]

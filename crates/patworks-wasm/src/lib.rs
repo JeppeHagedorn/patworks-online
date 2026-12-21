@@ -33,6 +33,8 @@ mod plsfam;
 #[cfg(feature = "extra")]
 mod regressors;
 #[cfg(feature = "extra")]
+mod selection_workflows;
+#[cfg(feature = "extra")]
 mod selectors;
 #[cfg(feature = "extra")]
 mod smoothers;

@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 53 not yet scheduled, 4 planned, 48 not planned for the browser, 12 later, 89 ported, 37 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 45 not yet scheduled, 3 planned, 48 not planned for the browser, 11 later, 95 ported, 41 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -154,26 +154,26 @@ Summary: 53 not yet scheduled, 4 planned, 48 not planned for the browser, 12 lat
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
 | `bootstrapPCA` | partly ported | medium | moderate | JS `pw.bootstrapPCA` (components, optional preprocessing steps): the bootstrapPLS machinery, loadings and scores, ExtraComponents; resamples from one `mt19937ar` stream, not PATworks' mrg32k3a substreams (other draws for a seed); no Metadata, NJobs |
 | `bootstrapPLS` | partly ported | medium | moderate | JS `pw.bootstrapPLS` (PLS1 pipelines): samples, groups, moving-block and wild resampling, correlation/Procrustes alignment, percentile/basic/BC/BCa with jackknife, sup-t bands, OOB and jackknife+ predictions; resamples from one `mt19937ar` stream, not PATworks' mrg32k3a substreams (other draws for a seed); no Metadata/SampleMetadata, NJobs; selector steps refused up front |
-| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options, selector options refitted per fold, and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
+| `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options, selector options refitted per fold — FoldPLS, IntervalPLS, CARS, MC-UVE, SPA, CovSel, rPLS through crossValidate's chain route — and components; pipelines ending with the wave-7 regressors and `predictionEnsemble` refitted per fold), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
 | `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
 | `intervalSteps` | not yet scheduled | medium | easy |  |
 | `multiIntervalPLSSearch` | planned, batch 4 | high | moderate | Model-selection workflows |
 | `nestedValidate` | partly ported | high | easy | JS `pw.nestedValidate` with any search callback; outer folds from split options; groups kept at both levels (default inner: leave one group out); no `InnerSplitsFcn`, inner `Labels`/`FoldIDs`; inner k-fold on the port's stream |
-| `nextReferenceSample` | not yet scheduled | medium | easy |  |
+| `nextReferenceSample` | ported | medium | easy | JS `pw.nextReferenceSample` (igs, gsx, gsy, specimen groups); without groups the specimen ids are 0-based rows |
 | `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
 | `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template (selector steps refitted per fold and shuffle) or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
 | `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `plsdaPathSearch` | partly ported | medium | easy | candidates x counts over fold ids, preprocessing refitted per fold, pooled or mean-fold, weights, ScoreTolerance, ErrorAction, refit; JS `pw.plsdaPathSearch`; no scoring callbacks, stratified or partial splits, Groups check, metadata |
-| `plsSelectionWorkflow` | not yet scheduled | low | easy |  |
-| `randomSearch` | not yet scheduled | low | easy |  |
+| `plsSelectionWorkflow` | ported | low | easy | JS `pw.plsSelectionWorkflow`; selectionStability fits it per subsample (PATworks' batched PLS1 route gives the same selections) |
+| `randomSearch` | partly ported | low | easy | JS `pw.randomSearch` over gridSearch; the draw is on `mt19937ar` but not MATLAB's `randperm(n, k)`, so the candidates differ; `seed` is the draw's, `splitSeed` the folds' |
 | `reconstructScreenedPipeline` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
-| `sampleParameters` | not yet scheduled | low | easy |  |
-| `screeningPlan` | planned, JS track | medium | easy |  |
-| `screenPLS` | later | high | moderate |  |
+| `sampleParameters` | ported | low | easy | JS `pw.sampleParameters`, PATworks' draws on `mt19937ar` |
+| `screeningPlan` | partly ported | medium | easy | JS `pw.screeningPlan` (rows to filter, concatenate, extend); random mode on `mt19937ar`, not `mrg32k3a`; a pipeline of several steps as one option not ported |
+| `screenPLS` | partly ported | high | moderate | JS `pw.screenPLS`: plans or stages, every statistic, Pareto front, sweet spot, both choose rules, 1se, weights, elite pool, refit; one response, fold-id designs (no repeated designs, Groups check, Metadata, NJobs); random mode not PATworks' draw; no inspector or plots |
 | `screenPLSDA` | not yet scheduled | medium | moderate |  |
-| `selectAssayBatch` | not yet scheduled | low | moderate |  |
-| `selectionStability` | not yet scheduled | medium | easy |  |
+| `selectAssayBatch` | ported | low | moderate | JS `pw.selectAssayBatch`; clusters 0-based |
+| `selectionStability` | partly ported | medium | easy | JS `pw.selectionStability` with any selector, resamples, groups, bands, errorAction; random subsamples are not MATLAB's `randperm(n, k)` draws; no Metadata/SampleMetadata |
 | `stepGrid` | ported | medium | easy | JS `pw.stepGrid` (factory or step name, `filter`), equivalent Savitzky-Golay filters dropped |
 
 ## validation
@@ -212,11 +212,11 @@ Summary: 53 not yet scheduled, 4 planned, 48 not planned for the browser, 12 lat
 | `SRSelector` | partly ported | medium | easy | PLS1; JS `fitted.selectivityRatio()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
 | `VIPSelector` | partly ported | high | easy | PLS1; JS `fitted.vip()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
 | `CARSSelector` | partly ported | high | moderate | JS `pw.carsSelect`, `pw.carsSelector` (pipeline step; not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); seeded draws are not PATworks' (MATLAB's `randperm(n, k)` is not reproduced: same distributions, other subsets); fold-Gram engine not ported (exact fits) |
-| `CovSelSelector` | not yet scheduled | medium | easy |  |
+| `CovSelSelector` | ported | medium | easy | pipeline step `pw.covSelSelector` (the dataset's response), refitted per fold; `pw.covSel` for several responses |
 | `FoldPLSSelector` | partly ported | high | easy | pipeline step `pw.foldPLSSelector`, refitted in every fold (not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); vip, sr, coefficient, Threshold/TopK; PLS1 supporting model given as `supportModel: pls()`; no PLS-DA, RobustPLS/HuberPLS, `ModelFactory` |
 | `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold (not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); `ModelOptions` takes `Scale` only; `components` as `Components` (a number is that count alone) |
 | `MCUVESelector` | partly ported | medium | moderate | JS `pw.mcuveSelect`, `pw.mcuveSelector` (pipeline step; not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); seeded draws are not PATworks' (as CARS); several responses in Rust only; batched PLS1 not ported (exact fits) |
-| `RecursivePLSSelector` | not yet scheduled | medium | easy |  |
+| `RecursivePLSSelector` | ported | medium | easy | pipeline step `pw.recursivePLSSelector`, refitted per fold; `pw.recursivePLS` with the weight path |
 | `SPASelector` | ported | medium | easy | JS `pw.spaSelect`, `pw.spaSelector` (pipeline step; as the other selector steps, not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`) |
 
 ## outliers

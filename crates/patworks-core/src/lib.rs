@@ -57,7 +57,14 @@
 //! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 //! | [`variable_selection`] | `+featureSelection/{CARSSelector,MCUVESelector,SPASelector}.m` |
+//! | [`covsel`] | `+featureSelection/CovSelSelector.m` (selection workflows)  |
+//! | [`recursive_pls`] | `+featureSelection/RecursivePLSSelector.m`           |
+//! | [`acquisition`] | `+modelSelection/{nextReferenceSample,selectAssayBatch}.m` |
+//! | [`sampling`] | `sampleParameters`; draws of `randomSearch`, `selectionStability` |
+//! | [`stability`] | `+modelSelection/selectionStability.m` summaries         |
+//! | [`screening`] | `+modelSelection/screenPLS.m` (`runScreen`, `evaluateScreeningUnit`) |
 
+pub mod acquisition;
 pub mod align;
 pub mod banded;
 pub mod baselines;
@@ -67,6 +74,7 @@ pub mod bootstrap;
 pub mod class_metrics;
 pub mod conformal;
 pub mod control_chart;
+pub mod covsel;
 pub mod cv;
 pub mod discriminant;
 pub mod error;
@@ -101,9 +109,12 @@ pub mod pls2;
 pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
+pub mod recursive_pls;
 pub mod regression_statistics;
 pub mod regressors;
 pub mod sample_diagnostics;
+pub mod sampling;
+pub mod screening;
 pub mod search;
 pub mod selection;
 pub mod simca;
@@ -112,6 +123,7 @@ pub mod snv;
 pub mod sort;
 pub mod specfun;
 pub mod splits;
+pub mod stability;
 pub mod supervised_pipeline;
 pub mod svd;
 pub mod topsvd;

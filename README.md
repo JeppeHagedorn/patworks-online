@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 632 kB of WebAssembly (233 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1634 kB (571 kB gzipped) and 329 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, bootstraps / conformal intervals / limit of detection, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep` and pipelines, the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like, SBC, di-PLS, multi-block and ensembles). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped).) |
+| How big is it? | The page starts with 636 kB of WebAssembly (234 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1720 kB (600 kB gzipped) and 348 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, bootstraps / conformal intervals / limit of detection, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep` and pipelines, the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like, SBC, di-PLS, multi-block and ensembles, the selection workflows (screenPLS, CovSel / rPLS, selectionStability, randomSearch, nextReferenceSample)). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -3228,12 +3228,14 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   candidates of the example above are 3 cross-validations. Everything that
   learns from the data is fitted in each training fold. Templates with
   selector steps (`foldPLSSelector`, `intervalPLSSelector`, `carsSelector`,
-  `mcuveSelector`, `spaSelector`) run crossValidate's chain
+  `mcuveSelector`, `spaSelector`, `covSelSelector`, `recursivePLSSelector`)
+  run crossValidate's chain
   cross-validation, one per candidate, which refits the selectors on every
   training fold (with the dataset's groups for a `groupField`), so a grid
   can tune CARS's `stopIteration` or SPA's `numVariables` and
-  `startIndex`, as PATworks does with gridSearch; nestedValidate and
-  permutationTest take such templates too. More than 1000
+  `startIndex` or CovSel's `topK` (also through `randomSearch`), as
+  PATworks does with gridSearch; nestedValidate and permutationTest take
+  such templates too. More than 1000
   candidates are refused (`GRID_TOO_LARGE`, `pw.MAX_GRID_CANDIDATES`), as
   are grids of more combinations in `parameterGrid` and `stepGrid`.
 - `nestedValidate(search, dataset, options)` ports
@@ -3262,8 +3264,12 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   extremeCount) / (1 + numPermutations)`, `direction` follows the returned
   metric; a scoring function (reported as `"custom"`) names none, so
   `direction` must be given. With a template, each fold's preprocessing is
-  computed once (no ported step reads the response), so a shuffle costs the
-  model fits, and its cross-validation's `warnings` are returned.
+  computed once, so a shuffle costs the model fits, unless the template
+  holds a selector step that reads the response (`foldPLSSelector`,
+  `intervalPLSSelector`, `covSelSelector`, `recursivePLSSelector`): then
+  every shuffle refits the whole chain in every training fold on the
+  shuffled responses, as `crossValidate` does. Its cross-validation's
+  `warnings` are returned.
 - `randomizationTest(reference, predictionsA, predictionsB, options)` ports
   `metrics.randomizationTest` (van der Voet 1994) for one response: `loss`
   ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
@@ -3577,6 +3583,170 @@ t-scaled score limits, and limitOfDetection's blank and legacy branches. Timings
 and 40 jackknife fits) about 0.8 s; at the glucose study's shape (786 ×
 2729, SNV + PLS 12) a split conformal fit 0.2 s, limitOfDetection 0.2 s,
 bootstrapPLS of 50 draws 4.6 s (coefficients and VIP).
+
+## Selection workflows: screening, CovSel and rPLS, stability, what to assay next
+
+```js
+// Every combination of the stages (null skips a stage), PLS with 1-6 LV,
+// cross-validated on the same folds and ranked by RMSECV and overfit ratio.
+const stages = { scatter: [null, pw.snv(), pw.msc()], derivative: [null, pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, derivative: [1, 2] })] };
+const screen = await pw.screenPLS(stages, [1, 2, 3, 4, 5, 6], cal, { method: "venetian", folds: 5 });
+screen.models;            // one row per pipeline and LV count: stage labels, recipe, rmsec, rmsecv, ratio, r2CV, ..., isPareto, inSweetSpot, rank
+screen.bestModelId; screen.bestEstimator; screen.elitePool; screen.thresholds; screen.summary;
+const plan = pw.screeningPlan(stages).filter((row) => !(row.scatter === "MSC" && row.derivative === "None"));
+await pw.screenPLS(plan, [1, 2, 3, 4], cal);  // exactly the rows of an edited plan
+
+// Wavelength selectors that learn from the response, refitted in every fold:
+pw.covSelSelector({ topK: 20 });                    // CovSel (Roger et al. 2011)
+pw.recursivePLSSelector({ maxIterations: 4 });      // rPLS (Rinnan et al. 2014)
+await pw.covSel(cal, { topK: 10, responses: Y });   // one panel for several responses: selectionOrder, contributions
+await pw.recursivePLS(cal, { numComponents: 2 });   // weightPath, componentsUsed, converged
+
+// Is the selection stable? 50 subsamples of 75 % of the rows.
+const stability = await pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 3, topK: 40 }), cal);
+stability.selectionFrequency; stability.stableIndices; stability.chanceAdjustedStability; stability.meanPairwiseJaccard;
+
+// Which sample to assay next (iGS), or a batch of four distinct, uncertain ones.
+const next = await pw.nextReferenceSample(xCal, cal, xPool, await model.predict(pool));
+const batch = await pw.selectAssayBatch(cal, pool, specimenIds, { batchSize: 4 });
+
+// Random settings and random subsets of a grid.
+const settings = await pw.sampleParameters({ lambda: { type: "loguniform", lower: 1e2, upper: 1e6 } }, { numCandidates: 20 });
+const random = await pw.randomSearch(factory, grid, cal, { numCandidates: 12, method: "venetian", folds: 5 });
+```
+
+These port `patworks.modelSelection.screenPLS`, `screeningPlan`,
+`selectionStability`, `plsSelectionWorkflow`, `nextReferenceSample`,
+`selectAssayBatch`, `sampleParameters` and `randomSearch`, and
+`patworks.featureSelection.CovSelSelector` and `RecursivePLSSelector`, with
+PATworks' option names in camelCase, defaults, rules and error identifiers.
+Rows, variables, pipelines, models and clusters are 0-based; ranks are
+1-based.
+
+- **screenPLS** (`stages`, `components`, `dataset`, options): a stage is a
+  list of options (steps, `null` or `"none"` to skip it, stepGrid and
+  intervalSteps lists flattened); labels are generated as PATworks writes
+  them (`SavGol(W=11,P=2,D=1)`, `AutoScale`, `VIP(TopK=40)`,
+  `Interval[1100..1298](100)`, `CovSel(10)`), equal options are listed once
+  and different ones with one label get `#2`. Each pipeline is fitted on all
+  rows (RMSEC, R²Cal) and on every training fold (RMSECV, R²CV, bias, SEP,
+  Syx, slope; with `weights`, the weighted formulas of `evaluate`); a count
+  above min(rows, variables) of the calibration or a training fold fails
+  for that count only; leading row-wise steps are applied once and shared
+  between pipelines, everything that learns from the data (MSC, scaling,
+  selectors) is fitted per fold. The ranking is runScreen's: the Pareto
+  front on (RMSECV, max(1, ratio)), the sweet spot (RMSECV at most `(1 +
+  rmsecvTolerance)` times the lowest, 0.05, or `"1se"`: one standard error of
+  the lowest model's fold RMSEs; and ratio at most `maxRatio`, 1.25; the
+  Pareto models within the limit when none qualifies), then `choose`
+  ("fewest-components" or "lowest-rmsecv"). `bestEstimator` is the rank-1
+  pipeline refitted on all rows; `elitePool` keeps the `topK` (25) ranked
+  and the Pareto models with their out-of-fold predictions and the variables
+  each kept. A selector that keeps nothing fails its pipelines
+  (`patworks:modelSelection:NoVariablesSelected`). Options: the split
+  (`method`, `folds`, `blockSize`, `splitSeed`), `exclude`, `labels`,
+  `choose`, `rmsecvTolerance`, `maxRatio`, `topK`, `mode` ("grid" or
+  "random"), `maxPipelines` (250000), `numPipelines` (500), `seed` (2300, the
+  random draw), `modelOptions` (`{ scale }`), `refit`, `errorAction`
+  ("record"; "error" stops at the first failing pipeline and throws its
+  error, typed as its own: `FLAT_SPECTRUM` for a flat SNV), `weights`,
+  `onProgress`.
+- **screeningPlan** gives the pipelines as rows (`{ <stage>: label, recipe,
+  steps }`, the first stage varying fastest) to filter, concatenate (stages
+  in another order screen each order) or extend with columns of your own,
+  which screenPLS copies to its models; `exclude: (labels, steps) => true`
+  leaves combinations out.
+- **CovSelSelector** picks exactly `topK` wavelengths (at most min(p, n -
+  1)), each the largest sum of squared covariances with the centred
+  responses (divided by their SD with `scaleResponses`, times
+  `responseWeights`) after projecting the chosen ones out, with PATworks'
+  drift guard. As a step it uses the dataset's response; `pw.covSel` takes
+  several (`responses`). **RecursivePLSSelector** reweights the spectra by
+  the absolute coefficients of an unscaled PLS model (`numComponents`, 2;
+  its stable components) for at most `maxIterations` (8) rounds or until no
+  weight moves by more than `tolerance` (1e-8), and keeps the weights of at
+  least `threshold` (0.01). `fitted.selectors` gives CovSel's
+  `selectionOrder` and rPLS's final `weights`.
+- **selectionStability** runs a selector (`(train, context) => mask, 0-based
+  indices or { supportMask }`; a mask is booleans, or a typed array such as
+  `Uint8Array` of 0s and 1s, of length p; other numbers are indices, and a
+  repeat counts once; a plain number array of length p of only 0s and 1s is
+  refused as ambiguous) on `numResamples` (50) subsets of
+  `sampleFraction` (0.75) of the rows, or whole `groups`, or the given
+  `resamples`, and returns the selection frequency per variable,
+  `stableIndices` (frequency at least `threshold`, 0.8), the pairwise
+  Jaccard overlaps and their mean, Nogueira, Sechidis and Brown's (2018)
+  chance-adjusted stability, per band with `bandGroups`, and the failures
+  with `errorAction: "record"`. **plsSelectionWorkflow** is FoldPLSSelector's
+  selection as such a selector (`method`, `numComponents`, `scale`,
+  `threshold`, `topK`).
+- **nextReferenceSample** ranks pool rows by the minimum over calibration
+  specimens of the X distance times the predicted-response distance ("igs";
+  "gsx", "gsy"), replicate scans averaged per `calibrationGroups` and
+  `poolGroups`; ties go to the first pool row. **selectAssayBatch** averages
+  the scans of each specimen, takes a Gaussian-process predictive variance
+  (kernel on spectra centred on the calibration, the median squared
+  distance as length scale, `noise` 0.01) times var(y), seeds `batchSize`
+  clusters at far-apart specimens and picks the most uncertain, most typical
+  one of each.
+- **sampleParameters** draws `numCandidates` (10) settings from
+  `{ type: "uniform" | "loguniform" | "integer", lower, upper }` or
+  `{ type: "categorical", values }` on MATLAB's `mt19937ar` stream from
+  `seed` (2300), one draw per setting in order: PATworks' values.
+  **randomSearch** evaluates `numCandidates` (min(10, candidates)) candidates
+  drawn without replacement exactly as gridSearch does (`seed` is the draw's,
+  `splitSeed` the kfold split's) and adds `candidateIndices` and
+  `bestOriginalIndex`.
+
+On beer (40 calibration rows, five venetian folds) the screen of SNV ×
+six derivatives with 1–6 LV chooses the 15-point first derivative with 4 LV
+(RMSECV 0.845 % Plato; no model meets the ratio 1.25, so the sweet spot is
+the Pareto models within 5 % of the lowest RMSECV). In WebAssembly under
+Node on the build VM the 18-pipeline × 8-LV screens of the check take about
+0.3 s each, 15 stability subsamples of a VIP selection 35 ms; at the
+glucose study's shape (786 × 2729, synthetic, five folds) a screen of 12
+pipelines (none, SNV, MSC × none and three derivatives) × 10 LV takes about
+15 s, CovSel(30) or rPLS inside a cross-validation 1–3 s, 20 stability
+subsamples of a VIP selection 2 s, and a batch of 8 from 386 candidates
+against 400 assayed spectra 3.5 s.
+
+Checked against two references: the cases of PATworks' MATLAB tests
+(`CovSelSelectorTest`, `Calibration016Test`, `ReferenceAcquisitionTest`,
+`ParameterSamplingTest`, `PipelineSearchTest`, `SelectionStabilityTest`,
+`PLSSelectionWorkflowTest`, `ScreeningPlanTest`: 9 CovSel, 2 rPLS, 1
+assay-batch, 13 nextReferenceSample, 10 sampleParameters, 2 randomSearch,
+10 selectionStability and 6 plsSelectionWorkflow cases, the plan cases, and
+the screen checks of `ScreeningPlanTest` re-run on beer since its spectra
+are MATLAB `randn`: every row's RMSECV equals `pw.crossValidate`'s pooled
+RMSE to 10⁻¹², the choice rules, the 1-SE limit to PATworks' 10⁻¹⁰ and
+10⁻¹², interval and CovSel stages, empty selections), with their tolerances
+and identifiers; and an independent NumPy/SciPy/ikpls recomputation on beer
+(`tools/make_selection_workflow_reference.py`: CovSel by a least-squares
+projector, rPLS and the PLS scores on a deflation NIPALS, iGS and the
+assay batch from their definitions, the draws from NumPy's `RandomState`,
+the stability summaries, and six screens of 16–144 models with weights,
+"1se", both choose rules and a VIP selector stage): every order, selection,
+draw, rank, sweet spot, choice and elite pool (`topK` 25, and 7 once) equal; CovSel contributions to 10⁻¹⁴ of
+the first step's (limit 10⁻⁹), rPLS weights to 2·10⁻¹³ (10⁻⁹), PLS scores to
+2·10⁻¹⁴ of the largest (PATworks' 10⁻⁸), screen statistics to 8·10⁻¹² (10⁻¹⁰),
+distances and variances to 4·10⁻¹⁴, natively
+(`tests/selection_workflows_reference.rs`) and through the module and the
+API (`tools/check_selection_workflows.mjs`, which also checks that the new
+selector steps are refitted in every training fold, and that `gridSearch`
+and `randomSearch` over selector candidates score each as `crossValidate`
+does).
+
+With the main line: `covSelSelector` and `recursivePLSSelector` are chain
+steps like CARS, MC-UVE and SPA, so they combine with the other selectors,
+the orthogonal filters and the baselines and smoothers before or after
+them, end in any regression model (`pls()`, the wave-7 regressors,
+`knnRegression()`, `cls()`) or SIMCA / k-NN / discriminant analysis, and
+are refused where selectors are (`plsda()` pipelines, the bootstraps,
+`batchMonitor`, the deletion refit, `preprocess()`, `selectSamples`).
+`screenPLS` refits OSC, OPLSFilter, DirectOrthogonalization, the selectors
+and the smoothers in every training fold, but refuses EPO, GLSW and
+selectors with a `groupField` (`UNSUPPORTED_PIPELINE`): its engine passes
+no nuisance spectra and no row groups.
 
 ## Classification: PLS-DA
 
@@ -4058,6 +4228,7 @@ node tools/check_io.mjs
 ```bash
 node tools/check_transfer.mjs
 node tools/check_workflows.mjs
+node tools/check_selection_workflows.mjs
 node tools/check_plsda.mjs
 node tools/check_classifiers.mjs
 node tools/check_diagnostics.mjs
@@ -4154,6 +4325,11 @@ node tools/check_glucose.mjs
   `gridSearch`, `nestedValidate`, `permutationTest` and `randomizationTest`
   through the module against PATworks' test cases and the independent
   reference, with their refusals and progress callbacks.
+- `tools/check_selection_workflows.mjs` runs `screenPLS`, `screeningPlan`,
+  CovSel and rPLS (on their own and as steps refitted per fold),
+  `plsSelectionWorkflow`, `selectionStability`, `sampleParameters`,
+  `randomSearch`, `nextReferenceSample` and `selectAssayBatch` through the
+  module against both selection-workflow fixtures, with their refusals.
 - `tools/check_plsda.mjs` runs PLS-DA, its path search and the
   classification metrics through the built module and the public API against
   PATworks' cases (`plsda_patworks.json`) and the Python reference
@@ -4287,6 +4463,12 @@ node tools/check_glucose.mjs
 | `bootstrap` | `modelSelection.bootstrapPLS`, `bootstrapPCA`, `+internal/runLatentBootstrap.m`, `alignLatentFactors.m`, `jackknifePlusRanks.m` | Case, group, circular-block and wild (Rademacher, Mammen) resampling; refits through the preprocessing; correlation and Procrustes alignment; percentile, basic, BC and BCa limits; sup-t bands; scores over in-bag appearances; OOB and jackknife+ predictions. JS: `pw.bootstrapPLS`, `pw.bootstrapPCA`. |
 | `paired_comparison` | `metrics.pairedModelComparison` (`groupSummary`, `pairedIntervals`) | Weighted RMSE, MAE, bias, SEP, Syx and slope of both models per group; cluster bootstrap of the differences on `mt19937ar`, `linearPercentile` limits. JS: `pw.pairedModelComparison` (pairing by id and fold). |
 | `regressors` | `regression.HuberPLS`, `KernelPLS`, `LocallyWeightedPLS`, `LSSVM`, `SBC`, `SPORT`, `DomainInvariantPLS`; `+internal/kernelMatrix.m`, `+internal/+kernel/`, `neighborSearch.m`, `shrinkCovariance.m` | One response each; PATworks' kernels (both helpers, which differ in rounding), stopping rules, guards and identifiers. JS: `pw.huberPls`, `pw.kernelPls`, `pw.locallyWeightedPls`, `pw.lssvm`, `pw.sport` (pipeline models), `pw.sbc`, `pw.domainInvariantPls`; `pw.multiBlockRegressor` and `pw.predictionEnsemble` are composed in `web/patworks.js`. |
+| `covsel` | `featureSelection.CovSelSelector`, `+internal/orthogonalizeColumn.m` | One or more responses, `ScaleResponses`, `ResponseWeights`, the drift guard, PATworks' rank and weight errors. JS: `pw.covSelSelector` (a pipeline step), `pw.covSel`. |
+| `recursive_pls` | `featureSelection.RecursivePLSSelector` | rPLS weight path on the stable components, `Tolerance`, `Threshold`. JS: `pw.recursivePLSSelector`, `pw.recursivePLS`. |
+| `acquisition` | `modelSelection.nextReferenceSample`, `selectAssayBatch` | iGS / GSx / GSy with specimen groups; Gaussian-process uncertainty and far-apart clusters. JS: `pw.nextReferenceSample`, `pw.selectAssayBatch`. |
+| `sampling` | `modelSelection.sampleParameters`; the draws of `randomSearch` and `selectionStability` | `mt19937ar` draws (sampleParameters exactly; subsets of `k < n` not MATLAB's `randperm(n, k)`). JS: `pw.sampleParameters`, `pw.randomSearch`. |
+| `stability` | `modelSelection.selectionStability` | Frequencies, Jaccard, Nogueira's stability, bands. JS: `pw.selectionStability`, `pw.plsSelectionWorkflow`. |
+| `screening` | `modelSelection.screenPLS` (`runScreen`, `evaluateScreeningUnit`) | Pipelines × counts on all rows and every fold, shared row-wise prefixes, the statistics, Pareto front, sweet spot and rank. JS: `pw.screenPLS`, `pw.screeningPlan`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -4696,6 +4878,33 @@ identifiers. Indices and fold numbers are 0-based.
   the deletion refit (`method: "refit"`), `batchMonitor`, `preprocess()`, or
   (OSC, OPLSFilter, DirectOrthogonalization) `selectSamples`, and
   `crossValidate` does not report their warnings per fold.
+- **Selection workflows** (`screenPLS`, `screeningPlan`, `randomSearch`,
+  `selectionStability`, `CovSelSelector`, `RecursivePLSSelector`,
+  `nextReferenceSample`, `selectAssayBatch`). `randomSearch` and the random
+  subsamples of `selectionStability` need MATLAB's `randperm(stream, n, k)`
+  for `k < n`, which is not reproduced (see the model-selection workflows
+  above): they take the first `k` of the port's `randperm(n)` on the same
+  `mt19937ar` stream, so their draws are not PATworks' (supplied
+  `resamples` are used as given). `screeningPlan` and `screenPLS` with `mode:
+  "random"` draw on that stream too, not PATworks' `mrg32k3a`, and refuse
+  more than 10⁶ combinations; `screeningPlan`'s random mode needs the
+  extras module loaded (`await pw.loadExtras()`). A stage option is one step:
+  a pipeline of several steps as one option is not ported. The screens
+  take one response and folds that hold every row out once (no repeated
+  designs, `Groups` check, `Metadata`, `NJobs`); with groups use `{ method:
+  "groups" }`. Models and pipelines are numbered from 0. `RMSECV`
+  ties and every rule are PATworks'; `elitePool.supportMasks` are the
+  variables of the all-rows fit. `selectionStability` has no `Metadata`,
+  `SampleMetadata` or batched PLS route (a `plsSelectionWorkflow` selector is
+  fitted per subsample; the selections are the same). nextReferenceSample's
+  specimen ids are 0-based rows when no groups are given (PATworks':
+  1-based); selectAssayBatch's clusters are 0-based. CovSel and rPLS as
+  pipeline steps use the dataset's one response; a selector that keeps
+  nothing is an error when fitted, as for the other selectors. A
+  `selectionStability` selector that returns a plain number array of length
+  p holding only 0s and 1s is refused (`StabilitySupport`) as ambiguous
+  between a mask and 0-based indices; PATworks refuses such a vector as
+  well (indices below 1) unless it is all ones, which it reads as column 1.
 - **Bias correction** in JavaScript has one response (the Rust
   `BiasCorrection` takes any number); a slope on fewer than `minSamples`
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
@@ -4970,6 +5179,14 @@ identifiers. Indices and fold numbers are 0-based.
   by `tools/make_workflow_reference.py` (NumPy, SciPy, `ikpls==6.1.2`):
   grid searches, nested validation, permutation and randomization tests on
   beer.
+- `crates/patworks-core/tests/fixtures/selection_workflows_patworks.json` is
+  transcribed by `tools/extract_selection_workflow_fixtures.py` from
+  PATworks' MATLAB tests of CovSel, rPLS, nextReferenceSample,
+  selectAssayBatch, sampleParameters, randomSearch, selectionStability,
+  plsSelectionWorkflow, screeningPlan and screenPLS (quoted lines pinned).
+- `crates/patworks-core/tests/fixtures/selection_workflows_reference.json` is
+  written by `tools/make_selection_workflow_reference.py` (NumPy, SciPy,
+  `ikpls==6.1.2`): the same functions on beer from their definitions.
 - `crates/patworks-core/tests/fixtures/diagnostics_patworks.json` is
   transcribed by `tools/extract_diagnostics_fixtures.py` from PATworks'
   `sample_diagnostics_reference.json` and the MATLAB tests of
