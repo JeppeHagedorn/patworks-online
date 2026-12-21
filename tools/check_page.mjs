@@ -7280,6 +7280,22 @@ await broken.close();
       [true, true, true, []],
     );
     await oldPage.close();
+    // In a browser without this build's records the earlier page is current: it refuses the version-4 split file instead of misreading it.
+    const freshContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+    const oldFresh = await freshContext.newPage();
+    const freshErrors = [];
+    oldFresh.on("pageerror", (error) => freshErrors.push(error.message));
+    await oldFresh.goto(`${origin}/old-page/`);
+    await oldFresh.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
+    await idle(oldFresh);
+    await oldFresh.setInputFiles("#analysis-open", { name: "beer-split.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(beerSplitFile)) });
+    await oldFresh.waitForFunction(() => /beer-split\.json/.test(document.getElementById("file-status").textContent));
+    check(
+      "split: in a browser without this build's records, the earlier page shows beer with its own roles and refuses the version-4 file",
+      [await oldFresh.evaluate(() => globalThis.patworksPage.numbers().key), /is not a saved analysis of a version this page reads/.test(await oldFresh.textContent("#file-status")), freshErrors],
+      ["beer", true, []],
+    );
+    await freshContext.close();
     await at(`${origin}/`);
     check("split: after the earlier page, a reload of this page comes back to beer's split", (await now()).key, beerSplit.key);
   }
@@ -8753,12 +8769,15 @@ await broken.close();
     );
     await ctx.close();
   }
-  // 7. A script run while beer is blind off screen logs against beer only in beer's lock, from the record read there.
+  // 7. A script run while beer is blind off screen logs against beer at once (not behind another tab's lock), from the
+  // record read afresh, adding only its own entry: a summary made meanwhile elsewhere is not undone.
   {
     const ctx = await fresh();
     const a = watch(await ctx.newPage(), "a");
     await go(a, `${origin}/?lv=4`);
     await a.locator("#blind").check();
+    await a.locator("#reveal").tap();
+    await a.locator("#reblind").tap();
     const csv = [
       ["id", "role", "extract (% Plato)", ...beerJson.axis].join(","),
       ...beerJson.calibration.X.map((row, i) => [`C${i + 1}`, "calibration", beerJson.calibration.y[i], ...row].join(",")),
@@ -8768,7 +8787,13 @@ await broken.close();
     await a.waitForFunction(() => /^Opened copy\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
     await idle(a);
     const holder = await holderOf(ctx);
-    const before = JSON.stringify(await rawBeer(a));
+    // Another tab summarises beer's log in beer's lock (a new generation, the old entries replaced).
+    await holder.evaluate(() => {
+      const key = "patworks-online:beer:logs:v4";
+      const record = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...record, generation: (record.generation ?? 0) + 1, version: (record.version ?? 0) + 1, exposures: [] }));
+    });
+    await a.waitForTimeout(300);
     await a.evaluate(() => {
       document.getElementById("script").value = "print(1);";
       document.getElementById("script").dispatchEvent(new Event("input"));
@@ -8776,11 +8801,262 @@ await broken.close();
     });
     await a.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
     await a.waitForTimeout(500);
-    const whileHeld = JSON.stringify(await rawBeer(a)) === before;
+    const stored = await rawBeer(a);
     await holder.evaluate(() => window.__release());
-    await a.waitForTimeout(1000);
-    const logged = (await rawBeer(a)).exposures.filter((e) => e.how === "script run while blind (a script can read test results)").length;
-    check("housekeeping aba: a script's log entry for beer off screen waits for beer's lock, then is stored", [whileHeld, logged], [true, 1]);
+    check(
+      "housekeeping aba: a script's log entry for beer off screen is stored at once, with only its own entry over another tab's summary",
+      [stored.exposures.map((e) => e.how), stored.blind, stored.revealed],
+      [["script run while blind (a script can read test results)"], true, false],
+    );
+    await ctx.close();
+  }
+}
+
+// Housekeeping, sixth review: only hides are kept across a reload (also in
+// a duplicated tab); a write of log entries does not stamp blindGen on an
+// earlier build's record; a hide over a hidden record is written (bumps
+// blindGen) before an older Lock; a refused blind file owes nothing; the
+// storage warning says hidden only when the page is; an outdated tab keeps
+// its owed hide.
+{
+  const go = async (target, url) => {
+    await target.goto(url);
+    await target.waitForFunction(() => globalThis.patworksPage && /\n\(\{ [^}]* \}\);$/.test(document.getElementById("code").textContent));
+    await idle(target);
+  };
+  const watch = (target, label) => {
+    target.on("console", (message) => message.type() === "error" && errors.push(`housekeeping final ${label}: ${message.text()}`));
+    target.on("pageerror", (error) => errors.push(`housekeeping final ${label}: ${error.message}`));
+    target.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+    return target;
+  };
+  const rawBeer = (target) => target.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4") ?? "null"));
+  const beerRecord = async (target) => {
+    const record = await rawBeer(target);
+    return record && { blind: record.blind, revealed: record.revealed };
+  };
+  const seenWithout = async (target) => ((await rawBeer(target))?.exposures ?? []).filter((e) => e.how === "seen without locking").length;
+  const shows = async (target) => ({ revealed: (await target.evaluate(() => globalThis.patworksPage.state())).revealed, rmsep: await target.textContent("#tile-rmsep") });
+  const hidden = { revealed: false, rmsep: "hidden" };
+  const fresh = (options = {}) => browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true, serviceWorkers: "block", ...options });
+  const click = (target, id) => target.evaluate((i) => document.getElementById(i).click(), id);
+  // This tab's localStorage writes refused while window.__full (or its sessionStorage flag, across a reload).
+  const refusing = (ctx) => ctx.addInitScript(() => {
+    window.__full = sessionStorage.getItem("test:storage-full") === "1";
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === window.localStorage && window.__full) throw new DOMException("full", "QuotaExceededError");
+      return original.call(this, key, value);
+    };
+  });
+  const setFull = (target, on) => target.evaluate((value) => {
+    window.__full = value;
+    if (value) sessionStorage.setItem("test:storage-full", "1");
+    else sessionStorage.removeItem("test:storage-full");
+  }, on);
+  const newTab = async (ctx) => {
+    const d = watch(await ctx.newPage(), "d");
+    await go(d, `${origin}/?lv=4`);
+    return shows(d);
+  };
+  const owedKept = (target) => target.evaluate(() => sessionStorage.getItem("patworks-online:owed-blind:v1"));
+
+  // 1. A refused Lock is not kept across a reload: the reloaded tab is hidden and logs nothing as seen.
+  {
+    const ctx = await fresh();
+    await refusing(ctx);
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await setFull(a, true);
+    await click(a, "reveal");
+    await a.waitForTimeout(500);
+    const kept = await owedKept(a);
+    await go(a, `${origin}/?lv=4`);
+    await a.waitForTimeout(500);
+    const afterReload = await shows(a);
+    await setFull(a, false);
+    await a.selectOption("#lv", "5");
+    await a.waitForTimeout(800);
+    await idle(a);
+    check("housekeeping final: a refused Lock is not kept for a reload: the tab comes back hidden, nothing seen, the record hidden", [kept, afterReload, await shows(a), await beerRecord(a), await seenWithout(a)], [null, hidden, hidden, { blind: true, revealed: false }, 0]);
+    await ctx.close();
+  }
+  // 2. A duplicated tab (it copies sessionStorage) after a refused Lock: it does not reveal; after a refused Blind again it hides.
+  {
+    const ctx = await fresh();
+    await refusing(ctx);
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await a.locator("#reveal").tap();
+    await setFull(a, true);
+    await click(a, "reblind");
+    await a.waitForTimeout(300);
+    await click(a, "reveal");
+    await a.waitForTimeout(500);
+    // A's queue: Blind again, then Lock (both refused); the copy holds the hide only.
+    const copied = await owedKept(a);
+    const dup = watch(await ctx.newPage(), "dup");
+    await dup.addInitScript((value) => {
+      if (!sessionStorage.getItem("test:dup")) {
+        if (value) sessionStorage.setItem("patworks-online:owed-blind:v1", value);
+        sessionStorage.setItem("test:dup", "1");
+      }
+    }, copied);
+    await go(dup, `${origin}/?lv=4`);
+    await dup.waitForTimeout(800);
+    await idle(dup);
+    check(
+      "housekeeping final: a duplicated tab copies only the hide of a refused Blind again then Lock: it hides, logs nothing as seen without locking",
+      [Object.values(JSON.parse(copied ?? "{}")).flat().map((c) => c.target), await shows(dup), await beerRecord(dup), await seenWithout(dup)],
+      [[{ blind: true, revealed: false }], hidden, { blind: true, revealed: false }, 0],
+    );
+    await ctx.close();
+  }
+  // 3. An earlier build's record (no blindGen): this build's write of log entries alone keeps it without blindGen,
+  // so a Lock owed over it is still refused after an earlier-build hide.
+  {
+    const ctx = await fresh();
+    await refusing(ctx);
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    const b = watch(await ctx.newPage(), "b");
+    await go(b, `${origin}/?lv=4`);
+    const old = (record) => {
+      const { blindGen, ...rest } = record;
+      return { ...rest, schema: 4 };
+    };
+    await b.evaluate((rec) => localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify(rec)), old(await rawBeer(b)));
+    await a.waitForTimeout(300);
+    await setFull(a, true);
+    await click(a, "reveal");
+    await a.waitForTimeout(300);
+    // The earlier build's tab locks and blinds again (version +2, no blindGen).
+    const now = await rawBeer(b);
+    await b.evaluate((rec) => localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify(rec)), { ...now, version: (now.version ?? 0) + 2, blind: true, revealed: false });
+    await b.waitForTimeout(300);
+    // This build's tab writes log entries only (a script run while blind).
+    await b.evaluate(() => {
+      document.getElementById("script").value = "print(1);";
+      document.getElementById("script").dispatchEvent(new Event("input"));
+      document.getElementById("script-run").click();
+    });
+    await b.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+    await b.waitForTimeout(500);
+    const afterLog = await rawBeer(b);
+    await setFull(a, false);
+    await a.selectOption("#lv", "5");
+    await a.waitForTimeout(800);
+    await idle(a);
+    check(
+      "housekeeping final: a log-only write keeps an earlier build's record without blindGen, and a Lock owed over it stays refused",
+      ["blindGen" in afterLog, afterLog.exposures.some((e) => /^script run while blind/.test(e.how)), await beerRecord(a), await shows(a), await newTab(ctx)],
+      [false, true, { blind: true, revealed: false }, hidden, hidden],
+    );
+    await ctx.close();
+  }
+  // 4. A hide over a record already hidden, with no log entry (a tab opened with ?blind=1), is written and bumps blindGen: an older refused Lock then stays refused.
+  {
+    const ctx = await fresh();
+    await refusing(ctx);
+    const d = watch(await ctx.newPage(), "d");
+    await go(d, `${origin}/?lv=4`);
+    await d.locator("#blind").check();
+    await setFull(d, true);
+    await click(d, "reveal");
+    await d.waitForTimeout(300);
+    const genBefore = (await rawBeer(d)).blindGen;
+    const e = watch(await ctx.newPage(), "e");
+    await go(e, `${origin}/?blind=1&lv=4`);
+    await e.waitForTimeout(500);
+    const genAfter = (await rawBeer(e)).blindGen;
+    await setFull(d, false);
+    await d.selectOption("#lv", "5");
+    await d.waitForTimeout(800);
+    await idle(d);
+    check(
+      "housekeeping final: a ?blind=1 tab's hide over a hidden record is written (blindGen bumped), so an older refused Lock does not reveal",
+      [genAfter > genBefore, await beerRecord(d), await shows(d), await shows(e), await newTab(ctx)],
+      [true, { blind: true, revealed: false }, hidden, hidden, hidden],
+    );
+    await ctx.close();
+  }
+  // 5. A blind saved analysis refused (storage full) on a page with blind mode off owes nothing: after room, nothing changed.
+  {
+    const ctx = await fresh({ acceptDownloads: true });
+    const s = watch(await ctx.newPage(), "save");
+    await go(s, `${origin}/?blind=1&lv=4`);
+    const [file] = await Promise.all([s.waitForEvent("download"), s.locator("#analysis-save").tap()]);
+    const blindFile = await readFile(await file.path(), "utf8");
+    await ctx.close();
+    const c = await fresh();
+    await refusing(c);
+    const p = watch(await c.newPage(), "refused file");
+    await go(p, `${origin}/?lv=4`);
+    await p.locator("#blind").check();
+    await p.locator("#blind").uncheck();
+    await setFull(p, true);
+    await p.setInputFiles("#analysis-open", { name: "blind.json", mimeType: "application/json", buffer: Buffer.from(blindFile) });
+    await p.waitForFunction(() => /blind\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+    await idle(p);
+    const refused = /was not opened/.test(await p.textContent("#file-status"));
+    const owedThen = await p.evaluate(() => sessionStorage.getItem("patworks-online:owed-blind:v1"));
+    await setFull(p, false);
+    await p.selectOption("#lv", "5");
+    await p.waitForTimeout(800);
+    await idle(p);
+    check("housekeeping final: a refused blind file owes no blind change: after room, blind mode stays off", [refused, owedThen, await beerRecord(p), (await p.evaluate(() => globalThis.patworksPage.state())).blind], [true, null, { blind: false, revealed: false }, false]);
+    await c.close();
+  }
+  // 6. Blind again then Lock, both refused: the page shows results, and the storage warning does not say they are kept hidden.
+  {
+    const ctx = await fresh();
+    await refusing(ctx);
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await a.locator("#reveal").tap();
+    await setFull(a, true);
+    await click(a, "reblind");
+    await a.waitForTimeout(300);
+    const saysHidden = /kept hidden in this tab/.test(await a.textContent("#storage-warning"));
+    await click(a, "reveal");
+    await a.waitForTimeout(500);
+    check("housekeeping final: the storage warning says the test set is kept hidden only while the page hides it", [saysHidden, (await shows(a)).revealed, /kept hidden in this tab/.test(await a.textContent("#storage-warning"))], [true, true, false]);
+    await ctx.close();
+  }
+  // 7. A refused Blind again in a tab a newer build then makes outdated: the hide stays owed (and on screen), not dropped.
+  {
+    const ctx = await fresh();
+    await refusing(ctx);
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await a.locator("#reveal").tap();
+    await setFull(a, true);
+    await click(a, "reblind");
+    await a.waitForTimeout(300);
+    const other = await ctx.newPage();
+    await other.goto(`${origin}/sw.js`);
+    await other.evaluate(() => {
+      const key = "patworks-online:beer:logs:v4";
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), schema: 7 }));
+    });
+    await a.waitForTimeout(500);
+    await setFull(a, false);
+    await a.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await a.waitForTimeout(800);
+    const owed = JSON.parse((await owedKept(a)) ?? "{}");
+    check(
+      "housekeeping final: an outdated tab keeps its owed hide (in this tab, and on screen) instead of dropping it",
+      [await a.isVisible("#outdated"), Object.values(owed).flat().map((c) => c.target), (await a.evaluate(() => globalThis.patworksPage.state())).revealed],
+      [true, [{ blind: true, revealed: false }], false],
+    );
     await ctx.close();
   }
 }

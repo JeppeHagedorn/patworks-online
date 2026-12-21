@@ -1025,7 +1025,8 @@ function writeMerged(build, studyKey = info().key) {
     next.version = (stored?.version ?? 0) + 1;
     if (readRaw(recordKey(studyKey)) !== before) continue;
     if (!writeRecord(next, studyKey)) return null;
-    settleBlind(studyKey, owed);
+    // (An outdated page beside a newer build's record stores only its entries, aside: its blind changes stay owed, and the page as it shows them.)
+    if (!(outdated && newerRecordStored(studyKey))) settleBlind(studyKey, owed);
     return next;
   }
   return null;
@@ -1134,6 +1135,9 @@ function withBlindState(studyKey, stored, next) {
   const before = stored ? { blind: stored.blind === true, revealed: stored.revealed === true } : { blind: false, revealed: false };
   const gen = stored?.blindGen ?? 0;
   const decides = (owedBlind.get(studyKey)?.length ?? 0) > 0 || resolved.blind !== before.blind || resolved.revealed !== before.revealed;
+  // A record without blindGen (an earlier build's) keeps it absent until this build writes a blind decision,
+  // so that the version rule of revealStands still applies to it after a write of log entries alone.
+  if (stored && !stored.hasBlindGen && !decides) return { ...next, ...resolved, blindGen: undefined };
   return { ...next, ...resolved, blindGen: decides ? gen + 1 : gen };
 }
 /** The first `count` owed changes of a study are decided (its record was written, or already held their outcome). */
@@ -1170,8 +1174,11 @@ function dropOwedBlind(studyKey, entry) {
 const OWED_KEY = "patworks-online:owed-blind:v1";
 let owedKept = true;
 function keepOwedBlind() {
+  // Hides only: a reveal (Lock, blind off) lost on a reload is pressed again, safely; restored, it would come back
+  // without its log entry. A duplicated tab, which copies sessionStorage, can so only hide again.
+  const hides = [...owedBlind].map(([key, list]) => [key, list.filter((c) => isHiddenState(c.target))]).filter(([, list]) => list.length);
   try {
-    if (owedBlind.size) sessionStorage.setItem(OWED_KEY, JSON.stringify(Object.fromEntries(owedBlind)));
+    if (hides.length) sessionStorage.setItem(OWED_KEY, JSON.stringify(Object.fromEntries(hides)));
     else sessionStorage.removeItem(OWED_KEY);
     owedKept = true;
   } catch {
@@ -1191,7 +1198,7 @@ function restoreOwedBlind() {
   for (const [key, list] of Object.entries(raw)) {
     if (typeof key !== "string" || !Array.isArray(list)) continue;
     const entries = list
-      .filter((e) => e && typeof e === "object" && e.target && typeof e.target === "object")
+      .filter((e) => e && typeof e === "object" && e.target && typeof e.target === "object" && isHiddenState(e.target))
       .map((e) => ({ target: { blind: e.target.blind === true, revealed: e.target.revealed === true }, baseGen: int(e.baseGen), baseVersion: int(e.baseVersion) }));
     if (entries.length) owedBlind.set(key, entries);
   }
@@ -1208,7 +1215,11 @@ function flushOwedBlind() {
   }
 }
 /** Hides owed to records (their write failed so far), for the storage warning. */
-const owedHides = () => [...owedBlind].filter(([, list]) => list.some((c) => isHiddenState(c.target))).map(([key]) => key);
+const owedHides = () =>
+  [...owedBlind.keys()].filter((key) => {
+    const stored = readRecord(key);
+    return isHiddenState(resolveBlind(key, stored, studyRecords.get(key))) && !isHiddenState(stored);
+  });
 restoreOwedBlind();
 
 /**
@@ -5610,19 +5621,18 @@ function logToBeer(how, key = "beer") {
   const held = mergeLogs(memory?.exposures, stored?.exposures);
   const what = key === "beer" ? "beer" : isSplitKey(key) ? (stored?.name ?? "a split chosen in the page") : (stored?.name ?? info().name);
   const entry = signEntry({ at: new Date().toISOString(), seq: nextSeq(held), how, model: `${what}, not on screen`, key: key === "beer" ? "beer:offscreen" : `${key}:offscreen`.slice(0, 300) }, { studyKey: key });
-  const exposures = mergeLogs(held, [entry]);
-  studyRecords.set(key, { ...(memory ?? {}), audit: true, exposures });
-  // Only an entry is added, in the study's lock, from the record read afresh there; the blind state is
-  // decided as for every write (writeMerged), so a stored hide is never replaced and blindGen never lowered.
-  withStudyLock(key, () =>
-    writeMerged(
-      (latest) => ({
-        ...(latest ?? { generation: 0, resetAt: null, blind: memory?.blind === true, revealed: memory?.revealed === true, curation: [] }),
-        audit: true,
-        exposures: mergeLogs(latest?.exposures, exposures),
-      }),
-      key,
-    ),
+  studyRecords.set(key, { ...(memory ?? {}), audit: true, exposures: mergeLogs(held, [entry]) });
+  // Stored at once, before the script runs (not behind another tab's lock), from the record read afresh
+  // just before the write (writeMerged), with only this entry added: a summary or removal made elsewhere
+  // stays, and the blind state is decided as for every write (a stored hide stays, blindGen never goes back).
+  // Storage full: the entry is in failedWrites, and roomFreed writes it once there is room.
+  writeMerged(
+    (latest) => ({
+      ...(latest ?? { generation: 0, resetAt: null, blind: memory?.blind === true, revealed: memory?.revealed === true, curation: [], exposures: [] }),
+      audit: true,
+      exposures: mergeLogs(latest?.exposures, [entry]),
+    }),
+    key,
   );
 }
 

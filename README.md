@@ -466,16 +466,23 @@ changes: a tab that shows the study takes another tab's Lock or *Blind
 again* at once, and coming back to a study, or deciding which blind records
 a script run is logged in, uses the stored state, never what the tab
 remembered. So the stored state never shows results that the latest change
-of the blind state hid: a hide is never lost while its tab is open (the owed
-changes are also kept in the tab's `sessionStorage`, a quota of its own, so
-a reload keeps them), and a reveal stands only when it is the latest such
-change; such a change is tried again after every fit and before the tab
-is hidden, until it is stored. The limit: a hide that could not be stored (storage full) is
-forgotten when its tab is closed, and the storage warning says so ("the
-test set is kept hidden in this tab, but that is not stored yet"), also
-when even `sessionStorage` is full (then a reload forgets it too); when two changes cross (a Lock made before
+of the blind state hid, while the hiding tab is open and this build is
+current: a hide is never lost (an owed hide is also kept in the tab's
+`sessionStorage`, a quota of its own, so a reload keeps it; reveals are
+not kept there: one lost on a reload is pressed again, and a duplicated
+tab, which copies `sessionStorage`, can only hide again), and a reveal
+stands only when it is the latest such change. Owed changes are tried
+again after every fit and before the tab is hidden, until they are stored.
+The limits: a hide that could not be stored (storage full) is forgotten
+when its tab is closed, and the storage warning says so ("the test set is
+kept hidden in this tab, but that is not stored yet"), also when even
+`sessionStorage` is full (then a reload forgets it too); and a tab made
+outdated by a newer build cannot write into that build's record: it keeps
+its hide on screen only. When two changes cross (a Lock made before
 another tab's *Blind again* but written after it) the hide wins. Log
-entries are always merged.
+entries are always merged. A record without `blindGen` keeps it absent
+through writes of log entries alone, so the version rule above still
+applies to it.
 Where Web Locks are missing, the page re-reads the record just before
 writing and builds the write again if another tab wrote meanwhile, which
 narrows but does not close the window: writes there are unions, so what one
