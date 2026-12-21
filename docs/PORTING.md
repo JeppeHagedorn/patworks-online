@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 19 later, 73 ported, 26 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 69 not yet scheduled, 5 planned, 48 not planned for the browser, 17 later, 73 ported, 31 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -126,7 +126,7 @@ Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 19 lat
 | `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `RobustPLS` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |
 | `SBC` | later | medium | easy |  |
-| `SplitConformalRegressor` | not yet scheduled | medium | easy |  |
+| `SplitConformalRegressor` | partly ported | medium | easy | JS `pw.splitConformal()` around a pls/pcr/mlr pipeline: makeSplits hold-out on MATLAB's `mt19937ar`, whole groups (`groups: true` for GroupField), marginal and joint scores (several responses in Rust, one in JS), `fitCalibration`, finite-sample quantile; no arbitrary MATLAB estimators, SampleMetadataFields or saved models |
 | `SPORT` | not yet scheduled | medium | easy |  |
 | `SVR` | not planned for the browser | low | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
 
@@ -149,11 +149,11 @@ Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 19 lat
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `crossValidate` | partly ported | core | easy | PLS1, PCR or MLR after a preprocessing chain, pooled and per-group scoring; PLS-DA with pooled accuracy, balanced accuracy and MCC per component count |
-| `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); not stratified, holdout, time |
+| `makeSplits` | partly ported | core | easy | venetian, contiguous, kfold, loo, group (leave one group out); holdout (with Groups, on MATLAB's `mt19937ar`) only inside `pw.splitConformal`, not as a split method; not stratified, time |
 | `plsPathSearch` | partly ported | core | easy | one recipe, pooled RMSECV, lowest RMSECV; the same component path for PCR |
 | `selectSamples` | ported | high | easy | Kennard-Stone and DUPLEX on X, preprocessed X, PCA scores or y, by row or group; JS `pw.selectSamples`, `assignRoles` |
-| `bootstrapPCA` | not yet scheduled | medium | moderate |  |
-| `bootstrapPLS` | not yet scheduled | medium | moderate |  |
+| `bootstrapPCA` | partly ported | medium | moderate | JS `pw.bootstrapPCA` (components, optional preprocessing steps): the bootstrapPLS machinery, loadings and scores, ExtraComponents; resamples from one `mt19937ar` stream, not PATworks' mrg32k3a substreams (other draws for a seed); no Metadata, NJobs |
+| `bootstrapPLS` | partly ported | medium | moderate | JS `pw.bootstrapPLS` (PLS1 pipelines): samples, groups, moving-block and wild resampling, correlation/Procrustes alignment, percentile/basic/BC/BCa with jackknife, sup-t bands, OOB and jackknife+ predictions; resamples from one `mt19937ar` stream, not PATworks' mrg32k3a substreams (other draws for a seed); no Metadata/SampleMetadata, NJobs; selector steps refused up front |
 | `gridSearch` | partly ported | high | easy | JS `pw.gridSearch` over pipelines (preprocessing options, selector options refitted per fold, and components), named metrics or a callback, pooled or mean-fold, weights, record/error, refit; shared row-wise prefixes and component paths; at most 1000 candidates; no `Scoring="model"`, classifiers, `Groups` refusal (a warning), `Metadata`, `NJobs` |
 | `imputedCrossValidate` | not yet scheduled | low | easy |  |
 | `intervalPLSSearch` | planned, batch 4 | high | easy | Model-selection workflows |
@@ -195,10 +195,10 @@ Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 19 lat
 | `classificationReport` | ported | medium | easy | labels (not assigned included) and membership matrices; JS `pw.classificationReport` |
 | `detectionPerformance` | not yet scheduled | low | easy |  |
 | `evaluate / definition` | ported | core | easy | every regression metric with SampleWeights, scoring by group (pooled, equal-group, mean-group); the classification metrics with SampleWeights and ClassOrder (JS `pw.evaluate` of class predictions, `pw.classificationScore`); definition complete |
-| `limitOfDetection` | later | medium | easy |  |
+| `limitOfDetection` | partly ported | medium | easy | JS `pw.limitOfDetection` for fitted pls/pcr/mlr pipelines, every option (multiplier from alpha/beta, blanks, CV predictions, test set, legacy); one response; no Metadata/BlankMetadata/TestMetadata |
 | `matthewsCorrelation` | ported | medium | easy | Gorodkin's R_K, NaN when undefined, ClassMCC; JS `pw.matthewsCorrelation`, `pw.classificationScore` |
 | `pairedClassifierComparison` | not yet scheduled | low | easy |  |
-| `pairedModelComparison` | later | high | easy |  |
+| `pairedModelComparison` | partly ported | high | easy | JS `pw.pairedModelComparison(dataset, a, b)` of crossValidate/nestedValidate results or predictions: summaries by specimen and batch, weights, cluster bootstrap on `mt19937ar` (PATworks' draws); one response; references from the dataset; no repeated or embargoed splits (pw.crossValidate makes none) |
 | `randomizationTest` | ported | high | easy | exact and random sign patterns on MATLAB's `mt19937ar`, groups, loss, tail; several responses in Rust, one in JS `pw.randomizationTest` |
 | `regressionStatistics` | ported | core | easy | all outputs, bootstrap on MATLAB's mt19937ar stream |
 | `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; one response in JavaScript, matrices in Rust |

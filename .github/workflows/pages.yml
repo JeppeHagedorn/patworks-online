@@ -93,6 +93,8 @@ jobs:
         run: node tools/check_monitoring.mjs
       - name: Mixture analysis (CLS, PACLS, MCR) against its references
         run: node tools/check_mixture.mjs
+      - name: Prediction intervals, limit of detection, bootstrap and paired comparison against their references
+        run: node tools/check_uncertainty.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script

@@ -35,6 +35,8 @@ mod selectors;
 mod state;
 mod transfer;
 #[cfg(feature = "extra")]
+mod uncertainty;
+#[cfg(feature = "extra")]
 mod workflows;
 
 use patworks_core as core;

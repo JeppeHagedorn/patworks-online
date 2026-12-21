@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 589 kB of WebAssembly (219 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1240 kB (435 kB gzipped) and 280 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`).) |
+| How big is it? | The page starts with 589 kB of WebAssembly (219 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1373 kB (481 kB gzipped) and 302 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, bootstraps / conformal intervals / limit of detection, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -609,7 +609,10 @@ async function needs it; nothing in the API changes, and a call reads its
 arguments when it is made, also while the extras are still loading. Under
 Node, `pw.load({ module })` takes the bytes of `pkg/patworks_wasm_bg.wasm`
 and the extras are read from next to `patworks.js` (or pass their bytes as
-`extra`). The diagnostics of a fitted pipeline run in the extras module on
+`extra`). `pw.crossValidate` takes a pipeline template; a fitted pipeline
+(or any `{ steps }`) is cross-validated as the template of its steps,
+refitted in every fold, and a `splitConformal` template or anything without
+steps is refused (`INVALID_OPTION`). The diagnostics of a fitted pipeline run in the extras module on
 its model rebuilt there from the model's state (every field copied, no
 refit), so the same model bit for bit. `tools/wasm_modules.mjs` loads both
 for scripts that call the bindings directly; `tools/check_split.mjs` checks
@@ -3101,6 +3104,186 @@ mode, Stop, a worker that cannot load, a study opened during a run, the
 stale and pending marking (also after a fit that fails), the window buttons' labels, and that *Use this window* and *Apply*
 give the model and tiles the card promised.
 
+## Prediction intervals, limit of detection, bootstrap and paired comparison
+
+PATworks' prediction-uncertainty and model-comparison tools
+(`regression.SplitConformalRegressor`, `metrics.limitOfDetection`,
+`modelSelection.bootstrapPLS` and `bootstrapPCA`,
+`metrics.pairedModelComparison`), in the extras module:
+
+```js
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+
+// Split conformal: 40 % of the rows calibrate the interval, the rest fit the model.
+const conformal = await pw.splitConformal(template, { coverage: 0.8, calibrationFraction: 0.4 }).fit(cal);
+const p = await conformal.predict(test);    // { ids, values, lower, upper, width, quantileRank, ... }
+
+// Detection and quantitation limits of the fitted model, var_y from CV predictions.
+const fitted = await template.fit(cal);
+const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+const lod = await pw.limitOfDetection(fitted, cal, { cvPredictions: cv.predictions });
+lod.lodMin; lod.lodMax; lod.loqMin; lod.loqMax;
+
+// Bootstrap intervals of the coefficients, VIP, loadings and weights.
+const boot = await pw.bootstrapPLS(template, cal, { numBootstraps: 500, queryX: test });
+boot.regressionCoefficients.lower;          // { rows: 926, cols: 1, values }
+boot.vip.simultaneousUpper; boot.oobPrediction.rmse; boot.queryPrediction.lower;
+
+// Two models on the same held-out rows, with a cluster bootstrap of the differences.
+const three = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { method: "venetian", folds: 5 });
+const r = await pw.pairedModelComparison(cal, three, cv, { modelNames: ["3 LV", "4 LV"], specimenIds: cal.ids, numBootstraps: 999, bootstrapUnit: "specimen" });
+r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias with limits
+```
+
+- `splitConformal(template, options)` ports `SplitConformalRegressor`
+  around any `pls()`, `pcr()` or `mlr()` pipeline. `fit(dataset)` holds out
+  a random `calibrationFraction` (0.25) of the rows with PATworks'
+  `makeSplits` hold-out (`round(fraction × rows)` rows of a `randperm` on
+  MATLAB's `mt19937ar` stream from `seed`, 2300, so a seed gives PATworks'
+  split), fits the template on the rest and sorts the calibration rows'
+  absolute residuals; `fitCalibration(training, calibration)` takes your
+  own split. `predict(dataset, { coverage })` returns the point predictions
+  with `lower` and `upper`: half-width the `ceil((m + 1) × coverage)`-th
+  smallest of the `m` scores, infinite when that rank exceeds `m` (below 19
+  scores at 0.95: beer's 40 rows at the defaults give 10 scores, an
+  unbounded interval, as in PATworks). `groups: true` keeps each group of
+  the dataset on one side and scores a calibration group by its largest
+  residual; `method: "joint"` scales by the training responses' SD (the
+  same interval for one response). `evaluate()` scores the result as any
+  predictions; `score(dataset, { weights })` is the point model's R²;
+  `describe()` records the template, options, rows and `warnings`.
+  PATworks keeps groups together only when asked (`GroupField`, default
+  none), and so does `groups` (default false); on a dataset with groups
+  the fitted model's `warnings` then says how many groups have rows on
+  both sides (a group's replicates calibrate each other's errors: the
+  intervals are optimistic for new groups), as `crossValidate` warns of
+  row-wise folds of grouped data.
+  **Assumption:** the coverage holds on average over calibration sets when
+  the calibration rows (or groups) and the new samples are exchangeable
+  (drawn from one population, in no particular order). It says nothing
+  about another instrument, season or lot, and it is marginal: every sample
+  gets the same width, so the coverage of a particular kind of sample can
+  be lower or higher. The point model sees only the training part.
+- `limitOfDetection(fitted, dataset, options)` ports `limitOfDetection` for
+  a fitted `pls()`, `pcr()` or `mlr()` pipeline and its calibration rows,
+  with PATworks' definition (Allegrini and Olivieri 2014, *Anal. Chem.* 86,
+  7858): for regression vector **b**, spectral noise variance σx², reference
+  error variance σy² and the leverage h₀ of a blank, LOD = k √(‖**b**‖² σx²
+  (1 + h₀) + h₀ σy²) and LOQ = `loqFactor` × LOD (10/3.3). h₀ of a
+  multivariate blank is not unique; it is bracketed by h₀min = 1/n + ȳ²/‖y_c‖²
+  and h₀max = h₀min + maxᵢ(hᵢ − (y_c,ᵢ/‖y_c‖)²) from the leverages of the
+  centred calibration scores and the fitted values projected on them, so
+  the result is the interval `lodMin`–`lodMax`. Defaults: k = 3.3
+  (`multiplier: null` derives z₁₋α + z₁₋β from `alpha` and `beta`, 3.29 at
+  0.05 each); σx² the calibration X residual sum of squares over (n − 1 −
+  A)(p − A), or from `blankSpectra`, or `spectralVariance` (required for
+  `mlr()`); σy² the calibration residual SSE over n − A − 1, the MSE of
+  `cvPredictions`, or `responseVariance`. `test` adds the pseudounivariate
+  limit of an independent test set; `legacy: true` uses PATworks' older
+  conventions. **Assumptions** (as PATworks states them): a locally linear
+  calibration and isotropic white spectral noise in the preprocessed
+  space the limits refer to (after the pipeline's steps); the default σy²
+  from the calibration fit is optimistic (beer, SNV + PLS 4: LOD
+  1.00–1.21 % Plato from the fit, 3.08–4.32 with the venetian CV
+  predictions). It is not a detection limit measured on blanks. The
+  dataset should be the model's own calibration rows: when its ids are not
+  the same set as the fitted pipeline's (any order is the same set, with
+  the same limits), `calibrationMatchesFit` is false and `warnings` says so
+  (PATworks takes X and Y and cannot check).
+- `bootstrapPLS(template, dataset, options)` ports `bootstrapPLS`:
+  `numBootstraps` (500) refits of the pipeline (every step refitted on the
+  replicate's rows) on resampled rows (`resample`: "samples", "groups",
+  "moving-block" with `blockLength`, "wild-rademacher", "wild-mammen"),
+  latent vectors aligned to the full model's (`alignment`: "correlation",
+  "procrustes" with `procrustesMode` and `allowReflection`, "none"), and per
+  element of each `quantities` block (`regressionCoefficients` and `vip`,
+  variables × 1; `loadings` and `weights`, variables × components; `scores`
+  on request) the `original`, `lower`/`upper` by `method` ("bca", with the
+  delete-one-unit jackknife for the acceleration; "bc", "percentile",
+  "basic"; Hyndman–Fan type 7 quantiles), sup-t `simultaneousLower`/`Upper`
+  over the variables of each component, `mean`, `standardDeviation`, `bias`
+  and per-element flags. Out-of-bag predictions per calibration row
+  (`oobPrediction`) and, for `queryX`, jackknife+-after-bootstrap limits
+  (`queryPrediction`; −∞ and +∞ when (1 − confidence)(n + 1) < 1).
+  Results are `{ rows, cols, values }` matrices (row-major, PATworks'
+  shape) with `featureAxis` and `keptColumns` naming the variables.
+  `bootstrapPCA(components | { components, steps }, dataset, options)` is
+  the same machinery for PCA loadings and scores (`extraComponents`, 1).
+  Pointwise intervals are not simultaneous: on beer (SNV + PLS 4, BCa, 500
+  draws) 509 of 926 coefficient intervals exclude zero, 233 of the
+  simultaneous bands do. As in PATworks, rows are resampled unless
+  `resample: "groups"` (or a wild bootstrap with `groups`) names the
+  independent unit; on a dataset with groups of several rows the result's
+  `warnings` says that the intervals are then too narrow for new groups.
+  `maxMemoryMB` (512) bounds the replicate arrays, by PATworks' estimate;
+  at the glucose study's shape (786 × 2729, SNV + PLS 12) the defaults
+  (500 draws, BCa with 786 jackknife fits, loadings and weights of 2729 ×
+  12) need about 1.4 GB and are refused (`MEMORY_LIMIT`, with the estimate
+  and what to reduce): ask for `quantities: ["reg", "vip"]` and fewer
+  draws (50 draws with `method: "percentile"`: about 4 s; with the default
+  BCa its 786 jackknife fits make the same call about 60–80 s and 0.3 GB), or
+  raise `maxMemoryMB` (one measurement during review: 500 draws with the
+  jackknife took about 6 minutes and 1.4 GB on a shared machine; too much
+  for an iPad tab). WebAssembly addresses 4 GiB in all, and a run past
+  that would trap and leave the engine unusable until reload: a
+  `maxMemoryMB` above `pw.MAX_BOOTSTRAP_MEMORY_MB` (3072) is lowered to it,
+  with a warning, and a run whose allocations would pass 3072 MB (the
+  replicate arrays, `keepBootstraps`' copies, scores per in-bag appearance,
+  out-of-bag and `queryX` predictions per draw, the packed result) is
+  refused before any draw (`MEMORY_LIMIT`, "more than this engine can
+  address"), even when PATworks' estimate passes; over both limits,
+  PATworks' own message comes first.
+- `pairedModelComparison(dataset, a, b, options)` ports
+  `pairedModelComparison`: `a` and `b` are both `crossValidate` or
+  `nestedValidate` results on the same folds, or both predictions `{ ids,
+  values }` (any row order); the dataset gives the reference values by id.
+  Each held-out prediction is paired by sample and split; `summary` has
+  both models' RMSE, MAE, bias (prediction − reference), SEP, Syx and slope
+  and the differences B − A, `bySpecimen` and `byBatch` the same per
+  `specimenIds` / `batches` (labels per row, or `true` for the dataset's
+  groups), with `weights`. `numBootstraps` with `bootstrapUnit` ("specimen"
+  or "batch") adds percentile `intervals` of ΔRMSE, ΔMAE and Δbias from a
+  bootstrap of whole units, one multiplicity vector shared by both models,
+  on MATLAB's `mt19937ar` stream from `seed` (2300: PATworks' draws). On
+  beer, SNV + PLS 3 against 4 LV on five venetian folds: ΔRMSE −0.115 %
+  Plato, 95 % limits −0.167 to −0.055 over the 40 rows. The intervals are
+  conditional on the two fitted models; resample the unit that is
+  independent (specimen or batch), not replicate scans.
+
+Checked against two references (`tools/check_uncertainty.mjs`,
+`tests/uncertainty_reference.rs`): the runnable cases of PATworks' tests
+(`ConformalExpansionTest`, `CalibrationTransferDiagnosticsTest`,
+`PairedModelComparisonTest`, `NativeBootstrapTest`; 6 conformal, 11
+limitOfDetection, 5 paired-comparison and 9 bootstrap cases, transcribed
+by `tools/extract_uncertainty_fixtures.py` with their tolerances, all met
+with at least ten times margin), and an independent NumPy/SciPy
+recomputation from the definitions on beer (`tools/make_uncertainty_reference.py`):
+three conformal splits with their scores and limits, seven detection-limit
+cases (PLS with defaults, test set, α/β multiplier, CV variance, blank
+spectra and legacy conventions; PCR; MLR), paired summaries per specimen
+and batch with and without weights and two cluster bootstraps, eight
+bootstrapPLS runs (BCa with jackknife and jackknife+ queries, percentile on
+groups, basic on moving blocks, BC on the wild Rademacher bootstrap,
+percentile on the wild Mammen one, BCa on the wild cluster bootstrap,
+Procrustes on the loadings, and PATworks' defaults) and two bootstrapPCA
+runs (correlation and Procrustes alignment). Every split, resample and
+draw is equal; statistics agree to 2·10⁻¹² and bootstrap limits to
+3·10⁻¹³ (limits 10⁻¹⁰ and 10⁻⁹: refits of the same replicates by
+another PLS code, then quantiles). PATworks' bootstrap tests whose data come from MATLAB's
+`randn` are checked as properties on other data (limits from the kept
+replicates by PATworks' own formulas, whole groups, in-bag counts,
+alignment invariance of coefficients and VIP, a Procrustes alignment that
+never increases its objective with a positive determinant, jackknife+
+ranks at 18 and 19 rows). The reference also covers PATworks' option
+defaults (each function called without options), the default block length
+round(n^(1/3)) at 6 to 300 rows, the wild Mammen law and the wild cluster
+bootstrap (one multiplier per group), Procrustes alignment against
+`scipy.linalg.orthogonal_procrustes` on the scaled stacked blocks, the
+t-scaled score limits, and limitOfDetection's blank and legacy branches. Timings under Node: bootstrapPLS of beer (SNV + PLS 4, 500 draws
+and 40 jackknife fits) about 0.8 s; at the glucose study's shape (786 ×
+2729, SNV + PLS 12) a split conformal fit 0.2 s, limitOfDetection 0.2 s,
+bootstrapPLS of 50 draws 4.6 s (coefficients and VIP).
+
 ## Classification: PLS-DA
 
 `pw.plsda({ components, scale, algorithm })` ports
@@ -3589,6 +3772,7 @@ node tools/check_selectors.mjs
 node tools/check_orthogonal.mjs
 node tools/check_monitoring.mjs
 node tools/check_mixture.mjs
+node tools/check_uncertainty.mjs
 node tools/check_readers.mjs
 ```
 
@@ -3716,6 +3900,11 @@ node tools/check_glucose.mjs
   then the API's contract (pipelines, cross-validation refitted per fold,
   recipes, typed errors, disposal), and times them on beer and, with
   `local-data/`, at the glucose study's shape.
+- `tools/check_uncertainty.mjs` runs `splitConformal`, `limitOfDetection`,
+  `pairedModelComparison`, `bootstrapPLS` and `bootstrapPCA` through the
+  public API against both uncertainty fixtures, the bootstrap properties
+  PATworks checks on MATLAB randn data, and the typed errors; with
+  `local-data/` it also times them at the glucose study's shape.
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
@@ -3791,6 +3980,10 @@ node tools/check_glucose.mjs
 | `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
 | `align` | `monitoring.alignMeasurements` | Lag, window, exposures, exclusions, sequence checks, mean and overlap weights, coverage, causal availability, averaged values. JS: `pw.alignMeasurements()`. |
+| `conformal` | `regression.SplitConformalRegressor`, `makeSplits` (holdout) | Hold-out split on MATLAB's `mt19937ar` (`randperm`), whole groups, marginal and joint scores, group maxima, the finite-sample quantile. JS: `pw.splitConformal()`. |
+| `lod` | `metrics.limitOfDetection` | PLS1, PCR and MLR: scores and residual geometry, h₀ bracket, spectral and response variances from residuals, blanks, CV predictions or values, pseudounivariate limits, legacy conventions. JS: `pw.limitOfDetection`. |
+| `bootstrap` | `modelSelection.bootstrapPLS`, `bootstrapPCA`, `+internal/runLatentBootstrap.m`, `alignLatentFactors.m`, `jackknifePlusRanks.m` | Case, group, circular-block and wild (Rademacher, Mammen) resampling; refits through the preprocessing; correlation and Procrustes alignment; percentile, basic, BC and BCa limits; sup-t bands; scores over in-bag appearances; OOB and jackknife+ predictions. JS: `pw.bootstrapPLS`, `pw.bootstrapPCA`. |
+| `paired_comparison` | `metrics.pairedModelComparison` (`groupSummary`, `pairedIntervals`) | Weighted RMSE, MAE, bias, SEP, Syx and slope of both models per group; cluster bootstrap of the differences on `mt19937ar`, `linearPercentile` limits. JS: `pw.pairedModelComparison` (pairing by id and fold). |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -4253,6 +4446,51 @@ identifiers. Indices and fold numbers are 0-based.
   fitted pipeline lists unstable components in `warnings`. PATworks' SNV tests
   `std == 0` exactly, so it likely shares the Rust `snv`'s blind spot for
   constants such as 0.1 (not checked in MATLAB).
+- **bootstrapPLS and bootstrapPCA draw other resamples for the same seed.**
+  PATworks draws replicate b from substream b of an `mrg32k3a` stream; this
+  port has no MRG32k3a and draws every replicate in turn from one MATLAB
+  `mt19937ar` stream seeded with `seed` (0 by default, as PATworks). The
+  intervals have the same definitions (checked against an independent
+  NumPy implementation fed the same draws), but their values differ from
+  PATworks' by Monte Carlo variation. Every replicate is refitted
+  (PATworks' batched PLS1 engine equals refitting "to round-off"); runs are
+  serial (`NJobs` is not ported). `Metadata` and `SampleMetadata` are not
+  ported (JavaScript steps take no metadata); `XAxis` is `featureAxis`;
+  `ResampleIndices` and jackknife indices are 0-based. `numBootstraps` has
+  PATworks' lower bound (50) and the upper bound 2³² − 1 (WebAssembly's
+  32-bit sizes), with `maxMemoryMB` at most 3072 MB (see above).
+  `warnings` also flags a dataset with groups resampled row by row (PATworks
+  is silent). Steps that select
+  variables from the data (`foldPLSSelector()`, `intervalPLSSelector()`,
+  `carsSelector()`, `mcuveSelector()`, `spaSelector()`) are refused at once
+  with `patworks:modelSelection:FeatureIdentity`, naming the step, where
+  PATworks lets every replicate fail and then reports
+  `AllReplicatesFailed`. Orthogonal filters (OSC, OPLSFilter, DO, EPO, GLSW)
+  are refused with `UNSUPPORTED_PIPELINE` (a port limitation: they are not
+  refitted per replicate here).
+- **splitConformal wraps pls(), pcr() and mlr() pipelines, one response** (`cls()`, `pacls()` and `knnRegression()` pipelines are refused, naming the model; PATworks wraps any regressor). `GroupField` is `groups:
+  true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
+  estimators are not ported; `predict` returns the intervals with the point
+  predictions (`predictInterval` is the same call; the point predictions
+  alone are `fitted.model.predict`). `warnings` (groups split across the
+  two parts while `groups` is false) is not in PATworks. The Rust `conformal` module scores
+  several responses (marginal and joint); the JavaScript pipelines have one.
+  A fitted model is kept by `describe()` and refitted, not saved.
+- **limitOfDetection and pairedModelComparison take one response.**
+  `limitOfDetection`'s `Response` can only be 1; `Metadata`,
+  `BlankMetadata`, `TestMetadata` are not ported; `cvPredictions` are matched
+  to the calibration rows by id. `pairedModelComparison(dataset, a, b)`
+  reads the reference values from the dataset by id (PATworks reads
+  `Observed` or `PooledTruth` from each run and refuses runs whose
+  references disagree); `SampleInfo` and `CandidateSampleInfo` are the
+  dataset's ids with `specimenIds` and `batches`; rows are 0-based (`rowA`,
+  `rowB`). The cluster bootstrap keeps every draw to take percentiles, so
+  `numBootstraps` is capped at 5,592,405 (three differences per draw within
+  the 2²⁴ values, 128 MiB, that `regressionStatistics` and
+  `randomizationTest` keep at most: a browser tab's memory); PATworks has
+  no cap. `limitOfDetection` adds `calibrationMatchesFit` and `warnings`. `pw.crossValidate` holds every row out once, without repeats or
+  embargo gaps, so PATworks' cases of repeated and embargoed splits do not
+  arise.
 
 ## Reference data
 

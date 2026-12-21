@@ -320,6 +320,56 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
 print("stepGrid made " + steps.length + " Savitzky-Golay steps");
 ```
 
+## Prediction intervals, limit of detection, bootstrap and paired comparison
+
+- Split conformal intervals around SNV + 4-LV PLS: 16 of the 40 calibration beers set the width (80 % coverage, valid when new beers are exchangeable with them).
+- Detection and quantitation limits (PATworks' Allegrini–Olivieri definition), first with the optimistic calibration-fit variance, then with cross-validated predictions.
+- A paired comparison of 3 and 4 LV on the same folds, with a bootstrap interval of the RMSECV difference.
+- A bootstrap of the regression coefficients: pointwise against simultaneous intervals, out-of-bag error, a jackknife+ prediction interval.
+
+<!-- expect: Conformal 80 %: 16 calibration rows, rank 14, half-width 1\.5343, covers 18 of 20 test beers -->
+<!-- expect: LOD from the fit 1\.001-1\.210, with CV variance 3\.076-4\.321 % Plato -->
+<!-- expect: Paired: RMSECV 1\.3014 vs 1\.1864142820, DeltaRMSE -0\.1150 \[-0\.1674, -0\.0553\] -->
+<!-- expect: Bootstrap \(bca, 100 draws\): coefficients excluding 0: \d+ pointwise, \d+ simultaneous, of 926 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+
+// 1) Split conformal: 40 % of the calibration rows set the interval width (exchangeable rows assumed)
+const conformal = await pw.splitConformal(template, { coverage: 0.8, calibrationFraction: 0.4 }).fit(cal);
+const p = await conformal.predict(test);
+const covered = test.y.filter((y, i) => y >= p.lower[i] && y <= p.upper[i]).length;
+print(`Conformal 80 %: ${conformal.calibrationCount} calibration rows, rank ${p.quantileRank}, half-width ${p.width.toFixed(4)}, covers ${covered} of ${test.rows} test beers`);
+table(p.ids.slice(0, 5).map((id, i) => ({ id, reference: test.y[i], predicted: +p.values[i].toFixed(3), lower: +p.lower[i].toFixed(3), upper: +p.upper[i].toFixed(3) })));
+
+// 2) Limit of detection (Allegrini & Olivieri 2014): from the fit, then with CV predictions for var_y
+const fitted = await template.fit(cal);
+const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+const lodFit = await pw.limitOfDetection(fitted, cal);
+const lodCv = await pw.limitOfDetection(fitted, cal, { cvPredictions: cv.predictions });
+print(`LOD from the fit ${lodFit.lodMin.toFixed(3)}-${lodFit.lodMax.toFixed(3)}, with CV variance ${lodCv.lodMin.toFixed(3)}-${lodCv.lodMax.toFixed(3)} % Plato (LOQ up to ${lodCv.loqMax.toFixed(3)})`);
+
+// 3) Paired comparison of 3 and 4 LV on the same CV folds, each beer its own unit
+const three = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { method: "venetian", folds: 5 });
+const cmp = await pw.pairedModelComparison(cal, three, cv, { modelNames: ["3 LV", "4 LV"], specimenIds: cal.ids, numBootstraps: 999, bootstrapUnit: "specimen" });
+const d = cmp.intervals[0];
+print(`Paired: RMSECV ${cmp.summary[0].rmseA.toFixed(4)} vs ${cmp.summary[0].rmseB.toFixed(10)}, DeltaRMSE ${d.estimate.toFixed(4)} [${d.lower.toFixed(4)}, ${d.upper.toFixed(4)}]`);
+
+// 4) Bootstrap of the coefficients and VIP (100 draws, BCa with jackknife): which wavelengths matter?
+const boot = await pw.bootstrapPLS(template, cal, { numBootstraps: 100, queryX: test });
+const reg = boot.regressionCoefficients, n = reg.lower.rows;
+let pointwise = 0, simultaneous = 0;
+for (let j = 0; j < n; j++) {
+  if (reg.lower.values[j] > 0 || reg.upper.values[j] < 0) pointwise++;
+  if (reg.simultaneousLower.values[j] > 0 || reg.simultaneousUpper.values[j] < 0) simultaneous++;
+}
+print(`Bootstrap (${boot.method}, ${boot.numValid} draws): coefficients excluding 0: ${pointwise} pointwise, ${simultaneous} simultaneous, of ${n}; OOB RMSE ${boot.oobPrediction.rmse.toFixed(4)}`);
+print(`Jackknife+ 95 % interval of T1: ${boot.queryPrediction.lower[0].toFixed(3)} to ${boot.queryPrediction.upper[0].toFixed(3)} (reference ${test.y[0]})`);
+```
+
 ## Outliers and sample diagnostics
 
 - T², Q and DModX of the test beers against their 95 % limits.
