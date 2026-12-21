@@ -30,6 +30,9 @@ mod classifiers;
 mod diagnostics;
 #[cfg(feature = "extra")]
 mod mixture;
+// Wave 8, models group: PLS algorithms, full PCA, PLS-DA/KernelPLS sampleDiagnostics, SIMCA contributions.
+#[cfg(feature = "extra")]
+mod models;
 // Model-selection completions (wave 8): makeSplits designs.
 #[cfg(feature = "extra")]
 mod modelsel;

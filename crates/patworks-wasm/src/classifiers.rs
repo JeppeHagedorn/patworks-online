@@ -54,7 +54,7 @@ fn unit_interval(name: &str, value: f64) -> Result<f64, JsError> {
 
 /// Fitted SIMCA classifier. Port of `patworks.classification.SIMCA`.
 #[wasm_bindgen]
-pub struct SimcaModel(core::simca::Simca);
+pub struct SimcaModel(pub(crate) core::simca::Simca);
 
 /// Diagnostics of rows against a SIMCA model (`diagnostics`): every matrix
 /// rows x classes, row-major.

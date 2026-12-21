@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 2 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later, 143 ported, 50 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 2 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later, 146 ported, 47 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -83,7 +83,7 @@ Summary: 2 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `PCA` | partly ported | core | easy | Solver="full", NumComponents as a count; no whitening, fraction counts or missing values |
+| `PCA` | partly ported | core | easy | `pw.pca()`: NumComponents as a count, a variance fraction or all, Whiten, Solver "full" and "covariance_eigh" (and the port's "auto"), StoreCovariance, MissingX "em" (EM imputation) and "tsr"/"pmp" for new rows with gaps, transform, transformLatent, inverseTransform, diagnostics, modelContributions; missing: Solver "randomized" (MATLAB's `randn` stream; Seed, Oversamples, PowerIterations), PCA as a pipeline step; note: "covariance_eigh" is O(p³) (about 53 s at 786 × 2729) and each "em" iteration is a full exact PCA (1.8–3 s at 786 × 2729, up to MaxIterations = 500) |
 | `Autoencoder` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `ConvAutoencoder` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
 | `KernelPCA` | not planned for the browser | low | moderate | exploration only, O(n^2) or random. |
@@ -100,9 +100,9 @@ Summary: 2 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `PLS` | partly ported | core | easy | IKPLS algorithms 1 and 2, Scale, one or more responses; JS `pls()` is PLS1, several responses are the raw `Pls2Model` binding; no SIMPLS/DSPLS, missing values |
-| `MLR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `mlr()` in pipelines and crossValidate; no diagnostics (refused), NJobs, score |
-| `PCR` | partly ported | medium | easy | one response, FitIntercept, Scale; JS `pcr()` in pipelines, crossValidate with the RMSECV per component, diagnostics as the PCA of X |
+| `PLS` | partly ported | core | easy | every Algorithm for one response (`pls({ algorithm })`: "ikpls1", "ikpls2", "simpls", "dspls", with PATworks' score scale), Scale, transform, score, `latentVariables()`; several responses are the raw `Pls2Model` binding (IKPLS 1 and 2); crossValidate and the refitting workflows fit algorithm 1 in their folds; missing: MissingX/MissingY/StoreCovariance, single precision |
+| `MLR` | ported | medium | easy | one response, FitIntercept, Scale; JS `mlr()` in pipelines and crossValidate; diagnostics(X, Y) as `fitted.predictionDiagnostics()` (`diagnostics()` is the port's outlier API, refused for MLR), `fitted.score()`; NJobs not applicable (one thread) |
+| `PCR` | ported | medium | easy | one response, FitIntercept, Scale; JS `pcr()` in pipelines, crossValidate with the RMSECV per component, transform, `latentVariables()` (XScores, XLoadings, variances, ScoreCoefficients), diagnostics(X, Y) as `fitted.predictionDiagnostics()`, score; `diagnostics()` reads it as the PCA of X; NJobs not applicable (one thread) |
 | `bayesianCLS` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `BiasCorrectedRegressor` | ported | high | easy | one response in JS (`pw.biasCorrected`, wrapping any fitted pipeline or correction), q responses in Rust; least-squares and robust, `Input="predictions"`; statistics; `score` (R²); no `diagnostics()` (use `pw.evaluate`) |
 | `CLS` | ported | high | moderate | `pw.fitCLS` (every algorithm, IOT with EstimateScale), `pw.cls()` in pipelines (fixed library or one analyte); no NJobs or Execution records; the axis guard is the dataset's |
@@ -139,7 +139,7 @@ Summary: 2 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later
 | `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `KNN` | ported | low | easy | the distances, weights and ties of `regression.KNN`'s entry; predict, predictProba (vote shares), findNeighbors; JS `pw.knn()` in pipelines, crossValidate and evaluate, `neighbors()` |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath, score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; no MissingX, single precision, diagnostics |
+| `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath, score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; `fitted.sampleDiagnostics()`; missing: MissingX ("em", "tsr", "pmp"), single precision, diagnostics() (scores and Q; refused) |
 | `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `SIMCA` | ported | high | moderate | class PCAs, Q (Jackson–Mudholkar, moment fallback, floor) and T² limits, the four rules, strict and most-probable labels, diagnostics, per-class components; JS `pw.simca()` in pipelines, crossValidate and evaluate (membership report); a strict label not assigned is `null` (PATworks: `""`, with numeric classes turned into text), scored as text as `SIMCA.score` does, in crossValidate too (where PATworks' crossValidate would raise InvalidLabels for numeric classes); crossValidate counts notAssigned, ambiguous and rejected; no NJobs (classes fitted in turn) |
 | `SVMDA` | not planned for the browser | medium | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
@@ -238,10 +238,10 @@ Summary: 2 not yet scheduled, 0 planned, 48 not planned for the browser, 0 later
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (robust models not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics` |
-| `modelContributions` | partly ported | high | easy | JS `fitted.modelContributions()` of pls() and pcr() (with intercept) pipelines; no PCA or SIMCA (`Class=`) models |
-| `plsInnerRelations` | partly ported | medium | easy | JS `fitted.plsInnerRelations()`, all four YScoreMode; PLS1 only (no several responses) |
+| `modelContributions` | ported | high | easy | JS `fitted.modelContributions()` of pls() and pcr() (with intercept) pipelines, of `pw.pca()` models and of one class of a simca() pipeline (`{ class }`, ClassRequired / UnknownClass); a class given to a pls() or pcr() pipeline or a `pw.pca()` model is INVALID_OPTION with PATworks' ClassOption id |
+| `plsInnerRelations` | partly ported | medium | easy | JS `fitted.plsInnerRelations()`, all four YScoreMode, every PLS Algorithm; PLS1 only (no several responses) |
 | `regressionInfluence` | ported | high | easy | conditional and refit with RefitRows; MLR, PCR, PLS; no NJobs or metadata; JS `fitted.regressionInfluence()` |
-| `sampleDiagnostics` | partly ported | core | easy | PLS and PCR (PLS-DA, RobustPLS, KernelPLS not ported); ids instead of SampleID/Occurrence, no Unavailable tables; JS `fitted.sampleDiagnostics()` |
+| `sampleDiagnostics` | partly ported | core | easy | PLS, PCR, PLS-DA (class `response`, Class and PredictedClass columns) and KernelPLS (feature-space leverage, studentized residual); RobustPLS not ported (its model is not planned); ids instead of SampleID/Occurrence, no Unavailable tables; JS `fitted.sampleDiagnostics()` |
 | `sampleDiagnosticsSupport` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `summarizeWorkflow` | partly ported | medium | easy | JS `pw.summarizeWorkflow(fitted, calibration, { test, crossValidation, groups, confidence })` of pls/pcr/mlr and plsda() pipelines: model, data, calibration / CV / test metrics with RPD, the outlier triage of pls() from sampleDiagnostics, the warnings and JSON text; no explained variance of PLS, no other estimators, no Metadata (the augmenter warning cannot arise: pipelines refuse augmenters) |
 

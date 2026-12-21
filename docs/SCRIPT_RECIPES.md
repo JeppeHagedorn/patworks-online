@@ -1365,3 +1365,67 @@ const { summary } = await pw.summarizeWorkflow(fitted, cal, { test, crossValidat
 print(`summarizeWorkflow: RMSEP ${summary.performance.externalTest.rmse.toFixed(4)}, warnings ${summary.warnings.map((w) => w.code.split(":").pop()).join(", ")}`);
 fitted.dispose();
 ```
+
+## PCA options, PLS algorithms, PLS-DA and KernelPLS sample diagnostics
+
+The wave-8 model completions: PLS with PATworks' four algorithms (the same predictions; SIMPLS and DSPLS have unit-norm scores), PCA with a variance-fraction component count and whitening, EM imputation of knocked-out calibration values and TSR scores of test spectra with a missing band, the per-sample table of a PLS-DA and a KernelPLS model, and the Q contributions of one SIMCA class model. Every algorithm must give RMSEP 0.7922.
+
+<!-- expect: RMSEP 0\.7922 / 0\.7922 / 0\.7922 / 0\.7922; \|t1\| ikpls 6\.2785, simpls 1 -->
+<!-- expect: PCA 0\.999 keeps 37 components; 3-PC whitened: largest test Q 0\.1464 \(T13\) -->
+<!-- expect: EM: 30 gaps, relative-change after 58 iterations, largest error 0\.035; TSR with 100 wavelengths missing moves scores by at most 0\.03 -->
+<!-- expect: PLS-DA \(class medium\): T² limit 9\.266, Q limit 0\.1042; 9 flagged: C1 good-leverage, C7 good-leverage, C21 spectral-residual, C29 spectral-residual, C32 good-leverage, T2 spectral-residual, T3 spectral-residual, T9 spectral-residual, T13 spectral-residual -->
+<!-- expect: KernelPLS: highest leverage C40 0\.298 \(not-assessed\) -->
+<!-- expect: SIMCA medium: T7 Q 0\.0965, largest contribution at 1920 nm -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const snvCal = await pw.preprocess(cal, [pw.snv()]), snvTest = await pw.preprocess(test, [pw.snv()]);
+
+// 1) PLS with PATworks' four algorithms: the same predictions, different score scales
+const rows = [];
+for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+  const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4, algorithm })).fit(cal);
+  const ev = await pw.evaluate(test, await fitted.predict(test));
+  const lv = await fitted.latentVariables();
+  const t1 = Math.hypot(...Array.from({ length: cal.rows }, (_, i) => lv.xScores[i * 4]));
+  rows.push({ algorithm, "RMSEP": +ev.rmse.toFixed(4), "|t1|": +t1.toFixed(4), "R² test": +(await fitted.score(test)).toFixed(4) });
+}
+table(rows);
+print(`RMSEP ${rows.map((r) => r.RMSEP.toFixed(4)).join(" / ")}; |t1| ikpls ${rows[0]["|t1|"]}, simpls ${rows[2]["|t1|"]}`);
+
+// 2) PCA: the fewest components explaining more than 99.9 %, whitened scores, Q of the test beers
+const pca = await pw.pca({ numComponents: 0.999 }).fit(snvCal);
+const white = await pw.pca({ numComponents: 3, whiten: true }).fit(snvCal);
+const d = await white.diagnostics(snvTest);
+print(`PCA 0.999 keeps ${pca.numComponentsFitted} components; 3-PC whitened: largest test Q ${Math.max(...d.qResiduals).toFixed(4)} (${snvTest.ids[d.qResiduals.indexOf(Math.max(...d.qResiduals))]})`);
+
+// 3) Missing values: knock out 30 calibration values, impute them by EM-PCA, score gapped test rows by TSR
+const X = Float64Array.from(snvCal.X);
+for (let k = 0; k < 30; k++) X[((k * 7) % 40) * snvCal.cols + ((k * 131) % snvCal.cols)] = NaN;
+const em = await pw.pca({ numComponents: 4, missingX: "em" }).fit(new pw.Dataset({ ...snvCal, X }));
+const worst = em.missingEntries.reduce((m, e, k) => Math.max(m, Math.abs(em.imputedValues[k] - snvCal.X[e.row * snvCal.cols + e.column])), 0);
+const gappy = new pw.Dataset({ ...snvTest, X: Float64Array.from(snvTest.X, (v, k) => (k % 926 >= 300 && k % 926 < 400 ? NaN : v)) });
+const tsr = await em.transform(gappy), full = await em.transform(snvTest);
+const off = Math.max(...tsr.scores.map((v, k) => Math.abs(v - full.scores[k])));
+print(`EM: ${em.numMissing} gaps, ${em.terminationReason} after ${em.numIterations} iterations, largest error ${worst.toFixed(3)}; TSR with 100 wavelengths missing moves scores by at most ${off.toFixed(2)}`);
+
+// 4) sampleDiagnostics of PLS-DA (three extract classes) and of KernelPLS
+const classed = pw.datasets.withClasses(beer, (r) => (r.reference < 9 ? "low" : r.reference < 13 ? "medium" : "high"), { name: "extract" });
+const plsda = await pw.pipeline(pw.snv(), pw.plsda({ components: 3 })).fit(classed.role("calibration"));
+const sd = await plsda.sampleDiagnostics(classed, { response: plsda.classes.indexOf("medium") + 1 });
+const flagged = sd.rows.filter((r) => r.archetype !== "inlier").map((r) => `${r.id} ${r.archetype}`);
+print(`PLS-DA (class medium): T² limit ${sd.limits.t2Prediction.toFixed(3)}, Q limit ${sd.limits.q.toFixed(4)}; ${flagged.length} flagged: ${flagged.join(", ")}`);
+const kpls = await pw.pipeline(pw.snv(), pw.kernelPls({ components: 3 })).fit(cal);
+const ks = await kpls.sampleDiagnostics(beer);
+const lev = ks.rows.reduce((a, b) => (b.leverage > a.leverage ? b : a));
+print(`KernelPLS: highest leverage ${lev.id} ${lev.leverage.toFixed(3)} (${lev.archetype})`);
+
+// 5) Which wavelengths make test beer T7's Q, by the SIMCA model of class "medium"?
+const simca = await pw.pipeline(pw.snv(), pw.simca({ components: 2 })).fit(classed.role("calibration"));
+const C = await simca.modelContributions(classed.role("test"), { class: "medium" });
+const i = C.ids.indexOf("T7");
+const j = C.qContributions[i].indexOf(Math.max(...C.qContributions[i]));
+print(`SIMCA medium: T7 Q ${C.qResiduals[i].toFixed(4)}, largest contribution at ${C.axis[j]} nm`);
+```

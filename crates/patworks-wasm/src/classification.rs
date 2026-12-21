@@ -224,7 +224,7 @@ pub fn classification_report(
 #[cfg(feature = "extra")]
 /// Fitted PLS-DA model. Port of `patworks.classification.PLSDA`.
 #[wasm_bindgen]
-pub struct PlsdaModel(core::plsda::Plsda);
+pub struct PlsdaModel(pub(crate) core::plsda::Plsda);
 
 #[cfg(feature = "extra")]
 #[wasm_bindgen]

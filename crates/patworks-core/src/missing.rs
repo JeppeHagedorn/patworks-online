@@ -1,0 +1,488 @@
+//! Missing predictor values of latent-variable models.
+//!
+//! Ports of `+patworks/+internal/missingStart.m` (the mean-filled start of
+//! the EM imputation), `covarianceFactor.m` (the compact factor F of the
+//! calibration covariance, `F F' = Xc'Xc/(n-1)`) and `missingScores.m`
+//! (scores of rows with gaps: trimmed score regression, "tsr", Arteaga &
+//! Ferrer 2002, and projection to the model plane, "pmp", Nelson, Taylor &
+//! MacGregor 1996).
+//!
+//! Rows are grouped by their missing pattern (each distinct pattern costs one
+//! small factorisation), as in PATworks. Both solves use a thin Householder
+//! QR (no normal equations). When the observed variables cannot determine
+//! the scores (fewer observed variables than components, or a reciprocal
+//! condition of R at most 1e-12) the minimum-norm solution through the
+//! pseudo-inverse is used and the result says so (PATworks warns
+//! `patworks:missing:IllConditioned` once per call). The reciprocal
+//! condition is the exact 1-norm one of the small triangular factor; MATLAB's
+//! `rcond` estimates it (LAPACK), which can differ near the 1e-12 threshold.
+
+use crate::error::{Error, Result};
+use crate::lstsq::Qr;
+use crate::matrix::{dot, Mat};
+use crate::svd::svd_econ;
+
+/// The calibration start of `MissingX="em"`: the NaN mask (row-major, as
+/// `x.data`) and a copy of `x` with every gap at its column's observed mean.
+/// A row or column with every entry missing is an error.
+pub fn missing_start(x: &Mat) -> Result<(Mat, Vec<bool>)> {
+    let (n, p) = (x.rows, x.cols);
+    let gaps: Vec<bool> = x.data.iter().map(|v| v.is_nan()).collect();
+    for i in 0..n {
+        if (0..p).all(|j| gaps[i * p + j]) {
+            return Err(Error::new(
+                "patworks:missing:AllVariablesMissing",
+                format!(
+                    "Calibration sample {} has every variable missing; it cannot be fitted. Remove it before fitting.",
+                    i + 1
+                ),
+            ));
+        }
+    }
+    let mut means = vec![0.0; p];
+    for j in 0..p {
+        let observed: Vec<f64> = (0..n)
+            .filter(|&i| !gaps[i * p + j])
+            .map(|i| x.data[i * p + j])
+            .collect();
+        if observed.is_empty() {
+            return Err(Error::new(
+                "patworks:missing:AllSamplesMissing",
+                format!(
+                    "Variable {} is missing in every calibration sample; it cannot be imputed. Remove it before fitting.",
+                    j + 1
+                ),
+            ));
+        }
+        means[j] = observed.iter().sum::<f64>() / observed.len() as f64;
+    }
+    let mut filled = x.clone();
+    for i in 0..n {
+        for j in 0..p {
+            if gaps[i * p + j] {
+                filled.data[i * p + j] = means[j];
+            }
+        }
+    }
+    Ok((filled, gaps))
+}
+
+/// MATLAB `eps(x)` for positive finite x.
+fn spacing(x: f64) -> f64 {
+    let x = x.abs();
+    if x < f64::MIN_POSITIVE {
+        return f64::from_bits(1);
+    }
+    let next = f64::from_bits(x.to_bits() + 1);
+    next - x
+}
+
+/// `covarianceFactor(V, S, n)`: `F = V(:, keep) diag(S(keep)) / sqrt(n-1)`
+/// with `keep` the singular values above `max(p, n) eps(max S)`; `right` is
+/// p x k (columns), `singular` k values.
+pub fn covariance_factor_from(right: &Mat, singular: &[f64], n: usize) -> Mat {
+    let p = right.rows;
+    let largest = singular.iter().cloned().fold(f64::NAN, f64::max);
+    if singular.is_empty() || !(largest > 0.0) || n < 2 {
+        return Mat::zeros(p, 0);
+    }
+    let tolerance = p.max(n) as f64 * spacing(largest);
+    let keep: Vec<usize> = (0..singular.len())
+        .filter(|&k| singular[k] > tolerance)
+        .collect();
+    let r = keep.len();
+    let root = ((n - 1) as f64).sqrt();
+    let mut f = Mat::zeros(p, r);
+    for j in 0..p {
+        for (c, &k) in keep.iter().enumerate() {
+            f.data[j * r + c] = right.get(j, k) * (singular[k] / root);
+        }
+    }
+    f
+}
+
+/// `covarianceFactor(Xc)`: the factor from the economy SVD of the centred
+/// (and scaled) calibration block.
+pub fn covariance_factor(centered: &Mat) -> Mat {
+    let svd = svd_econ(centered);
+    covariance_factor_from(&svd.v, &svd.s, centered.rows)
+}
+
+/// MATLAB `pinv(A)`: the SVD with singular values above
+/// `max(size(A)) eps(max s)`.
+pub fn pinv(a: &Mat) -> Mat {
+    let (m, n) = (a.rows, a.cols);
+    let mut out = Mat::zeros(n, m);
+    if m == 0 || n == 0 {
+        return out;
+    }
+    let svd = svd_econ(a);
+    let largest = svd.s.iter().cloned().fold(0.0, f64::max);
+    if largest <= 0.0 {
+        return out;
+    }
+    let tolerance = m.max(n) as f64 * spacing(largest);
+    for (k, &s) in svd.s.iter().enumerate() {
+        if s > tolerance && k < svd.u.cols && k < svd.v.cols {
+            for i in 0..n {
+                let vi = svd.v.get(i, k) / s;
+                if vi == 0.0 {
+                    continue;
+                }
+                for j in 0..m {
+                    out.data[i * m + j] += vi * svd.u.get(j, k);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn matmul(a: &Mat, b: &Mat) -> Mat {
+    let mut out = Mat::zeros(a.rows, b.cols);
+    for i in 0..a.rows {
+        for k in 0..a.cols {
+            let v = a.get(i, k);
+            if v == 0.0 {
+                continue;
+            }
+            for j in 0..b.cols {
+                out.data[i * b.cols + j] += v * b.get(k, j);
+            }
+        }
+    }
+    out
+}
+
+fn transpose(a: &Mat) -> Mat {
+    let mut out = Mat::zeros(a.cols, a.rows);
+    for i in 0..a.rows {
+        for j in 0..a.cols {
+            out.data[j * a.rows + i] = a.get(i, j);
+        }
+    }
+    out
+}
+
+/// The 1-norm reciprocal condition of the k x k upper triangular R (by
+/// rows); 0 when R is singular.
+fn rcond_upper(r: &[f64], k: usize) -> f64 {
+    if k == 0 {
+        return f64::INFINITY;
+    }
+    if (0..k).any(|i| r[i * k + i] == 0.0) {
+        return 0.0;
+    }
+    // Inverse by back substitution, column by column.
+    let mut inv = vec![0.0; k * k];
+    for c in 0..k {
+        for i in (0..k).rev() {
+            let mut value = if i == c { 1.0 } else { 0.0 };
+            for j in i + 1..k {
+                value -= r[i * k + j] * inv[j * k + c];
+            }
+            inv[i * k + c] = value / r[i * k + i];
+        }
+    }
+    let norm1 = |m: &[f64]| {
+        (0..k)
+            .map(|c| (0..k).map(|i| m[i * k + c].abs()).sum::<f64>())
+            .fold(0.0, f64::max)
+    };
+    let value = 1.0 / (norm1(r) * norm1(&inv));
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
+/// PATworks' `MissingX` of prediction-time methods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissingMethod {
+    /// NaN is an error.
+    Error,
+    /// Trimmed score regression (needs the covariance factor).
+    Tsr,
+    /// Projection to the model plane.
+    Pmp,
+}
+
+impl MissingMethod {
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "error" => Ok(Self::Error),
+            "tsr" => Ok(Self::Tsr),
+            "pmp" => Ok(Self::Pmp),
+            _ => Err(Error::new(
+                "MATLAB:validators:mustBeMember",
+                format!("MissingX must be \"error\", \"tsr\" or \"pmp\"; got \"{name}\"."),
+            )),
+        }
+    }
+}
+
+/// `missingScores(XC, METHOD, P, R, F)`: the m x A scores of the centred
+/// (scaled) rows `centered` (NaN marks a missing variable); `loadings` and
+/// `rotations` p x A (both the PCA loadings for PCA), `factor` p x r.
+/// Returns the scores and whether some row needed the minimum-norm
+/// estimate (PATworks' IllConditioned warning).
+pub fn missing_scores(
+    centered: &Mat,
+    method: MissingMethod,
+    loadings: &Mat,
+    rotations: &Mat,
+    factor: Option<&Mat>,
+) -> Result<(Mat, bool)> {
+    let (m, p) = (centered.rows, centered.cols);
+    let count = loadings.cols;
+    let mut scores = Mat::zeros(m, count);
+    if m == 0 || count == 0 {
+        return Ok((scores, false));
+    }
+    let missing: Vec<bool> = centered.data.iter().map(|v| v.is_nan()).collect();
+    for i in 0..m {
+        if (0..p).all(|j| missing[i * p + j]) {
+            return Err(Error::new(
+                "patworks:missing:AllVariablesMissing",
+                format!(
+                    "Row {} has every variable missing; its scores cannot be estimated.",
+                    i + 1
+                ),
+            ));
+        }
+    }
+    let score_map = match method {
+        MissingMethod::Tsr => {
+            let f = factor.filter(|f| f.cols > 0).ok_or_else(|| {
+                Error::new(
+                    "patworks:missing:CovarianceNotStored",
+                    "MissingX=\"tsr\" needs the calibration covariance: refit the model with StoreCovariance=true, or use MissingX=\"pmp\".",
+                )
+            })?;
+            Some(matmul(&transpose(f), rotations)) // r x A
+        }
+        MissingMethod::Pmp => None,
+        MissingMethod::Error => {
+            return Err(Error::new(
+                "MATLAB:validators:mustBeFinite",
+                "Spectra must be finite (no NaN or Inf); give MissingX=\"tsr\" or \"pmp\" for rows with gaps.",
+            ))
+        }
+    };
+    // Group rows by pattern, in order of first appearance.
+    let mut patterns: Vec<(Vec<bool>, Vec<usize>)> = Vec::new();
+    for i in 0..m {
+        let pattern = missing[i * p..(i + 1) * p].to_vec();
+        match patterns.iter_mut().find(|(q, _)| *q == pattern) {
+            Some((_, rows)) => rows.push(i),
+            None => patterns.push((pattern, vec![i])),
+        }
+    }
+    let mut ill = false;
+    for (pattern, rows) in &patterns {
+        let observed: Vec<usize> = (0..p).filter(|&j| !pattern[j]).collect();
+        let o = observed.len();
+        // |O| x k values.
+        let values: Vec<Vec<f64>> = rows
+            .iter()
+            .map(|&i| observed.iter().map(|&j| centered.get(i, j)).collect())
+            .collect();
+        let estimates: Vec<Vec<f64>> = match method {
+            MissingMethod::Pmp => {
+                // leastSquares(P(O, :), values).
+                let a_cols: Vec<Vec<f64>> = (0..count)
+                    .map(|c| observed.iter().map(|&j| loadings.get(j, c)).collect())
+                    .collect();
+                let mut solved = None;
+                if o >= count {
+                    let qr = Qr::new(&a_cols);
+                    if rcond_upper(&qr.r_by_rows(), count) > 1e-12 {
+                        solved = Some(values.iter().map(|v| qr.solve(v)).collect());
+                    }
+                }
+                solved.unwrap_or_else(|| {
+                    ill = true;
+                    let mut a = Mat::zeros(o, count);
+                    for (c, col) in a_cols.iter().enumerate() {
+                        for r in 0..o {
+                            a.data[r * count + c] = col[r];
+                        }
+                    }
+                    let inverse = pinv(&a); // count x o
+                    values
+                        .iter()
+                        .map(|v| (0..count).map(|c| dot(inverse.row(c), v)).collect())
+                        .collect()
+                })
+            }
+            _ => {
+                let f = factor.filter(|f| f.cols > 0).expect("checked above");
+                let map = score_map.as_ref().expect("tsr");
+                let r = f.cols;
+                // key = R(O, :); trimmed = F(O, :)' key (r x A).
+                let mut trimmed = Mat::zeros(r, count);
+                for &j in &observed {
+                    for a in 0..r {
+                        let fa = f.get(j, a);
+                        if fa == 0.0 {
+                            continue;
+                        }
+                        for c in 0..count {
+                            trimmed.data[a * count + c] += fa * rotations.get(j, c);
+                        }
+                    }
+                }
+                // trimmed scores key' * values: A per row.
+                let trimmed_scores: Vec<Vec<f64>> = values
+                    .iter()
+                    .map(|v| {
+                        (0..count)
+                            .map(|c| {
+                                observed
+                                    .iter()
+                                    .zip(v)
+                                    .map(|(&j, x)| rotations.get(j, c) * x)
+                                    .sum()
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let mut solved = None;
+                if r >= count {
+                    let columns: Vec<Vec<f64>> = (0..count).map(|c| trimmed.column(c)).collect();
+                    let qr = Qr::new(&columns);
+                    if rcond_upper(&qr.r_by_rows(), count) > 1e-12 {
+                        // scoreMap' * (Q R'^-1 ts)
+                        solved = Some(
+                            trimmed_scores
+                                .iter()
+                                .map(|ts| {
+                                    let z = qr.min_norm_transposed(ts); // length r
+                                    (0..count)
+                                        .map(|c| (0..r).map(|a| map.get(a, c) * z[a]).sum())
+                                        .collect()
+                                })
+                                .collect(),
+                        );
+                    }
+                }
+                solved.unwrap_or_else(|| {
+                    ill = true;
+                    let gram = matmul(&transpose(&trimmed), &trimmed); // A x A
+                    let inverse = pinv(&gram);
+                    trimmed_scores
+                        .iter()
+                        .map(|ts| {
+                            let w: Vec<f64> = (0..count).map(|c| dot(inverse.row(c), ts)).collect();
+                            let z: Vec<f64> = (0..r).map(|a| dot(trimmed.row(a), &w)).collect();
+                            (0..count)
+                                .map(|c| (0..r).map(|a| map.get(a, c) * z[a]).sum())
+                                .collect()
+                        })
+                        .collect()
+                })
+            }
+        };
+        for (k, &i) in rows.iter().enumerate() {
+            scores.row_mut(i).copy_from_slice(&estimates[k]);
+        }
+    }
+    Ok((scores, ill))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn low_rank() -> (Mat, Mat) {
+        // 12 x 6 of rank 2 plus a mean; loadings orthonormal by construction below.
+        let (n, p) = (12, 6);
+        let mut x = Vec::new();
+        for i in 0..n {
+            let (a, b) = ((i as f64 * 0.9).sin(), (i as f64 * 0.4).cos());
+            for j in 0..p {
+                let fj = j as f64;
+                x.push(1.0 + 0.1 * fj + a * (fj * 0.7).cos() + b * (fj * 0.3).sin());
+            }
+        }
+        let x = Mat::new(n, p, x).unwrap();
+        let mean = x.column_means();
+        let mut c = x.clone();
+        for i in 0..n {
+            for j in 0..p {
+                c.data[i * p + j] -= mean[j];
+            }
+        }
+        (x, c)
+    }
+
+    #[test]
+    fn start_fills_column_means_and_refuses_empty_rows() {
+        let x = Mat::new(3, 2, vec![1.0, f64::NAN, 3.0, 4.0, 5.0, 6.0]).unwrap();
+        let (filled, gaps) = missing_start(&x).unwrap();
+        assert_eq!(filled.data[1], 5.0);
+        assert_eq!(gaps, vec![false, true, false, false, false, false]);
+        let bad = Mat::new(2, 2, vec![f64::NAN, f64::NAN, 1.0, 2.0]).unwrap();
+        assert_eq!(missing_start(&bad).unwrap_err().id, "patworks:missing:AllVariablesMissing");
+        let col = Mat::new(2, 2, vec![f64::NAN, 1.0, f64::NAN, 2.0]).unwrap();
+        assert_eq!(missing_start(&col).unwrap_err().id, "patworks:missing:AllSamplesMissing");
+    }
+
+    #[test]
+    fn factor_reproduces_the_covariance() {
+        let (_, c) = low_rank();
+        let f = covariance_factor(&c);
+        assert_eq!(f.cols, 2);
+        let n = c.rows as f64;
+        for a in 0..c.cols {
+            for b in 0..c.cols {
+                let cov: f64 = (0..c.rows).map(|i| c.get(i, a) * c.get(i, b)).sum::<f64>() / (n - 1.0);
+                let ff: f64 = (0..f.cols).map(|k| f.get(a, k) * f.get(b, k)).sum();
+                assert!((cov - ff).abs() < 1e-13);
+            }
+        }
+    }
+
+    #[test]
+    fn tsr_and_pmp_recover_exact_low_rank_scores() {
+        let (_, c) = low_rank();
+        let svd = svd_econ(&c);
+        let p = c.cols;
+        let mut loadings = Mat::zeros(p, 2);
+        for j in 0..p {
+            for k in 0..2 {
+                loadings.data[j * 2 + k] = svd.v.get(j, k);
+            }
+        }
+        let f = covariance_factor(&c);
+        let mut gapped = c.select_rows(&[0, 3, 5]);
+        gapped.data[1] = f64::NAN;
+        gapped.data[p + 2] = f64::NAN;
+        gapped.data[p + 3] = f64::NAN;
+        let truth: Vec<f64> = [0usize, 3, 5]
+            .iter()
+            .flat_map(|&i| (0..2).map(move |k| (i, k)))
+            .map(|(i, k)| dot(c.row(i), &loadings.column(k)))
+            .collect();
+        for method in [MissingMethod::Tsr, MissingMethod::Pmp] {
+            let (s, ill) = missing_scores(&gapped, method, &loadings, &loadings, Some(&f)).unwrap();
+            assert!(!ill);
+            for (a, b) in s.data.iter().zip(&truth) {
+                assert!((a - b).abs() < 1e-10, "{method:?}");
+            }
+        }
+        let err = missing_scores(&gapped, MissingMethod::Tsr, &loadings, &loadings, None).unwrap_err();
+        assert_eq!(err.id, "patworks:missing:CovarianceNotStored");
+    }
+
+    #[test]
+    fn pinv_of_a_rank_one_matrix() {
+        let a = Mat::new(2, 2, vec![1.0, 2.0, 2.0, 4.0]).unwrap();
+        let b = pinv(&a);
+        // pinv = A' / ||A||_F^2 for rank one.
+        for (x, y) in b.data.iter().zip([1.0, 2.0, 2.0, 4.0]) {
+            assert!((x - y / 25.0).abs() < 1e-15);
+        }
+    }
+}

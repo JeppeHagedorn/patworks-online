@@ -126,6 +126,9 @@ jobs:
       - name: makeSplits designs, crossValidate of any design, path searches, nested inner designs and summarizeWorkflow against their references
         run: node tools/check_modelsel.mjs
       # ---- end wave 8 modelsel
+      # ---- wave 8: models
+      - name: PCA options, PLS algorithms, linear diagnostics and more sample diagnostics against their references
+        run: node tools/check_models.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API
