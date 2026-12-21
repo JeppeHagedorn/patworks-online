@@ -1,0 +1,1245 @@
+{
+ "generator": "tools/extract_xlsx_patworks_fixtures.py",
+ "patworks": "987286cd818391c054dcce38a0b74b59a87ae216",
+ "codes": {
+  "patworks:io:TableNoSpectra": "TABLE_NO_SPECTRA",
+  "patworks:io:TableColumn": "TABLE_COLUMN",
+  "patworks:io:TableColumns": "TABLE_COLUMNS",
+  "patworks:io:TableSpectra": "TABLE_SPECTRA",
+  "patworks:io:TableResponses": "TABLE_RESPONSES",
+  "patworks:io:UnsupportedImportFormat": "UNSUPPORTED_FORMAT",
+  "patworks:io:NonNumericSpectra": "NON_NUMERIC_SPECTRA",
+  "patworks:io:NativeOnly": "NATIVE_ONLY",
+  "patworks:io:ImportMetadata": "IMPORT_METADATA"
+ },
+ "tables": {
+  "tidy": {
+   "pins": [
+    {
+     "file": "tests/ReadTableTest.m",
+     "test": "spectra",
+     "lines": [
+      106
+     ],
+     "matlab": [
+      "X=[0.1 0.2 0.3;0.4 0.5 0.6;0.7 0.8 0.9];"
+     ]
+    },
+    {
+     "file": "tests/ReadTableTest.m",
+     "test": "writeTidy",
+     "lines": [
+      112,
+      113,
+      114,
+      115
+     ],
+     "matlab": [
+      "T=[table([\"A1\";\"A2\";\"A3\"],[2.5;3.1;2.8],[\"lot1\";\"lot1\";\"lot2\"],[1;1;2], ...",
+      "VariableNames={'SampleID','Moisture','Batch','Day'}), ...",
+      "array2table(spectra(),VariableNames={'1100','1102.5','1105'})];",
+      "writetable(T,file);"
+     ]
+    }
+   ],
+   "header": [
+    "SampleID",
+    "Moisture",
+    "Batch",
+    "Day",
+    "1100",
+    "1102.5",
+    "1105"
+   ],
+   "rows": [
+    [
+     "A1",
+     2.5,
+     "lot1",
+     1,
+     0.1,
+     0.2,
+     0.3
+    ],
+    [
+     "A2",
+     3.1,
+     "lot1",
+     1,
+     0.4,
+     0.5,
+     0.6
+    ],
+    [
+     "A3",
+     2.8,
+     "lot2",
+     2,
+     0.7,
+     0.8,
+     0.9
+    ]
+   ]
+  },
+  "alpha": {
+   "pins": [
+    {
+     "file": "tests/ImportReportHandoffExpansionTest.m",
+     "test": "csvFixture",
+     "lines": [
+      110
+     ],
+     "matlab": [
+      "writetable(array2table([1 2 3;4 5 6],VariableNames={'alpha','beta','gamma'}),file);"
+     ]
+    }
+   ],
+   "header": [
+    "alpha",
+    "beta",
+    "gamma"
+   ],
+   "rows": [
+    [
+     1,
+     2,
+     3
+    ],
+    [
+     4,
+     5,
+     6
+    ]
+   ]
+  },
+  "mixed": {
+   "pins": [
+    {
+     "file": "tests/ImportReportHandoffExpansionTest.m",
+     "test": "nonnumericColumnsAreNotSilentlyDropped",
+     "lines": [
+      27
+     ],
+     "matlab": [
+      "writetable(table([1;2],[\"a\";\"b\"],VariableNames={'value','text'}),file);"
+     ]
+    }
+   ],
+   "header": [
+    "value",
+    "text"
+   ],
+   "rows": [
+    [
+     1,
+     "a"
+    ],
+    [
+     2,
+     "b"
+    ]
+   ]
+  },
+  "onetwo": {
+   "pins": [
+    {
+     "file": "tests/NativeOnlyContractsTest.m",
+     "test": "nativeTextImportKeepsInputValuesAndExplicitCoordinates",
+     "lines": [
+      24
+     ],
+     "matlab": [
+      "writetable(array2table([1 2 4;8 16 32],VariableNames={'one','two','three'}),file);"
+     ]
+    }
+   ],
+   "header": [
+    "one",
+    "two",
+    "three"
+   ],
+   "rows": [
+    [
+     1,
+     2,
+     4
+    ],
+    [
+     8,
+     16,
+     32
+    ]
+   ]
+  }
+ },
+ "cases": [
+  {
+   "name": "readTable of tidy.xlsx, ResponseColumns Moisture",
+   "call": "fromXLSX",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "excelFileReadsLikeCsv",
+    "lines": [
+     48,
+     49,
+     50,
+     51,
+     52,
+     53
+    ],
+    "matlab": [
+     "file=writeTidy(testCase,\"tidy.xlsx\");",
+     "data=patworks.io.readTable(file,ResponseColumns=\"Moisture\");",
+     "testCase.verifyEqual(data.X,spectra(),AbsTol=1e-12);",
+     "testCase.verifyEqual(data.Axis,[1100 1102.5 1105]);",
+     "testCase.verifyEqual(data.Y,[2.5;3.1;2.8],AbsTol=1e-12);",
+     "testCase.verifyEqual(string(data.SampleID),[\"A1\";\"A2\";\"A3\"]);"
+    ]
+   },
+   "options": {
+    "response": "Moisture"
+   },
+   "expect": {
+    "X": [
+     [
+      0.1,
+      0.2,
+      0.3
+     ],
+     [
+      0.4,
+      0.5,
+      0.6
+     ],
+     [
+      0.7,
+      0.8,
+      0.9
+     ]
+    ],
+    "axis": [
+     1100,
+     1102.5,
+     1105
+    ],
+    "y": [
+     2.5,
+     3.1,
+     2.8
+    ],
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "absTol": 1e-12
+   }
+  },
+  {
+   "name": "readTable of tidy.csv, every role of a column",
+   "call": "fromTable",
+   "table": "tidy",
+   "format": "csv",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "tidyCsvInfersColumnRoles",
+    "lines": [
+     6,
+     7,
+     9,
+     10,
+     13,
+     17,
+     18,
+     21
+    ],
+    "matlab": [
+     "data=patworks.io.readTable(file,ResponseColumns=\"Moisture\",AxisName=\"Wavelength\", ...",
+     "AxisUnits=\"nm\",ResponseUnits=\"%\");",
+     "testCase.verifyEqual(data.X,spectra());",
+     "testCase.verifyEqual(data.Axis,[1100 1102.5 1105]);",
+     "testCase.verifyEqual(data.Y,[2.5;3.1;2.8]);",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Batch\" \"Day\"]);",
+     "testCase.verifyEqual(string(data.Samples.Batch),[\"lot1\";\"lot1\";\"lot2\"]);",
+     "testCase.verifyEqual(data.Info.SpectraColumns,[\"1100\" \"1102.5\" \"1105\"]);"
+    ]
+   },
+   "options": {
+    "response": "Moisture",
+    "axisName": "Wavelength",
+    "axisUnit": "nm",
+    "responseUnit": "%"
+   },
+   "expect": {
+    "X": [
+     [
+      0.1,
+      0.2,
+      0.3
+     ],
+     [
+      0.4,
+      0.5,
+      0.6
+     ],
+     [
+      0.7,
+      0.8,
+      0.9
+     ]
+    ],
+    "axis": [
+     1100,
+     1102.5,
+     1105
+    ],
+    "y": [
+     2.5,
+     3.1,
+     2.8
+    ],
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "axisName": "Wavelength",
+    "axisUnit": "nm",
+    "responseName": "Moisture",
+    "responseUnit": "%",
+    "samples": [
+     "Batch",
+     "Day"
+    ],
+    "batch": [
+     "lot1",
+     "lot1",
+     "lot2"
+    ],
+    "spectraColumns": [
+     "1100",
+     "1102.5",
+     "1105"
+    ],
+    "absTol": 0
+   }
+  },
+  {
+   "name": "readTable of tidy.xlsx, every role of a column",
+   "call": "fromXLSX",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "tidyCsvInfersColumnRoles",
+    "lines": [
+     6,
+     7,
+     9,
+     10,
+     13,
+     17,
+     18,
+     21
+    ],
+    "matlab": [
+     "data=patworks.io.readTable(file,ResponseColumns=\"Moisture\",AxisName=\"Wavelength\", ...",
+     "AxisUnits=\"nm\",ResponseUnits=\"%\");",
+     "testCase.verifyEqual(data.X,spectra());",
+     "testCase.verifyEqual(data.Axis,[1100 1102.5 1105]);",
+     "testCase.verifyEqual(data.Y,[2.5;3.1;2.8]);",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Batch\" \"Day\"]);",
+     "testCase.verifyEqual(string(data.Samples.Batch),[\"lot1\";\"lot1\";\"lot2\"]);",
+     "testCase.verifyEqual(data.Info.SpectraColumns,[\"1100\" \"1102.5\" \"1105\"]);"
+    ]
+   },
+   "options": {
+    "response": "Moisture",
+    "axisName": "Wavelength",
+    "axisUnit": "nm",
+    "responseUnit": "%"
+   },
+   "expect": {
+    "X": [
+     [
+      0.1,
+      0.2,
+      0.3
+     ],
+     [
+      0.4,
+      0.5,
+      0.6
+     ],
+     [
+      0.7,
+      0.8,
+      0.9
+     ]
+    ],
+    "axis": [
+     1100,
+     1102.5,
+     1105
+    ],
+    "y": [
+     2.5,
+     3.1,
+     2.8
+    ],
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "axisName": "Wavelength",
+    "axisUnit": "nm",
+    "responseName": "Moisture",
+    "responseUnit": "%",
+    "samples": [
+     "Batch",
+     "Day"
+    ],
+    "batch": [
+     "lot1",
+     "lot1",
+     "lot2"
+    ],
+    "spectraColumns": [
+     "1100",
+     "1102.5",
+     "1105"
+    ],
+    "absTol": 0
+   },
+   "derived": "the CSV test's table and options, as .xlsx"
+  },
+  {
+   "name": "readTable of tidy.csv without a response",
+   "call": "fromTable",
+   "table": "tidy",
+   "format": "csv",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "withoutResponsesEveryOtherColumnIsMetadata",
+    "lines": [
+     25,
+     26,
+     27,
+     28,
+     29,
+     30
+    ],
+    "matlab": [
+     "data=patworks.io.readTable(file);",
+     "testCase.verifyEqual(data.NumResponses,0);",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Moisture\" \"Batch\" \"Day\"]);",
+     "data=patworks.io.readTable(file,MetadataColumns=\"Batch\",SampleIDColumn=\"\");",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Batch\"]);",
+     "testCase.verifyEqual(data.SampleID,(1:3).');"
+    ]
+   },
+   "options": {},
+   "expect": {
+    "responseName": "",
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "samples": [
+     "Moisture",
+     "Batch",
+     "Day"
+    ]
+   }
+  },
+  {
+   "name": "readTable of tidy.csv, MetadataColumns Batch, no SampleID column",
+   "call": "fromTable",
+   "table": "tidy",
+   "format": "csv",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "withoutResponsesEveryOtherColumnIsMetadata",
+    "lines": [
+     25,
+     26,
+     27,
+     28,
+     29,
+     30
+    ],
+    "matlab": [
+     "data=patworks.io.readTable(file);",
+     "testCase.verifyEqual(data.NumResponses,0);",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Moisture\" \"Batch\" \"Day\"]);",
+     "data=patworks.io.readTable(file,MetadataColumns=\"Batch\",SampleIDColumn=\"\");",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Batch\"]);",
+     "testCase.verifyEqual(data.SampleID,(1:3).');"
+    ]
+   },
+   "options": {
+    "metadata": "Batch",
+    "sampleId": ""
+   },
+   "expect": {
+    "ids": [
+     "1",
+     "2",
+     "3"
+    ],
+    "samples": [
+     "Batch"
+    ]
+   }
+  },
+  {
+   "name": "readTable of tidy.xlsx without a response",
+   "call": "fromXLSX",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "withoutResponsesEveryOtherColumnIsMetadata",
+    "lines": [
+     25,
+     26,
+     27,
+     28,
+     29,
+     30
+    ],
+    "matlab": [
+     "data=patworks.io.readTable(file);",
+     "testCase.verifyEqual(data.NumResponses,0);",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Moisture\" \"Batch\" \"Day\"]);",
+     "data=patworks.io.readTable(file,MetadataColumns=\"Batch\",SampleIDColumn=\"\");",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Batch\"]);",
+     "testCase.verifyEqual(data.SampleID,(1:3).');"
+    ]
+   },
+   "options": {},
+   "expect": {
+    "responseName": "",
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "samples": [
+     "Moisture",
+     "Batch",
+     "Day"
+    ]
+   },
+   "derived": "the CSV test's table, as .xlsx"
+  },
+  {
+   "name": "readTable of tidy.xlsx, MetadataColumns Batch, no SampleID column",
+   "call": "fromXLSX",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "withoutResponsesEveryOtherColumnIsMetadata",
+    "lines": [
+     25,
+     26,
+     27,
+     28,
+     29,
+     30
+    ],
+    "matlab": [
+     "data=patworks.io.readTable(file);",
+     "testCase.verifyEqual(data.NumResponses,0);",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Moisture\" \"Batch\" \"Day\"]);",
+     "data=patworks.io.readTable(file,MetadataColumns=\"Batch\",SampleIDColumn=\"\");",
+     "testCase.verifyEqual(string(data.Samples.Properties.VariableNames),[\"SampleID\" \"Batch\"]);",
+     "testCase.verifyEqual(data.SampleID,(1:3).');"
+    ]
+   },
+   "options": {
+    "metadata": "Batch",
+    "sampleId": ""
+   },
+   "expect": {
+    "ids": [
+     "1",
+     "2",
+     "3"
+    ],
+    "samples": [
+     "Batch"
+    ]
+   },
+   "derived": "the CSV test's table, as .xlsx"
+  },
+  {
+   "name": "readTable of tidy.csv: SampleIDColumn Code is not a column",
+   "call": "fromTable",
+   "table": "tidy",
+   "format": "csv",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "errorsNameTheProblem",
+    "lines": [
+     98,
+     96
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.readTable(T,SampleIDColumn=\"Code\"),'patworks:io:TableColumn');",
+     "testCase.verifyError(@()patworks.io.readTable(T,ResponseUnits=\"%\"),'patworks:io:TableResponses');"
+    ]
+   },
+   "options": {
+    "sampleId": "Code"
+   },
+   "error": "TABLE_COLUMN",
+   "matlabError": "patworks:io:TableColumn",
+   "derived": "the error cases of a table in MATLAB, on the tidy file"
+  },
+  {
+   "name": "readTable of tidy.csv: ResponseUnits without a response",
+   "call": "fromTable",
+   "table": "tidy",
+   "format": "csv",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "errorsNameTheProblem",
+    "lines": [
+     98,
+     96
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.readTable(T,SampleIDColumn=\"Code\"),'patworks:io:TableColumn');",
+     "testCase.verifyError(@()patworks.io.readTable(T,ResponseUnits=\"%\"),'patworks:io:TableResponses');"
+    ]
+   },
+   "options": {
+    "responseUnit": "%"
+   },
+   "error": "TABLE_RESPONSES",
+   "matlabError": "patworks:io:TableResponses",
+   "derived": "the error cases of a table in MATLAB, on the tidy file"
+  },
+  {
+   "name": "readTable of tidy.csv: a text column as the response",
+   "call": "fromTable",
+   "table": "tidy",
+   "format": "csv",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "errorsNameTheProblem",
+    "lines": [
+     98,
+     96
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.readTable(T,SampleIDColumn=\"Code\"),'patworks:io:TableColumn');",
+     "testCase.verifyError(@()patworks.io.readTable(T,ResponseUnits=\"%\"),'patworks:io:TableResponses');"
+    ]
+   },
+   "options": {
+    "response": "Batch"
+   },
+   "error": "TABLE_RESPONSES",
+   "matlabError": "patworks:io:TableResponses",
+   "derived": "the error cases of a table in MATLAB, on the tidy file"
+  },
+  {
+   "name": "readTable of tidy.xlsx: SampleIDColumn Code is not a column",
+   "call": "fromXLSX",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "errorsNameTheProblem",
+    "lines": [
+     98,
+     96
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.readTable(T,SampleIDColumn=\"Code\"),'patworks:io:TableColumn');",
+     "testCase.verifyError(@()patworks.io.readTable(T,ResponseUnits=\"%\"),'patworks:io:TableResponses');"
+    ]
+   },
+   "options": {
+    "sampleId": "Code"
+   },
+   "error": "TABLE_COLUMN",
+   "matlabError": "patworks:io:TableColumn",
+   "derived": "the error cases of a table in MATLAB, on the tidy file"
+  },
+  {
+   "name": "readTable of tidy.xlsx: ResponseUnits without a response",
+   "call": "fromXLSX",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "errorsNameTheProblem",
+    "lines": [
+     98,
+     96
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.readTable(T,SampleIDColumn=\"Code\"),'patworks:io:TableColumn');",
+     "testCase.verifyError(@()patworks.io.readTable(T,ResponseUnits=\"%\"),'patworks:io:TableResponses');"
+    ]
+   },
+   "options": {
+    "responseUnit": "%"
+   },
+   "error": "TABLE_RESPONSES",
+   "matlabError": "patworks:io:TableResponses",
+   "derived": "the error cases of a table in MATLAB, on the tidy file"
+  },
+  {
+   "name": "readTable of tidy.xlsx: a text column as the response",
+   "call": "fromXLSX",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "errorsNameTheProblem",
+    "lines": [
+     98,
+     96
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.readTable(T,SampleIDColumn=\"Code\"),'patworks:io:TableColumn');",
+     "testCase.verifyError(@()patworks.io.readTable(T,ResponseUnits=\"%\"),'patworks:io:TableResponses');"
+    ]
+   },
+   "options": {
+    "response": "Batch"
+   },
+   "error": "TABLE_RESPONSES",
+   "matlabError": "patworks:io:TableResponses",
+   "derived": "the error cases of a table in MATLAB, on the tidy file"
+  },
+  {
+   "name": "importSpectra of import.csv: a tidy table",
+   "call": "importSpectra",
+   "table": "tidy",
+   "format": "csv",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "importSpectraReadsTidyTables",
+    "lines": [
+     57,
+     58,
+     59,
+     60,
+     61,
+     62,
+     63,
+     64,
+     66
+    ],
+    "matlab": [
+     "[result,data]=patworks.io.importSpectra(file,Metadata=struct('XAxisUnits',\"nm\"));",
+     "testCase.verifyEqual(result.Format,\"table\");",
+     "testCase.verifyEqual(result.X,spectra());",
+     "testCase.verifyEqual(result.Metadata.XAxis,[1100 1102.5 1105]);",
+     "testCase.verifyEqual(result.Metadata.FeatureNames,[\"1100\" \"1102.5\" \"1105\"]);",
+     "testCase.verifyEqual(result.Metadata.SampleIDs,[\"A1\";\"A2\";\"A3\"]);",
+     "testCase.verifyEqual(string(result.SampleMetadata.Batch),[\"lot1\";\"lot1\";\"lot2\"]);",
+     "testCase.verifyEqual(strlength(result.Source.SHA256),64);",
+     "testCase.verifyEqual(data.AxisUnits,\"nm\");"
+    ]
+   },
+   "options": {
+    "metadata": {
+     "XAxisUnits": "nm"
+    }
+   },
+   "expect": {
+    "method": "table",
+    "X": [
+     [
+      0.1,
+      0.2,
+      0.3
+     ],
+     [
+      0.4,
+      0.5,
+      0.6
+     ],
+     [
+      0.7,
+      0.8,
+      0.9
+     ]
+    ],
+    "axis": [
+     1100,
+     1102.5,
+     1105
+    ],
+    "featureNames": [
+     "1100",
+     "1102.5",
+     "1105"
+    ],
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "batch": [
+     "lot1",
+     "lot1",
+     "lot2"
+    ],
+    "axisUnit": "nm",
+    "sha256Length": 64,
+    "absTol": 0
+   }
+  },
+  {
+   "name": "importSpectra of import.xlsx: a tidy table",
+   "call": "importSpectra",
+   "table": "tidy",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ReadTableTest.m",
+    "test": "importSpectraReadsTidyTables",
+    "lines": [
+     57,
+     58,
+     59,
+     60,
+     61,
+     62,
+     63,
+     64,
+     66
+    ],
+    "matlab": [
+     "[result,data]=patworks.io.importSpectra(file,Metadata=struct('XAxisUnits',\"nm\"));",
+     "testCase.verifyEqual(result.Format,\"table\");",
+     "testCase.verifyEqual(result.X,spectra());",
+     "testCase.verifyEqual(result.Metadata.XAxis,[1100 1102.5 1105]);",
+     "testCase.verifyEqual(result.Metadata.FeatureNames,[\"1100\" \"1102.5\" \"1105\"]);",
+     "testCase.verifyEqual(result.Metadata.SampleIDs,[\"A1\";\"A2\";\"A3\"]);",
+     "testCase.verifyEqual(string(result.SampleMetadata.Batch),[\"lot1\";\"lot1\";\"lot2\"]);",
+     "testCase.verifyEqual(strlength(result.Source.SHA256),64);",
+     "testCase.verifyEqual(data.AxisUnits,\"nm\");"
+    ]
+   },
+   "options": {
+    "metadata": {
+     "XAxisUnits": "nm"
+    }
+   },
+   "expect": {
+    "method": "table",
+    "X": [
+     [
+      0.1,
+      0.2,
+      0.3
+     ],
+     [
+      0.4,
+      0.5,
+      0.6
+     ],
+     [
+      0.7,
+      0.8,
+      0.9
+     ]
+    ],
+    "axis": [
+     1100,
+     1102.5,
+     1105
+    ],
+    "featureNames": [
+     "1100",
+     "1102.5",
+     "1105"
+    ],
+    "ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "batch": [
+     "lot1",
+     "lot1",
+     "lot2"
+    ],
+    "axisUnit": "nm",
+    "sha256Length": 64,
+    "absTol": 0
+   },
+   "derived": "the CSV test's file, as .xlsx"
+  },
+  {
+   "name": "importSpectra of spectra.csv: a plain numeric table",
+   "call": "importSpectra",
+   "table": "alpha",
+   "format": "csv",
+   "source": {
+    "file": "tests/ImportReportHandoffExpansionTest.m",
+    "test": "numericCsvPreservesValuesAndColumnNames",
+    "lines": [
+     12,
+     13,
+     14,
+     15,
+     16,
+     17
+    ],
+    "matlab": [
+     "actual=patworks.io.importSpectra(file);",
+     "testCase.verifyEqual(actual.X,[1 2 3;4 5 6]);",
+     "testCase.verifyEqual(actual.Metadata.FeatureNames,[\"alpha\" \"beta\" \"gamma\"]);",
+     "testCase.verifyEqual(actual.Source.Engine,\"native\");",
+     "testCase.verifyEqual(strlength(actual.Source.SHA256),64);",
+     "testCase.verifyEqual(actual.Rows,[1;2]);"
+    ]
+   },
+   "options": {},
+   "expect": {
+    "method": "text",
+    "X": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      4,
+      5,
+      6
+     ]
+    ],
+    "featureNames": [
+     "alpha",
+     "beta",
+     "gamma"
+    ],
+    "ids": [
+     "1",
+     "2"
+    ],
+    "sha256Length": 64,
+    "absTol": 0
+   }
+  },
+  {
+   "name": "importSpectra of spectra.xlsx: a plain numeric table",
+   "call": "importSpectra",
+   "table": "alpha",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ImportReportHandoffExpansionTest.m",
+    "test": "numericCsvPreservesValuesAndColumnNames",
+    "lines": [
+     12,
+     13,
+     14,
+     15,
+     16,
+     17
+    ],
+    "matlab": [
+     "actual=patworks.io.importSpectra(file);",
+     "testCase.verifyEqual(actual.X,[1 2 3;4 5 6]);",
+     "testCase.verifyEqual(actual.Metadata.FeatureNames,[\"alpha\" \"beta\" \"gamma\"]);",
+     "testCase.verifyEqual(actual.Source.Engine,\"native\");",
+     "testCase.verifyEqual(strlength(actual.Source.SHA256),64);",
+     "testCase.verifyEqual(actual.Rows,[1;2]);"
+    ]
+   },
+   "options": {},
+   "expect": {
+    "method": "text",
+    "X": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      4,
+      5,
+      6
+     ]
+    ],
+    "featureNames": [
+     "alpha",
+     "beta",
+     "gamma"
+    ],
+    "ids": [
+     "1",
+     "2"
+    ],
+    "sha256Length": 64,
+    "absTol": 0
+   },
+   "derived": "the CSV test's file, as .xlsx"
+  },
+  {
+   "name": "importSpectra of unknown.zzz",
+   "call": "importSpectra",
+   "table": null,
+   "format": "zzz",
+   "source": {
+    "file": "tests/ImportReportHandoffExpansionTest.m",
+    "test": "unknownFormatsDoNotStartInteractiveImport",
+    "lines": [
+     20,
+     23
+    ],
+    "matlab": [
+     "folder=scratchFolder(testCase); file=fullfile(folder,'unknown.zzz');",
+     "'patworks:io:UnsupportedImportFormat');"
+    ]
+   },
+   "options": {},
+   "error": "UNSUPPORTED_FORMAT",
+   "matlabError": "patworks:io:UnsupportedImportFormat"
+  },
+  {
+   "name": "importSpectra of mixed.csv: a text column",
+   "call": "importSpectra",
+   "table": "mixed",
+   "format": "csv",
+   "source": {
+    "file": "tests/ImportReportHandoffExpansionTest.m",
+    "test": "nonnumericColumnsAreNotSilentlyDropped",
+    "lines": [
+     28,
+     29
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.importSpectra(file), ...",
+     "'patworks:io:NonNumericSpectra');"
+    ]
+   },
+   "options": {},
+   "error": "NON_NUMERIC_SPECTRA",
+   "matlabError": "patworks:io:NonNumericSpectra"
+  },
+  {
+   "name": "importSpectra of mixed.xlsx: a text column",
+   "call": "importSpectra",
+   "table": "mixed",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/ImportReportHandoffExpansionTest.m",
+    "test": "nonnumericColumnsAreNotSilentlyDropped",
+    "lines": [
+     28,
+     29
+    ],
+    "matlab": [
+     "testCase.verifyError(@()patworks.io.importSpectra(file), ...",
+     "'patworks:io:NonNumericSpectra');"
+    ]
+   },
+   "options": {},
+   "error": "NON_NUMERIC_SPECTRA",
+   "matlabError": "patworks:io:NonNumericSpectra",
+   "derived": "the CSV test's file, as .xlsx"
+  },
+  {
+   "name": "importSpectra with Engine plstoolbox",
+   "call": "importSpectra",
+   "table": null,
+   "format": "csv",
+   "source": {
+    "file": "tests/NativeOnlyContractsTest.m",
+    "test": "retiredImportEngineFailsBeforeFileOrProviderLookup",
+    "lines": [
+     19
+    ],
+    "matlab": [
+     "\"nonexistent.csv\",Engine=\"plstoolbox\"),'patworks:io:NativeOnly');"
+    ]
+   },
+   "options": {
+    "engine": "plstoolbox"
+   },
+   "error": "NATIVE_ONLY",
+   "matlabError": "patworks:io:NativeOnly"
+  },
+  {
+   "name": "importSpectra of spectra.csv with a Metadata XAxis",
+   "call": "importSpectra",
+   "table": "onetwo",
+   "format": "csv",
+   "source": {
+    "file": "tests/NativeOnlyContractsTest.m",
+    "test": "nativeTextImportKeepsInputValuesAndExplicitCoordinates",
+    "lines": [
+     25,
+     26,
+     27,
+     28,
+     29,
+     30
+    ],
+    "matlab": [
+     "data=patworks.io.importSpectra(file,Metadata=struct('XAxis',[1100 1102 1104]));",
+     "testCase.verifyEqual(data.X,[1 2 4;8 16 32]);",
+     "testCase.verifyEqual(data.Metadata.FeatureNames,[\"one\" \"two\" \"three\"]);",
+     "testCase.verifyEqual(data.Metadata.XAxis,[1100 1102 1104]);",
+     "testCase.verifyEqual(data.Rows,[1;2]);",
+     "testCase.verifyEqual(data.Columns,1:3);"
+    ]
+   },
+   "options": {
+    "metadata": {
+     "XAxis": [
+      1100,
+      1102,
+      1104
+     ]
+    }
+   },
+   "expect": {
+    "method": "text",
+    "X": [
+     [
+      1,
+      2,
+      4
+     ],
+     [
+      8,
+      16,
+      32
+     ]
+    ],
+    "featureNames": [
+     "one",
+     "two",
+     "three"
+    ],
+    "axis": [
+     1100,
+     1102,
+     1104
+    ],
+    "ids": [
+     "1",
+     "2"
+    ],
+    "columns": [
+     0,
+     1,
+     2
+    ],
+    "absTol": 0
+   }
+  },
+  {
+   "name": "importSpectra of spectra.xlsx with a Metadata XAxis",
+   "call": "importSpectra",
+   "table": "onetwo",
+   "format": "xlsx",
+   "source": {
+    "file": "tests/NativeOnlyContractsTest.m",
+    "test": "nativeTextImportKeepsInputValuesAndExplicitCoordinates",
+    "lines": [
+     25,
+     26,
+     27,
+     28,
+     29,
+     30
+    ],
+    "matlab": [
+     "data=patworks.io.importSpectra(file,Metadata=struct('XAxis',[1100 1102 1104]));",
+     "testCase.verifyEqual(data.X,[1 2 4;8 16 32]);",
+     "testCase.verifyEqual(data.Metadata.FeatureNames,[\"one\" \"two\" \"three\"]);",
+     "testCase.verifyEqual(data.Metadata.XAxis,[1100 1102 1104]);",
+     "testCase.verifyEqual(data.Rows,[1;2]);",
+     "testCase.verifyEqual(data.Columns,1:3);"
+    ]
+   },
+   "options": {
+    "metadata": {
+     "XAxis": [
+      1100,
+      1102,
+      1104
+     ]
+    }
+   },
+   "expect": {
+    "method": "text",
+    "X": [
+     [
+      1,
+      2,
+      4
+     ],
+     [
+      8,
+      16,
+      32
+     ]
+    ],
+    "featureNames": [
+     "one",
+     "two",
+     "three"
+    ],
+    "axis": [
+     1100,
+     1102,
+     1104
+    ],
+    "ids": [
+     "1",
+     "2"
+    ],
+    "columns": [
+     0,
+     1,
+     2
+    ],
+    "absTol": 0
+   },
+   "derived": "the CSV test's file, as .xlsx"
+  },
+  {
+   "name": "importSpectra with a Metadata XAxis of the wrong width",
+   "call": "importSpectra",
+   "table": "onetwo",
+   "format": "csv",
+   "source": {
+    "file": "+patworks/+io/importSpectra.m",
+    "test": null,
+    "lines": [],
+    "matlab": [
+     "error('patworks:io:ImportMetadata','Imported coordinates/labels must match the data width.');"
+    ]
+   },
+   "options": {
+    "metadata": {
+     "XAxis": [
+      1100,
+      1102
+     ]
+    }
+   },
+   "error": "IMPORT_METADATA",
+   "matlabError": "patworks:io:ImportMetadata",
+   "derived": "importSpectra.m's own check (no test asserts it)"
+  }
+ ]
+}

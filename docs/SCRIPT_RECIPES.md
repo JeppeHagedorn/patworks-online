@@ -829,6 +829,73 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 //   pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "a" })
 ```
 
+## Readers: Excel workbooks and importSpectra
+
+Beer as an Excel workbook built in the script (a tidy table: SampleID, a Role column, a date column in a date format, the reference values and 926 spectrum columns, deflated with the browser's `CompressionStream`), read back with `pw.datasets.fromXLSX` (PATworks' `readTable` of an `.xlsx` file): the spectra come back bit for bit, the dates as ISO text, and SNV + 4-LV PLS on the workbook's calibration rows gives the test RMSEP of beer itself. Then `pw.datasets.importSpectra` (PATworks' `importSpectra`) on the same workbook (a tidy table, no response: readTable's defaults), on a plain numeric CSV (`"text"`: column names kept, axis from the `XAxis` of `metadata`) and on a JCAMP-DX file with a missing value (the variable dropped, as PATworks' `MissingVariables` "exclude").
+
+<!-- expect: fromXLSX: 60 x 926, X identical to beer: true, sheet Beer -->
+<!-- expect: C1 samples: \{"Measured":"2024-03-01"\} -->
+<!-- expect: SNV \+ PLS4 on the workbook: RMSEP 0\.7922 \(expect 0\.7922\) -->
+<!-- expect: importSpectra workbook: method table, 60 rows, response none -->
+<!-- expect: importSpectra text: method text, names a,b,c, axis 1100,1102,1104 -->
+<!-- expect: importSpectra JCAMP: excluded \[2\], axis 1000,1001,1003 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+
+// 1) Build an .xlsx workbook: four XML parts in a zip (deflate via CompressionStream, CRC-32 by hand).
+const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const str = (t) => `<c t="inlineStr"><is><t>${esc(t)}</t></is></c>`, num = (v, s = "") => `<c${s}><v>${v}</v></c>`;
+const head = `<row>${str("SampleID")}${str("Role")}${str("Measured")}${str("Extract")}${Array.from(beer.axis, (x) => num(x)).join("")}</row>`;
+const body = beer.ids.map((id, i) => `<row>${str(id)}${str(beer.roles[i])}${num(45352 + (i % 3), ' s="1"')}${num(beer.y[i])}` +
+  Array.from(beer.X.subarray(i * beer.cols, (i + 1) * beer.cols), (v) => num(v)).join("") + "</row>").join("");
+const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const rels = (r) => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${r}</Relationships>`;
+const parts = [
+  ["_rels/.rels", rels(`<Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/>`)],
+  ["xl/workbook.xml", `<workbook ${ns} xmlns:r="${rel}"><sheets><sheet name="Beer" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+  ["xl/_rels/workbook.xml.rels", rels(`<Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/>`)],
+  ["xl/styles.xml", `<styleSheet ${ns}><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`],
+  ["xl/worksheets/sheet1.xml", `<worksheet ${ns}><sheetData>${head}${body}</sheetData></worksheet>`],
+];
+const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const deflate = async (b) => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+const chunks = [], central = []; let offset = 0;
+for (const [name, text] of parts) {
+  const data = new TextEncoder().encode(text), packed = await deflate(data), nm = new TextEncoder().encode(name);
+  const local = new DataView(new ArrayBuffer(30)), entry = new DataView(new ArrayBuffer(46));
+  [[local, 0x04034b50, 14, 18, 22, 26], [entry, 0x02014b50, 16, 20, 24, 28]].forEach(([v, sig, crc, cs, us, nl]) => {
+    v.setUint32(0, sig, true); v.setUint16(sig === 0x04034b50 ? 8 : 10, 8, true);
+    v.setUint32(crc, crc32(data), true); v.setUint32(cs, packed.length, true); v.setUint32(us, data.length, true); v.setUint16(nl, nm.length, true);
+  });
+  entry.setUint32(42, offset, true);
+  chunks.push(new Uint8Array(local.buffer), nm, packed); central.push(new Uint8Array(entry.buffer), nm);
+  offset += 30 + nm.length + packed.length;
+}
+const dirBytes = central.reduce((n, c) => n + c.length, 0), end = new DataView(new ArrayBuffer(22));
+end.setUint32(0, 0x06054b50, true); end.setUint16(8, parts.length, true); end.setUint16(10, parts.length, true); end.setUint32(12, dirBytes, true); end.setUint32(16, offset, true);
+const xlsx = new Uint8Array(await new Blob([...chunks, ...central, new Uint8Array(end.buffer)]).arrayBuffer());
+
+// 2) fromXLSX: PATworks' readTable of the workbook, roles from the Role column.
+const wb = await pw.datasets.fromXLSX({ name: "beer.xlsx", bytes: xlsx }, { response: "Extract", role: "Role", metadata: ["Measured"], axisName: "Wavelength", axisUnit: "nm" });
+print(`fromXLSX: ${wb.rows} x ${wb.cols}, X identical to beer: ${wb.X.every((v, k) => Object.is(v, beer.X[k]))}, sheet ${wb.source.workbook.sheet}`);
+print(`C1 samples: ${JSON.stringify(wb.source.spectra[wb.sourceRows[0]].samples)}`);
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(wb.role("calibration"));
+const ev = await pw.evaluate(wb.role("test"), await model.predict(wb.role("test")));
+print(`SNV + PLS4 on the workbook: RMSEP ${ev.rmse.toFixed(4)} (expect 0.7922)`);
+
+// 3) importSpectra: one file of any format, the reader by the extension.
+const a = await pw.datasets.importSpectra({ name: "beer.xlsx", bytes: xlsx });
+print(`importSpectra workbook: method ${a.source.import.method}, ${a.rows} rows, response ${a.responseName || "none"}`);
+const t = await pw.datasets.importSpectra({ name: "plain.csv", text: "a,b,c\n1,2,4\n8,16,32\n" }, { metadata: { XAxis: [1100, 1102, 1104] } });
+print(`importSpectra text: method ${t.source.import.method}, names ${t.source.import.featureNames}, axis ${Array.from(t.axis)}`);
+const jdx = "##TITLE=m1\n##JCAMP-DX=4.24\n##XUNITS=NANOMETERS\n##YUNITS=ABSORBANCE\n##NPOINTS=4\n##XYPOINTS=(XY..XY)\n1000, 0.1\n1001, 0.2\n1002, ?\n1003, 0.4\n##END=";
+const j = await pw.datasets.importSpectra({ name: "m1.jdx", text: jdx });
+print(`importSpectra JCAMP: excluded ${JSON.stringify(j.source.import.excludedVariables)}, axis ${Array.from(j.axis)}`);
+```
+
 ## Baselines, smoothers, EISC, OPLEC and band features
 
 The steps of the extras module's preprocessing section in front of a 4-LV PLS (SNIP, top-hat, I-ModPoly and spline baselines, wavelet, modified-sinc and LOWESS smoothing, SIMCA's derivative, EISC; also `pw.gaussianSmoother`, `pw.psplineSmoother` and `pw.oplec`), ranked by venetian RMSECV with test RMSEP; then one step fitted on its own with the baseline it removes (`details`, PATworks' `decompose`), and band areas and heights (`pw.spectralBandFeatures`) as the inputs of an MLR. Widths are in nm, the unit of beer's axis. EISC learns its reference and constituent spectrum from the calibration rows and their reference values, so `crossValidate` refits it in every training fold. None of these steps is in the page's *Preprocessing* card yet.

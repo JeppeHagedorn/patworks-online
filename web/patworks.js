@@ -19031,7 +19031,7 @@ Object.assign(datasets, {
     }
     if (options.delimiter !== undefined && ![",", ";", "\t"].includes(options.delimiter)) throw new PatworksError("INVALID_OPTION", 'delimiter must be ",", ";" or "\\t".');
     if (typeof text !== "string") {
-      throw new PatworksError("NO_TEXT", `fromTable needs the text of a table; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : text === null ? "null" : ArrayBuffer.isView(text) || text instanceof ArrayBuffer ? "bytes (an Excel workbook? Save it as CSV)" : typeof text}.`);
+      throw new PatworksError("NO_TEXT", `fromTable needs the text of a table; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : text === null ? "null" : ArrayBuffer.isView(text) || text instanceof ArrayBuffer ? "bytes (an Excel workbook? Read it with fromXLSX)" : typeof text}.`);
     }
     try {
       const fields = readTidyTable(text, { ...options, group: options.group ?? null });
@@ -19045,6 +19045,354 @@ Object.assign(datasets, {
       return new Dataset(fields);
     } catch (error) {
       throw readerError(error, "fromTable");
+    }
+  },
+});
+
+// ------------------------------------- Excel workbooks and importSpectra
+// pw.datasets.fromXLSX (PATworks' readTable of an .xlsx or .xlsm file:
+// web/table.js unpacks the sheet and reads it as fromTable reads a CSV
+// file) and pw.datasets.importSpectra (PATworks' importSpectra: one
+// file of any supported format, the reader chosen by its extension, a
+// tidy table told from a plain numeric matrix by its header, and the
+// MissingVariables and Metadata of PATworks applied after reading). Both
+// are async: a workbook is unpacked with the platform's DecompressionStream.
+
+import { tidyTable, plainMatrix as plainTableMatrix, headerNumbers, readWorkbook, isZip, XLSX_LIMITS } from "./table.js";
+import { splitCsv, detectDelimiter } from "./csv.js";
+
+const XLSX_OPTIONS = [...TABLE_OPTIONS.filter((key) => key !== "delimiter"), "sheet"];
+
+/** fromTable's option checks, for fromXLSX. */
+function checkTableOptions(method, options, allowed) {
+  if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
+  for (const key of Object.keys(options)) {
+    if (!allowed.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${method}; the options are ${allowed.join(", ")}.`);
+  }
+  checkImportOptions({ name: options.name, axisName: options.axisName, axisUnit: options.axisUnit, responseUnit: options.responseUnit });
+  if (options.sampleId !== undefined && typeof options.sampleId !== "string") throw new PatworksError("INVALID_OPTION", 'sampleId must be a column name, or "" for none.');
+  for (const key of ["role", "group"]) {
+    if (options[key] !== undefined && options[key] !== null && (typeof options[key] !== "string" || (key === "group" && options[key] === ""))) throw new PatworksError("INVALID_OPTION", `${key} must be a column name${key === "role" ? ", or null for none" : ""}.`);
+  }
+  checkSheetOption(options.sheet);
+}
+
+function checkSheetOption(sheet) {
+  if (sheet !== undefined && !(typeof sheet === "string" && sheet !== "") && !(Number.isInteger(sheet) && sheet >= 1)) {
+    throw new PatworksError("INVALID_OPTION", "sheet must be a sheet's name or its position (1 for the first worksheet).");
+  }
+}
+
+/** fromTable's checks of the axis a table gave. */
+function checkTableAxis(fields) {
+  if (fields.axis.length < 2) throw new PatworksError("NO_AXIS", `The spectrum has ${fields.axis.length} column; at least two are needed.`);
+  const step = Math.sign(fields.axis[1] - fields.axis[0]);
+  for (let k = 1; k < fields.axis.length; k++) {
+    if (step === 0 || Math.sign(fields.axis[k] - fields.axis[k - 1]) !== step) {
+      throw new PatworksError("AXIS_NOT_MONOTONIC", `The axis must be strictly increasing or decreasing; it is not at column "${fields.source.spectraColumns[k]}" (${fields.axis[k - 1]}, ${fields.axis[k]}).`);
+    }
+  }
+}
+
+/** { name, bytes } from the bytes of a workbook, or { name, bytes } itself. */
+function workbookInput(method, input, options) {
+  let name = options.name ?? null;
+  let data = input;
+  if (isPlainObject(input)) {
+    if (input.name !== undefined && (typeof input.name !== "string" || input.name.trim() === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
+    name = options.name ?? input.name ?? null;
+    data = input.bytes;
+  }
+  if (typeof data === "string") throw new PatworksError("NO_BYTES", `${method} needs the bytes of a workbook (a Uint8Array; under Node, readFileSync without an encoding); it was given text. A CSV file is read with fromTable.`);
+  const view = data !== undefined && data !== null ? viewOf(data) : null;
+  if (!view) {
+    throw new PatworksError("NO_BYTES", `${method} needs the bytes of an .xlsx workbook (ArrayBuffer or Uint8Array) or { name, bytes }; it was given ${data === undefined ? "undefined (is the file attached, under that exact name?)" : data === null ? "null" : Array.isArray(data) ? "an array" : typeof data}.`);
+  }
+  if (view.byteLength > XLSX_LIMITS.bytes) throw new PatworksError("TOO_LARGE", `The workbook holds ${view.byteLength} bytes; the limit is ${XLSX_LIMITS.bytes}.`);
+  return { name, bytes: new Uint8Array(view.buffer, view.byteOffset, view.byteLength) };
+}
+
+/** A tidy table's Dataset from its rows (fromTable's, from a workbook's sheet or a text). */
+function tidyDataset(rows, delimiter, options, mark, extra) {
+  const fields = tidyTable(rows, delimiter, { ...options, group: options.group ?? null }, mark);
+  checkTableAxis(fields);
+  return new Dataset({ ...fields, source: { ...fields.source, ...extra } });
+}
+
+/** The SHA-256 of some bytes as hex, or null where the platform has no crypto.subtle. */
+async function sha256Hex(bytes) {
+  if (!globalThis.crypto?.subtle) return null;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A copy of a dataset with only the variables at `keep` (0-based positions, ascending). */
+function keepVariables(dataset, keep) {
+  const p = dataset.cols;
+  const X = new Float64Array(dataset.rows * keep.length);
+  for (let i = 0; i < dataset.rows; i++) keep.forEach((k, j) => (X[i * keep.length + j] = dataset.X[i * p + k]));
+  return new Dataset({ ...dataset, axis: Float64Array.from(keep, (k) => dataset.axis[k]), X });
+}
+
+const IMPORT_SPECTRA_OPTIONS = ["method", "metadata", "missingVariables", "maxBytes", "peakTables", "block", "singleChannel", "sortByTime", "sheet", "engine"];
+const IMPORT_METHODS = ["auto", "jcamp", "spc", "opus", "mrspectra", "table", "text"];
+
+/** importSpectra's reader for a file name, as PATworks chooses it ("" when none). */
+function readerByExtension(name) {
+  const match = /\.[^./\\]*$/.exec(name ?? "");
+  const extension = match ? match[0].toLowerCase() : "";
+  if ([".jdx", ".dx", ".jcamp"].includes(extension)) return "jcamp";
+  if (extension === ".spc") return "spc";
+  if (extension === ".mrspectra") return "mrspectra";
+  if (extension === ".opus" || /^\.\d+$/.test(extension)) return "opus";
+  if ([".csv", ".tsv", ".txt", ".xlsx", ".xls", ".xlsm"].includes(extension)) return "tabular";
+  return "";
+}
+
+/** The metadata overlay: PATworks' field names (XAxis, AxisLabel, XAxisUnits, FeatureNames) or camelCase. */
+function metadataField(metadata, key) {
+  const camel = key[0].toLowerCase() + key.slice(1);
+  if (Object.hasOwn(metadata, key) && Object.hasOwn(metadata, camel)) throw new PatworksError("INVALID_OPTION", `metadata gives both ${key} and ${camel}; give one.`);
+  return Object.hasOwn(metadata, key) ? metadata[key] : metadata[camel];
+}
+
+Object.assign(datasets, {
+  /**
+   * Spectra and sample columns from a tidy table in an Excel workbook
+   * (.xlsx, .xlsm): PATworks' readTable of an Excel file. `input` is the
+   * workbook's bytes or { name, bytes }; options.sheet picks the sheet by
+   * name or position (1 for the first; by default the first worksheet).
+   * The sheet is read as fromTable reads a CSV file, with the same options
+   * and errors: the first row of the used range is the header, numbers are
+   * the doubles the workbook holds, cells in a date or time format are
+   * dates (ISO 8601 text, as readtable reads datetimes: refused in spectrum
+   * and response columns, kept as text in sample columns), TRUE and FALSE
+   * are 1 and 0, error cells and formulas without a cached value are
+   * missing. The sheet read and the workbook's sheets are in
+   * source.workbook. Async (the workbook is unpacked by DecompressionStream).
+   * See table.js.
+   * options: { name, sheet, spectra, sampleId, response, responseUnit,
+   *            metadata, role, group, axisName, axisUnit }
+   */
+  async fromXLSX(input, options = {}) {
+    checkTableOptions("fromXLSX", options, XLSX_OPTIONS);
+    try {
+      const { name, bytes } = workbookInput("fromXLSX", input, options);
+      const { sheet, ...tableOptions } = options;
+      const book = await readWorkbook(bytes, { sheet });
+      return tidyDataset(book.rows, null, { ...tableOptions, ...(name !== null ? { name } : {}) }, ".", {
+        delimiter: null,
+        workbook: { sheet: book.sheet, sheets: book.sheets, firstColumn: book.firstColumn, date1904: book.date1904 },
+      });
+    } catch (error) {
+      throw readerError(error, "fromXLSX");
+    }
+  },
+  /**
+   * One file of any supported format, as PATworks' importSpectra reads it.
+   * `file` is { name, bytes } (or { name, text } for text formats, and
+   * { name, bytes, json } for MRSpectra). options.method "auto" (default)
+   * picks the reader by the name's extension: .jdx/.dx/.jcamp JCAMP-DX,
+   * .spc SPC, .0/.1/.../.opus OPUS, .mrspectra MRSpectra, and .csv, .tsv,
+   * .txt, .xlsx, .xlsm a table: a tidy table (fromTable's or fromXLSX's
+   * defaults: no response) when some but not all names of its first row
+   * are numbers, otherwise a plain numeric matrix ("text": every column a
+   * number, the names kept in source.import.featureNames, the axis 1..p; a
+   * first row of numbers only is data, as readtable takes it). Methods
+   * "jcamp", "spc", "opus", "mrspectra", "table" and "text" force a reader.
+   * Variables not finite in some spectrum of a JCAMP-DX, SPC or OPUS file
+   * are dropped (missingVariables "exclude", default), refused ("error") or
+   * kept ("keep"), their 0-based positions in source.import.excludedVariables;
+   * MRSpectra applies it itself. options.metadata (PATworks' Metadata:
+   * XAxis, AxisLabel, XAxisUnits, FeatureNames, or their camelCase names)
+   * replaces the axis, axis name and unit after reading (one value per
+   * variable, else IMPORT_METADATA); every field is kept in
+   * source.import.metadata. sortByTime orders an SPC file's spectra by
+   * acquisition time (those without one last). source.import also records
+   * the method, file, byte count and SHA-256 (of the bytes, or the UTF-8 of
+   * a text). Async. Returns a Dataset.
+   * options: { method, metadata, missingVariables, maxBytes, peakTables,
+   *            block, singleChannel, sortByTime, sheet, engine }
+   */
+  async importSpectra(file, options = {}) {
+    if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
+    for (const key of Object.keys(options)) {
+      if (!IMPORT_SPECTRA_OPTIONS.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of importSpectra; the options are ${IMPORT_SPECTRA_OPTIONS.join(", ")}.`);
+    }
+    const engine = options.engine ?? "native";
+    if (engine === "plstoolbox") throw new PatworksError("NATIVE_ONLY", 'The external import engine is retired. Use engine "native" with the native spectral readers.');
+    if (engine !== "native") throw new PatworksError("INVALID_OPTION", 'engine must be "native".');
+    const method = options.method ?? "auto";
+    if (!IMPORT_METHODS.includes(method)) throw new PatworksError("INVALID_OPTION", `method must be one of ${IMPORT_METHODS.join(", ")}.`);
+    const missing = options.missingVariables ?? "exclude";
+    if (!["exclude", "error", "keep"].includes(missing)) throw new PatworksError("INVALID_OPTION", 'missingVariables must be "exclude", "error" or "keep".');
+    const maxBytes = options.maxBytes ?? 1073741824;
+    if (typeof maxBytes !== "number" || !Number.isFinite(maxBytes) || maxBytes <= 0) throw new PatworksError("INVALID_OPTION", "maxBytes must be a positive number.");
+    if (options.peakTables !== undefined && !["error", "skip"].includes(options.peakTables)) throw new PatworksError("INVALID_OPTION", 'peakTables must be "error" or "skip".');
+    if (options.block !== undefined && typeof options.block !== "string") throw new PatworksError("INVALID_OPTION", 'block must be a block name such as "a", or "" for the automatic choice.');
+    if (options.singleChannel !== undefined && !["any", "sample", "reference"].includes(options.singleChannel)) throw new PatworksError("INVALID_OPTION", 'singleChannel must be "any", "sample" or "reference".');
+    if (options.sortByTime !== undefined && typeof options.sortByTime !== "boolean") throw new PatworksError("INVALID_OPTION", "sortByTime must be true or false.");
+    checkSheetOption(options.sheet);
+    const metadata = options.metadata ?? {};
+    if (!isPlainObject(metadata)) throw new PatworksError("INVALID_OPTION", "metadata must be an object (PATworks' Metadata struct: XAxis, AxisLabel, XAxisUnits, FeatureNames, ...).");
+
+    if (!isPlainObject(file)) {
+      throw new PatworksError("NO_FILE", `importSpectra needs one file as { name, bytes } (or { name, text }; { name, bytes, json } for MRSpectra); it was given ${file === undefined ? "undefined (is the file attached, under that exact name?)" : file === null ? "null" : Array.isArray(file) ? "an array (importSpectra reads one file; call the readers for several)" : typeof file === "string" ? "text without a name" : typeof file}.`);
+    }
+    if (file.name !== undefined && (typeof file.name !== "string" || file.name.trim() === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
+    const name = file.name ?? null;
+    let bytes = null;
+    let text = null;
+    if (typeof file.text === "string") text = file.text;
+    else {
+      const view = file.bytes !== undefined && file.bytes !== null ? viewOf(file.bytes) : null;
+      if (!view) throw new PatworksError("NO_BYTES", `${name ?? "The file"}: importSpectra needs its bytes ({ name, bytes }) or its text ({ name, text }).`);
+      bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    }
+    const raw = bytes ?? new TextEncoder().encode(text);
+    if (raw.byteLength > maxBytes) throw new PatworksError("TOO_LARGE", `The input file holds ${raw.byteLength} bytes, more than maxBytes (${maxBytes}).`);
+
+    let reader = method;
+    if (method === "auto") {
+      reader = readerByExtension(name);
+      if (!reader) {
+        throw new PatworksError("UNSUPPORTED_FORMAT", `${name ? `"${name}": ` : ""}importSpectra reads tables and text (.csv, .tsv, .txt, .xlsx, .xlsm), JCAMP-DX, SPC, OPUS and MRSpectra, chosen by the extension; give { method } for a file named otherwise.`);
+      }
+    }
+    try {
+      const named = name !== null ? { name } : {};
+      let dataset;
+      if (reader === "jcamp") dataset = datasets.fromJCAMP({ ...named, ...(text !== null ? { text } : { bytes }) }, { ...(options.peakTables !== undefined ? { peakTables: options.peakTables } : {}) });
+      else if (reader === "spc") dataset = datasets.fromSPC({ ...named, bytes: raw });
+      else if (reader === "opus") dataset = datasets.fromOPUS({ ...named, bytes: raw }, { ...(options.block !== undefined ? { block: options.block } : {}), ...(options.singleChannel !== undefined ? { singleChannel: options.singleChannel } : {}) });
+      else if (reader === "mrspectra") dataset = datasets.fromMRSpectra({ ...named, bytes: raw, json: file.json }, { missingVariables: missing });
+      else {
+        // A table: the rows of a workbook's sheet, or of a text.
+        let rows;
+        let delimiter = null;
+        let mark = null;
+        let workbook = null;
+        if (isZip(raw) || /\.xl(s[xm]?)$/i.test(name ?? "")) {
+          const book = await readWorkbook(raw, { sheet: options.sheet });
+          rows = book.rows;
+          mark = ".";
+          workbook = { sheet: book.sheet, sheets: book.sheets, firstColumn: book.firstColumn, date1904: book.date1904 };
+        } else {
+          if (text === null) {
+            if (raw.includes(0)) throw new PatworksError("ENCODING", `${name ?? "The file"} holds NUL bytes: it is not a text table (UTF-16 text? Save it as CSV UTF-8).`);
+            text = new TextDecoder("utf-8").decode(raw);
+          }
+          if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+          delimiter = detectDelimiter(text);
+          rows = splitCsv(text, delimiter);
+        }
+        if (reader === "tabular") {
+          const header = rows.length ? rows[0].cells.map((cell) => cell.trim()) : [];
+          const numbers = headerNumbers(header).map((v) => !Number.isNaN(v));
+          reader = numbers.some(Boolean) && !numbers.every(Boolean) ? "table" : "text";
+        }
+        if (reader === "table") {
+          dataset = tidyDataset(rows, delimiter, named, mark, { delimiter, ...(workbook ? { workbook } : {}) });
+        } else {
+          const matrix = plainTableMatrix(rows, delimiter, mark);
+          dataset = new Dataset({
+            name: name ?? "imported",
+            axis: Float64Array.from({ length: matrix.columns }, (_, k) => k + 1),
+            axisName: "Variable",
+            axisUnit: "",
+            responseName: "",
+            responseUnit: "",
+            X: matrix.X,
+            y: new Float64Array(matrix.rows).fill(NaN),
+            ids: Array.from({ length: matrix.rows }, (_, i) => String(i + 1)),
+            roles: new Array(matrix.rows).fill("calibration"),
+            sourceRows: Array.from({ length: matrix.rows }, (_, i) => i),
+            source: {
+              format: "text",
+              file: name,
+              delimiter,
+              decimalMark: matrix.mark,
+              header: matrix.header,
+              featureNames: matrix.featureNames,
+              ...(workbook ? { workbook } : {}),
+              spectra: matrix.lines.map((line, i) => ({ file: name, index: i + 1, inFile: matrix.rows, line })),
+            },
+          });
+        }
+      }
+      const format = reader;
+      const columns = Array.from({ length: dataset.cols }, (_, k) => k);
+      let excluded = dataset.source.excludedVariables ?? [];
+      let kept = columns;
+      if (["jcamp", "spc", "opus"].includes(format)) {
+        const bad = new Uint8Array(dataset.cols);
+        for (let i = 0; i < dataset.rows; i++) for (let k = 0; k < dataset.cols; k++) if (!Number.isFinite(dataset.X[i * dataset.cols + k])) bad[k] = 1;
+        excluded = columns.filter((k) => bad[k]);
+        if (excluded.length && missing === "error") {
+          throw new PatworksError("NON_FINITE_VARIABLES", `${excluded.length} variable${excluded.length > 1 ? "s are" : " is"} not finite in some spectrum (the first at ${dataset.axis[excluded[0]]}); read with { missingVariables: "exclude" } to drop ${excluded.length > 1 ? "them" : "it"}, or "keep".`, { variables: excluded });
+        }
+        if (missing === "exclude" && excluded.length) {
+          kept = columns.filter((k) => !bad[k]);
+          if (!kept.length) throw new PatworksError("NO_VARIABLES", "No variable is finite in every spectrum.");
+          dataset = keepVariables(dataset, kept);
+        }
+      }
+      if (format === "spc" && options.sortByTime) {
+        const time = (i) => {
+          const stamp = dataset.source.spectra[dataset.sourceRows[i]]?.timestamp;
+          const ms = stamp ? Date.parse(stamp) : NaN;
+          return Number.isFinite(ms) ? ms : null;
+        };
+        const known = [];
+        const unknown = [];
+        for (let i = 0; i < dataset.rows; i++) (time(i) === null ? unknown : known).push(i);
+        known.sort((a, b) => time(a) - time(b) || a - b);
+        dataset = dataset.take([...known, ...unknown]);
+      }
+      // PATworks' Metadata overlay, then its checks of the width.
+      const featureNames = metadataField(metadata, "FeatureNames");
+      const xAxis = metadataField(metadata, "XAxis");
+      const axisLabel = metadataField(metadata, "AxisLabel");
+      const axisUnits = metadataField(metadata, "XAxisUnits");
+      const width = (value) => (typeof value === "string" ? 1 : value?.length);
+      if ((featureNames !== undefined && width(featureNames) !== dataset.cols) || (xAxis !== undefined && width(xAxis) !== dataset.cols)) {
+        throw new PatworksError("IMPORT_METADATA", `Imported coordinates and labels must match the data width (${dataset.cols} variables).`);
+      }
+      if (axisLabel !== undefined && typeof axisLabel !== "string") throw new PatworksError("INVALID_OPTION", "metadata AxisLabel must be text.");
+      if (axisUnits !== undefined && typeof axisUnits !== "string") throw new PatworksError("INVALID_OPTION", "metadata XAxisUnits must be text.");
+      let axis = dataset.axis;
+      // As PATworks' spectralData: an XAxis is used when it is numeric and every value is finite.
+      if (xAxis !== undefined && Array.from(xAxis).every((v) => typeof v === "number" && Number.isFinite(v))) {
+        axis = Float64Array.from(xAxis);
+        const step = Math.sign(axis[1] - axis[0]);
+        for (let k = 1; k < axis.length; k++) {
+          if (step === 0 || Math.sign(axis[k] - axis[k - 1]) !== step) throw new PatworksError("AXIS_NOT_MONOTONIC", `metadata XAxis must be strictly increasing or decreasing; it is not at point ${k + 1} (${axis[k - 1]}, ${axis[k]}).`);
+        }
+      }
+      // FeatureNames: given, or a table's column names (PATworks' tables and text only).
+      const names = featureNames !== undefined ? Array.from(typeof featureNames === "string" ? [featureNames] : featureNames, String) : format === "text" ? dataset.source.featureNames : format === "table" ? dataset.source.spectraColumns : null;
+      return new Dataset({
+        ...dataset,
+        axis,
+        axisName: axisLabel !== undefined && axisLabel !== "" ? axisLabel : dataset.axisName,
+        axisUnit: axisUnits !== undefined ? axisUnits : dataset.axisUnit,
+        source: {
+          ...dataset.source,
+          import: {
+            method: format,
+            file: name,
+            bytes: raw.byteLength,
+            sha256: await sha256Hex(raw),
+            featureNames: names,
+            excludedVariables: excluded,
+            ...(["jcamp", "spc", "opus", "mrspectra"].includes(format) ? { missingVariables: missing } : {}),
+            columns: kept,
+            metadata: { ...metadata },
+          },
+        },
+      });
+    } catch (error) {
+      throw readerError(error, "importSpectra");
     }
   },
 });
