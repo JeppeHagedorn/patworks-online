@@ -828,3 +828,48 @@ fn pca_rank_cut_uses_the_raw_replicate_size() {
     };
     assert!(run_latent_bootstrap(&template, &x, None, Some(&axis), &options).is_ok());
 }
+
+#[test]
+fn address_bound_counts_what_patworks_estimate_leaves_out() {
+    // PATworks' MaxMemoryMB estimate of beer SNV + PLS 2 (200 draws, BCa)
+    // is about 21 MB; KeepBootstraps copies the replicate arrays three
+    // more times, which only the address bound counts.
+    let (x, y, _, _) = beer();
+    let template = Template {
+        kind: Kind::Pls,
+        preprocessing: snv_steps(),
+        components: 2,
+        scale: false,
+    };
+    let options = |keep: bool| BootstrapOptions {
+        num_bootstraps: 200,
+        keep_bootstraps: keep,
+        address_limit_mb: Some(40.0),
+        extra_components: 0,
+        ..BootstrapOptions::default()
+    };
+    let r = run_latent_bootstrap(&template, &x, Some(&y), None, &options(false)).unwrap();
+    assert!(
+        r.estimated_array_mib < 40.0 && r.estimated_array_mib > 10.0,
+        "{}",
+        r.estimated_array_mib
+    );
+    let error = run_latent_bootstrap(&template, &x, Some(&y), None, &options(true)).unwrap_err();
+    assert_eq!(error.id, "patworks:modelSelection:MemoryLimit");
+    assert!(
+        error.message.contains("more than this engine can address"),
+        "{}",
+        error.message
+    );
+    // Over PATworks' own limit too: PATworks' message comes first.
+    let mut tight = options(true);
+    tight.max_memory_mb = 5.0;
+    let error = run_latent_bootstrap(&template, &x, Some(&y), None, &tight).unwrap_err();
+    assert!(
+        error
+            .message
+            .starts_with("Estimated bootstrap/jackknife arrays exceed MaxMemoryMB"),
+        "{}",
+        error.message
+    );
+}

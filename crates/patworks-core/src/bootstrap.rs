@@ -1230,6 +1230,59 @@ fn simultaneous_bands(block: &mut Block, boot: &[f64], count: usize, confidence:
     }
 }
 
+/// What a run allocates, in bytes, for the address bound: every term that
+/// grows with the draws (wasm32: `usize` is 4 bytes; vectors carry 12-byte
+/// headers; the result is packed into one f64 buffer that the binding copies
+/// once more when JavaScript reads it).
+struct Footprint {
+    draws: f64,
+    jackknife: f64,
+    n: f64,
+    /// Rows per draw (an upper bound before the draws are made).
+    rows_per_draw: f64,
+    k: f64,
+    /// Elements of the requested quantities other than scores.
+    nonscore: f64,
+    scores: bool,
+    /// The scores' largest in-bag multiplicity (an estimate before the draws).
+    width: f64,
+    keep: bool,
+    oob: bool,
+    query_rows: f64,
+}
+
+impl Footprint {
+    fn bytes(&self) -> f64 {
+        let (b, j, n, k) = (self.draws, self.jackknife, self.n, self.k);
+        let appearances = b * self.rows_per_draw;
+        let fits = b + j;
+        let keep = if self.keep { 1.0 } else { 0.0 };
+        // Row indices: the draws (4 + header), the f64 copy made for the
+        // result, the packed buffer and its copy.
+        let mut bytes = 28.0 * appearances + 16.0 * b + 28.0 * n * j;
+        // Per fit: diagnostics, alignment, the replicate record and the
+        // diagnostics' packed copies.
+        bytes += fits * (80.0 * k + 700.0);
+        // Quantities: each fit's values and their collection into one array;
+        // KeepBootstraps copies that array into the block, the packed buffer
+        // and its copy.
+        bytes += self.nonscore * fits * (16.0 + 24.0 * keep);
+        if self.scores {
+            // Every in-bag appearance: the replicate's scores, per row and
+            // pooled (with headers), the pooled array and summaries.
+            bytes += appearances * (32.0 * k + 80.0);
+            bytes += n * k * 8.0 * (self.width + j) * (1.0 + 3.0 * keep);
+        }
+        if self.oob {
+            // The n x B matrix and each replicate's out-of-bag rows and predictions.
+            bytes += 20.0 * n * b;
+        }
+        // Query predictions: each replicate's, the nq x B matrix, mu (nq x n).
+        bytes += self.query_rows * (16.0 * b + 8.0 * n + 64.0);
+        bytes
+    }
+}
+
 /// The engine's address-space bound (`BootstrapOptions::address_limit_mb`).
 fn check_address(bytes: f64, limit_mb: f64) -> Result<()> {
     if bytes > limit_mb * 1048576.0 {
@@ -1572,13 +1625,58 @@ pub fn run_latent_bootstrap(
             ),
         ));
     }
-    // Records PATworks' estimate leaves out: per replicate its diagnostics,
-    // alignment and a copy of its rows in the result. Checked before the
-    // draws are made, then with the full estimate.
-    let records = b as f64 * (16.0 * max_rows + 32.0 * k as f64 + 512.0)
-        + j_planned as f64 * (32.0 * k as f64 + 512.0);
+    // PATworks' estimate counts the replicate arrays; the address bound
+    // (wasm32) counts every allocation that grows with the draws: see
+    // `Footprint`. Before the draws are made it is checked only when
+    // PATworks' own estimate (with the scores' multiplicity left out) would
+    // pass, so that a run over both limits gets PATworks' message.
+    let collect_oob = template.kind == Kind::Pls && !wild;
+    let nonscore: f64 = quantities
+        .iter()
+        .filter(|q| **q != Quantity::Scores)
+        .map(|q| {
+            let (r, c, _) = quantity_values(&original, *q);
+            r as f64 * c as f64
+        })
+        .sum();
+    let wants_scores = quantities.contains(&Quantity::Scores);
+    let jn_planned = if !jack_used {
+        0
+    } else if options.resample == Resample::MovingBlock {
+        let count = n / block_length.unwrap();
+        if count >= 2 {
+            count
+        } else {
+            n
+        }
+    } else {
+        units
+    };
+    let mut footprint = Footprint {
+        draws: b as f64,
+        jackknife: jn_planned as f64,
+        n: n as f64,
+        rows_per_draw: max_rows,
+        k: k as f64,
+        nonscore,
+        scores: wants_scores,
+        width: b as f64 * max_rows / n as f64,
+        keep: options.keep_bootstraps,
+        oob: collect_oob,
+        query_rows: query_prefixed.as_ref().map_or(0.0, |q| q.rows as f64),
+    };
+    let patworks_estimate = |appearances: f64, width: f64, jn: f64| {
+        let mut elements = nonscore * (b as f64 + jn);
+        if wants_scores {
+            elements += n as f64 * k as f64 * (width + jn) + 2.0 * k as f64 * appearances;
+        }
+        8.0 * (max_rows * b as f64 + n as f64 * jn) + 16.0 * elements
+    };
     if let Some(limit) = options.address_limit_mb {
-        check_address(draw_bytes + records, limit)?;
+        let lower = patworks_estimate(b as f64 * max_rows, 0.0, jn_planned as f64);
+        if lower <= max_bytes {
+            check_address(footprint.bytes(), limit)?;
+        }
     }
     let draws = draw_indices(
         n,
@@ -1597,23 +1695,21 @@ pub fn run_latent_bootstrap(
             elements += r as f64 * c as f64 * (b as f64 + jn as f64);
         }
     }
-    if quantities.contains(&Quantity::Scores) {
+    let mut total = 0usize;
+    let mut max_count = 0usize;
+    if wants_scores {
         let mut counts = vec![0usize; n];
-        let mut total = 0usize;
         for rows in &draws.indices {
             for &r in rows {
                 counts[r] += 1;
             }
             total += rows.len();
         }
-        let max_count = counts.iter().copied().max().unwrap_or(0);
+        max_count = counts.iter().copied().max().unwrap_or(0);
         elements +=
             n as f64 * k as f64 * (max_count as f64 + jn as f64) + 2.0 * k as f64 * total as f64;
     }
     let estimated = draw_bytes + 16.0 * elements;
-    if let Some(limit) = options.address_limit_mb {
-        check_address(estimated + records, limit)?;
-    }
     if estimated > max_bytes {
         return Err(Error::new(
             "patworks:modelSelection:MemoryLimit",
@@ -1624,6 +1720,14 @@ pub fn run_latent_bootstrap(
             ),
         ));
     }
+    if let Some(limit) = options.address_limit_mb {
+        footprint.jackknife = jn as f64;
+        if wants_scores {
+            footprint.rows_per_draw = total as f64 / b as f64;
+            footprint.width = max_count as f64;
+        }
+        check_address(footprint.bytes(), limit)?;
+    }
 
     // buildWorkerContext
     let (y_hat, residuals) = if template.kind == Kind::Pls && wild {
@@ -1633,7 +1737,6 @@ pub fn run_latent_bootstrap(
     } else {
         (Vec::new(), Vec::new())
     };
-    let collect_oob = template.kind == Kind::Pls && !wild;
     let reference_scores = &original.scores;
 
     let replicate = |rows: &[usize], wild_mult: Option<&[f64]>, oob: bool| -> Replicate {

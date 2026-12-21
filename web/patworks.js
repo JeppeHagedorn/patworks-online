@@ -1742,6 +1742,11 @@ export function crossValidate(...args) {
   // A fitted pipeline, or { steps }: the template of its steps (as this
   // function has always read template.steps).
   const given = args[0];
+  if (given instanceof ConformalTemplate || given instanceof FittedConformal) {
+    return Promise.reject(
+      new PatworksError("INVALID_OPTION", "crossValidate needs a pipeline template; a splitConformal template is fitted with .fit(dataset) (cross-validate its pipeline, template.template, instead)."),
+    );
+  }
   if (!(given instanceof Pipeline || given instanceof ClassifierPipeline) && given && typeof given === "object" && Array.isArray(given.steps)) {
     try {
       args = [pipeline(...given.steps), ...args.slice(1)];
@@ -4988,15 +4993,14 @@ const BOOTSTRAP_OPTIONS = ["numBootstraps", "confidence", "method", "resample", 
  */
 export const MAX_BOOTSTRAP_MEMORY_MB = 3072;
 
+/** maxMemoryMB, clamped to MAX_BOOTSTRAP_MEMORY_MB (PATworks has no upper bound): { value, warning }. */
 function bootstrapMemory(value) {
   positive(value, "maxMemoryMB");
-  if (value > MAX_BOOTSTRAP_MEMORY_MB) {
-    throw uncertaintyError(
-      "patworks:modelSelection:MemoryLimit",
-      `maxMemoryMB ${value} exceeds what the WebAssembly engine can address: at most ${MAX_BOOTSTRAP_MEMORY_MB} MB (4 GiB in all, with room for the engine and the data; pw.MAX_BOOTSTRAP_MEMORY_MB). Reduce numBootstraps or quantities instead.`,
-    );
-  }
-  return value;
+  if (value <= MAX_BOOTSTRAP_MEMORY_MB) return { value, warning: null };
+  return {
+    value: MAX_BOOTSTRAP_MEMORY_MB,
+    warning: `maxMemoryMB ${value} was lowered to ${MAX_BOOTSTRAP_MEMORY_MB} MB (pw.MAX_BOOTSTRAP_MEMORY_MB): the WebAssembly engine addresses 4 GiB in all, with room needed for the engine and the data.`,
+  };
 }
 
 /** Options of bootstrapPLS / bootstrapPCA as the engine reads them. */
@@ -5015,7 +5019,7 @@ function bootstrapSettings(kind, o, dataset) {
     jackknife: oneOf(o.jackknife ?? "auto", "jackknife", ["on", "off", "auto"]),
     keepBootstraps: flag(o.keepBootstraps ?? false, "keepBootstraps"),
     seed: wholeNumber(o.seed ?? 0, "seed", 0, 4294967295),
-    maxMemoryMB: bootstrapMemory(o.maxMemoryMB ?? 512),
+    maxMemoryMB: 512,
   };
   if (o.blockLength !== undefined && o.blockLength !== null) settings.blockLength = wholeNumber(o.blockLength, "blockLength", 0, Number.MAX_SAFE_INTEGER);
   if (o.extraComponents !== undefined) settings.extraComponents = wholeNumber(o.extraComponents, "extraComponents", 0, Number.MAX_SAFE_INTEGER);
@@ -5040,7 +5044,9 @@ function bootstrapSettings(kind, o, dataset) {
     settings.groups = Array.from(coded.codes);
     labels = { rows: values.slice(), distinct: coded.labels };
   }
-  return { settings, labels };
+  const memory = bootstrapMemory(o.maxMemoryMB ?? 512);
+  settings.maxMemoryMB = memory.value;
+  return { settings, labels, notes: memory.warning ? [memory.warning] : [] };
 }
 
 /** The template of bootstrapPLS: a component count or a pipeline ending in pls(). */
@@ -5067,7 +5073,7 @@ function refuseSelectors(steps) {
 }
 
 /** Run the engine's latent bootstrap and add the axis, ids and timing. */
-function runLatentBootstrap(kind, steps, components, scale, dataset, settings, labels, query) {
+function runLatentBootstrap(kind, steps, components, scale, dataset, settings, labels, query, notes = []) {
   const started = performance.now();
   let result;
   try {
@@ -5079,11 +5085,23 @@ function runLatentBootstrap(kind, steps, components, scale, dataset, settings, l
     if (failure.details?.id === "patworks:modelSelection:MemoryLimit") {
       const id = ` (${failure.details.id})`;
       const text = failure.message.endsWith(id) ? failure.message.slice(0, -id.length) : failure.message;
-      throw new PatworksError(
-        failure.code,
-        `${text} Reduce numBootstraps or quantities (e.g. ["reg", "vip"]: loadings and weights hold variables x components values per draw)${settings.method === "bca" && settings.jackknife !== "off" ? ', use jackknife: "off" or method "percentile" (the BCa jackknife adds one set of arrays per row or group)' : ""}, or raise maxMemoryMB if the device has the memory (at most ${MAX_BOOTSTRAP_MEMORY_MB} MB in WebAssembly).${id}`,
-        failure.details,
-      );
+      // The engine's address bound (not PATworks' MaxMemoryMB): maxMemoryMB cannot help.
+      const address = /^The bootstrap needs about/.test(text);
+      // The jackknife runs for BCa only when on, or "auto" with at most 2000 units (runLatentBootstrap.m).
+      const units = (() => {
+        if (settings.resample === "moving-block") {
+          const n = dataset.rows;
+          const length = settings.blockLength ?? Math.max(2, Math.min(n - 1, Math.floor(Math.cbrt(n) + 0.5)));
+          return Math.max(2, Math.floor(n / length));
+        }
+        if (settings.groups && (settings.resample === "groups" || settings.resample.startsWith("wild"))) return new Set(settings.groups).size;
+        return dataset.rows;
+      })();
+      const jackknife = settings.method === "bca" && (settings.jackknife === "on" || (settings.jackknife === "auto" && units <= 2000));
+      const advice = address
+        ? ` Reduce ${((items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}` : items[0]))(["numBootstraps", "quantities", ...(settings.keepBootstraps ? ["keepBootstraps"] : []), ...(query ? ["the queryX rows"] : [])])}${jackknife ? ', or use jackknife: "off" or method "percentile"' : ""} (raising maxMemoryMB does not raise this bound).`
+        : ` Reduce numBootstraps or quantities (e.g. ["reg", "vip"]: loadings and weights hold variables x components values per draw)${jackknife ? ', use jackknife: "off" or method "percentile" (the BCa jackknife adds one set of arrays per row or group)' : ""}${settings.maxMemoryMB < MAX_BOOTSTRAP_MEMORY_MB ? `, or raise maxMemoryMB if the device has the memory (at most ${MAX_BOOTSTRAP_MEMORY_MB} MB in WebAssembly)` : ""}.`;
+      throw new PatworksError(failure.code, `${text}${advice}${id}`, failure.details);
     }
     throw failure;
   }
@@ -5100,6 +5118,7 @@ function runLatentBootstrap(kind, steps, components, scale, dataset, settings, l
   result.resampleIndices = index(result.resampleIndices);
   result.jackknife.indices = index(result.jackknife.indices);
   if (result.oobPrediction) result.outOfBagPredictions = result.oobPrediction;
+  if (notes.length) result.warnings = [...notes, ...result.warnings];
   // PATworks resamples rows unless told the unit (Resample="groups", or
   // Groups with a wild bootstrap); replicates of one group drawn row by row
   // make the intervals too narrow for new groups: say so.
@@ -5170,7 +5189,7 @@ export function bootstrapPLS(...args) {
     refuseSelectors(steps);
     requireFinite(dataset, { response: true });
     checkFlat(steps, dataset);
-    const { settings, labels } = bootstrapSettings("pls", o, dataset);
+    const { settings, labels, notes } = bootstrapSettings("pls", o, dataset);
     let query = null;
     if (o.queryX !== undefined) {
       if (!(o.queryX instanceof Dataset)) throw uncertaintyError("patworks:modelSelection:QueryX", "queryX must be a dataset of new spectra.");
@@ -5183,7 +5202,7 @@ export function bootstrapPLS(...args) {
       query = o.queryX;
     }
     const last = resolved.steps[resolved.steps.length - 1];
-    return runLatentBootstrap("pls", steps, last.components, last.scale, dataset, settings, labels, query);
+    return runLatentBootstrap("pls", steps, last.components, last.scale, dataset, settings, labels, query, notes);
   };
   return viaExtras(run, this, args);
 }
@@ -5218,8 +5237,8 @@ export function bootstrapPCA(...args) {
     refuseSelectors(steps);
     requireFinite(dataset);
     checkFlat(steps, dataset);
-    const { settings, labels } = bootstrapSettings("pca", o, dataset);
-    return runLatentBootstrap("pca", steps, components, false, dataset, settings, labels, null);
+    const { settings, labels, notes } = bootstrapSettings("pca", o, dataset);
+    return runLatentBootstrap("pca", steps, components, false, dataset, settings, labels, null, notes);
   };
   return viaExtras(run, this, args);
 }

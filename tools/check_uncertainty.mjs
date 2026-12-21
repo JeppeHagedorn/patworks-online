@@ -217,6 +217,7 @@ for (const c of reference.conformal) {
   check("  and differs from the unweighted R²", Math.abs(weighted - (await plain.score(test))) > 1e-6);
   await fails("crossValidate of a splitConformal template", () => pw.crossValidate(pw.splitConformal(template), cal), { code: "INVALID_OPTION" });
   await fails("crossValidate of a string", () => pw.crossValidate("pls", cal), { code: "INVALID_OPTION" });
+  await fails("crossValidate of a fitted splitConformal that carries steps", () => pw.crossValidate(Object.assign(Object.create(Object.getPrototypeOf(plain)), { steps: template.steps }), cal), { code: "INVALID_OPTION" });
   {
     // A fitted pipeline, or { steps }: its template is cross-validated (as before this port).
     const tpl = pw.pipeline(pw.snv(), pw.pls({ components: 2 }));
@@ -342,6 +343,8 @@ for (const c of reference.lod) {
   check("  and calibrationMatchesFit, no warning (the ids are compared as a set)", reversed.calibrationMatchesFit && reversed.warnings.length === 0);
   const swappedIds = [...cal.ids.slice(1)];
   const swapped = beer.select([...swappedIds, "T1"]);
+  const subset = await pw.limitOfDetection(fitted, cal.take([...Array(30).keys()]));
+  check(`30 of the 40 calibration rows: flagged (${subset.warnings[0]})`, !subset.calibrationMatchesFit && /10 fitted rows missing/.test(subset.warnings[0] ?? ""));
   const oneOff = await pw.limitOfDetection(fitted, swapped);
   check(`40 rows, one of them not a calibration row: flagged (${oneOff.warnings[0]})`, !oneOff.calibrationMatchesFit && /1 of the given ids not among the fitted ones/.test(oneOff.warnings[0]));
   const blank = await pw.limitOfDetection(fitted, cal, { blankSpectra: test, test, legacy: true });
@@ -731,17 +734,44 @@ console.log("\nbootstrap: properties PATworks' tests check (NativeBootstrapTest)
     check(`MEMORY_LIMIT without the BCa jackknife does not suggest turning it off: ${offAlready?.message}`, offAlready?.code === "MEMORY_LIMIT" && !/jackknife: "off"/.test(offAlready.message));
     const bca = await thrown(() => pw.bootstrapPLS(2, cal, { numBootstraps: 500, maxMemoryMB: 1 }));
     check("  with BCa and the jackknife it does", bca?.code === "MEMORY_LIMIT" && /jackknife: "off"/.test(bca.message));
-    // wasm32 addresses 4 GiB: maxMemoryMB above pw.MAX_BOOTSTRAP_MEMORY_MB, and runs past it, are refused at once.
+    // wasm32 addresses 4 GiB: maxMemoryMB is clamped to pw.MAX_BOOTSTRAP_MEMORY_MB, and runs whose
+    // allocations would pass that are refused at once (before any draw), whatever PATworks' estimate says.
     const small = dataset(Array.from({ length: 10 }, (_, i) => [i, Math.sin(i), Math.cos(i)]), Array.from({ length: 10 }, (_, i) => i));
-    for (const [what, options] of [
-      ["maxMemoryMB 1e6", { numBootstraps: 50, maxMemoryMB: 1e6 }],
-      ["1e8 draws at the largest maxMemoryMB", { numBootstraps: 1e8, maxMemoryMB: pw.MAX_BOOTSTRAP_MEMORY_MB, method: "percentile", quantities: ["reg"] }],
-      ["1e7 draws whose records alone pass 3 GB", { numBootstraps: 1e7, maxMemoryMB: pw.MAX_BOOTSTRAP_MEMORY_MB, method: "percentile", quantities: ["reg"] }],
+    const exact = await pw.bootstrapPLS(1, small, { numBootstraps: 50, method: "percentile", maxMemoryMB: pw.MAX_BOOTSTRAP_MEMORY_MB });
+    check(`maxMemoryMB exactly ${pw.MAX_BOOTSTRAP_MEMORY_MB}: accepted, no warning`, exact.numValid === 50 && exact.warnings.length === 0);
+    const clamped = await pw.bootstrapPLS(1, small, { numBootstraps: 50, method: "percentile", maxMemoryMB: 1e6 });
+    check(`maxMemoryMB 1e6: clamped with a warning (${clamped.warnings[0]})`, clamped.numValid === 50 && /lowered to 3072 MB/.test(clamped.warnings[0] ?? ""));
+    const shaped = (n) => {
+      const rows = Array.from({ length: n }, (_, i) => [Math.sin(i * 0.37) + ((i * 7) % 11) / 11, Math.sin(i * 0.37 + 1), Math.cos(i * 0.21)]);
+      return dataset(rows, rows.map((r, i) => r[0] + 0.1 * Math.cos(i)));
+    };
+    const wide = new pw.Dataset({ ...dataset([[0]], [0]), axis: Float64Array.from({ length: 20000 }, (_, j) => j + 1), X: Float64Array.from({ length: 10 * 20000 }, (_, i) => Math.sin(i * 0.013) + (i % 7) / 7), y: Float64Array.from({ length: 10 }, (_, i) => i), ids: Array.from({ length: 10 }, (_, i) => `W${i}`), roles: new Array(10).fill("calibration"), sourceRows: [...Array(10).keys()] });
+    const thousand = shaped(1000);
+    const queryRows = shaped(200000);
+    for (const [what, run, address] of [
+      ["1e8 draws at the largest maxMemoryMB (PATworks' draw check)", () => pw.bootstrapPLS(1, small, { numBootstraps: 1e8, maxMemoryMB: 3072, method: "percentile", quantities: ["reg"] }), false],
+      ["1e7 draws whose records pass 3 GB", () => pw.bootstrapPLS(1, small, { numBootstraps: 1e7, maxMemoryMB: 3072, method: "percentile", quantities: ["reg"] }), true],
+      ["bootstrapPLS 1000 x 3, scores, 42,000 draws", () => pw.bootstrapPLS(1, thousand, { numBootstraps: 42000, maxMemoryMB: 3072, method: "percentile", quantities: ["scores"] }), true],
+      ["bootstrapPCA 1000 x 3, loadings and scores, 44,000 draws", () => pw.bootstrapPCA(1, thousand, { numBootstraps: 44000, maxMemoryMB: 3072, method: "percentile" }), true],
+      // PATworks' estimate is under 1 MB: only the query term counts.
+      ["40 rows, a 200,000-row queryX, 3000 draws, default maxMemoryMB", () => pw.bootstrapPLS(1, queryRows.take([...Array(40).keys()]), { numBootstraps: 3000, method: "percentile", quantities: ["reg"], queryX: queryRows }), true],
+      // PATworks' estimate passes (about 2.4 GB); the kept copies do not.
+      ["10 x 20000 loadings, 8000 draws, keepBootstraps", () => pw.bootstrapPLS(1, wide, { numBootstraps: 8000, maxMemoryMB: 3072, method: "percentile", quantities: ["loadings"], keepBootstraps: true }), true],
     ]) {
       const t3 = performance.now();
-      const error = await thrown(() => pw.bootstrapPLS(1, small, options));
-      check(`${what}: MEMORY_LIMIT in ${ms(t3)} ms (${error?.message})`, error?.code === "MEMORY_LIMIT" && performance.now() - t3 < 5000);
+      const error = await thrown(run);
+      const advice = address ? /more than this engine can address/.test(error?.message) && /raising maxMemoryMB does not raise this bound/.test(error.message) && !/or raise maxMemoryMB/.test(error.message) : /exceed MaxMemoryMB/.test(error?.message);
+      check(`${what}: MEMORY_LIMIT in ${ms(t3)} ms (${error?.message})`, error?.code === "MEMORY_LIMIT" && advice && performance.now() - t3 < 5000);
     }
+    const kept = await pw.bootstrapPLS(1, wide, { numBootstraps: 2000, maxMemoryMB: 3072, method: "percentile", quantities: ["loadings"], keepBootstraps: true });
+    check("  10 x 20000 loadings, 2000 draws, keepBootstraps: accepted", kept.numValid === 2000);
+    const both = await thrown(() => pw.bootstrapPLS(2, cal, { numBootstraps: 200000, method: "percentile", quantities: ["loadings", "weights"] }));
+    check(`over both limits at the default maxMemoryMB: PATworks' message first (${both?.message})`, both?.code === "MEMORY_LIMIT" && /^Estimated bootstrap\/jackknife arrays exceed MaxMemoryMB/.test(both.message) && /or raise maxMemoryMB/.test(both.message));
+    const many2500 = shaped(2500);
+    const auto = await thrown(() => pw.bootstrapPLS(1, many2500, { numBootstraps: 500, maxMemoryMB: 5 }));
+    check(`BCa with "auto" and 2500 units (no jackknife runs): no jackknife advice (${auto?.message})`, auto?.code === "MEMORY_LIMIT" && !/jackknife/.test(auto.message.replace(/bootstrap\/jackknife/, "")));
+    const on = await thrown(() => pw.bootstrapPLS(1, many2500, { numBootstraps: 500, maxMemoryMB: 5, jackknife: "on" }));
+    check("  with jackknife \"on\": the advice", on?.code === "MEMORY_LIMIT" && /jackknife: "off"/.test(on.message));
     const after = await pw.bootstrapPLS(1, small, { numBootstraps: 50, method: "percentile" });
     check("  and the engine still runs afterwards", after.numValid === 50);
     await fails("numBootstraps 2^32", () => pw.bootstrapPLS(1, small, { numBootstraps: 2 ** 32 }), { code: "INVALID_OPTION" });

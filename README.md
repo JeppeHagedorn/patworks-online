@@ -2744,14 +2744,18 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   12) need about 1.4 GB and are refused (`MEMORY_LIMIT`, with the estimate
   and what to reduce): ask for `quantities: ["reg", "vip"]` and fewer
   draws (50 draws with `method: "percentile"`: about 4 s; with the default
-  BCa its 786 jackknife fits make the same call about 70 s and 0.8 GB), or
+  BCa its 786 jackknife fits make the same call about 60–80 s and 0.3 GB), or
   raise `maxMemoryMB` (one measurement during review: 500 draws with the
   jackknife took about 6 minutes and 1.4 GB on a shared machine; too much
-  for an iPad tab). `maxMemoryMB` cannot exceed
-  `pw.MAX_BOOTSTRAP_MEMORY_MB` (3072): WebAssembly addresses 4 GiB in all,
-  and a run past it would trap and leave the engine unusable until reload,
-  so such calls, and runs whose per-replicate records alone pass that
-  bound, are refused at once (`MEMORY_LIMIT`).
+  for an iPad tab). WebAssembly addresses 4 GiB in all, and a run past
+  that would trap and leave the engine unusable until reload: a
+  `maxMemoryMB` above `pw.MAX_BOOTSTRAP_MEMORY_MB` (3072) is lowered to it,
+  with a warning, and a run whose allocations would pass 3072 MB (the
+  replicate arrays, `keepBootstraps`' copies, scores per in-bag appearance,
+  out-of-bag and `queryX` predictions per draw, the packed result) is
+  refused before any draw (`MEMORY_LIMIT`, "more than this engine can
+  address"), even when PATworks' estimate passes; over both limits,
+  PATworks' own message comes first.
 - `pairedModelComparison(dataset, a, b, options)` ports
   `pairedModelComparison`: `a` and `b` are both `crossValidate` or
   `nestedValidate` results on the same folds, or both predictions `{ ids,
