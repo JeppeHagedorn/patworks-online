@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 68 not yet scheduled, 12 planned, 48 not planned for the browser, 22 later, 71 ported, 22 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 68 not yet scheduled, 12 planned, 48 not planned for the browser, 22 later, 69 ported, 24 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -118,10 +118,10 @@ Summary: 68 not yet scheduled, 12 planned, 48 not planned for the browser, 22 la
 | `LocallyWeightedPLS` | partly ported | medium | easy | pipeline model `pw.locallyWeightedPls()`; NumNeighbors, Localization, DistanceSpace scores/x, Euclidean or Mahalanobis, NumGlobalComponents, Scale; `localDetails()` gives neighbours and weights; missing: several responses (PATworks takes a response matrix; datasets carry one) |
 | `LSSVM` | partly ported | medium | easy | pipeline model `pw.lssvm()`; linear, rbf, polynomial and sigmoid kernels, Gamma, KernelScale, Degree, Coef0, Scale; closed-form leave-one-out residuals; missing: several responses (PATworks takes a response matrix; datasets carry one) |
 | `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `MultiBlockRegressor` | ported | medium | easy | `pw.multiBlockRegressor({ estimator, preprocessing, join, blockScaling }).fit(blocks, { y, sampleIds })`: named blocks matched by sample id, strict or inner join, per-block preprocessing, unit-variance block scaling, any model step or pipeline as estimator; no Metadata functions |
+| `MultiBlockRegressor` | partly ported | medium | easy | `pw.multiBlockRegressor({ estimator, preprocessing, join, blockScaling }).fit(blocks, { y, sampleIds })`: named blocks matched by sample id, strict or inner join, per-block preprocessing, unit-variance block scaling, any model step or pipeline as estimator; no Metadata functions; missing: several responses (PATworks' fit takes a response matrix; `y` here is one response) |
 | `PACLS` | planned, batch 7 | medium | easy | Identification and mixture analysis |
 | `PairedBarlowRegressor` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
-| `PredictionEnsemble` | ported | low | easy | `pw.predictionEnsemble(members, { method, weights, cvWeighting, numWeightFolds, seed, groups })`; mean, fixed weights, CV weights (1/MSE), median; crossValidate refits it per fold; CV-weight folds are this port's shuffled k-fold (not MATLAB's stream) |
+| `PredictionEnsemble` | partly ported | low | easy | `pw.predictionEnsemble(members, { method, weights, cvWeighting, numWeightFolds, seed, groups })`; mean, fixed weights, CV weights (1/MSE), median; crossValidate, gridSearch and permutationTest refit it per fold; CV-weight folds are this port's shuffled k-fold (not MATLAB's stream); missing: several responses (PATworks' fit takes a response matrix; datasets carry one) |
 | `PredictorEnvelope` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
 | `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
 | `RobustPLS` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |

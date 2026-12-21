@@ -443,6 +443,120 @@ for (const c of upstream.ensemble) {
   f.dispose();
 }
 
+// ------------------------------------------------------------------ workflows
+// These models in crossValidate, gridSearch, nestedValidate,
+// permutationTest and correctBias (PATworks' LSSVMTest runs gridSearch over
+// LSSVM Gamma and KernelScale). References: crossValidate's own folds and
+// pls() results, and closed forms computed here.
+console.log("\nWorkflows (beer calibration rows)");
+{
+  const huber3 = () => pw.pipeline(pw.huberPls({ components: 3 }));
+  // Grouped data split row-wise: the same warnings as for pls().
+  const batches = Array.from({ length: cal.rows }, (_, i) => ["B1", "B2", "B3", "b01"][i % 4]);
+  const grouped = new pw.Dataset({ ...cal, groups: batches, groupName: "batch" });
+  const cvH = await pw.crossValidate(huber3(), grouped, { folds: 5 });
+  const cvP = await pw.crossValidate(pw.pipeline(pw.pls({ components: 3 })), grouped, { folds: 5 });
+  truth(`crossValidate warns as for pls() (${cvH.warnings.length} warnings)`, cvH.warnings.length === 2 && JSON.stringify(cvH.warnings) === JSON.stringify(cvP.warnings), JSON.stringify(cvH.warnings));
+  truth("crossValidate: rmsecv, rmsec and bestComponents are null (no curve)", cvH.rmsecv === null && cvH.rmsec === null && cvH.bestComponents === null && cvH.components === 3);
+  const byGroup = await pw.crossValidate(huber3(), grouped, { method: "groups" });
+  truth("crossValidate by groups: no spread warning", !byGroup.warnings.some((w) => /more than one fold/.test(w)) && byGroup.foldNames.length === 4);
+  // A fold that cannot be fitted is named.
+  const failure = await (async () => {
+    try {
+      await pw.crossValidate(pw.pipeline(pw.huberPls({ components: 35 })), cal, { folds: 5 });
+      return null;
+    } catch (error) {
+      return error;
+    }
+  })();
+  truth(
+    "crossValidate: a failing fold is named, its PATworks id kept",
+    failure?.code === "COMPONENTS_UNAVAILABLE" && failure.details?.id === "patworks:regression:TooManyComponents" && /^Fitting without fold 1 of 5 \(/.test(failure.message) && failure.details.fold === 0,
+    `${failure?.code} ${failure?.details?.id}: ${failure?.message}`,
+  );
+
+  // gridSearch over a mixed grid: pls() through the engine, the others refitted.
+  const split = { method: "venetian", folds: 4 };
+  const make = (s) =>
+    s.model === "pls"
+      ? pw.pipeline(pw.pls({ components: s.c }))
+      : s.model === "kpls"
+        ? pw.pipeline(pw.kernelPls({ components: s.c }))
+        : pw.pipeline(pw.lssvm({ gamma: [1, 10, 100][s.c - 2] }));
+  const grid = pw.parameterGrid({ model: ["pls", "kpls", "lssvm"], c: [2, 3, 4] });
+  const progress = [];
+  const search = await pw.gridSearch(make, grid, cal, { ...split, onProgress: (p) => progress.push(p.done) });
+  let worst = 0;
+  for (const row of search.results) {
+    const cv = await pw.crossValidate(make(row.parameters), cal, split);
+    worst = Math.max(worst, Math.abs(row.score - cv.rmse) / cv.rmse);
+  }
+  truth(`gridSearch: all ${search.results.length} candidates passed`, search.results.every((r) => r.status === "passed"), JSON.stringify(search.results.map((r) => r.errorMessage)));
+  check("gridSearch: each score = crossValidate's RMSE on the same folds (relative)", worst, 1e-12);
+  truth(`gridSearch: progress reaches ${grid.length} in order`, progress.at(-1) === grid.length && progress.every((d, i) => i === 0 || d >= progress[i - 1]), JSON.stringify(progress));
+  const best = make(search.bestParameters);
+  check("gridSearch: bestEstimator = the best candidate refitted on all rows", absWorst((await search.bestEstimator.predict(test)).values, (await fitPredict(best, cal, test)).values), 0);
+  search.bestEstimator.dispose();
+  const kgrid = pw.parameterGrid({ gamma: [1, 10, 100], kernelScale: [10, 30] });
+  const lsearch = await pw.gridSearch((s) => pw.pipeline(pw.lssvm(s)), kgrid, cal, { ...split, scoring: "rmse", errorAction: "error", refit: false });
+  truth("gridSearch over LSSVM gamma x kernelScale (LSSVMTest): 6 finite scores", lsearch.results.length === 6 && lsearch.results.every((r) => Number.isFinite(r.score)));
+  const bad = await pw.gridSearch(() => pw.pipeline(pw.plsda({ components: 2 })), [{}], cal, split).catch((error) => error);
+  truth("gridSearch: a classifier candidate is named", bad.code === "NO_SUCCESSFUL_CANDIDATES" && /a classification pipeline/.test(bad.message), bad.message);
+
+  // nestedValidate around a gridSearch of kernelPls.
+  const nested = await pw.nestedValidate(
+    (train, inner) => pw.gridSearch((s) => pw.pipeline(pw.kernelPls({ components: s.c })), { c: [2, 4] }, train, inner),
+    cal, { method: "venetian", folds: 3 });
+  let nestedWorst = 0;
+  for (const fold of nested.outerFolds) {
+    const choice = await fitPredict(pw.pipeline(pw.kernelPls({ components: fold.bestParameters.c })), cal.take(fold.trainIds.map((id) => cal.ids.indexOf(id))), cal.take(fold.testIds.map((id) => cal.ids.indexOf(id))));
+    nestedWorst = Math.max(nestedWorst, absWorst(fold.testIds.map((id) => nested.predictions.values[cal.ids.indexOf(id)]), choice.values));
+  }
+  check("nestedValidate(gridSearch of kernelPls): outer predictions = the chosen model refitted", nestedWorst, 0);
+
+  // permutationTest: the identity order scores the observed statistic.
+  const identity = Array.from({ length: cal.rows }, (_, i) => i);
+  const perm = await pw.permutationTest(pw.pipeline(pw.lssvm()), grouped, { permutations: [identity, identity.slice().reverse()], cv: { folds: 5 } });
+  const cvL = await pw.crossValidate(pw.pipeline(pw.lssvm()), grouped, { folds: 5 });
+  check("permutationTest(lssvm): observed = crossValidate's RMSE", Math.abs(perm.observedStatistic - cvL.rmse), 1e-12);
+  check("permutationTest(lssvm): identity shuffle = observed", Math.abs(perm.nullStatistics[0] - perm.observedStatistic), 0);
+  truth("permutationTest(lssvm): minimize, shuffled worse, the grouped-split warning", perm.direction === "minimize" && perm.nullStatistics[1] > perm.observedStatistic && perm.warnings.length === 1);
+  const ens = pw.predictionEnsemble([pw.pls({ components: 3 }), pw.pipeline(pw.huberPls({ components: 3 }))]);
+  const permE = await pw.permutationTest(ens, cal, { permutations: [identity], cv: { folds: 4 } });
+  check("permutationTest(ensemble): identity shuffle = crossValidate's RMSE", Math.abs(permE.nullStatistics[0] - (await pw.crossValidate(ens, cal, { folds: 4 })).rmse), 1e-12);
+
+  // correctBias: least squares of prediction on reference.
+  const fitted = await huber3().fit(cal);
+  const raw = (await fitted.predict(test)).values;
+  const n = test.rows;
+  const my = test.y.reduce((t, v) => t + v, 0) / n;
+  const mp = raw.reduce((t, v) => t + v, 0) / n;
+  let sxy = 0;
+  let sxx = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (test.y[i] - my) * (raw[i] - mp);
+    sxx += (test.y[i] - my) ** 2;
+  }
+  const slope = sxy / sxx;
+  const intercept = mp - slope * my;
+  const corrected = await pw.correctBias(fitted, test);
+  check("correctBias(huberPls): slope and intercept = least squares", Math.max(Math.abs(corrected.statistics.slope - slope), Math.abs(corrected.statistics.intercept - intercept)), 1e-12);
+  check("correctBias(huberPls): (prediction - intercept) / slope", absWorst((await corrected.model.predict(test)).values, Array.from(raw, (v) => (v - intercept) / slope)), 1e-12);
+  const fe = await ens.fit(cal);
+  const ce = await pw.correctBias(fe, test, { useSlope: false });
+  check("correctBias(ensemble, bias only): mean offset", Math.abs(ce.statistics.intercept - ((await fe.predict(test)).values.reduce((t, v) => t + v, 0) / n - my)), 1e-12);
+  fitted.dispose();
+  fe.dispose();
+  typed("correctBias of a disposed model: BIAS_MODEL", await (async () => {
+    try {
+      await pw.correctBias(fitted, test);
+      return "no error";
+    } catch (error) {
+      return error.code === "BIAS_MODEL" ? 0 : `${error.code}: ${error.message}`;
+    }
+  })());
+}
+
 // ------------------------------------------------------------------ independent NumPy reference on beer
 console.log("\nIndependent NumPy/SciPy reference on beer (40 calibration, 20 test rows, 926 variables)");
 const timed = async (label, run) => {

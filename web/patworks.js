@@ -1823,13 +1823,8 @@ export function crossValidate(...args) {
           warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
         }
       }
-      const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
-      const byKey = new Map();
-      for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
-      const alike = [...byKey.values()].filter((list) => list.length > 1);
-      if (alike.length) {
-        warnings.push(`Groups that differ only in case or leading zeros: ${alike.map((list) => list.join(" / ")).join("; ")}. Are they the same ${dataset.groupName ?? "group"}?`);
-      }
+      const alike = alikeGroupsWarning(dataset, names);
+      if (alike) warnings.push(alike);
       return {
         ...split,
         ...(split.method === "groups" ? { foldNames: names } : {}),
@@ -1848,6 +1843,15 @@ export function crossValidate(...args) {
     }
   };
   return crossValidateUsesExtras(args[0]) ? viaExtras(run, this, args) : run.apply(this, args);
+}
+
+/** A warning when group names differ only in case or leading zeros (one batch written two ways?), else null. */
+function alikeGroupsWarning(dataset, names) {
+  const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
+  const byKey = new Map();
+  for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
+  const alike = [...byKey.values()].filter((list) => list.length > 1);
+  return alike.length ? `Groups that differ only in case or leading zeros: ${alike.map((list) => list.join(" / ")).join("; ")}. Are they the same ${dataset.groupName ?? "group"}?` : null;
 }
 
 // ------------------------------------------------------------------ metrics
@@ -3571,7 +3575,10 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * Candidates that share their leading row-wise steps (SNV, derivatives,
  * selectors) compute them once, and candidates that differ only in the
  * component count share one fit per fold; everything that learns from the
- * data is fitted in each training fold. Ties keep the earlier candidate.
+ * data is fitted in each training fold. A pipeline ending with huberPls(),
+ * kernelPls(), locallyWeightedPls(), lssvm() or sport(), or a
+ * predictionEnsemble(), is cross-validated by refitting it on every
+ * training fold (as crossValidate does). Ties keep the earlier candidate.
  * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
  * bestScore is optimistic, since it was used to choose: validate the whole
  * search with nestedValidate.
@@ -3607,14 +3614,21 @@ export function gridSearch(...args) {
     const templates = [];
     const specs = [];
     const built = [];
+    // Wave-7 regressors and ensembles: cross-validated by refitting every fold (their section).
+    const refitted = [];
     for (let k = 0; k < total; k++) {
       try {
         const template = await factory(plainCopy(grid[k]));
-        if (!(template instanceof Pipeline)) {
-          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a pipeline template (pw.pipeline(...)); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : shown(template)}.`);
+        if (!(template instanceof Pipeline) && !isRefitTemplate(template)) {
+          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a regression pipeline template (pw.pipeline(...) ending with a regression model) or pw.predictionEnsemble(...); for candidate ${k} it returned ${template instanceof FittedPipeline ? "a fitted pipeline" : template instanceof ClassifierPipeline ? "a classification pipeline" : shown(template)}.`);
         }
-        const pre = template.steps.slice(0, -1);
+        const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
+        if (isRefitTemplate(template)) {
+          templates[k] = template;
+          refitted.push(k);
+          continue;
+        }
         specs.push(candidateSpec(template));
         templates[k] = template;
         built.push(k);
@@ -3633,7 +3647,7 @@ export function gridSearch(...args) {
       }
       try {
         numCrossValidations = run.numUnits;
-        const failed = total - built.length;
+        const failed = total - built.length - refitted.length;
         while (run.step()) await report(onProgress, { stage: "cross-validation", done: failed + run.numEvaluated, total });
         built.forEach((k, j) => {
           const message = run.error(j);
@@ -3643,6 +3657,15 @@ export function gridSearch(...args) {
       } finally {
         run.free();
       }
+    }
+    for (const [j, k] of refitted.entries()) {
+      try {
+        outcomes[k].predictions = await refitOutOfFold(templates[k], dataset, plan);
+      } catch (error) {
+        outcomes[k].error = asPatworksError(error, "CV_FAILED");
+      }
+      numCrossValidations += 1;
+      await report(onProgress, { stage: "cross-validation", done: total - refitted.length + j + 1, total });
     }
 
     const scores = new Float64Array(total).fill(NaN);
@@ -3802,7 +3825,7 @@ export async function nestedValidate(search, dataset, options = {}) {
     const innerOptions = { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
     const context = { fold: k, trainIds: train.ids.slice(), seed, weights: weights ? Float64Array.from(trainRows, (i) => weights[i]) : null };
     const result = await search(train, { ...innerOptions }, context);
-    if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline)) {
+    if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator))) {
       throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted pipeline (gridSearch with refit: true).");
     }
     const predicted = (await result.bestEstimator.predict(test)).values;
@@ -3892,6 +3915,8 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  * With a template, the preprocessing of every fold is computed once (no
  * ported step reads the response), so a shuffle costs the model fits; its
  * cross-validation's warnings (grouped data split row-wise) are returned.
+ * A template ending with a wave-7 regressor, or a predictionEnsemble(), is
+ * refitted on every fold of every shuffle (preprocessing included).
  */
 export function permutationTest(...args) {
   const run = async (workflow, dataset, options = {}) => {
@@ -3987,6 +4012,9 @@ export function permutationTest(...args) {
           }
           return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
         };
+      } else if (isRefitTemplate(workflow)) {
+        // Wave-7 regressors and ensembles: every fold refitted per shuffle (their section).
+        ({ evaluate, warnings } = refitPermutationEvaluator(workflow, dataset, o, requested));
       } else if (typeof workflow === "function") {
         evaluate = async (y) => {
           const result = await workflow(new Dataset({ ...dataset, y }));
@@ -4071,7 +4099,7 @@ export function permutationTest(...args) {
  */
 function releaseFitted(result, depth = 0) {
   if (!result || typeof result !== "object" || depth > 4) return;
-  if (result.bestEstimator instanceof FittedPipeline) result.bestEstimator.dispose();
+  if (result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator)) result.bestEstimator.dispose();
   if (Array.isArray(result.outerFolds)) for (const fold of result.outerFolds) releaseFitted(fold?.search, depth + 1);
 }
 
@@ -5437,6 +5465,7 @@ function biasOptions(options) {
 
 /** A fitted model whose predictions a correction can wrap. */
 function requireFittedModel(model) {
+  if (isRefitFitted(model)) return; // wave-7 regressors (their section)
   const fitted = model instanceof FittedPipeline || model instanceof FittedBiasCorrected;
   if (!fitted || (model instanceof FittedPipeline && !model.model) || (model instanceof FittedBiasCorrected && !model.handle)) {
     throw new PatworksError("BIAS_MODEL", "Supply a fitted model: a pipeline after fit(), or a fitted bias correction (not a template, not disposed).");
@@ -6238,48 +6267,107 @@ class RegressorPipeline {
   }
 }
 
+/** A template these regressors' refitting workflows take: a pipeline ending with one of them, or an ensemble. */
+const isRefitTemplate = (template) => template instanceof RegressorPipeline || template instanceof EnsembleTemplate;
+
+/** A fitted model of this section that predicts a dataset and was not disposed (for correctBias, nestedValidate). */
+const isRefitFitted = (model) =>
+  ((model instanceof FittedRegressor || model instanceof FittedStandalone) && Boolean(model.model)) || (model instanceof FittedEnsemble && model.members.length > 0);
+
+/** `error` of fold k (fit or predict), naming what the fold holds out as crossValidate does. */
+function foldFailure(error, stage, k, dataset, plan) {
+  const e = error instanceof PatworksError ? error : regressorError(error, stage === "fit" ? "CV_FAILED" : "PREDICT_FAILED");
+  const held = dataset.ids.filter((_, i) => plan.foldIds[i] === k);
+  const what =
+    plan.split.method === "groups"
+      ? `${dataset.groupName ?? "group"} "${plan.names[k]}"`
+      : held.length === 1
+        ? held[0]
+        : `fold ${k + 1} of ${plan.numFolds} (${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
+  const message = stage === "fit" ? `Fitting without ${what}: ${e.message}` : `Predicting ${what} from the other rows: ${e.message}`;
+  return new PatworksError(e.code, message, { ...(e.details ?? {}), fold: k });
+}
+
 /**
- * Cross-validation by refitting `template` (anything with fit(dataset) whose
- * result has predict(dataset)) on every training fold: the out-of-fold
- * predictions and their RMSE. Same split options and folds as crossValidate.
+ * Out-of-fold predictions of `template` (anything with fit(dataset) whose
+ * result has predict(dataset)), refitted on the training rows of every fold
+ * of `plan` (workflowFolds'). A failing fold is named in the error.
  */
-async function refitCrossValidate(template, dataset, options = {}) {
-  checkDataset(dataset, "crossValidate()");
-  const names = dataset.groupNames();
-  const split = resolveSplit(dataset.rows, options, names.length);
-  requireFinite(dataset, { response: true });
-  const foldIds =
-    split.method === "groups"
-      ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
-      : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
-  const numFolds = Math.max(...foldIds) + 1;
+async function refitOutOfFold(template, dataset, plan) {
   const values = new Float64Array(dataset.rows).fill(NaN);
-  for (let k = 0; k < numFolds; k++) {
+  for (let k = 0; k < plan.numFolds; k++) {
     const train = [];
     const held = [];
-    foldIds.forEach((f, i) => (f === k ? held : train).push(i));
+    plan.foldIds.forEach((f, i) => (f === k ? held : train).push(i));
     if (!held.length) continue;
-    const fitted = await template.fit(dataset.take(train));
+    let fitted;
+    try {
+      fitted = await template.fit(dataset.take(train));
+    } catch (error) {
+      throw foldFailure(error, "fit", k, dataset, plan);
+    }
     try {
       const p = await fitted.predict(dataset.take(held));
       held.forEach((row, j) => (values[row] = p.values[j]));
+    } catch (error) {
+      throw foldFailure(error, "predict", k, dataset, plan);
     } finally {
       fitted.dispose();
     }
   }
+  return values;
+}
+
+/**
+ * Cross-validation by refitting `template` on every training fold: the
+ * out-of-fold predictions and their RMSE. Same split options, folds and
+ * warnings (grouped data split row-wise, group names alike) as
+ * crossValidate. These models have no curve over component counts:
+ * rmsecv, rmsec and bestComponents are null.
+ */
+async function refitCrossValidate(template, dataset, options = {}) {
+  checkDataset(dataset, "crossValidate()");
+  const plan = workflowFolds(dataset, options);
+  requireFinite(dataset, { response: true });
+  const values = await refitOutOfFold(template, dataset, plan);
   let sum = 0;
   for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
   const last = template.steps?.[template.steps.length - 1];
+  const warnings = plan.warnings.slice();
+  const alike = alikeGroupsWarning(dataset, plan.names);
+  if (alike) warnings.push(alike);
   return {
-    ...split,
-    ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: [],
-    numFolds,
-    foldIds: Array.from(foldIds),
+    ...plan.split,
+    ...(plan.split.method === "groups" ? { foldNames: plan.names } : {}),
+    warnings,
+    numFolds: plan.numFolds,
+    foldIds: Array.from(plan.foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
     rmse: Math.sqrt(sum / dataset.rows),
     components: last?.components ?? null,
+    rmsecv: null,
+    rmsec: null,
+    bestComponents: null,
   };
+}
+
+/**
+ * permutationTest's statistic for a template of this section: the
+ * cross-validated score with the options in `o.cv`, every fold refitted on
+ * the shuffled responses (no preprocessing is shared between shuffles).
+ */
+function refitPermutationEvaluator(workflow, dataset, o, requested) {
+  const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
+  const custom = typeof cv.scoring === "function";
+  const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
+  requireFinite(dataset, { response: true });
+  const plan = workflowFolds(dataset, cv);
+  const weights = rowWeights(cv.weights, dataset.rows);
+  const evaluate = async (y) => {
+    const predicted = await refitOutOfFold(workflow, new Dataset({ ...dataset, y }), plan);
+    return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+  };
+  return { evaluate, warnings: plan.warnings };
 }
 
 /** A dataset of row-major rows with a plain index axis (blocks, joined matrices). */

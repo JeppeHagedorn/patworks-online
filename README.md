@@ -1510,7 +1510,8 @@ fits about a thousand near-full-spectrum models and takes about 40 s.
 <!-- regressors (wave 7): begin -->
 
 ```js
-// Pipeline models: fit, predict and crossValidate (refitted on every training fold), as pls().
+// Pipeline models: fit, predict and crossValidate (refitted on every training fold), as pls();
+// also in gridSearch, nestedValidate, permutationTest and correctBias.
 pw.huberPls({ components: 4, tuningConstant: 1.345 });              // robust to wrong reference values
 pw.kernelPls({ components: 6, kernel: "rbf", kernelScale: "auto" }); // or "polynomial" (degree, offset), "linear"
 pw.locallyWeightedPls({ components: 3, numNeighbors: 20, localization: 0.5 }); // a local model per new sample
@@ -1592,6 +1593,21 @@ models and pipelines. One response each, as everywhere in the API.
   (`cvWeighting`, `numWeightFolds` 3 shuffled folds from `seed` 2300, whole
   groups with `groups: true`) or the `method: "median"`.
 
+In the workflows, a pipeline ending with one of the five pipeline models,
+or a `predictionEnsemble`, is cross-validated by refitting it (its
+preprocessing included) on the training rows of every fold:
+`crossValidate` returns the same split, `warnings` (grouped data split
+row-wise, group names alike), predictions and `rmse` as for `pls()`, but
+`rmsecv`, `rmsec` and `bestComponents` are `null` (no curve over component
+counts), and a fold that fails is named in the error (`Fitting without fold
+2 of 5 (…)`, `details.fold`). `gridSearch` takes such templates among its
+candidates (PATworks' `LSSVMTest` searches `gamma` × `kernelScale`), each
+refitted on every fold without the shared fits of `pls()` candidates, and
+`nestedValidate` takes the search; `permutationTest` refits every fold for
+every shuffle, so it costs `numPermutations + 1` cross-validations; and
+`correctBias` / `biasCorrected` take a fitted pipeline, SBC, di-PLS or
+ensemble (not a multi-block model, which predicts blocks).
+
 Checked: the 76 cases of PATworks' MATLAB tests (`HuberPLSTest`,
 `LocalKernelModelsTest`, `LSSVMTest`, `SubspaceRotationModelsTest`,
 `SPORTRegressorTest`, `DomainInvariantPLSTest`, `MultiBlockExpansionTest`,
@@ -1612,7 +1628,15 @@ beer: predictions agree to 2·10⁻¹⁴ or better, except linear LS-SVM with γ
 = 100 (6.5·10⁻¹⁰, limit 10⁻⁹: an ill-conditioned system on beer's collinear
 spectra); limits are 10⁻⁹ (PLS-based and kernel models), 10⁻⁸ (HuberPLS,
 whose weights settle at 10⁻⁶, and SBC) and 10⁻⁷ (di-PLS), relative to
-max(1, |value|); neighbour sets and HuberPLS' passes are identical.
+max(1, |value|); neighbour sets and HuberPLS' passes are identical. The
+same reference also covers the options those cases leave at their
+defaults (HuberPLS with `scale` and two moved references, KernelPLS rbf
+with `scale`, LS-SVM without scaling, LW-PLS in X space and with
+Mahalanobis distances, SBC with `scale` and a ridge): 1.3·10⁻¹³ or better.
+The workflows are checked against `crossValidate` on the same folds and
+closed forms (`gridSearch` scores, the refitted best and nested outer
+predictions exactly; the identity shuffle of `permutationTest` scores the
+observed statistic; `correctBias`' slope and intercept are least squares).
 
 Cost at the glucose study's shape (628 × 2729 training rows after SNV, 158
 predicted; WebAssembly under Node on the shared build VM): HuberPLS(10) about
@@ -3615,8 +3639,8 @@ identifiers. Indices and fold numbers are 0-based.
   gives the metrics).
 - **More regressors** (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM,
   SPORT, SBC, DomainInvariantPLS, MultiBlockRegressor, PredictionEnsemble):
-  one response each (PATworks' KernelPLS, LSSVM and LocallyWeightedPLS also
-  take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
+  one response each (PATworks' KernelPLS, LSSVM, LocallyWeightedPLS,
+  MultiBlockRegressor and PredictionEnsemble also take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
   templates, and no `score`/`diagnostics` methods (`pw.evaluate` scores the
   predictions). SBC's `fit(noise)` takes no responses, so PATworks'
   `NoiseCalibrationOnly` error cannot arise. SPORT's views take
@@ -3631,6 +3655,12 @@ identifiers. Indices and fold numbers are 0-based.
   instead of `eig`; the same to rounding (10⁻¹⁵ on beer against a full-space
   NumPy `eigh`). Warnings (HuberPLS not settling, fewer components than
   asked, a SPORT view that adds nothing) are `warnings` entries.
+  KernelPLS's inner matrix and LSSVM's bordered fallback are inverted when
+  the exact 1-norm reciprocal condition `1 / (‖A‖₁ ‖A⁻¹‖₁)` exceeds 10⁻¹²;
+  MATLAB's `rcond` is LAPACK's estimate, which is never below the exact
+  value, so a matrix right at the threshold may take `pinv` here where
+  MATLAB inverts (no test case is near it). In `crossValidate` these models
+  have no RMSECV curve (`rmsecv`, `rmsec`, `bestComponents` are `null`).
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
