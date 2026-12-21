@@ -445,6 +445,49 @@ console.log("review round 1: partitions scored as asked, fold numbering, inner l
   check("screenPLS GROUP_LEAKAGE names foldIds, not splits", leak?.code === "GROUP_LEAKAGE" && /as foldIds\./.test(leak.message) && !/splits\./.test(leak.message), leak?.message);
 }
 
+console.log("review round 2: cls/pacls designs, one partition shape for RMSE, typed inner fold ids, paired evidence");
+{
+  const d = await pw.makeSplits(cal.rows, { numFolds: 5 });
+  const mae = (truth, values, rows) => rows.reduce((t, i) => t + Math.abs(values[i] - truth[i]), 0) / rows.length;
+  const all = [...Array(cal.rows).keys()];
+  // cls() pipelines predict one value per row: scored as regression templates.
+  const clsT = pw.pipeline(pw.cls());
+  const plainCls = await pw.crossValidate(clsT, cal, { foldIds: d.foldIds });
+  const clsMae = await pw.crossValidate(clsT, cal, { splits: d, scoring: "mae" });
+  const want = mae(cal.y, plainCls.predictions.values, all);
+  check(`cls() partition with scoring "mae": the MAE of its out-of-fold predictions, ${rel(clsMae.score, want).toExponential(2)} (limit 1e-12)`, clsMae.scoring === "mae" && rel(clsMae.score, want) <= 1e-12);
+  const clsMf = await pw.crossValidate(clsT, cal, { splits: d, scoring: "mae", aggregation: "mean-fold" });
+  const byFold = d.splits.map((s) => mae(cal.y, plainCls.predictions.values, s.testIndices));
+  check("cls() partition, mean-fold MAE: the mean of the split MAEs", rel(clsMf.score, byFold.reduce((t, v) => t + v, 0) / byFold.length) <= 1e-12);
+  const hold = await pw.makeSplits(cal.rows, { method: "holdout", numRepeats: 2 });
+  const clsHold = await pw.crossValidate(clsT, cal, { splits: hold });
+  const s0 = hold.splits[0];
+  const f0 = await clsT.fit(cal.take(s0.trainIndices));
+  const p0 = (await f0.predict(cal.take(s0.testIndices))).values;
+  f0.dispose();
+  const r0 = Math.sqrt(s0.testIndices.reduce((t, i, k) => t + (p0[k] - cal.y[i]) ** 2, 0) / s0.testIndices.length);
+  check(`cls() holdout design: refitted per split, split 1 RMSE ${rel(clsHold.foldScores[0], r0).toExponential(2)} from a direct fit (limit 1e-12)`, !clsHold.isPartition && clsHold.splitPredictions.length === 2 && rel(clsHold.foldScores[0], r0) <= 1e-12);
+  // scoring "rmse" spelled out keeps crossValidate's result (rmsecv, components), with the score fields added.
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  const plain = await pw.crossValidate(template, cal, { splits: d });
+  const spelled = await pw.crossValidate(template, cal, { splits: d, scoring: "rmse" });
+  const foldRmse = d.splits.map((s) => Math.sqrt(s.testIndices.reduce((t, i) => t + (plain.predictions.values[i] - cal.y[i]) ** 2, 0) / s.testIndices.length));
+  check(
+    'a partition with scoring "rmse": the plain result (rmsecv, components) with score = rmse and the split RMSEs',
+    same(Array.from(spelled.rmsecv), Array.from(plain.rmsecv)) && spelled.components === plain.components && spelled.score === plain.rmse && spelled.scoring === "rmse" && spelled.foldScores.every((v, k) => rel(v, foldRmse[k]) <= 1e-12),
+  );
+  // innerSplits may return typed fold ids.
+  const search = (train, inner) => pw.gridSearch(() => pw.pipeline(pw.pls({ components: 1 })), [{}], train, inner);
+  const asArray = await pw.nestedValidate(search, cal, { folds: 3, innerSplits: (tr) => Array.from({ length: tr.rows }, (_, i) => i % 2) });
+  const asTyped = await pw.nestedValidate(search, cal, { folds: 3, innerSplits: (tr) => Uint32Array.from({ length: tr.rows }, (_, i) => i % 2) });
+  check("innerSplits returning a Uint32Array of fold ids: the same as an Array", same(asTyped.outerFolds.map((f) => f.innerFoldIds), asArray.outerFolds.map((f) => f.innerFoldIds)) && rel(asTyped.rmse ?? asTyped.score, asArray.rmse ?? asArray.score) === 0);
+  // pairedModelComparison names a design that is not a partition.
+  const holdA = await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), cal, { splits: hold });
+  const holdB = await pw.crossValidate(pw.pipeline(pw.pls({ components: 3 })), cal, { splits: hold });
+  const pe = await thrown(() => pw.pairedModelComparison(cal, holdA, holdB));
+  check("pairedModelComparison of holdout results: PAIR_EVIDENCE naming the design", pe?.code === "PAIR_EVIDENCE" && /does not test every row once/.test(pe.message), pe?.message);
+}
+
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall model-selection completion checks passed");
 process.exit(failures ? 1 : 0);

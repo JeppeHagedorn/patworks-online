@@ -4254,11 +4254,16 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   `InvalidFolds`, and with other split options it is refused
   (`AmbiguousSplits` next to `splits`).
   `crossValidate(template, dataset, { splits })` takes any design: a
-  partition runs as its fold ids (every template kind; a regression
-  pipeline's partition with `scoring`, `aggregation` or `weights` runs
-  through the split loop, so it is scored as asked); any other
-  (holdout, repeats, time windows, partial masks) refits a regression
-  pipeline on each split's training rows and predicts its test rows, as
+  partition runs as its fold ids (every template kind), with
+  crossValidate's usual result (pooled RMSE; with `scoring: "rmse"` spelled
+  out it adds `score`, `pooledScore`, `meanScore` and `foldScores`); a
+  regression pipeline's partition with another metric, a callback,
+  `aggregation: "mean-fold"` or `weights` runs through the split loop, so
+  it is scored as asked, and returns the split-loop result below (no
+  `rmsecv` / `rmsec` curve); any other design (holdout, repeats, time
+  windows, partial masks) refits a regression pipeline (`cls()` and
+  `pacls()` included: one value per row) on each split's training rows and
+  predicts its test rows, as
   runCVFolds does, with `scoring` (a regression metric or a function),
   `aggregation` and `weights`: `score`, `pooledScore` (all held-out
   appearances in split order), `meanScore`, `foldScores`,
@@ -4276,7 +4281,8 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   splits one), `weights`. Results are recipe-major; `optimal*` is the best
   row, `best*` the choice.
 - `nestedValidate`: `innerSplits(train, context)` (InnerSplitsFcn) returns
-  a makeSplits result, a list of splits or fold ids over the training rows;
+  a makeSplits result, a list of splits or fold ids (an Array or a typed
+  array) over the training rows;
   `inner.labels` / `inner.foldIds` are given for every original row and
   sliced to each outer training set (`inner.foldIds` without a method are
   locks on PATworks' default kfold, 0 = free and k = fold k; `method:
@@ -4320,7 +4326,7 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   same kernel PATworks' outlierTriage uses) and the warnings with PATworks'
   codes, severities and remediations.
 
-Checked against two references (`tools/check_modelsel.mjs`, 123 checks;
+Checked against two references (`tools/check_modelsel.mjs`, 147 checks;
 `tests/modelsel_reference.rs`): the cases of PATworks' tests
 (`tools/extract_modelsel_fixtures.py`: SplitsTest, ChemometricCVTest,
 Release013SelectionTest, DemoNumbersTest, PLSDAPathSearchTest,
@@ -6264,9 +6270,10 @@ identifiers. Indices and fold numbers are 0-based.
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - The searches take fold ids, so designs that are not partitions
     (holdout, repeats, time windows) are taken by `crossValidate({ splits })`
-    of regression pipelines and by `plsdaPathSearch({ splits })` only;
-    `gridSearch`, `plsPathSearch`, `screenPLS` and `nestedValidate` (outer
-    and inner) refuse them. `screenPLS` has no repeated designs.
+    of regression pipelines (cls and pacls included) and by `plsdaPathSearch({ splits })` only;
+    `gridSearch`, `plsPathSearch`, `screenPLS`, `nestedValidate` (outer
+    and inner) and `pairedModelComparison` refuse them. `screenPLS` has no
+    repeated designs.
   - `crossValidate` has no `groups` refusal (it warns, as before), no
     Metadata, ReturnModels or per-fold seeds; `plsdaPathSearch`,
     `plsPathSearch`, `screenPLS` and `nestedValidate` no Metadata.

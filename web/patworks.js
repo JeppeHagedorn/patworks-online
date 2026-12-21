@@ -8909,20 +8909,30 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
   const o = workflowOptions("crossValidate with splits", options, SPLITS_CV_OPTIONS);
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
   const design = splitDesign(o.splits, dataset.rows);
-  const classifier = template instanceof ClassifierPipeline || template instanceof MixturePipeline;
+  // cls() / pacls() pipelines predict one value per row: regression templates here.
+  const classifier = template instanceof ClassifierPipeline;
   // runCVFolds scores every design with Scoring, Aggregation and SampleWeights:
-  // a regression partition given any of them runs through the split loop below.
-  const scored = ["scoring", "aggregation", "weights"].some((k) => o[k] !== undefined);
-  if (design.foldIds && (classifier || !scored)) {
+  // a regression partition given another metric, a callback, "mean-fold" or
+  // weights runs through the split loop below; pooled RMSE (scoring "rmse" or
+  // "auto") is crossValidate's own rmse, so that partition keeps the plain result.
+  const plainRmse = (o.scoring === undefined || (typeof o.scoring === "string" && /^(rmse|auto)$/i.test(o.scoring))) && (o.aggregation === undefined || o.aggregation === "pooled") && o.weights === undefined;
+  if (design.foldIds && (classifier || plainRmse)) {
     if (classifier && (o.aggregation !== undefined || o.weights !== undefined)) {
       throw new PatworksError("INVALID_OPTION", "aggregation and weights with splits are taken for regression pipelines; a classifier's partition is scored as crossValidate scores it (scoring only).");
     }
-    const rest = Object.fromEntries(Object.entries(options).filter(([k]) => k !== "splits"));
+    const dropped = classifier ? ["splits"] : ["splits", ...SPLITS_CV_OPTIONS];
+    const rest = Object.fromEntries(Object.entries(options).filter(([k]) => !dropped.includes(k)));
     const out = await runPartition({ ...rest, foldIds: design.foldIds });
-    return { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
+    const scores = {};
+    if (!classifier && o.scoring !== undefined) {
+      // scoring "rmse" spelled out: the split loop's score fields on the plain result.
+      const foldScores = design.splits.map((s) => Math.sqrt(s.testIndices.reduce((t, i) => t + (out.predictions.values[i] - dataset.y[i]) ** 2, 0) / s.testIndices.length));
+      Object.assign(scores, { scoring: "rmse", aggregation: "pooled", score: out.rmse, pooledScore: out.rmse, meanScore: foldScores.reduce((t, v) => t + v, 0) / foldScores.length, foldScores });
+    }
+    return { ...out, ...scores, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
   }
   if (classifier) {
-    throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, ensembles); give a partition, or { foldIds }.");
+    throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, cls, pacls, ensembles); give a partition, or { foldIds }.");
   }
   requireFinite(dataset, { response: true });
   const scoringName = o.scoring ?? "rmse";
@@ -9037,7 +9047,7 @@ function nestedInnerDesign(o, inner, n) {
   const asFolds = (given, rows) => {
     let d;
     try {
-      d = Array.isArray(given) && given.every((v) => typeof v === "number" || typeof v === "string") ? { foldIds: Array.from(foldIdCodes(given, rows)) } : splitDesign(given, rows);
+      d = (Array.isArray(given) || ArrayBuffer.isView(given)) && Array.prototype.every.call(given, (v) => typeof v === "number" || typeof v === "string") ? { foldIds: Array.from(foldIdCodes(given, rows)) } : splitDesign(given, rows);
     } catch (error) {
       throw error instanceof PatworksError && error.details?.id ? error : design("patworks:modelSelection:InvalidSplits", error?.message ?? String(error));
     }
@@ -10099,6 +10109,7 @@ function pairedEvidence(input, dataset, position, what) {
   const validation = isValidationResult(input);
   const predictions = validation ? input.predictions : input;
   if (!predictions || typeof predictions !== "object" || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number" || ("labels" in predictions && !("values" in predictions))) {
+    if (input?.isPartition === false) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} is a crossValidate({ splits }) result of a design that does not test every row once (holdout, repeated or time splits): it has no out-of-fold prediction per row; compare partitions.`);
     throw uncertaintyError("patworks:metrics:PairEvidence", `${what} must be a crossValidate or nestedValidate result, or predictions { ids, values }.`);
   }
   const ids = predictions.ids;
