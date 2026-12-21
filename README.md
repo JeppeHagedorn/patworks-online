@@ -2005,9 +2005,11 @@ training fold (every shuffle too), as a wave-7 regressor's is: its score is
 that of fitting each training fold and predicting its held-out rows.
 Everywhere that runs plain preprocessing chains a filter is refused
 with `UNSUPPORTED_PIPELINE`, naming the filter and where, when the
-pipeline or call is built: `plsda()`, `simca()`, `knn()`,
-`discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()`
-pipelines, `plsdaPathSearch` candidates, the bootstraps, the deletion
+pipeline or call is built: `knnRegression()`, `cls()` and `pacls()`
+pipelines (and OSC, OPLSFilter and DirectOrthogonalization in `plsda()`,
+`simca()`, `knn()` and `discriminantAnalysis()` pipelines, which take EPO
+and GLSW: see "Uncertainty and filter completions"), `plsdaPathSearch`
+candidates, the deletion
 refit (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
 `batchMonitor`'s `preprocessing`; `preprocess()` refuses them with
 `INVALID_OPTION`, and `selectSamples` refuses OSC, OPLSFilter and
@@ -2150,8 +2152,10 @@ pipelines take them; a `plsda()` pipeline fits, predicts and
 cross-validates with them (its `crossValidate` then refits every training
 fold, one PLS-DA fit per component count), `plsdaPathSearch` refuses them
 for now (`INVALID_STEP`), and the classifier pipelines' `fit` refuses EISC without
-`constituentSpectra` and OPLEC, which need a numeric response. Where only
-plain steps run (`bootstrapPLS`, `bootstrapPCA`, `batchMonitor`, the
+`constituentSpectra` and OPLEC, which need a numeric response.
+`bootstrapPLS` and `bootstrapPCA` refit them on every replicate (see
+"Uncertainty and filter completions"). Where only
+plain steps run (`batchMonitor`, the
 deletion refit with `method: "refit"`) they are refused
 (`UNSUPPORTED_PIPELINE`, naming the step and the place), as are they in
 the interval searches and `preprocess()` (`INVALID_OPTION`);
@@ -4351,7 +4355,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
 
 - `splitConformal(template, options)` ports `SplitConformalRegressor`
   around any `pls()`, `pcr()`, `mlr()`, `huberPls()`, `kernelPls()`,
-  `locallyWeightedPls()`, `lssvm()` or `sport()` pipeline. `fit(dataset)` holds out
+  `locallyWeightedPls()`, `lssvm()`, `sport()`, `cls()`, `pacls()` or
+  `knnRegression()` pipeline. `fit(dataset)` holds out
   a random `calibrationFraction` (0.25) of the rows with PATworks'
   `makeSplits` hold-out (`round(fraction × rows)` rows of a `randperm` on
   MATLAB's `mt19937ar` stream from `seed`, 2300, so a seed gives PATworks'
@@ -4498,6 +4503,88 @@ t-scaled score limits, and limitOfDetection's blank and legacy branches. Timings
 and 40 jackknife fits) about 0.8 s; at the glucose study's shape (786 ×
 2729, SNV + PLS 12) a split conformal fit 0.2 s, limitOfDetection 0.2 s,
 bootstrapPLS of 50 draws 4.6 s (coefficients and VIP).
+
+<!-- uncertainty and filter completions (wave 8): start -->
+
+## Uncertainty and filter completions
+
+```js
+// EPO and GLSW learn no response: steps of classifier pipelines, refitted per fold.
+const classes = pw.datasets.withClasses(cal, (row) => (row.reference < 11 ? "low" : "high"));
+const knn = pw.pipeline(pw.epo({ numComponents: 1, xExternal }), pw.knn({ neighbors: 3 }));
+await pw.crossValidate(knn, classes, { method: "venetian", folds: 5 });
+// Filters and smoothers are refitted on every bootstrap replicate.
+await pw.bootstrapPLS(pw.pipeline(pw.glsw({ alpha: 0.1, xExternal }), pw.pls({ components: 3 })), cal, { numBootstraps: 200 });
+// Conformal intervals around CLS, PACLS and k-NN regression.
+await pw.splitConformal(pw.pipeline(pw.knnRegression({ neighbors: 3 })), { coverage: 0.9 }).fit(cal);
+// A paired comparison as report content (comparison.html and the CSV tables).
+pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3 LV vs 4 LV" }).files;
+```
+
+- **EPO and GLSW in classifier pipelines.** `plsda()`, `simca()`, `knn()`
+  and `discriminantAnalysis()` pipelines take `pw.epo()` and `pw.glsw()`
+  (every option, `xExternal` and `externalSampleIDs`, GLSW grouped by the
+  dataset's groups), as PATworks' Pipeline fits them before a classifier:
+  they learn no response. `fit`, `predict`, `evaluate`, `describe` and
+  `crossValidate` (the filter refitted on every training fold; a `plsda()`
+  pipeline then takes the refitting route, one PLS-DA fit per component
+  count) work as with the other steps. OSC, OPLSFilter and
+  DirectOrthogonalization, which learn from a numeric response, are refused
+  there (`UNSUPPORTED_PIPELINE`, naming EPO and GLSW as the ones that fit);
+  `plsdaPathSearch`, `knnRegression()`, `cls()` and `pacls()` pipelines
+  still refuse every filter.
+- **Filters and smoothers refitted per bootstrap replicate.**
+  `bootstrapPLS` and `bootstrapPCA` refit OSC, OPLSFilter, DO, EPO, GLSW
+  and the baselines and smoothers on every replicate's rows (repeats
+  included), with the replicate's responses, the external spectra whole and
+  the rows' groups resampled with them (GLSW `mode: "grouped"`), and on
+  every delete-one set of the BCa jackknife; out-of-bag rows and `queryX`
+  go through each replicate's own fitted chain. This is PATworks'
+  `fitBootstrapModel` (the template fitted on `X(rows,:)`). Pipelines of
+  plain steps keep the plain route, so their numbers are unchanged bit for
+  bit (checked against the previous build and in
+  `tests/uncert2_reference.rs`). Under `bootstrapPCA` a step that needs
+  responses (OSC, OPLSFilter, DO, EISC without `constituentSpectra`,
+  OPLEC) is refused up front with `patworks:preprocessing:MissingResponse`;
+  selectors stay refused (`patworks:modelSelection:FeatureIdentity`).
+- **splitConformal** wraps `cls()`, `pacls()` and `knnRegression()`
+  pipelines too (fit on the proper-training rows, scored on the calibration
+  rows, as for the other regressors).
+- **`writePairedModelReport(comparison, { title, includePlots })`** ports
+  `patworks.validation.writePairedModelReport` as content, like
+  `writeSpectralPrecisionReport`: `{ html, files, tables, figures }` with
+  `comparison.html` (PATworks' page: the per-response table at `%.5g`, the
+  bootstrap intervals, the list of evidence tables) and `summary.csv`,
+  `paired-predictions.csv`, `sample-coverage.csv`, `by-specimen.csv`,
+  `by-batch.csv`, `paired-intervals.csv` (those that are not empty) with
+  PATworks' column names (`RMSE_A`, `DeltaRMSE`, `OriginalRowA`, ...),
+  numbers at 15 significant digits and flags as 1/0. Differences: no PNG
+  plots (`figures` is empty), no folder (nothing is written, so
+  `ReportFolderNotEmpty` has no counterpart), `OriginalRowA`/`B` 0-based.
+
+Checked (`tools/check_uncert2.mjs`, `tests/uncert2_reference.rs`): PATworks'
+`PairedWorkflowReportTest` (escaped title and response name, interval text,
+`summary.csv` DeltaRMSE to 10⁻¹², per-batch differences [−1; 2], a response
+without usable pairs) and `NativeBootstrapTest`'s refit contract (a
+replicate's coefficients are the pipeline fitted on its rows, AbsTol 10⁻¹²;
+here with EPO, GLSW, grouped GLSW, OSC and SNV + SNIP + OPLSFilter: equal
+bit for bit); an independent NumPy reference
+(`tools/make_uncert2_reference.py`, from the earlier references' EPO, GLSW,
+OSC, k-NN, SIMCA, PLS-DA, NIPALS and resampling code): test labels, k-NN
+distances, SIMCA Q and T² and out-of-fold labels of k-NN, SIMCA and PLS-DA
+after EPO or GLSW (labels exactly, distances within 10⁻⁸, observed
+5·10⁻¹⁴); bootstrap limits (percentile and BCa), sup-t bands, out-of-bag
+means of EPO, GLSW and OSC + PLS pipelines refitted per replicate (with
+GLSW also without external spectra, learning from the rows, where a single
+fit on every row would give 6 of 40 other out-of-fold labels and limits
+off by about 1), PCA
+loadings after EPO (10⁻⁸, observed below 2·10⁻¹³); conformal splits,
+scores and widths of CLS and k-NN regression (10⁻⁹, observed 5·10⁻¹⁵).
+Cost under Node: 50–60 refitted replicates on beer 75–220 ms; at the
+glucose study's shape (786 × 2729, SNV + EPO(2) + PLS 12, 50 draws) about
+6 s.
+
+<!-- uncertainty and filter completions (wave 8): end -->
 
 ## Selection workflows: screening, CovSel and rPLS, stability, what to assay next
 
@@ -5314,6 +5401,12 @@ node tools/check_glucose.mjs
   public API against both uncertainty fixtures, the bootstrap properties
   PATworks checks on MATLAB randn data, and the typed errors; with
   `local-data/` it also times them at the glucose study's shape.
+- `tools/check_uncert2.mjs` runs EPO and GLSW in classifier pipelines, the
+  bootstraps with filters and smoothers refitted per replicate,
+  `splitConformal` of CLS, PACLS and k-NN regression and
+  `writePairedModelReport` against `uncert2_patworks.json` and
+  `uncert2_reference.json`; with `local-data/` it also times a refitted
+  bootstrap at the glucose study's shape.
 - `tools/check_regressors.mjs` runs the wave-7 regressors (the five
   pipeline models with crossValidate, SBC, di-PLS, multi-block and
   ensembles) through the module and the public API against the cases of
@@ -5873,11 +5966,13 @@ identifiers. Indices and fold numbers are 0-based.
   start and EPO or GLSW with a component count come from PCA's fast routes
   on large matrices (see PCA above; exact SVD below 64 rows or variables), to
   about 10⁻¹¹ of the exact SVD. Pipelines take one response (the raw
-  `OrthogonalFilter` binding several); the filters are not available in
-  classifier pipelines (PLS-DA, SIMCA, k-NN, discriminant analysis),
+  `OrthogonalFilter` binding several); classifier pipelines (PLS-DA,
+  SIMCA, k-NN, discriminant analysis) take EPO and GLSW, which learn no
+  response, and the bootstraps refit every filter per replicate (see
+  "Uncertainty and filter completions"); the filters are not available in
   `knnRegression()`, `cls()` / `pacls()` pipelines, `plsdaPathSearch`,
-  the bootstraps, the deletion refit (`method: "refit"`), `batchMonitor`,
-  `preprocess()`, or (OSC, OPLSFilter, DirectOrthogonalization)
+  the deletion refit (`method: "refit"`), `batchMonitor`, `preprocess()`,
+  or (OSC, OPLSFilter, DirectOrthogonalization) classifier pipelines and
   `selectSamples`, and `crossValidate` does not report their warnings per
   fold. `gridSearch`, `permutationTest` and `nestedValidate` (through
   `gridSearch`) take them in `pls()`, `pcr()` and `mlr()` pipelines as in
@@ -5966,8 +6061,9 @@ identifiers. Indices and fold numbers are 0-based.
   `FittedAxis` (GaussianSmoother, LOWESSSmoother, PSplineSmoother) is
   `0..p-1` (PATworks' `1:p`; only differences enter the fit). In JavaScript
   they are pipeline steps of `fit`, `predict`, `crossValidate`,
-  `gridSearch`, `nestedValidate`, `permutationTest` and `splitConformal`,
-  but not of the bootstraps, `batchMonitor` or the deletion refit
+  `gridSearch`, `nestedValidate`, `permutationTest`, `splitConformal` and
+  the bootstraps (refitted per replicate: see "Uncertainty and filter
+  completions"), but not of `batchMonitor` or the deletion refit
   (`UNSUPPORTED_PIPELINE`), the interval searches (`INVALID_OPTION`) or
   `plsdaPathSearch` (`INVALID_STEP`). `crossValidate` of a `plsda()`
   pipeline with them refits every training fold, with one PLS-DA fit per
@@ -6123,10 +6219,13 @@ identifiers. Indices and fold numbers are 0-based.
   `carsSelector()`, `mcuveSelector()`, `spaSelector()`) are refused at once
   with `patworks:modelSelection:FeatureIdentity`, naming the step, where
   PATworks lets every replicate fail and then reports
-  `AllReplicatesFailed`. Orthogonal filters (OSC, OPLSFilter, DO, EPO, GLSW)
-  are refused with `UNSUPPORTED_PIPELINE` (a port limitation: they are not
-  refitted per replicate here).
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, one response** (`cls()`, `pacls()` and `knnRegression()` pipelines are refused, naming the model; PATworks wraps any regressor). `GroupField` is `groups:
+  `AllReplicatesFailed`. Orthogonal filters and smoothers are refitted on
+  every replicate, as PATworks refits the whole pipeline; under
+  `bootstrapPCA` (no responses) a step that learns from them (OSC,
+  OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
+  front with `patworks:preprocessing:MissingResponse`, the error PATworks'
+  first fit raises.
+- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() and knnRegression() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions
@@ -6136,7 +6235,9 @@ identifiers. Indices and fold numbers are 0-based.
   A fitted model is kept by `describe()` and refitted, not saved.
 - **limitOfDetection and pairedModelComparison take one response.**
   `limitOfDetection`'s `Response` can only be 1; `Metadata`,
-  `BlankMetadata`, `TestMetadata` are not ported; `cvPredictions` are matched
+  `BlankMetadata`, `TestMetadata` have no counterpart, because no pipeline
+  step of the port reads transform-time metadata (in PATworks they only
+  reach the steps' `transform`); `cvPredictions` are matched
   to the calibration rows by id. `pairedModelComparison(dataset, a, b)`
   reads the reference values from the dataset by id (PATworks reads
   `Observed` or `PooledTruth` from each run and refuses runs whose

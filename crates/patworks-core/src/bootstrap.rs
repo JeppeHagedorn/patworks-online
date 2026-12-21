@@ -38,6 +38,7 @@ use crate::pca::{Pca, Solver};
 use crate::pipeline::{FittedPreprocessing, Preprocessing};
 use crate::pls::Pls;
 use crate::specfun::{beta_inc_inv, gamma_inc, norm_ppf};
+use crate::supervised_pipeline::{Chain, ChainItem, FittedChain};
 use crate::svd::svd_econ;
 
 // ------------------------------------------------------------------ options
@@ -449,8 +450,40 @@ enum LatentModel {
 }
 
 struct FittedModel {
-    preprocessing: FittedPreprocessing,
+    preprocessing: FittedRest,
     model: LatentModel,
+}
+
+/// The steps refitted per replicate: plain preprocessing, or (wave 8) a
+/// chain with orthogonal filters or smoothers, fitted with the replicate's
+/// responses and the group codes of its rows (GLSW `Mode="grouped"`).
+enum Rest {
+    Plain(Preprocessing),
+    Chain {
+        chain: Chain,
+        groups: Option<Vec<usize>>,
+    },
+}
+
+enum FittedRest {
+    Plain(FittedPreprocessing),
+    Chain(FittedChain),
+}
+
+impl FittedRest {
+    fn transform(&self, x: &Mat) -> Result<Mat> {
+        match self {
+            FittedRest::Plain(f) => f.transform(x),
+            FittedRest::Chain(f) => f.transform(x),
+        }
+    }
+
+    fn kept(&self) -> &[usize] {
+        match self {
+            FittedRest::Plain(f) => &f.kept,
+            FittedRest::Chain(f) => &f.kept,
+        }
+    }
 }
 
 impl FittedModel {
@@ -476,7 +509,7 @@ struct Context<'a> {
     /// fitBootstrapModel's rank cut is taken on the raw replicate.
     raw_cols: usize,
     axis: Option<Vec<f64>>,
-    rest: Preprocessing,
+    rest: Rest,
 }
 
 fn rank_deficient(message: &str) -> Error {
@@ -494,7 +527,25 @@ impl Context<'_> {
         required: usize,
     ) -> Result<(FittedModel, Values)> {
         let x = self.x.select_rows(rows);
-        let (fitted, z) = self.rest.fit_transform(&x, self.axis.as_deref())?;
+        let (fitted, z) = match &self.rest {
+            Rest::Plain(p) => {
+                let (f, z) = p.fit_transform(&x, self.axis.as_deref())?;
+                (FittedRest::Plain(f), z)
+            }
+            Rest::Chain { chain, groups } => {
+                // PCA has no responses: the chain's steps learn none (checked up front).
+                let y: Vec<f64> = match y_rows {
+                    Some(y) => y.to_vec(),
+                    None => vec![f64::NAN; rows.len()],
+                };
+                let g: Option<Vec<usize>> = groups
+                    .as_ref()
+                    .map(|g| rows.iter().map(|&r| g[r]).collect());
+                let (f, z) =
+                    chain.fit_transform_grouped(&x, &y, self.axis.as_deref(), g.as_deref())?;
+                (FittedRest::Chain(f), z)
+            }
+        };
         match self.template.kind {
             Kind::Pls => {
                 let y = y_rows.expect("PLS responses");
@@ -1514,6 +1565,94 @@ pub fn run_latent_bootstrap(
     axis: Option<&[f64]>,
     options: &BootstrapOptions,
 ) -> Result<BootstrapResult> {
+    run_bootstrap(template, None, x, y, axis, options)
+}
+
+/// [`run_latent_bootstrap`] with the template's preprocessing given as a
+/// [`Chain`] (orthogonal filters, smoothers and plain steps; no selectors),
+/// refitted in every replicate as PATworks refits the whole pipeline
+/// (`fitBootstrapModel`): each filter with the replicate's responses (PLS)
+/// and `groups`, one code per row of `x`, drawn with the rows (GLSW
+/// `Mode="grouped"` without `XExternal`). `template.preprocessing` must be
+/// empty. A template without chain items gives the numbers of
+/// [`run_latent_bootstrap`] with the same steps (the plain route is taken).
+pub fn run_latent_bootstrap_chain(
+    template: &Template,
+    chain: &Chain,
+    groups: Option<&[usize]>,
+    x: &Mat,
+    y: Option<&[f64]>,
+    axis: Option<&[f64]>,
+    options: &BootstrapOptions,
+) -> Result<BootstrapResult> {
+    if !template.preprocessing.steps.is_empty() {
+        return Err(Error::new(
+            "patworks:modelSelection:Template",
+            "Give the preprocessing either as the template's steps or as a chain.",
+        ));
+    }
+    let mut steps = Vec::new();
+    let mut plain = true;
+    for item in &chain.items {
+        match item {
+            ChainItem::Steps(p) => steps.extend(p.steps.iter().cloned()),
+            ChainItem::Selector(_) => {
+                return Err(Error::new(
+                    "patworks:modelSelection:FeatureIdentity",
+                    "Preprocessing must expose stable feature identities: a selector chooses other variables in each replicate.",
+                ))
+            }
+            ChainItem::Filter(f) => {
+                plain = false;
+                if template.kind == Kind::Pca && f.uses_response() {
+                    return Err(missing_response());
+                }
+            }
+            ChainItem::Smoother(s) => {
+                plain = false;
+                if template.kind == Kind::Pca && s.needs_responses() {
+                    return Err(missing_response());
+                }
+            }
+        }
+    }
+    if plain {
+        let t = Template {
+            preprocessing: Preprocessing::new(steps),
+            ..template.clone()
+        };
+        return run_bootstrap(&t, None, x, y, axis, options);
+    }
+    if let Some(g) = groups {
+        if g.len() != x.rows {
+            return Err(Error::new(
+                "patworks:preprocessing:SampleIDsSize",
+                format!(
+                    "Groups must have one value per sample: {} rows, {} groups.",
+                    x.rows,
+                    g.len()
+                ),
+            ));
+        }
+    }
+    run_bootstrap(template, Some((chain, groups)), x, y, axis, options)
+}
+
+fn missing_response() -> Error {
+    Error::new(
+        "patworks:preprocessing:MissingResponse",
+        "This projection requires calibration responses Y.",
+    )
+}
+
+fn run_bootstrap(
+    template: &Template,
+    chain: Option<(&Chain, Option<&[usize]>)>,
+    x: &Mat,
+    y: Option<&[f64]>,
+    axis: Option<&[f64]>,
+    options: &BootstrapOptions,
+) -> Result<BootstrapResult> {
     let n = x.rows;
     let k = template.components;
     validate(template, n, y, options)?;
@@ -1532,10 +1671,22 @@ pub fn run_latent_bootstrap(
         None
     };
 
-    // Leading row-wise steps once, the rest per fit.
-    let split = template.preprocessing.rowwise_prefix();
+    // Leading row-wise steps once, the rest per fit (a chain: all of it per fit).
+    let split = if chain.is_some() {
+        0
+    } else {
+        template.preprocessing.rowwise_prefix()
+    };
     let prefix = Preprocessing::new(template.preprocessing.steps[..split].to_vec());
-    let rest = Preprocessing::new(template.preprocessing.steps[split..].to_vec());
+    let rest = match chain {
+        Some((chain, groups)) => Rest::Chain {
+            chain: chain.clone(),
+            groups: groups.map(<[usize]>::to_vec),
+        },
+        None => Rest::Plain(Preprocessing::new(
+            template.preprocessing.steps[split..].to_vec(),
+        )),
+    };
     let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
     let query_prefixed = match &options.query_x {
         Some(q) => {
@@ -1564,7 +1715,7 @@ pub fn run_latent_bootstrap(
     let (full_model, original) = context.fit(&all, y, k, k)?;
     let kept_columns: Vec<usize> = full_model
         .preprocessing
-        .kept
+        .kept()
         .iter()
         .map(|&c| prefix_fit.kept[c])
         .collect();

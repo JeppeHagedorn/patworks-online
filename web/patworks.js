@@ -8604,7 +8604,8 @@ function conformalOptions(options) {
  * Port of patworks.regression.SplitConformalRegressor: prediction intervals
  * with finite-sample coverage around any regression pipeline (Papadopoulos
  * et al. 2002; Lei et al. 2018). `template` is an unfitted pipeline
- * (pls(), pcr() or mlr() last). fit(dataset) holds out a random
+ * (pls(), pcr(), mlr(), a wave-7 regressor, cls(), pacls() or
+ * knnRegression() last). fit(dataset) holds out a random
  * calibrationFraction of the rows (PATworks' makeSplits holdout on MATLAB's
  * mt19937ar stream, so a seed gives PATworks' split), fits the template on
  * the rest and sorts the absolute residuals of the held-out rows;
@@ -8625,14 +8626,13 @@ function conformalOptions(options) {
  */
 export function splitConformal(template, options = {}) {
   // Wave-7 regressors: pipelines ending with huberPls(), kernelPls(), ... fit and predict as pls() pipelines do.
-  if (!(template instanceof Pipeline) && !(template instanceof RegressorPipeline)) {
+  // Wave 8: cls(), pacls() and knnRegression() pipelines too (they fit and predict one response the same way).
+  if (!(template instanceof Pipeline) && !(template instanceof RegressorPipeline) && !(template instanceof MixturePipeline) && !(template instanceof NeighborRegressionPipeline)) {
     throw uncertaintyError(
       "patworks:regression:ConformalEstimator",
       template instanceof ClassifierPipeline
-        ? "splitConformal needs a regression pipeline (pls(), pcr(), mlr() or a wave-7 regressor such as kernelPls() last), not a classifier."
-        : template instanceof MixturePipeline || template instanceof NeighborRegressionPipeline
-          ? `splitConformal takes pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines here; ${template.steps[template.steps.length - 1].op}() pipelines are not supported yet (a port limitation: PATworks wraps any regressor).`
-          : template instanceof EnsembleTemplate
+        ? "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier."
+        : template instanceof EnsembleTemplate
             ? "splitConformal takes pipeline templates here; a predictionEnsemble() is not supported yet (a port limitation: PATworks wraps any regressor)."
           : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...)).",
     );
@@ -9332,10 +9332,8 @@ function plsBootstrapTemplate(template) {
 
 /** Steps that learn which variables to keep from the responses select others in each replicate. */
 function refuseSelectors(steps, where) {
-  // Orthogonal filters select no variables; the bootstrap here does not refit
-  // them per replicate (a port limitation, not PATworks').
-  refuseOrthogonalSteps(steps, where);
-  refuseSmootherSteps(steps, where);
+  // Orthogonal filters and smoothers select no variables: refitted in every
+  // replicate (bootstrapChainCall, uncertainty and filter completions section).
   const selector = steps.find((s) => isSelectorStep(s));
   if (selector) {
     throw uncertaintyError(
@@ -9351,6 +9349,7 @@ function runLatentBootstrap(kind, steps, components, scale, dataset, settings, l
   let result;
   try {
     result = unpackResult(
+      bootstrapRefitsChain(steps) ? bootstrapChainCall(kind, steps, components, scale, dataset, settings, query) :
       xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
     );
   } catch (error) {
@@ -9734,7 +9733,8 @@ class FittedClassifier {
 class ClassifierPipeline {
   constructor(steps) {
     checkModelOptions(steps[steps.length - 1]);
-    refuseOrthogonalSteps(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
+    // uncert2: EPO and GLSW learn no response and stay (PATworks fits them in classifier pipelines); OSC, OPLSFilter and DO are refused.
+    refuseResponseFilters(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
     // PLS-DA's cross-validation and searches run the engine's plain chains (no selector refitted per fold).
     if (steps[steps.length - 1]?.op === "plsda") refuseSelectorSteps(steps.slice(0, -1), "plsda()");
     // PATworks' Pipeline gives every step of a classifier pipeline the class
@@ -9888,9 +9888,10 @@ async function crossValidateClasses(template, dataset, options) {
   requireClasses(dataset, "crossValidate of plsda()");
   const foldIds = classFolds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
-  // The smoothers section's steps run in the extras module's chain, which the
-  // engine's PLS-DA path search does not take: refitted on every training fold.
-  if (template.steps.slice(0, -1).some((s) => smootherOp(s) !== null)) return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring);
+  // The smoothers section's steps and EPO / GLSW (wave 8) run in the extras
+  // module's chain, which the engine's PLS-DA path search does not take:
+  // refitted on every training fold.
+  if (template.steps.slice(0, -1).some((s) => smootherOp(s) !== null || isOrthogonalStep(s))) return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring);
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
   try {
     const summary = JSON.parse(search.summary);
@@ -15469,6 +15470,167 @@ Object.defineProperty(FittedPipeline.prototype, "filters", {
   },
 });
 
+// ============================================================ uncertainty and filter completions (wave 8)
+//
+// EPO and GLSW in classifier pipelines, the orthogonal filters and smoothers
+// refitted per bootstrap replicate, splitConformal around cls/pacls/
+// knnRegression, the remaining write*Report functions and helpers of the
+// sections above (kept here so the change to shared code stays small).
+
+/** The orthogonal filters that learn from the reference values (EPO and GLSW learn none). */
+const RESPONSE_FILTER_OPS = ["OSC", "OPLSFilter", "DirectOrthogonalization"];
+
+/** Whether `step` is OSC, OPLSFilter or DirectOrthogonalization (any case, with or without "patworks.preprocessing."). */
+function isResponseFilterStep(step) {
+  const name = String(step?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase();
+  return RESPONSE_FILTER_OPS.some((op) => op.toLowerCase() === name);
+}
+
+/**
+ * Refuse the filters that learn from a numeric response in a classifier
+ * pipeline (fitted on class labels: PATworks' Pipeline gives every step the
+ * labels, which OSC, OPLSFilter and DirectOrthogonalization refuse as text).
+ */
+function refuseResponseFilters(steps, where) {
+  const found = steps.find(isResponseFilterStep);
+  if (found) {
+    throw new PatworksError(
+      "UNSUPPORTED_PIPELINE",
+      `${found.op} is not available in ${where}: it learns its directions from a numeric response, and a ${where} pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines.`,
+    );
+  }
+}
+
+// ---- bootstrapPLS and bootstrapPCA: orthogonal filters and smoothers refitted per replicate
+
+/** Whether a bootstrap template's steps hold an orthogonal filter or a smoother (the chain route; plain steps keep the plain route, bit for bit). */
+function bootstrapRefitsChain(steps) {
+  return steps.some((s) => isOrthogonalStep(s) || smootherOp(s) !== null);
+}
+
+/**
+ * The engine's latent bootstrap with the steps as a chain: PATworks refits
+ * the whole pipeline in every replicate (fitBootstrapModel), so each filter
+ * and smoother is fitted on the replicate's rows, with its responses (PLS)
+ * and the groups of its rows (GLSW mode "grouped" without xExternal), and
+ * the external spectra of EPO and GLSW whole.
+ */
+function bootstrapChainCall(kind, steps, components, scale, dataset, settings, query) {
+  const { json, data, shapes, codes } = chainPayloadWithGroups(steps, dataset);
+  return xengine().latentBootstrapChain(
+    kind,
+    json,
+    dataset.X,
+    dataset.rows,
+    dataset.cols,
+    kind === "pls" ? dataset.y : new Float64Array(0),
+    Float64Array.from(dataset.axis),
+    components,
+    scale,
+    JSON.stringify(settings),
+    query ? query.X : new Float64Array(0),
+    query ? query.rows : 0,
+    codes,
+    data,
+    shapes,
+  );
+}
+
+// ---- writePairedModelReport (content, no files)
+
+/** PATworks' column names of the pairedModelComparison tables, in its order (the result's camelCase keys mapped). */
+const PAIRED_REPORT_COLUMNS = [
+  ["id", "SampleID"], ["specimenId", "SpecimenID"], ["batch", "Batch"], ["rowA", "OriginalRowA"], ["rowB", "OriginalRowB"], ["testAppearances", "TestAppearances"],
+  ["split", "Split"], ["candidateSplit", "CandidateSplit"], ["response", "Response"], ["metric", "Metric"], ["estimate", "Estimate"], ["lower", "Lower"], ["upper", "Upper"],
+  ["clusters", "Clusters"], ["validReplicates", "ValidReplicates"], ["observed", "Observed"], ["predictionA", "PredictionA"], ["predictionB", "PredictionB"], ["weight", "Weight"],
+  ["included", "Included"], ["appearances", "Appearances"], ["uniqueSamples", "UniqueSamples"], ["pairs", "Pairs"], ["missingPairs", "MissingPairs"],
+  ["zeroWeightPairs", "ZeroWeightPairs"], ["weightSum", "WeightSum"], ["rmseA", "RMSE_A"], ["rmseB", "RMSE_B"], ["deltaRMSE", "DeltaRMSE"], ["maeA", "MAE_A"],
+  ["maeB", "MAE_B"], ["deltaMAE", "DeltaMAE"], ["biasA", "Bias_A"], ["biasB", "Bias_B"], ["deltaBias", "DeltaBias"], ["sepA", "SEP_A"], ["sepB", "SEP_B"],
+  ["deltaSEP", "DeltaSEP"], ["syxA", "Syx_A"], ["syxB", "Syx_B"], ["deltaSyx", "DeltaSyx"], ["slopeA", "Slope_A"], ["slopeB", "Slope_B"],
+];
+
+/** One table as PATworks' writetable writes it: its columns in PATworks' order and names, %.15g numbers, 1/0 flags. */
+function pairedCSV(rows, order) {
+  const keys = order.filter(([key]) => key in rows[0]);
+  const lines = [keys.map(([, name]) => name).join(",")];
+  for (const row of rows) lines.push(keys.map(([key]) => csvCell(row[key])).join(","));
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * The report of a pairedModelComparison result
+ * (patworks.validation.writePairedModelReport), as content to save or
+ * download instead of a folder: { html (comparison.html), files ({ name:
+ * text }: comparison.html and the CSV tables, PATworks' file names),
+ * tables (the CSV names, in PATworks' order), figures ([]: the plots are
+ * not ported) }. The page is PATworks': the per-response table (pairs,
+ * RMSE, MAE, bias, SEP, Syx and slope of both models and their
+ * differences, %.5g), the bootstrap intervals when present and the list of
+ * evidence tables. CSV columns carry PATworks' names; numbers have 15
+ * significant digits, flags are 1/0, OriginalRowA/B 0-based (the result's
+ * rowA/rowB). options: title ("Paired model comparison"), includePlots
+ * (accepted, no figures).
+ */
+export function writePairedModelReport(comparison, options = {}) {
+  onlyOptions("writePairedModelReport()", options, ["title", "includePlots"], ["includePlots"]);
+  const required = ["summary", "appearances", "coverage", "bySpecimen", "byBatch", "intervals", "modelNames"];
+  if (!comparison || typeof comparison !== "object" || !required.every((k) => k in comparison) || !Array.isArray(comparison.summary) || !comparison.summary.length) {
+    throw pfail("patworks:validation:PairedEvidence", "Supply a completed pairedModelComparison result.");
+  }
+  const title = options.title ?? "Paired model comparison";
+  if (typeof title !== "string") throw new PatworksError("INVALID_OPTION", `title of writePairedModelReport() must be text; got ${shown(title)}.`);
+  if (options.includePlots !== undefined) flag(options.includePlots, "includePlots");
+  const c = comparison;
+  const heading = escapeHTML(title);
+  const names = c.modelNames.map(escapeHTML);
+  const g5 = (v) => sprintfG(v, 5);
+  const html = [
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${heading}</title>`,
+    REPORT_STYLE,
+    "</head><body>",
+    `<h1>${heading}</h1><p>Differences are ${names[1]} minus ${names[0]}. Negative changes in RMSE or MAE favor ${names[1]}. Bias uses prediction minus reference.</p>`,
+    `<p>Evidence from ${escapeHTML(c.source)}. Pairing uses ${escapeHTML(c.identity)}. Each eligible held-out appearance contributes its recorded evaluation weight.</p>`,
+    `<div class="scroll"><table><thead><tr><th>Response</th><th>Usable pairs</th><th>Excluded pairs</th><th>Unique tested scans</th><th>${names[0]} RMSE</th><th>${names[1]} RMSE</th><th>RMSE difference</th><th>MAE difference</th><th>Bias difference</th><th>${names[0]} SEP</th><th>${names[1]} SEP</th><th>${names[0]} Syx</th><th>${names[1]} Syx</th><th>${names[0]} Slope</th><th>${names[1]} Slope</th></tr></thead><tbody>`,
+  ];
+  for (const s of c.summary) {
+    const cells = [escapeHTML(s.response), String(s.pairs), String(s.appearances - s.pairs), String(s.uniqueSamples), ...[s.rmseA, s.rmseB, s.deltaRMSE, s.deltaMAE, s.deltaBias, s.sepA, s.sepB, s.syxA, s.syxB, s.slopeA, s.slopeB].map(g5)];
+    html.push(`<tr>${cells.map((v) => `<td>${v}</td>`).join("")}</tr>`);
+  }
+  html.push("</tbody></table></div>");
+  const entries = [
+    ["summary", "summary.csv", "Per-response metrics"],
+    ["appearances", "paired-predictions.csv", "Paired predictions, weights and inclusion"],
+    ["coverage", "sample-coverage.csv", "Coverage per original scan"],
+    ["bySpecimen", "by-specimen.csv", "Per-specimen error"],
+    ["byBatch", "by-batch.csv", "Per-batch error"],
+    ["intervals", "paired-intervals.csv", "Paired bootstrap intervals"],
+  ];
+  const files = {};
+  const tables = [];
+  const links = [];
+  for (const [field, file, description] of entries) {
+    const rows = c[field];
+    if (!Array.isArray(rows) || !rows.length) continue;
+    files[file] = pairedCSV(rows, PAIRED_REPORT_COLUMNS);
+    tables.push(file);
+    links.push(`<li><a href="${file}">${description}</a></li>`);
+  }
+  if (c.intervals.length) {
+    html.push(
+      `<h2>Paired uncertainty</h2><p>${sprintfG(100 * c.confidence, 4)}% percentile intervals resample whole ${escapeHTML(c.bootstrapUnit)} units with their paired predictions. They condition on the fitted models and the observed validation design.</p>`,
+      "<table><thead><tr><th>Response</th><th>Difference</th><th>Lower</th><th>Upper</th><th>Eligible units</th><th>Valid draws</th></tr></thead><tbody>",
+    );
+    for (const b of c.intervals) html.push(`<tr><td>${escapeHTML(b.response)}</td><td>${escapeHTML(b.metric)}</td><td>${g5(b.lower)}</td><td>${g5(b.upper)}</td><td>${String(b.clusters)}</td><td>${String(b.validReplicates)}</td></tr>`);
+    html.push("</tbody></table>");
+  }
+  html.push("<h2>Evidence tables</h2><ul>", ...links, "</ul></body></html>");
+  const page = html.join("\n") + "\n";
+  files["comparison.html"] = page;
+  return { html: page, files, tables, figures: [] };
+}
+
+// ============================================================ end of uncertainty and filter completions (wave 8)
+
 // ============================================================ regressors (wave 7)
 //
 // Ports of patworks.regression.HuberPLS, KernelPLS, LocallyWeightedPLS,
@@ -16750,8 +16912,9 @@ export function recursivePLSSelector(options = {}) {
 // The other fitted pipelines list their selectors and orthogonal filters as
 // a fitted regression pipeline does (FittedPipeline's getters read only
 // model, preprocessor, axis and trainIds, which they all hold): an empty
-// list where the pipeline holds none (classifiers and knnRegression() refuse
-// the filters, plsda() the selectors).
+// list where the pipeline holds none (classifier pipelines may hold EPO and
+// GLSW but refuse OSC, OPLSFilter and DO; knnRegression(), cls() and pacls()
+// refuse the filters; plsda() refuses the selectors).
 for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
   for (const name of ["selectors", "filters"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }

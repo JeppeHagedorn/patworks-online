@@ -435,6 +435,11 @@ for (const [name, model] of [
 ]) {
   for (const s of [pw.osc(), pw.glsw({ mode: "grouped" })]) {
     const r = await outcome(async () => pw.pipeline(s, model()));
+    // Wave 8: EPO and GLSW (no response learned) are steps of the classifier pipelines, as in PATworks (tools/check_uncert2.mjs checks them).
+    if (s.op === "GLSW" && ["plsda", "simca", "knn", "discriminantAnalysis"].includes(name)) {
+      truth(`GLSW in a ${name}() pipeline: built (it learns no response)`, !r.error, r.error ? `${r.error.code}: ${r.error.message}` : "");
+      continue;
+    }
     truth(`${s.op} in a ${name}() pipeline: UNSUPPORTED_PIPELINE when built, naming ${name}()`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`${s.op} is not available in ${name}():`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
   }
 }
