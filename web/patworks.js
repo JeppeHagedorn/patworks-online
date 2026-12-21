@@ -1782,8 +1782,6 @@ export function crossValidate(...args) {
     // data (MSC, scaling) are fitted inside every training fold.
     // mlr() has no components: one "component" in the engine's curve.
     const components = last.components ?? 1;
-    // Groups of selector steps first, as fit's (typed errors, before the fold loop).
-    if (hasSelectorSteps(steps)) selectorGroupCodes(steps, dataset);
     let out;
     try {
       out = (hasSelectorSteps(steps) ? chainCrossValidation(dataset, steps) : engine.crossValidateModel)(
@@ -2371,7 +2369,10 @@ const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "solv
  *   on          "x" (default): the spectra, after `steps`;
  *               "scores": PCA scores of `components` components;
  *               "y": the reference values
- *   steps       preprocessing before the distances, e.g. [pw.snv()]
+ *   steps       preprocessing before the distances, e.g. [pw.snv()]; steps
+ *               that learn from the reference values are refused (OSC,
+ *               OPLSFilter, DirectOrthogonalization, every selector but
+ *               spaSelector); EPO and GLSW may stay
  *   components  PCA components for on: "scores"
  *   solver      PCA's Solver for on: "scores": "auto" (default, the fastest
  *               route whose error bound holds) or "full" (the exact SVD only,
@@ -2637,8 +2638,8 @@ export function preprocess(dataset, steps) {
   if (steps.some((s) => isOrthogonalStep(s))) {
     throw new PatworksError("INVALID_OPTION", "preprocess takes steps that do not need reference values or the extras module; an orthogonal filter (OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW) does: use it in a pipeline.");
   }
-  if (hasSelectorSteps(steps)) {
-    const needsY = steps.some((s) => hasSelectorSteps([s]) && !/^(patworks\.featureSelection\.)?SPASelector$/i.test(String(s.op)));
+  if (steps.some(isSelectorStep)) {
+    const needsY = steps.some((s) => isSelectorStep(s) && !/^(patworks\.featureSelection\.)?SPASelector$/i.test(String(s.op)));
     throw new PatworksError(
       "INVALID_OPTION",
       needsY
@@ -3458,7 +3459,6 @@ async function cvScores(scoring, y, predicted, foldIds, weights) {
 /** A pipeline template as the engine's grid candidate. */
 function candidateSpec(template) {
   const last = template.steps[template.steps.length - 1];
-  refuseOrthogonalSteps(template.steps.slice(0, -1), "gridSearch");
   return {
     steps: JSON.parse(engineSteps(template.steps.slice(0, -1))),
     model: MODELS[last.op].engine,
@@ -3628,10 +3628,10 @@ function chainPredictions(template, dataset, plan, y) {
   const last = template.steps[template.steps.length - 1];
   const steps = template.steps.slice(0, -1);
   const components = last.components ?? 1;
-  const groupCodes = selectorGroupCodes(steps, dataset);
-  const out = xengine().crossValidateChain(
+  const groupCodes = selectorGroupCodes(steps, dataset) ?? new Uint32Array(0);
+  const out = xengine().crossValidateChainGrouped(
     engineSteps(steps), MODELS[last.op].engine, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis),
-    plan.foldIds, components, last.fitIntercept ?? true, last.scale, groupCodes,
+    groupCodes, new Float64Array(0), new Uint32Array(0), plan.foldIds, components, last.fitIntercept ?? true, last.scale,
   );
   try {
     if (out.maxComponents < components) {
@@ -4473,6 +4473,8 @@ class ClassifierPipeline {
   constructor(steps) {
     checkModelOptions(steps[steps.length - 1]);
     refuseOrthogonalSteps(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
+    // PLS-DA's cross-validation and searches run the engine's plain chains (no selector refitted per fold).
+    if (steps[steps.length - 1]?.op === "plsda") refuseSelectorSteps(steps.slice(0, -1), "plsda()");
     for (const step of steps.slice(0, -1)) {
       if (!step || typeof step.op !== "string" || isAnyModel(step)) {
         throw new PatworksError("UNSUPPORTED_PIPELINE", "Only the last step of a pipeline may be a model; the others must be preprocessing steps.");
@@ -4680,6 +4682,8 @@ export function plsdaPathSearch(...args) {
       if (steps.some((s) => !s || typeof s.op !== "string" || isAnyModel(s))) {
         throw new PatworksError("INVALID_OPTION", "A candidate holds preprocessing steps only; the model is plsda() with modelOptions.");
       }
+      refuseOrthogonalSteps(steps, "plsdaPathSearch");
+      refuseSelectorSteps(steps, "plsdaPathSearch");
     }
     if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
       throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
@@ -5676,6 +5680,7 @@ function modelInput(fitted, dataset, what, { response = false } = {}) {
 function refitArguments(fitted, dataset, method) {
   if (method !== "refit") return [false, "[]", new Float64Array(0), 0, new Float64Array(0)];
   refuseOrthogonalSteps(fitted.steps.slice(0, -1), "the deletion refit (method: \"refit\")");
+  refuseSelectorSteps(fitted.steps.slice(0, -1), "the deletion refit (method: \"refit\")");
   return [true, engineSteps(fitted.steps.slice(0, -1)), dataset.X, dataset.cols, Float64Array.from(dataset.axis)];
 }
 
@@ -6051,7 +6056,23 @@ const SELECTOR_OPS = ["FoldPLSSelector", "IntervalPLSSelector", "CARSSelector", 
  * orthogonal filters section).
  */
 function hasSelectorSteps(steps) {
-  return steps.some((s) => SELECTOR_OPS.some((name) => name.toLowerCase() === String(s?.op ?? "").replace(/^patworks\.featureSelection\./, "").toLowerCase()) || isOrthogonalStep(s));
+  return steps.some((s) => isSelectorStep(s) || isOrthogonalStep(s));
+}
+
+/** Whether `step` is one of the selector steps (any case, with or without "patworks.featureSelection."). */
+function isSelectorStep(step) {
+  return SELECTOR_OPS.some((name) => name.toLowerCase() === String(step?.op ?? "").replace(/^patworks\.featureSelection\./, "").toLowerCase());
+}
+
+/** Refuse selector steps where only plain preprocessing runs (plsda() pipelines, plsdaPathSearch, the deletion refit, batchMonitor). */
+function refuseSelectorSteps(steps, where) {
+  const found = steps.find(isSelectorStep);
+  if (found) {
+    throw new PatworksError(
+      "UNSUPPORTED_PIPELINE",
+      `${found.op} is not available in ${where}, which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures.`,
+    );
+  }
 }
 
 /**
@@ -7934,8 +7955,8 @@ function filterError(message) {
   return code ? new PatworksError(code, message, { id }) : null;
 }
 
-/** The filters that learn from the reference values, and the selectors (which do too). */
-const REFERENCE_STEPS = ["OSC", "OPLSFilter", "DirectOrthogonalization", "FoldPLSSelector", "IntervalPLSSelector"];
+/** The filters that learn from the reference values, and the selectors that do (all but SPASelector). */
+const REFERENCE_STEPS = ["OSC", "OPLSFilter", "DirectOrthogonalization", "FoldPLSSelector", "IntervalPLSSelector", "CARSSelector", "MCUVESelector"];
 
 /** Refuse steps that learn from reference values where only the spectra may count (selectSamples). */
 function refuseReferenceSteps(steps, where) {
@@ -7944,7 +7965,7 @@ function refuseReferenceSteps(steps, where) {
   if (found) {
     throw new PatworksError(
       "INVALID_OPTION",
-      `${where} measures the spectra alone, but ${found.op} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO and GLSW, which learn no references, may stay).`,
+      `${where} measures the spectra alone, but ${found.op} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay).`,
     );
   }
 }
@@ -7955,7 +7976,7 @@ function isOrthogonalStep(step) {
   return ORTHOGONAL_OPS.some((op) => op.toLowerCase() === name);
 }
 
-/** PLS-DA pipelines and its searches run plain preprocessing chains only. */
+/** Refuse orthogonal filters where only plain preprocessing chains run (PLS-DA, the classifiers, the searches, the deletion refit, monitoring). */
 function refuseOrthogonalSteps(steps, where) {
   const found = steps.find(isOrthogonalStep);
   if (found) {
@@ -8493,6 +8514,8 @@ export function batchMonitor(options = {}) {
   if (!Array.isArray(steps) || steps.some((s) => !s?.op || isModel(s))) {
     throw new PatworksError("INVALID_OPTION", "preprocessing must be a list of preprocessing steps (pw.snv(), pw.msc(), …), without a model.");
   }
+  refuseOrthogonalSteps(steps, "batchMonitor()");
+  refuseSelectorSteps(steps, "batchMonitor()");
   if (!["crossvalidated", "resubstitution"].includes(resolved.limitMethod)) {
     throw failWith("MATLAB:validators:mustBeMember", `limitMethod must be "crossvalidated" or "resubstitution"; got ${shown(resolved.limitMethod)}.`);
   }

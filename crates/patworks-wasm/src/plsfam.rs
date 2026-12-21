@@ -3,14 +3,14 @@
 //! intervalSteps. Search options cross as JSON and results come back as
 //! JSON (NaN as null), since they are nested tables.
 
-use crate::{js_error, matrix_of, regression_options, whole, CvOutput};
+use crate::{js_error, matrix_of, whole};
 use patworks_core as core;
 use patworks_core::bias_correction::{BiasCorrection, BiasMethod, BiasOptions};
 use patworks_core::interval_pls::{
     self as ipls, Aggregation, Direction, MultiOptions, PathOptions, PathRow, Strategy, WindowSpec,
 };
 use patworks_core::json::Value;
-use patworks_core::supervised_pipeline::{cross_validate_chain_grouped, Chain, FittedChain, Opts};
+use patworks_core::supervised_pipeline::{Chain, FittedChain, Opts};
 use wasm_bindgen::prelude::*;
 
 fn invalid(message: impl Into<String>) -> JsError {
@@ -120,8 +120,11 @@ pub fn resolve_chain_steps(steps_json: &str) -> Result<String, JsError> {
 }
 
 #[cfg(feature = "extra")]
-/// A chain with selector steps fitted on calibration rows and their
-/// responses; the same interface as `Preprocessor`.
+/// A chain with selector steps or orthogonal filters fitted on calibration
+/// rows and their responses; the same interface as `Preprocessor`. Fitted
+/// by `SupervisedPreprocessor.fitGrouped` and cross-validated by
+/// `crossValidateChainGrouped` (crate::orthogonal), the one binding family
+/// for chains: group codes there are one per row, an empty array for none.
 #[wasm_bindgen]
 pub struct SupervisedPreprocessor {
     pub(crate) fitted: FittedChain,
@@ -131,31 +134,6 @@ pub struct SupervisedPreprocessor {
 #[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl SupervisedPreprocessor {
-    pub fn fit(
-        steps_json: &str,
-        x: &[f64],
-        y: &[f64],
-        rows: f64,
-        cols: f64,
-        axis: &[f64],
-        groups: Option<Vec<u32>>,
-    ) -> Result<SupervisedPreprocessor, JsError> {
-        let chain = parse_chain(steps_json)?;
-        let labels = group_labels(groups);
-        let (fitted, out) = chain
-            .fit_transform_grouped(
-                &matrix_of(x, rows, cols)?,
-                y,
-                axis_of(axis),
-                labels.as_deref(),
-            )
-            .map_err(js_error)?;
-        Ok(SupervisedPreprocessor {
-            fitted,
-            transformed: out.data,
-        })
-    }
-
     #[wasm_bindgen(getter)]
     pub fn transformed(&self) -> Vec<f64> {
         self.transformed.clone()
@@ -212,59 +190,6 @@ impl SupervisedPreprocessor {
         )
         .to_json()
     }
-}
-
-#[cfg(feature = "extra")]
-/// Cross-validate a chain with selector steps followed by `model` ("pls",
-/// "pcr" or "mlr"), as `crossValidateModel`: selectors and every step that
-/// learns from the data are refitted on each training fold.
-#[wasm_bindgen(js_name = crossValidateChain)]
-#[allow(clippy::too_many_arguments)]
-pub fn cross_validate_chain_binding(
-    steps_json: &str,
-    model: &str,
-    x: &[f64],
-    y: &[f64],
-    rows: f64,
-    cols: f64,
-    axis: &[f64],
-    fold_ids: &[u32],
-    max_components: f64,
-    fit_intercept: bool,
-    scale: bool,
-    groups: Option<Vec<u32>>,
-) -> Result<CvOutput, JsError> {
-    let model = match model {
-        "pls" => core::CvModel::Pls { scale },
-        "pcr" => core::CvModel::Pcr(regression_options(fit_intercept, scale)),
-        "mlr" => core::CvModel::Mlr(regression_options(fit_intercept, scale)),
-        other => {
-            return Err(invalid(format!(
-                "Unknown model \"{other}\" (pls, pcr or mlr)."
-            )))
-        }
-    };
-    let max_components = whole("max_components", max_components, 1)?;
-    let chain = parse_chain(steps_json)?;
-    let ids: Vec<usize> = fold_ids.iter().map(|id| *id as usize).collect();
-    let labels = group_labels(groups);
-    cross_validate_chain_grouped(
-        &matrix_of(x, rows, cols)?,
-        y,
-        axis_of(axis),
-        labels.as_deref(),
-        &chain,
-        &ids,
-        &model,
-        max_components,
-    )
-    .map(CvOutput)
-    .map_err(js_error)
-}
-
-/// Group codes (one per row) for selectors with a GroupField.
-fn group_labels(groups: Option<Vec<u32>>) -> Option<Vec<usize>> {
-    groups.map(|g| g.into_iter().map(|v| v as usize).collect())
 }
 
 // ------------------------------------------------------------------ JSON helpers

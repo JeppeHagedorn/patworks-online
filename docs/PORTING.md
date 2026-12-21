@@ -47,14 +47,14 @@ Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 19 lat
 | `BlockScaler` | not yet scheduled | medium | easy |  |
 | `CenteredVectorNormalizer` | not yet scheduled | low | easy |  |
 | `ConstantBaseline` | later | low | easy |  |
-| `DirectOrthogonalization` | partly ported | medium | moderate | `pw.directOrthogonalization`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); not in PLS-DA, gridSearch, permutationTest or monitoring pipelines; directions beyond the residual's rank removed as zero (PATworks: arbitrary) |
+| `DirectOrthogonalization` | partly ported | medium | moderate | `pw.directOrthogonalization`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); directions beyond the residual's rank removed as zero (PATworks: arbitrary) |
 | `EISC` | not yet scheduled | low | moderate |  |
-| `EPO` | partly ported | high | moderate | `pw.epo` with `xExternal` / `externalSampleIDs` as step options (PATworks' fit metadata; no legacy `SampleIDs` fallback); pipeline step refitted on every training fold, the external spectra whole in each; not in PLS-DA, gridSearch, permutationTest or monitoring pipelines |
+| `EPO` | partly ported | high | moderate | `pw.epo` with `xExternal` / `externalSampleIDs` as step options (PATworks' fit metadata; no legacy `SampleIDs` fallback); pipeline step refitted on every training fold, the external spectra whole in each; refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` refuses it (`INVALID_OPTION`); allowed in `selectSamples` steps (learns no references) |
 | `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
 | `FeatureModeScaler` | not yet scheduled | low | easy |  |
 | `FittedImputer` | not yet scheduled | medium | easy |  |
 | `GaussianSmoother` | not yet scheduled | low | easy |  |
-| `GLSW` | partly ported | high | moderate | `pw.glsw`, every Mode/Normalization/Center/ApplyMean; `xExternal`, `externalSampleIDs`, `xReference` as step options, grouped mode on `dataset.groups`; pipeline step refitted on every training fold; not in PLS-DA, gridSearch, permutationTest or monitoring pipelines (PATworks' BatchMonitor takes it as a template) |
+| `GLSW` | partly ported | high | moderate | `pw.glsw`, every Mode/Normalization/Center/ApplyMean; `xExternal`, `externalSampleIDs`, `xReference` as step options, grouped mode on `dataset.groups`; pipeline step refitted on every training fold; refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` refuses it (`INVALID_OPTION`); allowed in `selectSamples` steps (learns no references) (PATworks' BatchMonitor takes it as a template) |
 | `GroupCenter` | not yet scheduled | medium | easy |  |
 | `IModPolyBaseline` | not yet scheduled | medium | easy |  |
 | `LOWESSSmoother` | not yet scheduled | low | easy |  |
@@ -62,8 +62,8 @@ Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 19 lat
 | `ModifiedSincFilter` | later | medium | easy |  |
 | `normalizationReport` | not yet scheduled | medium | easy |  |
 | `OPLEC` | not yet scheduled | medium | moderate |  |
-| `OPLSFilter` | partly ported | medium | easy | `pw.oplsFilter`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); not in PLS-DA, gridSearch, permutationTest or monitoring pipelines |
-| `OSC` | partly ported | medium | moderate | `pw.osc`, wold / sjoblom / fearn; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); not in PLS-DA, gridSearch, permutationTest or monitoring pipelines; fearn beyond min(n, p) components refused |
+| `OPLSFilter` | partly ported | medium | easy | `pw.oplsFilter`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`) |
+| `OSC` | partly ported | medium | moderate | `pw.osc`, wold / sjoblom / fearn; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, `gridSearch`, `nestedValidate`, `permutationTest`, the deletion refit (`method: "refit"`) and `batchMonitor`; `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); fearn beyond min(n, p) components refused |
 | `PoissonScaler` | not yet scheduled | medium | easy |  |
 | `PQN` | not yet scheduled | medium | easy |  |
 | `PSplineSmoother` | not yet scheduled | low | easy |  |
@@ -211,13 +211,13 @@ Summary: 72 not yet scheduled, 5 planned, 48 not planned for the browser, 19 lat
 |---|---|---|---|---|
 | `SRSelector` | partly ported | medium | easy | PLS1; JS `fitted.selectivityRatio()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
 | `VIPSelector` | partly ported | high | easy | PLS1; JS `fitted.vip()` on a `pls()` pipeline, threshold selection; not a pipeline step, no PLS2/PLS-DA |
-| `CARSSelector` | partly ported | high | moderate | JS `pw.carsSelect`, `pw.carsSelector` (pipeline step); seeded draws are not PATworks' (MATLAB's `randperm(n, k)` is not reproduced: same distributions, other subsets); fold-Gram engine not ported (exact fits) |
+| `CARSSelector` | partly ported | high | moderate | JS `pw.carsSelect`, `pw.carsSelector` (pipeline step; not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); seeded draws are not PATworks' (MATLAB's `randperm(n, k)` is not reproduced: same distributions, other subsets); fold-Gram engine not ported (exact fits) |
 | `CovSelSelector` | not yet scheduled | medium | easy |  |
-| `FoldPLSSelector` | partly ported | high | easy | pipeline step `pw.foldPLSSelector`, refitted in every fold; vip, sr, coefficient, Threshold/TopK; PLS1 supporting model given as `supportModel: pls()`; no PLS-DA, RobustPLS/HuberPLS, `ModelFactory` |
-| `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold; `ModelOptions` takes `Scale` only; `components` as `Components` (a number is that count alone) |
-| `MCUVESelector` | partly ported | medium | moderate | JS `pw.mcuveSelect`, `pw.mcuveSelector` (pipeline step); seeded draws are not PATworks' (as CARS); several responses in Rust only; batched PLS1 not ported (exact fits) |
+| `FoldPLSSelector` | partly ported | high | easy | pipeline step `pw.foldPLSSelector`, refitted in every fold (not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); vip, sr, coefficient, Threshold/TopK; PLS1 supporting model given as `supportModel: pls()`; no PLS-DA, RobustPLS/HuberPLS, `ModelFactory` |
+| `IntervalPLSSelector` | partly ported | high | easy | pipeline step `pw.intervalPLSSelector` (forward, backward, single), refitted in every fold (not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); `ModelOptions` takes `Scale` only; `components` as `Components` (a number is that count alone) |
+| `MCUVESelector` | partly ported | medium | moderate | JS `pw.mcuveSelect`, `pw.mcuveSelector` (pipeline step; not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`); seeded draws are not PATworks' (as CARS); several responses in Rust only; batched PLS1 not ported (exact fits) |
 | `RecursivePLSSelector` | not yet scheduled | medium | easy |  |
-| `SPASelector` | ported | medium | easy | JS `pw.spaSelect`, `pw.spaSelector` (pipeline step) |
+| `SPASelector` | ported | medium | easy | JS `pw.spaSelect`, `pw.spaSelector` (pipeline step; as the other selector steps, not in `plsda()` pipelines, `plsdaPathSearch`, the deletion refit or `batchMonitor`) |
 
 ## outliers
 

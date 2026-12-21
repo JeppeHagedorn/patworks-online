@@ -402,3 +402,85 @@ fn chain_steps_round_trip_and_need_their_groups() {
         cross_validate_chain_grouped(&x, &y, None, Some(&groups), &one, &folds, &model, 1).unwrap();
     assert!(cv.rmsecv[0].is_finite());
 }
+
+#[test]
+fn chain_selectors_draw_by_every_group_code() {
+    // The grouped NumPy case through the chain, with the group codes a
+    // dataset gives (first appearance, 0..39): every draw of whole groups
+    // and the selection as NumPy's, so the chain hands each code to the
+    // selector unchanged (no two groups merged). Its cross-validation then
+    // equals the per-fold fits of the selectors themselves on the training
+    // rows' labels.
+    let r = load("selectors_reference.json");
+    let g = &r["grouped"];
+    let (x, y) = (matrix(&g["X"]), flat(&g["y"]));
+    let labels64 = labels(&g["groups"]);
+    let codes: Vec<usize> = labels64.iter().map(|&v| v as usize).collect();
+    assert_eq!(*codes.iter().max().unwrap(), 39);
+    let folds: Vec<usize> = (0..80).map(|i| (i / 2) % 4).collect();
+    let model = CvModel::Pls { scale: false };
+    for (step, c) in [
+        (
+            r#"{"step":"CARSSelector","NumIterations":10,"GroupField":"group","ReturnSamples":true}"#,
+            &g["cars"],
+        ),
+        (
+            r#"{"step":"MCUVESelector","TopK":2,"NumComponents":1,"NumResamples":12,"Seed":25,"GroupField":"group","ReturnSamples":true}"#,
+            &g["mcuve"],
+        ),
+    ] {
+        let chain = Chain::from_json(&J::parse(&format!("[{step}]")).unwrap()).unwrap();
+        let (fitted, _) = chain
+            .fit_transform_grouped(&x, &y, None, Some(&codes))
+            .unwrap();
+        let details: Value = serde_json::from_str(&fitted.selectors[0].details.to_json()).unwrap();
+        assert_eq!(
+            lists(&details["sampleRows"]),
+            lists(&c["sampleRows"]),
+            "{step}: draws"
+        );
+        assert_eq!(fitted.kept, indices(&c["selected"]), "{step}: selection");
+
+        // Cross-validation = each fold's selector (fitted directly, the
+        // training rows' labels) and a 1-LV PLS on what it kept.
+        let cv =
+            cross_validate_chain_grouped(&x, &y, None, Some(&codes), &chain, &folds, &model, 1)
+                .unwrap();
+        let mut by_hand = vec![f64::NAN; 80];
+        for k in 0..4 {
+            let train: Vec<usize> = (0..80).filter(|&i| folds[i] != k).collect();
+            let test: Vec<usize> = (0..80).filter(|&i| folds[i] == k).collect();
+            let xt = x.select_rows(&train);
+            let yt: Vec<f64> = train.iter().map(|&i| y[i]).collect();
+            let lt: Vec<u64> = train.iter().map(|&i| labels64[i]).collect();
+            let mask = if c == &g["cars"] {
+                cars_of(&c["options"])
+                    .fit(&xt, &yt, Some(&lt))
+                    .unwrap()
+                    .mask
+            } else {
+                let ym = Mat::new(yt.len(), 1, yt.clone()).unwrap();
+                mcuve_of(&c["options"])
+                    .fit(&xt, &ym, Some(&lt))
+                    .unwrap()
+                    .mask
+            };
+            let cols: Vec<usize> = (0..x.cols).filter(|&j| mask[j]).collect();
+            let pick = |m: &Mat| {
+                Mat::from_columns(
+                    m.rows,
+                    &cols.iter().map(|&j| m.column(j)).collect::<Vec<_>>(),
+                )
+            };
+            let pls = patworks_core::Pls::fit(&pick(&xt), &yt, 1, false).unwrap();
+            let p = pls.predict_with(&pick(&x.select_rows(&test)), 1).unwrap();
+            for (r, &i) in test.iter().enumerate() {
+                by_hand[i] = p[r];
+            }
+        }
+        let worst = rel_worst(&cv.out_of_fold_predictions.data, &by_hand, &|e| {
+            e.abs().max(1.0)
+        });
+        assert!(worst <= 1e-12, "{step}: out-of-fold {worst:e}");
+    }
+}

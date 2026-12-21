@@ -69,17 +69,21 @@ fn chain_of(steps_json: &str, nuisance: Vec<f64>, shapes: &[u32]) -> Result<Chai
     Chain::from_json_with(&parse(steps_json)?, &mut matrices).map_err(js_error)
 }
 
-/// Group codes, one per row; an empty array is "no groups".
+/// Group codes, one per row; an empty array is "no groups". Any other
+/// length is refused by the chain (`patworks:preprocessing:SampleIDsSize`).
 fn groups_of(groups: &[u32]) -> Option<Vec<usize>> {
     (!groups.is_empty()).then(|| groups.iter().map(|g| *g as usize).collect())
 }
 
 #[wasm_bindgen]
 impl SupervisedPreprocessor {
-    /// `fit` with a group code per row (`groups`, empty for none: the
-    /// fitted rows' groups for GLSW `Mode="grouped"` without `XExternal`)
-    /// and the filters' nuisance matrices (`nuisance`, `shapes`: see
-    /// `nuisance_of`).
+    /// Fit a chain on calibration rows and their responses, with a group
+    /// code per row (`groups`, empty for none; any other length is
+    /// `patworks:preprocessing:SampleIDsSize`: what selectors with a
+    /// `GroupField` draw by, and the fitted rows' groups for GLSW
+    /// `Mode="grouped"` without `XExternal`) and the filters' nuisance
+    /// matrices (`nuisance`, `shapes`: see `nuisance_of`; both empty for
+    /// none).
     #[wasm_bindgen(js_name = fitGrouped)]
     #[allow(clippy::too_many_arguments)]
     pub fn fit_grouped(
@@ -158,10 +162,14 @@ impl SupervisedPreprocessor {
     }
 }
 
-/// Cross-validate a chain followed by `model` ("pls", "pcr" or "mlr"), as
-/// `crossValidateChain`, with a group code per row (`groups`, empty for
-/// none: each fold's filters see the codes of its training rows only) and
-/// the filters' nuisance matrices (`nuisance`, `shapes`), whole in every fold.
+/// Cross-validate a chain (selector steps, orthogonal filters) followed by
+/// `model` ("pls", "pcr" or "mlr"), as `crossValidateModel`: selectors,
+/// filters and every step that learns from the data are refitted on each
+/// training fold. `groups` holds a group code per row (empty for none; any
+/// other length is `patworks:preprocessing:SampleIDsSize`): each fold's
+/// selectors and filters see the codes of its training rows only. The
+/// filters' nuisance matrices (`nuisance`, `shapes`; both empty for none)
+/// reach every fold whole.
 #[wasm_bindgen(js_name = crossValidateChainGrouped)]
 #[allow(clippy::too_many_arguments)]
 pub fn cross_validate_chain_grouped_binding(

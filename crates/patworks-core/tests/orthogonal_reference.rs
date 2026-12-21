@@ -1032,3 +1032,141 @@ fn a_filter_that_leaves_no_variation_is_refused_in_a_chain() {
         Chain::from_json(&CoreValue::parse(r#"[{"step":"GLSW","Alpha":1e-3}]"#).unwrap()).unwrap();
     assert!(chain.fit_transform(&x, &y, None).is_ok());
 }
+
+/// RMSE of `predicted` against `y`.
+fn rmse(predicted: &[f64], y: &[f64]) -> f64 {
+    let ss: f64 = predicted
+        .iter()
+        .zip(y)
+        .map(|(p, v)| (p - v) * (p - v))
+        .sum();
+    (ss / y.len() as f64).sqrt()
+}
+
+#[test]
+fn a_filter_after_a_selector_gets_the_rows_groups() {
+    // GLSW Mode="grouped" without XExternal groups the fitted rows by their
+    // group codes. After a selector (one that draws by groups or not) it
+    // must still get them: the chain equals GLSW grouped fitted directly on
+    // the selected columns with the same codes; its cross-validation equals
+    // the per-fold fits; and RMSEC is the chain and PLS refitted on all rows
+    // with the groups (cross_validate_chain_grouped's all-rows refit).
+    // The synthetic spectra with noise of full rank (SPA needs the rank).
+    let (base, y) = synthetic(24, 30);
+    let jitter = noise(24, 30, 5);
+    let x = Mat::new(
+        24,
+        30,
+        base.data
+            .iter()
+            .zip(&jitter.data)
+            .map(|(v, e)| v + 0.1 * e)
+            .collect(),
+    )
+    .unwrap();
+    let groups: Vec<usize> = (0..24).map(|i| i / 2).collect();
+    let folds: Vec<usize> = (0..24).map(|i| i % 4).collect();
+    let glsw = r#"{"step":"GLSW","Mode":"grouped","Alpha":0.1}"#;
+    for selector in [
+        r#"{"step":"SPASelector","NumVariables":8}"#,
+        r#"{"step":"CARSSelector","NumIterations":10,"StopIteration":3,"GroupField":"group"}"#,
+        r#"{"step":"MCUVESelector","TopK":12,"NumResamples":20,"GroupField":"group"}"#,
+    ] {
+        let steps = format!("[{selector},{glsw}]");
+        let chain = Chain::from_json(&CoreValue::parse(&steps).unwrap()).unwrap();
+        let (fitted, out) = chain
+            .fit_transform_grouped(&x, &y, None, Some(&groups))
+            .unwrap();
+        let kept = &fitted.filters[0].input_columns;
+        assert!(kept.len() < 30, "{selector}: kept {}", kept.len());
+        let narrow = Mat::from_columns(
+            x.rows,
+            &kept.iter().map(|&j| x.column(j)).collect::<Vec<_>>(),
+        );
+        let direct = filter(glsw)
+            .fit(&narrow, Some(&column(&y)), Some(&groups))
+            .unwrap();
+        assert_eq!(
+            fitted.filters[0].fitted.weights, direct.weights,
+            "{selector}"
+        );
+        assert_eq!(
+            out.data,
+            direct.transform(&narrow).unwrap().data,
+            "{selector}"
+        );
+
+        let model = CvModel::Pls { scale: false };
+        let cv =
+            cross_validate_chain_grouped(&x, &y, None, Some(&groups), &chain, &folds, &model, 3)
+                .unwrap();
+        let manual = manual_cv(&chain, &x, &y, Some(&groups), &folds, 3);
+        let n = x.rows;
+        assert_close(
+            &format!("{steps}: out-of-fold"),
+            &cv.out_of_fold_predictions.data[2 * n..3 * n],
+            &manual,
+            1e-10,
+            0.0,
+        );
+        // The same computation on the same rows: equal to rounding.
+        let rmsec: Vec<f64> = (1..=3)
+            .map(|a| {
+                let pls = Pls::fit(&out, &y, a, false).unwrap();
+                rmse(&pls.predict_with(&out, a).unwrap(), &y)
+            })
+            .collect();
+        assert!(
+            cv.rmsec.iter().all(|v| v.is_finite()),
+            "{steps}: RMSEC {:?}",
+            cv.rmsec
+        );
+        assert_close(&format!("{steps}: RMSEC"), &cv.rmsec, &rmsec, 0.0, 1e-12);
+    }
+}
+
+#[test]
+fn group_codes_of_another_length_are_refused() {
+    // One code per row, or none: the chain's fit and its cross-validation
+    // refuse any other count (patworks:preprocessing:SampleIDsSize), even
+    // when no step uses the groups.
+    let (x, y) = synthetic(12, 10);
+    let folds: Vec<usize> = (0..12).map(|i| i % 3).collect();
+    let short: Vec<usize> = (0..7).collect();
+    for steps in [
+        r#"[{"step":"SNV"}]"#,
+        r#"[{"step":"GLSW","Mode":"grouped"}]"#,
+        r#"[{"step":"CARSSelector","NumIterations":5,"GroupField":"group"}]"#,
+    ] {
+        let chain = Chain::from_json(&CoreValue::parse(steps).unwrap()).unwrap();
+        let e = chain
+            .fit_transform_grouped(&x, &y, None, Some(&short))
+            .unwrap_err();
+        assert_eq!(
+            e.id, "patworks:preprocessing:SampleIDsSize",
+            "{steps}: {}",
+            e.message
+        );
+        assert!(
+            e.message.contains("12 rows, 7 groups"),
+            "{steps}: {}",
+            e.message
+        );
+        let e = cross_validate_chain_grouped(
+            &x,
+            &y,
+            None,
+            Some(&short),
+            &chain,
+            &folds,
+            &CvModel::Pls { scale: false },
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.id, "patworks:preprocessing:SampleIDsSize",
+            "{steps}: {}",
+            e.message
+        );
+    }
+}

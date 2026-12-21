@@ -377,10 +377,14 @@ export function alignMeasurements(text, scan_time, exposure_start, exposure_end,
 }
 
 /**
- * Cross-validate a chain followed by `model` ("pls", "pcr" or "mlr"), as
- * `crossValidateChain`, with a group code per row (`groups`, empty for
- * none: each fold's filters see the codes of its training rows only) and
- * the filters' nuisance matrices (`nuisance`, `shapes`), whole in every fold.
+ * Cross-validate a chain (selector steps, orthogonal filters) followed by
+ * `model` ("pls", "pcr" or "mlr"), as `crossValidateModel`: selectors,
+ * filters and every step that learns from the data are refitted on each
+ * training fold. `groups` holds a group code per row (empty for none; any
+ * other length is `patworks:preprocessing:SampleIDsSize`): each fold's
+ * selectors and filters see the codes of its training rows only. The
+ * filters' nuisance matrices (`nuisance`, `shapes`; both empty for none)
+ * reach every fold whole.
  * @param {string} steps_json
  * @param {string} model
  * @param {Float64Array} x
@@ -532,57 +536,6 @@ export function plsdaPathSearch(candidates_json, x, rows, cols, axis, labels_jso
     }
 }
 
-function isLikeNone(x) {
-    return x === undefined || x === null;
-}
-/**
- * Cross-validate a chain with selector steps followed by `model` ("pls",
- * "pcr" or "mlr"), as `crossValidateModel`: selectors and every step that
- * learns from the data are refitted on each training fold.
- * @param {string} steps_json
- * @param {string} model
- * @param {Float64Array} x
- * @param {Float64Array} y
- * @param {number} rows
- * @param {number} cols
- * @param {Float64Array} axis
- * @param {Uint32Array} fold_ids
- * @param {number} max_components
- * @param {boolean} fit_intercept
- * @param {boolean} scale
- * @param {Uint32Array | null} [groups]
- * @returns {CvOutput}
- */
-export function crossValidateChain(steps_json, model, x, y, rows, cols, axis, fold_ids, max_components, fit_intercept, scale, groups) {
-    try {
-        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-        const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
-        const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passStringToWasm0(model, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
-        const len1 = WASM_VECTOR_LEN;
-        const ptr2 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
-        const len2 = WASM_VECTOR_LEN;
-        const ptr3 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
-        const len3 = WASM_VECTOR_LEN;
-        const ptr4 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
-        const len4 = WASM_VECTOR_LEN;
-        const ptr5 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
-        const len5 = WASM_VECTOR_LEN;
-        var ptr6 = isLikeNone(groups) ? 0 : passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
-        var len6 = WASM_VECTOR_LEN;
-        wasm.crossValidateChain(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, rows, cols, ptr4, len4, ptr5, len5, max_components, fit_intercept, scale, ptr6, len6);
-        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-        if (r2) {
-            throw takeObject(r1);
-        }
-        return CvOutput.__wrap(r0);
-    } finally {
-        wasm.__wbindgen_add_to_stack_pointer(16);
-    }
-}
-
 /**
  * `intervalPLSSearch` on `x` (rows x cols) with fold ids. `options_json`:
  * width, step, ranges, mandatoryFeatures, excludedFeatures, components,
@@ -724,6 +677,9 @@ export function mixtureMetrics(truth, prediction, rows, cols) {
     }
 }
 
+function isLikeNone(x) {
+    return x === undefined || x === null;
+}
 /**
  * Fit one `CARSSelector`, `MCUVESelector` or `SPASelector` step (JSON, as
  * in a chain) on `x` (rows x cols, row-major) and one response `y` (empty
@@ -6721,8 +6677,11 @@ const SupervisedPreprocessorFinalization = (typeof FinalizationRegistry === 'und
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_supervisedpreprocessor_free(ptr >>> 0, 1));
 /**
- * A chain with selector steps fitted on calibration rows and their
- * responses; the same interface as `Preprocessor`.
+ * A chain with selector steps or orthogonal filters fitted on calibration
+ * rows and their responses; the same interface as `Preprocessor`. Fitted
+ * by `SupervisedPreprocessor.fitGrouped` and cross-validated by
+ * `crossValidateChainGrouped` (crate::orthogonal), the one binding family
+ * for chains: group codes there are one per row, an empty array for none.
  */
 export class SupervisedPreprocessor {
 
@@ -6746,10 +6705,13 @@ export class SupervisedPreprocessor {
         wasm.__wbg_supervisedpreprocessor_free(ptr, 0);
     }
     /**
-     * `fit` with a group code per row (`groups`, empty for none: the
-     * fitted rows' groups for GLSW `Mode="grouped"` without `XExternal`)
-     * and the filters' nuisance matrices (`nuisance`, `shapes`: see
-     * `nuisance_of`).
+     * Fit a chain on calibration rows and their responses, with a group
+     * code per row (`groups`, empty for none; any other length is
+     * `patworks:preprocessing:SampleIDsSize`: what selectors with a
+     * `GroupField` draw by, and the fitted rows' groups for GLSW
+     * `Mode="grouped"` without `XExternal`) and the filters' nuisance
+     * matrices (`nuisance`, `shapes`: see `nuisance_of`; both empty for
+     * none).
      * @param {string} steps_json
      * @param {Float64Array} x
      * @param {Float64Array} y
@@ -6854,41 +6816,6 @@ export class SupervisedPreprocessor {
     get outputColumns() {
         const ret = wasm.supervisedpreprocessor_outputColumns(this.__wbg_ptr);
         return ret >>> 0;
-    }
-    /**
-     * @param {string} steps_json
-     * @param {Float64Array} x
-     * @param {Float64Array} y
-     * @param {number} rows
-     * @param {number} cols
-     * @param {Float64Array} axis
-     * @param {Uint32Array | null} [groups]
-     * @returns {SupervisedPreprocessor}
-     */
-    static fit(steps_json, x, y, rows, cols, axis, groups) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
-            const len0 = WASM_VECTOR_LEN;
-            const ptr1 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
-            const len1 = WASM_VECTOR_LEN;
-            const ptr2 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
-            const len2 = WASM_VECTOR_LEN;
-            const ptr3 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
-            const len3 = WASM_VECTOR_LEN;
-            var ptr4 = isLikeNone(groups) ? 0 : passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
-            var len4 = WASM_VECTOR_LEN;
-            wasm.supervisedpreprocessor_fit(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            if (r2) {
-                throw takeObject(r1);
-            }
-            return SupervisedPreprocessor.__wrap(r0);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
     }
     /**
      * @returns {Float64Array}

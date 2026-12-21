@@ -449,6 +449,43 @@ console.log("API");
       throw error;
     }
   }));
+  typed("preprocess with snv and carsSelector: the reference-values refusal", await expectError("INVALID_OPTION", null, async () => {
+    try {
+      pw.preprocess(cal, [pw.snv(), pw.carsSelector()]);
+    } catch (error) {
+      if (!/^preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector and MCUVESelector do/.test(error.message)) throw new pw.PatworksError("WRONG_MESSAGE", error.message);
+      throw error;
+    }
+  }));
+  // Where only plain preprocessing runs, selector steps are refused by name
+  // (UNSUPPORTED_PIPELINE), not left to the engine's unknown step.
+  const selectorSteps = () => [pw.foldPLSSelector({ topK: 60 }), pw.intervalPLSSelector({ width: 100, components: [2], maxIntervals: 2 }), pw.carsSelector({ numIterations: 10 }), pw.mcuveSelector({ topK: 40, numResamples: 10 }), pw.spaSelector({ numVariables: 8 })];
+  const refusedAs = async (what, where, step, run) => {
+    try {
+      await run();
+      truth(`${what}: UNSUPPORTED_PIPELINE naming ${step.op} and ${where}`, false, "no error");
+    } catch (error) {
+      truth(`${what}: UNSUPPORTED_PIPELINE naming ${step.op} and ${where}`, error.code === "UNSUPPORTED_PIPELINE" && error.message.startsWith(`${step.op} is not available in ${where}`), `${error.code}: ${error.message}`);
+    }
+  };
+  const classes = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (cal.y[i] > 12 ? "hi" : "lo")) });
+  for (const step of selectorSteps()) {
+    // PLS-DA cross-validates through the engine's plain chains: refused when built.
+    await refusedAs(`${step.op} in a plsda() pipeline`, "plsda()", step, async () => pw.pipeline(step, pw.plsda({ components: 2 })));
+    await refusedAs(`${step.op} in a plsdaPathSearch candidate`, "plsdaPathSearch", step, () => pw.plsdaPathSearch([[pw.snv()], [step]], [1, 2], classes, { folds: 5 }));
+    await refusedAs(`${step.op} in batchMonitor's preprocessing`, "batchMonitor()", step, async () => pw.batchMonitor({ preprocessing: [pw.snv(), step] }));
+    const f = await pw.pipeline(pw.snv(), step, pw.pls({ components: 2 })).fit(cal);
+    await refusedAs(`${step.op}: regressionInfluence, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.regressionInfluence(cal, { method: "refit" }));
+    await refusedAs(`${step.op}: cooksDistance, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.cooksDistance(cal, { method: "refit" }));
+    const conditional = await f.regressionInfluence(cal);
+    truth(`${step.op}: regressionInfluence (conditional) still runs`, conditional.paths[0].rows.length === cal.rows);
+    f.dispose();
+  }
+  // The classifiers that refit the whole pipeline per fold keep selector steps.
+  {
+    const cv = await pw.crossValidate(pw.pipeline(pw.spaSelector({ numVariables: 8 }), pw.simca({ components: 2 })), classes, { folds: 5 });
+    truth("spaSelector in a simca() pipeline still cross-validates", cv.predictions.labels.length === cal.rows);
+  }
   {
     // MC-UVE's path ranks by the selection's rule: equal scores keep column order.
     const X = upstream.problems.mcuve.X.map((r) => [0, r[2], r[2], r[0]]);

@@ -423,8 +423,36 @@ await expectError("OPLS with more components than rows - 1", () => pw.pipeline(p
 await expectError("EPO with spectra of another width", () => pw.pipeline(pw.epo({ xExternal: [[1, 2, 3]] }), pw.pls({ components: 2 })).fit(cal), "SHAPE_MISMATCH", "patworks:preprocessing:ExternalWidth");
 await expectError("GLSW grouped without groups", () => pw.pipeline(pw.glsw({ mode: "grouped" }), pw.pls({ components: 2 })).fit(cal), "INVALID_OPTION", "patworks:preprocessing:GroupIDsRequired");
 await expectError("GLSW paired without xReference", () => pw.pipeline(pw.glsw({ mode: "paired", xExternal: target }), pw.pls({ components: 2 })).fit(cal), "INVALID_OPTION", "patworks:preprocessing:PairedReferenceRequired");
-await expectError("in a PLS-DA pipeline", async () => pw.pipeline(pw.osc(), pw.plsda({ components: 2 })), "UNSUPPORTED_PIPELINE");
-await expectError("in preprocess()", async () => pw.preprocess(cal, [pw.epo()]), "INVALID_OPTION");
+// The other pipelines refuse the filters when they are built, naming their model.
+for (const [name, model] of [
+  ["plsda", () => pw.plsda({ components: 2 })],
+  ["simca", () => pw.simca({ components: 2 })],
+  ["knn", () => pw.knn({ neighbors: 3 })],
+  ["discriminantAnalysis", () => pw.discriminantAnalysis()],
+  ["knnRegression", () => pw.knnRegression({ neighbors: 3 })],
+  ["cls", () => pw.cls()],
+  ["pacls", () => pw.pacls()],
+]) {
+  for (const s of [pw.osc(), pw.glsw({ mode: "grouped" })]) {
+    const r = await outcome(async () => pw.pipeline(s, model()));
+    truth(`${s.op} in a ${name}() pipeline: UNSUPPORTED_PIPELINE when built, naming ${name}()`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`${s.op} is not available in ${name}():`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
+  }
+}
+{
+  const classes = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (cal.y[i] > 12 ? "hi" : "lo")) });
+  const r = await outcome(() => pw.plsdaPathSearch([[pw.snv()], [pw.osc()]], [1, 2], classes, { folds: 5 }));
+  truth("OSC in a plsdaPathSearch candidate: UNSUPPORTED_PIPELINE naming plsdaPathSearch", r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith("OSC is not available in plsdaPathSearch:"), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
+}
+// preprocess() refuses them with the filters' own reason (not the selectors' reference values).
+for (const s of [pw.osc(), pw.epo(), pw.glsw()]) {
+  const r = await outcome(async () => pw.preprocess(cal, [pw.snv(), s]));
+  truth(`${s.op} in preprocess(): INVALID_OPTION naming the orthogonal filters`, r.error?.code === "INVALID_OPTION" && /an orthogonal filter \(OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW\) does: use it in a pipeline/.test(r.error.message), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
+}
+// batchMonitor's preprocessing runs plain steps: a filter is refused when it is built, naming it.
+for (const s of [pw.osc(), pw.epo({ xExternal: external }), pw.glsw()]) {
+  const r = await outcome(async () => pw.batchMonitor({ preprocessing: [pw.snv(), s] }));
+  truth(`${s.op} in batchMonitor's preprocessing: UNSUPPORTED_PIPELINE naming it`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`${s.op} is not available in batchMonitor():`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
+}
 {
   const r = await outcome(() => pw.gridSearch((s) => pw.pipeline(pw.osc({ numComponents: s.k }), pw.pls({ components: 2 })), { k: [1, 2] }, cal, { folds: 5 }));
   truth("in gridSearch: every candidate fails with UNSUPPORTED_PIPELINE", r.error?.code === "NO_SUCCESSFUL_CANDIDATES" && /UNSUPPORTED_PIPELINE/.test(r.error?.message), r.error?.message ?? "no error");
@@ -483,10 +511,19 @@ truth("selectRange before GLSW (paired) and EPO cuts xExternal and xReference to
   truth("a filter's option error: INVALID_OPTION (patworks:preprocessing:InvalidOption) from fit, crossValidate and describe()", r.every((x) => x.error?.code === "INVALID_OPTION" && x.error?.details?.id === "patworks:preprocessing:InvalidOption"), r.map((x) => `${x.error?.code} ${x.error?.details?.id}`).join("; "));
 }
 // selectSamples measures the spectra alone: steps that learn references are refused.
-for (const s of [pw.osc({ numComponents: 1 }), pw.oplsFilter(), pw.directOrthogonalization(), pw.foldPLSSelector({ topK: 50 })]) {
-  await expectError(`selectSamples with ${s.op} in steps`, () => pw.selectSamples(cal, { count: 20, steps: [s] }), "INVALID_OPTION");
+for (const s of [
+  pw.osc({ numComponents: 1 }),
+  pw.oplsFilter(),
+  pw.directOrthogonalization(),
+  pw.foldPLSSelector({ topK: 50 }),
+  pw.intervalPLSSelector({ width: 100, components: [2, 3], maxIntervals: 2 }),
+  pw.carsSelector({ numIterations: 10 }),
+  pw.mcuveSelector({ topK: 40, numResamples: 20 }),
+]) {
+  const r = await outcome(() => pw.selectSamples(cal, { count: 20, steps: [s] }));
+  truth(`selectSamples with ${s.op} in steps: INVALID_OPTION, it learns from the references`, r.error?.code === "INVALID_OPTION" && r.error.message.includes(`but ${s.op} learns from the reference values`) && r.error.message.includes("(EPO, GLSW and SPASelector, which learn no references, may stay)"), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
 }
-for (const s of [pw.epo({ xExternal: external, externalSampleIDs: externalLabels }), pw.glsw({ xExternal: external })]) {
+for (const s of [pw.epo({ xExternal: external, externalSampleIDs: externalLabels }), pw.glsw({ xExternal: external }), pw.spaSelector({ numVariables: 8 })]) {
   const a = await pw.selectSamples(cal, { count: 20, steps: [s] });
   const shuffled = new pw.Dataset({ ...cal, y: Float64Array.from(cal.y, (v, i) => v * 3 + i) });
   const b = await pw.selectSamples(shuffled, { count: 20, steps: [s] });
@@ -531,6 +568,66 @@ for (const sel of [pw.foldPLSSelector({ topK: 120 }), pw.intervalPLSSelector({ w
   check(`${sel.op} before GLSW (paired) and EPO: = the filters on the selected columns (${cols.length}); CV = per-fold fits`, f.coef.length === g.coef.length && f.coef.every((v, j) => v === g.coef[j]) ? worst(Array.from(cv.predictions.values), Array.from(by)) : Infinity, 1e-10);
   f.dispose();
   g.dispose();
+}
+// Any selector before GLSW grouped (no xExternal): the filter still groups
+// the rows by dataset.groups. The pipeline = GLSW grouped on the selected
+// columns; crossValidate = per-fold fits; cv.rmsec = the all-rows fits'
+// RMSE (the chain refitted on every row with the groups).
+for (const sel of [pw.spaSelector({ numVariables: 12 }), pw.carsSelector({ numIterations: 12, stopIteration: 4, groupField: "pair" }), pw.mcuveSelector({ topK: 60, numResamples: 20, groupField: "pair" })]) {
+  const template = (a = 3) => pw.pipeline(sel, pw.glsw({ mode: "grouped", alpha: 0.1 }), pw.pls({ components: a }));
+  const fitted = await outcome(() => template().fit(groupedCal));
+  if (fitted.error) {
+    truth(`${sel.op} before GLSW grouped fits with the dataset's groups`, false, `${fitted.error.code}: ${fitted.error.message}`);
+    continue;
+  }
+  const f = fitted.value;
+  const cols = f.selectors[0].columns;
+  const g = await pw.pipeline(pw.selectFeatures({ features: cols }), pw.glsw({ mode: "grouped", alpha: 0.1 }), pw.pls({ components: 3 })).fit(groupedCal);
+  truth(`${sel.op} before GLSW grouped: = GLSW grouped on the ${cols.length} selected columns, by dataset.groups`, f.filters[0].columns.join() === cols.join() && f.coef.length === g.coef.length && f.coef.every((v, j) => v === g.coef[j]));
+  const cv = await pw.crossValidate(template(), groupedCal, { method: "venetian", folds: 5 });
+  const by = await manual(template(), groupedCal, foldsOf(groupedCal.rows, 5));
+  check(`${sel.op} before GLSW grouped: crossValidate = per-fold fits`, worst(Array.from(cv.predictions.values), Array.from(by)), 1e-10);
+  // The same computation on the same rows twice: equal to rounding.
+  const rmsec = [];
+  for (let a = 1; a <= 3; a++) {
+    const m = await template(a).fit(groupedCal);
+    const p = await m.predict(groupedCal);
+    rmsec.push(Math.sqrt(p.values.reduce((s, v, i) => s + (v - groupedCal.y[i]) ** 2, 0) / groupedCal.rows));
+    m.dispose();
+  }
+  check(`${sel.op} before GLSW grouped: cv.rmsec (1-3 LV) = the all-rows fits' RMSE`, cv.rmsec.length === 3 && cv.rmsec.every(Number.isFinite) ? Math.max(...rmsec.map((v, a) => Math.abs(cv.rmsec[a] - v) / v)) : Infinity, 1e-12);
+  f.dispose();
+  g.dispose();
+}
+// The chain bindings (one family: fitGrouped, crossValidateChainGrouped):
+// group codes are one per row or an empty array for none; any other count is
+// patworks:preprocessing:SampleIDsSize, from fit and cross-validation alike.
+{
+  const X = Float64Array.from(cal.X.subarray(0, 12 * cal.cols));
+  const y = Float64Array.from(cal.y.subarray(0, 12));
+  const none = [new Float64Array(0), new Uint32Array(0)];
+  const folds = Uint32Array.from({ length: 12 }, (_, i) => i % 3);
+  const ids = [];
+  for (const [steps, codes] of [
+    ['[{"step":"SNV"}]', Uint32Array.from({ length: 7 }, (_, i) => i)],
+    ['[{"step":"CARSSelector","NumIterations":5,"GroupField":"group"}]', Uint32Array.from({ length: 7 }, (_, i) => i)],
+    ['[{"step":"CARSSelector","NumIterations":5,"GroupField":"group"}]', new Uint32Array(0)],
+  ]) {
+    for (const run of [
+      () => extra.SupervisedPreprocessor.fitGrouped(steps, X, y, 12, cal.cols, new Float64Array(0), codes, ...none).free(),
+      () => extra.crossValidateChainGrouped(steps, "pls", X, y, 12, cal.cols, new Float64Array(0), codes, ...none, folds, 1, true, false),
+    ]) {
+      try {
+        run();
+        ids.push("no error");
+      } catch (error) {
+        ids.push(idOf(error));
+      }
+    }
+  }
+  const expected = [...Array(4).fill("patworks:preprocessing:SampleIDsSize"), "patworks:featureSelection:CARSGroups", "patworks:featureSelection:CARSGroups"];
+  truth("chain bindings: 7 codes for 12 rows are SampleIDsSize (fit, CV); an empty array is no groups (CARSGroups)", JSON.stringify(ids) === JSON.stringify(expected), JSON.stringify(ids));
+  truth("one chain binding family: select2's SupervisedPreprocessor.fit and crossValidateChain are gone", typeof extra.SupervisedPreprocessor.fit === "undefined" && typeof extra.crossValidateChain === "undefined");
 }
 // A filter that leaves no variation is refused before a model fits rounding noise.
 {

@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 589 kB of WebAssembly (219 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1243 kB (436 kB gzipped) and 283 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`).) |
+| How big is it? | The page starts with 589 kB of WebAssembly (219 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1240 kB (435 kB gzipped) and 280 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1568,6 +1568,22 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
   (`dataset.groupName`, "group" by default): whole groups are drawn, and
   CARS puts each group in one inner fold. Inside `crossValidate` each fold's
   selector sees the groups of its training rows.
+- **Where selector steps run.** In `pls()`, `pcr()` and `mlr()` pipelines
+  (fit, predict, `crossValidate`, `gridSearch`, `nestedValidate`,
+  `permutationTest`), and in the pipelines that refit every step per fold
+  (`simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`,
+  `cls()`, `pacls()`). Where only plain preprocessing chains run they are
+  refused with `UNSUPPORTED_PIPELINE`, naming the step and where, when the
+  pipeline or call is built: `plsda()` pipelines (PLS-DA's cross-validation
+  and `plsdaPathSearch` run the engine's plain chains, which refit no
+  selector), `plsdaPathSearch` candidates, the deletion refit
+  (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
+  `batchMonitor`'s `preprocessing`. `preprocess()` refuses them
+  (`INVALID_OPTION`; for SPA, use `spaSelect`), and `selectSamples` refuses
+  all but `spaSelector`, which learns no references. To use a selection
+  there, select first (`carsSelect`, `mcuveSelect`, `spaSelect`, or a
+  fitted regression pipeline's `selectors`) and keep the columns with
+  `selectFeatures`.
 
 **Random draws.** Both randomised selectors draw from a private
 `RandStream('mt19937ar', 'Seed', seed)`, as PATworks, and make PATworks'
@@ -1884,20 +1900,34 @@ recipe written with `JSON.stringify` holds the values in full (about ten
 bytes of text per number: 21 MB for 400 spectra of 2729 points), because
 that is what refitting it needs, and the pipeline rebuilt from that JSON
 checks the values against the digest. A selection before the filter (`selectRange`,
-`selectFeatures`, the PLS selectors) keeps the same variables of
-`xExternal` and `xReference`; other steps before it are not applied to
+`selectFeatures`, or any selector step: `foldPLSSelector`,
+`intervalPLSSelector`, `carsSelector`, `mcuveSelector`, `spaSelector`)
+keeps the same variables of `xExternal` and `xReference`, and GLSW grouped
+on `dataset.groups` after a selector still groups the rows it is fitted on;
+other steps before it are not applied to
 them (as in PATworks): give nuisance spectra preprocessed as the step
 receives its input (for EPO after SNV, the SNV of the nuisance spectra).
-`selectSamples` takes EPO and GLSW in its `steps` (they learn no
-references) but refuses OSC, OPLSFilter, DirectOrthogonalization and the
-PLS selectors: fitted on every candidate row, the references of the rows
-that end up as test rows would shape the split. A filter that leaves no
+`selectSamples` takes EPO, GLSW and `spaSelector` in its `steps` (they
+learn no references) but refuses OSC, OPLSFilter, DirectOrthogonalization
+and the selectors that learn from the references (`foldPLSSelector`,
+`intervalPLSSelector`, `carsSelector`, `mcuveSelector`): fitted on every
+candidate row, the references of the rows that end up as test rows would
+shape the split. A filter that leaves no
 variation in the rows it was fitted on (all of it removed: too many
 components for these rows, or for GLSW an Alpha so small that every
 direction shrinks to nothing) is refused in a pipeline
 (`NoVariationLeft`), since the model after it would fit rounding noise.
-In `gridSearch` a candidate with a filter fails (`UNSUPPORTED_PIPELINE`) and
-`result.warnings` names such candidates.
+In `gridSearch` (and so `nestedValidate`) a candidate with a filter fails
+(`UNSUPPORTED_PIPELINE`) and `result.warnings` names such candidates.
+Everywhere else that runs plain preprocessing chains a filter is refused
+with `UNSUPPORTED_PIPELINE`, naming the filter and where, when the
+pipeline or call is built: `plsda()`, `simca()`, `knn()`,
+`discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()`
+pipelines, `plsdaPathSearch` candidates, `permutationTest`, the deletion
+refit (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
+`batchMonitor`'s `preprocessing`; `preprocess()` refuses them with
+`INVALID_OPTION`, and `selectSamples` refuses OSC, OPLSFilter and
+DirectOrthogonalization (above).
 
 On beer with a simulated temperature effect (two bands and a slope growing
 with the temperature, six calibration beers at four temperatures as the
@@ -4131,6 +4161,12 @@ identifiers. Indices and fold numbers are 0-based.
   MC-UVE's and SPA's `path` are port additions read from PATworks'
   properties. MATLAB's global stream is never touched (there is none here).
   The `NoFeaturesSelected` rule of the selectors above applies.
+- **Selector steps outside regression pipelines.** No selector step
+  (FoldPLS, IntervalPLS, CARS, MC-UVE, SPA) runs in a `plsda()` pipeline,
+  a `plsdaPathSearch` candidate, the deletion refit or `batchMonitor`'s
+  preprocessing, whose chains refit no selector per fold
+  (`UNSUPPORTED_PIPELINE`; see *Where selector steps run*). Select first and
+  keep the columns with `selectFeatures`.
 - **Orthogonal filters** (OSC, OPLSFilter, DirectOrthogonalization, EPO,
   GLSW). PATworks' fit metadata are options of the step: `xExternal`,
   `externalSampleIDs` and `xReference` for `Metadata.XExternal`,
@@ -4159,9 +4195,11 @@ identifiers. Indices and fold numbers are 0-based.
   about 10⁻¹¹ of the exact SVD. Pipelines take one response (the raw
   `OrthogonalFilter` binding several); the filters are not available in
   classifier pipelines (PLS-DA, SIMCA, k-NN, discriminant analysis),
-  `knnRegression()`, `cls()` / `pacls()` pipelines, `gridSearch`, `permutationTest`, the influence refit, the
-  monitoring models or `preprocess()`, and `crossValidate` does not report
-  their warnings per fold.
+  `knnRegression()`, `cls()` / `pacls()` pipelines, `plsdaPathSearch`,
+  `gridSearch`, `nestedValidate` (through `gridSearch`), `permutationTest`,
+  the deletion refit (`method: "refit"`), `batchMonitor`, `preprocess()`, or
+  (OSC, OPLSFilter, DirectOrthogonalization) `selectSamples`, and
+  `crossValidate` does not report their warnings per fold.
 - **Bias correction** in JavaScript has one response (the Rust
   `BiasCorrection` takes any number); a slope on fewer than `minSamples`
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
