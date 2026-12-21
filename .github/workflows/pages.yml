@@ -95,6 +95,8 @@ jobs:
         run: node tools/check_mixture.mjs
       - name: Prediction intervals, limit of detection, bootstrap and paired comparison against their references
         run: node tools/check_uncertainty.mjs
+      - name: Baselines, smoothers, EISC, OPLEC and band features against their references
+        run: node tools/check_smoothers.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script

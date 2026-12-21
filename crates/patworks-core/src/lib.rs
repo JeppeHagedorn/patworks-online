@@ -53,6 +53,7 @@
 //! | [`lod`]   | `+metrics/limitOfDetection.m` (PLS1, PCR, MLR)              |
 //! | [`paired_comparison`] | `+metrics/pairedModelComparison.m` (summaries, cluster bootstrap) |
 //! | [`bootstrap`] | `+modelSelection/{bootstrapPLS,bootstrapPCA}.m`, `+internal/runLatentBootstrap.m` |
+//! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 //! | [`variable_selection`] | `+featureSelection/{CARSSelector,MCUVESelector,SPASelector}.m` |
 
@@ -104,6 +105,7 @@ pub mod sample_diagnostics;
 pub mod search;
 pub mod selection;
 pub mod simca;
+pub mod smoothers;
 pub mod snv;
 pub mod sort;
 pub mod specfun;

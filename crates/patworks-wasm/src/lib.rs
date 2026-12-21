@@ -32,6 +32,8 @@ mod orthogonal;
 mod plsfam;
 #[cfg(feature = "extra")]
 mod selectors;
+#[cfg(feature = "extra")]
+mod smoothers;
 mod state;
 mod transfer;
 #[cfg(feature = "extra")]

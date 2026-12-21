@@ -222,7 +222,7 @@ impl Interpolator {
 /// End-point derivatives of MATLAB's `spline` with not-a-knot conditions
 /// (spline.m: a line for two points, the interpolating parabola for three,
 /// otherwise the tridiagonal system for the slopes).
-fn spline_slopes(x: &[f64], y: &[f64]) -> Vec<f64> {
+pub(crate) fn spline_slopes(x: &[f64], y: &[f64]) -> Vec<f64> {
     let n = x.len();
     let dx: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
     let divdif: Vec<f64> = (0..n - 1).map(|k| (y[k + 1] - y[k]) / dx[k]).collect();

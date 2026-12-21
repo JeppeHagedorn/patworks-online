@@ -1,7 +1,9 @@
 //! Preprocessing chains whose steps may learn from the responses:
 //! `FoldPLSSelector`, `IntervalPLSSelector`, `CARSSelector`, `MCUVESelector`
 //! and `SPASelector` as pipeline steps, as in `patworks.Pipeline`. The other
-//! steps are [`crate::preprocess`] steps. CARS and MC-UVE with a
+//! steps are [`crate::preprocess`] steps, the orthogonal filters, and the
+//! steps of [`crate::smoothers`] (baselines, smoothers, EISC, OPLEC), which
+//! are chain items of their own, fitted with the rows' responses. CARS and MC-UVE with a
 //! `GroupField` draw whole groups: the chain is then fitted with one group
 //! label per row ([`Chain::fit_transform_grouped`],
 //! [`cross_validate_chain_grouped`]), and each selector codes the labels of
@@ -59,6 +61,9 @@ pub enum ChainItem {
     Selector(Selector),
     /// An orthogonal or interference-removal filter.
     Filter(Filter),
+    /// A step of [`crate::smoothers`] (baselines, smoothers, EISC, OPLEC):
+    /// fitted with the rows' responses, refitted in every training fold.
+    Smoother(crate::smoothers::Smoother),
 }
 
 /// A chain of preprocessing steps and selectors.
@@ -626,13 +631,15 @@ fn spa_from_json(value: &Value) -> Result<SpaSelector> {
     Ok(selector)
 }
 
-/// Whether a JSON list of steps holds a selector or an orthogonal filter
-/// (a chain, not a plain [`Preprocessing`]).
+/// Whether a JSON list of steps holds a selector, an orthogonal filter or a
+/// step of [`crate::smoothers`] (a chain, not a plain [`Preprocessing`]).
 pub fn has_selector(value: &Value) -> bool {
     value.as_array().is_some_and(|items| {
-        items
-            .iter()
-            .any(|v| selector_name(v).is_some() || filter_name(v).is_some())
+        items.iter().any(|v| {
+            selector_name(v).is_some()
+                || filter_name(v).is_some()
+                || crate::smoothers::step_name(v).is_some()
+        })
     })
 }
 
@@ -642,6 +649,46 @@ pub struct FilterFit {
     /// The filter's input variables as columns of the chain's input.
     pub input_columns: Vec<usize>,
     pub fitted: FittedFilter,
+}
+
+/// A smoother step of a chain. SpectralBandFeatures is refused there: its
+/// outputs are band measures, not variables of the input (fit it alone).
+fn smoother_item(item: &Value) -> Result<crate::smoothers::Smoother> {
+    let step = crate::smoothers::Smoother::from_json(item)?;
+    if matches!(
+        step,
+        crate::smoothers::Smoother::SpectralBandFeatures { .. }
+    ) {
+        return Err(Error::new(
+            "patworks:preprocessing:InvalidOption",
+            "SpectralBandFeatures turns spectra into band measures, so it cannot be a step of this pipeline; fit it on its own with pw.fitStep(pw.spectralBandFeatures(...), dataset).",
+        ));
+    }
+    Ok(step)
+}
+
+/// A smoother's calibration output must be finite for the steps after it
+/// (OPLEC returns NaN rows for non-positive path lengths, SIMCADerivative
+/// "nan" pads with NaN): an error naming the first such row, with the
+/// step's fit warnings (OPLEC's NonPositivePathLength) as the cause.
+fn smoother_output_finite(fitted: &crate::smoothers::FittedSmoother, out: &Mat) -> Result<()> {
+    if let Some(i) = (0..out.rows).find(|&i| out.row(i).iter().any(|v| !v.is_finite())) {
+        let mut message = format!(
+            "{} gave NaN or infinite values in row {i} (0-based)",
+            fitted.step.name()
+        );
+        if fitted.warnings.is_empty() {
+            message.push('.');
+        } else {
+            message.push_str(": ");
+            message.push_str(&fitted.warnings.join(" "));
+        }
+        return Err(Error::new(
+            "patworks:preprocessing:NonFiniteOutput",
+            message,
+        ));
+    }
+    Ok(())
 }
 
 /// What a fitted selector chose.
@@ -671,6 +718,7 @@ enum FittedItem {
     Mask(Vec<usize>),
     /// Index into `FittedChain::filters`.
     Filter(usize),
+    Smoother(crate::smoothers::FittedSmoother),
 }
 
 /// A fitted chain.
@@ -745,6 +793,19 @@ impl Chain {
         let mut chain = Chain::default();
         let mut pending: Vec<Step> = Vec::new();
         for item in items {
+            // ---- smoothers (crate::smoothers): their own chain items.
+            if crate::smoothers::step_name(item).is_some() {
+                if !pending.is_empty() {
+                    chain
+                        .items
+                        .push(ChainItem::Steps(Preprocessing::new(std::mem::take(
+                            &mut pending,
+                        ))));
+                }
+                chain.items.push(ChainItem::Smoother(smoother_item(item)?));
+                continue;
+            }
+            // ---- end smoothers
             if filter_name(item).is_some() {
                 if !pending.is_empty() {
                     chain
@@ -787,6 +848,7 @@ impl Chain {
                 ChainItem::Steps(p) => out.extend(p.steps.iter().map(Step::to_json)),
                 ChainItem::Selector(s) => out.push(s.to_json()),
                 ChainItem::Filter(f) => out.push(f.to_json()),
+                ChainItem::Smoother(s) => out.push(s.to_json()),
             }
         }
         Value::Array(out)
@@ -900,6 +962,22 @@ impl Chain {
                     items.push(FittedItem::Steps(fitted));
                     current = Some(out);
                 }
+                ChainItem::Smoother(s) => {
+                    let fitted = s.fit(input, Some(y), current_axis.as_deref())?;
+                    let out = fitted.transform(input)?;
+                    smoother_output_finite(&fitted, &out)?;
+                    let positions = fitted.kept().expect("chain smoothers keep input columns");
+                    if positions.len() != input.cols {
+                        // SIMCADerivative "crop": later filters' nuisance
+                        // matrices are cut to the kept variables, as after a
+                        // selector.
+                        selections.push((input.cols, positions.clone()));
+                    }
+                    kept = positions.iter().map(|&j| kept[j]).collect();
+                    current_axis = current_axis.map(|a| positions.iter().map(|&j| a[j]).collect());
+                    items.push(FittedItem::Smoother(fitted));
+                    current = Some(out);
+                }
                 ChainItem::Selector(s) => {
                     let labels: Option<Vec<u64>> =
                         groups.map(|g| g.iter().map(|&v| v as u64).collect());
@@ -956,6 +1034,7 @@ impl FittedChain {
             current = Some(match item {
                 FittedItem::Steps(f) => f.transform(input)?,
                 FittedItem::Filter(k) => self.filters[*k].fitted.transform(input)?,
+                FittedItem::Smoother(f) => f.transform(input)?,
                 FittedItem::Mask(positions) => {
                     let all: Vec<usize> = (0..input.rows).collect();
                     gather(input, &all, positions)
