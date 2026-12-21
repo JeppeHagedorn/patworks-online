@@ -517,6 +517,42 @@ for (const s of reference.sbc) {
   check("ensemble median of PLS 2, 3, 5", relWorst(await run([m(2), m(3), m(5)], { method: "median" }), r.median), 1e-9);
 }
 
+{
+  // Options the cases above leave at their defaults (same limits as their models).
+  const br = reference.branches;
+  const h = br.huberScale;
+  const fh = await pw.pipeline(pw.huberPls(h.options)).fit(new pw.Dataset({ ...cal, y: Float64Array.from(h.y) }));
+  truth(`HuberPLS(4, scale, two moved references): ${fh.details.numIterations} passes as NumPy (${h.iterations})`, fh.details.numIterations === h.iterations && fh.details.converged);
+  check("HuberPLS(4, scale): weights", relWorst(fh.details.trainingWeights, h.weights), 1e-8);
+  check("HuberPLS(4, scale): test predictions", relWorst((await fh.predict(test)).values, h.predictions), 1e-8);
+  fh.dispose();
+  const k = br.kernelPlsScale;
+  const fk = await pw.pipeline(pw.kernelPls(k.options)).fit(cal);
+  check("KernelPLS(5, rbf, scale): width", Math.abs(fk.details.fittedKernelScale - k.kernelScale) / k.kernelScale, 1e-12);
+  check("KernelPLS(5, rbf, scale): test predictions", relWorst((await fk.predict(test)).values, k.predictions), 1e-9);
+  check("KernelPLS(5, rbf, scale): calibration predictions", relWorst((await fk.predict(cal)).values, k.fitted), 1e-9);
+  fk.dispose();
+  const l = br.lssvmNoScale;
+  const fl = await pw.pipeline(pw.lssvm(l.options)).fit(cal);
+  check("LSSVM(rbf, gamma 20, no scaling): test predictions", relWorst((await fl.predict(test)).values, l.predictions), 1e-9);
+  check("LSSVM(rbf, gamma 20, no scaling): closed-form LOO vs 40 refits", relWorst(fl.details.looResiduals, l.looResiduals), 1e-9);
+  fl.dispose();
+  for (const r of br.lwPls) {
+    const f = await pw.pipeline(pw.locallyWeightedPls(r.options)).fit(cal);
+    const local = await f.localDetails(test);
+    const label = `LW-PLS(${r.options.distanceSpace === "x" ? "X space, scale" : "Mahalanobis in score space"})`;
+    check(`${label}: test predictions`, relWorst(local.predictions, r.predictions), 1e-9);
+    truth(`${label}: neighbour sets identical`, JSON.stringify(local.neighbors) === JSON.stringify(r.neighbors.map((row) => row.map((i) => cal.ids[i]))));
+    f.dispose();
+  }
+  const s = br.sbcScale;
+  const fs = await pw.sbc(s.options).fit(cal);
+  const top = Math.max(...s.coef.map(Math.abs));
+  check("SBC(scale, ridge 0.1): coefficients / max|b|", absWorst(fs.details.coef, s.coef) / top, 1e-8);
+  check("SBC(scale, ridge 0.1): test predictions", relWorst((await fs.predict(test)).values, s.predictions), 1e-8);
+  fs.dispose();
+}
+
 // ------------------------------------------------------------------ glucose cost
 if (existsSync(root + "local-data/glucose.json")) {
   const meta = JSON.parse(readFileSync(root + "local-data/glucose.json", "utf8"));

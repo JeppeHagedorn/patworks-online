@@ -48,6 +48,15 @@ means more than a transcription:
   blocks  variables 0-399 and 400-925 as two blocks, each centred and
           divided by sqrt(sum of its column variances), joined, PLS1(4).
   ensemble mean, weighted mean (3:1) and median of PLS1 predictions.
+  branches the options the cases above leave at their defaults:
+          HuberPLS with Scale (columns divided by the weighted SD
+          sqrt(sum w e^2 / (1 - sum w^2)), recomputed every pass) and two
+          moved references; KernelPLS rbf on autoscaled spectra; LS-SVM
+          without scaling; LW-PLS with distances in (autoscaled) X space,
+          and with Mahalanobis distances in score space,
+          d^2 = (s - q)' inv(cov(S)) (s - q) by numpy.linalg.inv (the port
+          whitens with a Cholesky factor); SBC on autoscaled noise with a
+          ridge.
 """
 import json
 import os
@@ -95,7 +104,7 @@ def snv(A):
 
 # ------------------------------------------------------------------ HuberPLS
 
-def huber(X, y, A, c=1.345, max_iter=100, tol=1e-6):
+def huber(X, y, A, c=1.345, max_iter=100, tol=1e-6, scale_x=False):
     n = len(y)
     weights = np.ones(n)
     floor = max(np.finfo(float).tiny, 8 * np.spacing(np.abs(y).max()))
@@ -103,8 +112,13 @@ def huber(X, y, A, c=1.345, max_iter=100, tol=1e-6):
         w = weights / weights.sum()
         xm, ym = w @ X, w @ y
         s = np.sqrt(w)[:, None]
-        Wv, P, q, _ = nipals(s * (X - xm), s[:, 0] * (y - ym), A)
-        b = Wv @ np.linalg.solve(P.T @ Wv, q)
+        xs = np.ones(X.shape[1])
+        if scale_x:
+            # The weighted SD with the unbiased-weights correction.
+            xs = np.sqrt((w @ (X - xm) ** 2) / (1 - (w ** 2).sum()))
+            xs[xs == 0] = 1
+        Wv, P, q, _ = nipals(s * (X - xm) / xs, s[:, 0] * (y - ym), A)
+        b = Wv @ np.linalg.solve(P.T @ Wv, q) / xs
         r = y - ((X - xm) @ b + ym)
         scale = np.median(np.abs(r - np.median(r))) / 0.6744897501960817
         if scale <= floor:
@@ -142,9 +156,11 @@ def auto_width(Z, kind):
     return 1.0
 
 
-def kernel_pls(X, y, Xt, A, kind, degree=2, offset=1.0):
+def kernel_pls(X, y, Xt, A, kind, degree=2, offset=1.0, scale_x=False):
     xm = X.mean(0)
-    Z, Zt = X - xm, Xt - xm
+    xs = X.std(0, ddof=1) if scale_x else np.ones(X.shape[1])
+    xs[xs == 0] = 1
+    Z, Zt = (X - xm) / xs, (Xt - xm) / xs
     s = auto_width(Z, kind)
     K = kernel(Z, Z, kind, s, degree, offset)
     Kt = kernel(Zt, Z, kind, s, degree, offset)
@@ -182,8 +198,8 @@ def lssvm_fit(Z, y, gamma, kind, s, degree, coef0):
     return sol[0], sol[1:]
 
 
-def lssvm(X, y, Xt, gamma, kind, kernel_scale=None, degree=3, coef0=1.0):
-    xm, xs = X.mean(0), X.std(0, ddof=1)
+def lssvm(X, y, Xt, gamma, kind, kernel_scale=None, degree=3, coef0=1.0, scale_x=True):
+    xm, xs = X.mean(0), X.std(0, ddof=1) if scale_x else np.ones(X.shape[1])
     xs[xs == 0] = 1
     Z, Zt = (X - xm) / xs, (Xt - xm) / xs
     s = kernel_scale if kernel_scale is not None else (auto_width(Z, "rbf") if kind != "linear" else 1.0)
@@ -221,11 +237,45 @@ def lw_pls(X, y, Xt, A, k, phi, global_A=None):
     return np.array(out), neighbors
 
 
+def lw_pls_branch(X, y, Xt, A, k, phi, space, mahalanobis, scale_x):
+    """LW-PLS with distances in X space or Mahalanobis distances."""
+    xm = X.mean(0)
+    xs = X.std(0, ddof=1) if scale_x else np.ones(X.shape[1])
+    xs[xs == 0] = 1
+    Z, Zt = (X - xm) / xs, (Xt - xm) / xs
+    if space == "x":
+        C, Ct = Z, Zt
+    else:
+        g = pls1(Z, y, A)
+        C, Ct = g["scores"](Z), g["scores"](Zt)
+    Ci = np.linalg.inv(np.cov(C, rowvar=False)) if mahalanobis else None
+    out, neighbors = [], []
+    for q, z in zip(Ct, Zt):
+        E = C - q
+        d = np.sqrt(np.einsum("ij,jk,ik->i", E, Ci, E)) if mahalanobis else np.sqrt((E ** 2).sum(1))
+        idx = np.argsort(d, kind="stable")[:k]
+        dd = d[idx]
+        sd = dd.std(ddof=1)
+        w = np.exp(-(dd - dd.min()) / (sd * phi)) if sd > 0 else np.ones(k)
+        Xl, yl = Z[idx], y[idx]
+        wn = w / w.sum()
+        lm, ym = wn @ Xl, wn @ yl
+        sq = np.sqrt(w)[:, None]
+        Wv, P, qv, _ = nipals(sq * (Xl - lm), sq[:, 0] * (yl - ym), A)
+        b = Wv @ np.linalg.solve(P.T @ Wv, qv)
+        out.append(ym + (z - lm) @ b)
+        neighbors.append(idx.tolist())
+    return np.array(out), neighbors
+
+
 # ------------------------------------------------------------------ SBC
 
-def sbc(noise, g, ridge=0.0, k=0, offset=0.0):
+def sbc(noise, g, ridge=0.0, k=0, offset=0.0, scale_x=False):
     p = noise.shape[1]
-    S = np.cov(noise, rowvar=False)
+    xs = noise.std(0, ddof=1) if scale_x else np.ones(p)
+    xs[xs == 0] = 1
+    g = g / xs
+    S = np.cov(noise / xs, rowvar=False)
     if k == 0:
         S = S + ridge * np.trace(S) / p * np.eye(p)
         raw = np.linalg.solve(S, g)
@@ -234,7 +284,7 @@ def sbc(noise, g, ridge=0.0, k=0, offset=0.0):
         order = np.argsort(vals)[::-1][:k]
         V, L = vecs[:, order], vals[order]
         raw = V @ ((V.T @ g) / L)
-    b = raw / (g @ raw)
+    b = raw / (g @ raw) / xs
     return b, offset - noise.mean(0) @ b
 
 
@@ -350,6 +400,32 @@ def main() -> None:
     p = {A: pls1(X, y, A)["predict"](Xt) for A in [2, 3, 5]}
     out["ensemble"] = {"mean": ((p[3] + p[5]) / 2).tolist(), "weighted": (0.75 * p[3] + 0.25 * p[5]).tolist(),
                        "median": np.median(np.vstack([p[2], p[3], p[5]]), 0).tolist()}
+
+    # Branches the cases above leave at their defaults.
+    br = {}
+    yh2 = y.copy()
+    yh2[5] += 5.0
+    yh2[17] -= 3.0
+    b, b0, weights, iters, conv = huber(X, yh2, 4, scale_x=True)
+    br["huberScale"] = {"y": yh2.tolist(), "options": {"components": 4, "scale": True}, "predictions": (Xt @ b + b0).tolist(),
+                        "weights": weights.tolist(), "iterations": iters, "converged": conv}
+    pred, fitted, s = kernel_pls(X, y, Xt, 5, "rbf", scale_x=True)
+    br["kernelPlsScale"] = {"options": {"components": 5, "kernel": "rbf", "scale": True}, "predictions": pred.tolist(),
+                            "fitted": fitted.tolist(), "kernelScale": s}
+    pred, b, a, loo, s = lssvm(X, y, Xt, 20.0, "rbf", scale_x=False)
+    br["lssvmNoScale"] = {"options": {"gamma": 20.0, "kernel": "rbf", "scale": False}, "predictions": pred.tolist(),
+                          "looResiduals": loo.tolist(), "kernelScale": s}
+    br["lwPls"] = []
+    for opts, space, maha, scale_x in [
+        ({"components": 3, "numNeighbors": 15, "localization": 1.0, "distanceSpace": "x", "scale": True}, "x", False, True),
+        ({"components": 3, "numNeighbors": 20, "localization": 0.7, "distance": "mahalanobis"}, "scores", True, False),
+    ]:
+        pred, neighbors = lw_pls_branch(X, y, Xt, opts["components"], opts["numNeighbors"], opts["localization"], space, maha, scale_x)
+        br["lwPls"].append({"options": opts, "predictions": pred.tolist(), "neighbors": neighbors})
+    b, b0 = sbc(X, g, 0.1, scale_x=True)
+    br["sbcScale"] = {"options": {"analyteSpectrum": g.tolist(), "regularization": 0.1, "scale": True}, "coef": b.tolist(),
+                      "predictions": (Xt @ b + b0).tolist()}
+    out["branches"] = br
 
     target_path = ROOT / "crates/patworks-core/tests/fixtures/regressors_reference.json"
     target_path.write_text(json.dumps(out, indent=1) + "\n")

@@ -20,7 +20,7 @@ use patworks_core::regressors::huber_pls::{HuberPls, HuberPlsOptions};
 use patworks_core::regressors::kernel::KernelKind;
 use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
 use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
-use patworks_core::regressors::lw_pls::{LwPls, LwPlsOptions};
+use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
 use patworks_core::regressors::sbc::{Sbc, SbcOptions};
 use patworks_core::regressors::sport::Sport;
 use patworks_core::Mat;
@@ -304,5 +304,138 @@ fn sport_matches_sequential_nipals() {
         &parts.data,
         &mat(get(case, "contributions")).data,
         1e-9,
+    );
+}
+
+/// Options the cases above leave at their defaults (`branches` in the
+/// fixture): HuberPLS with Scale and two moved references, KernelPLS rbf on
+/// autoscaled spectra, LS-SVM without scaling, LW-PLS in X space and with
+/// Mahalanobis distances, SBC on autoscaled noise. Same limits as above.
+#[test]
+fn option_branches_match_reference() {
+    let (b, r) = (beer(), reference());
+    let br = get(&r, "branches");
+
+    let h = get(br, "huberScale");
+    let options = HuberPlsOptions {
+        num_components: 4,
+        scale: true,
+        ..HuberPlsOptions::default()
+    };
+    let m = HuberPls::fit(&b.x, &vec_of(get(h, "y")), &options).unwrap();
+    assert_eq!(m.num_iterations as f64, num(h, "iterations"));
+    assert!(m.converged);
+    check(
+        "huber scale weights",
+        &m.training_weights,
+        &vec_of(get(h, "weights")),
+        1e-8,
+    );
+    check(
+        "huber scale predictions",
+        &m.predict(&b.xt).unwrap(),
+        &vec_of(get(h, "predictions")),
+        1e-8,
+    );
+
+    let k = get(br, "kernelPlsScale");
+    let options = KernelPlsOptions {
+        num_components: 5,
+        kernel: KernelKind::Rbf,
+        scale: true,
+        ..KernelPlsOptions::default()
+    };
+    let m = KernelPls::fit(&b.x, &b.y, &options).unwrap();
+    check(
+        "kernel pls scale width",
+        &[m.fitted_kernel_scale],
+        &[num(k, "kernelScale")],
+        1e-12,
+    );
+    check(
+        "kernel pls scale test",
+        &m.predict(&b.xt).unwrap(),
+        &vec_of(get(k, "predictions")),
+        1e-9,
+    );
+
+    let l = get(br, "lssvmNoScale");
+    let options = LssvmOptions {
+        gamma: 20.0,
+        kernel: KernelKind::Rbf,
+        scale: false,
+        ..LssvmOptions::default()
+    };
+    let m = Lssvm::fit(&b.x, &b.y, &options).unwrap();
+    check(
+        "lssvm no scaling test",
+        &m.predict(&b.xt).unwrap(),
+        &vec_of(get(l, "predictions")),
+        1e-9,
+    );
+    check(
+        "lssvm no scaling loo",
+        &m.loo_residuals,
+        &vec_of(get(l, "looResiduals")),
+        1e-9,
+    );
+
+    for case in get(br, "lwPls").as_array().unwrap() {
+        let o = get(case, "options");
+        let x_space = o.get_ci("distanceSpace").and_then(Value::as_str) == Some("x");
+        let options = LwPlsOptions {
+            num_components: num(o, "components") as usize,
+            num_neighbors: num(o, "numNeighbors"),
+            localization: num(o, "localization"),
+            distance_space: if x_space {
+                DistanceSpace::X
+            } else {
+                DistanceSpace::Scores
+            },
+            mahalanobis: o.get_ci("distance").and_then(Value::as_str) == Some("mahalanobis"),
+            scale: o.get_ci("scale").and_then(Value::as_bool).unwrap_or(false),
+            ..LwPlsOptions::default()
+        };
+        let m = LwPls::fit(&b.x, &b.y, &options).unwrap();
+        let d = m.predict_details(&b.xt).unwrap();
+        check(
+            "lw-pls branch predictions",
+            &d.values,
+            &vec_of(get(case, "predictions")),
+            1e-9,
+        );
+        for (i, row) in get(case, "neighbors")
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let want: Vec<usize> = vec_of(row).iter().map(|v| *v as usize).collect();
+            assert_eq!(d.neighbor_indices[i], want, "neighbours of test row {i}");
+        }
+    }
+
+    let s = get(br, "sbcScale");
+    let options = SbcOptions {
+        analyte_spectrum: vec_of(get(get(s, "options"), "analyteSpectrum")),
+        regularization: 0.1,
+        scale: true,
+        ..SbcOptions::default()
+    };
+    let m = Sbc::fit(&b.x, &options).unwrap();
+    let want = vec_of(get(s, "coef"));
+    let top = want.iter().fold(0.0f64, |t, v| t.max(v.abs()));
+    let rel = m
+        .coef
+        .iter()
+        .zip(&want)
+        .map(|(a, w)| (a - w).abs() / top)
+        .fold(0.0, f64::max);
+    assert!(rel <= 1e-8, "SBC scale coefficients: {rel:e}");
+    check(
+        "SBC scale predictions",
+        &m.predict(&b.xt).unwrap(),
+        &vec_of(get(s, "predictions")),
+        1e-8,
     );
 }
