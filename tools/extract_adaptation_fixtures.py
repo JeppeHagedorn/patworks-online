@@ -11,8 +11,9 @@ into its MATLAB tests: AdvancedTransferTest.m, AuditModelFixesTest.m and
 AxisAndBugFixesTest.m (TOP, DOP, CCA, registration edges),
 LoadingSpaceStandardizationTest.m, RegistrationHandoffExpansionTest.m,
 PiecewiseRegistrationTest.m, KernelTwoSampleTest.m, VariogramTest.m,
-NetAnalyteSignalTest.m and AdaptationTest.m (MetadataFunctionTransformer,
-checkMetadataFunction), plus tests/fixtures/metadata_validation_reference.json
+NetAnalyteSignalTest.m, ReferenceRunTest.m (replayReferenceRun; Component and
+LibraryVariables written 0-based, as the JavaScript API takes them) and
+AdaptationTest.m (MetadataFunctionTransformer, checkMetadataFunction), plus tests/fixtures/metadata_validation_reference.json
 (checkMetadataFunction against chemotools d6e26c5, read by
 MetadataValidationReferenceTest.m).
 
@@ -994,6 +995,211 @@ def metadata_cases(root):
                            "cases": validation, "absTol": 1e-13}}
 
 
+# ------------------------------------------------------------ reference runs
+
+def run_fixture():
+    """ReferenceRunTest's fixture(), 0-based where the API is (Component)."""
+    time = np.arange(8.0)
+    scans = [{"ScanID": f"s{int(t)}", "ScanTime": float(t)} for t in time]
+    S = [[1, 0, 0], [0, 1, 0]]
+    X = 10.0 ** (-np.column_stack([0.1 * time, 0.03 * time, np.zeros(8)]))
+    initial = [{"Analyte": "G", "Component": 0, "Slope": 10, "Intercept": 1},
+               {"Analyte": "L", "Component": 1, "Slope": 20, "Intercept": 3}]
+    assays = [{"AssayID": i, "Analyte": "G", "SampleTime": st, "AvailableTime": av, "Value": v, "Role": r, "AnchorScanID": an}
+              for i, st, av, v, r, an in (("a", 1, 1, 4, "calibration", "s1"), ("b", 2, 3, 8, "calibration", "s3"),
+                                          ("eval", 6, 6, 99, "evaluation", "s6"))]
+    return X, scans, S, initial, assays
+
+
+def run_case(name, src, pins, X=None, scans=None, S=None, initial=None, assays=None, options=None, **expect):
+    X0, s0, S0, i0, a0 = run_fixture()
+    return {"name": name, "source": src.pin(name, *pins),
+            "X": enc(X0 if X is None else X), "scans": s0 if scans is None else scans, "library": S0 if S is None else S,
+            "initial": i0 if initial is None else initial, "assays": a0 if assays is None else assays,
+            "options": options or {}, "expect": expect}
+
+
+def reference_run_cases(root):
+    src = Source(root, "ReferenceRunTest.m")
+    fixture_pin = ("time=(0:7).';", "S=[1 0 0;0 1 0]; X=10.^(-[.1*time,.03*time,zeros(size(time))]);",
+                   "i=table([\"G\";\"L\"],[1;2],[10;20],[1;3],VariableNames=[\"Analyte\",\"Component\",\"Slope\",\"Intercept\"]);")
+    src.pin("fixture", *fixture_pin)
+    time = np.arange(8.0)
+    cases = []
+    cases.append(run_case(
+        "fixedReferenceAndAssaysAreTraceable", src,
+        ("r = patworks.monitoring.replayReferenceRun(X,s,S,i,a,MinAssays=2);",
+         "t.verifyEqual(g.ComponentScore,.1*s.ScanTime,AbsTol=1e-14);", "t.verifyEqual(g.Version,[0;0;0;0;1;1;1;1]);",
+         "t.verifyEqual(g.Prediction,[1;2;3;4;10;12;14;16],AbsTol=1e-12);",
+         "t.verifyEqual(q.Prediction.ReferenceScanID,\"s0\");", "t.verifyEqual(q.Assays.MatchedScanTime,[1;3]);",
+         "t.verifyEqual(q.Calibrations.Slope,20,AbsTol=1e-12);", "t.verifyEqual(q.Calibrations.Intercept,2,AbsTol=1e-12);"),
+        options={"minAssays": 2},
+        gScore=[list(0.1 * time), 1e-14], gVersion=[0, 0, 0, 0, 1, 1, 1, 1], gPrediction=[[1, 2, 3, 4, 10, 12, 14, 16], 1e-12],
+        traceRow=4, traceReference=["s0", 0], traceAssays=["a", "b"], traceMatchedTimes=[1, 3],
+        traceSlope=[20, 1e-12], traceIntercept=[2, 1e-12], lAssays=[]))
+    _, _, _, _, a = run_fixture()
+    a[1]["AvailableTime"] = 5
+    cases.append(run_case(
+        "availabilityAndMatchedScanBothGateUpdates", src,
+        ("a.AvailableTime(2)=5;", "t.verifyEqual(r.Assays.FirstEligibleRow(2),7);",
+         "t.verifyEqual(r.Calibrations.FirstScanTime(r.Calibrations.Version==1),6);"),
+        assays=a, options={"minAssays": 2}, firstEligible=[1, 6], version1Time=6))
+    _, _, _, _, a = run_fixture()
+    a[1]["AvailableTime"] = 2
+    a[1]["AnchorScanID"] = "s6"
+    cases.append(run_case(
+        "availabilityAndMatchedScanBothGateUpdates", src,
+        ("a.AvailableTime(2)=2; a.AnchorScanID(2)=\"s6\";", "t.verifyEqual(r.Assays.FirstEligibleRow(2),8);",
+         "t.verifyEqual(r.Calibrations.FirstScanTime(r.Calibrations.Version==1),7);"),
+        assays=a, options={"minAssays": 2}, firstEligible=[1, 7], version1Time=7))
+    cases[-1]["name"] += "(anchor s6)"
+    X, s, S, i, a = run_fixture()
+    late = dict(a[1], AssayID="late", SampleTime=5, AvailableTime=6, AnchorScanID="s5", Value=100)
+    changed = [dict(r) for r in a] + [dict(late, Value=-100)]
+    changed[2]["Value"] = 9999
+    cases.append(run_case(
+        "futureValuesCannotChangeEarlierOutputs", src,
+        ("a(4,:) = a(2,:); a.AssayID(4)=\"late\"; a.SampleTime(4)=5;", "a.AvailableTime(4)=6; a.AnchorScanID(4)=\"s5\"; a.Value(4)=100;",
+         "a.Value(4)=-100; a.Value(3)=9999;",
+         "short = patworks.monitoring.replayReferenceRun(X(1:7,:),s(1:7,:),S,i,a,opts{:});",
+         "t.verifyEqual(full.Predictions(full.Predictions.ScanRow<=7,:),short.Predictions);",
+         "t.verifyEqual(trace.Calibrations.Version,[1;2]);", "t.verifyEqual(trace.Assays.AssayID,[\"a\";\"b\";\"late\"]);"),
+        assays=a + [late], options={"minAssays": 2, "predictionWindow": 3},
+        shortX=enc(X[:7]), shortScans=s[:7], shortAssays=changed, sameRows=7,
+        traceRow=7, traceVersions=[1, 2], traceAssays=["a", "b", "late"]))
+    cases.append(run_case(
+        "trailingEstimateCarriesEarlierVersions", src,
+        ("r = patworks.monitoring.replayReferenceRun(X,s,S,i,a,MinAssays=2,PredictionWindow=3);",
+         "t.verifyEqual(q.Contributors.ScanID,[\"s2\";\"s3\";\"s4\"]);", "t.verifyEqual(q.Contributors.Version,[0;0;1]);",
+         "t.verifyEqual(q.Contributors.Weight,[-1;2;5]/6,AbsTol=1e-15);",
+         "t.verifyEqual(q.Prediction.Prediction,q.Contributors.Weight.'*q.Contributors.RawPrediction,AbsTol=1e-13);",
+         "t.verifyEqual(q.Calibrations.Version,[0;1]);"),
+        options={"minAssays": 2, "predictionWindow": 3},
+        traceRow=4, contributors=["s2", "s3", "s4"], contributorVersions=[0, 0, 1], weights=[[-1 / 6, 2 / 6, 5 / 6], 1e-15],
+        weightedPrediction=1e-13, traceVersions=[0, 1], traceAssays=["a", "b"]))
+    _, _, _, _, a = run_fixture()
+    a[0]["AvailableTime"] = None
+    a[1]["Value"] = None
+    cases.append(run_case(
+        "unknownTimesMissingResultsAndEvaluationStayOut", src,
+        ("a.AvailableTime(1)=NaN; a.Value(2)=NaN;",
+         "t.verifyEqual(r.Assays.Status,[\"unknown availability\";\"missing result\";\"evaluation only\"]);",
+         "t.verifyEqual(r.Calibrations.Version,[0;0]);", "t.verifyEmpty(r.Updates);"),
+        assays=a, options={"minAssays": 2},
+        assayStatus=["unknown availability", "missing result", "evaluation only"], calibrationVersions=[0, 0], updates=0))
+    _, s, _, _, a = run_fixture()
+    for row, st, av in zip(a, (1.5, 2.75, 20), (2, 3, 21)):
+        del row["AnchorScanID"]
+        row["SampleTime"], row["AvailableTime"] = st, av
+    cases.append(run_case(
+        "automaticMatchingKeepsSampleAndScanTimes", src,
+        ("a = removevars(a,'AnchorScanID');", "a.SampleTime=[1.5;2.75;20]; a.AvailableTime=[2;3;21];",
+         "base=datetime(2026,1,2,TimeZone=\"UTC\");", "s.ScanTime=base+hours(s.ScanTime);",
+         "t.verifyEqual(q.Assays.MatchedScanID,[\"s1\";\"s2\"]);", "t.verifyEqual(q.Assays.MatchedScanTime,base+hours([1;2]));",
+         "t.verifyEqual(r.Assays.Status(3),\"unmatched scan\");"),
+        assays=a, options={"minAssays": 2}, clock={"dates": "2026-01-02T00:00:00Z", "unitSeconds": 3600},
+        traceRow=4, traceAssays=["a", "b"], traceMatchedIds=["s1", "s2"], traceMatchedHours=[1, 2],
+        traceSampleHours=[1.5, 2.75], assayStatus3="unmatched scan"))
+    X, _, _, _, _ = run_fixture()
+    X[5, 1] = 0
+    cases.append(run_case(
+        "delayedReferenceAndInvalidChannelsCauseNoCall", src,
+        ("X(6,2)=0;", "r = patworks.monitoring.replayReferenceRun(X,s,S,i,a,ReferenceScanID=\"s2\",MinAssays=2);",
+         "t.verifyEqual(g.Status(1:3),[\"awaiting reference\";\"awaiting reference\";\"scored\"]);",
+         "t.verifyEqual(g.RawPrediction(3),1,AbsTol=1e-14);", "t.verifyTrue(isnan(g.Prediction(6)));",
+         "t.verifyEqual(r.Scans.InvalidChannels{6},2);", "t.verifyEqual(r.Assays.Status(1),\"unusable matched scan\");",
+         "'patworks:monitoring:RunReference');"),
+        X=X, options={"referenceScanId": "s2", "minAssays": 2},
+        gStatus3=["awaiting reference", "awaiting reference", "scored"], gRaw2=[1, 1e-14], gPrediction5NaN=True,
+        invalidChannels5=[1], assayStatus1="unusable matched scan",
+        error={"options": {"referenceScanId": "s5"}, "id": "patworks:monitoring:RunReference"}))
+    X, _, _, _, _ = run_fixture()
+    X[5, 0] = NAN
+    cases.append(run_case(
+        "smoothingRestartsAfterUnusableScan", src,
+        ("[X,s,S,i,a] = fixture(); X(6,1)=NaN;", "t.verifyEqual(q.Contributors.ScanID,\"s7\");",
+         "t.verifyEqual(q.Prediction.Prediction,q.Prediction.RawPrediction);", "t.verifyEmpty(invalid.Contributors);"),
+        X=X, options={"minAssays": 2, "predictionWindow": 3}, traceRow=7, contributors=["s7"], predictionIsRaw=True,
+        unscoredRow=5))
+    _, _, _, _, a = run_fixture()
+    other = [dict(r, Analyte="L", Value=v) for r, v in zip(a[:2], (5, 6))]
+    cases.append(run_case(
+        "aSharedLabSampleKeepsAnalyteSpecificResults", src,
+        ("other = a(1:2,:); other.Analyte(:)=\"L\"; other.Value=[5;6];", "t.verifyEqual(glucose.Assays.Value,[4;8]);",
+         "t.verifyEqual(lactate.Assays.Value,[5;6]);", "t.verifyEqual(lactate.Calibrations.Component,2);",
+         "replayReferenceRun(X,s,S,i,[a;a(2,:)]),'patworks:monitoring:RunID');"),
+        assays=a + other, options={"minAssays": 2}, traceRow=4, gValues=[4, 8], lValues=[5, 6], lComponent=1,
+        error={"assays": a + [a[1]], "options": {}, "id": "patworks:monitoring:RunID"}))
+    X, _, S, _, _ = run_fixture()
+    X[:, 2] = NAN
+    cases.append(run_case(
+        "invalidUnusedChannelAndDurationClock", src,
+        ("X(:,3)=NaN; s.ScanTime=hours(s.ScanTime);", "LibraryVariables=[1 2],ReferenceScanID='s1',MinAssays=2);",
+         "t.verifyEqual(r.Scans.ReferenceTime(2),hours(1));", "t.verifyEqual(r.Scans.Status(2:end),repmat(\"scored\",7,1));",
+         "t.verifyEqual(r.Assays.MatchedScanTime,hours([1;3;6]));"),
+        X=X, S=[row[:2] for row in S], options={"libraryVariables": [0, 1], "referenceScanId": "s1", "minAssays": 2},
+        referenceTime0Missing=True, referenceTime1=1, scanStatusFrom1="scored", matchedTimes=[1, 3, 6]))
+    X, _, _, _, _ = run_fixture()
+    X[3] = X[1]
+    cases.append(run_case(
+        "equalScoresDoNotProduceAnUnidentifiedCalibration", src,
+        ("X(4,:)=X(2,:);", "t.verifyEqual(r.Updates.Status(end),\"indistinguishable anchor scores\");",
+         "t.verifyEqual(r.Updates.ActiveVersion(end),0);"),
+        X=X, options={"minAssays": 2}, lastUpdate=["indistinguishable anchor scores", 0]))
+    _, s, _, _, a = run_fixture()
+    late = [dict(r) for r in a]
+    late[0]["AvailableTime"] = 0
+    dup = [dict(r) for r in s]
+    dup[1]["ScanID"] = dup[0]["ScanID"]
+    cases.append(run_case(
+        "axesAndReferenceClockAreChecked", src,
+        ("ScanAxis=[1200 1150 1100],LibraryAxis=[1200 1150 1100]);", "t.verifyEqual(r.Grid.Basis,\"verified coordinates\");",
+         "t.verifyEqual(r.Calibrations.Version,[0;0]);", "ScanAxis=[1 2 3],LibraryAxis=[2 3 4]),'patworks:monitoring:RunGrid');",
+         "a.AvailableTime(1)=0;", "t.verifyError(@()patworks.monitoring.replayReferenceRun(X,s,S,i,a),'patworks:monitoring:RunClock');",
+         "s.ScanID(2)=s.ScanID(1);"),
+        assays=[], options={"scanAxis": [1200, 1150, 1100], "libraryAxis": [1200, 1150, 1100]},
+        basis="verified coordinates", calibrationVersions=[0, 0],
+        errors=[{"options": {"scanAxis": [1, 2, 3], "libraryAxis": [2, 3, 4]}, "id": "patworks:monitoring:RunGrid"},
+                {"assays": late, "options": {}, "id": "patworks:monitoring:RunClock"},
+                {"assays": late, "scans": dup, "options": {}, "id": "patworks:monitoring:RunID"}]))
+    # scoresAreExactWhenBandsSlopeBeyondTheCrop, SpectralWindow 1 (the
+    # windows 3 and 9 need MATLAB's smoothdata LOESS, not ported).
+    p = 60
+    grid = np.arange(1, p + 1, dtype=float)
+    full = np.vstack([np.exp(-((grid - 12) / 6) ** 2), np.exp(-((grid - 35) / 8) ** 2) + .3 * np.exp(-((grid - 58) / 5) ** 2)])
+    c = np.array([[0, 0], [.5, 0], [1, 0], [2, 0], [0, 1], [.7, -.3]])
+    X = 10.0 ** (-c @ full)
+    scans = [{"ScanID": f"s{k}", "ScanTime": float(k - 1)} for k in range(1, 7)]
+    initial = [{"Analyte": "A", "Component": 0, "Slope": 1, "Intercept": 0}, {"Analyte": "B", "Component": 1, "Slope": 1, "Intercept": 0}]
+    pins = ("full=[exp(-((grid-12)/6).^2); exp(-((grid-35)/8).^2)+.3*exp(-((grid-58)/5).^2)];",
+            "c=[0 0;.5 0;1 0;2 0;0 1;.7 -.3];", "for vars={15:50, 15:2:59, [14 15 17 20 24 29 33 38 41 44 50 51]}",
+            "t.verifyEqual(r.ComponentScores,c,AbsTol=1e-10);")
+    for label, one_based in (("15:50", range(15, 51)), ("15:2:59", range(15, 60, 2)),
+                             ("[14 15 17 ... 51]", (14, 15, 17, 20, 24, 29, 33, 38, 41, 44, 50, 51))):
+        cols = [v - 1 for v in one_based]
+        case = run_case("scoresAreExactWhenBandsSlopeBeyondTheCrop", src, pins, X=X, scans=scans, S=enc(full[:, cols]),
+                        initial=initial, assays=[], options={"libraryVariables": cols, "spectralMethod": "centered-gradient"},
+                        scores=[enc(c), 1e-10])
+        case["name"] += f"(LibraryVariables={label}, SpectralWindow=1)"
+        cases.append(case)
+    X2 = X.copy()
+    X2[3, 2] = NAN
+    case = run_case("scoresAreExactWhenBandsSlopeBeyondTheCrop", src,
+                    ("X(4,3)=NaN;", "t.verifyEqual(r.Scans.Status(4),\"scored\");", "t.verifyEqual(r.ComponentScores(4,:),c(4,:),AbsTol=1e-10);"),
+                    X=X2, scans=scans, S=enc(full[:, 14:50]), initial=initial, assays=[],
+                    options={"libraryVariables": list(range(14, 50)), "spectralMethod": "centered-gradient"},
+                    scanStatus3="scored", score3=[list(c[3]), 1e-10])
+    case["name"] += "(an invalid channel outside LibraryVariables)"
+    cases.append(case)
+    skipped = [{"case": "ReferenceRunTest/gradientAndChannelCropAgreeWithIndependentScanSolve",
+                "reason": "SpectralWindow=3 (MATLAB's smoothdata LOESS) is not ported; check_adaptation checks that it is refused, and the independent reference checks centered-gradient with SpectralWindow 1 on cropped, non-contiguous channels"},
+               {"case": "ReferenceRunTest/scoresAreExactWhenBandsSlopeBeyondTheCrop (SpectralWindow 3 and 9)",
+                "reason": "LOESS smoothing not ported; SpectralWindow 1 checked on the same three crops"},
+               {"case": "ReferenceRunTest (traceRunPrediction)",
+                "reason": "traceRunPrediction is not in this group: its assertions are checked on the replay's own rows (versions in the window, the version's assays, the endpoint weights)"}]
+    return cases, skipped
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -1005,6 +1211,7 @@ def main():
     kernel, kernel_errors = kernel_cases(root)
     variogram, variogram_errors = variogram_cases(root)
     nas, skipped_nas = nas_cases(root)
+    reference_runs, skipped_runs = reference_run_cases(root)
     out = {
         "source": {"repository": "PATworks", "commit": commit, "script": "tools/extract_adaptation_fixtures.py"},
         "transfer": transfer, "transferErrors": transfer_errors, "transferProperties": transfer_properties,
@@ -1012,8 +1219,8 @@ def main():
         "registration": registration, "piecewise": piecewise,
         "kernel": kernel, "kernelErrors": kernel_errors,
         "variogram": variogram, "variogramErrors": variogram_errors,
-        "nas": nas, "metadata": metadata_cases(root),
-        "skipped": skipped_transfer + skipped_lss + skipped_registration + skipped_nas,
+        "nas": nas, "metadata": metadata_cases(root), "referenceRun": reference_runs,
+        "skipped": skipped_transfer + skipped_lss + skipped_registration + skipped_nas + skipped_runs,
     }
     # Matrices that recur (the designed sets of LSS) are written once, in
     # "shared", and referred to as {"ref": k} wherever a case has an "X".
@@ -1038,7 +1245,7 @@ def main():
     out["shared"] = shared
     target = pathlib.Path(__file__).resolve().parent.parent / "crates/patworks-core/tests/fixtures/adaptation_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")) + "\n")
-    count = sum(len(out[k]) for k in ("transfer", "lss", "registration", "piecewise", "kernel", "variogram", "nas"))
+    count = sum(len(out[k]) for k in ("transfer", "lss", "registration", "piecewise", "kernel", "variogram", "nas", "referenceRun"))
     print(f"wrote {target.relative_to(target.parents[4])}: {count} cases, PATworks {commit}")
 
 

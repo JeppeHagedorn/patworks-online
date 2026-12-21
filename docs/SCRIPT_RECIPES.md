@@ -384,12 +384,13 @@ print(mb.endPoint ? `blend end point: scan ${mb.endPoint.scan + 1} (block ${mb.e
 ```
 
 <!-- wave 7: adaptation group -->
-## Registration, TOP and CCA transfer, kernel test and variogram
+## Registration, TOP and CCA transfer, kernel test, variogram and a run replay
 
 - Spectral registration recovers known shifts of the mean beer spectrum (to about 0.04 nm: the shifted spectrum is read by linear interpolation on beer's 2 nm grid).
 - A second instrument (gain 1.04, offset 0.03, a 1.2 nm drift) and ten standards: CCA maps its spectra for the primary PLS model; TOP removes the instrument directions from both, with the model refitted on projected calibration spectra.
 - The kernel two-sample test finds calibration and test beers one population, and the two instruments two.
 - The variogram of PATworks' help example: a 24-step cycle returns at lag 24.
+- `replayReferenceRun` on PATworks' help example: one band whose concentration rises 0.1 per hour and four assays reading 5 % high; the fourth result is out at 5 h, so the refitted calibration applies from the scan at 5.5 h. The score is the change since the reference (first) scan, so the refit is slope 1.05, intercept 1.05 (= 1.05 × the starting concentration 1).
 
 LSS, piecewise registration, DOP, the net analyte signal and metadata functions are in README "Adaptation, registration, variogram, kernel test and NAS".
 
@@ -399,6 +400,7 @@ LSS, piecewise registration, DOP, the net analyte signal and metadata functions 
 <!-- expect: secondary \+ TOP \(3 directions\): 0\.7910 -->
 <!-- expect: calibration vs test p = 0\.9[0-9]+; primary vs secondary p = 0\.001 -->
 <!-- expect: variogram: minimum at lag 24 -->
+<!-- expect: replay: version 1 from 5\.5 h, slope 1\.0500, intercept 1\.0500; prediction at 10 h 2\.1000 -->
 
 ```js
 const pw = await import("./patworks.js"); await pw.load();
@@ -447,6 +449,16 @@ const v = await pw.variogram(content);
 const window = v.V.slice(12, 36);
 print(`variogram: minimum at lag ${13 + window.indexOf(Math.min(...window))}, RSD of one increment every 6 steps ${(100 * Math.sqrt(v.systematic[5])).toFixed(2)} %`);
 plot.line({ x: v.lag, ys: [v.V, v.systematic], names: ["V(j)", "systematic sampling"], xLabel: "lag", yLabel: "relative variance", title: "Process variogram" });
+
+// 5) Replay a run (PATworks' help example): which calibration applied at each scan?
+const xs = Array.from({ length: 30 }, (_, j) => j / 29), band = xs.map((x) => Math.exp(-(((x - 0.5) / 0.1) ** 2)));
+const hours = Array.from({ length: 21 }, (_, k) => k / 2);
+const intensity = hours.map((t) => band.map((b) => 10 ** (-(1 + 0.1 * t) * b)));
+const scans = hours.map((t, k) => ({ scanId: `scan-${k + 1}`, scanTime: t }));
+const assays = [1, 2, 3, 4].map((k) => ({ assayId: `a${k}`, analyte: "A", sampleTime: k, availableTime: k + 1, value: 1.05 * (1 + 0.1 * k), role: "calibration" }));
+const replay = await pw.replayReferenceRun(intensity, scans, [band], [{ analyte: "A", component: 0, slope: 1, intercept: 0 }], assays);
+const v1 = replay.calibrations[1];
+print(`replay: version 1 from ${v1.firstScanTime} h, slope ${v1.slope.toFixed(4)}, intercept ${v1.intercept.toFixed(4)}; prediction at 10 h ${replay.predictions.at(-1).prediction.toFixed(4)}`);
 ```
 <!-- end of wave 7: adaptation group -->
 

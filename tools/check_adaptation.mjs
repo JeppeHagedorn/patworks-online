@@ -2,7 +2,8 @@
 // The wave-7 adaptation group through the public API (web/patworks.js) on the
 // built WebAssembly modules: TOP, DOP and CCA transfer, loading space
 // standardization, spectral and piecewise registration, metadata functions,
-// the variogram, the kernel two-sample test and the net analyte signal.
+// the variogram, the kernel two-sample test, the net analyte signal and the
+// reference-run replay.
 //
 // 1. every PATworks case of crates/patworks-core/tests/fixtures/adaptation_patworks.json
 //    (tools/extract_adaptation_fixtures.py: the hand cases of PATworks' MATLAB
@@ -654,6 +655,143 @@ for (const c of md.validation.cases) {
   check(`chemotools ${c.name}: ${c.status}${c.error ? ` (${c.error})` : ""}, ${c.calls} call(s)`, statusOk && idOk && calls === c.calls, `${errorText(run)}; ${calls} calls`);
 }
 
+// ------------------------------------------------------- replayReferenceRun
+console.log("\n  replayReferenceRun");
+{
+  const dated = (c, rows, fields) => {
+    if (!c.expect.clock) return rows;
+    const base = Date.parse(c.expect.clock.dates);
+    const unit = c.expect.clock.unitSeconds * 1000;
+    return rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, fields.includes(k) && typeof v === "number" ? new Date(base + v * unit) : v])));
+  };
+  const runOf = (c, over = {}) => {
+    const scans = dated(c, over.scans ?? c.scans, ["ScanTime"]);
+    const assays = dated(c, over.assays ?? c.assays, ["SampleTime", "AvailableTime"]);
+    return outcome(() => pw.replayReferenceRun(over.X ?? c.X, scans, c.library, c.initial, assays, over.options ?? c.options));
+  };
+  const near = (what, actual, [expected, tol]) => {
+    const d = worstDifference(actual, expected, tol);
+    check(`${what} (${fmt(d)}, AbsTol ${tol})`, d !== Infinity, JSON.stringify(actual));
+    track("replayReferenceRun", d);
+  };
+  const same = (what, actual, expected) => check(`${what}: ${JSON.stringify(actual)}`, JSON.stringify(actual) === JSON.stringify(expected), `expected ${JSON.stringify(expected)}`);
+  for (const c of patworks.referenceRun) {
+    const e = c.expect;
+    const run = await runOf(c);
+    if (run.error) {
+      check(c.name, false, errorText(run));
+      continue;
+    }
+    const r = run.value;
+    const of = (analyte) => r.predictions.filter((p) => p.analyte === analyte);
+    const g = of("G");
+    const calibrationOf = (analyte, row) => {
+      const p = of(analyte)[row];
+      return r.calibrations.find((k) => k.analyte === analyte && k.version === p.version);
+    };
+    const n = c.name;
+    if (e.gScore) near(`${n}: G ComponentScore = 0.1 ScanTime`, g.map((p) => p.componentScore), e.gScore);
+    if (e.gVersion) same(`${n}: G Version`, g.map((p) => p.version), e.gVersion);
+    if (e.gPrediction) near(`${n}: G Prediction`, g.map((p) => p.prediction), e.gPrediction);
+    if (e.traceReference) same(`${n}: reference of row ${e.traceRow}`, [g[e.traceRow].referenceScanId, g[e.traceRow].referenceTime], e.traceReference);
+    if (e.traceSlope) {
+      const k = calibrationOf("G", e.traceRow);
+      near(`${n}: slope of the version at row ${e.traceRow}`, k.slope, e.traceSlope);
+      near(`${n}: intercept of the version at row ${e.traceRow}`, k.intercept, e.traceIntercept);
+    }
+    if (e.traceMatchedTimes) {
+      const ids = calibrationOf("G", e.traceRow).assayIds;
+      same(`${n}: the version's assays`, ids, e.traceAssays);
+      same(`${n}: their matched scan times`, ids.map((id) => r.assays.find((a) => a.AssayID === id).matchedScanTime), e.traceMatchedTimes);
+    }
+    if (e.lAssays) same(`${n}: L at row ${e.traceRow} has no assays`, calibrationOf("L", e.traceRow).assayIds, e.lAssays);
+    if (e.firstEligible) {
+      same(`${n}: FirstEligibleRow of assay ${e.firstEligible[0]} (0-based)`, r.assays[e.firstEligible[0]].firstEligibleRow, e.firstEligible[1]);
+      same(`${n}: FirstScanTime of version 1`, r.calibrations.find((k) => k.analyte === "G" && k.version === 1)?.firstScanTime, e.version1Time);
+    }
+    if (e.sameRows) {
+      const short = await runOf(c, { X: e.shortX, scans: e.shortScans, assays: e.shortAssays });
+      const key = (rows) => JSON.stringify(rows.filter((p) => p.scanRow < e.sameRows));
+      check(`${n}: the first ${e.sameRows} predictions do not depend on later scans or values`, !short.error && key(r.predictions) === key(short.value.predictions), errorText(short));
+    }
+    if (e.traceVersions) {
+      const p = g[e.traceRow];
+      const versions = [...new Set(g.slice(p.windowStartRow, e.traceRow + 1).map((q) => q.version))];
+      same(`${n}: versions in the window of row ${e.traceRow}`, versions, e.traceVersions);
+      same(`${n}: assays of the version at row ${e.traceRow}`, calibrationOf("G", e.traceRow).assayIds, e.traceAssays);
+    }
+    if (e.contributors) {
+      const p = g[e.traceRow];
+      const rows = g.slice(p.windowStartRow, e.traceRow + 1);
+      same(`${n}: contributors of row ${e.traceRow}`, rows.map((q) => q.scanId), e.contributors);
+      if (e.contributorVersions) same(`${n}: their versions`, rows.map((q) => q.version), e.contributorVersions);
+      if (e.weights) {
+        near(`${n}: endpoint weights`, r.endpointWeights, e.weights);
+        near(`${n}: prediction = weights' raw`, p.prediction, [rows.reduce((s, q, k) => s + r.endpointWeights[k] * q.rawPrediction, 0), e.weightedPrediction]);
+      }
+      if (e.predictionIsRaw) check(`${n}: the restarted prediction is the raw one`, p.prediction === p.rawPrediction);
+    }
+    if (e.unscoredRow !== undefined) check(`${n}: row ${e.unscoredRow} is not scored ("${g[e.unscoredRow].status}") and has no prediction`, g[e.unscoredRow].status !== "scored" && Number.isNaN(g[e.unscoredRow].prediction));
+    if (e.assayStatus) same(`${n}: assay statuses`, r.assays.map((a) => a.status), e.assayStatus);
+    if (e.calibrationVersions) same(`${n}: calibration versions`, r.calibrations.map((k) => k.version), e.calibrationVersions);
+    if (e.updates !== undefined) same(`${n}: updates`, r.updates.length, e.updates);
+    if (e.traceMatchedIds) {
+      const ids = calibrationOf("G", e.traceRow).assayIds;
+      const rows = ids.map((id) => r.assays.find((a) => a.AssayID === id));
+      same(`${n}: matched scans`, rows.map((a) => a.matchedScanId), e.traceMatchedIds);
+      const hours = (d) => (d.getTime() - Date.parse(e.clock.dates)) / 3600000;
+      same(`${n}: sample times kept (Dates, hours)`, rows.map((a) => hours(a.SampleTime)), e.traceSampleHours);
+      same(`${n}: matched scan times (Dates, hours)`, rows.map((a) => hours(a.matchedScanTime)), e.traceMatchedHours);
+      same(`${n}: the third assay`, r.assays[2].status, e.assayStatus3);
+    }
+    if (e.gStatus3) {
+      same(`${n}: G statuses of rows 0-2`, g.slice(0, 3).map((p) => p.status), e.gStatus3);
+      check(`${n}: no reference before it`, g.slice(0, 2).every((p) => p.referenceScanId === null && p.referenceTime === null));
+      near(`${n}: RawPrediction of row 2`, g[2].rawPrediction, e.gRaw2);
+      check(`${n}: Prediction of row 5 NaN`, Number.isNaN(g[5].prediction));
+      same(`${n}: InvalidChannels of scan 5 (0-based)`, r.scans[5].invalidChannels, e.invalidChannels5);
+      same(`${n}: first assay`, r.assays[0].status, e.assayStatus1);
+    }
+    if (e.gValues) {
+      const values = (analyte) => calibrationOf(analyte, e.traceRow).assayIds.map((id) => r.assays.find((a) => a.AssayID === id && a.Analyte === analyte).Value);
+      same(`${n}: G assays' values`, values("G"), e.gValues);
+      same(`${n}: L assays' values`, values("L"), e.lValues);
+      same(`${n}: L calibration component (0-based)`, calibrationOf("L", e.traceRow).component, e.lComponent);
+    }
+    if (e.referenceTime0Missing) {
+      check(`${n}: scan 0 has no reference time`, r.scans[0].referenceTime === null);
+      same(`${n}: reference time of scan 1`, r.scans[1].referenceTime, e.referenceTime1);
+      check(`${n}: scans 1-7 scored`, r.scans.slice(1).every((s) => s.status === e.scanStatusFrom1));
+      same(`${n}: matched scan times`, r.assays.map((a) => a.matchedScanTime), e.matchedTimes);
+    }
+    if (e.lastUpdate) same(`${n}: last update`, [r.updates.at(-1).status, r.updates.at(-1).activeVersion], e.lastUpdate);
+    if (e.basis) same(`${n}: grid basis`, r.grid.basis, e.basis);
+    if (e.scores) near(`${n}: component scores`, r.componentScores, e.scores);
+    if (e.scanStatus3) {
+      same(`${n}: scan 3`, r.scans[3].status, e.scanStatus3);
+      near(`${n}: scores of scan 3`, r.componentScores[3], e.score3);
+    }
+    for (const bad of [e.error, ...(e.errors ?? [])].filter(Boolean)) {
+      const r2 = await runOf(c, { assays: bad.assays, scans: bad.scans, options: bad.options });
+      check(`${n}: raises ${bad.id}`, hasId(r2.error, bad.id), errorText(r2));
+    }
+  }
+  // The skipped LOESS windows are refused, not approximated.
+  const c = patworks.referenceRun.find((k) => k.name.startsWith("scoresAreExactWhenBandsSlopeBeyondTheCrop"));
+  const loess = await outcome(() => pw.replayReferenceRun(c.X, c.scans, c.library, c.initial, [], { ...c.options, spectralWindow: 3 }));
+  check("SpectralWindow 3 (smoothdata LOESS) is refused: UNSUPPORTED_OPTION", loess.error?.code === "UNSUPPORTED_OPTION", errorText(loess));
+  const even = await outcome(() => pw.replayReferenceRun(c.X, c.scans, c.library, c.initial, [], { predictionWindow: 2 }));
+  check("an even PredictionWindow: patworks:monitoring:RunWindow", hasId(even.error, "patworks:monitoring:RunWindow"), errorText(even));
+  const direct = await outcome(() => pw.replayReferenceRun(c.X, c.scans, c.library, c.initial, [], { ...c.options, spectralMethod: "direct", spectralWindow: 3 }));
+  check("direct with SpectralWindow 3: patworks:monitoring:RunPreprocessing", hasId(direct.error, "patworks:monitoring:RunPreprocessing"), errorText(direct));
+  const rank = await outcome(() => pw.replayReferenceRun(c.X, c.scans, [c.library[0], c.library[0]], c.initial, [], { ...c.options, spectralMethod: "direct" }));
+  check("a dependent library: patworks:regression:RankDeficientSpectra", hasId(rank.error, "patworks:regression:RankDeficientSpectra"), errorText(rank));
+  const rows = await outcome(() => pw.replayReferenceRun(c.X.slice(1), c.scans, c.library, c.initial, [], c.options));
+  check("one intensity row per scan: patworks:monitoring:RunScans", hasId(rows.error, "patworks:monitoring:RunScans"), errorText(rows));
+  const cols = await outcome(() => pw.replayReferenceRun(c.X, c.scans.map(({ ScanID }) => ({ ScanID })), c.library, c.initial, [], c.options));
+  check("scans without ScanTime: patworks:monitoring:RunColumns", hasId(cols.error, "patworks:monitoring:RunColumns"), errorText(cols));
+}
+
 console.log(`\n    worst |difference| vs PATworks: ${Object.entries(worst).map(([k, v]) => `${k} ${fmt(v)}`).join(", ")}`);
 console.log(`    skipped: ${patworks.skipped.map((s) => s.case).join("; ")}\n`);
 
@@ -814,6 +952,52 @@ check("CCA canonical correlations", worstDifference(fitted.cca.details.canonical
   check("NAS: one spectrum alone gives its signal (1e-13)", Math.abs(alone.signal[0] - r.signal[2]) <= 1e-13 && r.netSpectra === null);
   track("reference NAS", d);
 }
+// Reference run
+{
+  const R = reference.referenceRun;
+  const tol = R.tolerances;
+  for (const [method, want] of Object.entries(R.runs)) {
+    const r = await pw.replayReferenceRun(R.X, R.scans, R.library, R.initial, R.assays, { ...R.options, libraryVariables: R.variables, spectralMethod: method });
+    const ds = maxAbsDiff(r.componentScores.flat().map((v, k) => (Number.isNaN(v) && Number.isNaN(num(want.scores.flat()[k])) ? 0 : v)), want.scores.flat().map((v) => (v === null ? 0 : v)));
+    const nanSame = r.componentScores.flat().every((v, k) => Number.isNaN(v) === (want.scores.flat()[k] === null));
+    check(`replayReferenceRun ${method}: scores vs numpy.linalg.lstsq within ${tol.scores} (${fmt(ds)}), unscored rows NaN`, ds <= tol.scores && nanSame);
+    track("reference replayReferenceRun", ds);
+    check(`replayReferenceRun ${method}: scan statuses`, JSON.stringify(r.scans.map((s) => s.status)) === JSON.stringify(want.scanStatus));
+    check(
+      `replayReferenceRun ${method}: assay matches, first eligible scans and statuses`,
+      JSON.stringify(r.assays.map((a) => [a.matchedScanRow, a.firstEligibleRow, a.status])) === JSON.stringify(want.assayMatched.map((m, k) => [m, want.assayFirst[k], want.assayStatus[k]])),
+    );
+    R.initial.forEach((init, j) => {
+      const w = want.analytes[j];
+      const p = r.predictions.filter((q) => q.analyte === init.Analyte);
+      const cal = r.calibrations.filter((k) => k.analyte === init.Analyte);
+      const up = r.updates.filter((u) => u.analyte === init.Analyte);
+      check(
+        `replayReferenceRun ${method} ${init.Analyte}: versions, window starts, updates and the versions' assays`,
+        JSON.stringify(p.map((q) => q.version)) === JSON.stringify(w.version) &&
+          JSON.stringify(p.map((q) => q.windowStartRow)) === JSON.stringify(w.windowStart) &&
+          JSON.stringify(up.map((u) => [u.scanRow, u.eligibleCount, u.status, u.activeVersion])) === JSON.stringify(w.updates.map((u) => [u.row, u.eligible, u.status, u.activeVersion])) &&
+          JSON.stringify(cal.map((k) => [k.firstScanRow, k.assayIds])) === JSON.stringify(w.calibrations.map((k) => [k.firstRow, k.assayIds])),
+      );
+      const dc = Math.max(...cal.map((k, v) => Math.max(Math.abs(k.slope - w.calibrations[v].slope) / Math.max(1, Math.abs(w.calibrations[v].slope)), Math.abs(k.intercept - w.calibrations[v].intercept) / Math.max(1, Math.abs(w.calibrations[v].intercept)))));
+      check(`replayReferenceRun ${method} ${init.Analyte}: slopes and intercepts vs numpy.polyfit within ${tol.slope} relative (${fmt(dc)})`, dc <= tol.slope);
+      const dp = worstDifference([...p.map((q) => q.rawPrediction), ...p.map((q) => q.prediction)], [...w.raw.map(num), ...w.prediction.map(num)], tol.prediction);
+      check(`replayReferenceRun ${method} ${init.Analyte}: raw and trailing predictions within ${tol.prediction} (${fmt(dp)})`, dp !== Infinity);
+      track("reference replayReferenceRun", dp);
+    });
+  }
+  // The same run on a Date clock: the same numbers, times given back as Dates.
+  const base = Date.parse("2026-03-01T08:00:00Z");
+  const asDate = (t) => (t === null ? null : new Date(base + t * 60000));
+  const scans = R.scans.map((s) => ({ ...s, ScanTime: asDate(s.ScanTime) }));
+  const assays = R.assays.map((a) => ({ ...a, SampleTime: asDate(a.SampleTime), AvailableTime: asDate(a.AvailableTime) }));
+  const options = { ...R.options, libraryVariables: R.variables };
+  const a = await pw.replayReferenceRun(R.X, R.scans, R.library, R.initial, R.assays, options);
+  const b = await pw.replayReferenceRun(R.X, scans, R.library, R.initial, assays, options);
+  // Minutes become seconds: clock differences scale by 60, which can move a tie by a rounding; compare decisions and numbers.
+  const strip = (rows) => rows.map(({ scanTime, referenceTime, ...rest }) => rest);
+  check("replayReferenceRun on Dates (minutes): the same predictions; times given back as Dates", JSON.stringify(strip(a.predictions)) === JSON.stringify(strip(b.predictions)) && b.predictions[0].scanTime instanceof Date);
+}
 console.log(`\n    worst |difference| vs reference: ${Object.entries(worst).filter(([k]) => k.startsWith("reference")).map(([k, v]) => `${k.slice(10)} ${fmt(v)}`).join(", ")}\n`);
 
 // =============================================================== 3. API contract
@@ -895,6 +1079,17 @@ console.log("API contract");
   });
   await time("variogram of the 60 reference values (maxLag 30)", () => pw.variogram(Array.from(beer.y), { relative: false, maxLag: 30 }));
   void shiftedRows;
+  // The 60 beers as one run of intensities 10^-A, the reference the first
+  // beer, a library of three beers' differences from it, ten assays.
+  const rowsB = rows2(beer);
+  const intensity = rowsB.map((row) => row.map((a) => 10 ** -a));
+  const library = [5, 17, 33].map((k) => rowsB[k].map((a, j) => a - rowsB[0][j]));
+  const scans = rowsB.map((_, k) => ({ ScanID: `b${k}`, ScanTime: k }));
+  const assays = Array.from({ length: 10 }, (_, k) => ({ AssayID: `q${k}`, Analyte: "E", SampleTime: 5 * k + 1, AvailableTime: 5 * k + 3, Value: beer.y[5 * k + 1], Role: "calibration" }));
+  const replay = await time("replayReferenceRun of the 60 beers, 3-row library, 10 assays, predictionWindow 5", () =>
+    pw.replayReferenceRun(intensity, scans, library, [{ Analyte: "E", Component: 0, Slope: 1, Intercept: 0 }], assays, { minAssays: 3, predictionWindow: 5 }),
+  );
+  check(`beer replay: ${replay.calibrations.length - 1} refits, every scan scored`, replay.calibrations.length > 1 && replay.scans.every((s) => s.status === "scored"));
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

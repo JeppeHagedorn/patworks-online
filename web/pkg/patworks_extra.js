@@ -487,12 +487,147 @@ export function applyNetAnalyteSignal(x, rows, cols, coefficients, basis, k, bla
     }
 }
 
+/**
+ * `referenceScores`: intensities `x` (rows x cols), the library (k x
+ * width), the reference row; `variables` the library's input columns
+ * (0-based; empty = all), axes empty for none. Returns JSON { variables,
+ * basis, status (codes: 0 scored, 1 invalid intensity, 2 awaiting
+ * reference, 3 unresolved component score), statusLabel, invalidChannels,
+ * scores (rows) }.
+ * @param {Float64Array} x
+ * @param {number} rows
+ * @param {number} cols
+ * @param {Float64Array} library
+ * @param {number} k
+ * @param {number} width
+ * @param {number} reference
+ * @param {Float64Array} variables
+ * @param {Float64Array} scan_axis
+ * @param {Float64Array} library_axis
+ * @param {boolean} centered_gradient
+ * @param {number} window
+ * @returns {string}
+ */
+export function referenceRunScores(x, rows, cols, library, k, width, reference, variables, scan_axis, library_axis, centered_gradient, window) {
+    let deferred7_0;
+    let deferred7_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(library, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(variables, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passArrayF64ToWasm0(scan_axis, wasm.__wbindgen_export_1);
+        const len3 = WASM_VECTOR_LEN;
+        const ptr4 = passArrayF64ToWasm0(library_axis, wasm.__wbindgen_export_1);
+        const len4 = WASM_VECTOR_LEN;
+        wasm.referenceRunScores(retptr, ptr0, len0, rows, cols, ptr1, len1, k, width, reference, ptr2, len2, ptr3, len3, ptr4, len4, centered_gradient, window);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr6 = r0;
+        var len6 = r1;
+        if (r3) {
+            ptr6 = 0; len6 = 0;
+            throw takeObject(r2);
+        }
+        deferred7_0 = ptr6;
+        deferred7_1 = len6;
+        return getStringFromWasm0(ptr6, len6);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export_0(deferred7_0, deferred7_1, 1);
+    }
+}
+
 function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }
+/**
+ * `matchAssays` and `replayAnalyte` for every analyte. Scans: `status`
+ * codes (as referenceRunScores returns them), `scores` (n x k, NaN where
+ * unscored), `clock` (strictly increasing). Analytes: 0-based component,
+ * slope, intercept. Assays: analyte index, sample and available times on
+ * the clock (NaN: unknown availability), value (NaN: missing), evaluation
+ * (1) or calibration (0), anchor (-1: none, -2: an unknown scan, else its
+ * row), and the rank of the AssayID. Returns JSON { weights, assays
+ * (matches), analytes: [{ calibrations, updates, version, raw, prediction,
+ * windowStart, status }] }.
+ * @param {Float64Array} status
+ * @param {Float64Array} scores
+ * @param {number} k
+ * @param {Float64Array} clock
+ * @param {Float64Array} component
+ * @param {Float64Array} slope
+ * @param {Float64Array} intercept
+ * @param {Float64Array} analyte
+ * @param {Float64Array} sample
+ * @param {Float64Array} available
+ * @param {Float64Array} value
+ * @param {Uint8Array} evaluation
+ * @param {Float64Array} anchor
+ * @param {Float64Array} id_rank
+ * @param {number} min_assays
+ * @param {number} prediction_window
+ * @returns {string}
+ */
+export function referenceRunReplay(status, scores, k, clock, component, slope, intercept, analyte, sample, available, value, evaluation, anchor, id_rank, min_assays, prediction_window) {
+    let deferred15_0;
+    let deferred15_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(status, wasm.__wbindgen_export_1);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(scores, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(clock, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passArrayF64ToWasm0(component, wasm.__wbindgen_export_1);
+        const len3 = WASM_VECTOR_LEN;
+        const ptr4 = passArrayF64ToWasm0(slope, wasm.__wbindgen_export_1);
+        const len4 = WASM_VECTOR_LEN;
+        const ptr5 = passArrayF64ToWasm0(intercept, wasm.__wbindgen_export_1);
+        const len5 = WASM_VECTOR_LEN;
+        const ptr6 = passArrayF64ToWasm0(analyte, wasm.__wbindgen_export_1);
+        const len6 = WASM_VECTOR_LEN;
+        const ptr7 = passArrayF64ToWasm0(sample, wasm.__wbindgen_export_1);
+        const len7 = WASM_VECTOR_LEN;
+        const ptr8 = passArrayF64ToWasm0(available, wasm.__wbindgen_export_1);
+        const len8 = WASM_VECTOR_LEN;
+        const ptr9 = passArrayF64ToWasm0(value, wasm.__wbindgen_export_1);
+        const len9 = WASM_VECTOR_LEN;
+        const ptr10 = passArray8ToWasm0(evaluation, wasm.__wbindgen_export_1);
+        const len10 = WASM_VECTOR_LEN;
+        const ptr11 = passArrayF64ToWasm0(anchor, wasm.__wbindgen_export_1);
+        const len11 = WASM_VECTOR_LEN;
+        const ptr12 = passArrayF64ToWasm0(id_rank, wasm.__wbindgen_export_1);
+        const len12 = WASM_VECTOR_LEN;
+        wasm.referenceRunReplay(retptr, ptr0, len0, ptr1, len1, k, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10, ptr11, len11, ptr12, len12, min_assays, prediction_window);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr14 = r0;
+        var len14 = r1;
+        if (r3) {
+            ptr14 = 0; len14 = 0;
+            throw takeObject(r2);
+        }
+        deferred15_0 = ptr14;
+        deferred15_1 = len14;
+        return getStringFromWasm0(ptr14, len14);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export_0(deferred15_0, deferred15_1, 1);
+    }
+}
+
 /**
  * `patworks.monitoring.alignMeasurements` on the internal time axis.
  * `text` is JSON with scanRun, scanId, sampleRun, sampleId and, when

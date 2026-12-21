@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1080 kB (387 kB gzipped) and 239 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, registration, the variogram, kernel test and NAS). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; at opt-level "s", the wave-7 adaptation group (TOP, DOP, CCA, LSS, registration, variogram, kernel test, NAS) 105 kB, 37 kB gzipped.) |
+| How big is it? | The page starts with 562 kB of WebAssembly (211 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 1117 kB (399 kB gzipped) and 246 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, interval searches, transfer, the monitoring models, sample selection, regression statistics, registration, the variogram, kernel test, NAS and the reference-run replay). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB; at opt-level "s", the wave-7 adaptation group (TOP, DOP, CCA, LSS, registration, variogram, kernel test, NAS, reference-run replay) 142 kB, 50 kB gzipped.) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1611,11 +1611,12 @@ Ports of `patworks.adaptation.TransferOrthogonalProjection`,
 `DynamicOrthogonalProjection`, `CanonicalCorrelationTransfer`,
 `LoadingSpaceStandardization`, `SpectralRegistration`,
 `PiecewiseSpectralRegistration`, `MetadataFunctionTransformer` and
-`checkMetadataFunction`; `patworks.monitoring.variogram` and
-`kernelTwoSampleTest`; `patworks.detection.fitNetAnalyteSignal` and
-`applyNetAnalyteSignal` (Rust: `transfer_projection`, `lss`,
-`registration`, `variogram`, `kernel_two_sample`, `net_analyte`; the
-metadata functions are JavaScript). All are in the extras module.
+`checkMetadataFunction`; `patworks.monitoring.variogram`,
+`kernelTwoSampleTest` and `replayReferenceRun`;
+`patworks.detection.fitNetAnalyteSignal` and `applyNetAnalyteSignal` (Rust:
+`transfer_projection`, `lss`, `registration`, `variogram`,
+`kernel_two_sample`, `net_analyte`, `reference_run`; the metadata functions
+are JavaScript). All are in the extras module.
 
 ```js
 // Transfer by orthogonal projection: remove the instrument directions from
@@ -1644,6 +1645,10 @@ const k = await pw.kernelTwoSampleTest(oldSpectra, newSpectra, { numPermutations
 const nas = await pw.fitNetAnalyteSignal(references, blanks, { evaluationBlanks });
 const s = await pw.applyNetAnalyteSignal(nas, newSpectra);               // signal, signalToError
 const step = pw.metadataFunction({ func: (x, m) => pw.scaleByFactor(x, m.dilution), metadataFields: "dilution" });
+// What could a reference-scan calibration have predicted at each scan of a run?
+const run = await pw.replayReferenceRun(intensities, scans, library, initial, assays, { minAssays: 4, predictionWindow: 1 });
+run.predictions;   // one row per scan and analyte: version, componentScore, rawPrediction, prediction, status
+run.calibrations;  // one row per calibration version: firstScanRow, slope, intercept, assayIds
 ```
 
 - **TOP, DOP and CCA** are transfer methods like DS, PDS and SST (above):
@@ -1705,26 +1710,48 @@ const step = pw.metadataFunction({ func: (x, m) => pw.scaleByFactor(x, m.dilutio
   and checked at fit without calling it; nothing is evaluated from text.
   `checkMetadataFunction` runs it once and checks the result
   (`OUTPUT_CONTRACT`).
+- **`replayReferenceRun`**: each scan's differential absorbance
+  −log10(X / reference) on the library channels (`libraryVariables`,
+  checked against `scanAxis` / `libraryAxis` when given), scored by
+  unconstrained least squares on the library (PATworks' CLS
+  `Algorithm="ls"` projector, refused below full rank); with
+  `spectralMethod: "centered-gradient"` library and scans are centred,
+  differentiated along the channel positions and centred again. Each
+  analyte's prediction is slope · score + intercept; calibration assays
+  refit both (`minAssays`, at least 2) from the first scan after their
+  matched scan (`anchorScanId`, else the last scan at or before
+  `sampleTime`) and their `availableTime`; evaluation assays, missing
+  results and unknown availability never do; `predictionWindow` (odd) gives
+  the end point of a line through the trailing raw predictions after the
+  first refit. Tables are lists of row objects or objects of columns (names
+  ignore case), times numbers or Dates; the result's tables are lists of
+  rows with PATworks' statuses ("awaiting reference", "invalid intensity",
+  "too few assays", "indistinguishable anchor scores", …).
 
 Errors carry PATworks' identifiers in `details.id` (codes: `TooManyComponents`
 is `COMPONENTS_UNAVAILABLE`, `MissingTemperature` `MISSING_TEMPERATURE`,
 `IncompleteDesign` `INVALID_DESIGN`, `UnresolvedAnchor` `UNRESOLVED_ANCHOR`,
-`KernelMemory` `TOO_LARGE`, `UnresolvedNAS` `UNRESOLVED_NAS`).
+`KernelMemory` `TOO_LARGE`, `UnresolvedNAS` `UNRESOLVED_NAS`, `RunClock`
+`INVALID_TIME`, `RunID` `INVALID_LABELS`, `RunGrid` `AXIS_MISMATCH`).
 
 Checked (`cargo test` `tests/adaptation_reference.rs`,
-`tools/check_adaptation.mjs` through the WebAssembly modules, 299 checks):
-51 hand cases of PATworks' tests (`AdvancedTransferTest`,
-`AuditModelFixesTest`, `AxisAndBugFixesTest`,
+`tests/reference_run_reference.rs`, `tools/check_adaptation.mjs` through
+the WebAssembly modules, 383 checks): 68 hand cases of PATworks' tests
+(`AdvancedTransferTest`, `AuditModelFixesTest`, `AxisAndBugFixesTest`,
 `LoadingSpaceStandardizationTest`, `RegistrationHandoffExpansionTest`,
 `PiecewiseRegistrationTest`, `KernelTwoSampleTest`, `VariogramTest`,
-`NetAnalyteSignalTest`, `AdaptationTest`) and the 13 chemotools cases of
+`NetAnalyteSignalTest`, `ReferenceRunTest`, `AdaptationTest`) and the 13 chemotools cases of
 `metadata_validation_reference.json`, transcribed by
 `tools/extract_adaptation_fixtures.py` (which quotes the MATLAB lines), at
 the tests' tolerances and with their error ids: worst differences 1.4·10⁻¹⁴
 (transfer, AbsTol 10⁻¹⁰), 6.7·10⁻¹⁶ (LSS, 10⁻¹⁰ to 10⁻¹²; spectra at the
 reference temperature returned bit for bit), shifts and displacements within
 the tests' 0.012 axis units, 2.2·10⁻¹⁶ (kernel), 1.8·10⁻¹⁵ (variogram),
-2.2·10⁻¹⁶ (NAS). The assertions of the tests whose data come from MATLAB's
+2.2·10⁻¹⁶ (NAS), 3.6·10⁻¹⁵ (reference run, AbsTol 10⁻¹² to 10⁻¹⁵; versions,
+statuses, matched scans and the windows' contributors exactly). The
+reference-run assertions on `traceRunPrediction` (not in this group) are
+checked on the replay's own rows; the cases with `SpectralWindow` 3 and 9
+are not (LOESS not ported) and check that it is refused. The assertions of the tests whose data come from MATLAB's
 `randn` (`AdvancedTransferTest`'s paired instruments) are checked on the same
 construction drawn by NumPy: projections idempotent and orthogonal, the
 Eckart–Young residual, DOP's kernel averages and Silverman width, and each
@@ -1732,24 +1759,32 @@ method at least halving the spectral difference and the RMSEP. Against an
 independent NumPy/SciPy reference (`tools/make_adaptation_reference.py`:
 TOP, DOP and CCA by other formulas, LSS by `lstsq` and `polyfit` on drifting
 bands, registration by SciPy's bounded Brent and `find_peaks`, the variogram
-by nested quadrature, MMD² by `cdist`, NAS by the pinv projector): worst
-9.2·10⁻¹⁵ (transfer, tolerance 10⁻⁹), 1.1·10⁻¹⁵ (LSS), 2.9·10⁻¹² (registration
-shifts, tolerance 10⁻⁴), 3.5·10⁻¹⁸ (variogram), 2.4·10⁻¹⁵ (kernel, the same
-p-values) and 2.8·10⁻¹⁶ (NAS). On beer (40 + 20 spectra of 926 variables,
+by nested quadrature, MMD² by `cdist`, NAS by the pinv projector, the
+reference run by `lstsq`, `polyfit` and MATLAB's `gradient` as its help
+defines it on 30 scans with 22 assays of every status): worst 9.2·10⁻¹⁵
+(transfer, tolerance 10⁻⁹), 1.1·10⁻¹⁵ (LSS), 2.9·10⁻¹² (registration shifts,
+tolerance 10⁻⁴), 3.5·10⁻¹⁸ (variogram), 2.4·10⁻¹⁵ (kernel, the same
+p-values), 2.8·10⁻¹⁶ (NAS) and 2.1·10⁻¹⁴ (reference-run predictions,
+tolerance 10⁻⁹; scores 1.6·10⁻¹⁵, tolerance 10⁻¹²). On beer (40 + 20 spectra of 926 variables,
 Node on a shared VM): the kernel test of calibration against test beers with
 999 permutations takes about 15 ms (p > 0.01: one population), registering
-the 60 beers with `maxShift` 4 about 70 ms. At the glucose study's shape
+the 60 beers with `maxShift` 4 about 70 ms, replaying them as one run of
+intensities with three library rows and ten assays about 5 ms. At the
+glucose study's shape
 (786 × 2729, synthetic): the kernel test of two halves with 199 permutations
 about 4 s (the 786 × 786 distances), registering all 786 spectra about 3 s,
-TOP or CCA from 30 standards and transforming the 786 under 0.6 s. The group
-adds about 105 kB to the extras module (37 kB gzipped) and 38 kB to its
-bindings.
+TOP or CCA from 30 standards and transforming the 786 under 0.6 s, replaying
+786 scans of 2729 channels with five library rows and 60 assays about
+0.15 s. The group adds about 142 kB to the extras module (50 kB gzipped) and
+45 kB to its bindings.
 
-Not ported from this group: `replayReferenceRun` (its library fit is
-`regression.CLS`, ported in another branch, and its `centered-gradient`
-method uses MATLAB's `smoothdata` LOESS) and `applyTargetDetection` /
-`scoreTargetTiles` (they apply a model of `iterativeTargetDetection`, which
-is not planned for the browser).
+Not ported from this group: `replayReferenceRun`'s `SpectralWindow` above 1
+(MATLAB's `smoothdata` LOESS, whose window weights and end handling are not
+published: refused with `UNSUPPORTED_OPTION`), its `LibraryModel` (a CLS
+object; the CLS class is another branch's) and `traceRunPrediction` (not in
+this group); `applyTargetDetection` / `scoreTargetTiles` (they apply a model
+of `iterativeTargetDetection`, which is not planned for the browser, and
+need its NNLS `mixtureBlock`).
 <!-- end of wave 7: adaptation group -->
 
 ## Monitoring view
@@ -3306,6 +3341,7 @@ node tools/check_glucose.mjs
 | `variogram` | `monitoring.variogram` | Every option and output, one series per column. JS: `pw.variogram()`. |
 | `kernel_two_sample` | `monitoring.kernelTwoSampleTest` | MMD², bandwidth rules, specimen means, memory limit, permutation p-value (own subset draws). JS: `pw.kernelTwoSampleTest()`. |
 | `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunction`, `pw.checkMetadataFunction`). |
+| `reference_run` | `monitoring.replayReferenceRun`, `+internal/referenceScores.m` | Differential absorbance, the CLS least-squares projector, centred gradient (no LOESS), assay matching and eligibility, calibration versions, trailing end-point weights. JS: `pw.replayReferenceRun()` (tables and IDs in JavaScript). |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -3664,6 +3700,13 @@ identifiers. Indices and fold numbers are 0-based.
 - **Metadata functions** are JavaScript functions; PATworks' `nargin` is the
   function's `length` (0, a rest parameter only, counts as variadic). They
   receive a dataset (or `{ X, rows, cols }`) copy, not a MATLAB matrix.
+- **replayReferenceRun** takes 0-based `component`, `libraryVariables`,
+  rows and channels (PATworks: 1-based), lists of rows instead of tables,
+  numbers or Dates instead of numbers, durations or datetimes, and null
+  where PATworks has NaN, NaT or missing. Numeric identifiers are written
+  with `%.17g` (also an assay's `Analyte`, which PATworks converts with
+  `string`). `SpectralWindow` above 1 is refused, `LibraryModel` is not
+  returned, and the reference-scan error lists 0-based channels.
 <!-- end of wave 7: adaptation group -->
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript

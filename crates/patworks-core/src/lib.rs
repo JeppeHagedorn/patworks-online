@@ -51,6 +51,7 @@
 //! | [`variogram`](mod@variogram) | `monitoring.variogram`                     |
 //! | [`kernel_two_sample`] | `monitoring.kernelTwoSampleTest`                  |
 //! | [`net_analyte`] | `detection.{fitNetAnalyteSignal,applyNetAnalyteSignal}`   |
+//! | [`reference_run`] | `monitoring.replayReferenceRun`, `monitoring.internal.referenceScores` |
 
 pub mod align;
 pub mod banded;
@@ -90,6 +91,7 @@ pub mod pls2;
 pub mod plsda;
 pub mod plsda_search;
 pub mod preprocess;
+pub mod reference_run;
 pub mod registration;
 pub mod regression_statistics;
 pub mod sample_diagnostics;

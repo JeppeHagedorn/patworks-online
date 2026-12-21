@@ -3126,11 +3126,11 @@ export const addOffset = referenceHelper("addOffset", "offset", (x, o) => x + o)
 // DynamicOrthogonalProjection, CanonicalCorrelationTransfer,
 // LoadingSpaceStandardization, SpectralRegistration,
 // PiecewiseSpectralRegistration, MetadataFunctionTransformer and
-// checkMetadataFunction; patworks.monitoring's variogram and
-// kernelTwoSampleTest; patworks.detection's fitNetAnalyteSignal and
-// applyNetAnalyteSignal (Rust: transfer_projection, lss, registration,
-// variogram, kernel_two_sample, net_analyte; JavaScript only for the
-// metadata functions).
+// checkMetadataFunction; patworks.monitoring's variogram,
+// kernelTwoSampleTest and replayReferenceRun; patworks.detection's
+// fitNetAnalyteSignal and applyNetAnalyteSignal (Rust: transfer_projection,
+// lss, registration, variogram, kernel_two_sample, net_analyte,
+// reference_run; JavaScript only for the metadata functions).
 //
 // TOP, DOP and CCA are transfer methods of the section above: templates with
 // fit({ primary, secondary }), and fitted transfers with transform, map,
@@ -4233,6 +4233,290 @@ export function applyNetAnalyteSignal(...args) {
       signalToErrorStatus: model.signalToErrorStatus,
       netSpectra: r.netSpectra ?? null,
       ids: s.ids ? s.ids.slice() : null,
+    };
+  };
+  return viaExtras(run, this, args);
+}
+
+// ------------------------------------------------------- replayReferenceRun
+
+Object.assign(ADAPTATION_CODES, {
+  "patworks:monitoring:RunScans": "SHAPE_MISMATCH",
+  "patworks:monitoring:RunWindow": "INVALID_OPTION",
+  "patworks:monitoring:RunColumns": "INVALID_OPTION",
+  "patworks:monitoring:RunID": "INVALID_LABELS",
+  "patworks:monitoring:RunClock": "INVALID_TIME",
+  "patworks:monitoring:RunReference": "INVALID_REFERENCE",
+  "patworks:monitoring:RunGrid": "AXIS_MISMATCH",
+  "patworks:monitoring:RunPreprocessing": "INVALID_OPTION",
+  "patworks:monitoring:RunAssays": "INVALID_OPTION",
+  "patworks:regression:RankDeficientSpectra": "RANK_DEFICIENT",
+  "patworks:online:LoessSmoothing": "UNSUPPORTED_OPTION",
+  "MATLAB:svd:matrixWithNaNInf": "NON_FINITE",
+  "MATLAB:notLessEqual": "INVALID_OPTION",
+  "MATLAB:expectedFinite": "NON_FINITE",
+  "MATLAB:expectedNonempty": "INVALID_OPTION",
+  "MATLAB:invalidType": "INVALID_OPTION",
+  "MATLAB:incorrectNumel": "SHAPE_MISMATCH",
+});
+
+const REFERENCE_RUN_DEFAULTS = { referenceScanId: null, minAssays: 4, predictionWindow: 1, libraryVariables: null, scanAxis: null, libraryAxis: null, spectralMethod: "direct", spectralWindow: 1 };
+
+/** A table as named columns (a list of row objects or an object of columns); names ignore case. */
+function runTable(table, label) {
+  const shape = () => adaptationFail("patworks:monitoring:RunColumns", `The ${label} table must be a list of row objects or an object of columns (arrays).`);
+  let columns;
+  let rows;
+  if (Array.isArray(table)) {
+    const names = [];
+    for (const row of table) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw shape();
+      for (const key of Object.keys(row)) if (!names.includes(key)) names.push(key);
+    }
+    columns = Object.fromEntries(names.map((name) => [name, table.map((row) => row[name])]));
+    rows = table.length;
+  } else if (table && typeof table === "object" && !ArrayBuffer.isView(table) && !(table instanceof Dataset)) {
+    columns = { ...table };
+    const values = Object.values(columns);
+    if (values.some((v) => !Array.isArray(v) && !ArrayBuffer.isView(v))) throw shape();
+    if (new Set(values.map((v) => v.length)).size > 1) throw adaptationFail("patworks:monitoring:RunColumns", `Every column of the ${label} table needs one value per row.`);
+    rows = values[0]?.length ?? 0;
+  } else {
+    throw shape();
+  }
+  const names = Object.keys(columns);
+  const twice = names.find((n, k) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) !== k);
+  if (twice !== undefined) throw adaptationFail("patworks:monitoring:RunColumns", `The ${label} table has two columns named ${shown(twice)} (column names ignore case).`);
+  const find = (name) => names.find((key) => key.toLowerCase() === name.toLowerCase());
+  const record = (i) => Object.fromEntries(names.map((k) => [k, columns[k][i]]));
+  return { rows, width: names.length, find, record, get: (name) => Array.from(columns[find(name)] ?? []) };
+}
+
+function requireRunColumns(t, names, label) {
+  const absent = names.filter((name) => !t.find(name));
+  if (absent.length) throw adaptationFail("patworks:monitoring:RunColumns", `Missing table columns: ${absent.join(", ")} (the ${label} table).`);
+}
+
+/** Identifiers as text (strings, or finite numbers as %.17g), present and, with `unique`, distinct. */
+function runIds(values, name, unique = true) {
+  const text = values.map((v) => {
+    if (typeof v === "string") return v;
+    if (typeof v === "number" && Number.isFinite(v)) return formatG(v, 17);
+    throw adaptationFail("patworks:monitoring:RunID", `${name} must hold text or finite numbers, one per row; got ${shown(v)}.`);
+  });
+  if (text.some((t) => t.trim() === "") || (unique && new Set(text).size !== text.length)) throw adaptationFail("patworks:monitoring:RunID", `${name} must be present and unique.`);
+  return text;
+}
+
+/**
+ * Replay what a reference-scan calibration could have predicted during one
+ * run (patworks.monitoring.replayReferenceRun). Each scan of `intensity`
+ * (a dataset, { X, rows, cols } or a list of rows; one row per scan)
+ * becomes differential absorbance -log10(X / reference) on the library
+ * channels, the `library` (one row per component, or a list of numbers for
+ * one; a CLS library fitted by unconstrained least squares) gives its
+ * component scores, and each analyte's prediction is slope * score +
+ * intercept. Calibration assays
+ * refit slope and intercept from the first scan after both their matched
+ * scan and their availability; evaluation assays never do.
+ *
+ * Tables are lists of row objects or objects of columns (names ignore
+ * case): `scans` { scanId, scanTime } (times strictly increasing: numbers on
+ * one clock, or Dates), `initial` { analyte, component (0-based library
+ * row), slope, intercept }, `assays` { assayId, analyte, sampleTime,
+ * availableTime, value, role ("calibration" or "evaluation"), optional
+ * anchorScanId } ([] for none; null times or values are missing). Options
+ * { referenceScanId: null (the first scan), minAssays: 4, predictionWindow:
+ * 1 (odd), libraryVariables: null (0-based input columns; null = all),
+ * scanAxis, libraryAxis (both or neither), spectralMethod: "direct" or
+ * "centered-gradient", spectralWindow: 1 (PATworks' LOESS smoothing above 1
+ * is not ported) }.
+ *
+ * Returns { predictions, calibrations, updates, assays, scans (lists of row
+ * objects; rows and channels 0-based, null where PATworks has NaN), reference,
+ * referenceIntensity, componentScores, grid, initial, minAssays,
+ * endpointWeights }.
+ */
+export function replayReferenceRun(...args) {
+  const run = async (intensity, scans, library, initial, assays, options = {}) => {
+    const what = "replayReferenceRun()";
+    const o = adaptationOptions(what, options, REFERENCE_RUN_DEFAULTS);
+    const x = spectraOf(intensity, "intensity");
+    const st = runTable(scans, "scans");
+    if (x.rows !== st.rows) throw adaptationFail("patworks:monitoring:RunScans", `Provide one full intensity row per scan (${x.rows} rows, ${st.rows} scans).`);
+    requireWhole(what, "predictionWindow", o.predictionWindow, 1);
+    if (o.predictionWindow % 2 !== 1) throw adaptationFail("patworks:monitoring:RunWindow", "PredictionWindow must be an odd number of scans.");
+    requireWhole(what, "minAssays", o.minAssays, 2);
+    requireWhole(what, "spectralWindow", o.spectralWindow, 1);
+    if (!["direct", "centered-gradient"].includes(o.spectralMethod)) throw adaptationFail("MATLAB:validators:mustBeMember", `spectralMethod of ${what} must be "direct" or "centered-gradient"; got ${shown(o.spectralMethod)}.`);
+    // A flat list of numbers is one library row (MATLAB's S = exp(...) row vector).
+    const flatLibrary = (Array.isArray(library) || (ArrayBuffer.isView(library) && !(library instanceof DataView))) && Array.from(library).every((v) => typeof v === "number");
+    const lib = spectraOf(flatLibrary ? [Array.from(library)] : library, "library");
+    requireRunColumns(st, ["ScanID", "ScanTime"], "scans");
+    const scanIds = runIds(st.get("ScanID"), "ScanID");
+    // The clock: numbers, or Dates (seconds from the first scan).
+    const scanTimes = st.get("ScanTime");
+    const dates = scanTimes[0] instanceof Date;
+    if (!scanTimes.length || scanTimes[0] === null || scanTimes[0] === undefined || (!dates && typeof scanTimes[0] !== "number") || Number.isNaN(dates ? scanTimes[0].getTime() : scanTimes[0])) {
+      throw adaptationFail("patworks:monitoring:RunClock", "Supply a nonempty column of scan times.");
+    }
+    const origin = dates ? scanTimes[0].getTime() : scanTimes[0];
+    const onClock = (values, name) =>
+      values.map((t) => {
+        if (t === null || t === undefined) return NaN;
+        if (dates ? !(t instanceof Date) : typeof t !== "number") throw adaptationFail("patworks:monitoring:RunClock", `Use compatible numeric or Date clocks throughout (${name}).`);
+        const v = dates ? (t.getTime() - origin) / 1000 : t - origin;
+        if (v === Infinity || v === -Infinity) throw adaptationFail("patworks:monitoring:RunClock", "Times must be finite or missing.");
+        return v;
+      });
+    const clock = onClock(scanTimes, "ScanTime");
+    if (clock.some((v, i) => !Number.isFinite(v) || (i > 0 && !(v > clock[i - 1])))) throw adaptationFail("patworks:monitoring:RunClock", "Scan times must be finite and strictly increasing within a run.");
+    let ref = 0;
+    if (o.referenceScanId !== null) {
+      const [id] = runIds([o.referenceScanId], "ReferenceScanID");
+      ref = scanIds.indexOf(id);
+      if (ref < 0) throw adaptationFail("patworks:monitoring:RunReference", "Unknown reference scan ID.");
+    }
+    // initial: one row per analyte.
+    const it = runTable(initial, "initial");
+    requireRunColumns(it, ["Analyte", "Component", "Slope", "Intercept"], "initial");
+    const analytes = runIds(it.get("Analyte"), "Analyte");
+    const component = it.get("Component");
+    if (!component.every((c) => Number.isInteger(c) && c >= 0 && c < lib.rows)) throw adaptationFail("MATLAB:notLessEqual", `Component must name a library row (0-based, below ${lib.rows}); got ${shown(component)}.`);
+    const slope = it.get("Slope");
+    const intercept = it.get("Intercept");
+    if (![...slope, ...intercept].every((v) => typeof v === "number" && Number.isFinite(v))) throw adaptationFail("MATLAB:expectedFinite", "Slope and Intercept must be finite numbers.");
+    const list = (v, name) => {
+      if (v === null) return new Float64Array(0);
+      if ((!Array.isArray(v) && !ArrayBuffer.isView(v)) || !Array.from(v).every((e) => typeof e === "number")) throw adaptationFail("MATLAB:invalidType", `${name} of ${what} must be null or a list of numbers.`);
+      return Float64Array.from(v);
+    };
+    const variables = list(o.libraryVariables, "libraryVariables");
+    if (!variables.every((v) => Number.isInteger(v) && v >= 0 && v < x.cols)) throw adaptationFail("MATLAB:notLessEqual", `libraryVariables must be 0-based input columns below ${x.cols}.`);
+    const scanAxis = list(o.scanAxis, "scanAxis");
+    const libraryAxis = list(o.libraryAxis, "libraryAxis");
+    if (o.libraryVariables !== null && !variables.length) throw adaptationFail("MATLAB:expectedNonempty", "libraryVariables must not be empty (null for all input columns).");
+    const scored = JSON.parse(
+      adaptationCall(() => xengine().referenceRunScores(x.X, x.rows, x.cols, lib.X, lib.rows, lib.cols, ref, variables, scanAxis, libraryAxis, o.spectralMethod === "centered-gradient", o.spectralWindow), "MONITORING_FAILED"),
+    );
+    // Assays ([] or {} for none).
+    const at = runTable(assays, "assays");
+    const none = at.width === 0;
+    if (!none) requireRunColumns(at, ["AssayID", "Analyte", "SampleTime", "AvailableTime", "Value", "Role"], "assays");
+    const m = none ? 0 : at.rows;
+    const assayIds = m ? runIds(at.get("AssayID"), "AssayID", false) : [];
+    const assayAnalyte = m ? at.get("Analyte").map((v) => (typeof v === "number" && Number.isFinite(v) ? formatG(v, 17) : v)) : [];
+    const roles = m ? at.get("Role") : [];
+    if (assayAnalyte.some((v) => !analytes.includes(v)) || roles.some((r) => r !== "calibration" && r !== "evaluation")) {
+      throw adaptationFail("patworks:monitoring:RunAssays", "Assays require a configured analyte and calibration or evaluation role.");
+    }
+    if (new Set(assayIds.map((id, i) => JSON.stringify([assayAnalyte[i], id]))).size !== m) throw adaptationFail("patworks:monitoring:RunID", "AssayID must be present and unique within its analyte.");
+    const values = m ? at.get("Value") : [];
+    if (!values.every((v) => v === null || typeof v === "number")) throw adaptationFail("MATLAB:invalidType", "Value must be a column of numbers (null for a missing result).");
+    const sample = m ? onClock(at.get("SampleTime"), "SampleTime") : [];
+    const available = m ? onClock(at.get("AvailableTime"), "AvailableTime") : [];
+    const anchors = m && at.find("AnchorScanID")
+      ? at.get("AnchorScanID").map((v) => {
+          if (v === null || v === undefined || (typeof v === "number" && Number.isNaN(v)) || (typeof v === "string" && v.trim() === "")) return -1;
+          const [id] = runIds([v], "AnchorScanID");
+          const row = scanIds.indexOf(id);
+          return row < 0 ? -2 : row;
+        })
+      : Array(m).fill(-1);
+    const order = assayIds.map((_, i) => i).sort((a, b) => (assayIds[a] < assayIds[b] ? -1 : assayIds[a] > assayIds[b] ? 1 : 0));
+    const rank = new Float64Array(m);
+    order.forEach((i, r) => {
+      rank[i] = r > 0 && assayIds[order[r - 1]] === assayIds[i] ? rank[order[r - 1]] : r;
+    });
+    const k = lib.rows;
+    const scores = Float64Array.from(scored.scores.flat(), nanOf);
+    const replay = JSON.parse(
+      adaptationCall(
+        () =>
+          xengine().referenceRunReplay(
+            Float64Array.from(scored.status),
+            scores,
+            k,
+            Float64Array.from(clock),
+            Float64Array.from(component),
+            Float64Array.from(slope),
+            Float64Array.from(intercept),
+            Float64Array.from(assayAnalyte, (a) => analytes.indexOf(a)),
+            Float64Array.from(sample),
+            Float64Array.from(available),
+            Float64Array.from(values, nanOf),
+            Uint8Array.from(roles, (r) => (r === "evaluation" ? 1 : 0)),
+            Float64Array.from(anchors),
+            rank,
+            o.minAssays,
+            o.predictionWindow,
+          ),
+        "MONITORING_FAILED",
+      ),
+    );
+    const before = (i) => i < ref;
+    const scanRows = scanIds.map((id, i) => ({
+      scanId: id,
+      scanTime: scanTimes[i],
+      invalidChannels: scored.invalidChannels[i],
+      status: scored.statusLabel[i],
+      referenceScanId: before(i) ? null : scanIds[ref],
+      referenceTime: before(i) ? null : scanTimes[ref],
+    }));
+    const predictions = [];
+    const calibrations = [];
+    const updates = [];
+    replay.analytes.forEach((r, j) => {
+      for (let i = 0; i < x.rows; i++) {
+        predictions.push({
+          scanRow: i,
+          scanId: scanIds[i],
+          scanTime: scanTimes[i],
+          analyte: analytes[j],
+          referenceScanId: scanRows[i].referenceScanId,
+          referenceTime: scanRows[i].referenceTime,
+          version: r.version[i],
+          componentScore: scores[i * k + component[j]],
+          rawPrediction: nanOf(r.raw[i]),
+          prediction: nanOf(r.prediction[i]),
+          windowStartRow: r.windowStart[i],
+          status: r.status[i],
+        });
+      }
+      r.calibrations.forEach((c, v) =>
+        calibrations.push({ analyte: analytes[j], version: v, firstScanRow: c.firstRow, firstScanTime: scanTimes[c.firstRow], component: component[j], slope: c.slope, intercept: c.intercept, assayIds: c.assays.map((a) => assayIds[a]) }),
+      );
+      r.updates.forEach((u) => updates.push({ analyte: analytes[j], scanRow: u.row, scanTime: scanTimes[u.row], eligibleCount: u.eligible, status: u.status, activeVersion: u.activeVersion }));
+    });
+    const assayRows = replay.assays.map((a, i) => ({
+      ...at.record(i),
+      matchRule: a.explicit ? "explicit" : "at or before sample",
+      matchedScanRow: a.matchedRow,
+      matchedScanId: a.matchedRow === null ? null : scanIds[a.matchedRow],
+      matchedScanTime: a.matchedRow === null ? null : scanTimes[a.matchedRow],
+      firstEligibleRow: a.firstEligibleRow,
+      status: a.status,
+    }));
+    return {
+      predictions,
+      calibrations,
+      updates,
+      assays: assayRows,
+      scans: scanRows,
+      reference: { scanId: scanIds[ref], scanTime: scanTimes[ref] },
+      referenceIntensity: Array.from(x.X.subarray(ref * x.cols, (ref + 1) * x.cols)),
+      componentScores: rowList(scores, x.rows, k),
+      grid: {
+        libraryVariables: scored.variables,
+        scanAxis: o.scanAxis === null ? null : Array.from(scanAxis),
+        libraryAxis: o.libraryAxis === null ? null : Array.from(libraryAxis),
+        basis: scored.basis,
+        spectralMethod: o.spectralMethod,
+        spectralWindow: o.spectralWindow,
+      },
+      initial: analytes.map((a, j) => ({ analyte: a, component: component[j], slope: slope[j], intercept: intercept[j] })),
+      minAssays: o.minAssays,
+      endpointWeights: replay.weights,
     };
   };
   return viaExtras(run, this, args);

@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 62 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 74 ported, 21 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 61 not yet scheduled, 12 planned, 48 not planned for the browser, 26 later, 74 ported, 22 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -255,7 +255,7 @@ Summary: 62 not yet scheduled, 12 planned, 48 not planned for the browser, 26 la
 | `kalmanFilter` | ported | medium | easy | JS `pw.kalmanFilter`, `pw.kalmanStream`; F(dt), Q(dt) as JavaScript functions |
 | `kalmanModel` | ported | medium | easy | JS `pw.kalmanModel` |
 | `kernelTwoSampleTest` | ported | medium | easy | JS `pw.kernelTwoSampleTest`; permutation subsets drawn by a partial Fisher-Yates shuffle on mt19937ar (MATLAB's `randperm(s, n, k)` is unpublished): same null distribution, other draws |
-| `replayReferenceRun` | not yet scheduled | medium | easy | wave 7 left it out: its library fit is `regression.CLS` (another branch) and `centered-gradient` needs MATLAB's `smoothdata` LOESS |
+| `replayReferenceRun` | partly ported | medium | easy | JS `pw.replayReferenceRun` (tables as rows or columns, numeric or Date clocks, 0-based rows, components and channels): every option but `SpectralWindow` above 1 (MATLAB's `smoothdata` LOESS, refused); the CLS library fit is its own least-squares projector; no `LibraryModel` object; `traceRunPrediction` not ported |
 | `ResidualControlChart` | ported | high | easy | JS `pw.residualControlChart`, with a check-by-check stream |
 | `traceRunPrediction` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
 | `variogram` | ported | medium | easy | JS `pw.variogram`, every option; one series per column |

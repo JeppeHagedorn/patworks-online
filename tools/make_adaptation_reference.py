@@ -38,6 +38,10 @@ text, not from the Rust port, and with other formulas where one exists:
   (a partial Fisher-Yates shuffle with NumPy's RandomState(seed), MATLAB's
   mt19937ar).
 - net analyte signal (Lorber et al. 1997): the projector I - pinv(B) B.
+- replayReferenceRun: the timing rules of its help text and PATworks'
+  docs/MONITORING.md; scores by numpy.linalg.lstsq, MATLAB's gradient as its
+  help defines it, refits by numpy.polyfit, the trailing estimate as the end
+  point of numpy.polyfit through the window.
 
 Data: synthetic (NumPy RandomState with fixed seeds), described with each
 case below.
@@ -394,10 +398,147 @@ def nas_reference():
             "backgroundRank": 3, "tolerance": 1e-12, "why": "PATworks' own tolerance for this case (AbsTol 1e-12): an orthogonal projection by two routes"}
 
 
+def matlab_gradient(D, x):
+    """MATLAB's gradient(D, x) along rows, as its help states it: one-sided
+    differences at the ends, (f(i+1) - f(i-1)) / (x(i+1) - x(i-1)) inside
+    (numpy.gradient uses another, second-order formula on uneven spacing)."""
+    G = np.empty_like(D)
+    G[:, 0] = (D[:, 1] - D[:, 0]) / (x[1] - x[0])
+    G[:, -1] = (D[:, -1] - D[:, -2]) / (x[-1] - x[-2])
+    G[:, 1:-1] = (D[:, 2:] - D[:, :-2]) / (x[2:] - x[:-2])
+    return G
+
+
+def reference_run_reference():
+    """replayReferenceRun from the timing rules of PATworks' help text and
+    docs/MONITORING.md: differential absorbance against the reference scan,
+    CLS scores by numpy.linalg.lstsq, refits by numpy.polyfit, the trailing
+    estimate as the end point of numpy.polyfit through the window."""
+    stream = np.random.RandomState(2026)
+    p, n = 40, 30
+    channel = np.arange(p, dtype=float)
+    full = np.vstack([np.exp(-((channel - c) / w) ** 2) for c, w in ((10, 4), (21, 5), (30, 3))])
+    full[1] += 0.2 * np.exp(-((channel - 34) / 4) ** 2)
+    clock = np.cumsum(stream.uniform(0.5, 1.5, n))
+    clock -= clock[0]
+    conc = np.column_stack([1 + 0.08 * clock, 0.5 + 0.3 * np.sin(clock / 4), 0.2 + 0.02 * clock ** 1.2])
+    absorbance = conc @ full + 0.002 * stream.standard_normal((n, p))
+    X = 50.0 * 10.0 ** (-absorbance)
+    ref = 2
+    X[9, 12] = 0.0                       # a library channel: scan 9 is not scored
+    X[15, 1] = np.nan                    # outside the library: scan 15 is scored
+    variables = np.array([3, 4, 5, 7, 9, 10, 12, 14, 15, 18, 20, 21, 23, 26, 27, 29, 30, 31, 33, 35, 36])
+    scans = [{"ScanID": f"r{k:02d}", "ScanTime": float(clock[k])} for k in range(n)]
+    initial = [{"Analyte": "A", "Component": 0, "Slope": 8.0, "Intercept": 0.5},
+               {"Analyte": "C", "Component": 2, "Slope": 30.0, "Intercept": -1.0}]
+    truth = {0: lambda t: 9.0 * (1 + 0.08 * t) + 0.2, 2: lambda t: 25.0 * (0.2 + 0.02 * t ** 1.2) + 1.0}
+    assays = []
+    for k, t in enumerate(np.sort(stream.uniform(0.5, clock[-1] - 1, 12))):
+        assays.append({"AssayID": f"A{k:02d}", "Analyte": "A", "SampleTime": float(t), "AvailableTime": float(t + stream.uniform(0.5, 4)),
+                       "Value": float(truth[0](t) + 0.05 * stream.standard_normal()), "Role": "calibration" if k % 4 != 3 else "evaluation"})
+    for k, t in enumerate(np.sort(stream.uniform(0.5, clock[-1] - 1, 7))):
+        assays.append({"AssayID": f"C{k}", "Analyte": "C", "SampleTime": float(t), "AvailableTime": float(t + stream.uniform(1, 6)),
+                       "Value": float(truth[2](t) + 0.05 * stream.standard_normal()), "Role": "calibration"})
+    assays[1]["Value"] = None                       # missing result
+    assays[2]["AvailableTime"] = None               # unknown availability
+    assays[4]["AnchorScanID"] = "r20"               # explicit anchor
+    assays[5]["AnchorScanID"] = "nowhere"           # an anchor that names no scan
+    assays.append({"AssayID": "late", "Analyte": "A", "SampleTime": float(clock[-1] + 1), "AvailableTime": float(clock[-1] + 2),
+                   "Value": 20.0, "Role": "calibration"})          # after the run: unmatched
+    assays.append({"AssayID": "C9", "Analyte": "C", "SampleTime": float(clock[-2]), "AvailableTime": float(clock[-1]),
+                   "Value": 3.0, "Role": "calibration"})           # released at the last scan: no subsequent scan
+    assays.append({"AssayID": "early", "Analyte": "A", "SampleTime": float(clock[1]), "AvailableTime": float(clock[3]),
+                   "Value": 9.5, "Role": "calibration"})           # matched to a scan before the reference
+    for a in assays:
+        a.setdefault("AnchorScanID", None)
+    out = {"X": enc(X), "library": enc(full[:, variables]), "scans": scans, "initial": initial, "assays": assays, "variables": variables.tolist(),
+           "options": {"referenceScanId": scans[ref]["ScanID"], "minAssays": 3, "predictionWindow": 5}, "runs": {}}
+    ids = [s["ScanID"] for s in scans]
+    conds = {}
+    for method in ("direct", "centered-gradient"):
+        L = full[:, variables]
+        invalid = ~np.isfinite(X[:, variables]) | (X[:, variables] <= 0)
+        status = np.where(invalid.any(1), "invalid intensity", "scored").astype(object)
+        status[:ref] = "awaiting reference"
+        keep = status == "scored"
+        Z = -np.log10(X[keep][:, variables] / X[ref, variables])
+        if method == "centered-gradient":
+            op = lambda D: (lambda G: G - G.mean(1, keepdims=True))(matlab_gradient(D - D.mean(1, keepdims=True), variables.astype(float)))
+            L, Z = op(L), op(Z)
+        conds[method] = np.linalg.cond(L)
+        scores = np.full((n, 3), np.nan)
+        scores[keep] = np.linalg.lstsq(L.T, Z.T, rcond=None)[0].T
+        # Assays: matched scan, first scan after the scan and the release.
+        matched, first, astatus = [], [], []
+        for a in assays:
+            if a["AnchorScanID"] is not None:
+                row = ids.index(a["AnchorScanID"]) if a["AnchorScanID"] in ids else None
+            elif clock[0] <= a["SampleTime"] <= clock[-1]:
+                row = int(np.nonzero(clock <= a["SampleTime"])[0][-1])
+            else:
+                row = None
+            f = None
+            if row is None:
+                s = "unmatched scan"
+            elif status[row] != "scored":
+                s = "unusable matched scan"
+            elif a["Value"] is None:
+                s = "missing result"
+            elif a["Role"] == "evaluation":
+                s = "evaluation only"
+            elif a["AvailableTime"] is None:
+                s = "unknown availability"
+            else:
+                later = np.nonzero(clock > max(clock[row], a["AvailableTime"]))[0]
+                s, f = ("eligible", int(later[0])) if len(later) else ("no subsequent scan", None)
+            matched.append(row)
+            first.append(f)
+            astatus.append(s)
+        run = {"scores": enc(scores), "scanStatus": status.tolist(), "assayMatched": matched, "assayFirst": first,
+               "assayStatus": astatus, "analytes": []}
+        w = out["options"]["predictionWindow"]
+        for init in initial:
+            j = init["Component"]
+            mine = [k for k, a in enumerate(assays) if a["Analyte"] == init["Analyte"] and first[k] is not None]
+            mine.sort(key=lambda k: (first[k], assays[k]["SampleTime"], assays[k]["AssayID"]))
+            versions = [{"firstRow": 0, "slope": init["Slope"], "intercept": init["Intercept"], "assayIds": []}]
+            updates = []
+            for event in sorted({first[k] for k in mine}):
+                used = [k for k in mine if first[k] <= event]
+                x = np.array([scores[matched[k], j] for k in used])
+                y = np.array([assays[k]["Value"] for k in used])
+                if len(used) < out["options"]["minAssays"]:
+                    s = "too few assays"
+                else:
+                    slope, intercept = np.polyfit(x, y, 1)
+                    versions.append({"firstRow": event, "slope": slope, "intercept": intercept, "assayIds": [assays[k]["AssayID"] for k in used]})
+                    s = "activated"
+                updates.append({"row": event, "eligible": len(used), "status": s, "activeVersion": len(versions) - 1})
+            version = np.array([max(v for v, c in enumerate(versions) if c["firstRow"] <= i) for i in range(n)])
+            raw = np.array([versions[version[i]]["slope"] * scores[i, j] + versions[version[i]]["intercept"] for i in range(n)])
+            prediction, start = raw.copy(), list(range(n))
+            for k in range(w - 1, n):
+                window = raw[k - w + 1:k + 1]
+                if version[k] > 0 and np.isfinite(window).all():
+                    line = np.polyfit(np.arange(w), window, 1)
+                    prediction[k] = np.polyval(line, w - 1)
+                    start[k] = k - w + 1
+            run["analytes"].append({"version": version.tolist(), "raw": enc(raw), "prediction": enc(prediction), "windowStart": start,
+                                    "calibrations": versions, "updates": updates})
+        out["runs"][method] = run
+    out["tolerances"] = {"scores": 1e-12, "slope": 1e-10, "prediction": 1e-9,
+                         "why": "scores: the port's SVD projector and numpy.linalg.lstsq (LAPACK gelsd) on a library of condition number "
+                                f"{np.linalg.cond(full[:, variables]):.2f} (direct) and {conds['centered-gradient']:.2f} (centred gradient), scores of order 1; slopes and intercepts: the centred least-squares "
+                                "formula against numpy.polyfit (a Vandermonde QR); predictions of order 10, through the slope, and the trailing "
+                                "end point by weights against numpy.polyfit through the window"}
+    return out
+
+
 def main():
     out = {"script": "tools/make_adaptation_reference.py", "numpy": np.__version__,
            "transfer": transfer_reference(), "lss": lss_reference(), "registration": registration_reference(),
-           "variogram": variogram_reference(), "kernel": kernel_reference(), "nas": nas_reference()}
+           "variogram": variogram_reference(), "kernel": kernel_reference(), "nas": nas_reference(),
+           "referenceRun": reference_run_reference()}
     target = ROOT / "crates/patworks-core/tests/fixtures/adaptation_reference.json"
     target.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"wrote {target.relative_to(ROOT)}")

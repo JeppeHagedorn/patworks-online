@@ -1,7 +1,8 @@
 //! Bindings for the adaptation, monitoring and detection ports of wave 7:
 //! TOP, DOP and CCA transfer (`transfer_projection`), loading space
 //! standardization (`lss`), spectral registration (`registration`), the
-//! variogram, the kernel two-sample test and the net analyte signal.
+//! variogram, the kernel two-sample test, the net analyte signal and the
+//! reference-run replay (`reference_run`).
 //! Options arrive checked and resolved by `web/patworks.js` (its "adaptation,
 //! registration, variogram, kernel test and NAS" section); counts cross as JS
 //! numbers (see `whole`); NaN stands for PATworks' [] where an option may be
@@ -800,4 +801,279 @@ pub fn apply_net_analyte_signal(
         members.push(("netSpectra", rows_of(&net)));
     }
     Ok(object(members))
+}
+
+// ------------------------------------------------------- replayReferenceRun
+
+use patworks_core::reference_run::{
+    self as run, Anchor, Assay, AssayMatch, Initial, ScanStatus, ScoreOptions, SpectralMethod,
+};
+
+const SCAN_STATUSES: [ScanStatus; 4] = [
+    ScanStatus::Scored,
+    ScanStatus::InvalidIntensity,
+    ScanStatus::AwaitingReference,
+    ScanStatus::UnresolvedComponentScore,
+];
+
+fn scan_status_code(s: ScanStatus) -> f64 {
+    SCAN_STATUSES.iter().position(|&t| t == s).unwrap_or(0) as f64
+}
+
+fn indices(name: &str, values: &[f64]) -> Result<Vec<usize>, JsError> {
+    values.iter().map(|&v| whole(name, v, 0)).collect()
+}
+
+/// `referenceScores`: intensities `x` (rows x cols), the library (k x
+/// width), the reference row; `variables` the library's input columns
+/// (0-based; empty = all), axes empty for none. Returns JSON { variables,
+/// basis, status (codes: 0 scored, 1 invalid intensity, 2 awaiting
+/// reference, 3 unresolved component score), statusLabel, invalidChannels,
+/// scores (rows) }.
+#[wasm_bindgen(js_name = referenceRunScores)]
+#[allow(clippy::too_many_arguments)]
+pub fn reference_run_scores(
+    x: &[f64],
+    rows: f64,
+    cols: f64,
+    library: &[f64],
+    k: f64,
+    width: f64,
+    reference: f64,
+    variables: &[f64],
+    scan_axis: &[f64],
+    library_axis: &[f64],
+    centered_gradient: bool,
+    window: f64,
+) -> Result<String, JsError> {
+    let x = shaped(x, rows, cols)?;
+    let library = shaped(library, k, width)?;
+    let options = ScoreOptions {
+        library_variables: if variables.is_empty() {
+            None
+        } else {
+            Some(indices("LibraryVariables", variables)?)
+        },
+        scan_axis: (!scan_axis.is_empty()).then(|| scan_axis.to_vec()),
+        library_axis: (!library_axis.is_empty()).then(|| library_axis.to_vec()),
+        method: if centered_gradient {
+            SpectralMethod::CenteredGradient
+        } else {
+            SpectralMethod::Direct
+        },
+        window: whole("SpectralWindow", window, 1)?,
+    };
+    let r = run::reference_scores(&x, whole("reference", reference, 0)?, &library, &options)
+        .map_err(js_error)?;
+    let codes: Vec<f64> = r.status.iter().map(|&s| scan_status_code(s)).collect();
+    let labels: Vec<&str> = r.status.iter().map(|s| s.label()).collect();
+    Ok(object(vec![
+        ("variables", counts(&r.variables)),
+        ("basis", Value::String(r.basis.to_string())),
+        ("status", numbers(&codes)),
+        ("statusLabel", texts(&labels)),
+        (
+            "invalidChannels",
+            Value::Array(r.invalid_channels.iter().map(|c| counts(c)).collect()),
+        ),
+        ("scores", rows_of(&r.scores)),
+    ]))
+}
+
+fn optional_row(m: Option<usize>) -> Value {
+    m.map_or(Value::Null, |r| Value::Number(r as f64))
+}
+
+fn match_json(m: &AssayMatch) -> Value {
+    Value::Object(vec![
+        ("explicit".to_string(), Value::Bool(m.explicit)),
+        ("matchedRow".to_string(), optional_row(m.matched_row)),
+        (
+            "firstEligibleRow".to_string(),
+            optional_row(m.first_eligible),
+        ),
+        (
+            "status".to_string(),
+            Value::String(m.status.label().to_string()),
+        ),
+    ])
+}
+
+/// `matchAssays` and `replayAnalyte` for every analyte. Scans: `status`
+/// codes (as referenceRunScores returns them), `scores` (n x k, NaN where
+/// unscored), `clock` (strictly increasing). Analytes: 0-based component,
+/// slope, intercept. Assays: analyte index, sample and available times on
+/// the clock (NaN: unknown availability), value (NaN: missing), evaluation
+/// (1) or calibration (0), anchor (-1: none, -2: an unknown scan, else its
+/// row), and the rank of the AssayID. Returns JSON { weights, assays
+/// (matches), analytes: [{ calibrations, updates, version, raw, prediction,
+/// windowStart, status }] }.
+#[wasm_bindgen(js_name = referenceRunReplay)]
+#[allow(clippy::too_many_arguments)]
+pub fn reference_run_replay(
+    status: &[f64],
+    scores: &[f64],
+    k: f64,
+    clock: &[f64],
+    component: &[f64],
+    slope: &[f64],
+    intercept: &[f64],
+    analyte: &[f64],
+    sample: &[f64],
+    available: &[f64],
+    value: &[f64],
+    evaluation: &[u8],
+    anchor: &[f64],
+    id_rank: &[f64],
+    min_assays: f64,
+    prediction_window: f64,
+) -> Result<String, JsError> {
+    let n = clock.len();
+    let scores = shaped(scores, n as f64, k)?;
+    let size = |len: usize, want: usize, what: &str| -> Result<(), JsError> {
+        if len == want {
+            Ok(())
+        } else {
+            Err(js_error(Error::new(
+                "patworks:arguments:Size",
+                format!("Expected {want} {what}, received {len}."),
+            )))
+        }
+    };
+    size(status.len(), n, "scan statuses")?;
+    let q = component.len();
+    size(slope.len(), q, "slopes")?;
+    size(intercept.len(), q, "intercepts")?;
+    let m = analyte.len();
+    for len in [
+        sample.len(),
+        available.len(),
+        value.len(),
+        evaluation.len(),
+        anchor.len(),
+        id_rank.len(),
+    ] {
+        size(len, m, "assay values")?;
+    }
+    if n == 0 {
+        return Err(js_error(Error::new(
+            "patworks:monitoring:RunClock",
+            "Supply a nonempty column of scan times.",
+        )));
+    }
+    let status: Vec<ScanStatus> = status
+        .iter()
+        .map(|&c| {
+            SCAN_STATUSES
+                .get(c as usize)
+                .copied()
+                .unwrap_or(ScanStatus::Scored)
+        })
+        .collect();
+    let initial: Vec<Initial> = (0..q)
+        .map(|j| {
+            Ok(Initial {
+                component: whole("Component", component[j], 0)?,
+                slope: slope[j],
+                intercept: intercept[j],
+            })
+        })
+        .collect::<Result<_, JsError>>()?;
+    if initial.iter().any(|i| i.component >= scores.cols) {
+        return Err(js_error(Error::new(
+            "MATLAB:notLessEqual",
+            "Component must name a library row.",
+        )));
+    }
+    let assays: Vec<Assay> = (0..m)
+        .map(|i| {
+            Ok(Assay {
+                analyte: whole("analyte", analyte[i], 0)?,
+                sample: sample[i],
+                available: available[i],
+                value: value[i],
+                evaluation: evaluation[i] != 0,
+                anchor: if anchor[i] == -1.0 {
+                    Anchor::None
+                } else if anchor[i] == -2.0 {
+                    Anchor::Unknown
+                } else {
+                    let r = whole("anchor", anchor[i], 0)?;
+                    if r >= n {
+                        Anchor::Unknown
+                    } else {
+                        Anchor::Row(r)
+                    }
+                },
+                id_rank: id_rank[i],
+            })
+        })
+        .collect::<Result<_, JsError>>()?;
+    let matches = run::match_assays(clock, &status, &assays).map_err(js_error)?;
+    let weights = run::endpoint_weights(whole("PredictionWindow", prediction_window, 1)?);
+    let min_assays = whole("MinAssays", min_assays, 2)?;
+    let analytes: Vec<Value> = initial
+        .iter()
+        .enumerate()
+        .map(|(j, init)| {
+            let r = run::replay_analyte(
+                &status,
+                &scores.column(init.component),
+                j,
+                *init,
+                &assays,
+                &matches,
+                min_assays,
+                &weights,
+            );
+            let calibrations = r
+                .calibrations
+                .iter()
+                .map(|c| {
+                    Value::Object(vec![
+                        ("firstRow".to_string(), Value::Number(c.first_row as f64)),
+                        ("slope".to_string(), Value::Number(c.slope)),
+                        ("intercept".to_string(), Value::Number(c.intercept)),
+                        ("assays".to_string(), counts(&c.assays)),
+                    ])
+                })
+                .collect();
+            let updates = r
+                .updates
+                .iter()
+                .map(|u| {
+                    Value::Object(vec![
+                        ("row".to_string(), Value::Number(u.row as f64)),
+                        ("eligible".to_string(), Value::Number(u.eligible as f64)),
+                        (
+                            "status".to_string(),
+                            Value::String(u.status.label().to_string()),
+                        ),
+                        (
+                            "activeVersion".to_string(),
+                            Value::Number(u.active_version as f64),
+                        ),
+                    ])
+                })
+                .collect();
+            let labels: Vec<&str> = r.status.iter().map(|s| s.label()).collect();
+            Value::Object(vec![
+                ("calibrations".to_string(), Value::Array(calibrations)),
+                ("updates".to_string(), Value::Array(updates)),
+                ("version".to_string(), counts(&r.version)),
+                ("raw".to_string(), numbers(&r.raw)),
+                ("prediction".to_string(), numbers(&r.prediction)),
+                ("windowStart".to_string(), counts(&r.window_start)),
+                ("status".to_string(), texts(&labels)),
+            ])
+        })
+        .collect();
+    Ok(object(vec![
+        ("weights", numbers(&weights)),
+        (
+            "assays",
+            Value::Array(matches.iter().map(match_json).collect()),
+        ),
+        ("analytes", Value::Array(analytes)),
+    ]))
 }
