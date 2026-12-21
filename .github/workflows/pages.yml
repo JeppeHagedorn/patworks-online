@@ -87,6 +87,8 @@ jobs:
         run: node tools/check_plsfam.mjs
       - name: CARS, MC-UVE and SPA against their references
         run: node tools/check_selectors.mjs
+      - name: Orthogonal filters against their references
+        run: node tools/check_orthogonal.mjs
       - name: Process monitoring against its references
         run: node tools/check_monitoring.mjs
       - name: Mixture analysis (CLS, PACLS, MCR) against its references

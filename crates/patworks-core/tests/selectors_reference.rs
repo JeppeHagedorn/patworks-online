@@ -395,10 +395,10 @@ fn chain_steps_round_trip_and_need_their_groups() {
     let folds: Vec<usize> = (0..80).map(|i| (i / 2) % 4).collect();
     let model = CvModel::Pls { scale: false };
     let err =
-        cross_validate_chain_grouped(&x, &y, None, &one, &folds, &model, 1, None).unwrap_err();
+        cross_validate_chain_grouped(&x, &y, None, None, &one, &folds, &model, 1).unwrap_err();
     assert_eq!(err.id, "patworks:featureSelection:CARSGroups");
-    let groups: Vec<u64> = (0..80).map(|i| i / 2).collect();
+    let groups: Vec<usize> = (0..80).map(|i| i / 2).collect();
     let cv =
-        cross_validate_chain_grouped(&x, &y, None, &one, &folds, &model, 1, Some(&groups)).unwrap();
+        cross_validate_chain_grouped(&x, &y, None, Some(&groups), &one, &folds, &model, 1).unwrap();
     assert!(cv.rmsecv[0].is_finite());
 }

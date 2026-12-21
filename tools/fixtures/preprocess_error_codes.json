@@ -1,0 +1,108 @@
+{
+ "commit": "1b1f9f1",
+ "probes": [
+  {
+   "name": "fit StandardScaler ddof",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "StandardScaler takes no option \"ddof\" (it takes WithMean, WithStd). (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "fit SavGol windw",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "SavGol takes no option \"windw\" (it takes Window, PolyOrder, Derivative, PaddingMode, Dimension). (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "fit SavGol window -3",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "SavGol: Window must be a whole number of at least 3; got -3. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "preprocess SavGol window -3",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "SavGol: Window must be a whole number of at least 3; got -3. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "crossValidate SavGol window -3",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "SavGol: Window must be a whole number of at least 3; got -3. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "fit EMSC order 1e9",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "EMSC with Order 1000000000 fits 1000000002 terms (the polynomial, the reference and the interferents), more than the 926 variables of the spectra. Lower Order. (patworks:preprocessing:TooManyTerms)"
+  },
+  {
+   "name": "fit Whittaker lambda -1",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "Lambda must be a finite non-negative number, \"gcv\" or \"cv\". (patworks:preprocessing:InvalidLambda)"
+  },
+  {
+   "name": "fit MSC method zz",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "MSC: Method must be \"mean\" or \"median\". (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "fit RangeSelector start text",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "RangeSelector: Start must be a finite number. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "fit EMSC 99 interferent components",
+   "error": null
+  },
+  {
+   "name": "fit SavGol -3 before FoldPLSSelector",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "SavGol: Window must be a whole number of at least 3; got -3. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "crossValidate SavGol -3 before FoldPLSSelector",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "SavGol: Window must be a whole number of at least 3; got -3. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "fit FoldPLSSelector sr without threshold",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "Method=\"sr\" has no standard cut-off: give Threshold (e.g. an F-test limit for selectivity ratios) or TopK. (patworks:featureSelection:ThresholdRequired)"
+  },
+  {
+   "name": "resolveSteps SavGol window -3",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "SavGol: Window must be a whole number of at least 3; got -3. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "fit SNV flat spectrum",
+   "code": "FLAT_SPECTRUM",
+   "details": {
+    "ids": [
+     "C1"
+    ]
+   },
+   "message": "SNV is undefined for flat spectra: C1."
+  },
+  {
+   "name": "fit PolynomialBaseline order -1",
+   "code": "INVALID_STEP",
+   "details": null,
+   "message": "PolynomialBaseline: Order must be a whole number of at least 0; got -1. (patworks:preprocessing:InvalidOption)"
+  },
+  {
+   "name": "gridSearch SavGol -3 candidate",
+   "code": "INVALID_STEP",
+   "message": "SavGol: Window must be a whole number of at least 3; got -3. (patworks:preprocessing:InvalidOption)"
+  }
+ ]
+}

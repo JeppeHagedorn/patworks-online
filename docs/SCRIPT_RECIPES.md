@@ -212,6 +212,69 @@ const gSpa = await pw.gridSearch((p) => pw.pipeline(pw.snv(), pw.spaSelector({ n
 print(`grid: CARS stopIteration ${gCars.bestParameters.k} (RMSECV ${gCars.bestScore.toFixed(4)}), SPA numVariables ${gSpa.bestParameters.n} (RMSECV ${gSpa.bestScore.toFixed(4)})`);
 ```
 
+## Orthogonal filters: OSC, OPLS, DO, EPO and GLSW
+
+Filters that remove variation unrelated to the reference values (OSC, the OPLS filter, direct orthogonalisation) or measured nuisance variation (EPO, GLSW) in front of a 4-LV PLS. The first part cross-validates each with five venetian folds: the filter is refitted on every fold's training rows with their references only. The second simulates a temperature effect (two bands and a slope that grow with the temperature) on the test beers and on six calibration beers measured at four temperatures, the external spectra EPO and GLSW learn from. Plain PLS loses accuracy on the warm test beers (RMSEP 1.0883 against 0.6551 cold); EPO and GLSW, which never see the test beers, bring it back to 0.654 and 0.653. These steps are not in the page's *Preprocessing* card yet.
+
+<!-- expect: warm test beers: plain 1\.0883, EPO 0\.6536, GLSW grouped 0\.6530 -->
+<!-- expect: EPO removed 2 directions -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+
+// 1) Filters learned from the references, refitted in every training fold
+const filters = {
+  "none": [],
+  "OSC (Wold, 1)": [pw.osc({ numComponents: 1 })],
+  "OSC (Fearn, 1)": [pw.osc({ numComponents: 1, method: "fearn" })],
+  "OPLS filter (2)": [pw.oplsFilter({ numComponents: 2 })],
+  "Direct orthogonalisation (1)": [pw.directOrthogonalization()],
+  "SNV + OSC (Wold, 2)": [pw.snv(), pw.osc({ numComponents: 2 })],
+};
+const rows = [];
+for (const [name, steps] of Object.entries(filters)) {
+  const tpl = pw.pipeline(...steps, pw.pls({ components: 4 }));
+  const cv = await pw.crossValidate(tpl, cal, { method: "venetian", folds: 5 });
+  const fitted = await tpl.fit(cal);
+  const ev = await pw.evaluate(test, await fitted.predict(test));
+  const f = fitted.filters.at(-1);
+  rows.push({ filter: name, "RMSECV 1-4 LV": Array.from(cv.rmsecv, (v) => v.toFixed(3)).join(" "), "RMSEP 4 LV": +ev.rmse.toFixed(4),
+    "X variance removed %": f ? +(100 * f.removedVarianceRatio).toFixed(2) : 0 });
+}
+table(rows);
+
+// 2) A simulated temperature effect: x(tau) = x + tau a + tau^2 b + tau c
+const ax = Array.from(beer.axis);
+const a = ax.map((l) => 0.08 * Math.exp(-0.5 * ((l - 1450) / 40) ** 2));
+const b = ax.map((l) => 0.03 * Math.exp(-0.5 * ((l - 1940) / 60) ** 2));
+const c = ax.map((l) => (0.02 * (l - ax[0])) / (ax.at(-1) - ax[0]));
+const warm = (row, tau) => Array.from(row, (v, j) => v + tau * a[j] + tau * tau * b[j] + tau * c[j]);
+const rowOf = (d, i) => d.X.subarray(i * d.cols, (i + 1) * d.cols);
+// External spectra: calibration beers C1, C8, ..., C36 at four temperatures, labelled by beer
+const chosen = [0, 7, 14, 21, 28, 35], taus = [-1, -1 / 3, 1 / 3, 1];
+const external = chosen.flatMap((i) => taus.map((tau) => warm(rowOf(cal, i), tau)));
+const labels = chosen.flatMap((i) => taus.map(() => cal.ids[i]));
+// The test beers, each at its own temperature
+const warmTest = new pw.Dataset({ ...test, ids: test.ids.map((id) => id + "w"),
+  X: Float64Array.from(test.ids.flatMap((_, i) => warm(rowOf(test, i), Math.sin(1.7 * (i + 1))))) });
+const rmsep = async (steps) => {
+  const fitted = await pw.pipeline(...steps, pw.pls({ components: 4 })).fit(cal);
+  return { fitted, rmse: (await pw.evaluate(warmTest, await fitted.predict(warmTest))).rmse.toFixed(4) };
+};
+const plain = await rmsep([]);
+const epo = await rmsep([pw.epo({ numComponents: 2, xExternal: external, externalSampleIDs: labels })]);
+const glsw = await rmsep([pw.glsw({ mode: "grouped", xExternal: external, externalSampleIDs: labels })]);
+print(`warm test beers: plain ${plain.rmse}, EPO ${epo.rmse}, GLSW grouped ${glsw.rmse} (4-LV PLS RMSEP, % Plato)`);
+const [e] = epo.fitted.filters, [g] = glsw.fitted.filters;
+print(`EPO removed ${e.numRemoved} directions; GLSW shrank ${g.numRemoved}, by ${Array.from(g.attenuations, (v) => v.toFixed(4)).join(", ")}`);
+// The steps carry their nuisance spectra: describe() keeps the matrix itself (rows, cols, a digest);
+// JSON.stringify of a recipe writes its values in full, so the saved recipe refits alike
+const step = pw.pipeline(pw.epo({ xExternal: external, externalSampleIDs: labels }), pw.pls({ components: 4 })).describe()[0];
+print(`describe(): ${JSON.stringify(step, (k, v) => (k === "XExternal" ? `${v.rows} x ${v.cols} spectra, digest ${v.digest}` : k === "ExternalSampleIDs" ? `${v.length} labels` : v))}`);
+```
+
 ## Model selection: grid search, nested validation, permutation and randomisation tests
 
 - A 15-candidate grid over Savitzky–Golay window × components. README: window 15, 4 LV.

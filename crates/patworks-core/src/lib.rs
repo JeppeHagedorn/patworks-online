@@ -43,7 +43,8 @@
 //! | [`bias_correction`] | `+regression/{BiasCorrectedRegressor,correctBias}.m` |
 //! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
 //! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
-//! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps |
+//! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps and orthogonal filters |
+//! | [`orthogonal`] | `+preprocessing/{OSC,OPLSFilter,DirectOrthogonalization,EPO,GLSW}.m` |
 //! | [`batch_monitor`] | `patworks.monitoring.BatchMonitor`                  |
 //! | [`control_chart`] | `patworks.monitoring.ResidualControlChart`          |
 //! | [`kalman`] | `patworks.monitoring.{kalmanFilter,kalmanModel}`           |
@@ -79,6 +80,7 @@ pub mod metrics;
 pub mod mixture;
 pub mod mlr;
 pub mod mt19937;
+pub mod orthogonal;
 pub mod outliers;
 pub mod pca;
 pub mod pcr;

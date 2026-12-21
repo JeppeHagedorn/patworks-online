@@ -124,8 +124,8 @@ pub fn resolve_chain_steps(steps_json: &str) -> Result<String, JsError> {
 /// responses; the same interface as `Preprocessor`.
 #[wasm_bindgen]
 pub struct SupervisedPreprocessor {
-    fitted: FittedChain,
-    transformed: Vec<f64>,
+    pub(crate) fitted: FittedChain,
+    pub(crate) transformed: Vec<f64>,
 }
 
 #[cfg(feature = "extra")]
@@ -252,19 +252,19 @@ pub fn cross_validate_chain_binding(
         &matrix_of(x, rows, cols)?,
         y,
         axis_of(axis),
+        labels.as_deref(),
         &chain,
         &ids,
         &model,
         max_components,
-        labels.as_deref(),
     )
     .map(CvOutput)
     .map_err(js_error)
 }
 
 /// Group codes (one per row) for selectors with a GroupField.
-fn group_labels(groups: Option<Vec<u32>>) -> Option<Vec<u64>> {
-    groups.map(|g| g.into_iter().map(u64::from).collect())
+fn group_labels(groups: Option<Vec<u32>>) -> Option<Vec<usize>> {
+    groups.map(|g| g.into_iter().map(|v| v as usize).collect())
 }
 
 // ------------------------------------------------------------------ JSON helpers

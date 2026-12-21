@@ -27,6 +27,8 @@ mod diagnostics;
 #[cfg(feature = "extra")]
 mod mixture;
 mod monitoring;
+#[cfg(feature = "extra")]
+mod orthogonal;
 mod plsfam;
 #[cfg(feature = "extra")]
 mod selectors;
