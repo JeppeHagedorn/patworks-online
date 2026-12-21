@@ -422,6 +422,37 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     cvDa.error?.code === "INVALID_STEP" && /PLS-DA cross-validation .* does not take SNIPBaseline yet/.test(cvDa.error.message),
     cvDa.error?.message,
   );
+  // Review round 2: EISC (without constituentSpectra) and OPLEC learn from a numeric response; a plsda() pipeline has class labels.
+  for (const [name, make] of [["EISC", () => pw.eisc()], ["OPLEC", () => pw.oplec()]]) {
+    for (const [what, d] of [["with reference values", classed], ["without", new pw.Dataset({ ...cal, y: new Float64Array(cal.rows).fill(NaN), classes: classed.classes })]]) {
+      const daFit = await outcome(() => pw.pipeline(make(), pw.plsda({ components: 2 })).fit(d));
+      daFit.value?.dispose();
+      check(
+        `a plsda() pipeline with ${name} (${what}): INVALID_STEP saying it learns from a numeric response`,
+        daFit.error?.code === "INVALID_STEP" && daFit.error.message.startsWith(`${name} learns from a numeric response`),
+        daFit.error ? `${daFit.error.code}: ${daFit.error.message}` : "fitted",
+      );
+    }
+  }
+  const constituents = Array.from({ length: 926 }, (_, j) => Math.exp(-(((j - 400) / 60) ** 2)));
+  const daGiven = await outcome(() => pw.pipeline(pw.eisc({ constituentSpectra: [constituents] }), pw.plsda({ components: 2 })).fit(classed));
+  check("a plsda() pipeline with EISC given constituentSpectra (no response needed) fits", !!daGiven.value, daGiven.error?.message);
+  daGiven.value?.dispose();
+  // The README section's band-features example, with the options as written there.
+  const readmeLine = /const bands = await pw\.fitStep\(pw\.spectralBandFeatures\((\{.*\})\), cal\);/.exec(readFileSync(root + "README.md", "utf8"));
+  const readmeBands = await outcome(async () => {
+    const bandsStep = await pw.fitStep(pw.spectralBandFeatures(new Function(`return (${readmeLine[1]});`)()), cal);
+    try {
+      return await bandsStep.transform(testSet);
+    } finally {
+      bandsStep.dispose();
+    }
+  });
+  check(
+    "the README's band-features example (fitStep on calibration, transform of the test rows) runs",
+    !!readmeLine && readmeBands.value?.rows === testSet.rows,
+    readmeBands.error?.message ?? "README line not found",
+  );
   const interval = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.snipBaseline()] }));
   check(
     "intervalPLSSearch with SNIPBaseline: INVALID_OPTION naming the step (not 'no selector')",

@@ -2718,6 +2718,13 @@ function hasSmootherSteps(steps) {
   return steps.some((s) => smootherOp(s) !== null);
 }
 
+/** EISC (without constituentSpectra) or OPLEC: the steps of this section that learn from the reference values, or null. */
+function supervisedSmootherOp(step) {
+  const op = smootherOp(step);
+  const learns = op === "OPLEC" || (op === "EISC" && !Object.keys(step).some((k) => k.toLowerCase() === "constituentspectra" && step[k]?.length));
+  return learns ? op : null;
+}
+
 function smootherStep(name, options = {}) {
   const { factory, options: allowed } = SMOOTHER_STEPS[name];
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
@@ -2901,7 +2908,7 @@ export function fitStep(...args) {
       );
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
-    const supervised = op === "OPLEC" || (op === "EISC" && !Object.keys(stepValue).some((k) => k.toLowerCase() === "constituentspectra" && stepValue[k]?.length));
+    const supervised = supervisedSmootherOp(stepValue) !== null;
     if (supervised && dataset.y.every((v) => Number.isNaN(v))) {
       throw new PatworksError("MISSING_RESPONSE", `${op} learns from the reference values, and this dataset has none (patworks:preprocessing:MissingResponse).`, {
         id: "patworks:preprocessing:MissingResponse",
@@ -4636,6 +4643,14 @@ class ClassifierPipeline {
   fit(...args) {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
+      // smoothers section: PATworks' Pipeline gives EISC and OPLEC the labels it is fitted on, and refuses text labels (patworks.internal.matrix).
+      const learner = this.steps.slice(0, -1).map(supervisedSmootherOp).find((op) => op !== null);
+      if (learner) {
+        throw new PatworksError(
+          "INVALID_STEP",
+          `${learner} learns from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline${learner === "EISC" ? ", or give EISC constituentSpectra" : ""}.`,
+        );
+      }
       const classes = requireClasses(dataset, "plsda()");
       requireFinite(dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);

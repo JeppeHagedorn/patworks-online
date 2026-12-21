@@ -1516,9 +1516,10 @@ const snip = await pw.fitStep(pw.snipBaseline({ maxHalfWidth: 40 }), cal);
 await snip.transform(test);                       // a dataset
 (await snip.details(test)).baseline;              // the removed baselines, one Float64Array per row
 snip.properties.FittedHalfWidth;                  // 20 (points)
-const bands = await pw.fitStep(pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]] }), cal);
-bands.featureNames;                               // Band1_area, Band1_height, Band1_position, ...
+const bands = await pw.fitStep(pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]], measures: ["area", "height"] }), cal);
+bands.featureNames;                               // Band1_area, Band1_height, Band2_area, Band2_height
 await bands.transform(test);                      // a dataset of features (axis 0..k-1), for pw.pipeline(pw.mlr())
+// ("position", a default measure, refuses a row without a unique peak: BandPeak; details() marks such rows)
 ```
 
 Ports of thirteen `patworks.preprocessing` classes, with PATworks' option
@@ -1586,8 +1587,10 @@ and error identifiers. They run in the extras module (crate module
 `describe()`, `dispose()`; its `warnings` are the fit's, then the last
 transform's. All but SpectralBandFeatures are pipeline steps (`fit`,
 `predict`, `crossValidate`, `describe`; a `plsda()` pipeline fits and
-predicts with them, but its `crossValidate` refuses them for now); they make
-the pipeline run in the extras module, as the selector steps do.
+predicts with them, but its `crossValidate` refuses them for now, and its
+`fit` refuses EISC without `constituentSpectra` and OPLEC, which need a
+numeric response); they make the pipeline run in the extras module, as the
+selector steps do.
 
 Checked (`tools/check_smoothers.mjs`, `tests/smoothers_patworks.rs`): the 24
 SplineBaseline and ModifiedSincFilter cases of PATworks'
@@ -3614,7 +3617,10 @@ identifiers. Indices and fold numbers are 0-based.
   yet of `gridSearch`, `permutationTest`, `nestedValidate`, the interval
   searches (`INVALID_OPTION`), `crossValidate` of a `plsda()` pipeline or
   the PLS-DA searches (`INVALID_STEP`; a `plsda()` pipeline with them fits
-  and predicts);
+  and predicts, except with EISC without `constituentSpectra` or OPLEC:
+  PATworks' `Pipeline` gives them the labels it is fitted on and refuses
+  text labels as their response, and the port's labels are text, so
+  `fit` gives `INVALID_STEP` rather than fit them on the reference values);
   SpectralBandFeatures is fitted with `pw.fitStep` only (its outputs are
   band measures), its transform is a dataset on the axis 0..k-1 with the
   names in `featureNames`, and its units are the axis unit for positions
