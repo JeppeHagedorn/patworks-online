@@ -6029,23 +6029,30 @@ function asNuisance(name, key, value) {
     for (let k = 0; k < r.length; k++) if (typeof r[k] !== "number" || !Number.isFinite(r[k])) return false;
     return true;
   };
+  // A list: an array, or a typed array (a view with a numeric length; not a DataView).
+  const isList = (r) => Array.isArray(r) || (ArrayBuffer.isView(r) && typeof r.length === "number");
   if (value instanceof Dataset) {
-    if (!finite(value.X)) throw bad();
+    const k = value.X.findIndex((v) => !Number.isFinite(v));
+    if (k >= 0) {
+      const [i, j] = [Math.floor(k / value.cols), k % value.cols];
+      throw new PatworksError("INVALID_OPTION", `${key} of ${name}: the dataset has a non-finite value (${value.X[k]}) in row ${i} (0-based; id ${value.ids[i]}), variable ${j} (0-based; axis ${value.axis[j]}); nuisance spectra must be finite numbers.`);
+    }
     return new NuisanceMatrix(value.rows, value.cols, Float64Array.from(value.X), value.axis);
   }
-  if (isPlainObject(value) && Number.isInteger(value.rows) && Number.isInteger(value.cols) && (Array.isArray(value.values) || ArrayBuffer.isView(value.values))) {
+  if (isPlainObject(value) && Number.isInteger(value.rows) && Number.isInteger(value.cols) && isList(value.values)) {
     if (value.values.length !== value.rows * value.cols || !finite(value.values)) throw bad(": its values do not fill rows x cols with finite numbers");
     const m = new NuisanceMatrix(value.rows, value.cols, Float64Array.from(value.values), value.axis ?? null);
     if (value.digest !== undefined && value.digest !== m.digest) throw bad(`: its values do not match its digest ${value.digest}`);
     return m;
   }
-  if (!Array.isArray(value) && !ArrayBuffer.isView(value)) throw bad();
+  // A view that is not a list (a DataView) is refused.
+  const isRow = (r) => isList(r) || ArrayBuffer.isView(r);
+  if (!isList(value)) throw bad();
   const list = Array.from(value);
-  const isRow = (r) => Array.isArray(r) || ArrayBuffer.isView(r);
   // One flat list (no row in it) is one row.
   const matrix = list.some(isRow) ? list : list.length ? [list] : [];
   const cols = matrix.length && isRow(matrix[0]) ? matrix[0].length : 0;
-  if (matrix.some((r) => !isRow(r) || r.length !== cols || !finite(r))) throw bad();
+  if (matrix.some((r) => !isList(r) || r.length !== cols || !finite(r))) throw bad();
   const values = new Float64Array(matrix.length * cols);
   matrix.forEach((r, i) => values.set(r, i * cols));
   return new NuisanceMatrix(matrix.length, cols, values);

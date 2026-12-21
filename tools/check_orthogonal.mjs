@@ -598,6 +598,26 @@ for (const sel of [pw.foldPLSSelector({ topK: 120 }), pw.intervalPLSSelector({ w
   ]) {
     for (const f of [pw.epo, pw.glsw]) await expectError(`${f.name}() xExternal with ${label}`, () => f({ xExternal: value }), "INVALID_OPTION");
   }
+  // A DataView is a view without a length: not a list of numbers.
+  const view = new DataView(Float64Array.from(external[0]).buffer);
+  for (const [label, value] of [
+    ["a bare DataView", view],
+    ["a DataView as a row", [view]],
+    ["a DataView beside a row", [external[0], view]],
+    ["{ rows, cols, values } with a DataView", { rows: 1, cols: external[0].length, values: view }],
+  ]) {
+    for (const f of [pw.epo, pw.glsw]) await expectError(`${f.name}() xExternal with ${label}`, () => f({ xExternal: value }), "INVALID_OPTION");
+  }
+  // A dataset with NaN or Inf (fromCSV of "NaN", "" or "Inf" cells) is
+  // refused when the step is built, naming the first such value.
+  for (const cell of ["NaN", "", "Inf", "-Inf"]) {
+    const lines = ["id," + Array.from(cal.axis).join(","), ...external.slice(0, 3).map((r, i) => `n${i},` + r.map((v, j) => (i === 1 && j === 3 ? cell : v.toFixed(6))).join(","))];
+    const ds = pw.datasets.fromCSV(lines.join("\n"));
+    for (const f of [pw.epo, pw.glsw]) {
+      const r = await outcome(async () => f({ xExternal: ds }));
+      truth(`${f.name}() xExternal a dataset with "${cell}" in row 1, variable 3: INVALID_OPTION when built, naming them`, r.error?.code === "INVALID_OPTION" && new RegExp(`^xExternal of ${f.name}\\(\\): the dataset has a non-finite value \\((NaN|-?Infinity)\\) in row 1 \\(0-based; id n1\\), variable 3 \\(0-based; axis ${cal.axis[3]}\\)`).test(r.error.message), r.error ? r.error.message : "no error");
+    }
+  }
   const r = await outcome(async () => pw.glsw({ mode: "paired", xExternal: [[1, 2]], xReference: [[1, "2"]] }));
   truth("the refusal names the option and asks for finite numbers", r.error?.code === "INVALID_OPTION" && /^xReference of glsw\(\) must be a dataset or a list of spectra \(rows of finite numbers, all of one length\)\.$/.test(r.error.message), r.error?.message);
 }
@@ -631,7 +651,7 @@ for (const sel of [pw.foldPLSSelector({ topK: 120 }), pw.intervalPLSSelector({ w
   for (const [ids] of cases) got.push(await warns(ids));
   truth("EPO SingletonGroups with missing labels (text and numbers) as MATLAB's unique", cases.every(([, w], k) => got[k] === w), JSON.stringify(got));
 }
-// GLSW with a tiny Alpha leaves nothing whatever its component count: the refusal says to raise Alpha.
+// GLSW with a tiny Alpha on every direction (the default) leaves nothing: the refusal says to raise Alpha or shrink fewer directions.
 {
   const r = await outcome(() => pw.pipeline(pw.glsw({ alpha: 1e-11 }), pw.pls({ components: 1 })).fit(cal));
   truth("GLSW with Alpha 1e-11: NoVariationLeft (COMPONENTS_UNAVAILABLE) advising a larger Alpha", r.error?.code === "COMPONENTS_UNAVAILABLE" && r.error?.details?.id === "patworks:preprocessing:NoVariationLeft" && /Use a larger Alpha or fewer components\./.test(r.error.message), r.error?.message);

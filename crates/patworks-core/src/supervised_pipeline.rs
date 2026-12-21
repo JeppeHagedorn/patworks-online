@@ -605,8 +605,8 @@ impl Chain {
                     // 1e14. Refused (a port addition; PATworks has no guard).
                     let (before, after) = (centred_squares(input), centred_squares(&out));
                     if before > 0.0 && after <= 1e-20 * before {
-                        // GLSW shrinks rather than removes: a tiny Alpha
-                        // leaves nothing whatever its component count.
+                        // GLSW shrinks rather than removes: a tiny Alpha on all
+                        // directions leaves nothing; fewer components keep the rest.
                         let advice = match filter {
                             Filter::Glsw(_) => "Use a larger Alpha or fewer components.",
                             _ => "Use fewer components or more rows.",
