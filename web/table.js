@@ -119,6 +119,20 @@ function columnList(value, nameSet, option) {
  *            role, group, axisName, axisUnit, delimiter }, checked for type
  * by patworks.js; here what concerns the table's columns.
  */
+/**
+ * The columns (positions in a row's cells) a workbook holds as TRUE/FALSE
+ * in every row of `body`: MATLAB's readtable makes such a column logical,
+ * which isnumeric refuses, so PATworks refuses it as a spectrum or response
+ * column (and importSpectra's matrix refuses it). `booleans` is
+ * readWorkbook's: a Map of position to the set of lines with a boolean.
+ */
+function logicalColumns(booleans, body) {
+  const logical = new Set();
+  if (!booleans || !body.length) return logical;
+  for (const [j, lines] of booleans) if (lines.size >= body.length && body.every(({ line }) => lines.has(line))) logical.add(j);
+  return logical;
+}
+
 export function readTidyTable(text, options = {}) {
   const delimiter = options.delimiter ?? detectDelimiter(text);
   return tidyTable(splitCsv(text, delimiter), delimiter, options);
@@ -129,7 +143,7 @@ export function readTidyTable(text, options = {}) {
  * every cell text. `mark` fixes the decimal mark (a workbook's cells,
  * readWorkbook: "."); otherwise it is decided as for a CSV file of `delimiter`.
  */
-export function tidyTable(rows, delimiter, options = {}, fixedMark = null) {
+export function tidyTable(rows, delimiter, options = {}, fixedMark = null, booleans = null) {
   if (rows.length < 2) fail("INVALID_CSV", "There must be a header row and at least one more row.");
   const header = rows[0].cells.map((h) => h.trim());
   const body = rows.slice(1);
@@ -218,12 +232,18 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null) {
     for (const { cells, line } of body) if (cellNumber(cells[j], mark) === undefined) return { line, cell: cells[j] };
     return null;
   };
-  const badSpectra = spectra.map((name) => [name, notNumber(name)]).filter(([, bad]) => bad);
+  // A workbook's column of TRUE/FALSE only is not numeric here (readtable's logical); as a sample column it is 1 and 0.
+  const logical = logicalColumns(booleans, body);
+  const notNumeric = (name) => {
+    const j = position.get(name);
+    return logical.has(j) ? { line: body[0].line, cell: body[0].cells[j] === "1" ? "TRUE" : "FALSE" } : notNumber(name);
+  };
+  const badSpectra = spectra.map((name) => [name, notNumeric(name)]).filter(([, bad]) => bad);
   if (badSpectra.length) {
     const [name, { line, cell }] = badSpectra[0];
     fail("TABLE_SPECTRA", `Spectrum columns must be numeric; not numeric: ${quoted(badSpectra.slice(0, 5).map(([column]) => column))}${badSpectra.length > 5 ? ` and ${badSpectra.length - 5} more` : ""} (line ${line}, column "${name}": "${cell}").`, { columns: badSpectra.map(([column]) => column), line });
   }
-  const badResponses = responses.map((name) => [name, notNumber(name)]).filter(([, bad]) => bad);
+  const badResponses = responses.map((name) => [name, notNumeric(name)]).filter(([, bad]) => bad);
   if (badResponses.length) {
     const [name, { line, cell }] = badResponses[0];
     fail("TABLE_RESPONSES", `The response column must be numeric (line ${line}, column "${name}": "${cell}").`, { columns: badResponses.map(([column]) => column), line });
@@ -321,7 +341,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null) {
  * NON_NUMERIC_SPECTRA. The decimal mark as tidyTable decides it, from
  * every cell. Returns { X, rows, columns, featureNames, header, lines, mark }.
  */
-export function plainMatrix(rows, delimiter, fixedMark = null) {
+export function plainMatrix(rows, delimiter, fixedMark = null, booleans = null) {
   if (!rows.length) fail("INVALID_CSV", "The file has no rows.");
   const width = rows[0].cells.length;
   rows.forEach(({ cells, line }) => {
@@ -348,9 +368,10 @@ export function plainMatrix(rows, delimiter, fixedMark = null) {
   const featureNames = header ? first.map((cell, j) => cell.trim() || `Var${j + 1}`) : first.map((_, j) => `Var${j + 1}`);
   const n = body.length;
   const X = new Float64Array(n * width);
+  const logical = logicalColumns(booleans, body);
   body.forEach(({ cells, line }, i) => {
     for (let j = 0; j < width; j++) {
-      const value = cellNumber(cells[j], mark);
+      const value = logical.has(j) ? undefined : cellNumber(cells[j], mark);
       if (value === undefined) {
         fail("NON_NUMERIC_SPECTRA", `Every column must be numeric (or name the spectrum columns by their axis values for a tidy table); line ${line}, column "${featureNames[j]}" holds "${cells[j].trim().slice(0, 40)}".`, { line, column: featureNames[j] });
       }
@@ -375,7 +396,9 @@ export function plainMatrix(rows, delimiter, fixedMark = null) {
 // time format is the date (ISO 8601: "2024-03-01", "2024-03-01T08:30:00",
 // "08:30:00" for a time of day), as readtable reads it as a datetime: not
 // a number, so a spectrum or response column of dates is refused; TRUE and
-// FALSE are 1 and 0; an error cell (#N/A, #DIV/0!) and a formula without a
+// FALSE are 1 and 0, but a column of TRUE/FALSE only is refused as a
+// spectrum or response column (readtable's logical, not isnumeric: the
+// booleans readWorkbook returns); an error cell (#N/A, #DIV/0!) and a formula without a
 // cached value are empty (missing). Text is the shared or inline string.
 // Rows without any cell are skipped, and the range starts at the first row
 // and column that hold a cell, as readtable finds the data.
@@ -387,6 +410,7 @@ export function plainMatrix(rows, delimiter, fixedMark = null) {
 export const XLSX_LIMITS = Object.freeze({
   bytes: 64e6, // the workbook file
   part: 160e6, // one unpacked XML part (a sheet of about five million numbers)
+  unpacked: 240e6, // every part read, together (the sheet, shared strings and styles)
   rows: 200000, // as csv.js
   cells: 50e6, // as csv.js: the sheet's used range, rows x columns
 });
@@ -735,9 +759,37 @@ function cellReference(ref) {
 const MAX_ROW = 1048576;
 const MAX_COLUMN = 16384;
 
-/** The cells of a worksheet: [[row, column, text], ...] in file order, empty cells left out. */
+/**
+ * The cells of a worksheet: { rows, first, last, ordered }, rows a Map of
+ * row number to that row's texts by column - 1 (empty cells left out, a
+ * row without any cell not there), in file order. Each cell goes straight
+ * into its row (no list of all cells), and the row and range limits are
+ * checked as the range grows, so a sheet over them is refused before it
+ * is all held.
+ */
 function worksheetCells(xml, strings, styles, date1904) {
-  const cells = [];
+  const rows = new Map();
+  const booleans = new Map(); // column -> rows holding TRUE or FALSE
+  let first = Infinity;
+  let last = 0;
+  let ordered = true;
+  let previous = 0;
+  const put = (r, c, value) => {
+    let texts = rows.get(r);
+    let grew = false;
+    if (texts === undefined) {
+      texts = [];
+      rows.set(r, texts);
+      if (r < previous) ordered = false;
+      previous = r;
+      if (rows.size > XLSX_LIMITS.rows) fail("TOO_LARGE", `The sheet has more than ${XLSX_LIMITS.rows} rows, the limit.`);
+      grew = true;
+    }
+    if (c < first) (first = c), (grew = true);
+    if (c > last) (last = c), (grew = true);
+    if (grew && rows.size * (last - first + 1) > XLSX_LIMITS.cells) fail("TOO_LARGE", `The sheet's range has ${rows.size} rows of ${last - first + 1} columns or more; the limit is ${XLSX_LIMITS.cells} cells.`);
+    texts[c - 1] = value;
+  };
   let row = 0;
   let nextColumn = 1;
   let cell = null;
@@ -787,7 +839,13 @@ function worksheetCells(xml, strings, styles, date1904) {
       else if (name === "t") inText = false;
       else if (name === "c") {
         const value = cellText(cell, strings, styles, date1904);
-        if (value !== "") cells.push([cell.row, cell.column, value]);
+        if (value !== "") {
+          put(cell.row, cell.column, value);
+          if (cell.type === "b") {
+            if (!booleans.has(cell.column)) booleans.set(cell.column, new Set());
+            booleans.get(cell.column).add(cell.row);
+          } else booleans.get(cell.column)?.delete(cell.row);
+        }
         cell = null;
       }
     },
@@ -795,7 +853,7 @@ function worksheetCells(xml, strings, styles, date1904) {
       if (field === "v" || (field === "is" && inText)) buffer.push(cdata ? raw : unescapeXml(raw));
     },
   });
-  return cells;
+  return { rows, first, last, ordered, booleans };
 }
 
 /** The text of one cell as the table reads it (see the head of this file). */
@@ -832,16 +890,22 @@ function cellText(cell, strings, styles, date1904) {
 
 /**
  * The cells of one sheet of a workbook, as rows of text for tidyTable:
- * { rows: [{ cells, line }], sheet, sheets, firstColumn, date1904 }.
+ * { rows: [{ cells, line }], sheet, sheets, firstColumn, date1904, booleans }
+ * (booleans: a Map of a column's position in the cells to the lines where
+ * it holds TRUE or FALSE).
  * `sheet` is a sheet's name (exact, else ignoring case) or its 1-based
  * position among the worksheets; by default the first worksheet.
  */
 export async function readWorkbook(bytes, { sheet } = {}) {
   if (bytes.length > XLSX_LIMITS.bytes) fail("TOO_LARGE", `The workbook holds ${bytes.length} bytes; the limit is ${XLSX_LIMITS.bytes}.`);
   const entries = zipEntries(bytes);
+  let unpacked = 0;
   const part = async (path) => {
     const entry = entries.get(path.toLowerCase());
-    return entry ? textOf(await unpack(bytes, entry)) : null;
+    if (!entry) return null;
+    unpacked += entry.size;
+    if (unpacked > XLSX_LIMITS.unpacked) fail("TOO_LARGE", `The parts of the workbook read unpack to more than ${XLSX_LIMITS.unpacked} bytes together, the limit (at ${entry.name}).`);
+    return textOf(await unpack(bytes, entry));
   };
   // The workbook part, through the package's relationships.
   const packageRels = await part("_rels/.rels");
@@ -887,36 +951,36 @@ export async function readWorkbook(bytes, { sheet } = {}) {
   }
   const stringsRel = rels.find((r) => r.type === "sharedStrings");
   const stylesRel = rels.find((r) => r.type === "styles");
+  // The parts still to read, together, before any of them is unpacked.
+  const pending = [stringsRel?.target, stylesRel?.target, chosen.rel.target].map((path) => (path ? entries.get(path.toLowerCase()) : null)).filter(Boolean);
+  const total = unpacked + pending.reduce((sum, entry) => sum + entry.size, 0);
+  if (total > XLSX_LIMITS.unpacked) fail("TOO_LARGE", `The sheet "${chosen.name}", its shared strings and styles unpack to ${total} bytes together; the limit is ${XLSX_LIMITS.unpacked}.`);
   const stringsXml = stringsRel ? await part(stringsRel.target) : null;
   const stylesXml = stylesRel ? await part(stylesRel.target) : null;
   const sheetXml = await part(chosen.rel.target);
   if (sheetXml === null) corrupt(`the sheet "${chosen.name}" has no part (${chosen.rel.target})`);
   const strings = stringsXml === null ? [] : sharedStrings(stringsXml);
   const styles = stylesXml === null ? [] : cellStyles(stylesXml);
-  const cells = worksheetCells(sheetXml, strings, styles, date1904);
+  const sheetCells = worksheetCells(sheetXml, strings, styles, date1904);
 
   // The used range: rows with a cell, from the first column with a cell to the last.
-  let first = Infinity;
-  let last = 0;
-  const rowSet = new Set();
-  let ordered = true;
-  let previous = 0;
-  for (const [r, c] of cells) {
-    if (c < first) first = c;
-    if (c > last) last = c;
-    rowSet.add(r);
-    if (r < previous) ordered = false;
-    previous = r;
-  }
-  if (rowSet.size > XLSX_LIMITS.rows) fail("TOO_LARGE", `The sheet has ${rowSet.size} rows; the limit is ${XLSX_LIMITS.rows}.`);
-  const width = cells.length ? last - first + 1 : 0;
-  if (rowSet.size * width > XLSX_LIMITS.cells) fail("TOO_LARGE", `The sheet's range has ${rowSet.size} rows of ${width} columns; the limit is ${XLSX_LIMITS.cells} cells.`);
-  const rowNumbers = [...rowSet];
-  if (!ordered) rowNumbers.sort((a, b) => a - b);
-  const index = new Map(rowNumbers.map((r, k) => [r, k]));
-  const rows = rowNumbers.map((r) => ({ cells: new Array(width).fill(""), line: r }));
-  for (const [r, c, text] of cells) rows[index.get(r)].cells[c - first] = text;
-  return { rows, sheet: chosen.name, sheets: names, firstColumn: cells.length ? first : null, date1904 };
+  const { first, last } = sheetCells;
+  const width = sheetCells.rows.size ? last - first + 1 : 0;
+  if (sheetCells.rows.size > XLSX_LIMITS.rows) fail("TOO_LARGE", `The sheet has ${sheetCells.rows.size} rows; the limit is ${XLSX_LIMITS.rows}.`);
+  if (sheetCells.rows.size * width > XLSX_LIMITS.cells) fail("TOO_LARGE", `The sheet's range has ${sheetCells.rows.size} rows of ${width} columns; the limit is ${XLSX_LIMITS.cells} cells.`);
+  const rowNumbers = [...sheetCells.rows.keys()];
+  if (!sheetCells.ordered) rowNumbers.sort((a, b) => a - b);
+  // Each row's texts in place: the columns before the range cut off, holes and the tail filled with "".
+  const rows = rowNumbers.map((r) => {
+    const texts = sheetCells.rows.get(r);
+    if (first > 1) texts.splice(0, first - 1);
+    texts.length = width;
+    for (let k = 0; k < width; k++) if (texts[k] === undefined) texts[k] = "";
+    return { cells: texts, line: r };
+  });
+  sheetCells.rows.clear();
+  const booleans = new Map([...sheetCells.booleans].filter(([, lines]) => lines.size).map(([c, lines]) => [c - first, lines]));
+  return { rows, sheet: chosen.name, sheets: names, firstColumn: width ? first : null, date1904, booleans };
 }
 
 /** Does this look like a zip archive (an .xlsx workbook) rather than text? */

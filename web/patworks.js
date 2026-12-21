@@ -19113,8 +19113,8 @@ function workbookInput(method, input, options) {
 }
 
 /** A tidy table's Dataset from its rows (fromTable's, from a workbook's sheet or a text). */
-function tidyDataset(rows, delimiter, options, mark, extra) {
-  const fields = tidyTable(rows, delimiter, { ...options, group: options.group ?? null }, mark);
+function tidyDataset(rows, delimiter, options, mark, extra, booleans = null) {
+  const fields = tidyTable(rows, delimiter, { ...options, group: options.group ?? null }, mark, booleans);
   checkTableAxis(fields);
   return new Dataset({ ...fields, source: { ...fields.source, ...extra } });
 }
@@ -19167,7 +19167,8 @@ Object.assign(datasets, {
    * the doubles the workbook holds, cells in a date or time format are
    * dates (ISO 8601 text, as readtable reads datetimes: refused in spectrum
    * and response columns, kept as text in sample columns), TRUE and FALSE
-   * are 1 and 0, error cells and formulas without a cached value are
+   * are 1 and 0 (a column of TRUE/FALSE only is MATLAB's logical, refused
+   * as a spectrum or response column: TABLE_SPECTRA, TABLE_RESPONSES), error cells and formulas without a cached value are
    * missing. The sheet read and the workbook's sheets are in
    * source.workbook. Async (the workbook is unpacked by DecompressionStream).
    * See table.js.
@@ -19183,7 +19184,7 @@ Object.assign(datasets, {
       return tidyDataset(book.rows, null, { ...tableOptions, ...(name !== null ? { name } : {}) }, ".", {
         delimiter: null,
         workbook: { sheet: book.sheet, sheets: book.sheets, firstColumn: book.firstColumn, date1904: book.date1904 },
-      });
+      }, book.booleans);
     } catch (error) {
       throw readerError(error, "fromXLSX");
     }
@@ -19272,9 +19273,11 @@ Object.assign(datasets, {
         let delimiter = null;
         let mark = null;
         let workbook = null;
+        let booleans = null;
         if (isZip(raw) || /\.xl(s[xm]?)$/i.test(name ?? "")) {
           const book = await readWorkbook(raw, { sheet: options.sheet });
           rows = book.rows;
+          booleans = book.booleans;
           mark = ".";
           workbook = { sheet: book.sheet, sheets: book.sheets, firstColumn: book.firstColumn, date1904: book.date1904 };
         } else {
@@ -19283,7 +19286,13 @@ Object.assign(datasets, {
             text = new TextDecoder("utf-8").decode(raw);
           }
           if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-          delimiter = detectDelimiter(text);
+          // A header without a comma, semicolon or tab is one column (readtable reads it).
+          try {
+            delimiter = detectDelimiter(text);
+          } catch (error) {
+            if (error?.code !== "INVALID_CSV") throw error;
+            delimiter = ",";
+          }
           rows = splitCsv(text, delimiter);
         }
         if (reader === "tabular") {
@@ -19292,9 +19301,9 @@ Object.assign(datasets, {
           reader = numbers.some(Boolean) && !numbers.every(Boolean) ? "table" : "text";
         }
         if (reader === "table") {
-          dataset = tidyDataset(rows, delimiter, named, mark, { delimiter, ...(workbook ? { workbook } : {}) });
+          dataset = tidyDataset(rows, delimiter, named, mark, { delimiter, ...(workbook ? { workbook } : {}) }, booleans);
         } else {
-          const matrix = plainTableMatrix(rows, delimiter, mark);
+          const matrix = plainTableMatrix(rows, delimiter, mark, booleans);
           dataset = new Dataset({
             name: name ?? "imported",
             axis: Float64Array.from({ length: matrix.columns }, (_, k) => k + 1),
@@ -19324,6 +19333,12 @@ Object.assign(datasets, {
       const columns = Array.from({ length: dataset.cols }, (_, k) => k);
       let excluded = dataset.source.excludedVariables ?? [];
       let kept = columns;
+      if (format === "mrspectra") {
+        // PATworks' readMRSpectra: Columns are the kept variables' positions in the file (columns(~bad)).
+        const dropped = new Set(excluded);
+        const original = dataset.cols + (missing === "exclude" ? excluded.length : 0);
+        kept = Array.from({ length: original }, (_, k) => k).filter((k) => missing !== "exclude" || !dropped.has(k));
+      }
       if (["jcamp", "spc", "opus"].includes(format)) {
         const bad = new Uint8Array(dataset.cols);
         for (let i = 0; i < dataset.rows; i++) for (let k = 0; k < dataset.cols; k++) if (!Number.isFinite(dataset.X[i * dataset.cols + k])) bad[k] = 1;
@@ -19340,7 +19355,8 @@ Object.assign(datasets, {
       if (format === "spc" && options.sortByTime) {
         const time = (i) => {
           const stamp = dataset.source.spectra[dataset.sourceRows[i]]?.timestamp;
-          const ms = stamp ? Date.parse(stamp) : NaN;
+          // The SPC time is an unzoned wall clock: read as UTC, so no daylight-saving change can reorder it.
+          const ms = stamp ? Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(stamp) ? stamp : `${stamp}Z`) : NaN;
           return Number.isFinite(ms) ? ms : null;
         };
         const known = [];
@@ -19354,16 +19370,21 @@ Object.assign(datasets, {
       const xAxis = metadataField(metadata, "XAxis");
       const axisLabel = metadataField(metadata, "AxisLabel");
       const axisUnits = metadataField(metadata, "XAxisUnits");
-      const width = (value) => (typeof value === "string" ? 1 : value?.length);
+      // MATLAB's numel: a text or a number is one value.
+      const width = (value) => (typeof value === "string" || typeof value === "number" ? 1 : value?.length);
       if ((featureNames !== undefined && width(featureNames) !== dataset.cols) || (xAxis !== undefined && width(xAxis) !== dataset.cols)) {
         throw new PatworksError("IMPORT_METADATA", `Imported coordinates and labels must match the data width (${dataset.cols} variables).`);
       }
       if (axisLabel !== undefined && typeof axisLabel !== "string") throw new PatworksError("INVALID_OPTION", "metadata AxisLabel must be text.");
       if (axisUnits !== undefined && typeof axisUnits !== "string") throw new PatworksError("INVALID_OPTION", "metadata XAxisUnits must be text.");
       let axis = dataset.axis;
-      // As PATworks' spectralData: an XAxis is used when it is numeric and every value is finite.
-      if (xAxis !== undefined && Array.from(xAxis).every((v) => typeof v === "number" && Number.isFinite(v))) {
-        axis = Float64Array.from(xAxis);
+      // As PATworks: the overlay replaces the reader's XAxis, and spectralData uses it when it is
+      // numeric and every value is finite; otherwise the axis is 1..p (SpectralData's default).
+      const xValues = xAxis === undefined ? null : typeof xAxis === "number" ? [xAxis] : Array.from(xAxis);
+      if (xValues !== null && !(xValues.every((v) => typeof v === "number" && Number.isFinite(v)))) {
+        axis = Float64Array.from({ length: dataset.cols }, (_, k) => k + 1);
+      } else if (xValues !== null) {
+        axis = Float64Array.from(xValues);
         const step = Math.sign(axis[1] - axis[0]);
         for (let k = 1; k < axis.length; k++) {
           if (step === 0 || Math.sign(axis[k] - axis[k - 1]) !== step) throw new PatworksError("AXIS_NOT_MONOTONIC", `metadata XAxis must be strictly increasing or decreasing; it is not at point ${k + 1} (${axis[k - 1]}, ${axis[k]}).`);
@@ -19374,7 +19395,8 @@ Object.assign(datasets, {
       return new Dataset({
         ...dataset,
         axis,
-        axisName: axisLabel !== undefined && axisLabel !== "" ? axisLabel : dataset.axisName,
+        // spectralData: an AxisLabel of no characters gives "Variable".
+        axisName: axisLabel === undefined ? dataset.axisName : axisLabel !== "" ? axisLabel : "Variable",
         axisUnit: axisUnits !== undefined ? axisUnits : dataset.axisUnit,
         source: {
           ...dataset.source,

@@ -63,7 +63,15 @@
      2,
      3,
      4
-    ]
+    ],
+    "workbook": {
+     "sheet": "Lab",
+     "sheets": [
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -119,7 +127,15 @@
     "lines": [
      2,
      3
-    ]
+    ],
+    "workbook": {
+     "sheet": "Sheet",
+     "sheets": [
+      "Sheet"
+     ],
+     "firstColumn": 1,
+     "date1904": true
+    }
    }
   },
   {
@@ -181,7 +197,17 @@
      3,
      4,
      5
-    ]
+    ],
+    "workbook": {
+     "sheet": "Spectra",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -243,7 +269,17 @@
      3,
      4,
      5
-    ]
+    ],
+    "workbook": {
+     "sheet": "Spectra",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -305,7 +341,17 @@
      3,
      4,
      5
-    ]
+    ],
+    "workbook": {
+     "sheet": "Spectra",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -337,7 +383,17 @@
     "sheet": "Lab",
     "lines": [
      2
-    ]
+    ],
+    "workbook": {
+     "sheet": "Lab",
+     "sheets": [
+      "Notes",
+      "Spectra",
+      "Lab"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -428,7 +484,15 @@
      5,
      7,
      8
-    ]
+    ],
+    "workbook": {
+     "sheet": "Export",
+     "sheets": [
+      "Export"
+     ],
+     "firstColumn": 3,
+     "date1904": false
+    }
    }
   },
   {
@@ -489,7 +553,15 @@
      2,
      3,
      4
-    ]
+    ],
+    "workbook": {
+     "sheet": "Sheet1",
+     "sheets": [
+      "Sheet1"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -540,8 +612,96 @@
     "lines": [
      2,
      3
-    ]
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
+  },
+  {
+   "name": "a response column of TRUE/FALSE only (MATLAB logical) is not numeric",
+   "file": "booleans.xlsx",
+   "options": {
+    "response": "Wet"
+   },
+   "error": "TABLE_RESPONSES"
+  },
+  {
+   "name": "booleans: a logical sample column and a spectrum column of booleans and numbers are 1 and 0",
+   "file": "booleans.xlsx",
+   "options": {},
+   "expect": {
+    "ids": [
+     "b1",
+     "b2",
+     "b3"
+    ],
+    "axis": [
+     1000.0,
+     1001.0
+    ],
+    "X": [
+     [
+      0.5,
+      1.0
+     ],
+     [
+      1.5,
+      7.0
+     ],
+     [
+      2.5,
+      0.0
+     ]
+    ],
+    "y": [
+     null,
+     null,
+     null
+    ],
+    "samples": [
+     {
+      "Flag": 1.0,
+      "Wet": 1.0,
+      "Note": 2.0
+     },
+     {
+      "Flag": 0.0,
+      "Wet": 0.0,
+      "Note": 0.0
+     },
+     {
+      "Flag": 1.0,
+      "Wet": 1.0,
+      "Note": 3.0
+     }
+    ],
+    "sheet": "Sheet",
+    "lines": [
+     2,
+     3,
+     4
+    ],
+    "workbook": {
+     "sheet": "Sheet",
+     "sheets": [
+      "Sheet"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
+   "name": "a spectrum column of TRUE/FALSE only (MATLAB logical) is not numeric",
+   "file": "boolean_spectrum.xlsx",
+   "options": {},
+   "error": "TABLE_SPECTRA"
   },
   {
    "name": "number formats: dates, times and numbers by the format code",
@@ -564,7 +724,8 @@
      "f12",
      "f13",
      "f14",
-     "f15"
+     "f15",
+     "f16"
     ],
     "axis": [
      1000.0,
@@ -634,9 +795,14 @@
      [
       15.0,
       -15.0
+     ],
+     [
+      16.0,
+      -16.0
      ]
     ],
     "y": [
+     null,
      null,
      null,
      null,
@@ -689,6 +855,9 @@
       "Value": "1900-02-28"
      },
      {
+      "Value": "1900-02-28"
+     },
+     {
       "Value": "1900-03-01"
      },
      {
@@ -721,8 +890,17 @@
      14,
      15,
      16,
-     17
-    ]
+     17,
+     18
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -810,7 +988,15 @@
      2,
      3,
      4
-    ]
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -840,7 +1026,15 @@
     "sheet": "Data",
     "lines": [
      2
-    ]
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
    }
   },
   {
@@ -870,6 +1064,12 @@
   {
    "name": "a part that says it unpacks to 200 MB",
    "file": "bad_large.xlsx",
+   "options": {},
+   "error": "TOO_LARGE"
+  },
+  {
+   "name": "a sheet and styles that say they unpack to 260 MB together",
+   "file": "bad_total.xlsx",
    "options": {},
    "error": "TOO_LARGE"
   },

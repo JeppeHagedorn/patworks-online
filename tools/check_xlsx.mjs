@@ -128,6 +128,8 @@ for (const entry of manifest.cases) {
   const problems = [differ(d.X, e.X.flat(), "X"), differ(d.axis, e.axis, "axis"), differ(d.y, e.y, "y")];
   if (!same(d.ids, e.ids)) problems.push(`ids ${JSON.stringify(d.ids)}, expected ${JSON.stringify(e.ids)}`);
   if (d.source.workbook.sheet !== e.sheet) problems.push(`sheet "${d.source.workbook.sheet}", expected "${e.sheet}"`);
+  // The sheet read, the worksheets, the used range's first column and the date system, as openpyxl finds them.
+  if (!same(d.source.workbook, e.workbook)) problems.push(`workbook ${JSON.stringify(d.source.workbook)}, expected ${JSON.stringify(e.workbook)}`);
   const lines = d.sourceRows.map((r) => d.source.spectra[r].line);
   if (!same(lines, e.lines)) problems.push(`rows ${JSON.stringify(lines)}, expected ${JSON.stringify(e.lines)}`);
   samplesOf(d).forEach((actual, i) => {
@@ -227,6 +229,9 @@ for (const entry of [...io.cases.map((c) => ({ ...c, dir: ioDir })), ...readers.
   const problem = differ(auto.dataset.X, wantX, "X") || differ(auto.dataset.axis, wantAxis, "axis");
   if (problem) dispatchProblems.push(`${file}: exclude: ${problem}`);
   if (!same(auto.dataset.source.import.excludedVariables, Array.from({ length: d.cols }, (_, k) => k).filter((k) => !keep.includes(k)))) dispatchProblems.push(`${file}: excludedVariables`);
+  // Columns: the kept variables' 0-based positions in the file (PATworks' Columns, readMRSpectra's columns(~bad)).
+  if (!same(auto.dataset.source.import.columns, keep)) dispatchProblems.push(`${file}: exclude: columns ${JSON.stringify(auto.dataset.source.import.columns)}, expected ${JSON.stringify(keep)}`);
+  if (!same(kept.dataset.source.import.columns, Array.from({ length: d.cols }, (_, k) => k))) dispatchProblems.push(`${file}: keep: columns ${JSON.stringify(kept.dataset.source.import.columns)}`);
 }
 check(`${dispatched} single-file JCAMP-DX, SPC, OPUS and MRSpectra fixtures: as their readers read them (keep), non-finite variables dropped by default (${excludedSeen} files had some)`, dispatched > 100 && excludedSeen > 0 && !dispatchProblems.length, dispatchProblems.slice(0, 4).join("; "));
 {
@@ -247,6 +252,26 @@ check(`${dispatched} single-file JCAMP-DX, SPC, OPUS and MRSpectra fixtures: as 
   check(`sortByTime: SPC spectra in acquisition order (${known.length} timed of ${times.length}), the same rows`, ascending && known.length > 1 && same([...sorted.ids].sort(), [...plain.ids].sort()) && plainTimes.length === times.length, JSON.stringify(times));
 }
 {
+  // SortByTime on a file out of time order: ir_multi.spc with its subfiles' Z (float32 at byte 4 of
+  // each subfile header) set to 90, NaN, 30, 0 seconds, so #2 has no time (last) and the rest run backwards.
+  const bytes = bytesOf(`${ioDir}ir_multi.spc`).slice();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const original = pw.datasets.fromSPC({ name: "ir_multi.spc", bytes });
+  original.source.spectra.forEach((spectrum, k) => view.setFloat32(spectrum.byteOffset + 4, [90, NaN, 30, 0][k], true));
+  const input = { name: "ir_multi.spc", bytes };
+  const plain = await pw.datasets.importSpectra(input);
+  const sorted = await pw.datasets.importSpectra(input, { sortByTime: true });
+  const order = [3, 2, 0, 1];
+  const p = plain.cols;
+  const rowsMoved = order.every((r, i) => Array.from(sorted.X.subarray(i * p, (i + 1) * p)).every((v, k) => Object.is(v, plain.X[r * p + k])));
+  const plainStamps = plain.sourceRows.map((r) => plain.source.spectra[r].timestamp);
+  check(
+    "sortByTime on spectra out of time order: #4, #3, #1 by time, then #2 without one; sourceRows and X rows follow",
+    same(sorted.ids, order.map((r) => plain.ids[r])) && same(sorted.sourceRows, order) && rowsMoved && plainStamps[1] === null && Date.parse(plainStamps[0]) > Date.parse(plainStamps[2]),
+    `${JSON.stringify(sorted.ids)} ${JSON.stringify(sorted.sourceRows)} ${JSON.stringify(plainStamps)}`,
+  );
+}
+{
   const csv = (text, name = "t.csv") => ({ name, bytes: new TextEncoder().encode(text) });
   const cases = [
     ["a first row of numbers only is data (readtable): plain matrix of 3 rows, Var1..Var3", csv("1100,1102,1104\n1,2,3\n4,5,6\n"), {}, (d) => d.rows === 3 && d.source.import.method === "text" && same(d.source.import.featureNames, ["Var1", "Var2", "Var3"]) && d.X[0] === 1100],
@@ -260,6 +285,14 @@ check(`${dispatched} single-file JCAMP-DX, SPC, OPUS and MRSpectra fixtures: as 
     ["metadata: FeatureNames of the wrong width is IMPORT_METADATA", csv("a,b\n1,2\n"), { metadata: { FeatureNames: ["x"] } }, null, "IMPORT_METADATA"],
     ["metadata: an XAxis that is not monotonic is AXIS_NOT_MONOTONIC", csv("a,b,c\n1,2,3\n"), { metadata: { XAxis: [1, 3, 2] } }, null, "AXIS_NOT_MONOTONIC"],
     ["metadata: an XAxis with a NaN is not used (PATworks' spectralData)", csv("a,b\n1,2\n"), { metadata: { XAxis: [1, NaN] } }, (d) => same(Array.from(d.axis), [1, 2])],
+    ["metadata: an XAxis that is not numeric replaces the reader's axis by 1..p (PATworks' overlay, then SpectralData's default)", { name: "s.jdx", bytes: bytesOf(`${ioDir}small_difdup.jdx`) }, { metadata: { XAxis: Array.from({ length: 10 }, () => "a") } }, (d) => same(Array.from(d.axis), Array.from({ length: 10 }, (_, k) => k + 1)) && d.axisName === "Wavenumber"],
+    ["metadata: an XAxis with a NaN replaces the reader's axis by 1..p", { name: "s.jdx", bytes: bytesOf(`${ioDir}small_difdup.jdx`) }, { metadata: { XAxis: Array.from({ length: 10 }, (_, k) => (k === 3 ? NaN : 3000 - 20 * k)) } }, (d) => same(Array.from(d.axis), Array.from({ length: 10 }, (_, k) => k + 1))],
+    ["metadata: AxisLabel \"\" gives axisName Variable (spectralData: strlength > 0)", { name: "s.jdx", bytes: bytesOf(`${ioDir}small_difdup.jdx`) }, { metadata: { AxisLabel: "" } }, (d) => d.axisName === "Variable" && d.axis[0] === 3000],
+    ["metadata: a number as XAxis of one variable (numel 1)", { name: "one.csv", text: "a\n1\n2\n" }, { metadata: { XAxis: 5 } }, (d) => same(Array.from(d.axis), [5]) && d.cols === 1],
+    ["metadata: a number as XAxis of two variables is IMPORT_METADATA", csv("a,b\n1,2\n"), { metadata: { XAxis: 5 } }, null, "IMPORT_METADATA"],
+    ["a one-column text file (no delimiter in its header) is one variable, as readtable reads it", { name: "p.csv", text: "a\n1\n2\n" }, {}, (d) => d.source.import.method === "text" && d.cols === 1 && same(Array.from(d.X), [1, 2]) && same(d.source.import.featureNames, ["a"])],
+    ["importSpectra's matrix refuses a workbook column of TRUE/FALSE only (logical, not isnumeric)", { name: "b.xlsx", bytes: bytesOf(`${dir}boolean_matrix.xlsx`) }, {}, null, "NON_NUMERIC_SPECTRA"],
+    ["... and its tidy table too", { name: "b.xlsx", bytes: bytesOf(`${dir}boolean_spectrum.xlsx`) }, {}, null, "TABLE_SPECTRA"],
     ["maxBytes: a larger file is TOO_LARGE (patworks:io:MemoryBudget)", csv("a,b\n1,2\n"), { maxBytes: 4 }, null, "TOO_LARGE"],
     ["the workbook's sheet option reaches the reader", { name: "s.xlsx", bytes: bytesOf(`${dir}sheets.xlsx`) }, { sheet: "Spectra" }, (d) => d.source.import.method === "table" && d.source.workbook.sheet === "Spectra" && d.rows === 4],
     ["a text table given as { name, text }", { name: "t.csv", text: "SampleID,1000,1001\na,1,2\n" }, {}, (d) => d.source.import.method === "table" && d.source.import.sha256?.length === 64],

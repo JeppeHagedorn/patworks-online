@@ -142,7 +142,7 @@ def cell_value(cell):
     if v is None or cell.data_type == "e":
         return ("empty", None)
     if isinstance(v, bool):
-        return ("number", 1.0 if v else 0.0)
+        return ("bool", 1.0 if v else 0.0)
     if isinstance(v, (int, float)):
         return ("number", float(v))
     if isinstance(v, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
@@ -178,7 +178,7 @@ def as_number(kind, value):
     """The number a cell is (NaN when missing), or None when it is not one."""
     if kind == "empty":
         return math.nan
-    if kind == "number":
+    if kind in ("number", "bool"):
         return value
     t = value.strip()
     if MISSING.match(t):
@@ -218,18 +218,21 @@ def reference(path, sheet=None, response=None, sample_id="SampleID"):
     table = [[grid.get((r, c), ("empty", None)) for c in range(first, last + 1)] for r in rows]
     header = [("" if k == "empty" else (v if k == "text" else js_text(v))).strip() for k, v in table[0]]
     body = table[1:]
+    # readtable makes a column of TRUE/FALSE only logical; readTable.m's
+    # varfun(@isnumeric) refuses it as a spectrum or response column.
+    logical = {j for j in range(len(header)) if body and all(row[j][0] == "bool" for row in body)}
     names = [h for h in header if h]
     position = {h: j for j, h in enumerate(header) if h}
     spectra = [h for h in names if not math.isnan(header_number(h))]
     axis = [header_number(h) for h in spectra]
     X = [[as_number(*row[position[h]]) for h in spectra] for row in body]
-    if any(v is None for r in X for v in r):
+    if any(v is None for r in X for v in r) or any(position[h] in logical for h in spectra):
         return {"error": "TABLE_SPECTRA"}
     ids = [row[position[sample_id]][1].strip() if row[position[sample_id]][0] == "text" else js_text(row[position[sample_id]][1]) for row in body] if sample_id in position else [str(i + 1) for i in range(len(body))]
     y = [math.nan] * len(body)
     if response is not None:
         y = [as_number(*row[position[response]]) for row in body]
-        if any(v is None for v in y):
+        if any(v is None for v in y) or position[response] in logical:
             return {"error": "TABLE_RESPONSES"}
     used = set(spectra) | {sample_id, response}
     samples = [{} for _ in body]
@@ -241,7 +244,8 @@ def reference(path, sheet=None, response=None, sample_id="SampleID"):
         for i, row in enumerate(body):
             kind, value = row[position[h]]
             samples[i][h] = values[i] if numeric else ("" if kind == "empty" else (value.strip() if kind == "text" else js_text(value)))
-    return {"ids": ids, "axis": axis, "X": X, "y": y, "samples": samples, "sheet": ws.title, "lines": rows[1:]}
+    workbook = {"sheet": ws.title, "sheets": [w.title for w in wb.worksheets], "firstColumn": first, "date1904": wb.epoch == CALENDAR_MAC_1904}
+    return {"ids": ids, "axis": axis, "X": X, "y": y, "samples": samples, "sheet": ws.title, "lines": rows[1:], "workbook": workbook}
 
 
 def nulls(value):
@@ -473,14 +477,50 @@ data = zip_bytes(package(sheet(rows_xml, x), workbook_path="xl/book.xml", prefix
 write_bytes("handmade_stored.xlsx", data)
 expect = {"ids": ["<one>", "α-2"], "axis": [2000.0, 2000.5, 2001.0], "X": [[1.0, 2.0, 3.0], [-1.5e-3, math.nan, 0.25]], "y": [math.nan, math.nan],
           "samples": [{"Code": "k1", "Flag": 1.0, "When": "2024-05-06", "Text": "a<b"}, {"Code": "k2", "Flag": 0.0, "When": "2024-05-06T07:08:09", "Text": "line\rbreak"}],
-          "sheet": "Data", "lines": [2, 3]}
+          "sheet": "Data", "lines": [2, 3], "workbook": {"sheet": "Data", "sheets": ["Data"], "firstColumn": 1, "date1904": False}}
 # openpyxl reads the same file (it is a valid workbook); its reading of the cells agrees.
 try:
-    check = openpyxl.load_workbook(OUT / "handmade_stored.xlsx", data_only=True).worksheets[0]
+    book = openpyxl.load_workbook(OUT / "handmade_stored.xlsx", data_only=True)
+    check = book.worksheets[0]
     assert check["B2"].value == "<one>" and check["F3"].value == -1.5e-3 and check["C2"].value is True, "openpyxl reads the handmade workbook otherwise"
+    assert book.sheetnames == ["Data"] and check.min_column == 1 and book.epoch != CALENDAR_MAC_1904, "openpyxl finds another sheet, range or date system"
 except Exception as error:  # noqa: BLE001 - say which reader disagrees
     sys.exit(f"openpyxl cannot read handmade_stored.xlsx: {error}")
 ok("written by hand: stored parts, x: prefixes, inline strings, no references, every cell type", "handmade_stored.xlsx", {}, expect)
+
+# Columns of TRUE/FALSE only: MATLAB's logical, which readTable refuses as
+# spectra or response (isnumeric); a column with booleans and numbers, and a
+# logical sample column, are read as 1 and 0.
+wb = openpyxl.Workbook()
+ws = wb.active
+ws.append(["SampleID", "Flag", "Wet", "1000", "1001", "Note"])
+ws.append(["b1", True, True, 0.5, True, 2.0])
+ws.append(["b2", False, False, 1.5, 7.0, False])
+ws.append(["b3", True, True, 2.5, False, 3.0])
+save(wb, "booleans.xlsx")
+ref = reference("booleans.xlsx", response="Wet")
+assert ref == {"error": "TABLE_RESPONSES"}, ref
+bad("a response column of TRUE/FALSE only (MATLAB logical) is not numeric", "booleans.xlsx", "TABLE_RESPONSES", {"response": "Wet"})
+ref = reference("booleans.xlsx")
+ok("booleans: a logical sample column and a spectrum column of booleans and numbers are 1 and 0", "booleans.xlsx", {}, ref,
+   {"axis": [1000.0, 1001.0], "X": [[0.5, 1.0], [1.5, 7.0], [2.5, 0.0]],
+    "samples": [{"Flag": 1.0, "Wet": 1.0, "Note": 2.0}, {"Flag": 0.0, "Wet": 0.0, "Note": 0.0}, {"Flag": 1.0, "Wet": 1.0, "Note": 3.0}]})
+wb = openpyxl.Workbook()
+ws = wb.active
+ws.append(["SampleID", "1000", "1001"])
+ws.append(["c1", 0.5, True])
+ws.append(["c2", 1.5, False])
+save(wb, "boolean_spectrum.xlsx")
+assert reference("boolean_spectrum.xlsx") == {"error": "TABLE_SPECTRA"}
+bad("a spectrum column of TRUE/FALSE only (MATLAB logical) is not numeric", "boolean_spectrum.xlsx", "TABLE_SPECTRA")
+# For importSpectra's plain matrix (check_xlsx.mjs): every column numeric but one of TRUE/FALSE only.
+wb = openpyxl.Workbook()
+ws = wb.active
+ws.append(["a", "b"])
+ws.append([0.5, True])
+ws.append([1.5, False])
+save(wb, "boolean_matrix.xlsx")
+assert [[c.value for c in row] for row in openpyxl.load_workbook(OUT / "boolean_matrix.xlsx").active.iter_rows()] == [["a", "b"], [0.5, True], [1.5, False]]
 
 # Custom number formats: dates or not, by the format code alone (the
 # kind of each format is ECMA-376 18.8.31's, and openpyxl's is_date_format
@@ -499,6 +539,7 @@ formats = [  # (format code, serial, expected text)
     ("0.00E+00", 45352, None),
     ("General", 59, None),
     ("d-mmm", 59, "1900-02-28"),
+    ("d-mmm", 60, "1900-02-28"),
     ("d-mmm", 61, "1900-03-01"),
     ("d-mmm", 1, "1900-01-01"),
 ]
@@ -589,6 +630,14 @@ write_bytes("bad_size.xlsx", patch(good, sheet_entry[0] + 24, "<I", small // 2))
 bad("a part that unpacks to more than its directory says", "bad_size.xlsx", "INVALID_XLSX")
 write_bytes("bad_large.xlsx", patch(good, sheet_entry[0] + 24, "<I", 200_000_000))
 bad("a part that says it unpacks to 200 MB", "bad_large.xlsx", "TOO_LARGE")
+# Two parts (styles, sheet) that each say they unpack to 130 MB: under the limit of one part, over the 240 MB of all parts read.
+tidy = (OUT / "pw_tidy.xlsx").read_bytes()
+for o, _, name in entry_offsets(tidy):
+    if name in ("xl/styles.xml", "xl/worksheets/sheet1.xml"):
+        tidy = patch(tidy, o + 24, "<I", 130_000_000)
+assert sum(1 for o, _, name in entry_offsets(tidy) if struct.unpack("<I", tidy[o + 24:o + 28])[0] == 130_000_000) == 2
+write_bytes("bad_total.xlsx", tidy)
+bad("a sheet and styles that say they unpack to 260 MB together", "bad_total.xlsx", "TOO_LARGE")
 write_bytes("bad_zip64.xlsx", patch(good, sheet_entry[0] + 20, "<I", 0xFFFFFFFF))
 bad("a ZIP64 marker", "bad_zip64.xlsx", "XLSX_UNSUPPORTED")
 write_bytes("bad_xls.xls", bytes.fromhex("d0cf11e0a1b11ae1") + bytes(504))
