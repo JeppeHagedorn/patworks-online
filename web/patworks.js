@@ -12173,11 +12173,16 @@ function idPositions(dataset, ids, name) {
 
 // The rows of `dataset` as the model sees them: on its axis, finite (with
 // `response`, their references too), through the fitted preprocessing.
-function modelInput(fitted, dataset, what, { response = false } = {}) {
+// `missing`: the method is PATworks' Pipeline transform, score or
+// diagnostics (validateTransformInput: with FittedImputer first, NaN spectra
+// are missing values the imputer fills; Inf is still refused); the
+// diagnostics functions that take finite matrices leave it off.
+function modelInput(fitted, dataset, what, { response = false, missing = false } = {}) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
   if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
-  requireFinite(dataset, { response });
+  if (missing) requireFiniteFor(fitted.steps, dataset, { response });
+  else requireFinite(dataset, { response });
   if (!fitted.preprocessor) return dataset.X;
   checkFlat(fitted.steps.slice(0, -1), dataset);
   try {
@@ -17964,11 +17969,13 @@ Object.assign(FittedPipeline.prototype, {
    * Scores of the rows of `dataset` (PATworks PLS.transform and
    * PCR.transform): for pls() the scaled, centred rows times XRotations, for
    * pcr() the centred (scaled) rows times its loadings. mlr() has none.
+   * With FittedImputer first, NaN spectra are filled by it, as in predict()
+   * (PATworks Pipeline.transform); infinite values are refused.
    * Returns { ids, scores (rows x columns, row-major), columns }.
    */
   async transform(dataset) {
     if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "transform() gives the scores of pls() and pcr(); mlr() regresses on the variables themselves.");
-    const X = modelInput(this, dataset, "transform()");
+    const X = modelInput(this, dataset, "transform()", { missing: true });
     const scores = Float64Array.from(modelsCall("PREDICT_FAILED", () => this.model.transform(X, dataset.rows)));
     return { ids: dataset.ids.slice(), scores, columns: this.components };
   },
@@ -18021,13 +18028,15 @@ Object.assign(FittedPipeline.prototype, {
    * PATworks' diagnostics(X, Y) of MLR and PCR (LinearRegressor.diagnostics:
    * predictions, residuals Y - prediction, their squares and the metrics of
    * predictionMetrics), for a pls(), pcr() or mlr() pipeline (the
-   * prediction part of PLS.diagnostics). `dataset` needs finite references.
+   * prediction part of PLS.diagnostics). `dataset` needs finite references;
+   * with FittedImputer first its NaN spectra are filled by it (PATworks
+   * Pipeline.diagnostics; infinite values refused).
    * (diagnostics() of a fitted pipeline is the outlier statistics.)
    * Returns { ids, predictions, residuals, squaredResiduals, metrics:
    * { rmse, mae, bias, sep, syx, r2, slope, intercept, numSamples } }.
    */
   async predictionDiagnostics(dataset) {
-    const X = modelInput(this, dataset, "predictionDiagnostics()", { response: true });
+    const X = modelInput(this, dataset, "predictionDiagnostics()", { response: true, missing: true });
     const predictions = Float64Array.from(modelsCall("PREDICT_FAILED", () => (this.modelType === "mlr" ? this.model.predict(X, dataset.rows) : this.model.predict(X, dataset.rows, this.components))));
     const residuals = Float64Array.from(dataset.y, (y, i) => y - predictions[i]);
     const squaredResiduals = residuals.map((e) => e * e);
@@ -18043,11 +18052,13 @@ Object.assign(FittedPipeline.prototype, {
    * R² of the predictions of `dataset` (PATworks score): pls() as PLS.score
    * (NaN with fewer than two rows; one positive weight: 1 when that row is
    * predicted exactly, else 0), pcr() and mlr() as LinearRegressor.score
-   * (metrics.r2). `sampleWeights`: one nonnegative weight per row.
+   * (metrics.r2). `sampleWeights`: one nonnegative weight per row. With
+   * FittedImputer first, NaN spectra are filled by it (PATworks
+   * Pipeline.score); the references must be finite.
    */
   async score(dataset, options = {}) {
     onlyOptions("score()", options, ["sampleWeights"]);
-    const X = modelInput(this, dataset, "score()", { response: true });
+    const X = modelInput(this, dataset, "score()", { response: true, missing: true });
     const weights = options.sampleWeights === undefined ? new Float64Array(0) : Float64Array.from(options.sampleWeights);
     const predictions = Float64Array.from(modelsCall("PREDICT_FAILED", () => (this.modelType === "mlr" ? this.model.predict(X, dataset.rows) : this.model.predict(X, dataset.rows, this.components))));
     const run = (x) => modelsCall("DIAGNOSTICS_FAILED", () => x.r2Score(Float64Array.from(dataset.y), predictions, weights, this.modelType === "pls1"));

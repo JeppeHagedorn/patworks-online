@@ -16,7 +16,10 @@
 //    pipelines to 1e-9 relative; the selectors' scores (1e-9 relative),
 //    kept variables (exact) and predictions (1e-9 relative);
 // 3. the API's contract: crossValidate equals manual fold fits, errors and
-//    their identifiers, groups at predict, recipes, disposal.
+//    their identifiers, groups at predict, recipes, disposal; with
+//    FittedImputer first, transform / score / predictionDiagnostics of NaN
+//    rows equal hand imputation with the fitted statistics (1e-12), and the
+//    finite-only diagnostics still refuse NaN, as in PATworks.
 //
 //   node tools/check_prep.mjs
 //
@@ -357,6 +360,76 @@ const icv = await pw.imputedCrossValidate(pw.pipeline(pw.pls({ components: 3 }))
 const pcv = await pw.crossValidate(pw.pipeline(pw.fittedImputerStep({ strategy: "median" }), pw.pls({ components: 3 })), gappy, { method: "venetian", folds: 5 });
 check("imputedCrossValidate = crossValidate with the imputer first", icv.rmse === pcv.rmse && icv.imputer.strategy === "median", `${icv.rmse} ${pcv.rmse}`);
 imputerFit.dispose();
+
+// FittedImputer first: the fitted pipeline's transform, score and
+// predictionDiagnostics take NaN spectra (PATworks Pipeline.transform,
+// score and diagnostics: validateTransformInput accepts missing values
+// when the first step does), the same as imputing with the fitted
+// statistics by hand and calling the method on the pipeline without the
+// imputer, fitted on the hand-imputed rows (1e-12 max(1, |value|): one
+// float path, the imputer's fill values written in either way). The
+// diagnostics functions whose PATworks code takes finite matrices only
+// (sampleDiagnostics, latentDiagnostics, StudentizedResiduals,
+// regressionInfluence, modelContributions, plsInnerRelations,
+// limitOfDetection) still refuse NaN, as does a pipeline without the
+// imputer first; infinite spectra and missing references are refused.
+console.log("  FittedImputer first: transform, score, predictionDiagnostics on NaN spectra:");
+const gappyTest = gap(test, 89);
+const fill = (dataset, statistics) => new pw.Dataset({ ...dataset, X: Float64Array.from(dataset.X, (v, k) => (Number.isNaN(v) ? statistics[k % dataset.cols] : v)) });
+for (const [name, tail] of [
+  ["pls()", () => [pw.pls({ components: 3 })]],
+  ["pls() simpls", () => [pw.pls({ components: 3, algorithm: "simpls" })]],
+  ["pcr()", () => [pw.pcr({ components: 3 })]],
+  ["mlr()", () => [pw.selectRange({ start: 1100, end: 1140 }), pw.mlr()]],
+]) {
+  const imputed = await pw.pipeline(pw.fittedImputerStep(), ...tail()).fit(gappy);
+  const { statistics } = imputed.prepSteps[0];
+  const manual = await pw.pipeline(...tail()).fit(fill(gappy, statistics));
+  const filledTest = fill(gappyTest, statistics);
+  if (name !== "mlr()") {
+    const a = await outcome(() => imputed.transform(gappyTest));
+    const b = await manual.transform(filledTest);
+    check(`${name}: transform of NaN rows = manual imputation`, !a.error && worst(a.value.scores, Array.from(b.scores), scaled(1e-12)) < Infinity, shown(a.error));
+  }
+  const s = await outcome(() => imputed.score(gappyTest));
+  const sm = await manual.score(filledTest);
+  check(`${name}: score of NaN rows = manual imputation`, !s.error && Math.abs(s.value - sm) <= 1e-12 * Math.max(1, Math.abs(sm)), s.error ? shown(s.error) : `${s.value} ${sm}`);
+  const d = await outcome(() => imputed.predictionDiagnostics(gappyTest));
+  const dm = await manual.predictionDiagnostics(filledTest);
+  check(
+    `${name}: predictionDiagnostics of NaN rows = manual imputation`,
+    !d.error && worst(d.value.predictions, Array.from(dm.predictions), scaled(1e-12)) < Infinity && worst(Object.values(d.value.metrics), Object.values(dm.metrics), scaled(1e-12)) < Infinity,
+    shown(d.error),
+  );
+  const p = await imputed.predict(gappyTest);
+  check(`${name}: predictionDiagnostics predictions = predict()`, d.value && worst(d.value.predictions, Array.from(p.values), scaled(0)) < Infinity);
+  const infiniteTest = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k === 7 ? -Infinity : v)) });
+  if (name !== "mlr()") await expectError(`${name}: transform of infinite spectra (FittedImputer first)`, () => imputed.transform(infiniteTest), "NON_FINITE", "patworks:preprocessing:InvalidMissingData");
+  await expectError(`${name}: score of infinite spectra (FittedImputer first)`, () => imputed.score(infiniteTest), "NON_FINITE", "patworks:preprocessing:InvalidMissingData");
+  const noReference = new pw.Dataset({ ...gappyTest, y: Float64Array.from(gappyTest.y, (v, i) => (i === 2 ? NaN : v)) });
+  await expectError(`${name}: score with a missing reference (FittedImputer first)`, () => imputed.score(noReference), "NON_FINITE");
+  await expectError(`${name}: predictionDiagnostics with a missing reference (FittedImputer first)`, () => imputed.predictionDiagnostics(noReference), "NON_FINITE");
+  if (name !== "mlr()") await expectError(`${name}: transform of NaN rows without the imputer`, () => manual.transform(gappyTest), "NON_FINITE");
+  await expectError(`${name}: score of NaN rows without the imputer`, () => manual.score(gappyTest), "NON_FINITE");
+  await expectError(`${name}: predictionDiagnostics of NaN rows without the imputer`, () => manual.predictionDiagnostics(gappyTest), "NON_FINITE");
+  if (name !== "mlr()") {
+    // PATworks: sampleDiagnostics (MissingValues), latentDiagnostics,
+    // StudentizedResiduals, regressionInfluence, modelContributions,
+    // plsInnerRelations and limitOfDetection validate finite matrices.
+    const refusals = [
+      ["sampleDiagnostics", () => imputed.sampleDiagnostics(gappy)],
+      ["latentDiagnostics", () => imputed.latentDiagnostics(gappy)],
+      ["latentDiagnostics (test cohort)", () => imputed.latentDiagnostics(undefined, { test: gappyTest })],
+      ["regressionInfluence", () => imputed.regressionInfluence(gappy)],
+      ["modelContributions", () => imputed.modelContributions(gappyTest)],
+      ["limitOfDetection", () => pw.limitOfDetection(imputed, gappy)],
+    ];
+    if (name !== "pcr()") refusals.push(["studentizedResiduals", () => imputed.studentizedResiduals(gappy)], ["plsInnerRelations", () => imputed.plsInnerRelations(gappy)]);
+    for (const [what, run] of refusals) await expectError(`${name}: ${what} refuses NaN spectra (as PATworks)`, run, "NON_FINITE");
+  }
+  imputed.dispose();
+  manual.dispose();
+}
 
 // GroupCenter and FittedImputer outside pls(), pcr() and mlr() pipelines:
 // refused when built, except GroupCenter in mode "centroid" before the

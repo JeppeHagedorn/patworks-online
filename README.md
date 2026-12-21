@@ -2903,9 +2903,16 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `MissingGroupLabels`).
 - **fittedImputerStep({ strategy, allMissing, fillValue })** is FittedImputer
   in a pipeline: as the first step of a `pls()`, `pcr()` or `mlr()` pipeline
-  it lets `fit`, `predict` and `crossValidate` take spectra with NaN, the
-  fill values learned in each fit (each training fold); infinite values are
-  still refused (`InvalidMissingData`). **imputedCrossValidate(template,
+  it lets `fit`, `predict` and `crossValidate`, and the fitted pipeline's
+  `transform`, `score` and `predictionDiagnostics` (PATworks' Pipeline
+  transform, score and diagnostics), take spectra with NaN, the fill values
+  learned in each fit (each training fold); infinite values are still
+  refused (`InvalidMissingData`), and so are missing reference values. The
+  diagnostics whose PATworks functions take finite matrices only
+  (`sampleDiagnostics`, `studentizedResiduals`, `latentDiagnostics`,
+  `regressionInfluence`, `cooksDistance`, `modelContributions`,
+  `plsInnerRelations`, `limitOfDetection`) refuse NaN spectra
+  (`NON_FINITE`), as PATworks does. **imputedCrossValidate(template,
   data, { imputer, ...crossValidate's options })** runs that
   cross-validation for a template without the step (default imputer:
   column means).
@@ -6733,7 +6740,10 @@ identifiers. Indices and fold numbers are 0-based.
     `mlr()` pipelines (and so do their `transform`, `score`,
     `predictionDiagnostics`, `sampleDiagnostics`, `latentDiagnostics`,
     `limitOfDetection` and summarizeWorkflow's triage); NaN spectra (FittedImputer first) fit, predict and
-    cross-validate there. The other pipeline kinds pass neither the groups
+    cross-validate there, and pass `transform`, `score` and
+    `predictionDiagnostics` (the diagnostics functions refuse them, as in
+    PATworks, whose sampleDiagnostics, latentDiagnostics and the like take
+    finite matrices). The other pipeline kinds pass neither the groups
     nor missing values through their steps (a port limitation), so
     `pw.pipeline(...)` refuses FittedImputer before any of their models,
     and GroupCenter before `plsda()` and in mode "within" before the others
