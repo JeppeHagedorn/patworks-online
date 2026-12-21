@@ -8565,6 +8565,8 @@ await broken.close();
   }, on);
   // This tab's localStorage writes refused (as when storage is full); sessionStorage keeps working.
   const refusing = (ctx) => ctx.addInitScript(() => {
+    // (Still refused after a reload while this tab's test flag says so.)
+    window.__full = sessionStorage.getItem("test:storage-full") === "1";
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
       if (this === window.localStorage && window.__full) throw new DOMException("full", "QuotaExceededError");
@@ -8717,6 +8719,37 @@ await broken.close();
       "housekeeping aba: a refused Blind again is said to be not stored, and after a reload the tab still hides and stores it",
       [/the test set is kept hidden in this tab, but that is not stored yet; a reload keeps it, closing the tab forgets it/.test(warning), storedThen, await shows(a), await beerRecord(a), await newTab(ctx)],
       [true, { blind: true, revealed: true }, hidden, { blind: true, revealed: false }, hidden],
+    );
+    await ctx.close();
+  }
+  // 6b. The same with the storage still full after the reload: hidden, and stored by the first fit once there is room.
+  {
+    const ctx = await fresh();
+    await refusing(ctx);
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await a.locator("#reveal").tap();
+    await a.evaluate(() => {
+      sessionStorage.setItem("test:storage-full", "1");
+      window.__full = true;
+    });
+    await a.locator("#reblind").tap();
+    await a.waitForTimeout(500);
+    await go(a, `${origin}/?lv=4`);
+    await a.waitForTimeout(500);
+    const afterReload = [await shows(a), await beerRecord(a)];
+    await a.evaluate(() => {
+      sessionStorage.removeItem("test:storage-full");
+      window.__full = false;
+    });
+    await a.selectOption("#lv", "5");
+    await a.waitForTimeout(800);
+    await idle(a);
+    check(
+      "housekeeping aba: a refused Blind again, reloaded while storage is still full: hidden, then stored by the next fit once there is room",
+      [...afterReload, await beerRecord(a), await newTab(ctx)],
+      [hidden, { blind: true, revealed: true }, { blind: true, revealed: false }, hidden],
     );
     await ctx.close();
   }

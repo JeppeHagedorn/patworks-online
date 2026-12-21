@@ -469,7 +469,8 @@ remembered. So the stored state never shows results that the latest change
 of the blind state hid: a hide is never lost while its tab is open (the owed
 changes are also kept in the tab's `sessionStorage`, a quota of its own, so
 a reload keeps them), and a reveal stands only when it is the latest such
-change. The limit: a hide that could not be stored (storage full) is
+change; such a change is tried again after every fit and before the tab
+is hidden, until it is stored. The limit: a hide that could not be stored (storage full) is
 forgotten when its tab is closed, and the storage warning says so ("the
 test set is kept hidden in this tab, but that is not stored yet"), also
 when even `sessionStorage` is full (then a reload forgets it too); when two changes cross (a Lock made before

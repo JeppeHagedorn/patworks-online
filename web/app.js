@@ -2725,6 +2725,8 @@ async function compute() {
   update();
   setBusy(false);
   snapshot();
+  // Blind changes whose write failed (storage full) are tried again after every fit, until stored.
+  if (owedBlind.size && failedWrites.size && !holdWrites) flushOwedBlind();
   return true;
 }
 
@@ -5436,6 +5438,7 @@ function bindControls() {
   const retry = () => {
     if (failedWrites.size && study?.info) saveLogs();
     retryHeldElsewhere();
+    if (owedBlind.size) flushOwedBlind();
   };
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && retry());
   window.addEventListener("pagehide", retry);
