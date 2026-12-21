@@ -8282,6 +8282,274 @@ await broken.close();
   }
 }
 
+// Housekeeping, fourth review: one rule for the blind state of a record and
+// of what a page shows. A change that hides always applies; a change that
+// reveals applies only if no other page changed the blind state since
+// (blindGen, which log entries never bump); this page's own queued changes
+// apply in order; what a page shows follows the store with its owed changes.
+{
+  const go = async (target, url) => {
+    await target.goto(url);
+    await target.waitForFunction(() => globalThis.patworksPage && /\n\(\{ [^}]* \}\);$/.test(document.getElementById("code").textContent));
+    await idle(target);
+  };
+  const watch = (target, label) => {
+    target.on("console", (message) => message.type() === "error" && errors.push(`housekeeping rule ${label}: ${message.text()}`));
+    target.on("pageerror", (error) => errors.push(`housekeeping rule ${label}: ${error.message}`));
+    target.on("request", (request) => request.url().startsWith(origin) || foreign.push(request.url()));
+    return target;
+  };
+  const beerRecord = (target) => target.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4") ?? "null");
+    const count = (how) => record.exposures.filter((e) => e.how === how).length;
+    return record && { blind: record.blind, revealed: record.revealed, locked: count("locked"), seen: count("seen after locking"), script: count("script run while blind (a script can read test results)") };
+  });
+  const shows = async (target) => ({ revealed: (await target.evaluate(() => globalThis.patworksPage.state())).revealed, rmsep: await target.textContent("#tile-rmsep") });
+  const csv = [
+    ["id", "role", "extract (% Plato)", ...beerJson.axis].join(","),
+    ...beerJson.calibration.X.map((row, i) => [`C${i + 1}`, "calibration", beerJson.calibration.y[i], ...row].join(",")),
+    ...beerJson.test.X.map((row, i) => [`T${i + 1}`, "test", beerJson.test.y[i], ...row].join(",")),
+  ].join("\n") + "\n";
+  // (Through the element handle: the page stays busy while another page holds the record's lock.)
+  const openCsv = async (target) => {
+    await (await target.$("#spectra-open")).setInputFiles({ name: "copy.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await target.waitForFunction(() => /^Opened copy\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  };
+  const back = async (target) => {
+    await target.locator("#study-beer").tap();
+    await target.waitForTimeout(1000);
+    await idle(target);
+  };
+  const fresh = () => browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true, serviceWorkers: "block" });
+  // A page holding beer's record lock until released (as a tab mid-write would).
+  const holderOf = async (ctx) => {
+    const holder = await ctx.newPage();
+    await holder.goto(`${origin}/sw.js`);
+    await holder.evaluate(() => {
+      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => (window.__release = resolve)));
+    });
+    return holder;
+  };
+  const release = async (holder, target) => {
+    await holder.evaluate(() => window.__release());
+    await target.waitForTimeout(1500);
+    await idle(target);
+  };
+  // Another page's write of beer's record while the lock is held: `change` of the blind state (blindGen bumped), or none (version only).
+  const foreignWrite = (holder, change = null) => holder.evaluate((c) => {
+    const key = "patworks-online:beer:logs:v4";
+    const record = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...record, version: (record.version ?? 0) + 1, ...(c ? { ...c, blindGen: (record.blindGen ?? 0) + 1 } : {}) }));
+  }, change);
+  const lockedBeer = async (ctx) => {
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    await a.locator("#reveal").tap();
+    return a;
+  };
+  const results = [];
+  const record = (label, actual, wanted) => {
+    results.push(label);
+    check(`housekeeping rule: ${label}`, actual, wanted);
+  };
+
+  // 1. Hiding always applies: A's Blind again, then another page switches blind mode off (a blind change): A's hide still wins.
+  {
+    const ctx = await fresh();
+    const a = await lockedBeer(ctx);
+    const holder = await holderOf(ctx);
+    await a.evaluate(() => document.getElementById("reblind").click());
+    await foreignWrite(holder, { blind: false, revealed: false });
+    await openCsv(a);
+    await release(holder, a);
+    record("a Blind again written after another page's later blind change still hides", await beerRecord(a), { blind: true, revealed: false, locked: 1, seen: 0, script: 0 });
+    await ctx.close();
+  }
+  // 2. Log-only writes cancel nothing: A's Blind again after another page's version-only write (v1-N1, r12c) hides; A back on beer is hidden.
+  {
+    const ctx = await fresh();
+    const a = await lockedBeer(ctx);
+    const holder = await holderOf(ctx);
+    await a.evaluate(() => document.getElementById("reblind").click());
+    await openCsv(a);
+    await foreignWrite(holder);
+    await release(holder, a);
+    const stored = await beerRecord(a);
+    await back(a);
+    record("a Blind again after another page's log-only write hides, also on return (v1-N1)", [stored, await shows(a)], [{ blind: true, revealed: false, locked: 1, seen: 0, script: 0 }, { revealed: false, rmsep: "hidden" }]);
+    await ctx.close();
+  }
+  // 3. A real page's log-only write (an exclusion) queued before A's Lock: the Lock applies (r9).
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    const b = watch(await ctx.newPage(), "b");
+    await go(b, `${origin}/?lv=4`);
+    await b.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    const holder = await holderOf(ctx);
+    await b.selectOption("#exclude-id", "C7");
+    await b.evaluate(() => document.getElementById("exclude-id-button").click());
+    await a.waitForTimeout(200);
+    await a.evaluate(() => document.getElementById("reveal").click());
+    await openCsv(a);
+    await release(holder, a);
+    await idle(b);
+    // (B then takes the Lock on and shows its own model's results: logged as seen there.)
+    const { blind, revealed, locked } = await beerRecord(a);
+    record("another page's exclusion (log entries only) queued before a Lock does not cancel it (r9)", { blind, revealed, locked, bShows: (await shows(b)).revealed }, { blind: true, revealed: true, locked: 1, bShows: true });
+    await ctx.close();
+  }
+  // 4. A reveal is blocked by another page's blind change made after it (a Blind again), not undone later.
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    const holder = await holderOf(ctx);
+    await a.evaluate(() => document.getElementById("reveal").click());
+    await foreignWrite(holder, { blind: true, revealed: false });
+    await openCsv(a);
+    await release(holder, a);
+    record("a Lock is not written over another page's later blind change", await beerRecord(a), { blind: true, revealed: false, locked: 1, seen: 0, script: 0 });
+    await ctx.close();
+  }
+  // 5. This page's own consecutive changes apply in order: Blind again, then Lock, both queued: the Lock (the latest) wins; Lock then Blind again: hidden.
+  for (const [order, wanted] of [[["reblind", "reveal"], true], [["reveal", "reblind"], false]]) {
+    const ctx = await fresh();
+    const a = await lockedBeer(ctx);
+    if (order[0] === "reveal") {
+      await a.locator("#reblind").tap();
+    }
+    const holder = await holderOf(ctx);
+    for (const id of order) {
+      await a.evaluate((i) => document.getElementById(i).click(), id);
+      await a.waitForTimeout(200);
+    }
+    await openCsv(a);
+    await release(holder, a);
+    record(`this page's own queued ${order.join(" then ")} apply in order`, (await beerRecord(a)).revealed, wanted);
+    await ctx.close();
+  }
+  // 6. No record yet (null base, v1-N2): blind on, then Lock, queued: the Lock applies.
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    const holder = await holderOf(ctx);
+    await a.evaluate(() => {
+      const box = document.getElementById("blind");
+      box.checked = true;
+      box.dispatchEvent(new Event("change"));
+    });
+    await a.waitForTimeout(300);
+    await a.evaluate(() => document.getElementById("reveal").click());
+    await openCsv(a);
+    await release(holder, a);
+    record("with no record yet, blind on then Lock, queued: the Lock applies (v1-N2)", await beerRecord(a), { blind: true, revealed: true, locked: 1, seen: 0, script: 0 });
+    await ctx.close();
+  }
+  // 7. A Lock whose write failed (storage full), then another page's blind off and on, then Back to beer: hidden, nothing seen (v1-N3, q9).
+  {
+    const ctx = await fresh();
+    const a = watch(await ctx.newPage(), "a");
+    await go(a, `${origin}/?lv=4`);
+    await a.locator("#blind").check();
+    const b = watch(await ctx.newPage(), "b");
+    await go(b, `${origin}/?lv=4`);
+    const holder = await holderOf(ctx);
+    await a.evaluate(() => document.getElementById("reveal").click());
+    await openCsv(a);
+    await holder.evaluate(() => {
+      let n = 0;
+      for (let size = 1 << 20; size >= 16; size >>= 1) {
+        for (;;) {
+          try {
+            localStorage.setItem(`filler${n++}`, "x".repeat(size));
+          } catch {
+            break;
+          }
+        }
+      }
+      window.__release();
+    });
+    await a.waitForTimeout(1000);
+    await idle(a);
+    await holder.evaluate(() => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith("filler")) localStorage.removeItem(key);
+    });
+    await b.locator("#blind").uncheck();
+    await b.locator("#blind").check();
+    await b.waitForTimeout(500);
+    await back(a);
+    record("a failed Lock, then another page's blind off and on, then Back to beer: hidden, nothing logged as seen (v1-N3)", [await shows(a), await beerRecord(a)], [{ revealed: false, rmsep: "hidden" }, { blind: true, revealed: false, locked: 1, seen: 0, script: 0 }]);
+    await ctx.close();
+  }
+  // 8. This page's own Blind again that could not be stored (writes refused), leave, room again, come back: still hidden (v2-N1, q1b).
+  {
+    const ctx = await fresh();
+    const a = await lockedBeer(ctx);
+    const full = (on) => a.evaluate((value) => {
+      if (!window.__setItem) {
+        window.__setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) {
+          if (window.__full) throw new DOMException("full", "QuotaExceededError");
+          return window.__setItem.call(this, k, v);
+        };
+      }
+      window.__full = value;
+    }, on);
+    await full(true);
+    await a.locator("#reblind").tap();
+    await openCsv(a);
+    await idle(a);
+    await full(false);
+    await back(a);
+    record("this page's own Blind again that could not be stored stays hidden after leaving and coming back (v2-N1)", [await shows(a), await beerRecord(a)], [{ revealed: false, rmsep: "hidden" }, { blind: true, revealed: false, locked: 1, seen: 0, script: 0 }]);
+    await ctx.close();
+  }
+  // 9. A page that shows beer follows another page's Blind again, and its next write keeps it (v1-N6, r13).
+  {
+    const ctx = await fresh();
+    const a = await lockedBeer(ctx);
+    const b = watch(await ctx.newPage(), "b");
+    await go(b, `${origin}/?lv=4`);
+    await b.locator("#reblind").tap();
+    await a.waitForTimeout(800);
+    await idle(a);
+    const followed = await shows(a);
+    await a.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    await a.selectOption("#exclude-id", "C7");
+    await a.locator("#exclude-id-button").tap();
+    await a.waitForTimeout(800);
+    await idle(a);
+    record("a page showing beer takes another page's Blind again, and its next write keeps it (v1-N6)", [followed, await shows(a), await beerRecord(a)], [{ revealed: false, rmsep: "hidden" }, { revealed: false, rmsep: "hidden" }, { blind: true, revealed: false, locked: 1, seen: 0, script: 0 }]);
+    await ctx.close();
+  }
+  // 10. Beer locked here and left; another page blinds it again; a script run here is logged against beer (v2-N4, q11).
+  {
+    const ctx = await fresh();
+    const a = await lockedBeer(ctx);
+    await openCsv(a);
+    await idle(a);
+    const b = watch(await ctx.newPage(), "b");
+    await go(b, `${origin}/?lv=4`);
+    await b.locator("#reblind").tap();
+    await a.waitForTimeout(800);
+    await a.evaluate(() => {
+      document.getElementById("script").value = "print(1);";
+      document.getElementById("script").dispatchEvent(new Event("input"));
+    });
+    await a.locator("#script-run").tap();
+    await a.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+    await a.waitForTimeout(500);
+    record("a script run after another page blinded beer again is logged against beer (v2-N4)", (await beerRecord(a)).script, 1);
+    await ctx.close();
+  }
+}
+
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);

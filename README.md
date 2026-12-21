@@ -442,18 +442,30 @@ record meanwhile; inside it the record is read again, merged and written.
 What a write stores is taken when it is asked for: when the lock is held
 only after the page has moved to another study (a Lock, then at once
 another file, *Back to beer* or a split applied or left), that record is
-still stored under its own study, not dropped. Its entries are merged as
-always; its blind state is the stored one (another tab may have locked the
-study or blinded it again since, which a page does not take on while it
-shows the study), unless the write carries a change of the blind state
-made in this tab (Lock, blind mode on or off, *Blind again*) not stored
-yet, and nobody else has written the record since that change (each record
-carries a version; the page knows the versions it wrote itself). If another
-tab wrote meanwhile, its state stays and only the entries are merged: a
-later action elsewhere is never undone, and in doubt the record stays the
-more cautious of the two. Coming back to a study takes its stored blind
-state in the same way, not the one the tab remembered when it left. If storage is full then, the storage warning says that the entries of
-that study are only on this page, until going back to it stores them.
+still stored under its own study, not dropped. If storage is full then,
+the storage warning says that the entries of that study are only on this
+page, until going back to it stores them.
+
+The blind state of a record follows one rule, in every write and in what
+every tab shows. A change of the blind state made in a tab (Lock, blind
+mode on or off, *Blind again*) is owed to the record until a write has
+decided it, in the order made, also when its write failed for want of
+room. A change that hides (*Blind again*, blind mode on) always applies,
+whatever was written since. A change that reveals (Lock, blind mode off)
+applies only if no other tab changed the record's blind state since it was
+made: the record counts its blind changes (`blindGen`, raised only by a
+write that changes `blind` or `revealed`, never by log entries; a record
+without it, such as one an earlier build wrote, counts as 0). A tab's own
+changes are applied in order in the same write, so its earlier ones never
+cancel its later ones. What a tab shows is the stored state with its owed
+changes: a tab that shows the study takes another tab's Lock or *Blind
+again* at once, and coming back to a study, or deciding which blind records
+a script run is logged in, uses the stored state, never what the tab
+remembered. So the stored state never shows results that the latest change
+of the blind state hid: a hide is never lost, and a reveal stands only when
+it is the latest such change; when two changes cross (a Lock made before
+another tab's *Blind again* but written after it) the hide wins. Log
+entries are always merged.
 Where Web Locks are missing, the page re-reads the record just before
 writing and builds the write again if another tab wrote meanwhile, which
 narrows but does not close the window: writes there are unions, so what one
