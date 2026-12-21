@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 636 kB of WebAssembly (234 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 2154 kB (751 kB gzipped) and 429 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, bootstraps / conformal intervals / limit of detection, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep` and pipelines, the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like, SBC, di-PLS, multi-block and ensembles, the selection workflows (screenPLS, CovSel / rPLS, selectionStability, randomSearch, nextReferenceSample, the validation group (challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation, the adaptation group (TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay)))). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped).) |
+| How big is it? | The page starts with 636 kB of WebAssembly (234 kB gzipped) and 112 kB of generated bindings; the rest of the engine, 2255 kB (786 kB gzipped) and 455 kB of bindings, loads when a script needs it (diagnostics, workflows, PLS-DA, SIMCA / k-NN / discriminant analysis, interval searches, orthogonal filters, bootstraps / conformal intervals / limit of detection, CARS / MC-UVE / SPA, CLS / PACLS / MCR, transfer, the monitoring models, sample selection, regression statistics, the baselines and smoothers of `pw.fitStep` and pipelines, the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like, SBC, di-PLS, multi-block and ensembles, the selection workflows (screenPLS, CovSel / rPLS, selectionStability, randomSearch, nextReferenceSample, the validation group (challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation, the adaptation group (TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay, augmentation, MultiwayPCA, DOE and FeatureSchema)))). Both are downloaded once and kept for offline use. No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort): no measurable loss of speed, the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaces; the page's first result arrives about 25 % sooner on a slow connection, a script that needs the rest first about 10–15 % later ([BENCHMARKS.md](BENCHMARKS.md#module-size)). (Sizes at opt-level 3: it was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped).) |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1389,10 +1389,12 @@ again and run the transfer. A secondary file is not part of the study's
 digest, so a saved analysis could not check that it is the same file, and
 adding it would need a new file version.
 
-`patworks.io.FeatureSchema` is not ported: it checks that new spectra have
-the calibration axis, column order and units (or reorders named columns) and
-never aligns axes, and the API's fitted pipelines and transfers already
-refuse any other axis exactly; `pw.interpolateAxis` is the aligning step.
+`patworks.io.FeatureSchema` (it checks that new spectra have the calibration
+axis, column order and units, or reorders named columns, and never aligns
+axes) is `pw.featureSchema()`, in "Augmentation, multiway PCA, design of
+experiments, FeatureSchema" below; the API's fitted pipelines and transfers
+already refuse any other axis exactly; `pw.interpolateAxis` is the aligning
+step.
 
 ## PLS family: bias correction, selection inside the folds, interval PLS
 
@@ -2877,6 +2879,146 @@ text a file can carry (nothing runs, the text shows literally), the
 exports, every code panel run as text, offline after one visit, the iPad
 layout in both orientations (44 px targets, labels, no overflow) and that
 nothing outside the page is requested.
+
+## Augmentation, multiway PCA, design of experiments, FeatureSchema
+
+Ports of `patworks.augmentation` (`AddNoise`, `BaselineShift`,
+`SpectrumScale`, `ScatterShift`, `IndexShift`, `FractionalShift`,
+`GaussianBroadening`, the stream `internal.RandomState` and
+`seedGlobalRandomState`), `patworks.multiway.MultiwayPCA`, `patworks.doe`
+(`FactorSchema`, `modelMatrix`, `diagnostics`, `fitResponseSurface` /
+`ResponseSurfaceModel.predict`, `desirability`, `optimizeCandidates`, `asca`,
+`joinSpectra`, `planRunSheet`, `exportPlan`) and `patworks.io.FeatureSchema`.
+Engine and JavaScript API only (the extras module); the page has no controls
+for them yet.
+
+```js
+// More calibration spectra: each copy perturbed afresh, with its own id
+const noise = pw.augmentation.addNoise({ scale: 0.002, seed: 1 });
+const scatter = pw.augmentation.scatterShift({ multiplicativeScale: 0.02, additiveScale: 0.005, seed: 2 });
+const bigger = await pw.augmentation.augment(cal, [noise, scatter], { copies: 3 });  // 40 -> 160 rows: "C1", ..., "C1~aug1", ...
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(bigger);
+const fitted = await noise.fit(cal);                  // or one augmenter on its own
+const noisy = await fitted.transform(cal);            // same ids; source.augmentation.steps records it
+fitted.getRandomState();                              // { generator: "mt19937ar", state, spare }
+
+// Batch data (batch x variable x time), each batch unfolded to one row
+const mpca = await pw.multiwayPCA({ numComponents: 3, sampleMode: 1 }).fit({ data, shape: [30, 3, 40] });
+const d = await mpca.diagnostics({ data: newData, shape: [1, 3, 40] });  // scores, qResiduals, hotellingT2, reconstruction
+
+// A designed experiment: factors, model, fit, intervals, the best candidate
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const rsm = await pw.doe.fitResponseSurface(factors, runs, yields, { model: "interactions" });
+const { prediction, lower, upper } = await rsm.predict(newRuns, { confidence: 0.95, interval: "prediction" });
+const best = await pw.doe.optimizeCandidates(rsm, candidates, { goals: "maximize", bounds: [[0, 100]], topK: 3 });
+const effects = await pw.doe.asca(spectra, { Instrument: instrument, Temperature: temperature });  // one or two crossed factors
+const plan = { schema: factors, physicalRuns: runs, runOrder: [3, 1, 4, 2], model: "interactions" };
+const sheet = pw.doe.planRunSheet(plan);              // { runs (execution order), variableNames, variableUnits }
+const csv = await pw.doe.exportPlan(plan, "csv");     // or "json": the plan record; save the text yourself
+
+// New spectra on the calibration axis, order and units, or an error
+const schema = await pw.featureSchema({ alignment: "reorder" }).fit(cal);
+const aligned = await schema.transform(newSpectra);   // columns put back in calibration order
+```
+
+- **Augmenters** take PATworks' options in camelCase (MATLAB's names work
+  too) and a `seed`: an integer (0 to 2^32 − 1) starts a stream of its own
+  at every `fit`, `null` (the default) uses the stream shared by every
+  seed-less augmenter (`pw.augmentation.seedGlobalRandomState(seed)` resets
+  it, fitted augmenters included; until then it is seeded once from the
+  platform's random source), and a `pw.augmentation.randomState(seed)` is
+  used as it is and advances. `fit` draws nothing; every `transform` draws
+  new values, in MATLAB's order (an `n × p` noise matrix column by column).
+  The stream's `uniform`, `normal`, `exponential`, `poisson`, `randint` and
+  `choice` draws and `getState` / `setState` are public as in PATworks'
+  internal class. `pw.augmentation.augment(dataset, augmenters, { copies,
+  keepOriginal, idSuffix, groupByOrigin })` returns the rows followed by
+  `copies` perturbed copies of each (each augmenter fitted once on the
+  dataset, applied in order): copy k of "C1" is "C1~aug<k>" with C1's
+  reference value, role, class and group; without groups every row is
+  grouped with its original (`groupName` "origin"), so a grouped
+  cross-validation never separates a copy from its original.
+  `source.augmentation` records the augmenters, the copy count and each
+  row's original id (an earlier record is kept in `previous`). Augmenting
+  an augmented dataset again needs another `idSuffix`: copy ids that clash
+  with existing rows are refused before anything is drawn (`DUPLICATE_ID`).
+- **MultiwayPCA** takes an array as `{ data, shape }` in C order (the last
+  index fastest) or as nested arrays, unfolds it as PATworks'
+  `reshape(permute(X, [SampleMode, others]), n, [])` (in a row the first
+  non-sample mode varies fastest; `loadings` rows follow that order), and
+  fits a centred PCA with `Solver "full"`. `transform`, `inverseTransform`
+  (an array of the calibration's shape), `diagnostics`; every non-sample
+  mode must keep its size (`TensorShapeMismatch`).
+- **FactorSchema** declares names (MATLAB names, not run-sheet names),
+  types (continuous, categorical, mixture), bounds, candidate levels, units
+  and mixture groups, and `encode` / `decode` runs (a list of row objects or
+  an object of columns, columns by exact name) with PATworks' checks: values
+  outside the bounds (8 eps of tolerance), unknown labels and mixtures that
+  do not sum to one are refused, nothing is clipped. **modelMatrix** builds
+  the intercept, main effects (treatment indicators for categories, the last
+  part of each mixture group left out), interactions and squares, or the
+  exponent rows of `terms`, on the coded scale, with PATworks' term names.
+  **fitResponseSurface** fits ordinary least squares (one or more responses;
+  aliased terms are refused: `RANK_DEFICIENT`) and `predict` gives mean or
+  prediction intervals from Student's t with the residual degrees of
+  freedom (none without them). **diagnostics** of a plan `{ schema,
+  physicalRuns, model, terms }` gives rank, condition number, alias
+  directions, leverage, log det of the information matrix and the
+  prediction variance of `predictionRuns` (none for `null` or a table
+  without rows, PATworks' empty default). **desirability** is Derringer and
+  Suich's bounded ramps (maximize, minimize, target) with weights and an
+  importance-weighted geometric mean; **optimizeCandidates** ranks supplied
+  candidates by it (a `constraint` function filters them; ties keep
+  candidate order; nothing is certified optimal). **asca** splits centred
+  (optionally scaled) spectra into main effects, the interaction and the
+  residual of one or two crossed, equally replicated factors, with an SVD of
+  each effect. **joinSpectra** puts measured spectra in a plan's run order by
+  run id (`replicates: "mean"` averages repeats; `info.observedRows` lists
+  the rows of X used for each run, 1-based as PATworks'). **planRunSheet** lists a
+  plan's runs in execution order (RunID, Block, StandardOrder, RunOrder,
+  RunType, ReplicateGroup, ReplicateIndex, then the physical settings, with
+  the factors' units); **exportPlan** returns that sheet as CSV text or the
+  plan record (`FormatVersion` "1.0", factors, model, terms, diagnostics,
+  runs and coded runs, nonfinite numbers as null) as JSON text, with
+  PATworks' field names. A plan is `{ schema, physicalRuns, runIds,
+  runOrder, blocks, runTypes, replicateGroup, replicateIndex, model, terms,
+  provenance }`; fields left out are set as `design` sets them without
+  randomisation (ids `RUN-000001`…, standard order, block 1, type
+  "design", replicate groups from the distinct coded settings).
+- **featureSchema** learns the calibration's axis and axis unit (a dataset)
+  or the `metadata` given (`featureNames`, `xAxis`, `xAxisUnits`,
+  `featureUnits`); `fit` and `transform` take finite, nonempty spectra
+  (`NON_FINITE`, `EMPTY`), and `transform` refuses new spectra whose names, axis (beyond
+  `axisTolerance`), order or units differ; with `alignment: "reorder"` it
+  puts columns back in calibration order by name or axis value. It never
+  interpolates or converts.
+
+Checked by `tools/check_augment.mjs` against PATworks' own tests
+(`RandomStateTest`, `AugmentationTest`, `MultiwayExpansionTest`,
+`FeatureSchemaHandoffExpansionTest`, `DOEFactorSchemaTest`,
+`DOEPhysicalBoundsTest`, `DOEResponseSurfaceTest`, `DOEDesirabilityTest`,
+`ASCATest`, `DOEHandoffTest`, the run-sheet fields of `DOEDesignTest`; transcribed by
+`tools/extract_augment_fixtures.py`, which quotes the MATLAB lines of each
+case) at their tolerances and error identifiers, and against an independent
+NumPy/SciPy reference (`tools/make_augment_reference.py`): the stream
+against NumPy's legacy `RandomState` (uniform draws bit for bit, normal and
+exponential draws to 1·10⁻¹⁶ relative, Poisson counts exactly), 29
+augmenter cases covering every distribution and padding mode against the
+draws and SciPy's `CubicSpline`, `gaussian_filter1d` and NumPy's `polyfit`
+(worst 1·10⁻¹⁵ relative), MultiwayPCA in three sample modes against an SVD
+of the unfolded array (projections 7·10⁻¹⁶, Q and T² 1·10⁻¹³), a quadratic
+response surface with a categorical factor against `lstsq`,
+`scipy.stats.t` and the hat matrix (coefficients 3·10⁻¹⁵, interval limits
+2·10⁻¹⁵), the null space of an aliased design against
+`scipy.linalg.null_space` (as a projector, 7·10⁻¹⁶), desirability
+(6·10⁻¹⁷) and ASCA, scaled and unscaled (effects 1·10⁻¹⁴, singular values
+9·10⁻¹⁶), and a replicated run sheet in a given order against
+`numpy.unique`'s replicate groups and the CSV text of Python's `csv` module
+with `%.15g` numbers (exact). The same fixtures run natively in `tests/augment_reference.rs`
+and `tests/augment_patworks.rs`. On this machine 40 beer spectra become 160
+in about 15 ms; on a 786 × 2729 matrix (the glucose study's size) Gaussian
+noise takes about 0.3 s, ScatterShift and GaussianBroadening 0.15 s,
+FractionalShift 0.3 s.
 
 ## Where the work happens
 
@@ -4637,6 +4779,7 @@ node tools/check_mixture.mjs
 node tools/check_uncertainty.mjs
 node tools/check_readers.mjs
 node tools/check_regressors.mjs
+node tools/check_augment.mjs
 ```
 
 ```bash
@@ -4662,6 +4805,11 @@ node tools/check_glucose.mjs
   diagnostics and the raw `Pls2Model` against
   `tools/make_model_api_reference.py`, with SNV and with MSC refitted in
   every fold, and their refusals.
+- `tools/check_augment.mjs` runs the augmenters and their stream,
+  MultiwayPCA, the design-of-experiments functions, ASCA and FeatureSchema
+  through the public API against PATworks' test cases and the independent
+  NumPy/SciPy reference, then `augment()` on beer and timings at the
+  glucose study's size.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are
@@ -4882,6 +5030,9 @@ node tools/check_glucose.mjs
 | `kernel_two_sample` | `monitoring.kernelTwoSampleTest` | MMD², bandwidth rules, specimen means, memory limit, permutation p-value (own subset draws). JS: `pw.kernelTwoSampleTest()`. |
 | `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunction`, `pw.checkMetadataFunction`). |
 | `reference_run` | `monitoring.replayReferenceRun`, `+internal/referenceScores.m` | Differential absorbance, the CLS least-squares projector, centred gradient (no LOESS), assay matching and eligibility, calibration versions, trailing end-point weights. JS: `pw.replayReferenceRun()` (tables and IDs in JavaScript). |
+| `augment` | `augmentation.AddNoise`, `BaselineShift`, `SpectrumScale`, `ScatterShift`, `IndexShift`, `FractionalShift`, `GaussianBroadening`, `internal.RandomState` | Every option, padding mode and error identifier; MATLAB's `mt19937ar` stream (uniform draws bit for bit; normals by the polar method, see Differences). JS: `pw.augmentation`. |
+| `multiway` | `multiway.MultiwayPCA` | PATworks' unfolding, a centred full-SVD PCA, transform, inverse transform, diagnostics. JS: `pw.multiwayPCA()`. |
+| `doe` | `doe.modelMatrix`, `diagnostics`, `ResponseSurfaceModel`, `desirability`, `asca` | Model matrices from coded factors, OLS with Student-t intervals, rank, aliases and leverage, desirability, ASCA. `FactorSchema`, `optimizeCandidates`, `joinSpectra`, `planRunSheet`, `exportPlan` and `featureSchema` (`io.FeatureSchema`) are JavaScript. JS: `pw.doe`, `pw.featureSchema()`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -5552,6 +5703,69 @@ identifiers. Indices and fold numbers are 0-based.
   no cap. `limitOfDetection` adds `calibrationMatchesFit` and `warnings`. `pw.crossValidate` holds every row out once, without repeats or
   embargo gaps, so PATworks' cases of repeated and embargoed splits do not
   arise.
+- **Augmentation draws Gaussian noise differently.** MATLAB's `randn` on an
+  `mt19937ar` stream is its Ziggurat, whose exact algorithm is not
+  published, so it cannot be reproduced and checked bit for bit. The port
+  draws standard normals with Marsaglia's polar method on the same stream,
+  exactly as NumPy's legacy `RandomState(seed).standard_normal` (checked
+  against it): the same distribution, different numbers, so Gaussian
+  `AddNoise` does not give PATworks' values for a seed. Every other draw is
+  MATLAB's `rand` bit for bit (uniforms, and through them shifts, scales,
+  scatter, widths, exponential and Poisson noise); integers in a range are
+  taken as `low − 1 + ceil(n · rand)`, MATLAB's documented `randi(imax)`
+  rule, assumed (not verified in MATLAB) for `randi([low high])`. The
+  exported state is 625 words (the 624 of the generator and the position)
+  plus the polar method's pending normal; it is not checked to equal
+  MATLAB's `RandStream.State` word for word. The shared stream of seed-less
+  augmenters is seeded once from the platform's random source (PATworks:
+  from MATLAB's global stream, without advancing it); scripts that need
+  reproducible numbers give a seed or call `seedGlobalRandomState`. A
+  transform that fails partway (IndexShift's `InvalidMirrorShift` or
+  `ShiftTooLarge`, FractionalShift on one variable) keeps the draws made
+  before the error, as PATworks' handle stream; this port's own limits
+  below are checked before any draw.
+- **Augmenters are not pipeline steps.** In PATworks an augmenter inside a
+  `Pipeline` perturbs every prediction too; here they transform datasets and
+  matrices, and `pw.augmentation.augment()` (not in PATworks) stacks copies
+  with their own ids, groups and provenance; `pw.pipeline` and
+  `preprocess()` refuse an augmenter (`UNSUPPORTED_PIPELINE`, naming it).
+  The copies' `origin` groups serve `{ method: "groups" }`, CARS and MC-UVE
+  with `groupField: "origin"` and GLSW's grouped mode. `GaussianBroadening` refuses a
+  kernel radius above 10⁶ points, and a transform whose widest possible
+  kernel (radius `floor(Truncate · Sigma + 0.5)`) would take more than
+  2 · 10⁹ multiply-adds (rows × variables × (2 · radius + 1)), before any
+  draw; `ScatterShift` refuses an `Order` above 64 (`TooLarge`,
+  `InvalidOrder`; PATworks has no limit).
+- **MultiwayPCA** takes arrays in C order (`{ data, shape }` or nested
+  arrays) rather than MATLAB's column-major arrays; the unfolding and the
+  order of the loadings' rows are PATworks'. The PCA is always `Solver
+  "full"`.
+- **Design of experiments.** `design` and `designSpaceMC` are not ported, so
+  plans are objects the caller writes: `{ schema, physicalRuns, model,
+  terms }` for `diagnostics`, `{ runIds }` for `joinSpectra`, and for
+  `planRunSheet` and `exportPlan` the run fields too, or design's
+  unrandomised defaults. `exportPlan(plan, "csv" | "json")` returns the
+  text and writes no file (so no `FileExists` or `ExportFolder`); vectors
+  and matrices keep their shape: a matrix is always an array of rows and a
+  vector a flat array, also with one row, one column or one element, where
+  MATLAB's `jsonencode` writes a 1-element value as a scalar and a 1 × n or
+  n × 1 matrix as a flat array (so a one-factor plan's `Bounds` is
+  `[[-1, 1]]` here, `[-1,1]` there, and `Names` `["x"]`, `"x"` there). CSV numbers are `%.15g`, and `Provenance` is
+  whatever the plan carries (`{}` without one). Tables are lists of row objects or
+  objects of columns (names matched exactly, as MATLAB's); categorical
+  settings are strings. `optimizeCandidates`' `constraint` gets the
+  candidates as row objects and returns one boolean per row (PATworks:
+  `ConstraintFcn` on a table); its indices, `basisFactorIndices` and ASCA's
+  `cellIndex` are 1-based, as PATworks'. Alias directions are an
+  orthonormal basis of the terms' null space (each column's largest entry
+  positive), like MATLAB's `null` up to a rotation; ASCA's scores and
+  loadings take the PCA's sign convention (the largest loading positive)
+  where MATLAB's follow LAPACK. ASCA levels are numbers, booleans or
+  strings, in order of first appearance.
+- **FeatureSchema** is a fitted object with `transform` and
+  `transformMetadata`, not a pipeline step (a fitted pipeline already
+  refuses any other axis exactly). A dataset contributes its axis and axis
+  unit; feature names and per-variable units come through `metadata`.
 
 ## Reference data
 
@@ -5731,6 +5945,18 @@ identifiers. Indices and fold numbers are 0-based.
   papers): the same models on beer by other algorithms (see *More
   regressors*); read by `tests/regressors_reference.rs` and
   `tools/check_regressors.mjs`.
+- `crates/patworks-core/tests/fixtures/augment_patworks.json` is transcribed
+  by `tools/extract_augment_fixtures.py` from PATworks' augmentation,
+  MultiwayPCA, FeatureSchema, DOE and ASCA tests (each case quotes the MATLAB
+  lines it comes from; the plans the DOE tests draw with `design` are
+  written out: the 2 × 2 factorial in standard order and its run ids); read
+  by `tests/augment_patworks.rs` and `tools/check_augment.mjs`.
+- `crates/patworks-core/tests/fixtures/augment_reference.json` is written by
+  `tools/make_augment_reference.py` (NumPy, SciPy, from the definitions):
+  NumPy's legacy `RandomState` draws, the augmenters on synthetic spectra,
+  MultiwayPCA of a synthetic batch array, a quadratic response surface,
+  design diagnostics, desirability and ASCA; read by
+  `tests/augment_reference.rs` and `tools/check_augment.mjs`.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 

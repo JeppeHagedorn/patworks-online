@@ -107,6 +107,8 @@ jobs:
       # wave 7, adaptation group
       - name: TOP, DOP, CCA, LSS, registration, variogram, kernel test and NAS against their references
         run: node tools/check_adaptation.mjs
+      - name: Augmentation, multiway PCA, design of experiments and FeatureSchema against their references
+        run: node tools/check_augment.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: Example script

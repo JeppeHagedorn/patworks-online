@@ -21,6 +21,8 @@
 
 #[cfg(feature = "extra")]
 mod adaptation;
+#[cfg(feature = "extra")]
+mod augment;
 mod classification;
 #[cfg(feature = "extra")]
 mod classifiers;

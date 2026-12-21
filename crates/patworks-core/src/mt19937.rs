@@ -70,6 +70,35 @@ impl Mt19937 {
     }
 }
 
+// ---- augmentation (patworks.augmentation.internal.RandomState): the
+// stream's state, so that a stream can live outside WebAssembly memory.
+impl Mt19937 {
+    /// Words of [`Mt19937::state_words`]: the 624 state words, then the
+    /// position of the next output (624 when the block must be refilled).
+    pub const STATE_WORDS: usize = N + 1;
+
+    /// The generator state: 624 words and the position.
+    pub fn state_words(&self) -> Vec<u32> {
+        let mut words = self.state.to_vec();
+        words.push(self.index as u32);
+        words
+    }
+
+    /// A stream from [`Mt19937::state_words`]; `None` unless there are
+    /// exactly 625 words and the position is at most 624.
+    pub fn from_state_words(words: &[u32]) -> Option<Self> {
+        if words.len() != N + 1 || words[N] as usize > N {
+            return None;
+        }
+        let mut state = [0u32; N];
+        state.copy_from_slice(&words[..N]);
+        Some(Self {
+            state,
+            index: words[N] as usize,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

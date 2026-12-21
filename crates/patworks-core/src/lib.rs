@@ -55,6 +55,9 @@
 //! | [`bootstrap`] | `+modelSelection/{bootstrapPLS,bootstrapPCA}.m`, `+internal/runLatentBootstrap.m` |
 //! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
 //! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
+//! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
+//! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
+//! | [`doe`]   | `+patworks/+doe/{modelMatrix,diagnostics,ResponseSurfaceModel,desirability,asca}.m` |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 //! | [`variable_selection`] | `+featureSelection/{CARSSelector,MCUVESelector,SPASelector}.m` |
 //! | [`covsel`] | `+featureSelection/CovSelSelector.m` (selection workflows)  |
@@ -82,6 +85,7 @@
 
 pub mod acquisition;
 pub mod align;
+pub mod augment;
 pub mod banded;
 pub mod baselines;
 pub mod batch_monitor;
@@ -97,6 +101,7 @@ pub mod covsel;
 pub mod cv;
 pub mod detection;
 pub mod discriminant;
+pub mod doe;
 pub mod erfc;
 pub mod error;
 pub mod feature_selection;
@@ -121,6 +126,7 @@ pub mod metrics;
 pub mod mixture;
 pub mod mlr;
 pub mod mt19937;
+pub mod multiway;
 pub mod net_analyte;
 pub mod orthogonal;
 pub mod outliers;

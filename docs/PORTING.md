@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 987286c), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 27 not yet scheduled, 3 planned, 48 not planned for the browser, 6 later, 112 ported, 47 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 15 not yet scheduled, 2 planned, 48 not planned for the browser, 3 later, 128 ported, 47 partly ported, 0 in progress (of 243). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -284,7 +284,7 @@ Summary: 27 not yet scheduled, 3 planned, 48 not planned for the browser, 6 late
 |---|---|---|---|---|
 | `readJCAMP` | ported | high | easy | `pw.datasets.fromJCAMP` (`web/jcamp.js`); the page opens JCAMP-DX files with a reference table |
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
-| `FeatureSchema` | later | high | easy | checks axis, order and units and never aligns: not needed for transfer, and the API already refuses any other axis exactly |
+| `FeatureSchema` | ported | high | easy | `pw.featureSchema()`: strict or reorder, axisTolerance, names, axis and units; a fitted object with transform and transformMetadata, not a pipeline step (datasets carry axis and unit; names and per-variable units through metadata) |
 | `importSpectra` | partly ported | high | easy | CSV (rows or columns layout, groups), JCAMP-DX, SPC, OPUS and MRSpectra (`fromCSV`, `fromJCAMP`, `fromSPC`, `fromOPUS`, `fromMRSpectra`, `stack`, `withReferences` for a reference table); the page opens all five (the instrument formats with a reference table, mixed when on one axis), choosing the reader by extension and checking the contents; no single dispatching function, and tidy tables (`fromTable`) from code only |
 | `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; opened by the page with its sidecar and a reference table |
 | `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; opened by the page (the automatic block) with a reference table, handed to scripts as bytes |
@@ -306,7 +306,7 @@ Summary: 27 not yet scheduled, 3 planned, 48 not planned for the browser, 6 late
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `MLPCA` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
-| `MultiwayPCA` | later | medium | easy |  |
+| `MultiwayPCA` | ported | medium | easy | `pw.multiwayPCA()`: PATworks' unfolding, centred full-SVD PCA, transform, inverseTransform, diagnostics; arrays in C order |
 | `NPLS` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
 | `PARAFAC` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
 | `Tucker` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
@@ -315,24 +315,24 @@ Summary: 27 not yet scheduled, 3 planned, 48 not planned for the browser, 6 late
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `AddNoise` | not yet scheduled | medium | easy |  |
-| `Augmenter (base) + RandomState + seedGlobalRandomState` | not yet scheduled | low | moderate |  |
-| `BaselineShift` | not yet scheduled | low | easy |  |
-| `FractionalShift` | planned, batch 6 | low | easy | Calibration transfer and process monitoring |
-| `GaussianBroadening` | not yet scheduled | low | easy |  |
-| `IndexShift` | not yet scheduled | low | easy |  |
-| `ScatterShift` | not yet scheduled | medium | easy |  |
-| `SpectrumScale` | not yet scheduled | low | easy |  |
+| `AddNoise` | ported | medium | easy | `pw.augmentation.addNoise`; Gaussian draws by the polar method (NumPy's legacy normals), not MATLAB's Ziggurat; exponential and Poisson noise are MATLAB's draws |
+| `Augmenter (base) + RandomState + seedGlobalRandomState` | ported | low | moderate | MATLAB's mt19937ar stream (rand bit for bit), getState/setState, the draws; `pw.augmentation.augment()` stacks copies with ids; augmenters are not pipeline steps |
+| `BaselineShift` | ported | low | easy |  |
+| `FractionalShift` | ported | low | easy | every padding mode; MATLAB's spline |
+| `GaussianBroadening` | ported | low | easy | kernel radius at most 10^6 points |
+| `IndexShift` | ported | low | easy |  |
+| `ScatterShift` | ported | medium | easy | Order at most 64 |
+| `SpectrumScale` | ported | low | easy |  |
 
 ## doe
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `asca` | later | medium | easy |  |
+| `asca` | ported | medium | easy | `pw.doe.asca`: one or two crossed factors; scores and loadings with the PCA's sign convention |
 | `design` | not planned for the browser | low | moderate | not spectral calibration. |
 | `designSpaceMC` | not planned for the browser | low | moderate | not spectral calibration. |
-| `desirability / optimizeCandidates` | not yet scheduled | low | easy |  |
-| `FactorSchema` | not yet scheduled | low | easy |  |
-| `fitResponseSurface / ResponseSurfaceModel` | not yet scheduled | low | moderate |  |
-| `joinSpectra / planRunSheet / exportPlan` | not yet scheduled | low | easy |  |
-| `modelMatrix / diagnostics` | not yet scheduled | low | moderate |  |
+| `desirability / optimizeCandidates` | ported | low | easy | `pw.doe.desirability`, `pw.doe.optimizeCandidates` (constraint as a function of row objects) |
+| `FactorSchema` | ported | low | easy | `pw.doe.factorSchema`: encode, decode, toStruct; tables as row objects or columns |
+| `fitResponseSurface / ResponseSurfaceModel` | ported | low | moderate | `pw.doe.fitResponseSurface`, `predict` with mean and prediction intervals |
+| `joinSpectra / planRunSheet / exportPlan` | ported | low | easy | `pw.doe.joinSpectra`, `pw.doe.planRunSheet`, `pw.doe.exportPlan` (CSV or JSON text; nothing written to disk) on plans the caller writes (design is not planned for the browser; fields design sets are filled in as it does without randomisation) |
+| `modelMatrix / diagnostics` | ported | low | moderate | `pw.doe.modelMatrix`, `pw.doe.diagnostics` of a caller's plan { schema, physicalRuns, model, terms } |
