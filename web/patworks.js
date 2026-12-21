@@ -6272,7 +6272,7 @@ const isRefitTemplate = (template) => template instanceof RegressorPipeline || t
 
 /** A fitted model of this section that predicts a dataset and was not disposed (for correctBias, nestedValidate). */
 const isRefitFitted = (model) =>
-  ((model instanceof FittedRegressor || model instanceof FittedStandalone) && Boolean(model.model)) || (model instanceof FittedEnsemble && model.members.length > 0);
+  ((model instanceof FittedRegressor || model instanceof FittedStandalone) && Boolean(model.model)) || (model instanceof FittedEnsemble && !model.disposed);
 
 /** `error` of fold k (fit or predict), naming what the fold holds out as crossValidate does. */
 function foldFailure(error, stage, k, dataset, plan) {
@@ -6894,10 +6894,12 @@ class FittedEnsemble {
     this.weightFoldIds = weightFoldIds;
     this.responseName = dataset.responseName;
     this.responseUnit = dataset.responseUnit;
+    this.disposed = false;
   }
 
   /** Each member's predictions of `dataset`: one Float64Array per member. */
   async predictMembers(dataset) {
+    if (this.disposed) throw new PatworksError("STALE_HANDLE", "This fitted ensemble was disposed.");
     const out = [];
     for (const m of this.members) {
       const p = await m.predict(dataset);
@@ -6928,6 +6930,7 @@ class FittedEnsemble {
   dispose() {
     this.members.forEach((m) => m.dispose());
     this.members = [];
+    this.disposed = true;
   }
 }
 

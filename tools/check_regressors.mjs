@@ -545,6 +545,26 @@ console.log("\nWorkflows (beer calibration rows)");
   const fe = await ens.fit(cal);
   const ce = await pw.correctBias(fe, test, { useSlope: false });
   check("correctBias(ensemble, bias only): mean offset", Math.abs(ce.statistics.intercept - ((await fe.predict(test)).values.reduce((t, v) => t + v, 0) / n - my)), 1e-12);
+  const codeOf = async (run) => {
+    try {
+      await run();
+      return "no error";
+    } catch (error) {
+      return error.code;
+    }
+  };
+  const disposedCases = { mean: {}, "fixed weights": { weights: [0.25, 0.75] }, "CV weights": { cvWeighting: true }, median: { method: "median" } };
+  for (const [method, options] of Object.entries(disposedCases)) {
+    const fm = await pw.predictionEnsemble([pw.pls({ components: 3 }), pw.pipeline(pw.lssvm())], options).fit(cal);
+    const cm = await pw.correctBias(fm, test);
+    fm.dispose();
+    const direct = await codeOf(() => fm.predict(test));
+    const viaBias = await codeOf(() => cm.model.predict(test));
+    const again = await codeOf(() => pw.correctBias(fm, test));
+    typed(`predictionEnsemble(${method}) after dispose: predict and its correctBias model give STALE_HANDLE, a new correctBias BIAS_MODEL`,
+      direct === "STALE_HANDLE" && viaBias === "STALE_HANDLE" && again === "BIAS_MODEL" ? 0 : `${direct} / ${viaBias} / ${again}`);
+    cm.model.dispose();
+  }
   fitted.dispose();
   fe.dispose();
   typed("correctBias of a disposed model: BIAS_MODEL", await (async () => {
