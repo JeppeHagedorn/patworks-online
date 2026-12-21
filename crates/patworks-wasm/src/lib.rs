@@ -30,6 +30,9 @@ mod classifiers;
 mod diagnostics;
 #[cfg(feature = "extra")]
 mod mixture;
+// Model-selection completions (wave 8): makeSplits designs.
+#[cfg(feature = "extra")]
+mod modelsel;
 mod monitoring;
 #[cfg(feature = "extra")]
 mod orthogonal;

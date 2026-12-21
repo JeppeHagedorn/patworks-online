@@ -1166,3 +1166,40 @@ const filled = await imputer.transform(gappy);
 const worst = filled.X.reduce((m, v, k) => Math.max(m, Math.abs(v - test.X[k])), 0);
 print(`Interpolated ${gappy.X.filter(Number.isNaN).length} gaps; largest error ${worst.toFixed(3)} (absorbance)`);
 ```
+
+## Split designs, path search and workflow summary
+
+The wave-8 model-selection completions: PATworks' own shuffled 5-fold design (`pw.makeSplits` on MATLAB's mt19937ar stream) used as fold ids, five random 20 % holdouts cross-validated by refitting on each (a design that does not test every beer once), a path search over two recipes and six component counts that takes the fewest components within 0.1 of the best RMSECV, and a machine-readable summary of the SNV + 4-LV model (RMSEP 0.7922 as everywhere else).
+
+<!-- expect: makeSplits kfold: fold sizes 8, 8, 8, 8, 8, fold 1 tests 1, 6, 13, 16, \.\.\. -->
+<!-- expect: RMSECV on those folds: 2\.7829 -->
+<!-- expect: 5 random holdouts of 20 %: pooled RMSE 1\.2397, 27 of 40 beers tested -->
+<!-- expect: plsPathSearch: optimal 6 LV \(RMSECV 1\.9319\), chosen 3 LV of recipe 0 within 0\.1 -->
+<!-- expect: summarizeWorkflow: RMSEP 0\.7922, warnings InfluentialAssaySuspects, GoodLeverageAnchorsPresent, LargeGeneralizationGap -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const tpl = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+
+// 1) PATworks' shuffled design (seed 2300), as fold ids
+const kfold = await pw.makeSplits(cal.rows, { numFolds: 5, seed: 2300 });
+print(`makeSplits kfold: fold sizes ${kfold.splits.map((s) => s.testIndices.length).join(", ")}, fold 1 tests ${kfold.splits[0].testIndices.slice(0, 4).join(", ")}, ...`);
+const cv = await pw.crossValidate(tpl, cal, { foldIds: kfold.foldIds });
+print(`RMSECV on those folds: ${cv.rmse.toFixed(4)}`);
+
+// 2) Any design: repeated random holdouts, refitted on each training set
+const hold = await pw.crossValidate(tpl, cal, { splits: await pw.makeSplits(cal.rows, { method: "holdout", numRepeats: 5 }) });
+print(`5 random holdouts of 20 %: pooled RMSE ${hold.pooledScore.toFixed(4)}, ${hold.testCounts.filter((c) => c > 0).length} of ${cal.rows} beers tested`);
+
+// 3) plsPathSearch: raw and SNV, 1-6 LV; the fewest LV within 0.1 of the best
+const path = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { foldIds: kfold.foldIds, scoreTolerance: 0.1 });
+print(`plsPathSearch: optimal ${path.optimalNumComponents} LV (RMSECV ${path.optimalScore.toFixed(4)}), chosen ${path.bestNumComponents} LV of recipe ${path.bestCandidate} within 0.1`);
+
+// 4) summarizeWorkflow: metrics, outlier triage and warnings as one object (and JSON)
+const fitted = await tpl.fit(cal);
+const { summary } = await pw.summarizeWorkflow(fitted, cal, { test, crossValidation: cv });
+print(`summarizeWorkflow: RMSEP ${summary.performance.externalTest.rmse.toFixed(4)}, warnings ${summary.warnings.map((w) => w.code.split(":").pop()).join(", ")}`);
+fitted.dispose();
+```

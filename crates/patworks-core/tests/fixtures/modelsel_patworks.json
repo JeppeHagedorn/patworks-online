@@ -1,0 +1,3404 @@
+{
+ "source": "PATworks 987286c",
+ "errors": [
+  {
+   "name": "SplitsTest missingGroups",
+   "n": 12,
+   "options": {
+    "method": "group"
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "missingGroups",
+    "tableLine": 6
+   }
+  },
+  {
+   "name": "SplitsTest missingLabels",
+   "n": 12,
+   "options": {
+    "method": "stratified"
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "missingLabels",
+    "tableLine": 8
+   }
+  },
+  {
+   "name": "SplitsTest groupLength",
+   "n": 12,
+   "options": {
+    "groups": [
+     1,
+     2,
+     3
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "groupLength",
+    "tableLine": 10
+   }
+  },
+  {
+   "name": "SplitsTest nonfiniteLabels",
+   "n": 4,
+   "options": {
+    "method": "holdout",
+    "labels": [
+     1,
+     1,
+     2,
+     null
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "nonfiniteLabels",
+    "tableLine": 12
+   }
+  },
+  {
+   "name": "SplitsTest fewGroups",
+   "n": 6,
+   "options": {
+    "method": "group",
+    "groups": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2
+    ],
+    "numFolds": 3
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "fewGroups",
+    "tableLine": 14
+   }
+  },
+  {
+   "name": "SplitsTest mixedGroupLabels",
+   "n": 6,
+   "options": {
+    "method": "stratified",
+    "groups": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3
+    ],
+    "labels": [
+     1,
+     2,
+     1,
+     1,
+     2,
+     2
+    ],
+    "numFolds": 2
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "mixedGroupLabels",
+    "tableLine": 16
+   }
+  },
+  {
+   "name": "SplitsTest fewClassRows",
+   "n": 6,
+   "options": {
+    "method": "stratified",
+    "labels": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2
+    ],
+    "numFolds": 3
+   },
+   "id": "patworks:modelSelection:InsufficientClasses",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "fewClassRows",
+    "tableLine": 18
+   }
+  },
+  {
+   "name": "SplitsTest singletonHoldoutClass",
+   "n": 4,
+   "options": {
+    "method": "holdout",
+    "labels": [
+     1,
+     1,
+     1,
+     2
+    ]
+   },
+   "id": "patworks:modelSelection:InsufficientClasses",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "singletonHoldoutClass",
+    "tableLine": 20
+   }
+  },
+  {
+   "name": "SplitsTest singleHoldoutGroup",
+   "n": 4,
+   "options": {
+    "method": "holdout",
+    "groups": [
+     1,
+     1,
+     1,
+     1
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "singleHoldoutGroup",
+    "tableLine": 22
+   }
+  },
+  {
+   "name": "SplitsTest timeRepeats",
+   "n": 20,
+   "options": {
+    "method": "time",
+    "numRepeats": 2
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "timeRepeats",
+    "tableLine": 24
+   }
+  },
+  {
+   "name": "SplitsTest timeGroups",
+   "n": 20,
+   "options": {
+    "method": "time",
+    "groups": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19,
+     20
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "timeGroups",
+    "tableLine": 26
+   }
+  },
+  {
+   "name": "SplitsTest oversizedTime",
+   "n": 20,
+   "options": {
+    "method": "time",
+    "initialTrainSize": 10,
+    "testSize": 3,
+    "numFolds": 4
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "oversizedTime",
+    "tableLine": 28
+   }
+  },
+  {
+   "name": "SplitsTest fractionalTime",
+   "n": 20,
+   "options": {
+    "method": "time",
+    "initialTrainSize": 2.5
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "fractionalTime",
+    "tableLine": 30
+   }
+  },
+  {
+   "name": "SplitsTest nonScalarTime",
+   "n": 20,
+   "options": {
+    "method": "time",
+    "initialTrainSize": [
+     2,
+     3
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "nonScalarTime",
+    "tableLine": 32
+   }
+  },
+  {
+   "name": "SplitsTest ignoredTimeSetting",
+   "n": 20,
+   "options": {
+    "method": "kfold",
+    "gap": 1
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "ignoredTimeSetting",
+    "tableLine": 34
+   }
+  },
+  {
+   "name": "SplitsTest ignoredLabels",
+   "n": 20,
+   "options": {
+    "method": "kfold",
+    "labels": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "invalidConstructionSettingsAreRejected",
+    "lines": [
+     171
+    ],
+    "matlab": [
+     "invalidSettings.Count,invalidSettings.Options{:}),invalidSettings.ID"
+    ],
+    "entry": "ignoredLabels",
+    "tableLine": 36
+   }
+  },
+  {
+   "name": "venetian blinds wider than the folds allow",
+   "n": 6,
+   "options": {
+    "method": "venetian",
+    "numFolds": 3,
+    "blockSize": 4
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "impossibleBlindWidthAndIdenticalRepeatsRaise",
+    "lines": [
+     80
+    ],
+    "matlab": [
+     "NumFolds=3,BlockSize=4),'patworks:modelSelection:InvalidSplitSettings');"
+    ]
+   }
+  },
+  {
+   "name": "loo with repeats",
+   "n": 6,
+   "options": {
+    "method": "loo",
+    "numRepeats": 2
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "impossibleBlindWidthAndIdenticalRepeatsRaise",
+    "lines": [
+     81
+    ],
+    "matlab": [
+     "makeSplits(6,Method=\"loo\",NumRepeats=2)"
+    ]
+   }
+  },
+  {
+   "name": "a group locked to two folds",
+   "n": 8,
+   "options": {
+    "method": "random",
+    "groups": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3,
+     4,
+     4
+    ],
+    "numFolds": 2,
+    "foldIds": [
+     2,
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "id": "patworks:modelSelection:ConflictingFolds",
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "fixedReplicatePropagatesAndConflictingLocksRaise",
+    "lines": [
+     45
+    ],
+    "matlab": [
+     "NumFolds=2,FoldIDs=[2 1 zeros(1,6)]),'patworks:modelSelection:ConflictingFolds');"
+    ]
+   }
+  },
+  {
+   "name": "locks leaving a fold empty",
+   "n": 4,
+   "options": {
+    "method": "venetian",
+    "numFolds": 2,
+    "foldIds": [
+     1,
+     1,
+     1,
+     1
+    ]
+   },
+   "id": "patworks:modelSelection:ConflictingFolds",
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "fixedReplicatePropagatesAndConflictingLocksRaise",
+    "lines": [
+     47
+    ],
+    "matlab": [
+     "NumFolds=2,FoldIDs=ones(1,4)),'patworks:modelSelection:ConflictingFolds');"
+    ]
+   }
+  },
+  {
+   "name": "group-time with batches out of order",
+   "n": 6,
+   "options": {
+    "method": "group-time",
+    "groups": [
+     1,
+     2,
+     1,
+     3,
+     4,
+     5
+    ],
+    "numFolds": 2,
+    "initialTrainSize": 2,
+    "testSize": 1,
+    "gap": 1
+   },
+   "id": "patworks:modelSelection:InvalidGroupTimeOrder",
+   "pin": {
+    "file": "tests/Release013SelectionTest.m",
+    "test": "timeOrderAndInsufficientGroupsAreRejected",
+    "lines": [
+     23
+    ],
+    "matlab": [
+     "t.verifyError(@()make([1 2 1 3 4 5]),'patworks:modelSelection:InvalidGroupTimeOrder');"
+    ]
+   }
+  },
+  {
+   "name": "group-time with too few batches",
+   "n": 5,
+   "options": {
+    "method": "group-time",
+    "groups": [
+     1,
+     1,
+     2,
+     3,
+     4
+    ],
+    "numFolds": 2,
+    "initialTrainSize": 2,
+    "testSize": 1,
+    "gap": 1
+   },
+   "id": "patworks:modelSelection:InvalidSplitSettings",
+   "pin": {
+    "file": "tests/Release013SelectionTest.m",
+    "test": "timeOrderAndInsufficientGroupsAreRejected",
+    "lines": [
+     24
+    ],
+    "matlab": [
+     "t.verifyError(@()make([1 1 2 3 4]),'patworks:modelSelection:InvalidSplitSettings');"
+    ]
+   }
+  }
+ ],
+ "designs": [
+  {
+   "name": "contiguous 10 rows, 3 folds",
+   "n": 10,
+   "options": {
+    "method": "contiguous",
+    "numFolds": 3
+   },
+   "tests": [
+    [
+     0,
+     1,
+     2,
+     3
+    ],
+    [
+     4,
+     5,
+     6
+    ],
+    [
+     7,
+     8,
+     9
+    ]
+   ],
+   "trains": {
+    "1": [
+     0,
+     1,
+     2,
+     3,
+     7,
+     8,
+     9
+    ]
+   },
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "contiguousBalancesRemainderInAcquisitionOrder",
+    "lines": [
+     11,
+     12
+    ],
+    "matlab": [
+     "tc.verifyEqual({s.TestIndices},{(1:4)',(5:7)',(8:10)'});",
+     "tc.verifyEqual(s(2).TrainIndices,[1:4 8:10]');"
+    ]
+   }
+  },
+  {
+   "name": "venetian blinds of 2 rows",
+   "n": 15,
+   "options": {
+    "method": "venetian",
+    "numFolds": 3,
+    "blockSize": 2
+   },
+   "tests": [
+    [
+     0,
+     1,
+     6,
+     7,
+     12,
+     13
+    ],
+    [
+     2,
+     3,
+     8,
+     9,
+     14
+    ],
+    [
+     4,
+     5,
+     10,
+     11
+    ]
+   ],
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "venetianBlindsHonorBlocksAndRemainder",
+    "lines": [
+     16
+    ],
+    "matlab": [
+     "tc.verifyEqual({s.TestIndices},{[1 2 7 8 13 14]',[3 4 9 10 15]',[5 6 11 12]'});"
+    ]
+   }
+  },
+  {
+   "name": "class-wise venetian blinds",
+   "n": 8,
+   "options": {
+    "method": "venetian",
+    "labels": [
+     "A",
+     "B",
+     "A",
+     "B",
+     "A",
+     "B",
+     "A",
+     "B"
+    ],
+    "numFolds": 2
+   },
+   "tests": {
+    "0": [
+     0,
+     1,
+     4,
+     5
+    ]
+   },
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "predefinedClassesCanBeStrataOrIndivisibleUnits",
+    "lines": [
+     21
+    ],
+    "matlab": [
+     "tc.verifyEqual(s(1).TestIndices,[1 2 5 6]');"
+    ]
+   }
+  },
+  {
+   "name": "predefined text folds",
+   "n": 8,
+   "options": {
+    "method": "predefined",
+    "foldIds": [
+     "A",
+     "B",
+     "A",
+     "B",
+     "A",
+     "B",
+     "A",
+     "B"
+    ]
+   },
+   "tests": {
+    "0": [
+     0,
+     2,
+     4,
+     6
+    ]
+   },
+   "sameAs": {
+    "n": 8,
+    "options": {
+     "method": "loo",
+     "groups": [
+      "A",
+      "B",
+      "A",
+      "B",
+      "A",
+      "B",
+      "A",
+      "B"
+     ]
+    }
+   },
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "predefinedClassesCanBeStrataOrIndivisibleUnits",
+    "lines": [
+     23,
+     25
+    ],
+    "matlab": [
+     "tc.verifyEqual(p(1).TestIndices,[1 3 5 7]');",
+     "tc.verifyEqual(g,p);"
+    ]
+   }
+  },
+  {
+   "name": "groups within stratified blinds",
+   "n": 16,
+   "options": {
+    "method": "venetian",
+    "groups": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8
+    ],
+    "labels": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2
+    ],
+    "numFolds": 2
+   },
+   "tests": {
+    "1": [
+     1,
+     3,
+     5,
+     7,
+     9,
+     11,
+     13,
+     15
+    ]
+   },
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "groupsStayIntactWithinStratifiedBlinds",
+    "lines": [
+     31
+    ],
+    "matlab": [
+     "tc.verifyEqual(s(2).TestIndices,[2 4 6 8 10 12 14 16]');"
+    ]
+   }
+  },
+  {
+   "name": "forward time windows with a gap",
+   "n": 30,
+   "options": {
+    "method": "time",
+    "numFolds": 3,
+    "initialTrainSize": 10,
+    "testSize": 5,
+    "gap": 2
+   },
+   "tests": {
+    "0": [
+     12,
+     13,
+     14,
+     15,
+     16
+    ],
+    "2": [
+     22,
+     23,
+     24,
+     25,
+     26
+    ]
+   },
+   "trains": {
+    "0": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9
+    ],
+    "2": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19
+    ]
+   },
+   "testCounts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0
+   ],
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "forwardTimeSplitsExcludeTheFutureAndTheGap",
+    "lines": [
+     153,
+     154
+    ],
+    "matlab": [
+     "testCase.verifyEqual(splits(1).TestIndices,(13:17).');",
+     "testCase.verifyEqual(splits(3).TrainIndices,(1:20).');"
+    ]
+   }
+  },
+  {
+   "name": "time defaults",
+   "n": 30,
+   "options": {
+    "method": "time"
+   },
+   "testCounts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "timeDefaultsKeepInitialRowsForTraining",
+    "lines": [
+     165
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.Coverage,[zeros(5,1);ones(25,1)]);"
+    ]
+   }
+  },
+  {
+   "name": "group-time windows count batches",
+   "n": 13,
+   "options": {
+    "method": "group-time",
+    "groups": [
+     "z",
+     "z",
+     "a",
+     "c",
+     "c",
+     "c",
+     "q",
+     "r",
+     "r",
+     "r",
+     "r",
+     "b",
+     "b"
+    ],
+    "numFolds": 2,
+    "initialTrainSize": 2,
+    "testSize": 1,
+    "gap": 1
+   },
+   "tests": {
+    "0": [
+     6
+    ],
+    "1": [
+     7,
+     8,
+     9,
+     10
+    ]
+   },
+   "trains": {
+    "0": [
+     0,
+     1,
+     2
+    ],
+    "1": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   },
+   "gaps": {
+    "0": [
+     3,
+     4,
+     5
+    ]
+   },
+   "pin": {
+    "file": "tests/Release013SelectionTest.m",
+    "test": "timeWindowsCountBatches",
+    "lines": [
+     9,
+     12
+    ],
+    "matlab": [
+     "t.verifyEqual(s(1).GapIndices,(4:6)');",
+     "t.verifyEqual(s(2).TestIndices,(8:11)');"
+    ]
+   }
+  },
+  {
+   "name": "repeat and fold identities",
+   "n": 8,
+   "options": {
+    "method": "random",
+    "numFolds": 2,
+    "numRepeats": 3
+   },
+   "repeats": [
+    0,
+    0,
+    1,
+    1,
+    2,
+    2
+   ],
+   "folds": [
+    0,
+    1,
+    0,
+    1,
+    0,
+    1
+   ],
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "repeatedPlansCarryRepeatAndFoldIdentities",
+    "lines": [
+     87
+    ],
+    "matlab": [
+     "tc.verifyEqual([s.Repeat],[1 1 2 2 3 3]);"
+    ]
+   }
+  }
+ ],
+ "splitChecks": [
+  {
+   "name": "seeded partitions are reproducible and differ by seed",
+   "kind": "seeds",
+   "n": 20,
+   "seeds": [
+    13,
+    13,
+    14
+   ],
+   "count": 5,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "seededPartitionsPreserveTheGlobalRandomState",
+    "lines": [
+     60,
+     67
+    ],
+    "matlab": [
+     "first = patworks.modelSelection.makeSplits(20,Seed=13);",
+     "testCase.verifySize(first,[1 5]);"
+    ]
+   }
+  },
+  {
+   "name": "repeated folds cover every row once per repeat",
+   "kind": "coverage",
+   "n": 18,
+   "options": {
+    "numFolds": 3,
+    "numRepeats": 2
+   },
+   "coverage": 2,
+   "testSize": 6,
+   "count": 6,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "repeatedFoldsCoverEverySampleOncePerRepeat",
+    "lines": [
+     75
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.Coverage,2*ones(18,1));"
+    ]
+   }
+  },
+  {
+   "name": "unequal groups stay together",
+   "kind": "groups",
+   "n": 32,
+   "options": {
+    "method": "group",
+    "numFolds": 4,
+    "groups": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     4,
+     5,
+     5,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     7,
+     7,
+     7,
+     8,
+     8,
+     8,
+     8,
+     8,
+     8,
+     8
+    ]
+   },
+   "maxSpread": 7,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "unequalGroupsStayTogetherAcrossFolds",
+    "lines": [
+     86
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.GroupOverlaps,zeros(4,1));"
+    ]
+   }
+  },
+  {
+   "name": "kfold honours groups",
+   "kind": "groups",
+   "n": 20,
+   "options": {
+    "groups": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3,
+     4,
+     4,
+     5,
+     5,
+     6,
+     6,
+     7,
+     7,
+     8,
+     8,
+     9,
+     9,
+     10,
+     10
+    ]
+   },
+   "testSize": 4,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "kfoldAlsoHonorsSuppliedGroups",
+    "lines": [
+     98
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.TestSizes,4*ones(5,1));"
+    ]
+   }
+  },
+  {
+   "name": "stratification puts every class in every fold",
+   "kind": "classes",
+   "n": 45,
+   "options": {
+    "method": "stratified",
+    "numFolds": 5,
+    "labels": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3
+    ]
+   },
+   "labels": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "testPerClass": 3,
+   "trainPerClass": 12,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "stratificationIncludesEveryClassInEveryFold",
+    "lines": [
+     107
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.TestClassCounts,3*ones(5,3));"
+    ]
+   }
+  },
+  {
+   "name": "grouped stratification keeps replicates together",
+   "kind": "classes",
+   "n": 36,
+   "options": {
+    "method": "stratified",
+    "numFolds": 3,
+    "groups": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3,
+     4,
+     4,
+     5,
+     5,
+     6,
+     6,
+     7,
+     7,
+     8,
+     8,
+     9,
+     9,
+     10,
+     10,
+     11,
+     11,
+     12,
+     12,
+     13,
+     13,
+     14,
+     14,
+     15,
+     15,
+     16,
+     16,
+     17,
+     17,
+     18,
+     18
+    ],
+    "labels": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3
+    ]
+   },
+   "labels": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "groups": [
+    1,
+    1,
+    2,
+    2,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    7,
+    7,
+    8,
+    8,
+    9,
+    9,
+    10,
+    10,
+    11,
+    11,
+    12,
+    12,
+    13,
+    13,
+    14,
+    14,
+    15,
+    15,
+    16,
+    16,
+    17,
+    17,
+    18,
+    18
+   ],
+   "testPerClass": 4,
+   "trainPerClass": 8,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "groupedStratificationKeepsReplicatesTogether",
+    "lines": [
+     120
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.TestClassCounts,4*ones(3,3));"
+    ]
+   }
+  },
+  {
+   "name": "stratified holdout keeps every class in both parts",
+   "kind": "classes",
+   "n": 20,
+   "options": {
+    "method": "holdout",
+    "labels": [
+     "low",
+     "low",
+     "low",
+     "low",
+     "low",
+     "low",
+     "low",
+     "low",
+     "low",
+     "low",
+     "high",
+     "high",
+     "high",
+     "high",
+     "high",
+     "high",
+     "high",
+     "high",
+     "high",
+     "high"
+    ],
+    "testFraction": 0.2,
+    "numRepeats": 3
+   },
+   "labels": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "testPerClass": 2,
+   "trainPerClass": 8,
+   "count": 3,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "stratifiedHoldoutRetainsAllClassesInBothParts",
+    "lines": [
+     131
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.TestClassCounts,2*ones(3,2));"
+    ]
+   }
+  },
+  {
+   "name": "grouped holdout selects whole groups",
+   "kind": "groups",
+   "n": 27,
+   "options": {
+    "method": "holdout",
+    "groups": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     4,
+     4,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6
+    ],
+    "testFraction": 0.5,
+    "numRepeats": 4
+   },
+   "testGroups": 3,
+   "trainGroups": 3,
+   "count": 4,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "groupedHoldoutSelectsWholeGroups",
+    "lines": [
+     143
+    ],
+    "matlab": [
+     "testCase.verifyEqual(summary.TestGroupCounts,3*ones(4,1));"
+    ]
+   }
+  },
+  {
+   "name": "a partial lock is kept and the empty fold repaired",
+   "kind": "locks",
+   "n": 6,
+   "options": {
+    "method": "venetian",
+    "numFolds": 3,
+    "foldIds": [
+     0,
+     1,
+     0,
+     0,
+     1,
+     0
+    ]
+   },
+   "lockedIn": {
+    "0": [
+     1,
+     4
+    ]
+   },
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "partialAssignmentRepairsEmptyFoldWithoutMovingLocks",
+    "lines": [
+     36
+    ],
+    "matlab": [
+     "tc.verifyTrue(all(ismember([2 5],s(1).TestIndices)));"
+    ]
+   }
+  },
+  {
+   "name": "a locked replicate takes its group along",
+   "kind": "locks",
+   "n": 8,
+   "options": {
+    "method": "random",
+    "groups": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3,
+     4,
+     4
+    ],
+    "numFolds": 2,
+    "foldIds": [
+     2,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "lockedIn": {
+    "1": [
+     0,
+     1
+    ]
+   },
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "fixedReplicatePropagatesAndConflictingLocksRaise",
+    "lines": [
+     43
+    ],
+    "matlab": [
+     "tc.verifyTrue(all(ismember([1 2],s(2).TestIndices)));"
+    ]
+   }
+  }
+ ],
+ "cases": [
+  {
+   "kind": "cvMasks",
+   "name": "crossValidate of logical masks",
+   "X": [
+    [
+     -3,
+     1
+    ],
+    [
+     -2,
+     -1
+    ],
+    [
+     -1,
+     2
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     -2
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     3,
+     0
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "y": [
+    -5.8,
+    -4.2,
+    -1.6,
+    0.0,
+    1.6,
+    4.2,
+    6.0,
+    8.4
+   ],
+   "components": 1,
+   "splits": [
+    {
+     "trainIndices": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+     ],
+     "testIndices": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+     ]
+    }
+   ],
+   "isPartition": false,
+   "testCounts": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1
+   ],
+   "testIndices": [
+    4,
+    5,
+    6,
+    7
+   ],
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "publicValidationAcceptsLogicalMasks",
+    "lines": [
+     189
+    ],
+    "matlab": [
+     "testCase.verifyEqual(actual.TestCounts,[zeros(4,1);ones(4,1)]);"
+    ]
+   }
+  },
+  {
+   "kind": "cvRepeated",
+   "name": "crossValidate of a repeated design",
+   "X": [
+    [
+     -3,
+     1
+    ],
+    [
+     -2,
+     -1
+    ],
+    [
+     -1,
+     2
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     -2
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     3,
+     0
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "y": [
+    -5.8,
+    -4.2,
+    -1.6,
+    0.0,
+    1.6,
+    4.2,
+    6.0,
+    8.4
+   ],
+   "components": 1,
+   "design": {
+    "numFolds": 2,
+    "numRepeats": 2
+   },
+   "testCounts": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "splitPredictions": 4,
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "repeatedValidationRetainsPredictionsWithoutOverwriting",
+    "lines": [
+     202
+    ],
+    "matlab": [
+     "testCase.verifyNumElements(actual.SplitPredictions,4);"
+    ]
+   }
+  },
+  {
+   "kind": "cvInvalid",
+   "name": "invalid split indices",
+   "X": [
+    [
+     -3,
+     1
+    ],
+    [
+     -2,
+     -1
+    ],
+    [
+     -1,
+     2
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     -2
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     3,
+     0
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "y": [
+    -5.8,
+    -4.2,
+    -1.6,
+    0.0,
+    1.6,
+    4.2,
+    6.0,
+    8.4
+   ],
+   "components": 1,
+   "id": "patworks:modelSelection:InvalidSplits",
+   "splits": {
+    "duplicateTrain": {
+     "trainIndices": [
+      0,
+      0,
+      1
+     ],
+     "testIndices": [
+      2,
+      3
+     ]
+    },
+    "duplicateTest": {
+     "trainIndices": [
+      0,
+      1
+     ],
+     "testIndices": [
+      2,
+      2
+     ]
+    },
+    "overlap": {
+     "trainIndices": [
+      0,
+      1
+     ],
+     "testIndices": [
+      1,
+      2
+     ]
+    },
+    "outside": {
+     "trainIndices": [
+      0,
+      1
+     ],
+     "testIndices": [
+      7,
+      8
+     ]
+    },
+    "zeroIndex": {
+     "trainIndices": [
+      -1,
+      0
+     ],
+     "testIndices": [
+      2,
+      3
+     ]
+    },
+    "fractionalIndex": {
+     "trainIndices": [
+      0,
+      1
+     ],
+     "testIndices": [
+      2.5,
+      3
+     ]
+    },
+    "emptyTrain": {
+     "trainIndices": [],
+     "testIndices": [
+      2,
+      3
+     ]
+    },
+    "emptyTest": {
+     "trainIndices": [
+      0,
+      1
+     ],
+     "testIndices": []
+    },
+    "shortMask": {
+     "trainIndices": [
+      true,
+      false
+     ],
+     "testIndices": [
+      2,
+      3
+     ]
+    }
+   },
+   "pin": {
+    "file": "tests/SplitsTest.m",
+    "test": "publicValidationRejectsInvalidRowIndices",
+    "lines": [
+     178
+    ],
+    "matlab": [
+     "template,X,y,Splits=invalidIndices),'patworks:modelSelection:InvalidSplits');"
+    ]
+   }
+  },
+  {
+   "kind": "pathR2",
+   "name": "LOO path scored by pooled R\u00b2",
+   "X": [
+    [
+     1,
+     0.8414709848078965
+    ],
+    [
+     2,
+     0.9092974268256817
+    ],
+    [
+     3,
+     0.1411200080598672
+    ],
+    [
+     4,
+     -0.7568024953079282
+    ],
+    [
+     5,
+     -0.9589242746631385
+    ],
+    [
+     6,
+     -0.27941549819892586
+    ],
+    [
+     7,
+     0.6569865987187891
+    ],
+    [
+     8,
+     0.9893582466233818
+    ],
+    [
+     9,
+     0.4121184852417566
+    ],
+    [
+     10,
+     -0.5440211108893698
+    ],
+    [
+     11,
+     -0.9999902065507035
+    ],
+    [
+     12,
+     -0.5365729180004349
+    ]
+   ],
+   "y": [
+    1.4207354924039484,
+    2.454648713412841,
+    3.0705600040299337,
+    3.621598752346036,
+    4.520537862668431,
+    5.860292250900537,
+    7.328493299359394,
+    8.494679123311691,
+    9.206059242620878,
+    9.727989444555314,
+    10.500004896724649,
+    11.731713540999783
+   ],
+   "components": [
+    1,
+    2
+   ],
+   "bestScore": 1,
+   "tolerance": 1e-11,
+   "bestNumComponents": 2,
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "pooledComponentPathAgreesWithIndividualFits",
+    "lines": [
+     106,
+     107
+    ],
+    "matlab": [
+     "tc.verifyEqual(path.BestScore,1,AbsTol=1e-11);",
+     "tc.verifyEqual(path.BestNumComponents,2);"
+    ]
+   }
+  },
+  {
+   "kind": "textFolds",
+   "name": "text FoldIDs by first appearance",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ],
+    [
+     6
+    ],
+    [
+     7
+    ],
+    [
+     8
+    ],
+    [
+     9
+    ],
+    [
+     10
+    ],
+    [
+     11
+    ],
+    [
+     12
+    ]
+   ],
+   "y": [
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14,
+    16,
+    18,
+    20,
+    22,
+    24
+   ],
+   "foldIds": [
+    "west",
+    "east",
+    "north",
+    "west",
+    "east",
+    "north",
+    "west",
+    "east",
+    "north",
+    "west",
+    "east",
+    "north"
+   ],
+   "fold0Test": [
+    0,
+    3,
+    6,
+    9
+   ],
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "directTextFoldIDsUseFirstAppearanceAcrossEvaluators",
+    "lines": [
+     118
+    ],
+    "matlab": [
+     "tc.verifyEqual(cv.Splits(1).TestIndices,[1;4;7;10]);"
+    ]
+   }
+  },
+  {
+   "kind": "toleranceTie",
+   "name": "ScoreTolerance on ties",
+   "components": [
+    3,
+    1,
+    2
+   ],
+   "foldIds": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "withoutTolerance": 3,
+   "optimalIndexWithZero": 0,
+   "pin": {
+    "file": "tests/Release013SelectionTest.m",
+    "test": "toleranceHandlesTiesAndMaximization",
+    "lines": [
+     59,
+     60
+    ],
+    "matlab": [
+     "t.verifyEqual(old.BestNumComponents,3);",
+     "t.verifyEqual(simple.OptimalIndex,1);"
+    ]
+   }
+  },
+  {
+   "kind": "toleranceSimpler",
+   "name": "a large ScoreTolerance picks the fewest components",
+   "components": [
+    3,
+    1,
+    2
+   ],
+   "foldIds": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "tolerance": 100,
+   "bestNumComponents": 1,
+   "pin": {
+    "file": "tests/Release013SelectionTest.m",
+    "test": "toleranceSelectsSimplerModelAndRefitsIt",
+    "lines": [
+     41
+    ],
+    "matlab": [
+     "t.verifyEqual(r.BestNumComponents,1);"
+    ]
+   }
+  },
+  {
+   "kind": "demo",
+   "name": "demoCrossValidationDesigns",
+   "note": "demoCrossValidationDesigns: built by the runner from the demo's lines",
+   "blindsTests": [
+    [
+     5,
+     6,
+     7,
+     8,
+     13,
+     14,
+     15,
+     16,
+     21,
+     22,
+     23
+    ],
+    [
+     1,
+     2,
+     3,
+     9,
+     10,
+     11,
+     17,
+     18,
+     19
+    ],
+    [
+     0,
+     4,
+     12,
+     20
+    ]
+   ],
+   "pooledRmse": 0.012053027260354426,
+   "meanFoldRmse": 0.012505762208828056,
+   "relTol": 1e-09,
+   "forwardTrains": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16
+    ]
+   ],
+   "forwardTests": [
+    [
+     12,
+     13,
+     14,
+     15
+    ],
+    [
+     16,
+     17,
+     18,
+     19
+    ],
+    [
+     20,
+     21,
+     22,
+     23
+    ]
+   ],
+   "forwardRmse": 0.013588761259876368,
+   "pin": {
+    "file": "tests/DemoNumbersTest.m",
+    "test": "crossValidationDesignsMatchAnIndependentPLS",
+    "lines": [
+     53,
+     55,
+     71
+    ],
+    "matlab": [
+     "testCase.verifyEqual(metrics.PooledRMSE, 0.012053027260354426, ...",
+     "testCase.verifyEqual(metrics.MeanFoldRMSE, 0.012505762208828056, ...",
+     "testCase.verifyEqual(metrics.ForwardRMSE, 0.013588761259876368, ..."
+    ]
+   }
+  },
+  {
+   "kind": "plsdaPartial",
+   "name": "plsdaPathSearch over partial repeated splits",
+   "X": [
+    [
+     0.3271946967961522,
+     0.9689124217106447,
+     0.19866933079506122,
+     0.9898132604466151,
+     0.8414709848078965,
+     0.041666666666666664
+    ],
+    [
+     0.618369803069737,
+     0.8775825618903728,
+     0.3894183423086505,
+     0.9594605811119173,
+     0.9092974268256817,
+     0.08333333333333333
+    ],
+    [
+     0.8414709848078965,
+     0.7316888688738209,
+     0.5646424733950354,
+     0.9095603516741667,
+     0.1411200080598672,
+     0.125
+    ],
+    [
+     0.9719379013633127,
+     0.5403023058681398,
+     0.7173560908995228,
+     0.8411292134152362,
+     -0.7568024953079282,
+     0.16666666666666666
+    ],
+    [
+     0.9954079577517649,
+     0.3153223623952687,
+     0.8414709848078965,
+     0.7555613467006966,
+     -0.9589242746631385,
+     0.20833333333333334
+    ],
+    [
+     0.9092974268256817,
+     0.0707372016677029,
+     0.9320390859672263,
+     0.6546000666752676,
+     -0.27941549819892586,
+     0.25
+    ],
+    [
+     0.7230858817383246,
+     -0.17824605564949209,
+     0.9854497299884601,
+     0.5403023058681398,
+     0.6569865987187891,
+     0.2916666666666667
+    ],
+    [
+     0.457272626635812,
+     -0.4161468365471424,
+     0.9995736030415051,
+     0.41499670732106786,
+     0.9893582466233818,
+     0.3333333333333333
+    ],
+    [
+     0.1411200080598672,
+     -0.6281736227227391,
+     0.9738476308781951,
+     0.28123618202801176,
+     0.4121184852417566,
+     0.375
+    ],
+    [
+     -0.19056796287548539,
+     -0.8011436155469337,
+     0.9092974268256817,
+     0.14174589725634046,
+     -0.5440211108893698,
+     0.4166666666666667
+    ],
+    [
+     -0.5012770485883448,
+     -0.9243023786324636,
+     0.8084964038195901,
+     -0.000632244591553242,
+     -0.9999902065507035,
+     0.4583333333333333
+    ],
+    [
+     -0.7568024953079282,
+     -0.9899924966004454,
+     0.675463180551151,
+     -0.14299750541747056,
+     -0.5365729180004349,
+     0.5
+    ],
+    [
+     -0.9290145012707619,
+     -0.9941296760805463,
+     0.5155013718214642,
+     -0.2824494095544451,
+     0.4201670368266409,
+     0.5416666666666666
+    ],
+    [
+     -0.9989549170979283,
+     -0.9364566872907963,
+     0.3349881501559051,
+     -0.4161468365471424,
+     0.9906073556948704,
+     0.5833333333333334
+    ],
+    [
+     -0.9589242746631385,
+     -0.8205593573395608,
+     0.1411200080598672,
+     -0.5413659046600982,
+     0.6502878401571168,
+     0.625
+    ],
+    [
+     -0.81332939156758,
+     -0.6536436208636119,
+     -0.058374143427580086,
+     -0.6555554658253439,
+     -0.2879033166650653,
+     0.6666666666666666
+    ],
+    [
+     -0.5781982417443089,
+     -0.4460874899137928,
+     -0.2555411020268312,
+     -0.7563890814042682,
+     -0.9613974918795568,
+     0.7083333333333334
+    ],
+    [
+     -0.27941549819892586,
+     -0.2107957994307797,
+     -0.44252044329485246,
+     -0.841812419836614,
+     -0.750987246771676,
+     0.75
+    ],
+    [
+     0.050127009882172724,
+     0.03760215288797655,
+     -0.6118578909427189,
+     -0.910085110521599,
+     0.14987720966295234,
+     0.7916666666666666
+    ],
+    [
+     0.37415123057121996,
+     0.28366218546322625,
+     -0.7568024953079282,
+     -0.95981620122199,
+     0.9129452507276277,
+     0.8333333333333334
+    ],
+    [
+     0.6569865987187891,
+     0.5120854772418407,
+     -0.8715757724135882,
+     -0.9899924966004454,
+     0.8366556385360561,
+     0.875
+    ],
+    [
+     0.8674968696188059,
+     0.70866977429126,
+     -0.951602073889516,
+     -0.999999200533553,
+     -0.008851309290403876,
+     0.9166666666666666
+    ],
+    [
+     0.9825077869863732,
+     0.8611924171615208,
+     -0.9936910036334644,
+     -0.9896324416478035,
+     -0.8462204041751706,
+     0.9583333333333334
+    ],
+    [
+     0.9893582466233818,
+     0.960170286650366,
+     -0.9961646088358407,
+     -0.9591034268887609,
+     -0.9055783620066239,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3
+   ],
+   "components": [
+    1,
+    2
+   ],
+   "splits": [
+    {
+     "trainIndices": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+     ],
+     "testIndices": [
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+     ]
+    },
+    {
+     "trainIndices": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ],
+     "testIndices": [
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+     ]
+    }
+   ],
+   "testCounts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "pin": {
+    "file": "tests/PLSDAPathSearchTest.m",
+    "test": "partialRepeatedSplitsRetainClassPredictions",
+    "lines": [
+     94
+    ],
+    "matlab": [
+     "testCase.verifyEqual(path.BestCV.TestCounts,[zeros(15,1);ones(3,1);2*ones(6,1)]);"
+    ]
+   }
+  },
+  {
+   "kind": "plsdaInfeasible",
+   "name": "plsdaPathSearch: an infeasible count fails alone",
+   "X": [
+    [
+     0.3271946967961522,
+     0.9689124217106447,
+     0.19866933079506122,
+     0.9898132604466151,
+     0.8414709848078965,
+     0.041666666666666664
+    ],
+    [
+     0.618369803069737,
+     0.8775825618903728,
+     0.3894183423086505,
+     0.9594605811119173,
+     0.9092974268256817,
+     0.08333333333333333
+    ],
+    [
+     0.8414709848078965,
+     0.7316888688738209,
+     0.5646424733950354,
+     0.9095603516741667,
+     0.1411200080598672,
+     0.125
+    ],
+    [
+     0.9719379013633127,
+     0.5403023058681398,
+     0.7173560908995228,
+     0.8411292134152362,
+     -0.7568024953079282,
+     0.16666666666666666
+    ],
+    [
+     0.9954079577517649,
+     0.3153223623952687,
+     0.8414709848078965,
+     0.7555613467006966,
+     -0.9589242746631385,
+     0.20833333333333334
+    ],
+    [
+     0.9092974268256817,
+     0.0707372016677029,
+     0.9320390859672263,
+     0.6546000666752676,
+     -0.27941549819892586,
+     0.25
+    ],
+    [
+     0.7230858817383246,
+     -0.17824605564949209,
+     0.9854497299884601,
+     0.5403023058681398,
+     0.6569865987187891,
+     0.2916666666666667
+    ],
+    [
+     0.457272626635812,
+     -0.4161468365471424,
+     0.9995736030415051,
+     0.41499670732106786,
+     0.9893582466233818,
+     0.3333333333333333
+    ],
+    [
+     0.1411200080598672,
+     -0.6281736227227391,
+     0.9738476308781951,
+     0.28123618202801176,
+     0.4121184852417566,
+     0.375
+    ],
+    [
+     -0.19056796287548539,
+     -0.8011436155469337,
+     0.9092974268256817,
+     0.14174589725634046,
+     -0.5440211108893698,
+     0.4166666666666667
+    ],
+    [
+     -0.5012770485883448,
+     -0.9243023786324636,
+     0.8084964038195901,
+     -0.000632244591553242,
+     -0.9999902065507035,
+     0.4583333333333333
+    ],
+    [
+     -0.7568024953079282,
+     -0.9899924966004454,
+     0.675463180551151,
+     -0.14299750541747056,
+     -0.5365729180004349,
+     0.5
+    ],
+    [
+     -0.9290145012707619,
+     -0.9941296760805463,
+     0.5155013718214642,
+     -0.2824494095544451,
+     0.4201670368266409,
+     0.5416666666666666
+    ],
+    [
+     -0.9989549170979283,
+     -0.9364566872907963,
+     0.3349881501559051,
+     -0.4161468365471424,
+     0.9906073556948704,
+     0.5833333333333334
+    ],
+    [
+     -0.9589242746631385,
+     -0.8205593573395608,
+     0.1411200080598672,
+     -0.5413659046600982,
+     0.6502878401571168,
+     0.625
+    ],
+    [
+     -0.81332939156758,
+     -0.6536436208636119,
+     -0.058374143427580086,
+     -0.6555554658253439,
+     -0.2879033166650653,
+     0.6666666666666666
+    ],
+    [
+     -0.5781982417443089,
+     -0.4460874899137928,
+     -0.2555411020268312,
+     -0.7563890814042682,
+     -0.9613974918795568,
+     0.7083333333333334
+    ],
+    [
+     -0.27941549819892586,
+     -0.2107957994307797,
+     -0.44252044329485246,
+     -0.841812419836614,
+     -0.750987246771676,
+     0.75
+    ],
+    [
+     0.050127009882172724,
+     0.03760215288797655,
+     -0.6118578909427189,
+     -0.910085110521599,
+     0.14987720966295234,
+     0.7916666666666666
+    ],
+    [
+     0.37415123057121996,
+     0.28366218546322625,
+     -0.7568024953079282,
+     -0.95981620122199,
+     0.9129452507276277,
+     0.8333333333333334
+    ],
+    [
+     0.6569865987187891,
+     0.5120854772418407,
+     -0.8715757724135882,
+     -0.9899924966004454,
+     0.8366556385360561,
+     0.875
+    ],
+    [
+     0.8674968696188059,
+     0.70866977429126,
+     -0.951602073889516,
+     -0.999999200533553,
+     -0.008851309290403876,
+     0.9166666666666666
+    ],
+    [
+     0.9825077869863732,
+     0.8611924171615208,
+     -0.9936910036334644,
+     -0.9896324416478035,
+     -0.8462204041751706,
+     0.9583333333333334
+    ],
+    [
+     0.9893582466233818,
+     0.960170286650366,
+     -0.9961646088358407,
+     -0.9591034268887609,
+     -0.9055783620066239,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3
+   ],
+   "components": [
+    1,
+    40,
+    2
+   ],
+   "design": {
+    "method": "stratified",
+    "numFolds": 3,
+    "seed": 513
+   },
+   "status": [
+    "passed",
+    "failed",
+    "passed"
+   ],
+   "errorId": "patworks:regression:TooManyComponents",
+   "pin": {
+    "file": "tests/PLSDAPathSearchTest.m",
+    "test": "infeasibleHighCountsLeaveLowerCandidatesAvailable",
+    "lines": [
+     103
+    ],
+    "matlab": [
+     "testCase.verifyEqual(path.Results.Status,[\"passed\";\"failed\";\"passed\"]);"
+    ]
+   }
+  },
+  {
+   "kind": "plsdaScoring",
+   "name": "plsdaPathSearch refuses a regression metric",
+   "X": [
+    [
+     0.3271946967961522,
+     0.9689124217106447,
+     0.19866933079506122,
+     0.9898132604466151,
+     0.8414709848078965,
+     0.041666666666666664
+    ],
+    [
+     0.618369803069737,
+     0.8775825618903728,
+     0.3894183423086505,
+     0.9594605811119173,
+     0.9092974268256817,
+     0.08333333333333333
+    ],
+    [
+     0.8414709848078965,
+     0.7316888688738209,
+     0.5646424733950354,
+     0.9095603516741667,
+     0.1411200080598672,
+     0.125
+    ],
+    [
+     0.9719379013633127,
+     0.5403023058681398,
+     0.7173560908995228,
+     0.8411292134152362,
+     -0.7568024953079282,
+     0.16666666666666666
+    ],
+    [
+     0.9954079577517649,
+     0.3153223623952687,
+     0.8414709848078965,
+     0.7555613467006966,
+     -0.9589242746631385,
+     0.20833333333333334
+    ],
+    [
+     0.9092974268256817,
+     0.0707372016677029,
+     0.9320390859672263,
+     0.6546000666752676,
+     -0.27941549819892586,
+     0.25
+    ],
+    [
+     0.7230858817383246,
+     -0.17824605564949209,
+     0.9854497299884601,
+     0.5403023058681398,
+     0.6569865987187891,
+     0.2916666666666667
+    ],
+    [
+     0.457272626635812,
+     -0.4161468365471424,
+     0.9995736030415051,
+     0.41499670732106786,
+     0.9893582466233818,
+     0.3333333333333333
+    ],
+    [
+     0.1411200080598672,
+     -0.6281736227227391,
+     0.9738476308781951,
+     0.28123618202801176,
+     0.4121184852417566,
+     0.375
+    ],
+    [
+     -0.19056796287548539,
+     -0.8011436155469337,
+     0.9092974268256817,
+     0.14174589725634046,
+     -0.5440211108893698,
+     0.4166666666666667
+    ],
+    [
+     -0.5012770485883448,
+     -0.9243023786324636,
+     0.8084964038195901,
+     -0.000632244591553242,
+     -0.9999902065507035,
+     0.4583333333333333
+    ],
+    [
+     -0.7568024953079282,
+     -0.9899924966004454,
+     0.675463180551151,
+     -0.14299750541747056,
+     -0.5365729180004349,
+     0.5
+    ],
+    [
+     -0.9290145012707619,
+     -0.9941296760805463,
+     0.5155013718214642,
+     -0.2824494095544451,
+     0.4201670368266409,
+     0.5416666666666666
+    ],
+    [
+     -0.9989549170979283,
+     -0.9364566872907963,
+     0.3349881501559051,
+     -0.4161468365471424,
+     0.9906073556948704,
+     0.5833333333333334
+    ],
+    [
+     -0.9589242746631385,
+     -0.8205593573395608,
+     0.1411200080598672,
+     -0.5413659046600982,
+     0.6502878401571168,
+     0.625
+    ],
+    [
+     -0.81332939156758,
+     -0.6536436208636119,
+     -0.058374143427580086,
+     -0.6555554658253439,
+     -0.2879033166650653,
+     0.6666666666666666
+    ],
+    [
+     -0.5781982417443089,
+     -0.4460874899137928,
+     -0.2555411020268312,
+     -0.7563890814042682,
+     -0.9613974918795568,
+     0.7083333333333334
+    ],
+    [
+     -0.27941549819892586,
+     -0.2107957994307797,
+     -0.44252044329485246,
+     -0.841812419836614,
+     -0.750987246771676,
+     0.75
+    ],
+    [
+     0.050127009882172724,
+     0.03760215288797655,
+     -0.6118578909427189,
+     -0.910085110521599,
+     0.14987720966295234,
+     0.7916666666666666
+    ],
+    [
+     0.37415123057121996,
+     0.28366218546322625,
+     -0.7568024953079282,
+     -0.95981620122199,
+     0.9129452507276277,
+     0.8333333333333334
+    ],
+    [
+     0.6569865987187891,
+     0.5120854772418407,
+     -0.8715757724135882,
+     -0.9899924966004454,
+     0.8366556385360561,
+     0.875
+    ],
+    [
+     0.8674968696188059,
+     0.70866977429126,
+     -0.951602073889516,
+     -0.999999200533553,
+     -0.008851309290403876,
+     0.9166666666666666
+    ],
+    [
+     0.9825077869863732,
+     0.8611924171615208,
+     -0.9936910036334644,
+     -0.9896324416478035,
+     -0.8462204041751706,
+     0.9583333333333334
+    ],
+    [
+     0.9893582466233818,
+     0.960170286650366,
+     -0.9961646088358407,
+     -0.9591034268887609,
+     -0.9055783620066239,
+     1.0
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3,
+    1,
+    2,
+    3
+   ],
+   "components": [
+    1,
+    2
+   ],
+   "design": {
+    "method": "stratified",
+    "numFolds": 3,
+    "seed": 513
+   },
+   "scoring": "rmse",
+   "id": "patworks:modelSelection:PathScoring",
+   "pin": {
+    "file": "tests/PLSDAPathSearchTest.m",
+    "test": "wrongScoringAndInvalidLabelsHaveExplicitErrors",
+    "lines": [
+     125
+    ],
+    "matlab": [
+     "'patworks:modelSelection:PathScoring');"
+    ]
+   }
+  },
+  {
+   "kind": "nestedInner",
+   "name": "nestedValidate slices inner Labels and keeps groups",
+   "n": 24,
+   "groups": [
+    1,
+    1,
+    2,
+    2,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    7,
+    7,
+    8,
+    8,
+    9,
+    9,
+    10,
+    10,
+    11,
+    11,
+    12,
+    12
+   ],
+   "labels": [
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B",
+    "B"
+   ],
+   "outer": {
+    "method": "venetian",
+    "numFolds": 3
+   },
+   "inner": {
+    "method": "venetian",
+    "numFolds": 2
+   },
+   "outerFold": 1,
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "nestedInnerPlanSlicesClassLabelsAndKeepsGroupsLocal",
+    "lines": [
+     72,
+     74
+    ],
+    "matlab": [
+     "expected=patworks.modelSelection.makeSplits(numel(train),Method=\"venetian\", ...",
+     "tc.verifyEqual(r.InnerSplitsLocal{1},expected);"
+    ]
+   }
+  },
+  {
+   "kind": "chainLabel",
+   "name": "a Pipeline of steps is one option",
+   "label": "SavGol(W=7,P=2,D=1)+SNV",
+   "stageKind": "preprocessing",
+   "pin": {
+    "file": "tests/ScreeningPlanTest.m",
+    "test": "pipelineOptionsAndRowWiseStepsAreHoistedExactly",
+    "lines": [
+     242,
+     243
+    ],
+    "matlab": [
+     "testCase.verifyEqual(label, \"SavGol(W=7,P=2,D=1)+SNV\");",
+     "testCase.verifyEqual(kind, \"preprocessing\");"
+    ]
+   }
+  },
+  {
+   "kind": "summaryWarning",
+   "name": "summarizeWorkflow without validation",
+   "code": "patworks:diagnostics:MissingValidationCohort",
+   "pin": {
+    "file": "tests/SummarizeWorkflowTest.m",
+    "test": "summarizeWorkflowFlagsActiveAugmenterAndMissingValidation",
+    "lines": [
+     61
+    ],
+    "matlab": [
+     "testCase.verifyTrue(ismember(\"patworks:diagnostics:MissingValidationCohort\", codes));"
+    ]
+   }
+  }
+ ]
+}

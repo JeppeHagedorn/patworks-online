@@ -2524,7 +2524,10 @@ const SPLIT_METHODS = ["venetian", "contiguous", "kfold", "loo", "groups"];
  * exactly what ran. method: "venetian" (row i in fold floor(i / blockSize)
  * mod folds), "contiguous", "kfold" (shuffled with `seed`) or "loo".
  */
-export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize = 1, seed = 0 } = {}, groupCount = 0) {
+export function resolveSplit(rows, options = {}, groupCount = 0) {
+  // Predefined folds (makeSplits' FoldIDs, or a partition design's foldIds): see the model-selection completions section.
+  if (options?.foldIds !== undefined || options?.method === "foldIds") return predefinedSplit(rows, options);
+  const { method = "venetian", folds = 5, blockSize = 1, seed = 0 } = options ?? {};
   if (!SPLIT_METHODS.includes(method)) throw new PatworksError("INVALID_SPLIT", `Unknown split method "${method}".`);
   if (method === "loo") return { method, folds: rows, blockSize: 1, seed: 0 };
   if (method === "groups") {
@@ -2544,6 +2547,14 @@ export function resolveSplit(rows, { method = "venetian", folds = 5, blockSize =
     blockSize: method === "venetian" ? blockSize : 1,
     seed: method === "kfold" ? seed : 0,
   };
+}
+
+/** The fold id of every row for a resolved split: given (foldIds), the group's place (groups), or the engine's design. */
+function splitFoldIds(dataset, split, names) {
+  if (split.method === "foldIds") return Uint32Array.from(split.foldIds);
+  return split.method === "groups"
+    ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
+    : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
 }
 
 /**
@@ -2591,6 +2602,8 @@ export function crossValidate(...args) {
           : `crossValidate needs a pipeline template (pw.pipeline(...)), or a fitted pipeline (its template is cross-validated); got ${template === null ? "null" : typeof template === "object" ? (template.constructor?.name ?? "an object") : typeof template}.`,
       );
     }
+    // Any makeSplits design (model-selection completions section).
+    if (options?.splits !== undefined) return crossValidateSplits(template, dataset, options, (partition) => run(template, dataset, partition));
     if (template instanceof ClassifierPipeline) {
       return template.steps[template.steps.length - 1].op === "plsda" ? crossValidateClasses(template, dataset, options) : crossValidateNative(template, dataset, options);
     }
@@ -2605,10 +2618,7 @@ export function crossValidate(...args) {
     const steps = template.steps.slice(0, -1);
     checkFlat(steps, dataset);
     // Leave one group out: the fold of a row is its group's place in groupNames().
-    const foldIds =
-      split.method === "groups"
-        ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
-        : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+    const foldIds = splitFoldIds(dataset, split, names);
     // Leading row-wise steps run once on all rows; steps that learn from the
     // data (MSC, scaling) are fitted inside every training fold.
     // mlr() has no components: one "component" in the engine's curve.
@@ -3595,8 +3605,8 @@ export function recipe(options) {
 // permutationTest, nestedValidate and splitConformal refit them per fold
 // through the chain, with selectors and orthogonal filters before or after
 // them. crossValidate of a plsda() pipeline with them refits every training
-// fold (crossValidateClassesByRefit); the interval searches and
-// plsdaPathSearch do not take them yet; the bootstraps, batchMonitor and the deletion refit run plain
+// fold (crossValidateClassesByRefit), and so does plsdaPathSearch (wave 8);
+// the interval searches do not take them yet; the bootstraps, batchMonitor and the deletion refit run plain
 // steps and refuse them (refuseSmootherSteps); selectSamples refuses EISC
 // without constituentSpectra and OPLEC (refuseReferenceSteps).
 
@@ -7363,7 +7373,7 @@ function workflowOptions(name, options, allowed) {
   return out;
 }
 
-const SPLIT_KEYS = ["method", "folds", "blockSize", "seed"];
+const SPLIT_KEYS = ["method", "folds", "blockSize", "seed", "foldIds"];
 const wholeNumber = (value, name, min, max) => {
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new PatworksError("INVALID_OPTION", `${name} must be a whole number from ${min} to ${max}; got ${shown(value)}.`);
@@ -7389,12 +7399,9 @@ const report = async (onProgress, event) => {
 function workflowFolds(dataset, options) {
   requireEngine();
   const names = dataset.groupNames();
-  const { method, folds, blockSize, seed } = options;
-  const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed }, names.length);
-  const foldIds =
-    split.method === "groups"
-      ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
-      : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+  const { method, folds, blockSize, seed, foldIds: given } = options;
+  const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed, foldIds: given }, names.length);
+  const foldIds = splitFoldIds(dataset, split, names);
   const warnings = [];
   if (names.length && split.method !== "groups") {
     const foldsOf = new Map();
@@ -7966,7 +7973,7 @@ export function gridSearch(...args) {
   return viaExtras(run, this, args);
 }
 
-const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "onProgress"];
+const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "onProgress"];
 
 /**
  * Port of patworks.modelSelection.nestedValidate: run a whole model search
@@ -8014,10 +8021,12 @@ export async function nestedValidate(search, dataset, options = {}) {
     throw new PatworksError("INVALID_OPTION", `The classification metric ${requested} is not ported yet.`);
   }
   else if (typeof requested !== "string" && typeof requested !== "function") throw new PatworksError("INVALID_OPTION", "scoring of nestedValidate must be a metric name or a function.");
-  const inner = workflowOptions("the inner folds", o.inner, [...SPLIT_KEYS]);
+  const inner = workflowOptions("the inner folds", o.inner, [...SPLIT_KEYS, ...NESTED_INNER_KEYS]);
   if (inner.seed !== undefined) {
     throw workflowError("patworks:modelSelection:NestedInnerDesign", "Set innerSeed on nestedValidate (outer fold k uses innerSeed + k), not inner.seed.");
   }
+  // InnerSplitsFcn and inner Labels / FoldIDs (model-selection completions section).
+  const innerDesign = nestedInnerDesign(o, inner, dataset.rows);
   requireFinite(dataset, { response: true });
   // nestedValidate checks its weights as the metrics do (metrics.internal.weights).
   const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
@@ -8049,10 +8058,15 @@ export async function nestedValidate(search, dataset, options = {}) {
     const method = inner.method ?? (dataset.groups ? "groups" : "kfold");
     const seed = (innerSeed + k) % 4294967296;
     const innerFolds = inner.folds ?? (["loo", "groups"].includes(method) ? undefined : Math.min(numInnerFolds, units));
-    const innerPlan = workflowFolds(train, { method, folds: innerFolds, blockSize: inner.blockSize, seed });
-    if (splitsGroups(train, innerPlan.foldIds)) throw leak();
-    const innerOptions = { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
     const context = { fold: k, trainIds: train.ids.slice(), seed, weights: weights ? Float64Array.from(trainRows, (i) => weights[i]) : null };
+    const innerPlan = innerDesign
+      ? workflowFolds(train, { foldIds: await innerDesign(train, trainRows, context, Math.min(numInnerFolds, units)) })
+      : workflowFolds(train, { method, folds: innerFolds, blockSize: inner.blockSize, seed });
+    if (splitsGroups(train, innerPlan.foldIds)) throw leak();
+    const innerOptions =
+      innerPlan.split.method === "foldIds"
+        ? { foldIds: Array.from(innerPlan.foldIds) }
+        : { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
     const result = await search(train, { ...innerOptions }, context);
     if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator))) {
       throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted pipeline (gridSearch with refit: true).");
@@ -8581,6 +8595,1039 @@ function sortedCodes(list) {
   const distinct = [...new Set(list)].sort(numeric ? (a, b) => a - b : (a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
   const index = new Map(distinct.map((v, k) => [v, k]));
   return { codes: Uint32Array.from(list, (v) => index.get(v)), count: distinct.length, labels: distinct };
+}
+
+// ================================================== model-selection completions (wave 8)
+//
+// Ports of patworks.modelSelection.makeSplits (every design: Groups, Labels,
+// FoldIDs, holdout, forward time windows, on MATLAB's mt19937ar stream,
+// crate::split_designs, extras module), predefined folds (`foldIds`) as a
+// split option of every fold-id search, crossValidate of any makeSplits
+// design (`splits`), nestedValidate's InnerSplitsFcn and inner Labels /
+// FoldIDs, plsdaPathSearch's scoring callbacks, Groups check and smoother
+// candidates refitted per fold, and screenPLS's Groups.
+//
+//   const design = await pw.makeSplits(cal.rows, { method: "stratified", labels: classes, numFolds: 5 });
+//   await pw.crossValidate(template, cal, { foldIds: design.foldIds });   // a partition
+//   await pw.crossValidate(template, cal, { splits: await pw.makeSplits(cal.rows, { method: "time" }) });
+
+const MAKE_SPLITS_OPTIONS = ["method", "numFolds", "blockSize", "foldIds", "groups", "labels", "classes", "seed", "testFraction", "numRepeats", "initialTrainSize", "testSize", "gap"];
+const MAKE_SPLITS_METHODS = ["kfold", "random", "group", "stratified", "contiguous", "venetian", "loo", "predefined", "holdout", "time", "group-time"];
+
+/** A split error with its PATworks id (INVALID_SPLIT; aliases INVALID_OPTION). */
+const splitError = (id, message) => new PatworksError(id === "patworks:arguments:AliasConflict" ? "INVALID_OPTION" : "INVALID_SPLIT", `${message} (${id})`, { id });
+
+/** An engine error of a split design, typed. */
+function splitEngineError(error) {
+  if (error instanceof PatworksError) return error;
+  const message = error?.message ?? String(error);
+  const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
+  return new PatworksError("INVALID_SPLIT", message, id ? { id } : undefined);
+}
+
+/**
+ * splitLabelCodes: one numeric, boolean or text label per row (numbers
+ * finite, text not blank), coded by first appearance; null for none.
+ */
+function splitCodes(values, n, name, id = "patworks:modelSelection:InvalidSplitSettings") {
+  if (values === undefined || values === null) return null;
+  const list = typeof values === "object" && typeof values.length === "number" ? Array.from(values) : null;
+  if (!list || !list.length) {
+    if (list) return null;
+    throw splitError(id, `${name} must contain one numeric or text label per sample.`);
+  }
+  const kinds = new Set(list.map((v) => typeof v));
+  if (list.length !== n || kinds.size > 1 || !["string", "number", "boolean"].includes([...kinds][0])) {
+    throw splitError(id, `${name} must contain one numeric or text label per sample.`);
+  }
+  if (list.some((v) => typeof v === "number" && !Number.isFinite(v))) throw splitError(id, `${name} labels must be real and finite.`);
+  if (list.some((v) => typeof v === "string" && !v.trim())) throw splitError(id, `${name} labels must not be missing or undefined.`);
+  const codes = new Map();
+  return Uint32Array.from(list, (v) => {
+    if (!codes.has(v)) codes.set(v, codes.size);
+    return codes.get(v);
+  });
+}
+
+/** A whole number option of makeSplits (its arguments block). */
+function splitNumber(value, name, min, max = Number.MAX_SAFE_INTEGER) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw splitError("MATLAB:validators:mustBeInteger", `${name} must be a whole number from ${min}${max < Number.MAX_SAFE_INTEGER ? ` to ${max}` : " up"}; got ${shown(value)}.`);
+  }
+  return value;
+}
+
+/** A design's splits checked as validateSplits checks them: 0-based rows, or one boolean per row. */
+function checkedSplits(list, n, id = "patworks:modelSelection:InvalidSplits") {
+  if (!Array.isArray(list) || !list.length) throw splitError(id, "Splits must be a nonempty list of { trainIndices, testIndices }.");
+  const rows = (value, allowEmpty) => {
+    let out;
+    if (Array.isArray(value) && value.length === n && value.every((v) => typeof v === "boolean")) out = value.flatMap((v, i) => (v ? [i] : []));
+    else if ((Array.isArray(value) || ArrayBuffer.isView(value)) && Array.from(value).every((v) => Number.isInteger(v) && v >= 0 && v < n)) out = Array.from(value);
+    else if (Array.isArray(value) && value.some((v) => typeof v === "boolean")) throw splitError(id, "Logical split masks must contain one element per sample.");
+    else throw splitError(id, `Split indices must be whole numbers from 0 to ${n - 1} (0-based), or one boolean per row.`);
+    if ((!allowEmpty && !out.length) || new Set(out).size !== out.length) throw splitError(id, "Each split requires nonempty, distinct training and validation indices.");
+    return out;
+  };
+  return list.map((s) => {
+    if (!isPlainObject(s)) throw splitError(id, "Every split must be an object { trainIndices, testIndices }.");
+    const train = rows(s.trainIndices, false);
+    const test = rows(s.testIndices, false);
+    const inTest = new Set(test);
+    if (train.some((i) => inTest.has(i))) throw splitError(id, "Training and validation indices must not overlap within a split.");
+    const out = { trainIndices: train, testIndices: test };
+    if (s.gapIndices !== undefined) {
+      const gap = rows(s.gapIndices, true);
+      if (gap.some((i) => inTest.has(i) || train.includes(i))) throw splitError(id, "Gap rows overlap training or test rows.");
+      out.gapIndices = gap;
+    }
+    return out;
+  });
+}
+
+/** A design (makeSplits result or a list of splits): its splits, test counts, and fold ids when it is a partition. */
+function splitDesign(design, n) {
+  const list = design && !Array.isArray(design) && Array.isArray(design.splits) ? design.splits : design;
+  const splits = checkedSplits(list, n);
+  const testCounts = new Array(n).fill(0);
+  splits.forEach((s) => s.testIndices.forEach((i) => testCounts[i]++));
+  const isPartition = testCounts.every((c) => c === 1);
+  let foldIds = null;
+  if (isPartition) {
+    foldIds = new Array(n);
+    splits.forEach((s, k) => s.testIndices.forEach((i) => (foldIds[i] = k)));
+    // A partition's training rows are all the other rows (PATworks' fold ids say no more).
+    if (splits.some((s) => s.trainIndices.length + s.testIndices.length !== n)) foldIds = null;
+  }
+  return { splits, testCounts, isPartition, foldIds };
+}
+
+/**
+ * Port of patworks.modelSelection.makeSplits: training and test rows of
+ * every split of a design over the rows 0..n-1 (`n` a row count, or a
+ * dataset: then `groups: true` and `labels: true` take its groups and
+ * classes). options (PATworks' names in camelCase; MATLAB's capitals too):
+ *   method          "kfold" (default; "random" the same), "group" (needs
+ *                   groups), "stratified" (needs labels), "venetian",
+ *                   "contiguous", "loo", "predefined" (foldIds), "holdout",
+ *                   "time", "group-time"
+ *   numFolds        default 5
+ *   seed            of the shuffle (MATLAB's mt19937ar; default 2300)
+ *   groups          one label per row: rows of a group stay together
+ *   labels          one class per row: classes spread over the folds
+ *                   ("stratified", "random", "holdout", "contiguous",
+ *                   "venetian"); `classes` is the same option
+ *   numRepeats      repeats of a shuffled design (default 1)
+ *   foldIds         "predefined": the fold of each row (any labels); other
+ *                   shuffled or ordered methods: 0 = free, k = lock the row
+ *                   in fold k (1-based, as PATworks)
+ *   blockSize       "venetian": rows per blind (default 1)
+ *   testFraction    "holdout": share of rows or groups tested (default 0.2)
+ *   initialTrainSize, testSize, gap   "time" and "group-time" windows
+ * Returns { method, numFolds, seed, splits: [{ trainIndices, testIndices,
+ * gapIndices? ("group-time"), repeat?, fold? (numRepeats > 1) }],
+ * testCounts, isPartition, foldIds } with 0-based rows, folds and repeats;
+ * foldIds (the split that tests each row) only for a partition, else null.
+ * Pass { foldIds: design.foldIds } to crossValidate and the searches, or
+ * { splits: design } to crossValidate for any design.
+ */
+export function makeSplits(...args) {
+  const run = async (count, options = {}) => {
+    const o = workflowOptions("makeSplits", options, MAKE_SPLITS_OPTIONS);
+    let n = count;
+    let dataset = null;
+    if (count instanceof Dataset) {
+      dataset = count;
+      n = count.rows;
+    }
+    if (!Number.isInteger(n) || n < 2) throw splitError("MATLAB:validators:mustBeGreaterThanOrEqual", `makeSplits needs a row count of at least 2 (or a dataset); got ${shown(n)}.`);
+    const method = o.method ?? "kfold";
+    if (!MAKE_SPLITS_METHODS.includes(method)) throw splitError("MATLAB:validators:mustBeMember", `Unknown makeSplits method ${shown(method)} (${MAKE_SPLITS_METHODS.join(", ")}).`);
+    const numFolds = o.numFolds === undefined ? 0 : splitNumber(o.numFolds, "numFolds", 2);
+    const blockSize = splitNumber(o.blockSize ?? 1, "blockSize", 1);
+    const seed = splitNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+    const numRepeats = splitNumber(o.numRepeats ?? 1, "numRepeats", 1);
+    const gap = splitNumber(o.gap ?? 0, "gap", 0);
+    const testFraction = o.testFraction ?? 0.2;
+    if (typeof testFraction !== "number" || !(testFraction > 0 && testFraction < 1)) throw splitError("MATLAB:validators:mustBeLessThan", `testFraction must lie between 0 and 1 (exclusive); got ${shown(testFraction)}.`);
+    const timeSize = (value, name) => {
+      if (value === undefined || (Array.isArray(value) && !value.length)) return NaN;
+      const v = Array.isArray(value) && value.length === 1 ? value[0] : value;
+      if (typeof v !== "number" || !Number.isFinite(v)) {
+        if (Array.isArray(value) && value.every((x) => typeof x === "number" && Number.isFinite(x))) {
+          throw splitError(
+            "patworks:modelSelection:InvalidSplitSettings",
+            ["time", "group-time"].includes(method) ? "Time windows require positive integer sizes fitting within the available rows or batches." : "InitialTrainSize, TestSize and Gap apply only to time splits.",
+          );
+        }
+        throw splitError("MATLAB:validators:mustBeFinite", `${name} must be a finite number; got ${shown(value)}.`);
+      }
+      return v;
+    };
+    const initialTrainSize = timeSize(o.initialTrainSize, "initialTrainSize");
+    const testSize = timeSize(o.testSize, "testSize");
+    const fromDataset = (value, name, own) => {
+      if (value !== true) return value;
+      if (!dataset) throw new PatworksError("INVALID_OPTION", `${name}: true takes the dataset's ${own}; give makeSplits a dataset, or one label per row.`);
+      const got = own === "groups" ? dataset.groups : dataset.classes;
+      if (!got) throw new PatworksError("INVALID_OPTION", `${name}: true needs a dataset with ${own}.`);
+      return got;
+    };
+    let labels = fromDataset(o.labels, "labels", "classes");
+    const classes = fromDataset(o.classes, "classes", "classes");
+    if (classes !== undefined && classes !== null && !(Array.isArray(classes) && !classes.length)) {
+      if (labels !== undefined && labels !== null && JSON.stringify(Array.from(labels)) !== JSON.stringify(Array.from(classes))) {
+        throw splitError("patworks:arguments:AliasConflict", "makeSplits: Labels and Classes were both given with different values; use one.");
+      }
+      labels = classes;
+    }
+    const groupCodes = splitCodes(fromDataset(o.groups, "groups", "groups"), n, "Groups");
+    const labelCodes = splitCodes(labels, n, "Labels");
+    let foldCodes = null;
+    let foldLocks = null;
+    if (o.foldIds !== undefined && o.foldIds !== null && !(Array.isArray(o.foldIds) && !o.foldIds.length)) {
+      if (method === "predefined") foldCodes = splitCodes(o.foldIds, n, "FoldIDs");
+      else {
+        const ids = typeof o.foldIds === "object" && typeof o.foldIds.length === "number" ? Array.from(o.foldIds) : null;
+        if (!ids || !ids.every((v) => typeof v === "number")) {
+          // PATworks checks numbers in lockedFolds, after the method's own checks.
+          foldLocks = Float64Array.of(NaN);
+        } else foldLocks = Float64Array.from(ids);
+      }
+    }
+    let out;
+    try {
+      out = JSON.parse(
+        xengine().makeSplitDesigns(
+          n,
+          method,
+          numFolds,
+          blockSize,
+          seed,
+          testFraction,
+          numRepeats,
+          initialTrainSize,
+          testSize,
+          gap,
+          groupCodes ?? new Uint32Array(0),
+          labelCodes ?? new Uint32Array(0),
+          foldCodes ?? new Uint32Array(0),
+          foldLocks ?? new Float64Array(0),
+        ),
+      );
+    } catch (error) {
+      throw splitEngineError(error);
+    }
+    const splits = out.splits.map((s) => ({
+      trainIndices: s.train,
+      testIndices: s.test,
+      ...(s.gap ? { gapIndices: s.gap } : {}),
+      ...(s.repeat !== undefined ? { repeat: s.repeat, fold: s.fold } : {}),
+    }));
+    const isPartition = out.testCounts.every((c) => c === 1);
+    let foldIds = null;
+    if (isPartition) {
+      foldIds = new Array(n);
+      splits.forEach((s, k) => s.testIndices.forEach((i) => (foldIds[i] = k)));
+    }
+    return frozenCopy({
+      method,
+      numFolds: numFolds || null,
+      seed,
+      numSplits: splits.length,
+      splits,
+      testCounts: out.testCounts,
+      isPartition,
+      foldIds,
+    });
+  };
+  return viaExtras(run, this, args);
+}
+
+/**
+ * resolveSplit for predefined folds: `foldIds` (one label per row, coded by
+ * first appearance as makeSplits' FoldIDs; or a makeSplits partition) alone,
+ * without the other split options.
+ */
+function predefinedSplit(rows, options) {
+  for (const key of ["folds", "blockSize", "seed"]) {
+    if (options[key] !== undefined) throw new PatworksError("INVALID_SPLIT", `Give foldIds or the split options (${key}), not both.`);
+  }
+  if (options.method !== undefined && options.method !== "foldIds") throw new PatworksError("INVALID_SPLIT", `Give foldIds or a split method (${shown(options.method)}), not both.`);
+  let given = options.foldIds;
+  if (given && !Array.isArray(given) && !ArrayBuffer.isView(given) && Array.isArray(given.splits)) {
+    if (!given.isPartition || !given.foldIds) {
+      throw splitError("patworks:modelSelection:InvalidSplits", "This design does not test every row exactly once, so it has no fold ids; crossValidate takes it as { splits }.");
+    }
+    given = given.foldIds;
+  }
+  if (given === undefined) throw new PatworksError("INVALID_SPLIT", 'method "foldIds" needs foldIds: one fold label per row.');
+  const codes = splitCodes(given, rows, "FoldIDs", "patworks:modelSelection:InvalidSplitSettings");
+  if (!codes) throw new PatworksError("INVALID_SPLIT", `foldIds must hold one fold label per row (${rows}).`);
+  const folds = Math.max(...codes) + 1;
+  if (folds < 2) throw splitError("patworks:modelSelection:InvalidSplitSettings", "The implied number of folds must be at least two and match any explicit NumFolds.");
+  return { method: "foldIds", folds, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
+}
+
+const SPLITS_CV_OPTIONS = ["splits", "scoring", "aggregation", "weights"];
+
+/**
+ * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
+ * testIndices }): a partition (every row tested once, trained on all others)
+ * runs as { foldIds }; any other design (holdout, repeats, time windows,
+ * partial) refits the template on each split's training rows and predicts
+ * its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
+ * over all held-out appearances in split order, and per split), the split
+ * predictions, the pooled predictions with their rows, testCounts and
+ * isPartition; `predictions` (one per row) only for a partition.
+ */
+async function crossValidateSplits(template, dataset, options, runPartition) {
+  const o = workflowOptions("crossValidate with splits", options, SPLITS_CV_OPTIONS);
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
+  const design = splitDesign(o.splits, dataset.rows);
+  if (design.foldIds) {
+    const rest = Object.fromEntries(Object.entries(options).filter(([k]) => k !== "splits"));
+    const out = await runPartition({ ...rest, foldIds: design.foldIds });
+    return { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
+  }
+  if (template instanceof ClassifierPipeline || template instanceof MixturePipeline) {
+    throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, ensembles); give a partition, or { foldIds }.");
+  }
+  requireFinite(dataset, { response: true });
+  const scoringName = o.scoring ?? "rmse";
+  const aggregation = oneOf(o.aggregation ?? "pooled", "aggregation of crossValidate", ["pooled", "mean-fold"]);
+  let metric = null;
+  if (typeof scoringName === "string") {
+    const def = metricDefinition(/^auto$/i.test(scoringName) ? "rmse" : scoringName);
+    if (def.task !== "regression") throw new PatworksError("INVALID_OPTION", `Scoring ${def.name} is a classification metric; these splits are scored for regression.`);
+    metric = def.name;
+  } else if (typeof scoringName !== "function") throw new PatworksError("INVALID_OPTION", "scoring must be a regression metric name or a function (truth, predictions[, weights]) => number.");
+  const weights = rowWeights(o.weights, dataset.rows);
+  const score = async (rows, values, allowNaN) => {
+    const truth = Float64Array.from(rows, (i) => dataset.y[i]);
+    const w = weights && Float64Array.from(rows, (i) => weights[i]);
+    if (metric) {
+      if (w && !w.some((v) => v > 0)) return NaN;
+      return scoreResponse(truth, values, w)[metric];
+    }
+    return callScore(scoringName, truth, values, w, allowNaN);
+  };
+  const splitPredictions = [];
+  const foldScores = [];
+  const pooledRows = [];
+  const pooledValues = [];
+  for (let k = 0; k < design.splits.length; k++) {
+    const { trainIndices, testIndices } = design.splits[k];
+    let fitted;
+    let values;
+    try {
+      fitted = await template.fit(dataset.take(trainIndices));
+      values = Float64Array.from((await fitted.predict(dataset.take(testIndices))).values);
+    } catch (error) {
+      const e = error instanceof PatworksError ? error : new PatworksError("CV_FAILED", error?.message ?? String(error));
+      throw new PatworksError(e.code === "FIT_FAILED" || e.code === "PREDICT_FAILED" ? "CV_FAILED" : e.code, `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
+    } finally {
+      fitted?.dispose?.();
+    }
+    splitPredictions.push(new Predictions(testIndices.map((i) => dataset.ids[i]), values, dataset.responseName, dataset.responseUnit));
+    foldScores.push(await score(testIndices, values, aggregation === "pooled"));
+    pooledRows.push(...testIndices);
+    pooledValues.push(...values);
+  }
+  const pooledScore = await score(pooledRows, Float64Array.from(pooledValues), false);
+  const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
+  const warnings = [];
+  if (dataset.groups) {
+    const leaks = design.splits.filter((s) => {
+      const test = new Set(s.testIndices.map((i) => dataset.groups[i]));
+      return s.trainIndices.some((i) => test.has(dataset.groups[i]));
+    }).length;
+    if (leaks) warnings.push(`${leaks} of ${design.splits.length} splits put rows of one ${dataset.groupName ?? "group"} in training and test, so this estimate is optimistic for new groups.`);
+  }
+  return {
+    method: "splits",
+    numSplits: design.splits.length,
+    splits: frozenCopy(design.splits),
+    testCounts: design.testCounts,
+    isPartition: false,
+    scoring: metric ?? "custom",
+    aggregation,
+    score: aggregation === "pooled" ? pooledScore : meanScore,
+    pooledScore,
+    meanScore,
+    foldScores,
+    rmse: metric === "rmse" && aggregation === "pooled" ? pooledScore : undefined,
+    predictions: null,
+    splitPredictions,
+    pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
+    pooledSampleIndices: pooledRows,
+    warnings,
+  };
+}
+
+// nestedValidate's InnerSplitsFcn and InnerDesign Labels / FoldIDs.
+const NESTED_INNER_KEYS = ["labels", "groups"];
+const MAKE_SPLITS_ONLY = ["random", "group", "stratified", "predefined", "holdout", "time", "group-time"];
+
+/**
+ * The inner design of nestedValidate when it is not one of crossValidate's
+ * split options: `innerSplits(train, context)` (InnerSplitsFcn: a makeSplits
+ * result, a list of splits over the training rows, or fold ids), or `inner`
+ * with labels or foldIds given for every original row (sliced to each outer
+ * training set, as PATworks slices them) or a makeSplits-only method, made
+ * by makeSplits with the training rows' groups and the outer fold's seed.
+ * Returns (train, trainRows, context, defaultFolds) => fold ids, or null.
+ * The port's searches take fold ids, so the design must be a partition.
+ */
+function nestedInnerDesign(o, inner, n) {
+  const design = (id, message) => workflowError(id, message);
+  if (o.innerSplits !== undefined && typeof o.innerSplits !== "function") {
+    throw design("patworks:modelSelection:NestedInnerFactory", "InnerSplitsFcn (innerSplits) must be empty or one function (train, context) => splits.");
+  }
+  if (o.innerSplits !== undefined && Object.keys(inner).length) throw design("patworks:modelSelection:NestedInnerDesign", "Choose InnerDesign (inner) or InnerSplitsFcn (innerSplits).");
+  if (inner.groups !== undefined) throw design("patworks:modelSelection:NestedInnerDesign", "Set Groups and Seed on nestedValidate so both levels use the same independent units.");
+  for (const key of ["labels", "foldIds"]) {
+    const values = inner[key];
+    if (values !== undefined && values !== null && (typeof values !== "object" || typeof values.length !== "number" || (values.length && values.length !== n))) {
+      throw design("patworks:modelSelection:NestedInnerDesign", `InnerDesign.${key === "labels" ? "Labels" : "FoldIDs"} needs one value per original row.`);
+    }
+  }
+  const asFolds = (given, rows) => {
+    let d;
+    try {
+      d = Array.isArray(given) && given.every((v) => typeof v === "number" || typeof v === "string") ? { foldIds: Array.from(splitCodes(given, rows, "FoldIDs")) } : splitDesign(given, rows);
+    } catch (error) {
+      throw error instanceof PatworksError && error.details?.id ? error : design("patworks:modelSelection:InvalidSplits", error?.message ?? String(error));
+    }
+    if (!d.foldIds) {
+      throw design("patworks:modelSelection:NestedInnerDesign", "The inner design must test every training row exactly once (the port's searches take fold ids); holdout, repeated and time designs are not taken as inner splits.");
+    }
+    return d.foldIds;
+  };
+  if (typeof o.innerSplits === "function") {
+    return async (train, _rows, context) => asFolds(await o.innerSplits(train, { ...context }), train.rows);
+  }
+  const sliced = (values, rows) => (values === undefined || values === null || !values.length ? undefined : rows.map((i) => values[i]));
+  const special = inner.labels !== undefined || inner.foldIds !== undefined || MAKE_SPLITS_ONLY.includes(inner.method);
+  if (!special) return null;
+  return async (train, rows, context, defaultFolds) => {
+    const foldIds = sliced(inner.foldIds, rows);
+    const labels = sliced(inner.labels, rows);
+    // FoldIDs alone: the folds as given (the port's foldIds).
+    if (inner.method === undefined && foldIds && !labels) return asFolds(foldIds, train.rows);
+    const method = inner.method === "groups" ? "group" : (inner.method ?? "kfold");
+    const options = { method, seed: context.seed };
+    if (inner.folds !== undefined) options.numFolds = inner.folds;
+    else if (!["loo", "predefined"].includes(method)) options.numFolds = defaultFolds;
+    if (inner.blockSize !== undefined) options.blockSize = inner.blockSize;
+    if (labels) options.labels = labels;
+    if (foldIds) options.foldIds = foldIds;
+    if (train.groups && method !== "time") options.groups = train.groups;
+    let made;
+    try {
+      made = await makeSplits(train.rows, options);
+    } catch (error) {
+      if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message}`, error.details);
+      throw error;
+    }
+    return asFolds(made, train.rows);
+  };
+}
+
+// plsdaPathSearch: scoring callbacks, any makeSplits design, Groups, smoother candidates.
+const PLSDA_PATH_KEYS = ["foldIds", "splits", "groups"];
+
+/** The folds of a fold-id partition as splits. */
+function foldSplits(foldIds) {
+  const k = Math.max(...foldIds) + 1;
+  return Array.from({ length: k }, (_, f) => {
+    const trainIndices = [];
+    const testIndices = [];
+    foldIds.forEach((id, i) => (id === f ? testIndices : trainIndices).push(i));
+    return { trainIndices, testIndices };
+  });
+}
+
+/** The design of plsdaPathSearch: split options, foldIds, or `splits` (any makeSplits design). */
+function plsdaPathSplits(dataset, options, names) {
+  if (options.splits === undefined) {
+    const split = resolveSplit(dataset.rows, options, names.length);
+    return { split, foldIds: classFolds(dataset, split, names), design: null };
+  }
+  for (const key of ["method", "folds", "blockSize", "seed", "foldIds"]) {
+    if (options[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or the split options (${key}), not both.`);
+  }
+  const design = splitDesign(options.splits, dataset.rows);
+  if (design.foldIds) {
+    const split = predefinedSplit(dataset.rows, { foldIds: design.foldIds });
+    return { split, foldIds: Uint32Array.from(split.foldIds), design };
+  }
+  return { split: { method: "splits", numSplits: design.splits.length }, foldIds: null, design };
+}
+
+/** checkSplitGroups: no split may put one group (Groups; true for the dataset's) in training and test. */
+function checkSplitGroups(dataset, groups, splits) {
+  if (groups === undefined || groups === null || groups === false) return;
+  let codes;
+  if (groups === true) {
+    if (!dataset.groups) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
+    codes = dataset.groups;
+  } else codes = Array.from(splitCodes(groups, dataset.rows, "Groups") ?? []);
+  splits.forEach((s, k) => {
+    const test = new Set(s.testIndices.map((i) => codes[i]));
+    if (s.trainIndices.some((i) => test.has(codes[i]))) {
+      throw new PatworksError(
+        "GROUP_LEAKAGE",
+        `Split ${k + 1} places observations from the same group in training and test. Build group folds with makeSplits(n, { method: "group", groups }) and pass them as foldIds or splits. (patworks:modelSelection:GroupLeakage)`,
+        { id: "patworks:modelSelection:GroupLeakage", split: k },
+      );
+    }
+  });
+}
+
+/**
+ * plsdaPathSearch by refitting every candidate on each split's training
+ * rows (componentPathTask without the batched route): the candidate's
+ * steps (smoothers included) and one PLS-DA model per component count, the
+ * counts above min(training rows, variables) of a split failing on their
+ * own (patworks:regression:TooManyComponents). Scores by a metric name or
+ * a callback, per split and pooled over all held-out appearances in split
+ * order; ranked as the engine's path search ranks (the first best on ties;
+ * with a tolerance the fewest components within it).
+ */
+async function plsdaPathByRefit(dataset, candidates, components, splits, model, settings) {
+  const truthAll = requireClasses(dataset, "PLS-DA cross-validation");
+  const classes = classMetric(truthAll, truthAll, "accuracy").classOrder;
+  requireFinite(dataset);
+  for (const steps of candidates) checkFlat(steps, dataset);
+  if (new Set(components).size !== components.length) throw workflowError("patworks:modelSelection:DuplicateComponents", "Component counts must be distinct.");
+  const n = dataset.rows;
+  const pooled = settings.aggregation === "pooled";
+  const w = settings.weights ?? null;
+  const fn = typeof settings.scoring === "function" ? settings.scoring : null;
+  const scoreOf = async (rows, labels, allowNaN) => {
+    const truth = rows.map((i) => truthAll[i]);
+    const wr = w && Float64Array.from(rows, (i) => w[i]);
+    if (fn) return callScore(fn, truth, labels, wr, allowNaN);
+    return classMetric(truth, labels, settings.scoring, wr).value ?? NaN;
+  };
+  const record = settings.errorAction !== "error";
+  const failure = (error) => ({
+    errorId: error?.details?.id ?? (/\((patworks:[\w:]+)\)$/.exec(error?.message ?? "")?.[1] ?? error?.code ?? "patworks:modelSelection:CandidateFailed"),
+    errorMessage: error?.message ?? String(error),
+  });
+  const rows = [];
+  const labelsOf = [];
+  for (let g = 0; g < candidates.length; g++) {
+    const steps = candidates[g];
+    // Per count: the labels of each split, or the failure.
+    const perCount = components.map(() => ({ labels: [], failed: null }));
+    for (let k = 0; k < splits.length; k++) {
+      const { trainIndices, testIndices } = splits[k];
+      const trainSet = dataset.take(trainIndices);
+      const testSet = dataset.take(testIndices);
+      let prepared;
+      try {
+        prepared = fitPreprocessing(steps, trainSet);
+      } catch (error) {
+        if (!record) throw error;
+        perCount.forEach((p) => (p.failed ??= failure(error)));
+        continue;
+      }
+      try {
+        let X;
+        try {
+          X = prepared.handle ? engineCall("PREDICT_FAILED", () => prepared.handle.transform(testSet.X, testSet.rows)) : testSet.X;
+        } catch (error) {
+          if (!record) throw error;
+          perCount.forEach((p) => (p.failed ??= failure(error)));
+          continue;
+        }
+        const limit = Math.min(trainSet.rows, prepared.cols);
+        components.forEach((a, c) => {
+          if (perCount[c].failed) return;
+          if (a > limit) {
+            const error = workflowError("patworks:regression:TooManyComponents", `NumComponents (${a}) exceeds the ${limit} supported by split ${k + 1} (min(training rows, variables)).`);
+            if (!record) throw error;
+            perCount[c].failed = failure(error);
+            return;
+          }
+          let fitted;
+          try {
+            fitted = xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), a, model.scale, model.algorithm);
+            const fold = JSON.parse(fitted.classes);
+            perCount[c].labels[k] = Array.from(fitted.predict(X, testSet.rows), (code) => fold[code]);
+          } catch (error) {
+            const typed = error instanceof PatworksError ? error : classError(error, "CV_FAILED");
+            if (!record) throw typed;
+            perCount[c].failed = failure(typed);
+          } finally {
+            fitted?.free();
+          }
+        });
+      } finally {
+        prepared.handle?.free();
+      }
+    }
+    for (let c = 0; c < components.length; c++) {
+      const row = { candidate: g, numComponents: components[c], passed: false, meanScore: NaN, pooledScore: NaN, selectionScore: NaN, rank: null, errorId: "", errorMessage: "", foldScores: [] };
+      const p = perCount[c];
+      if (p.failed) {
+        Object.assign(row, p.failed);
+      } else {
+        try {
+          for (let k = 0; k < splits.length; k++) row.foldScores.push(await scoreOf(splits[k].testIndices, p.labels[k], pooled));
+          row.meanScore = row.foldScores.reduce((t, v) => t + v, 0) / splits.length;
+          if (!fn || pooled) row.pooledScore = await scoreOf(splits.flatMap((s) => s.testIndices), p.labels.flat(), false);
+          row.selectionScore = pooled ? row.pooledScore : row.meanScore;
+          if (!Number.isFinite(row.selectionScore)) {
+            throw workflowError("patworks:modelSelection:InvalidScore", pooled ? "The pooled scoring rule must produce one finite real scalar." : "Candidate selection score is nonfinite and cannot be ranked.");
+          }
+          row.passed = true;
+        } catch (error) {
+          if (!record) throw error;
+          Object.assign(row, failure(error), { selectionScore: NaN });
+        }
+      }
+      rows.push(row);
+      labelsOf.push(row.passed ? p.labels : null);
+    }
+  }
+  const maximize = settings.direction === "maximize";
+  const better = (a, b) => (maximize ? a > b : a < b);
+  let optimal = null;
+  const bestAt = components.map(() => null);
+  rows.forEach((row, r) => {
+    if (!row.passed) return;
+    if (optimal === null || better(row.selectionScore, rows[optimal].selectionScore)) optimal = r;
+    const c = r % components.length;
+    if (bestAt[c] === null || better(row.selectionScore, rows[bestAt[c]].selectionScore)) bestAt[c] = r;
+  });
+  if (optimal === null) {
+    throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${rows.length} path candidates failed. First failure [${rows[0].errorId}]: ${rows[0].errorMessage}`);
+  }
+  const signed = (r) => (maximize ? -rows[r].selectionScore : rows[r].selectionScore);
+  const ranked = rows.map((_, r) => r).filter((r) => rows[r].passed).sort((p, q) => signed(p) - signed(q) || p - q);
+  ranked.forEach((r, k) => (rows[r].rank = k + 1));
+  let bestIndex = optimal;
+  if (settings.scoreTolerance !== undefined) {
+    const fewest = Math.min(...ranked.filter((r) => Math.abs(rows[r].selectionScore - rows[optimal].selectionScore) <= settings.scoreTolerance).map((r) => rows[r].numComponents));
+    bestIndex = bestAt[components.indexOf(fewest)];
+  }
+  const max = Math.max(...components);
+  const bestSplitLabels = labelsOf[bestIndex];
+  const testCounts = new Array(n).fill(0);
+  splits.forEach((s) => s.testIndices.forEach((i) => testCounts[i]++));
+  let bestLabels = null;
+  if (testCounts.every((c) => c === 1)) {
+    bestLabels = new Array(n);
+    splits.forEach((s, k) => s.testIndices.forEach((i, j) => (bestLabels[i] = bestSplitLabels[k][j])));
+  }
+  return {
+    summary: {
+      rows,
+      classes,
+      scoring: fn ? "custom" : settings.scoring,
+      direction: settings.direction,
+      aggregation: settings.aggregation,
+      scoreTolerance: settings.scoreTolerance ?? null,
+      numFolds: splits.length,
+      bestIndex,
+      bestNumComponents: rows[bestIndex].numComponents,
+      bestScore: rows[bestIndex].selectionScore,
+      optimalIndex: optimal,
+      optimalNumComponents: rows[optimal].numComponents,
+      optimalScore: rows[optimal].selectionScore,
+      atUpperComponentLimit: rows[bestIndex].numComponents === max,
+    },
+    bestLabels,
+    splitPredictions: splits.map((s, k) => ({ ids: s.testIndices.map((i) => dataset.ids[i]), labels: bestSplitLabels[k] })),
+  };
+}
+
+/**
+ * screenPLS's folds with Groups (`groups`: one label per row, or true for
+ * the dataset's): without split options, venetian folds over whole groups,
+ * min(5, groups) of them (runScreen's default); with them, an error if a
+ * fold puts one group in training and test (checkSplitGroups).
+ */
+async function screenFolds(dataset, splitOptions, groups) {
+  if (groups === undefined || groups === null || groups === false) return workflowFolds(dataset, splitOptions);
+  const given = Object.values(splitOptions).some((v) => v !== undefined);
+  let plan;
+  if (given) plan = workflowFolds(dataset, splitOptions);
+  else {
+    const labels = groups === true ? dataset.groups : groups;
+    if (!labels) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
+    const count = new Set(Array.from(splitCodes(labels, dataset.rows, "Groups") ?? [])).size;
+    const design = await makeSplits(dataset.rows, { method: "venetian", numFolds: Math.min(5, count), groups: labels });
+    plan = workflowFolds(dataset, { foldIds: design.foldIds });
+  }
+  checkSplitGroups(dataset, groups, foldSplits(plan.foldIds));
+  return plan;
+}
+
+/**
+ * Metadata and SampleMetadata of a workflow (sliceMetadata): `metadata` a
+ * plain object given to every call as it is; `sampleMetadata` a plain object
+ * of per-row fields (arrays or typed arrays with one entry per row; an
+ * entry may itself be a list), sliced to the rows of each call.
+ * Field names must differ (patworks:modelSelection:MetadataOverlap); every
+ * field needs one row per sample (SampleMetadataSize).
+ */
+function rowMetadata(metadata, sampleMetadata, n) {
+  const m = metadata ?? {};
+  const sm = sampleMetadata ?? {};
+  if (!isPlainObject(m)) throw new PatworksError("INVALID_OPTION", "metadata must be an object.");
+  if (!isPlainObject(sm)) throw new PatworksError("INVALID_OPTION", "sampleMetadata must be an object of per-row fields.");
+  const names = Object.keys(sm);
+  if (names.some((k) => Object.hasOwn(m, k))) throw workflowError("patworks:modelSelection:MetadataOverlap", "Metadata and SampleMetadata must use different field names.");
+  for (const k of names) {
+    const v = sm[k];
+    if (!v || typeof v !== "object" || typeof v.length !== "number" || v.length !== n) {
+      throw workflowError("patworks:modelSelection:SampleMetadataSize", `SampleMetadata.${k} must have one row per sample.`);
+    }
+  }
+  const metadataCopy = frozenCopy(m);
+  return {
+    metadata: metadataCopy,
+    names,
+    slice: (rows) => Object.freeze(Object.fromEntries(names.map((k) => [k, ArrayBuffer.isView(sm[k]) ? sm[k].constructor.from(rows, (i) => sm[k][i]) : rows.map((i) => plainCopy(sm[k][i]))]))),
+  };
+}
+
+/** selectionStability's XAxis: metadata.xAxis (or XAxis), one finite number per variable; else 1..p. */
+function stabilityAxis(metadata, p) {
+  const given = metadata.xAxis ?? metadata.XAxis;
+  if (given === undefined) return Array.from({ length: p }, (_, j) => j + 1);
+  const list = given && typeof given.length === "number" ? Array.from(given) : null;
+  if (!list || list.length !== p || !list.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    throw workflowError("patworks:modelSelection:StabilityAxis", "XAxis must match original feature columns.");
+  }
+  return list;
+}
+
+// screeningPlan and screenPLS: a chain of several steps as one stage option.
+
+/** Several steps as one option of a screening stage (PATworks: a Pipeline of steps in a stage). */
+class StepChain {
+  constructor(steps) {
+    this.steps = Object.freeze(steps.slice());
+    Object.freeze(this);
+  }
+}
+
+/**
+ * Several preprocessing steps as one option of a screeningPlan / screenPLS
+ * stage, applied in order (PATworks lists a Pipeline of steps in a stage):
+ *   stages.prep = [null, pw.stepChain(pw.savgol({ window: 7, derivative: 1 }), pw.snv())];
+ * Labelled by its steps' labels joined with "+" ("SavGol(W=7,P=2,D=1)+SNV");
+ * a selection when every step selects variables, else preprocessing.
+ */
+export function stepChain(...steps) {
+  if (!steps.length) throw selectionError("patworks:modelSelection:InvalidScreeningStep", "stepChain needs at least one step.");
+  steps.forEach((step, k) => {
+    if (!isPlainObject(step) || typeof step.op !== "string" || isAnyModel(step)) {
+      throw selectionError("patworks:modelSelection:InvalidScreeningStep", `Step ${k} of stepChain must be a preprocessing step or selector (pw.snv(), pw.savgol({...}), ...).`);
+    }
+  });
+  return new StepChain(steps);
+}
+
+/** describeScreeningStep of a chain: labels joined by "+", a selection only when every step selects. */
+function describeStepChain(chain, axis) {
+  const parts = chain.steps.map((step) => describeScreeningStep(step, axis));
+  return {
+    label: parts.map((d) => d.label).join("+"),
+    kind: parts.every((d) => d.kind === "selection") ? "selection" : "preprocessing",
+    resolved: JSON.stringify(parts.map((d) => JSON.parse(d.resolved))),
+  };
+}
+
+// summarizeWorkflow (patworks.diagnostics.summarizeWorkflow).
+
+const SUMMARY_OPTIONS = ["test", "crossValidation", "groups", "confidence", "responseUnits", "axisUnits", "prettyJSON"];
+
+/** regressionMetricsSummary: predictionMetrics of one response and its RPD. */
+function workflowMetrics(truth, predicted, label) {
+  const s = scoreResponse(Float64Array.from(truth), Float64Array.from(predicted), null, true);
+  const n = truth.length;
+  const muY = truth.reduce((t, v) => t + v, 0) / n;
+  const muP = predicted.reduce((t, v) => t + v, 0) / n;
+  const intercept = n >= 2 && Number.isFinite(s.slope) ? muP - s.slope * muY : NaN;
+  const sd = n >= 2 ? Math.sqrt(truth.reduce((t, v) => t + (v - muY) ** 2, 0) / (n - 1)) : NaN;
+  return { label, rmse: s.rmse, mae: s.mae, r2: s.r2, bias: s.bias, sep: s.sep, syx: s.syx, slope: s.slope, intercept, rpd: sd / Math.max(s.rmse, 2.2250738585072014e-308) };
+}
+
+/**
+ * Port of patworks.diagnostics.summarizeWorkflow: one object (and its JSON
+ * text) describing a fitted pipeline and its checks. `fitted` is a fitted
+ * pls/pcr/mlr pipeline or a fitted plsda() pipeline, `calibration` the
+ * dataset it was fitted on. options:
+ *   test             an external test dataset (references needed)
+ *   crossValidation  a crossValidate result (also with splits)
+ *   groups           calibration group per row (true: the dataset's), counted only
+ *   confidence       of the T² and Q triage limits (0.95)
+ *   responseUnits, axisUnits   recorded in data (default: the dataset's)
+ *   prettyJSON       indent the JSON text (true)
+ * Returns { summary, json }: summary has schemaVersion
+ * "patworks.workflowSummary.v1", model (task, steps with roles,
+ * numComponents, maxStableComponents, feature counts, explained variance
+ * of PCR), data (sample counts, groups, axis span), performance
+ * (calibration, crossValidation, externalTest), outlierTriage (pls()
+ * only, from fitted.sampleDiagnostics: limits and the calibration rows that
+ * are good-leverage anchors, spectral-residual anomalies and influential
+ * assay suspects, as 0-based rows and ids; available false with the error
+ * when it fails) and warnings ({ code, severity, message, remediation }).
+ */
+export function summarizeWorkflow(...args) {
+  const run = async (fitted, calibration, options = {}) => {
+    const o = workflowOptions("summarizeWorkflow", options, SUMMARY_OPTIONS);
+    const classifier = fitted instanceof FittedClassifier;
+    if (!(fitted instanceof FittedPipeline) && !classifier) {
+      throw new PatworksError("INVALID_OPTION", "summarizeWorkflow needs a fitted pls(), pcr(), mlr() or plsda() pipeline (pipeline.fit(dataset)). (patworks:diagnostics:NotFitted)", { id: "patworks:diagnostics:NotFitted" });
+    }
+    if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "summarizeWorkflow needs the calibration dataset.");
+    const cv = o.crossValidation;
+    if (cv !== undefined && (cv === null || typeof cv !== "object" || Array.isArray(cv))) {
+      throw workflowError("patworks:diagnostics:InvalidCrossValidation", "CrossValidation must be a crossValidate result.");
+    }
+    const confidence = o.confidence ?? 0.95;
+    if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${shown(confidence)}.`);
+    const test = o.test;
+    if (test !== undefined && !(test instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "test must be a dataset.");
+    const nCal = calibration.rows;
+    const pRaw = calibration.cols;
+    const steps = fitted.steps;
+    const roles = steps.map((step, k) => (k === steps.length - 1 ? "estimator" : isSelectorStep(step) || /^(indexSelector|rangeSelector|IndexSelector|RangeSelector)$/.test(step.op) ? "selector" : "preprocessor"));
+    const hasSelector = roles.includes("selector");
+    const last = steps[steps.length - 1];
+    const numComponents = classifier ? fitted.components : (fitted.components ?? null);
+    const maxStable = classifier ? null : (fitted.maxStableComponents ?? null);
+    const expX = fitted.explainedVarianceRatio ? Array.from(fitted.explainedVarianceRatio, (v) => Math.round(100 * v * 1e4) / 1e4) : [];
+    const model = {
+      topLevelClass: "Pipeline",
+      estimator: last.op,
+      task: classifier ? "classification" : "regression",
+      numSteps: steps.length,
+      steps: steps.map((step, k) => ({ index: k, op: step.op, role: roles[k] })),
+      numComponents,
+      maxStableComponents: maxStable,
+      rawFeatureCount: pRaw,
+      modeledFeatureCount: hasSelector && fitted.keptColumns ? fitted.keptColumns.length : pRaw,
+      explainedXVariancePct: expX,
+      cumulativeXVariancePct: expX.reduce((t, v) => t + v, 0),
+    };
+    let numGroups = 0;
+    if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
+      const g = o.groups === true ? calibration.groups : o.groups;
+      if (!g) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
+      numGroups = new Set(Array.from(g)).size;
+    }
+    const axis = Array.from(calibration.axis);
+    const data = {
+      calibrationSamples: nCal,
+      externalTestSamples: test ? test.rows : 0,
+      distinctCalibrationGroups: numGroups,
+      xAxisSpan: axis.length ? [Math.min(...axis), Math.max(...axis)] : [],
+      xAxisUnits: o.axisUnits ?? calibration.axisUnit ?? "",
+      responseUnits: o.responseUnits ?? calibration.responseUnit ?? "",
+    };
+    const performance = { calibration: {}, crossValidation: {}, externalTest: {} };
+    const warnings = [];
+    const warn = (code, severity, message, remediation) => warnings.push({ code: `patworks:diagnostics:${code}`, severity, message, remediation });
+    const classScores = (truth, labels) => ({ accuracy: classMetric(truth, labels, "accuracy").value, balancedAccuracy: classMetric(truth, labels, "balancedAccuracy").value });
+    if (classifier) {
+      const p = await fitted.predict(calibration);
+      performance.calibration = classScores(requireClasses(calibration, "summarizeWorkflow"), p.labels);
+    } else {
+      requireFinite(calibration, { response: true });
+      const p = await fitted.predict(calibration);
+      performance.calibration = workflowMetrics(Array.from(calibration.y), Array.from(p.values), "RMSEC");
+    }
+    if (cv) {
+      const entry = {};
+      const mean = cv.meanScore;
+      const pooled = cv.pooledScore ?? (cv.rmse !== undefined ? cv.rmse : cv.score);
+      if (mean !== undefined) entry.meanScore = mean;
+      if (pooled !== undefined) entry.pooledScore = pooled;
+      entry.metric = cv.scoring ?? (cv.rmse !== undefined ? "rmse" : undefined);
+      entry.numFolds = cv.foldScores?.length ?? cv.numFolds ?? cv.numSplits;
+      const pooledPredictions = cv.pooledPredictions ?? (cv.predictions && !cv.predictions.labels ? cv.predictions : null);
+      if (!classifier && pooledPredictions?.ids) {
+        const pos = new Map(calibration.ids.map((id, i) => [id, i]));
+        const truth = pooledPredictions.ids.map((id) => calibration.y[pos.get(id)]);
+        const values = Array.from(pooledPredictions.values);
+        if (truth.length && truth.every(Number.isFinite) && values.every(Number.isFinite)) {
+          const m = workflowMetrics(truth, values, "CV");
+          Object.assign(entry, { bias: m.bias, sep: m.sep, syx: m.syx, slope: m.slope, intercept: m.intercept });
+        }
+      }
+      performance.crossValidation = entry;
+    }
+    const hasTest = Boolean(test && test.rows);
+    if (hasTest) {
+      if (classifier) {
+        const p = await fitted.predict(test);
+        performance.externalTest = classScores(requireClasses(test, "summarizeWorkflow"), p.labels);
+      } else {
+        requireFinite(test, { response: true });
+        const p = await fitted.predict(test);
+        performance.externalTest = workflowMetrics(Array.from(test.y), Array.from(p.values), "RMSEP");
+        if (performance.calibration.rmse > 0) performance.externalTest.overfitRatio = performance.externalTest.rmse / performance.calibration.rmse;
+      }
+    }
+    let outlierTriage = { available: false };
+    if (!classifier && fitted.modelType === "pls1") {
+      try {
+        const d = await fitted.sampleDiagnostics(calibration, { confidence, trainingRows: calibration.ids });
+        const pick = (archetype) => d.rows.filter((r) => r.training && r.archetype === archetype);
+        const asRows = (list) => ({ rows: list.map((r) => r.position), ids: list.map((r) => r.id) });
+        const good = pick("good-leverage");
+        const spectral = pick("spectral-residual");
+        const suspects = pick("influential-assay-suspect");
+        outlierTriage = {
+          available: true,
+          confidence,
+          limits: { t2CalibrationLimit: d.limits.t2Calibration, t2PredictionLimit: d.limits.t2Prediction, qCritical: d.limits.q, cooksDCutoff: d.limits.cooksDistance, confidence, stableComponents: d.limits.stableComponents },
+          goodLeverageAnchors: asRows(good),
+          spectralResidualAnomalies: asRows(spectral),
+          influentialAssaySuspects: asRows(suspects),
+        };
+        if (suspects.length) {
+          warn("InfluentialAssaySuspects", "warning", `${suspects.length} calibration sample(s) show high Cook's D and studentized Y discrepancy (${suspects.map((r) => r.id).join(", ")}).`, "Audit reference laboratory assays and sample-ID alignment before adding components or discarding spectra.");
+        }
+        if (good.length) {
+          warn("GoodLeverageAnchorsPresent", "info", `${good.length} high-T^2 sample(s) sit cleanly on the inner relation (${good.map((r) => r.id).join(", ")}).`, "Retain good-leverage extreme concentration anchors; do not remove based on T^2 alone.");
+        }
+      } catch (error) {
+        outlierTriage.error = error?.message ?? String(error);
+        warn("TriageFailed", "warning", `Outlier triage failed: ${outlierTriage.error}`, "Check the model, responses and metadata passed to summarizeWorkflow.");
+      }
+    }
+    if (Number.isFinite(numComponents) && nCal < 4 * numComponents) {
+      warn("HighComplexityRatio", "warning", `Calibration sample-to-component ratio (${nCal} / ${numComponents} = ${(nCal / numComponents).toFixed(1)}) is below 4:1.`, "Verify retained components with grouped/chronological cross-validation and ScoreTolerance parsimony.");
+    }
+    if (Number.isFinite(maxStable) && Number.isFinite(numComponents) && maxStable < numComponents) {
+      warn("UnstableLatentComponents", "warning", `Only ${maxStable} of ${numComponents} requested latent components are numerically stable.`, "Refit with NumComponents <= MaxStableComponents.");
+    }
+    if (!cv && !hasTest) {
+      warn("MissingValidationCohort", "warning", "Only in-sample calibration metrics are present (no CrossValidation or XTest/YTest supplied).", "Evaluate out-of-sample error with grouped/forward crossValidate, nestedValidate, or an independent lot holdout.");
+    }
+    if (performance.externalTest.overfitRatio > 2) {
+      warn("LargeGeneralizationGap", "warning", `External RMSEP is ${performance.externalTest.overfitRatio.toFixed(2)}x larger than calibration RMSEC.`, "Check for excess latent components, lot/instrument drift, or ungrouped replicate leakage.");
+    }
+    const summary = frozenCopy({ schemaVersion: "patworks.workflowSummary.v1", toolbox: "PATworks Online (port of PATworks 987286c)", model, data, performance, outlierTriage, warnings });
+    const finite = (_, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v);
+    return { summary, json: JSON.stringify(summary, finite, (o.prettyJSON ?? true) ? 2 : undefined) };
+  };
+  return viaExtras(run, this, args);
+}
+
+// plsPathSearch (several recipes, scoring, tolerance) on gridSearch.
+
+const PLS_PATH_OPTIONS = [...SPLIT_KEYS, "scoring", "scoreTolerance", "direction", "aggregation", "modelOptions", "refit", "errorAction", "groups", "weights", "onProgress"];
+
+/**
+ * Port of patworks.modelSelection.plsPathSearch: cross-validate every
+ * preprocessing recipe of `candidates` (lists of steps; [] for none) with
+ * each PLS component count of `components` on the same folds, and choose
+ * the best (gridSearch shares one PLS fit per fold and recipe for all
+ * counts, as plsPathSearch's path does). options: the split options or
+ * foldIds, scoring ("auto" = RMSE, a regression metric or a function),
+ * direction (required for a function), aggregation ("pooled" or
+ * "mean-fold"), scoreTolerance (the fewest components whose score is within
+ * this ABSOLUTE difference of the best; default none), modelOptions
+ * ({ scale }; PLS centres but does not scale by default), refit (true),
+ * errorAction ("record"), groups (labels or true: an error if a fold splits
+ * a group), weights, onProgress. Returns results (one row per recipe and
+ * count, recipe-major: candidate, components, score, meanScore, pooledScore,
+ * foldScores, rank, status, error), bestIndex, bestCandidate,
+ * bestNumComponents, bestScore, bestCV, bestEstimator, optimalIndex,
+ * optimalNumComponents, optimalScore, atUpperComponentLimit, and the split.
+ */
+export function plsPathSearch(...args) {
+  const run = async (candidates, components, dataset, options = {}) => {
+    const o = workflowOptions("plsPathSearch", options, PLS_PATH_OPTIONS);
+    if (!Array.isArray(candidates) || !candidates.length || !candidates.every(Array.isArray)) {
+      throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
+    }
+    if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
+      throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
+    }
+    if (new Set(components).size !== components.length) throw workflowError("patworks:modelSelection:DuplicateComponents", "Component counts must be distinct.");
+    const modelOptions = o.modelOptions ?? {};
+    if (!isPlainObject(modelOptions)) throw new PatworksError("INVALID_OPTION", "modelOptions must be an object, e.g. { scale: true }.");
+    if (Object.keys(modelOptions).some((k) => /^(numComponents|components)$/i.test(k))) {
+      throw workflowError("patworks:modelSelection:PathModelOptions", "Set component counts through components, not modelOptions.");
+    }
+    onlyOptions("modelOptions of plsPathSearch", modelOptions, ["scale"], ["scale"]);
+    const tolerance = o.scoreTolerance;
+    if (tolerance !== undefined && !(typeof tolerance === "number" && Number.isFinite(tolerance) && tolerance >= 0)) {
+      throw new PatworksError("INVALID_OPTION", `scoreTolerance must be a finite number of at least 0; got ${shown(tolerance)}.`);
+    }
+    const refit = o.refit ?? true;
+    if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
+    const scoring = searchScoring("plsPathSearch", o);
+    if (scoring.metric && metricDefinition(scoring.metric).task !== "regression") {
+      throw workflowError("patworks:modelSelection:PathScoring", "This path search requires a regression metric.");
+    }
+    const grid = candidates.flatMap((steps, c) => components.map((a) => ({ candidate: c, components: a })));
+    const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale: modelOptions.scale ?? false }));
+    const splitOptions = Object.fromEntries(SPLIT_KEYS.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+    if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
+      const plan = workflowFolds(dataset, splitOptions);
+      checkSplitGroups(dataset, o.groups, foldSplits(plan.foldIds));
+    }
+    const search = await gridSearch(factory, grid, dataset, {
+      ...splitOptions,
+      scoring: o.scoring,
+      direction: o.direction,
+      aggregation: o.aggregation,
+      weights: o.weights,
+      errorAction: o.errorAction,
+      onProgress: o.onProgress,
+      refit: false,
+    });
+    const rows = search.results.map((r, k) => ({ ...r, candidate: grid[k].candidate, components: grid[k].components, parameters: undefined }));
+    const better = (a, b) => (scoring.maximize ? a > b : a < b);
+    const optimal = search.bestIndex;
+    let best = optimal;
+    if (tolerance !== undefined) {
+      const within = rows.filter((r) => r.status === "passed" && Math.abs(r.score - rows[optimal].score) <= tolerance);
+      const fewest = Math.min(...within.map((r) => r.components));
+      best = null;
+      rows.forEach((r, k) => {
+        if (r.status === "passed" && r.components === fewest && (best === null || better(r.score, rows[best].score))) best = k;
+      });
+    }
+    const chosen = grid[best];
+    const bestEstimator = refit ? await factory(chosen).fit(dataset) : null;
+    let bestCV = search.bestCV;
+    if (best !== optimal) {
+      const cv = await crossValidate(factory(chosen), dataset, splitOptions);
+      bestCV = { predictions: cv.predictions, score: rows[best].score, pooledScore: rows[best].pooledScore, meanScore: rows[best].meanScore, foldScores: rows[best].foldScores };
+    }
+    const { results: _r, bestIndex: _b, bestParameters: _p, bestScore: _s, bestCV: _c, bestEstimator: _e, ...rest } = search;
+    return {
+      ...rest,
+      results: rows.map(({ parameters, ...r }) => r),
+      scoreTolerance: tolerance ?? null,
+      bestIndex: best,
+      bestCandidate: chosen.candidate,
+      bestSteps: candidates[chosen.candidate],
+      bestNumComponents: chosen.components,
+      bestScore: rows[best].score,
+      bestCV,
+      bestEstimator,
+      optimalIndex: optimal,
+      optimalNumComponents: grid[optimal].components,
+      optimalScore: rows[optimal].score,
+      atUpperComponentLimit: chosen.components === Math.max(...components),
+    };
+  };
+  return viaExtras(run, this, args);
 }
 
 // ------------------------------------------------------------ split conformal
@@ -9810,9 +10857,7 @@ function classScoring(name) {
 
 /** Fold ids of `dataset` for resolved split options (as crossValidate). */
 function classFolds(dataset, split, names) {
-  return split.method === "groups"
-    ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
-    : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+  return splitFoldIds(dataset, split, names);
 }
 
 /** The groups-across-folds warning of crossValidate, for these fold ids. */
@@ -10019,7 +11064,7 @@ function crossValidateClassesByRefit(template, dataset, split, foldIds, names, s
 export function plsdaPathSearch(...args) {
   const run = async (candidates, components, dataset, options = {}) => {
     if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "plsdaPathSearch options must be an object.");
-    const known = ["method", "folds", "blockSize", "seed", "scoring", "scoreTolerance", "direction", "aggregation", "weights", "modelOptions", "errorAction", "refit"];
+    const known = ["method", "folds", "blockSize", "seed", "scoring", "scoreTolerance", "direction", "aggregation", "weights", "modelOptions", "errorAction", "refit", ...PLSDA_PATH_KEYS];
     for (const key of Object.keys(options)) {
       if (!known.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of plsdaPathSearch (${known.join(", ")}).`);
     }
@@ -10055,19 +11100,35 @@ export function plsdaPathSearch(...args) {
       }
       w = Float64Array.from(weights);
     }
-    const resolved = classScoring(scoring);
+    // Scoring callbacks, any makeSplits design, Groups and smoother candidates: model-selection completions section.
+    if (typeof scoring === "function" && direction === "auto") {
+      throw workflowError("patworks:modelSelection:MissingDirection", "Callback scoring requires an explicit optimization Direction.");
+    }
+    const resolved = typeof scoring === "function" ? null : classScoring(scoring);
     const names = dataset.groupNames();
-    const split = resolveSplit(dataset.rows, options, names.length);
+    const { split, foldIds, design } = plsdaPathSplits(dataset, options, names);
     requireClasses(dataset, "plsdaPathSearch");
-    const foldIds = classFolds(dataset, split, names);
-    const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction });
+    checkSplitGroups(dataset, options.groups, design ? design.splits : foldSplits(foldIds));
     let summary;
     let bestLabels;
-    try {
-      summary = JSON.parse(search.summary);
-      bestLabels = Array.from(search.predictions(summary.bestIndex), (k) => summary.classes[k]);
-    } finally {
-      search.free();
+    let splitPredictions = null;
+    if (resolved && foldIds && !candidates.flat().some((s) => smootherOp(s) !== null)) {
+      const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction });
+      try {
+        summary = JSON.parse(search.summary);
+        bestLabels = Array.from(search.predictions(summary.bestIndex), (k) => summary.classes[k]);
+      } finally {
+        search.free();
+      }
+    } else {
+      ({ summary, bestLabels, splitPredictions } = await plsdaPathByRefit(dataset, candidates, components, design ? design.splits : foldSplits(foldIds), model, {
+        scoring: resolved ?? scoring,
+        direction: direction === "auto" ? "maximize" : direction,
+        aggregation: aggregation === "auto" ? "pooled" : aggregation,
+        scoreTolerance,
+        weights: w,
+        errorAction,
+      }));
     }
     const results = summary.rows.map((r) => ({
       candidate: r.candidate,
@@ -10087,9 +11148,9 @@ export function plsdaPathSearch(...args) {
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: groupWarnings(dataset, split, foldIds, names),
+      warnings: foldIds ? groupWarnings(dataset, split, foldIds, names) : [],
       numFolds: summary.numFolds,
-      foldIds: Array.from(foldIds),
+      foldIds: foldIds ? Array.from(foldIds) : null,
       scoring: summary.scoring,
       direction: summary.direction,
       aggregation: summary.aggregation,
@@ -10106,7 +11167,8 @@ export function plsdaPathSearch(...args) {
       optimalScore: summary.optimalScore,
       atUpperComponentLimit: summary.atUpperComponentLimit,
       optimalAtUpperComponentLimit: summary.optimalAtUpperComponentLimit,
-      bestPredictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: bestLabels, classes: summary.classes, className: dataset.className, components: best.components }),
+      bestPredictions: bestLabels ? new ClassPredictions({ ids: dataset.ids.slice(), labels: bestLabels, classes: summary.classes, className: dataset.className, components: best.components }) : null,
+      ...(design ? { testCounts: design.testCounts, isPartition: design.isPartition, splits: frozenCopy(design.splits), bestSplitPredictions: splitPredictions } : {}),
       bestEstimator,
     };
   };
@@ -16863,7 +17925,7 @@ export function plsSelectionWorkflow(options = {}) {
 
 // ---- selectionStability
 
-const STABILITY_OPTIONS = ["numResamples", "sampleFraction", "resamples", "groups", "threshold", "bandGroups", "seed", "errorAction", "weights", "onProgress"];
+const STABILITY_OPTIONS = ["numResamples", "sampleFraction", "resamples", "groups", "threshold", "bandGroups", "seed", "errorAction", "weights", "metadata", "sampleMetadata", "onProgress"];
 
 /** A selection as a mask of `p` (selectionStability's supportMask). */
 function selectionMask(value, p) {
@@ -16930,6 +17992,9 @@ export function selectionStability(...args) {
     const errorAction = oneOf(o.errorAction ?? "error", "errorAction", ["error", "record"]);
     const onProgress = callback(o.onProgress, "onProgress");
     const weights = rowWeights(o.weights, n);
+    // Metadata and SampleMetadata (model-selection completions section).
+    const meta = rowMetadata(o.metadata, o.sampleMetadata, n);
+    const xAxis = stabilityAxis(meta.metadata, p);
     const groupLabels = o.groups === true ? dataset.groups : o.groups === false ? null : o.groups ?? null;
     if (o.groups === true && !dataset.groups) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
     const groups = groupLabels ? selectionLabelCodes(groupLabels, n, "Groups", "patworks:modelSelection:StabilityGroups").codes : null;
@@ -16971,6 +18036,8 @@ export function selectionStability(...args) {
         seed: (seed + k) % 4294967296,
         weights: weights ? Float64Array.from(rows, (i) => weights[i]) : null,
         groups: groups ? Uint32Array.from(rows, (i) => groups[i]) : null,
+        metadata: meta.metadata,
+        sampleMetadata: meta.slice(rows),
       };
       try {
         const selected = await selector(dataset.take(rows), context);
@@ -17015,6 +18082,7 @@ export function selectionStability(...args) {
       chanceAdjustedStability: s.chanceAdjusted,
       failures,
       axis: dataset.axis.slice(),
+      xAxis,
       seed,
       sampling: "subsampling-without-replacement",
       interpretation: "Empirical training-resample stability; not p-values or independent prediction accuracy.",
@@ -17249,6 +18317,8 @@ function checkStageNames(names) {
 /** describeScreeningStep: the label of an option, its kind and whether it is row-wise. */
 function describeScreeningStep(step, axis) {
   if (step === null) return { label: "None", kind: "none" };
+  // A chain of steps as one option (model-selection completions section).
+  if (step instanceof StepChain) return describeStepChain(step, axis);
   const [r] = resolveSteps([step]);
   const op = r.op === "snv" ? "SNV" : r.op;
   const kind = /Selector$/.test(op) ? "selection" : "preprocessing";
@@ -17326,6 +18396,10 @@ function flattenStage(stage, name) {
   if (!items.length) throw selectionError("patworks:modelSelection:EmptyStage", `Stage "${name}" holds no step candidates.`);
   return items.map((item) => {
     if (item === null || (typeof item === "string" && item.toLowerCase() === "none")) return null;
+    if (item instanceof StepChain) {
+      item.steps.forEach((inner) => flattenStage([inner], name));
+      return item;
+    }
     if (item instanceof FittedPipeline || item instanceof Pipeline) {
       throw selectionError(item instanceof FittedPipeline ? "patworks:modelSelection:FittedTemplate" : "patworks:modelSelection:InvalidScreeningStep", "Every screening stage option must be an unfitted step (pw.snv(), pw.savgol({...}), a selector), not a pipeline.");
     }
@@ -17523,7 +18597,7 @@ export async function loadExtras() {
   await extras();
 }
 
-const SCREEN_OPTIONS = [...SPLIT_KEYS.filter((k) => k !== "seed"), "splitSeed", "exclude", "labels", "choose", "rmsecvTolerance", "maxRatio", "topK", "mode", "maxPipelines", "numPipelines", "seed", "modelOptions", "refit", "errorAction", "weights", "onProgress"];
+const SCREEN_OPTIONS = [...SPLIT_KEYS.filter((k) => k !== "seed"), "splitSeed", "groups", "exclude", "labels", "choose", "rmsecvTolerance", "maxRatio", "topK", "mode", "maxPipelines", "numPipelines", "seed", "modelOptions", "refit", "errorAction", "weights", "onProgress"];
 
 /** Whether `stages` is a plan (rows from screeningPlan). */
 const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.every((row) => isPlainObject(row) && isPlainObject(row.steps) && typeof row.recipe === "string");
@@ -17634,7 +18708,7 @@ export function screenPLS(...args) {
         const label = row[name] === undefined ? null : String(row[name]);
         if (label === null) throw selectionError("patworks:modelSelection:InvalidPlan", `Row ${p} of the plan has no label for stage ${name}.`);
         const step = row.steps[name] ?? null;
-        const key = step === null ? "null" : JSON.stringify(resolveSteps([step]));
+        const key = step === null ? "null" : JSON.stringify(resolveSteps(step instanceof StepChain ? step.steps : [step]));
         if (!seen.has(label)) seen.set(label, { key, row: p });
         else if (seen.get(label).key !== key) {
           throw selectionError("patworks:modelSelection:AmbiguousPlanLabel", `Stage ${name} uses the label "${label}" for two different steps (rows ${seen.get(label).row} and ${p}). Give them distinct labels in screeningPlan.`);
@@ -17658,7 +18732,8 @@ export function screenPLS(...args) {
         const step = row.steps[name] ?? null;
         if (step === null) continue;
         const { kind } = describeScreeningStep(step, axis);
-        active.push(step);
+        if (step instanceof StepChain) active.push(...step.steps);
+        else active.push(step);
         tokens.push(String(row[name]));
         (kind === "selection" ? sel : prep).push(String(row[name]));
       }
@@ -17671,8 +18746,9 @@ export function screenPLS(...args) {
       };
     });
 
-    const splitOptions = { method: o.method, folds: o.folds, blockSize: o.blockSize, seed: o.splitSeed };
-    const folds = workflowFolds(dataset, splitOptions);
+    const splitOptions = { method: o.method, folds: o.folds, blockSize: o.blockSize, seed: o.splitSeed, foldIds: o.foldIds };
+    // Groups (model-selection completions section): venetian folds on them by default, else checked.
+    const folds = await screenFolds(dataset, splitOptions, o.groups);
     const nComp = counts.length;
     let screen;
     try {
