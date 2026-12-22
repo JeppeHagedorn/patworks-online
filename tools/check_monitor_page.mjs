@@ -20,6 +20,7 @@ import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { splitCsv } from "../web/csv.js";
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require("playwright");
@@ -182,7 +183,7 @@ watch(page, "monitor");
 await page.goto(`${origin}/monitor.html`);
 await ready(page);
 check("view: the back link goes to the workbench", await page.getAttribute("#back-link", "href"), "./");
-check("view: it says blind mode does not apply", /Blind mode does not apply here/.test(await page.textContent("#blind-note")), true);
+check("view: it says what blind mode hides here", /blind in the workbench: their references stay hidden here/.test(await page.textContent("#blind-note")), true);
 
 // The API in the page (same module, same engine).
 const api = (fn, arg) => page.evaluate(async ([source, a]) => {
@@ -834,6 +835,332 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await mn.close();
 }
 
+// ---- 2l. predict new spectra: AppPredictTest's case, against the values made
+// from definitions by tools/make_predict_reference.py (NumPy and SciPy). The
+// engine's own tolerances for these (check_diagnostics.mjs) hold here: 1e-9
+// relative (the inverse F and normal quantiles agree with SciPy's to about
+// 1e-12, T² and Q to about 1e-11).
+{
+  const fixture = (name) => JSON.parse(readFileSync(join(root, `crates/patworks-core/tests/fixtures/${name}.json`), "utf8"));
+  const ref = fixture("predict_reference");
+  const upstream = fixture("predict_patworks");
+  const near = (a, b, tol) => a.length === b.length && a.every((v, i) => (v === null || b[i] === null ? v === b[i] : Math.abs(v - b[i]) <= tol * Math.max(1e-300, Math.abs(b[i]))));
+  const v = await context.newPage();
+  watch(v, "predict");
+  await v.goto(`${origin}/monitor.html`);
+  await ready(v);
+  const out = () => v.evaluate(() => window.patworksMonitor.chart);
+  const chartIt = (tab = v) => act(tab, () => tab.click("#chart-run"));
+  const openSeq = (name, text, tab = v) => act(tab, () => tab.setInputFiles("#seq-files", csvFile(name, text)));
+  const save = async (id, tab = v) => {
+    const [d] = await Promise.all([tab.waitForEvent("download"), tab.click(id)]);
+    return { name: d.suggestedFilename(), text: readFileSync(await d.path(), "utf8") };
+  };
+  const rowsOf = (text) => splitCsv(text, ",").map((row) => row.cells);
+  const table = (text) => {
+    const [head, ...rows] = rowsOf(text);
+    return rows.map((cells) => Object.fromEntries(head.map((h, i) => [h, cells[i]])));
+  };
+
+  const m = test.rows + 2;
+  const X = new Float64Array(m * p);
+  X.set(test.X, 0);
+  const { height, centre, width } = upstream.case.band;
+  const best = cal.y.indexOf(Math.max(...cal.y));
+  const least = cal.y.indexOf(Math.min(...cal.y));
+  for (let j = 0; j < p; j++) {
+    X[test.rows * p + j] = test.X[j] + height * Math.exp(-(((cal.axis[j] - centre) / width) ** 2));
+    const top = cal.X[best * p + j];
+    X[(test.rows + 1) * p + j] = top + upstream.case.extrapolation * (top - cal.X[least * p + j]);
+  }
+  const ids = [...test.ids, ...upstream.case.ids];
+  const newY = [...test.y, NaN, NaN];
+  // A CSV written here, so that columns can be added; numbers at full precision.
+  const csvOf = (columns, order = [...ids.keys()], names = ids) =>
+    [["id", ...columns.map((c) => c.header), ...cal.axis].join(","), ...order.map((i) => [names[i], ...columns.map((c) => c.cells[i]), ...X.subarray(i * p, (i + 1) * p)].join(","))].join("\n") + "\n";
+  const refs = { header: "Original extract (% Plato)", cells: newY.map((y) => (Number.isFinite(y) ? String(y) : "")) };
+  const plain = csvOf([refs]);
+  await act(v, () => v.selectOption("#cal-lv", "4"));
+  await openSeq("new-beers.csv", plain);
+  await chartIt();
+  const r = await out();
+  const at95 = ref.byConfidence["0.95"];
+  check("predict: 22 new rows; predictions, T², Q and limits equal the independent reference (1e-9)", [
+    r.ids, near(r.predictions, ref.predicted, 1e-9), near(r.diagnostics.t2, ref.t2, 1e-9), near(r.diagnostics.q, ref.q, 1e-9), near([r.diagnostics.limits.t2, r.diagnostics.limits.q], [at95.limitT2, at95.limitQ], 1e-9),
+  ], [ids, true, true, true, true]);
+  check("predict: ... and T² and Q of the 40 calibration rows on the plot", [near(r.diagnostics.calibration.t2, ref.calibrationT2, 1e-9), near(r.diagnostics.calibration.q, ref.calibrationQ, 1e-9)], [true, true]);
+  check("predict: every flag and every reason equal the reference's", [r.checks.flags.t2, r.checks.flags.q, r.checks.flags.range, r.checks.reasons, r.checks.range], [at95.t2Flag, at95.qFlag, at95.rangeFlag, at95.reasons, ref.range]);
+  const at = (id) => ids.indexOf(id);
+  const { qFlag, qReason, rangeFlag, rangeReason } = upstream.expected;
+  check("predict: PATworks' own expectations: the band is flagged by Q, the extrapolated row by range; flagged is any flag, a reason only when flagged", [
+    r.checks.flags.q[at(qFlag)], r.checks.reasons[at(qFlag)].includes(qReason), r.checks.flags.range[at(rangeFlag)], r.predictions[at(rangeFlag)] > Math.max(...cal.y), r.checks.reasons[at(rangeFlag)].includes(rangeReason),
+    r.checks.flagged.every((f, i) => f === Object.values(r.checks.flags).some((flags) => flags[i]) && f === (r.checks.reasons[i] !== "")),
+  ], [true, true, true, true, true, true]);
+  const wantedStats = ref.statistics;
+  const own = (s) => [s.n, s.rmse, s.bias, s.sep, s.r2, s.referenceSD, s.rpd];
+  check("predict: RMSEP, bias, SEP, R², SD and RPDP of the 20 rows with a reference (1e-9); RMSEP is the study's", [near(own(r.statistics), own(wantedStats), 1e-9), r.statistics.rmse.toFixed(10)], [true, "0.7921665930"]);
+  const accuracyLine = await v.textContent("#predict-accuracy");
+  check("predict: the line says so", accuracyLine, `RMSEP ${wantedStats.rmse.toPrecision(4)} · bias ${wantedStats.bias.toPrecision(3).replace("-", "−")} · SEP ${wantedStats.sep.toPrecision(4)} % Plato · R² ${wantedStats.r2.toFixed(3)} · N 20 · RPDP (SD/RMSE) ${wantedStats.rpd.toPrecision(4)} · reference SD ${wantedStats.referenceSD.toPrecision(4)} % Plato`);
+  const flaggedRows = at95.reasons.flatMap((reason, i) => (reason ? [i] : []));
+  check("predict: the table has every row, the flagged ones with their reasons", await v.$$eval("#predict-table tbody tr", (rows) => rows.map((row) => row.lastElementChild.textContent)), at95.reasons);
+
+  // Next flagged goes round; F and Esc; a tap in the table and in the T²–Q plot.
+  const marked = () => v.$$eval("#predict-table tbody tr.selected", (rows) => rows.map((row) => Number(row.dataset.row)));
+  const seen = [];
+  for (let k = 0; k <= flaggedRows.length; k++) {
+    await v.click("#predict-next");
+    seen.push(...(await marked()));
+  }
+  check("predict: Next flagged visits each flagged row in order, then the first again", seen, [...flaggedRows, flaggedRows[0]]);
+  const boxed = await v.evaluate(() => {
+    const row = document.querySelector("#predict-table tr.selected").getBoundingClientRect();
+    const box = document.querySelector(".predict-table").getBoundingClientRect();
+    return row.top >= box.top && row.bottom <= box.bottom + 1;
+  });
+  check("predict: the marked row is scrolled into the table's box, and its reason is named", [boxed, (await v.textContent("#predict-mark")).includes(at95.reasons[flaggedRows[0]])], [true, true]);
+  await v.keyboard.press("f");
+  const afterF = await marked();
+  await v.keyboard.press("Escape");
+  check("predict: F goes to the next flagged row, Esc clears", [afterF, await marked(), await v.isDisabled("#predict-clear")], [[flaggedRows[1]], [], true]);
+  await v.locator("#predict-table tbody tr").nth(3).locator("td").nth(2).click();
+  check("predict: a tap on a table row marks it", await marked(), [3]);
+  // Where the plot draws a point: its axes are log10, padded by 6 % (plot.js), margins 64, 16, 12 and 42.
+  const spot = async (t2, q) => {
+    const canvas = v.locator("#predict-influence");
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox();
+    const lg = Math.log10;
+    const span = (values) => {
+      const [a, b] = [Math.min(...values), Math.max(...values)];
+      return [a - 0.06 * (b - a), b + 0.06 * (b - a)];
+    };
+    const [x0, x1] = span([...r.diagnostics.t2, ...r.diagnostics.calibration.t2, r.diagnostics.limits.t2].map(lg));
+    const [y0, y1] = span([...r.diagnostics.q, ...r.diagnostics.calibration.q, r.diagnostics.limits.q].map(lg));
+    await v.mouse.click(box.x + 64 + ((lg(t2) - x0) / (x1 - x0)) * (box.width - 80), box.y + 12 + (1 - (lg(q) - y0) / (y1 - y0)) * (box.height - 54));
+  };
+  await spot(r.diagnostics.t2[at(rangeFlag)], r.diagnostics.q[at(rangeFlag)]);
+  check("predict: a tap on the extrapolated point of the T²–Q plot (log axes) marks its row", await marked(), [at(rangeFlag)]);
+  const lone = r.diagnostics.calibration.t2.indexOf(Math.min(...r.diagnostics.calibration.t2));
+  await spot(r.diagnostics.calibration.t2[lone], r.diagnostics.calibration.q[lone]);
+  check("predict: a tap on a calibration point names it and marks nothing new", [(await v.textContent("#predict-mark")).startsWith(`Calibration row ${r.diagnostics.calibration.ids[lone]} (it sets the limits)`), await marked()], [true, [at(rangeFlag)]]);
+  await v.check("#predict-only");
+  check("predict: Flagged rows only", await v.$$eval("#predict-table tbody tr", (rows) => rows.map((row) => Number(row.dataset.row))), flaggedRows);
+  await v.uncheck("#predict-only");
+
+  // The files.
+  const csv = await save("#predict-download");
+  const lines = table(csv.text);
+  check("predict: the CSV has every row at full precision, with its flags and reason (T² as T2)", [
+    lines.map((l) => l.id), lines.map((l) => Number(l.predicted)), lines.map((l) => l.flagged), lines.map((l) => l.reason), lines[21].reference, lines[0].references_hidden, Object.values(lines[0]).length,
+  ], [ids, r.predictions, r.checks.flagged.map((f) => (f ? "1" : "0")), at95.reasons.map((s) => s.replaceAll("T²", "T2")), "", "0", 22]);
+  const stats = table((await save("#predict-stats-download")).text)[0];
+  check("predict: the accuracy CSV has the statistics at full precision", [stats.n, stats.rmsep, stats.rpdp_sd_over_rmse].map(Number), [20, r.statistics.rmse, r.statistics.rpd]);
+  const runHere = (files, tab = v) =>
+    tab.evaluate(async (files) => {
+      const lines = [];
+      const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+      await new AsyncFunction("files", "print", "plot", "table", document.getElementById("chart-code").textContent)(files, (...a) => lines.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+      return lines;
+    }, files);
+  const code = await runHere({ "new-beers.csv": plain });
+  const flaggedLine = (run) => `flagged ${run.checks.count} of ${run.ids.length}: ${run.ids.flatMap((id, i) => (run.checks.flagged[i] ? [`${id} (${[["t2", "T²"], ["q", "Q"], ["range", "range"], ["chart", `${run.checks.rule.toUpperCase()} alarm`]].filter(([k]) => run.checks.flags[k][i]).map(([, t]) => t).join(", ")})`] : [])).join("; ")}`;
+  check("predict: the code panel prints the same flagged rows and accuracy", [code.find((l) => l.startsWith("flagged")), code.find((l) => l.startsWith("RMSEP"))], [flaggedLine(r), `RMSEP ${wantedStats.rmse.toFixed(4)}, bias ${wantedStats.bias.toFixed(4)}, SEP ${wantedStats.sep.toFixed(4)}, R² ${wantedStats.r2.toFixed(4)}, RPDP (SD/RMSE) ${wantedStats.rpd.toFixed(4)}`]);
+
+  // Another confidence.
+  await v.selectOption("#chart-confidence", "0.99");
+  await chartIt();
+  const r99 = await out();
+  const at99 = ref.byConfidence["0.99"];
+  check("predict: at 99 % the limits (1e-9), flags and reasons follow", [near([r99.diagnostics.limits.t2, r99.diagnostics.limits.q], [at99.limitT2, at99.limitQ], 1e-9), r99.checks.reasons], [true, at99.reasons]);
+  await v.selectOption("#chart-confidence", "0.95");
+
+  // Chart alarms as flags; without cross-validation the fit residuals set the spread.
+  await v.selectOption("#chart-flag", "ewma");
+  await chartIt();
+  const withCv = await out();
+  await v.selectOption("#cal-cv", "none");
+  await chartIt();
+  const withFit = await out();
+  await v.selectOption("#chart-flag", "cusum");
+  await chartIt();
+  const cusum = await out();
+  check("predict: EWMA alarms as flags, against the cross-validated residuals and, without cross-validation, the fit's (scales to 1e-9)", [
+    near([withCv.chart.referenceScale], [ref.charts.cv.scale], 1e-9), withCv.checks.flags.chart, withFit.calibration.residualSource, withFit.checks.flags.chart, cusum.checks.flags.chart,
+  ], [true, ref.charts.cv.ewma, "fit", ref.charts.fit.ewma, ref.charts.fit.cusum]);
+  check("predict: the page says the spread is the fit's, and the reasons name the alarm", [/No cross-validation: RMSEC .*alarm sooner/.test(await v.textContent("#cal-text")), /fit residuals of the calibration rows/.test(await v.textContent("#chart-limits")), cusum.checks.reasons.filter((s) => s.includes("CUSUM alarm")).length], [true, true, ref.charts.fit.cusum.filter(Boolean).length]);
+  const fitCode = await runHere({ "new-beers.csv": plain });
+  check("predict: ... and so does the code, with the same flagged rows", fitCode.find((l) => l.startsWith("flagged")), flaggedLine(cusum));
+  await v.selectOption("#cal-lv", "auto");
+  await chartIt();
+  check("predict: automatic components need a cross-validation, it says", /Without cross-validation there is no RMSECV/.test(await v.textContent("#chart-status")), true);
+  await v.selectOption("#cal-lv", "4");
+
+  // An order column: the test's times, one hour apart and reversed.
+  await v.selectOption("#chart-flag", "ewma");
+  const stamp = (i) => new Date(Date.UTC(2026, 11, 1) + (m - i) * 3600000).toISOString().slice(0, 16).replace("T", " ");
+  const timed = csvOf([{ header: "Time", cells: ids.map((_, i) => stamp(i)) }, refs]);
+  await openSeq("timed.csv", timed);
+  check("order: a Time column is found and offered with the other columns", [await v.locator("#seq-column option:checked").textContent(), await v.$$eval("#seq-column option", (o) => o.map((x) => x.textContent)), /In the order of the column Time\./.test(await v.textContent("#seq-source"))], ["Time", ["none: file order", "Time", refs.header], true]);
+  await chartIt();
+  const inTime = await out();
+  check("order: the rows, the chart and its alarms run in time order; x is hours from the first; the CSV row is kept", [
+    inTime.ids, inTime.orderX, inTime.orderLabel, inTime.sourceRows, inTime.checks.flags.chart, inTime.statistics.n, near([inTime.statistics.rmse], [wantedStats.rmse], 1e-9),
+  ], [[...ids].reverse(), ids.map((_, i) => i), "Time (h from the first sample)", ids.map((_, i) => m - i), ref.charts.fit.ewmaReversed, 20, true]);
+  const timedCsv = table((await save("#predict-download")).text);
+  check("order: the CSV gives each row's time as in the file, and its row there", [timedCsv[0].id, timedCsv[0].order, timedCsv[0].source_row], ["extrapolated", stamp(m - 1), String(m)]);
+  check("order: the code orders the same way", (await runHere({ "timed.csv": timed })).find((l) => l.startsWith("flagged")), flaggedLine(inTime));
+  await act(v, () => v.selectOption("#seq-column", { label: "none: file order" }));
+  check("order: without it, a file with two value columns says to choose", /choose it under Order column/.test(await v.textContent("#seq-source")), true);
+  await act(v, () => v.selectOption("#seq-column", { label: "Time" }));
+  await chartIt();
+  check("order: chosen again, the same result", (await out()).ids[0], "extrapolated");
+  // A numeric column, with ties in file order; without references beside it.
+  const position = ids.map((_, i) => (i % 2 ? 7.5 : -2));
+  await openSeq("numbered.csv", csvOf([{ header: "Position on belt", cells: position }]));
+  await act(v, () => v.selectOption("#seq-column", { label: "Position on belt" }));
+  await chartIt();
+  const numbered = await out();
+  check("order: any numeric column can be chosen; ties keep file order; it is not taken for the references", [numbered.ids, numbered.orderLabel, numbered.withReferences, await v.textContent("#predict-accuracy")], [[...ids.filter((_, i) => i % 2 === 0), ...ids.filter((_, i) => i % 2)], "Position on belt", false, "Accuracy: the new spectra have no references."]);
+  const holed = ids.map((_, i) => (i === 4 ? "" : stamp(i)));
+  await openSeq("holed.csv", csvOf([{ header: "Time", cells: holed }, refs]));
+  check("order: a missing time is refused, naming its line", /Not opened: .*Line 6, column "Time": the order is missing/.test(await v.textContent("#seq-source")), true);
+
+  // Edges: a perfect reference (infinite RPD), one reference, another unit, text that a spreadsheet would run.
+  await v.selectOption("#chart-flag", "none");
+  await openSeq("exact.csv", csvOf([{ header: "Original extract", cells: ids.map((_, i) => (i < 5 ? String(r.predictions[i]) : "")) }]));
+  await chartIt();
+  const exact = await out();
+  check("edges: references equal to the predictions: RMSEP about 0, and the line still reads", [exact.statistics.n, exact.statistics.rmse < 1e-9, /RPDP \(SD\/RMSE\) (Inf|[\d.]+e?\+?\d*)/.test(await v.textContent("#predict-accuracy"))], [5, true, true]);
+  await openSeq("one.csv", csvOf([{ header: "Original extract", cells: ids.map((_, i) => (i === 2 ? "12.5" : "")) }]));
+  await chartIt();
+  check("edges: one reference gives no accuracy", [(await out()).statistics, await v.textContent("#predict-accuracy"), await v.isDisabled("#predict-stats-download")], [null, "Accuracy: fewer than two new rows have a reference.", true]);
+  const nasty = ["=1+1", "+2+3", "-3+1", "@SUM(A1)", "=HYPERLINK(1)", ...ids.slice(5)];
+  await openSeq("nasty.csv", csvOf([{ header: "order", cells: ids.map((_, i) => i) }, { ...refs, header: "=cmd" }], [...ids.keys()], nasty));
+  await chartIt();
+  const guarded = [(await save("#predict-download")).text, (await save("#predict-stats-download")).text, (await save("#chart-download")).text];
+  const cells = guarded.flatMap((text) => rowsOf(text).slice(1).flat());
+  check("csv: no text cell of any file starts a formula (=, +, @, or - but for numbers), the ids are kept behind an apostrophe", [
+    cells.filter((c) => /^[=+@\t\r]/.test(c) || (/^-/.test(c) && !Number.isFinite(Number(c)))), table(guarded[0]).slice(0, 5).map((l) => l.id), table(guarded[1])[0].response,
+  ], [[], nasty.slice(0, 5).map((s) => `'${s}`), r.calibration.responseName]);
+
+  // ---- 2m. blind: hidden references are nowhere: page, tables, code, files, or what the worker sent.
+  await v.selectOption("#cal-cv", "venetian");
+  await openSeq("new-beers.csv", plain);
+  await chartIt();
+  check("blind: before, the residuals are charted", (await out()).withReferences, true);
+  await act(v, () => v.check("#seq-blind"));
+  check("blind: ticking the box clears the charts made from the references at once", [await out(), await v.isVisible("#chart-result"), await v.textContent("#predict-accuracy"), await v.locator("#chart-table tr").count()], [null, false, "", 0]);
+  // Every trace of the references: all text of the page, the result object, the code and both files.
+  const secrets = [...test.y].flatMap((y, i) => {
+    const e = r.predictions[i] - y;
+    return [String(y), String(e), e.toPrecision(3)].filter((s) => s.replace(/[^1-9]/g, "").length >= 3);
+  }).concat([r.statistics.rmse, r.statistics.bias, r.statistics.sep, r.statistics.rpd].flatMap((s) => [String(s), s.toPrecision(4), s.toFixed(4)]));
+  const leaks = async (tab) => {
+    const shown = await tab.evaluate(() => [document.body.innerText, document.body.textContent, JSON.stringify(window.patworksMonitor.chart), document.getElementById("chart-code").textContent].join("\n"));
+    const files = [(await save("#predict-download", tab)).text, (await save("#chart-download", tab)).text];
+    const legit = JSON.stringify([r.predictions, r.diagnostics, [...cal.y]]) + r.predictions.concat(r.diagnostics.t2, r.diagnostics.q).map((x) => `${x.toPrecision(3)} ${x.toPrecision(4)}`).join(" ");
+    const all = [shown.replaceAll("−", "-"), ...files].join("\n");
+    return secrets.filter((s) => new RegExp(`(?<![\\d.])${s.replace(/[.+-]/g, "\\$&")}(?!\\d)`).test(all) && !legit.includes(s));
+  };
+  await chartIt();
+  const hiddenRun = await out();
+  check("blind: with the box ticked the references leave the worker nowhere: no residual, statistic, EWMA or CUSUM; the other checks stand", [
+    hiddenRun.blind, hiddenRun.hiddenBy, hiddenRun.references.every((x) => x === null), hiddenRun.residuals.every((x) => x === null), hiddenRun.statistics, hiddenRun.chart, hiddenRun.checks.reasons, await v.textContent("#predict-accuracy"),
+  ], [true, "view", true, true, null, null, at95.reasons, "Accuracy: hidden (blind)."]);
+  check("blind: the table has no Reference or Residual column, the CSV leaves them empty and says why", [await v.$$eval("#predict-table th", (h) => h.map((x) => x.textContent)), table((await save("#predict-download")).text).every((l) => l.reference === "" && l.residual === "" && l.references_hidden === "1")], [["Check", "Id", "Predicted", "T²", "Q", "Reason"], true]);
+  check("blind: no reference, residual or statistic in the page's text, its result, code or files", await leaks(v), []);
+  check("blind: the leak check finds them when they are shown", await (async () => {
+    await act(v, () => v.uncheck("#seq-blind"));
+    await chartIt();
+    return (await leaks(v)).length > 20;
+  })(), true);
+  const blindCode = await (async () => {
+    await act(v, () => v.check("#seq-blind"));
+    await chartIt();
+    return runHere({ "new-beers.csv": plain });
+  })();
+  check("blind: the code computes nothing from them", [blindCode.some((l) => /RMSEP|EWMA|CUSUM/.test(l)), blindCode.find((l) => l.startsWith("flagged"))], [false, flaggedLine(r)]);
+  // The user's own scale still gives charts.
+  await v.fill("#chart-setpoint", "11");
+  await v.fill("#chart-sd", "2");
+  await chartIt();
+  check("blind: a set point and process SD still chart the predictions", [(await out()).mode, (await out()).chart !== null], ["process", true]);
+  await v.fill("#chart-setpoint", "");
+  await v.fill("#chart-sd", "");
+  // A column that may be the references cannot be shown as the order.
+  await openSeq("maybe.csv", csvOf([refs]));
+  await act(v, () => v.selectOption("#seq-column", { label: refs.header }));
+  check("blind: a value column cannot be shown as the order while hidden", /could be them/.test(await v.textContent("#seq-source")), true);
+  await v.close();
+
+  // The workbench's own blind mode, in one browser with both pages.
+  const both = await browser.newContext({ viewport: { width: 1180, height: 900 }, acceptDownloads: true });
+  const wb = await both.newPage();
+  watch(wb, "blind workbench");
+  const settled = () => wb.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
+  await wb.goto(`${origin}/?lv=4`);
+  await settled();
+  const mon = await both.newPage();
+  watch(mon, "blind monitor");
+  await mon.goto(`${origin}/monitor.html`);
+  await ready(mon);
+  const monOut = () => mon.evaluate(() => window.patworksMonitor.chart);
+  await mon.selectOption("#cal-lv", "4");
+  await act(mon, () => mon.click("#seq-example-drift"));
+  await chartIt(mon);
+  const open = await monOut();
+  await wb.locator("#blind").check();
+  await settled();
+  await mon.waitForFunction(() => window.patworksMonitor.chart === null, null, { timeout: 10000 }).catch(() => {});
+  check("blind: Blind in the workbench clears the beer references here, in the other tab, at once", [open.withReferences, await monOut(), await mon.isDisabled("#seq-blind"), /blind in the workbench/.test(await mon.textContent("#seq-blind-note"))], [true, null, true, true]);
+  await chartIt(mon);
+  const closed = await monOut();
+  check("blind: the example drawn from beer's test set stays blind, with the box unticked", [closed.blind, closed.hiddenBy, closed.statistics, closed.chart], [true, "workbench", null, null]);
+  await openSeq("new-beers.csv", plain, mon);
+  await chartIt(mon);
+  check("blind: beer's test spectra opened from another file are recognised by their values", [(await monOut()).hiddenBy, (await monOut()).studies.includes("beer"), closed.studies], ["workbench", true, ["beer"]]);
+  check("blind: no reference, residual or statistic there either", await leaks(mon), []);
+  // Nor may they be the calibration: its range and residuals would be the hidden references.
+  await mon.selectOption("#cal-source", "spectra");
+  await act(mon, () => mon.setInputFiles("#cal-files", csvFile("as-calibration.csv", csvOf([refs], [...test.ids.keys()]))));
+  await act(mon, () => mon.click("#cal-fit"));
+  check("blind: beer's test spectra are refused as a calibration too, and nothing of them is shown", [/some calibration rows of as-calibration\.csv are its test spectra/.test(await mon.evaluate(() => document.getElementById("cal-text").textContent + document.getElementById("chart-status").textContent)), await mon.evaluate(() => window.patworksMonitor.calibration)], [true, null]);
+  await mon.selectOption("#cal-source", "beer");
+  await mon.selectOption("#cal-lv", "4");
+  // Spectra from elsewhere are not blind.
+  const moved = csvOf([refs]).split("\n").map((l, i) => (i && l ? l.replace(/,([^,]+)$/, (_, x) => `,${Number(x) + 1e-6}`) : l)).join("\n");
+  await openSeq("elsewhere.csv", moved, mon);
+  await chartIt(mon);
+  check("blind: other spectra are charted with their references", [(await monOut()).blind, (await monOut()).withReferences], [false, true]);
+  await wb.locator("#reveal").click();
+  await settled();
+  await mon.waitForTimeout(200);
+  await openSeq("new-beers.csv", plain, mon);
+  await chartIt(mon);
+  check("blind: after the model is locked in the workbench the references show", [(await monOut()).blind, (await monOut()).statistics?.n], [false, 20]);
+  // A split chosen in the workbench, blind: the file is no calibration here.
+  await wb.setInputFiles("#spectra-open", csvFile("lab.csv", calCsv));
+  await wb.waitForFunction(() => /lab\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  await settled();
+  await mon.selectOption("#cal-source", "spectra");
+  await act(mon, () => mon.setInputFiles("#cal-files", csvFile("lab.csv", calCsv)));
+  await chartIt(mon);
+  check("blind: before the split, the file is a calibration", (await monOut())?.calibration.rows, 40);
+  await wb.click("#split-toggle");
+  await wb.waitForFunction(() => document.getElementById("split-method"), null, { timeout: 30000 });
+  await wb.fill("#split-test", "10");
+  await wb.click("#split-preview");
+  await wb.waitForFunction(() => document.getElementById("split-apply") && !document.getElementById("split-apply").disabled, null, { timeout: 30000 });
+  await wb.click("#split-apply");
+  await wb.waitForFunction(() => document.getElementById("tile-rmsep").textContent === "hidden", null, { timeout: 60000 });
+  await settled();
+  await mon.waitForTimeout(200);
+  const afterSplit = await monOut();
+  await chartIt(mon);
+  check("blind: once the workbench keeps a split of it blind, its charts go, and it is refused as a calibration", [afterSplit, /split chosen in the workbench for lab\.csv is blind/.test(await mon.textContent("#chart-status"))], [null, true]);
+  await both.close();
+}
+
 await context.close();
 
 // ------------------------------------------------- 3. iPad layout, portrait and landscape
@@ -862,7 +1189,7 @@ for (const device of ["iPad (gen 7)", "iPad (gen 7) landscape"]) {
     const wide = [...document.querySelectorAll("main .card, main canvas")].filter((el) => el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.id || el.className);
     return { small, unlabelled, overflow: document.documentElement.scrollWidth > innerWidth, wide, charts: [...document.querySelectorAll("canvas")].filter((c) => c.width > 0).length };
   });
-  check(`layout (${device}): every control is at least 44 px tall and labelled; nothing wider than the screen; every chart drawn`, layout, { small: [], unlabelled: [], overflow: false, wide: [], charts: 7 });
+  check(`layout (${device}): every control is at least 44 px tall and labelled; nothing wider than the screen; every chart drawn`, layout, { small: [], unlabelled: [], overflow: false, wide: [], charts: 8 });
   check(`layout (${device}): the end point and the alarms are computed on the iPad too`, [(await ipad.evaluate(() => window.patworksMonitor.blend.endPoint.scan)), firstTrue(await ipad.evaluate(() => window.patworksMonitor.chart.chart.ewmaAlarm))], [20, ewmaAt]);
   await ctx.close();
 }

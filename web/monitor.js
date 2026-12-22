@@ -4,6 +4,10 @@
 // every number comes from patworks.js, run in monitor-worker.js (one worker
 // per card, so Stop on one card ends only its run).
 //
+// Blind mode: references the workbench hides now (blindStudies), or that the
+// "Keep the references hidden" box hides, never leave the worker, so nothing
+// computed from them can reach the page, its tables, code or exports.
+//
 // Text from files (ids, names, units, labels, messages) is only ever put on
 // the page as text (textContent, text nodes), never as HTML: the view shares
 // its origin with the workbench and its signed logs.
@@ -44,6 +48,10 @@ function sayList(el, items) {
     }),
   );
 }
+/** A list of short lines. */
+function sayLines(el, lines) {
+  sayList(el, lines.map((line) => [line]));
+}
 /** A table of text cells: headers, then rows of strings; `selected(i)` marks a row. */
 function fillTable(table, headers, rows, selected = () => false) {
   const head = document.createElement("thead");
@@ -58,6 +66,80 @@ function fillTable(table, headers, rows, selected = () => false) {
     body.append(row);
   });
   table.replaceChildren(head, body);
+}
+
+// ------------------------------------------------------------------ blind mode
+
+/**
+ * The workbench's blind states, from its records in this browser (app.js,
+ * "storage"; read only): `hidden` holds the studies whose test references are
+ * hidden now (their own test set, or that of the split in use for them),
+ * `splits` those of them whose split in use is the hidden one, `recorded`
+ * every study with a record. In doubt a study is hidden: a hide this tab
+ * still owes a record counts, and a record of a newer build is read by the
+ * same fields.
+ */
+function blindStudies() {
+  const kinds = ["logs:v4", "logs:v3", "exposures:v2", "exposures"]; // newest first: the first one there decides
+  const records = new Map();
+  const readJson = (storage, key) => {
+    try {
+      const value = JSON.parse(storage.getItem(key) ?? "null");
+      return value && typeof value === "object" ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const m = /^patworks-online:(.+):(logs:v4|logs:v3|exposures:v2|exposures)$/.exec(localStorage.key(i) ?? "");
+      if (!m) continue;
+      const rank = kinds.indexOf(m[2]);
+      const held = records.get(m[1]);
+      if (held && held.rank <= rank) continue;
+      const record = readJson(localStorage, m[0]);
+      if (record) records.set(m[1], { rank, record });
+    }
+  } catch {
+    // No storage: the workbench keeps no blind state either.
+  }
+  let owed = {};
+  try {
+    owed = readJson(sessionStorage, "patworks-online:owed-blind:v1") ?? {};
+  } catch {
+    // no storage
+  }
+  const isHidden = (key) => {
+    if (Array.isArray(owed[key]) && owed[key].length) return true; // (only hides are kept there)
+    const record = records.get(key)?.record;
+    return record?.blind === true && record?.revealed !== true;
+  };
+  const keys = new Set([...records.keys(), ...Object.keys(owed)]);
+  const hidden = new Set();
+  const splits = new Set();
+  // The split in use for a file is the latest split entry over its splits' logs (a split with no entry counts as in use).
+  const latest = new Map();
+  for (const key of keys) {
+    const base = key.replace(/~split-[0-9a-f]{16}$/, "");
+    if (base === key) {
+      if (isHidden(key)) hidden.add(key);
+      continue;
+    }
+    const log = records.get(key)?.record?.curation;
+    const entries = (Array.isArray(log) ? log : []).filter((e) => e && !e.imported && /^split (applied|left)$/.test(e.action));
+    const at = (e) => e.seq ?? Date.parse(e.at);
+    const last = entries.reduce((a, b) => (a && (at(a) > at(b) || (at(a) === at(b) && String(a.at) > String(b.at))) ? a : b), null);
+    const order = last ? at(last) : Infinity;
+    const held = latest.get(base);
+    if (!held || order > held.order || (order === held.order && isHidden(key))) latest.set(base, { key, order, applied: !last || last.action === "split applied" });
+  }
+  for (const [base, split] of latest) {
+    if (split.applied && isHidden(split.key)) {
+      hidden.add(base);
+      splits.add(base);
+    }
+  }
+  return { hidden: [...hidden], splits: [...splits], recorded: [...keys].map((key) => key.replace(/~split-[0-9a-f]{16}$/, "")) };
 }
 
 // ------------------------------------------------------------------ workers
@@ -128,7 +210,7 @@ class Runner {
         else if (this.current && data.seq === this.current.seq) {
           if (data.type === "progress") this.current.progress?.(data);
           else if (data.type === "result") this.settle(this.current, null, data.out);
-          else if (data.type === "error") this.settle(this.current, Object.assign(new Error(data.message), { code: data.code }));
+          else if (data.type === "error") this.settle(this.current, Object.assign(new Error(data.message), { code: data.code, orderColumns: data.orderColumns }));
         }
       });
       worker.addEventListener("error", (event) => {
@@ -165,7 +247,7 @@ class Runner {
       () => {
         if (this.current !== task) return;
         try {
-          this.worker.postMessage({ seq: task.seq, job: task.job });
+          this.worker.postMessage({ seq: task.seq, job: task.job, blind: blindStudies() }); // (read now, not when the job was asked)
         } catch (error) {
           this.settle(task, new Error(`The job could not be sent to the worker: ${error.message}`));
         }
@@ -215,10 +297,20 @@ function waitingText(runner, text) {
 const critical = (canvas) => getComputedStyle(canvas).getPropertyValue("--critical").trim() || "#dc3c3d";
 const logOf = (log) => (v) => (v === null || v === undefined || !Number.isFinite(v) ? null : log ? (v > 0 ? Math.log10(v) : null) : v);
 
+/** A ring around the marked row's point. */
+function ring(ctx, chart, X, Y) {
+  ctx.beginPath();
+  ctx.arc(X, Y, 8, 0, 2 * Math.PI);
+  ctx.strokeStyle = chart.theme.ink;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
 /**
  * A line chart over checks (or scans): model() gives { x, xLabel, yLabel,
  * log, series: [{ y, color, dash, points }], hlines: [{ y }],
- * marks: [{ index, y, kind: "alarm" | "hollow" | "end" }], describe(index) }.
+ * marks: [{ index, y, kind: "alarm" | "hollow" | "end" }], band: [y0, y1]
+ * (shaded, with its edges), describe(index) }.
  * The model is built once per update (not per value drawn). Tapping (or
  * pointing at) the chart selects the nearest check; its values are written
  * under the chart, so nothing depends on hovering.
@@ -228,6 +320,8 @@ class SeriesChart {
     this.model = model;
     this.readout = readout;
     this.selected = null;
+    this.marked = null; // the row marked (a tap, the table, Next flagged), ringed on the first series
+    this.onMark = null; // told of a tap
     this.m = null;
     this.frame = 0;
     this.chart = new Chart(canvas, {
@@ -236,7 +330,7 @@ class SeriesChart {
       yLabel: () => this.m?.yLabel ?? "",
       draw: (ctx, chart) => this.draw(ctx, chart),
       overlay: (ctx, chart) => this.overlay(ctx, chart),
-      onClick: (position) => this.pick(position),
+      onClick: (position) => this.pick(position, true),
       onMove: (position) => position.inside && this.pick(position),
     });
   }
@@ -262,6 +356,7 @@ class SeriesChart {
     let y1 = -Infinity;
     for (const s of m.series) for (const v of s.ty) if (v !== null) (y0 = Math.min(y0, v)), (y1 = Math.max(y1, v));
     for (const h of m.hlines) if (h.ty !== null) (y0 = Math.min(y0, h.ty)), (y1 = Math.max(y1, h.ty));
+    for (const v of m.band ?? []) (y0 = Math.min(y0, v)), (y1 = Math.max(y1, v));
     this.chart.setDomain(x1 >= x0 ? padded(x0, x1, 0.03) : [0, 1], y1 >= y0 ? padded(y0, y1) : [0, 1]);
     this.chart.render();
   }
@@ -279,7 +374,12 @@ class SeriesChart {
     const m = this.m;
     if (!m) return;
     const p = chart.plot;
-    for (const h of m.hlines) {
+    if (m.band) {
+      const [low, high] = m.band.map((v) => chart.sy(v));
+      ctx.fillStyle = chart.theme.wash;
+      ctx.fillRect(p.x, high, p.w, low - high);
+    }
+    for (const h of [...m.hlines, ...(m.band ?? []).map((v) => ({ ty: v }))]) {
       if (h.ty === null) continue;
       ctx.strokeStyle = chart.theme.ink2;
       ctx.lineWidth = 1.25;
@@ -351,14 +451,22 @@ class SeriesChart {
     ctx.moveTo(X, p.y);
     ctx.lineTo(X, p.y + p.h);
     ctx.stroke();
+    const y = this.marked === null ? null : m.series[0]?.ty[this.marked];
+    if (y !== null && y !== undefined && Number.isFinite(m.x[this.marked])) ring(ctx, chart, chart.sx(m.x[this.marked]), chart.sy(y));
   }
 
-  pick(position) {
+  /** The value nearest a position (among equal x, the nearest in y); a tap also marks it. */
+  pick(position, tapped = false) {
     const m = this.m;
     if (!m || !m.x.length) return;
+    const away = (i) => [Math.abs(m.x[i] - position.x), Math.abs((m.series[0]?.ty[i] ?? Infinity) - position.y)];
     let best = 0;
-    for (let i = 1; i < m.x.length; i++) if (Math.abs(m.x[i] - position.x) < Math.abs(m.x[best] - position.x)) best = i;
-    this.select(best);
+    for (let i = 1; i < m.x.length; i++) {
+      const [a, b] = [away(i), away(best)];
+      if (a[0] < b[0] || (a[0] === b[0] && a[1] < b[1])) best = i;
+    }
+    if (tapped && this.onMark) this.onMark(best);
+    else this.select(best);
   }
 
   select(index) {
@@ -377,6 +485,7 @@ function csvCell(value) {
   const safe = !plainNumber && /^[=+\-@\t\r']/.test(raw) ? `'${raw}` : raw;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
+const infinite = (v) => (v === Infinity ? "Inf" : v === -Infinity ? "-Inf" : num(v));
 const num = (v) => (v === null || v === undefined || !Number.isFinite(v) ? "" : String(v));
 const flag = (v) => (v === null || v === undefined ? "" : v ? "1" : "0");
 const slug = (text) => String(text ?? "").replace(/\.[a-z]+$/i, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "data";
@@ -449,7 +558,19 @@ function sourceCode(plan, name, order = "name") {
   if (plan.example === "beer-calibration") return { needs: [], lines: [`const ${name} = (await pw.datasets.load("beer")).role("calibration");`] };
   if (plan.example === "beer-test") return { needs: [], lines: [`const ${name} = (await pw.datasets.load("beer")).role("test");`] };
   if (plan.csv) {
-    return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(files[${codeString(plan.csv)}], { name: ${codeString(plan.csv)} });`] };
+    const file = `files[${codeString(plan.csv)}]`;
+    if (plan.orderColumn === undefined) return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(${file}, { name: ${codeString(plan.csv)} });`] };
+    const [[option, header]] = Object.entries(plan.csvOptions);
+    return {
+      needs: [plan.csv],
+      lines: [
+        `// In the order of a column of the file (equal values in file order); it is not a reference.`,
+        `const { readOrderColumn } = await import("./csv.js");`,
+        `const ${name}At = readOrderColumn(${file}, ${codeString(plan.orderColumn)}).values;`,
+        `const ${name}Read = pw.datasets.fromCSV(${file}, { name: ${codeString(plan.csv)}, ${option}: ${codeString(header)} });`,
+        `const ${name} = ${name}Read.take([...${name}At.keys()].sort((a, b) => ${name}At[a] - ${name}At[b] || a - b));`,
+      ],
+    };
   }
   const reads = [
     ...(plan.jcamp?.length ? [`pw.datasets.fromJCAMP(${names(plan.jcamp)}.map((name) => ({ name, text: files[name] })))`] : []),
@@ -827,7 +948,7 @@ wireCopy("blend-copy", "blend-code");
 
 // ================================================================== 2. prediction control chart
 
-const chartState = { sequence: null, seqSummary: null, analysis: null, calFiles: null, calSummary: null, calibration: null, result: null };
+const chartState = { marked: null, columns: [], orderColumn: undefined, sequence: null, seqSummary: null, analysis: null, calFiles: null, calSummary: null, calibration: null, result: null };
 
 function calibrationSpec() {
   const sourceKind = $("cal-source").value;
@@ -875,10 +996,13 @@ const reproduces = (c) => (c?.reproduction ? c.reproduction.reproduces : null);
 function calibrationParts(c) {
   const unit = c.responseUnit ? ` ${c.responseUnit}` : "";
   const cv = { venetian: "venetian blinds", contiguous: "contiguous blocks", kfold: "shuffled k-fold", loo: "leave-one-out" }[c.settings.cvMethod];
+  const fit = c.residualSource === "fit";
   const parts = [
     strong(capital(modelWords(c))),
     ` on ${c.rows} calibration rows of ${c.studyName ?? "the study"}${c.settings.excluded?.length ? ` (${c.settings.excluded.length} excluded as in the analysis)` : ""}. `,
-    `RMSECV ${fixed(c.rmsecv, 4)}${unit} (${cv}${c.settings.cvMethod === "loo" ? "" : `, ${c.numFolds} folds`}); SD of the cross-validated residuals ${fixed(c.residualSd, 4)}${unit}: the charts' reference. `,
+    fit
+      ? `No cross-validation: RMSEC ${fixed(c.rmsec, 4)}${unit}; SD of the fit residuals ${fixed(c.residualSd, 4)}${unit}: the charts' reference, narrower than cross-validated residuals, so the charts alarm sooner. `
+      : `RMSECV ${fixed(c.rmsecv, 4)}${unit} (${cv}${c.settings.cvMethod === "loo" ? "" : `, ${c.numFolds} folds`}); SD of the cross-validated residuals ${fixed(c.residualSd, 4)}${unit}: the charts' reference. `,
   ];
   if (c.ignoredExclusions?.length) {
     const ids = c.ignoredExclusions;
@@ -937,28 +1061,106 @@ async function openCalibrationSpectra() {
   await fitCalibration();
 }
 
-async function openSequence(source) {
+/** The order columns of a CSV sequence in the select: file order, then each column; `used` is the one the rows are ordered by. */
+function showOrderColumns(columns, used) {
+  chartState.columns = columns ?? [];
+  $("seq-column-field").hidden = !chartState.columns.length;
+  $("seq-column").replaceChildren(
+    new Option("none: file order", ""),
+    ...chartState.columns.map(({ header }, k) => new Option(header, String(k), header === used, header === used)),
+  );
+}
+/** The order column asked for: undefined (one headed time, order, ... when there is one), null (none), or a header. */
+const orderColumnAsked = () => chartState.orderColumn;
+
+/** `column`: see orderColumnAsked; a new file starts with undefined. */
+async function openSequence(source, column = undefined) {
   chartState.sequence = source;
+  chartState.orderColumn = column;
   $("seq-source").textContent = waitingText(runners.chart, "Reading…");
   try {
-    const out = await runners.chart.run({ kind: "open", source, order: $("seq-order").value });
-    if (chartState.sequence !== source) return;
+    const out = await runners.chart.run({ kind: "open", sequence: true, source, order: $("seq-order").value, orderColumn: column, blind: $("seq-blind").checked });
+    if (chartState.sequence !== source || chartState.orderColumn !== column) return;
     chartState.seqSummary = out.summary;
     const s = out.summary;
     $("seq-order").disabled = s.csv || Boolean(s.example);
     $("seq-order").querySelector('option[value="time"]').disabled = !s.timed;
     if (s.order === "time" || s.order === "name") $("seq-order").value = s.order;
-    $("seq-source").textContent = sourceText(
-      s,
-      s.references ? " Residuals (prediction − reference) are charted." : " No references: T² and Q flag a change in the spectra; EWMA and CUSUM only with your set point and process SD.",
-    );
-    chartCode();
+    showOrderColumns(s.columns, s.orderColumn?.header);
+    blindShown();
   } catch (error) {
-    if (chartState.sequence !== source) return;
-    chartState.sequence = null;
+    if (chartState.sequence !== source || chartState.orderColumn !== column) return;
     chartState.seqSummary = null;
+    // A file refused for its order column can still be opened with another one.
+    if (error.orderColumns || column !== undefined) {
+      if (error.orderColumns) showOrderColumns(error.orderColumns);
+      if (column === undefined) chartState.orderColumn = null;
+    } else {
+      chartState.sequence = null;
+      showOrderColumns(null);
+    }
     $("seq-source").textContent = `Not opened: ${errorText(error)}`;
+    chartCode();
   }
+}
+
+/** Is the sequence's own file one whose test set is blind in the workbench? (Its spectra may still be recognised later, by the worker.) */
+const sequenceHidden = () => Boolean(chartState.seqSummary?.studyKey && blindStudies().hidden.includes(chartState.seqSummary.studyKey));
+
+/** The sequence's line, the blind box and the code, for the blind states now. */
+function blindShown() {
+  const s = chartState.seqSummary;
+  const forced = sequenceHidden();
+  $("seq-blind").disabled = forced;
+  $("seq-blind-note").textContent = forced ? "Its test set is blind in the workbench: the references stay hidden here too." : "";
+  if (s) {
+    const refs = !s.references
+      ? " No references: T², Q and the calibration range check the predictions; EWMA and CUSUM only with your set point and process SD."
+      : forced || $("seq-blind").checked
+        ? " Blind: the references are hidden, and nothing is computed from them."
+        : " Residuals (prediction − reference) are charted.";
+    const order = s.orderColumn ? ` In the order of the column ${s.orderColumn.header}.` : "";
+    $("seq-source").textContent = sourceText(s, `${order}${refs}`).replace(s.orderColumn ? / In file order \(one spectrum per row\)\./ : /$^/, "");
+  }
+  chartCode();
+}
+
+/**
+ * Hide what blind mode now hides: a result with references on screen goes
+ * when the box is ticked, or when a study it belongs to has become blind in
+ * the workbench (another tab); so does a calibration whose split has.
+ */
+function applyBlind() {
+  const { hidden, splits } = blindStudies();
+  const r = chartState.result;
+  const over = r?.withReferences && ($("seq-blind").checked || r.studies.some((key) => hidden.includes(key)));
+  // (An opened calibration fitted before beer became blind was not searched for beer's test spectra: fit it again.)
+  const unsafe = (c) => Boolean(c) && (splits.includes(c.studyKey) || (hidden.includes("beer") && !c.beerChecked));
+  const calibrationOver = unsafe(chartState.calibration);
+  if (calibrationOver) {
+    chartState.calibration = null;
+    $("cal-text").textContent = "The workbench keeps a test set blind now that this calibration may hold: fit it again to see whether it can be used.";
+  }
+  if (over || unsafe(r?.calibration)) {
+    clearChart();
+    $("chart-status").textContent = "The references are hidden now (blind), with the charts computed from them. Chart the sequence again to see the predictions.";
+  }
+  blindShown();
+}
+
+/** Nothing of an earlier chart stays, on the page or in memory. */
+function clearChart() {
+  chartState.result = null;
+  chartState.marked = null;
+  for (const id of ["chart-text", "chart-limits", "chart-table", "chart-nochart", "chart-readout", "predict-checks", "predict-accuracy", "predict-mark", "predict-table"]) $(id).replaceChildren();
+  for (const chart of chartCharts) {
+    chart.selected = null;
+    chart.marked = null;
+    chart.update();
+    chart.chart.render();
+  }
+  influenceChart.update();
+  $("chart-result").hidden = true; // (last: a hidden canvas is not redrawn)
 }
 
 function chartJob() {
@@ -967,6 +1169,9 @@ function chartJob() {
     calibration: calibrationSpec(),
     sequence: chartState.sequence,
     order: $("seq-order").value,
+    orderColumn: orderColumnAsked(),
+    blind: $("seq-blind").checked,
+    flagChart: $("chart-flag").value,
     lambda: numberOf("chart-lambda"),
     limitMultiplier: numberOf("chart-limit"),
     allowance: numberOf("chart-k"),
@@ -987,11 +1192,17 @@ async function runChart() {
   try {
     chartState.lastJob = job;
     const out = await runners.chart.run(job);
+    // Made blind (here or in the workbench) while it was computed: what it holds of the references is dropped unseen.
+    if (out.withReferences && ($("seq-blind").checked || out.studies.some((key) => blindStudies().hidden.includes(key)))) {
+      $("chart-status").textContent = "The references were hidden (blind) while the charts were computed: chart the sequence again.";
+      return;
+    }
     chartState.result = out;
+    chartState.marked = null;
     chartState.calibration = out.calibration;
     say($("cal-text"), calibrationParts(out.calibration));
     showChart(out);
-    $("chart-status").textContent = `Done in a worker.${out.mode === "none" ? ` ${noChartWhy(job)}` : ""}`;
+    $("chart-status").textContent = `Done in a worker.${out.mode === "none" ? ` ${noChartWhy(job, out)}` : ""}`;
   } catch (error) {
     $("chart-status").textContent = errorText(error);
   }
@@ -1000,22 +1211,23 @@ async function runChart() {
 const firstIndex = (flags) => flags.findIndex(Boolean);
 
 /** Why a sequence without references got no EWMA or CUSUM, from what was given. */
-function noChartWhy(job) {
+function noChartWhy(job, r = chartState.result) {
   const point = Number.isFinite(job.setPoint);
   const sd = job.processSd > 0;
   if (point && !sd) return `No EWMA or CUSUM: a set point was given but ${Number.isFinite(job.processSd) ? "a process SD of 0 or less is" : "no process SD is"} not a scale; give the process SD (above 0) too.`;
   if (!point && sd) return "No EWMA or CUSUM: a process SD was given but no set point; give the set point too.";
+  if (r?.blind) return "No EWMA or CUSUM: the references are hidden (blind); give your set point and process SD to chart the predictions.";
   return "No EWMA or CUSUM: the sequence has no references; give your set point and process SD to chart the predictions.";
 }
 
 function chartSummaryParts(r) {
   const c = r.chart;
   const unit = r.calibration.responseUnit ? ` ${r.calibration.responseUnit}` : "";
-  const t2 = r.diagnostics.t2Ratio.map((v) => v !== null && v > 1);
-  const q = r.diagnostics.qRatio.map((v) => v !== null && v > 1);
+  const { t2, q } = r.checks.flags;
   const at = (i) => (i < 0 ? "none" : `check ${i + 1} (${r.ids[i]})`);
   const count = (flags) => flags.filter(Boolean).length;
   const parts = [`${plural(r.ids.length, "check")}. `];
+  if (r.blind) parts.push(strong("Blind"), `: the references are hidden${r.hiddenBy === "workbench" ? " (the test set these spectra belong to is blind in the workbench)" : ""}, and nothing here is computed from them. `);
   if (r.mode === "residual") parts.push("Charted: the residuals (prediction − reference). ");
   else if (r.mode === "process") parts.push(`Charted: (prediction − your set point ${sig(r.setPoint)}${unit}) / your process SD ${sig(r.processSd)}${unit}. `);
   if (c) {
@@ -1032,6 +1244,8 @@ function chartSummaryParts(r) {
 function showChart(r) {
   $("chart-result").hidden = false;
   say($("chart-text"), chartSummaryParts(r));
+  showPredictions(r);
+  const fit = r.calibration.residualSource === "fit";
   const c = r.chart;
   const unit = r.calibration.responseUnit ? ` ${r.calibration.responseUnit}` : "";
   const conf = `${Math.round(r.diagnostics.confidence * 100)} %`;
@@ -1040,7 +1254,7 @@ function showChart(r) {
   if (r.mode === "residual") {
     items.push([
       strong("EWMA and CUSUM"),
-      `: reference distribution = the ${r.calibration.rows} cross-validated residuals of the calibration rows (target 0, SD ${sig(c.referenceScale, 5)}${unit}). EWMA limits ±${c.options.limitMultiplier} SDs of the EWMA, with its exact start-up variance (λ ${c.options.lambda}); CUSUM in those SDs, k ${c.options.allowance}, alarm beyond ±${c.options.decisionInterval}. An alarm does not reset the chart. A check without a reference pauses the chart.`,
+      `: reference distribution = the ${r.calibration.rows} ${fit ? "fit" : "cross-validated"} residuals of the calibration rows (target 0, SD ${sig(c.referenceScale, 5)}${unit})${fit ? "; the rows were in the fit, so this SD is narrower than a new sample's errors and the charts alarm sooner" : ""}. EWMA limits ±${c.options.limitMultiplier} SDs of the EWMA, with its exact start-up variance (λ ${c.options.lambda}); CUSUM in those SDs, k ${c.options.allowance}, alarm beyond ±${c.options.decisionInterval}. An alarm does not reset the chart. A check without a reference pauses the chart.`,
     ]);
   } else if (r.mode === "process") {
     items.push([
@@ -1048,7 +1262,7 @@ function showChart(r) {
       `: reference = your set point ${sig(r.setPoint)}${unit} and your process SD ${sig(r.processSd)}${unit} (not the model's): each check charts (prediction − set point) / SD. EWMA limits ±${c.options.limitMultiplier} SDs of the EWMA (λ ${c.options.lambda}); CUSUM k ${c.options.allowance}, alarm beyond ±${c.options.decisionInterval}.`,
     ]);
   } else {
-    items.push([strong("No EWMA or CUSUM"), ": the sequence has no references and no set point and process SD were given (see the note above)."]);
+    items.push([strong("No EWMA or CUSUM"), `: the sequence has no references${r.blind ? " that may be shown (blind)" : ""} and no set point and process SD were given (see the note above).`]);
   }
   items.push([
     strong("T²"),
@@ -1067,9 +1281,9 @@ function showChart(r) {
   $("chart-nochart").hidden = Boolean(c);
   $("chart-nochart").textContent = c ? "" : `${noChartWhy(chartState.lastJob ?? {})} T² and Q below need neither.`;
   $("chart-ewma-title").textContent = r.mode === "residual" ? `EWMA of the residuals (${r.calibration.responseUnit || "response units"})` : "EWMA of (prediction − set point) / process SD";
-  $("chart-cusum-title").textContent = r.mode === "residual" ? "CUSUM (in reference SDs: the cross-validated residual SD)" : "CUSUM (in your process SDs)";
+  $("chart-cusum-title").textContent = r.mode === "residual" ? `CUSUM (in reference SDs: the ${fit ? "fit" : "cross-validated"} residual SD)` : "CUSUM (in your process SDs)";
   $("chart-ewma").setAttribute("aria-label", r.mode === "residual" ? "EWMA of the residuals with its limits" : "EWMA of (prediction minus your set point) divided by your process SD, with its limits");
-  $("chart-cusum").setAttribute("aria-label", r.mode === "residual" ? "Two-sided CUSUM of the residuals, in cross-validated residual SDs, with the decision interval" : "Two-sided CUSUM of (prediction minus your set point) in your process SDs, with the decision interval");
+  $("chart-cusum").setAttribute("aria-label", r.mode === "residual" ? `Two-sided CUSUM of the residuals, in ${fit ? "fit" : "cross-validated"} residual SDs, with the decision interval` : "Two-sided CUSUM of (prediction minus your set point) in your process SDs, with the decision interval");
   for (const chart of chartCharts) chart.update();
   fillTable(
     $("chart-table"),
@@ -1117,6 +1331,10 @@ const chartCharts = [
     $("chart-readout"),
     checkModel((r) => ({
       yLabel: r.calibration.responseName ? `${r.calibration.responseName}${r.calibration.responseUnit ? ` (${r.calibration.responseUnit})` : ""}` : "prediction",
+      x: r.orderX,
+      xLabel: r.orderLabel,
+      band: r.checks.range.every((v) => v !== null) ? r.checks.range : null,
+      marks: alarmMarks(r.checks.flagged, r.predictions),
       series: [{ y: r.predictions, color: "series1", points: true }, ...(r.withReferences ? [{ y: r.references, color: "series3", pointsOnly: true }] : [])],
       hlines: r.mode === "process" ? [{ y: r.setPoint }] : [],
     })),
@@ -1168,7 +1386,7 @@ const chartCharts = [
       marks: r.ids.flatMap((_, i) => {
         const t = r.diagnostics.t2Ratio[i];
         const q = r.diagnostics.qRatio[i];
-        return (t ?? 0) > 1 || (q ?? 0) > 1 ? [{ index: i, y: Math.max(t ?? 0, q ?? 0), kind: "alarm" }] : [];
+        return r.checks.flags.t2[i] || r.checks.flags.q[i] ? [{ index: i, y: Math.max(t ?? 0, q ?? 0), kind: "alarm" }] : [];
       }),
     })),
   ),
@@ -1183,7 +1401,316 @@ for (const chart of chartCharts) {
     }
     select(index);
   };
+  chart.onMark = (index) => markRow(index);
 }
+// The ring is the mark of the table and of Next flagged: on the predictions only (the other charts show the line).
+for (const chart of chartCharts.slice(1)) Object.defineProperty(chart, "marked", { get: () => null, set() {} });
+
+// ---- predict new spectra: the checks, the marked row, T² against Q, the table and the exports
+
+/**
+ * T² against Q of the calibration and the new rows, with both limits; on log
+ * axes when every value is above 0, as patworks.app.Predict draws it. A tap
+ * marks the nearest new row; on a calibration row it names it.
+ */
+const influenceChart = {
+  points: [],
+  limits: [null, null],
+  log: false,
+  chart: null,
+  update() {
+    const r = chartState.result;
+    const d = r?.diagnostics;
+    this.points = [];
+    if (r) {
+      d.calibration.ids.forEach((id, index) => this.points.push({ id, index, calibration: true, t2: d.calibration.t2[index], q: d.calibration.q[index] }));
+      r.ids.forEach((id, index) => this.points.push({ id, index, calibration: false, t2: d.t2[index], q: d.q[index] }));
+      this.points = this.points.filter((p) => p.t2 !== null && p.q !== null);
+    }
+    this.log = this.points.length > 0 && this.points.every((p) => p.t2 > 0 && p.q > 0);
+    const t = (v) => (Number.isFinite(v) ? (this.log ? Math.log10(v) : v) : null);
+    for (const p of this.points) [p.x, p.y] = [t(p.t2), t(p.q)];
+    this.limits = r ? [t(d.limits.t2), t(d.limits.q)] : [null, null];
+    const range = (values, limit) => {
+      const all = [...values, ...(limit === null ? [] : [limit])];
+      return all.length ? padded(all.reduce((a, b) => Math.min(a, b)), all.reduce((a, b) => Math.max(a, b))) : [0, 1];
+    };
+    this.chart.setDomain(range(this.points.map((p) => p.x), this.limits[0]), range(this.points.map((p) => p.y), this.limits[1]));
+    this.chart.render();
+  },
+  draw(ctx, chart) {
+    const p = chart.plot;
+    ctx.strokeStyle = chart.theme.ink2;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    const [x, y] = this.limits;
+    if (x !== null) (ctx.moveTo(chart.sx(x), p.y), ctx.lineTo(chart.sx(x), p.y + p.h));
+    if (y !== null) (ctx.moveTo(p.x, chart.sy(y)), ctx.lineTo(p.x + p.w, chart.sy(y)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const flagged = chartState.result?.checks.flagged ?? [];
+    const layer = (point) => (point.calibration ? 0 : flagged[point.index] ? 2 : 1);
+    for (let k = 0; k < 3; k++) {
+      for (const point of this.points) {
+        if (layer(point) !== k) continue;
+        ctx.beginPath();
+        ctx.arc(chart.sx(point.x), chart.sy(point.y), k ? 4 : 3.5, 0, 2 * Math.PI);
+        if (k) {
+          ctx.fillStyle = k === 2 ? critical(chart.canvas) : chart.theme.series1;
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = chart.theme.ink2;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+      }
+    }
+  },
+  overlay(ctx, chart) {
+    const point = this.points.find((p) => !p.calibration && p.index === chartState.marked);
+    if (point) ring(ctx, chart, chart.sx(point.x), chart.sy(point.y));
+  },
+  /** The nearest point within a finger's width; a new row wins a tie with a calibration row. */
+  pick(position) {
+    let best = null;
+    for (const point of this.points) {
+      const away = Math.hypot(this.chart.sx(point.x) - position.px, this.chart.sy(point.y) - position.py);
+      if (away <= 24 && (!best || away < best.away || (away === best.away && best.point.calibration))) best = { point, away };
+    }
+    if (!best) return markRow(null);
+    const { point } = best;
+    if (!point.calibration) return markRow(point.index);
+    $("chart-readout").textContent = `Calibration row ${point.id} (it sets the limits): T² ${sig(point.t2, 4)}, Q ${sig(point.q, 4)}.`;
+    $("predict-mark").textContent = `Calibration row ${point.id} (it sets the limits): T² ${sig(point.t2, 4)}, Q ${sig(point.q, 4)}.`;
+  },
+};
+influenceChart.chart = new Chart($("predict-influence"), {
+  margin: { left: 64, right: 16, top: 12, bottom: 42 },
+  xLabel: () => `${influenceChart.log ? "log₁₀ " : ""}Hotelling T²`,
+  yLabel: () => `${influenceChart.log ? "log₁₀ " : ""}Q residual`,
+  draw: (ctx, chart) => influenceChart.draw(ctx, chart),
+  overlay: (ctx, chart) => influenceChart.overlay(ctx, chart),
+  onClick: (position) => influenceChart.pick(position),
+});
+
+/** The marked row in words, its reason included (nothing of a hidden reference). */
+function markParts(r, i) {
+  const reason = r.checks.reasons[i];
+  return [
+    strong(r.ids[i]),
+    ` · check ${i + 1}${r.orderText ? ` · ${r.orderText[i]}` : ""} · predicted ${sig(r.predictions[i], 4)}${r.withReferences ? ` · reference ${sig(r.references[i], 4)}` : ""}. `,
+    reason ? strong(`Flagged: ${reason}.`, "alarm") : "No check failed.",
+  ];
+}
+
+/** Mark new row `index` in every view (null: none); `reveal` scrolls its table row into the table's box. */
+function markRow(index, { reveal = true } = {}) {
+  const r = chartState.result;
+  if (!r) return;
+  chartState.marked = index;
+  $("predict-clear").disabled = index === null;
+  if (index === null) $("predict-mark").textContent = r.checks.count ? "Tap a point or a row, or Next flagged." : "Tap a point or a row.";
+  else say($("predict-mark"), markParts(r, index));
+  chartCharts[0].marked = index;
+  if (index !== null) chartCharts[0].select(index);
+  else {
+    for (const chart of chartCharts) {
+      chart.selected = null;
+      chart.chart.paint();
+    }
+    $("chart-readout").textContent = "Tap a chart to read a check.";
+  }
+  influenceChart.chart.paint();
+  let shown = null;
+  for (const row of $("predict-table").querySelectorAll("tbody tr[data-row]")) {
+    const on = Number(row.dataset.row) === index;
+    row.classList.toggle("selected", on);
+    row.querySelector("button").setAttribute("aria-pressed", String(on));
+    if (on) shown = row;
+  }
+  if (shown && reveal) {
+    // Only the table's own box scrolls: the page stays where the finger is.
+    const box = shown.closest(".table-scroll");
+    const head = box.querySelector("thead").offsetHeight;
+    if (shown.offsetTop - head < box.scrollTop) box.scrollTop = shown.offsetTop - head;
+    else if (shown.offsetTop + shown.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = shown.offsetTop + shown.offsetHeight - box.clientHeight;
+  }
+}
+
+/** The next flagged row after the marked one, around to the first. */
+function nextFlagged() {
+  const r = chartState.result;
+  if (!r) return;
+  const rows = r.checks.flagged.flatMap((f, i) => (f ? [i] : []));
+  if (!rows.length) {
+    $("predict-mark").textContent = "No new row is flagged.";
+    return;
+  }
+  markRow(rows.find((i) => i > (chartState.marked ?? -1)) ?? rows[0]);
+}
+
+function showPredictions(r) {
+  const { flags, range, rule, skipped, count } = r.checks;
+  const L = r.diagnostics.limits;
+  const percent = `${Math.round(r.diagnostics.confidence * 100)} %`;
+  const hits = (name) => flags[name].filter(Boolean).length;
+  say($("predict-title"), [`Which predictions to trust: ${count ? "" : "no row "}`, count ? strong(`${count} of ${plural(r.ids.length, "row")}`, "alarm") : "", " flagged"]);
+  sayLines($("predict-checks"), [
+    skipped.includes("t2") ? "T²: not checked, the model has no T² limit." : `T² above ${sig(L.t2, 3)} (${percent}, new-row limit): ${hits("t2")}`,
+    skipped.includes("q") ? "Q: not checked, the model has no Q limit." : `Q above ${sig(L.q, 3)} (${percent}): ${hits("q")}`,
+    skipped.includes("range") ? "Range: not checked." : `Outside the calibration range ${sig(range[0], 3)} to ${sig(range[1], 3)}: ${hits("range")}`,
+    rule === "none"
+      ? "Chart alarms: not flagged (choose under the sequence)."
+      : skipped.includes("chart")
+        ? `${rule.toUpperCase()} alarm: not checked, there is no chart${r.blind ? " (the references are hidden)" : ""}.`
+        : `${rule.toUpperCase()} alarm: ${hits("chart")}`,
+  ]);
+  const s = r.statistics;
+  const unit = r.calibration.responseUnit ? ` ${r.calibration.responseUnit}` : "";
+  $("predict-accuracy-note").hidden = !s;
+  $("predict-stats-download").disabled = !s;
+  if (s) {
+    say($("predict-accuracy"), [
+      strong(`RMSEP ${ratio(s.rmse, 4)}`), ` · bias ${ratio(s.bias, 3)} · SEP ${ratio(s.sep, 4)}${unit} · R² ${fixed(s.r2, 3)} · N ${s.n} · `,
+      strong(`RPDP (SD/RMSE) ${ratio(s.rpd, 4)}`), ` · reference SD ${ratio(s.referenceSD, 4)}${unit}`,
+    ]);
+  } else {
+    $("predict-accuracy").textContent = r.blind
+      ? "Accuracy: hidden (blind)."
+      : r.withReferences
+        ? "Accuracy: fewer than two new rows have a reference."
+        : "Accuracy: the new spectra have no references.";
+  }
+  $("chart-range-key").hidden = skipped.includes("range");
+  $("chart-pred-title").textContent = { row: "Predictions by check", time: "Predictions over time", column: `Predictions over ${r.orderLabel}` }[r.orderKind];
+  $("predict-next").disabled = !count;
+  fillPredictions();
+  influenceChart.update();
+  markRow(null);
+}
+
+/** A statistic in words; an exact fit's RPD is infinite. */
+const ratio = (v, digits) => (v === Infinity ? "Inf" : sig(v, digits));
+
+function fillPredictions() {
+  const r = chartState.result;
+  if (!r) return;
+  const only = $("predict-only").checked;
+  const ordered = r.orderText !== null;
+  const head = document.createElement("thead");
+  const top = document.createElement("tr");
+  const headers = [["Check"], ["Id", "id"], ...(ordered ? [[r.orderKind === "time" ? "Time" : r.sequence.orderColumn.header]] : []), ["Predicted"], ...(r.withReferences ? [["Reference"], ["Residual"]] : []), ["T²"], ["Q"], ["Reason", "reason"]];
+  for (const [text, className] of headers) {
+    const th = node("th", text, className);
+    th.scope = "col";
+    top.append(th);
+  }
+  head.append(top);
+  const body = document.createElement("tbody");
+  r.ids.forEach((id, i) => {
+    if (only && !r.checks.flagged[i]) return;
+    const row = document.createElement("tr");
+    row.dataset.row = String(i);
+    if (r.checks.flagged[i]) row.classList.add("flagged");
+    const name = document.createElement("td");
+    name.className = "id";
+    const button = node("button", id);
+    button.type = "button";
+    button.title = id;
+    button.setAttribute("aria-pressed", "false");
+    name.append(button);
+    row.append(
+      node("td", String(i + 1)),
+      name,
+      ...(ordered ? [node("td", r.orderKind === "column" && r.sequence.orderColumn.kind === "number" ? sig(Number(r.orderText[i]), 6) : r.orderText[i])] : []),
+      node("td", sig(r.predictions[i], 4)),
+      ...(r.withReferences ? [node("td", sig(r.references[i], 4)), node("td", sig(r.residuals[i], 3))] : []),
+      node("td", sig(r.diagnostics.t2[i], 3)),
+      node("td", sig(r.diagnostics.q[i], 3)),
+      node("td", r.checks.reasons[i], "reason"),
+    );
+    body.append(row);
+  });
+  if (!body.children.length) {
+    const row = document.createElement("tr");
+    const td = node("td", "No new row is flagged.", "empty");
+    td.colSpan = headers.length;
+    row.append(td);
+    body.append(row);
+  }
+  $("predict-table").replaceChildren(head, body);
+}
+
+/** The predictions with every check, at full precision. A hidden reference leaves its cells empty and references_hidden 1. */
+function predictionsCsv() {
+  const r = chartState.result;
+  const d = r.diagnostics;
+  const L = d.limits;
+  const { flags, range, rule, skipped, flagged, reasons } = r.checks;
+  const lines = [
+    [
+      "check", "source_row", "id", "order", "predicted", "reference", "residual", "t2", "t2_limit_new_sample", "t2_flag", "q", "q_limit", "q_flag",
+      "calibration_min", "calibration_max", "range_flag", "chart_rule", "chart_flag", "flagged", "reason", "confidence", "references_hidden",
+    ].join(","),
+  ];
+  const checked = (name, i) => (skipped.includes(name) ? "" : flag(flags[name][i]));
+  r.ids.forEach((id, i) => {
+    lines.push(
+      [
+        i + 1, r.sourceRows[i], csvCell(id), r.orderText ? csvCell(r.orderText[i]) : i + 1, num(r.predictions[i]), num(r.references[i]), num(r.residuals[i]),
+        num(d.t2[i]), num(L.t2), checked("t2", i), num(d.q[i]), num(L.q), checked("q", i),
+        num(range[0]), num(range[1]), checked("range", i), rule, rule === "none" ? "" : checked("chart", i), flag(flagged[i]), csvCell(reasons[i].replaceAll("T²", "T2")), d.confidence, flag(r.blind),
+      ].join(","),
+    );
+  });
+  return lines.join("\n") + "\n";
+}
+
+/** The accuracy line as a file: one row. */
+function accuracyCsv() {
+  const { statistics: s, calibration: c } = chartState.result;
+  return [
+    "response,unit,n,rmsep,bias,sep,r2,slope,intercept,syx,reference_sd,rpdp_sd_over_rmse",
+    [csvCell(c.responseName ?? ""), csvCell(c.responseUnit ?? ""), s.n, ...[s.rmse, s.bias, s.sep, s.r2, s.slope, s.intercept, s.syx, s.referenceSD, s.rpd].map(infinite)].join(","),
+    "",
+  ].join("\n");
+}
+
+$("predict-next").addEventListener("click", nextFlagged);
+$("predict-clear").addEventListener("click", () => markRow(null));
+$("predict-only").addEventListener("change", () => {
+  fillPredictions();
+  markRow(chartState.marked);
+});
+$("predict-table").addEventListener("click", (event) => {
+  const row = event.target.closest("tr[data-row]");
+  if (row) markRow(Number(row.dataset.row), { reveal: false });
+});
+// F: the next flagged row; Esc: clear the mark (as in patworks.app.Predict), while the focus is in the results.
+$("chart-result").addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey || !chartState.result) return;
+  if (event.key.toLowerCase() === "f") nextFlagged();
+  else if (event.key === "Escape" && chartState.marked !== null) markRow(null);
+  else return;
+  event.preventDefault();
+});
+const chartFileName = (kind) => {
+  const r = chartState.result;
+  const s = r.calibration.settings;
+  return `patworks-${kind}-${slug(r.sequence.what)}-${s.model}-${s.lv}${s.model === "pcr" ? "pc" : "lv"}${r.blind ? "-blind" : ""}.csv`;
+};
+$("predict-download").addEventListener("click", () => chartState.result && download(chartFileName("predictions"), predictionsCsv()));
+$("predict-stats-download").addEventListener("click", () => chartState.result?.statistics && download(chartFileName("accuracy"), accuracyCsv()));
+$("seq-column").addEventListener("change", () => {
+  const value = $("seq-column").value;
+  if (chartState.sequence) openSequence(chartState.sequence, value === "" ? null : chartState.columns[Number(value)].header);
+});
+$("seq-blind").addEventListener("change", applyBlind);
+// The workbench in another tab made a study blind (or unblind); a page kept in memory and shown again has missed that.
+window.addEventListener("storage", applyBlind);
+window.addEventListener("pageshow", (event) => event.persisted && applyBlind());
+document.addEventListener("visibilitychange", () => !document.hidden && applyBlind());
 
 function chartCsv() {
   const r = chartState.result;
@@ -1196,7 +1723,7 @@ function chartCsv() {
     "chart_scale", "chart_reference", "set_point", "calibration_reproduces_saved_analysis",
   ];
   const charted = { residual: "residual", process: "(prediction - set point) / process SD", none: "none" }[r.mode];
-  const scaleWord = { residual: "cross-validated residual SD", process: "process SD (given)", none: "" }[r.mode];
+  const scaleWord = { residual: r.calibration.residualSource === "fit" ? "fit residual SD (no cross-validation)" : "cross-validated residual SD", process: "process SD (given)", none: "" }[r.mode];
   const scale = r.mode === "residual" ? c.referenceScale : r.mode === "process" ? r.processSd : null;
   const lines = [header.join(",")];
   const at = (array, i) => (array ? array[i] : null);
@@ -1206,7 +1733,7 @@ function chartCsv() {
         i + 1, csvCell(id), num(r.predictions[i]), num(r.references[i]), num(r.values[i]), csvCell(charted),
         num(at(c?.ewma, i)), num(at(c?.lowerLimit, i)), num(at(c?.upperLimit, i)), c ? flag(c.ewmaAlarm[i]) : "",
         num(at(c?.cusumPositive, i)), num(at(c?.cusumNegative, i)), c ? num(c.options.decisionInterval) : "", c ? flag(c.cusumAlarm[i]) : "",
-        num(d.t2[i]), num(L.t2), d.t2Ratio[i] === null ? "" : flag(d.t2Ratio[i] > 1), num(d.q[i]), num(L.q), d.qRatio[i] === null ? "" : flag(d.qRatio[i] > 1),
+        num(d.t2[i]), num(L.t2), d.t2Ratio[i] === null ? "" : flag(r.checks.flags.t2[i]), num(d.q[i]), num(L.q), d.qRatio[i] === null ? "" : flag(r.checks.flags.q[i]),
         num(scale), csvCell(scaleWord), num(r.setPoint), flag(reproduces(r.calibration)),
       ].join(","),
     );
@@ -1230,6 +1757,8 @@ function chartCode() {
   const seqSummary = chartState.seqSummary;
   const seqOrder = !seqSummary ? "none" : seqSummary.csv || seqSummary.example ? "none" : $("seq-order").value === "time" && seqSummary.timed ? "time" : "name";
   const seq = seqSummary ? sourceCode(seqSummary.plan, "sequence", seqOrder) : null;
+  const hiddenHere = Boolean(seqSummary?.references) && ($("seq-blind").checked || sequenceHidden() || chartState.result?.blind === true);
+  const crossValidated = s.cvMethod !== "none";
   const job = chartJob();
   const excluded = s.excluded ?? [];
   const chartOptions = `{ lambda: ${job.lambda}, limitMultiplier: ${job.limitMultiplier}, allowance: ${job.allowance}, decisionInterval: ${job.decisionInterval} }`;
@@ -1245,18 +1774,19 @@ function chartCode() {
       ? `const excluded = [${excluded.map(codeString).join(", ")}];\nconst cal = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
       : `const cal = data.role("calibration");`,
     `const template = pw.pipeline(${[...calls.map(callCode), model].join(", ")});`,
-    `const cv = await pw.crossValidate(template, cal, ${cv});`,
+    ...(crossValidated ? [`const cv = await pw.crossValidate(template, cal, ${cv});`] : []),
     `const fitted = await template.fit(cal);`,
-    `print(\`RMSECV \${cv.rmse.toFixed(4)}\`);`,
+    ...(crossValidated ? [`print(\`RMSECV \${cv.rmse.toFixed(4)}\`);`] : []),
   ];
   if (seq) {
-    const withRefs = seqSummary.references > 0;
+    const withRefs = seqSummary.references > 0 && !hiddenHere;
+    if (hiddenHere) lines.push(`// (Blind: the new spectra's references are not used.)`);
     const process = !withRefs && Number.isFinite(job.setPoint) && job.processSd > 0;
     lines.push(`// 2) The sequence, in acquisition order, on the calibration's window.`, ...seq.lines, `const seq = sequence.window(${s.from}, ${s.to});`, `const predicted = Array.from((await fitted.predict(seq)).values);`);
     if (withRefs) {
       lines.push(
-        `// Reference distribution: the cross-validated residuals of the calibration rows.`,
-        `const reference = Array.from(cv.predictions.values, (p, i) => p - cal.y[i]);`,
+        `// Reference distribution: the ${crossValidated ? "cross-validated" : "fit's own"} residuals of the calibration rows.`,
+        `const reference = Array.from(${crossValidated ? "cv.predictions" : "(await fitted.predict(cal))"}.values, (p, i) => p - cal.y[i]);`,
         `const chart = pw.residualControlChart(${chartOptions}).fit(reference, { target: 0 });`,
         `const charted = predicted.map((p, i) => (Number.isFinite(seq.y[i]) ? p - seq.y[i] : null)); // residuals`,
       );
@@ -1281,6 +1811,21 @@ function chartCode() {
       `// T² (F limit for new samples) and Q (Jackson-Mudholkar, from the calibration's in-sample residuals) of the new spectra.`,
       `const d = await fitted.diagnostics(seq, { confidence: ${job.confidence} });`,
       `print(\`T² limit \${d.limits.t2.toFixed(3)}, Q limit \${d.limits.q.toExponential(3)}; beyond: \${d.rows.filter((r) => r.beyond).map((r) => r.id).join(", ") || "none"}\`);`,
+      `// 3) Which predictions to trust: each new row with the checks it fails.`,
+      `const range = [Math.min(...cal.y), Math.max(...cal.y)];`,
+      `const flagged = d.rows.map((row, i) => [seq.ids[i], [`,
+      `  row.t2 > d.limits.t2 && "T²", row.q > d.limits.q && "Q", (predicted[i] < range[0] || predicted[i] > range[1]) && "range",${job.flagChart !== "none" && (withRefs || process) ? ` out.${job.flagChart}Alarm[i][0] && "${job.flagChart.toUpperCase()} alarm",` : ""}`,
+      `].filter(Boolean)]).filter(([, checks]) => checks.length);`,
+      `print(\`flagged \${flagged.length} of \${seq.rows}: \${flagged.map(([id, checks]) => \`\${id} (\${checks.join(", ")})\`).join("; ") || "none"}\`);`,
+      ...(withRefs
+        ? [
+            `const known = [...seq.ids.keys()].filter((i) => Number.isFinite(seq.y[i]));`,
+            `if (known.length >= 2) {`,
+            `  const [s] = (await pw.regressionStatistics(known.map((i) => seq.y[i]), known.map((i) => predicted[i]))).summary;`,
+            `  print(\`RMSEP \${s.rmse.toFixed(4)}, bias \${s.bias.toFixed(4)}, SEP \${s.sep.toFixed(4)}, R² \${s.r2.toFixed(4)}, RPDP (SD/RMSE) \${s.rpd.toFixed(4)}\`);`,
+            `}`,
+          ]
+        : []),
     );
   } else lines.push(`// 2) Open a sequence to chart it.`);
   setCode("chart-code", lines.join("\n"));
@@ -1330,7 +1875,7 @@ $("seq-files").addEventListener("change", (event) => {
 });
 $("seq-example-drift").addEventListener("click", () => openSequence({ example: "drift" }));
 $("seq-example-band").addEventListener("click", () => openSequence({ example: "band" }));
-for (const id of ["seq-order", "chart-lambda", "chart-limit", "chart-k", "chart-h", "chart-confidence", "chart-setpoint", "chart-sd"]) $(id).addEventListener("change", chartCode);
+for (const id of ["seq-order", "chart-lambda", "chart-limit", "chart-k", "chart-h", "chart-confidence", "chart-setpoint", "chart-sd", "chart-flag"]) $(id).addEventListener("change", chartCode);
 $("chart-run").addEventListener("click", runChart);
 $("chart-stop").addEventListener("click", () => runners.chart.stop());
 $("chart-download").addEventListener("click", () => {

@@ -29,6 +29,23 @@
 .mon-files .hint { flex: 1 1 260px; }
 #blend-table td, #blend-table th { padding-right: 18px; }
 .mon-details .table-scroll { max-height: 320px; overflow: auto; }
+.key.wash { background: var(--wash); border: 1px dashed var(--ink-2); }
+.predict-summary, .predict-plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 8px 20px; }
+.predict-summary > *, .predict-plots > * { min-width: 0; }
+.predict-plots .chart { height: 260px; margin-top: 4px; }
+#predict-accuracy { margin-top: 2px; }
+.predict-summary + .row { margin: 8px 0; }
+#predict-accuracy strong { white-space: nowrap; }
+.predict-table { max-height: 440px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--grid); border-radius: 8px; padding: 0 10px; }
+.predict-table table { width: 100%; }
+.predict-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; padding: 8px 12px 8px 0; }
+.predict-table td { padding: 0 12px 0 0; border-bottom: 1px solid var(--grid); cursor: pointer; }
+.predict-table td.reason, .predict-table th.reason { text-align: left; white-space: normal; min-width: 200px; padding-right: 0; }
+.predict-table td.id, .predict-table th.id { text-align: left; }
+.predict-table td.id button { height: 44px; min-width: 64px; max-width: 180px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; }
+.predict-table tr.flagged td.reason { color: var(--critical); font-weight: 600; }
+.predict-table tr.selected td { background: var(--wash); }
+.predict-table td.empty { white-space: normal; text-align: left; padding: 12px 0; cursor: default; }
 .code-status, .hint { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .mon-controls { gap: 6px 10px; }

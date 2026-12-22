@@ -3258,9 +3258,9 @@ calls (run it in the workbench's script cell with the same files attached),
 a table of the values behind its charts, and a CSV export (one header line,
 numbers at full precision, flags `1`/`0`, ids escaped as in *Export*). Text
 from files (ids, file names, response names and units, MRSpectra labels,
-study names, messages) is only ever shown as text, never as HTML. Blind
-mode does not apply (there is no test set) and the view says so; nothing
-here enters the blind-mode or curation logs.
+study names, messages) is only ever shown as text, never as HTML. The
+workbench's blind mode holds here too (below); nothing here enters the
+blind-mode or curation logs.
 
 - **Blend end point.** Scans from one CSV (one spectrum per row, in
   acquisition order) or instrument files (JCAMP-DX, SPC, OPUS, MRSpectra),
@@ -3281,12 +3281,12 @@ here enters the blind-mode or curation logs.
   most once per frame), then compares it with `movingBlockSD` on the whole
   run and says whether every block and the end point agree. The example
   (the recipe's simulated blend) ends at scan 21.
-- **Prediction control chart.** The calibration is the bundled beer study or
+- **Predict new spectra, and control charts.** The calibration is the bundled beer study or
   spectra with references fitted with simple settings (preprocessing, the
   window, which opened spectra set to their whole axis and which is never
   narrower than 10 variables, PLS or PCR, a number of components or the
-  lowest RMSECV of 1–10, venetian, contiguous or leave-one-out
-  cross-validation; calibration rows only), or a file from *Save analysis*:
+  lowest RMSECV of 1–10, venetian, contiguous, k-fold or leave-one-out
+  cross-validation, or none; calibration rows only), or a file from *Save analysis*:
   its settings (window, preprocessing, model and components, folds,
   excluded samples and variable ranges; excluded ids not in the study are
   named as ignored) are fitted again on its study (beer, or the same spectra
@@ -3296,7 +3296,48 @@ here enters the blind-mode or curation logs.
   reproduce the file is flagged on the calibration, on the chart and in the
   chart's CSV. The sequence (a CSV, or instrument files with an optional
   reference table) is predicted on the calibration's window and axis (never
-  resampled).
+  resampled; axis units that differ are refused).
+  - **Which predictions to trust** (`patworks.app.Predict`). Each new row is
+    flagged when T² is above the new-row limit, Q above its limit, or the
+    prediction outside the range of the calibration's reference values; a
+    select adds the alarms of the EWMA or the CUSUM. The reason is written
+    as PATworks writes it (`T² 14.6 > 11.7; Q 0.136 > 0.097`). A check that
+    cannot run says so and flags nothing. The predictions over the
+    calibration range, T² against Q with the calibration rows and both
+    limits (log axes when every value is above 0), and a table of every row
+    share one mark: tap a point or a row, or *Next flagged* (key F; Esc
+    clears it), which goes round.
+  - With two or more references, RMSEP, bias, SEP, R², N, the references' SD
+    and RPDP (that SD divided by RMSEP), from `regressionStatistics`.
+  - *Download predictions and flags*: per row the prediction, reference,
+    residual, T² and Q with their limits, the range, one flag per check
+    (empty when it did not run), the reason, the order, and the row in the
+    file. *Download accuracy*: the statistics in one row.
+  - Order: a CSV column headed time, date, order, sequence, acquired or
+    timestamp (a unit may follow) is taken as the order, and any other
+    column can be chosen; it is then not read as the references. Values are
+    finite numbers, or ISO dates or date-times (no zone means UTC) drawn in
+    hours from the first; a missing one is refused, naming its line. Rows
+    are listed, charted and exported in that order, ties in file order.
+    Instrument files keep their order by acquisition time or name.
+  - Without cross-validation the charts are referenced on the fit's own
+    residuals, which are narrower, so they alarm sooner; the page, the chart
+    and its CSV say so. A number of components must then be given.
+  - **Blind.** References that the workbench hides stay hidden here: those of
+    a study whose test set is blind, recognised by the same file (SHA-256),
+    or because one of the new spectra equals, value for value, a spectrum of
+    the calibration's study or of beer. *Keep the references hidden* does it
+    for any file. The references are then dropped inside the worker, for the
+    whole sequence, so no residual, statistic, EWMA, CUSUM or code made from
+    them exists in the page or its files (`references_hidden` is 1); T², Q,
+    the range and charts on your own set point remain. Charts already shown
+    go as soon as the study becomes blind, also from another tab. A file
+    whose workbench split is blind is refused as a calibration (its test
+    rows are among the file's calibration rows), as is one holding beer's
+    hidden test spectra, and while blind only a
+    column named as an order can order the rows. The states are read from
+    this browser's workbench records; a copy of the spectra changed in any
+    digit is not recognised, so tick the box for those.
   - With references, the residuals (prediction − reference) are charted:
     EWMA and two-sided CUSUM (`residualControlChart`) referenced on the
     cross-validated residuals of the calibration rows (target 0, their SD as
@@ -3343,7 +3384,10 @@ filter and the alignment of offline samples to scans are not in the view
 script cell. `tools/check_monitor_page.mjs` checks the view in Chromium:
 every number against the API on the same data (moving-block SD with and
 without preprocessing, times, units, ties and gaps, the chart, T² and Q, the
-batch monitor), stream against batch, the alarms at the expected checks, a
+batch monitor), the predictions of PATworks' own test case against its
+expectations and an independent reference (flags, reasons, limits, accuracy,
+chart alarms in row and time order), blind mode in one browser with the
+workbench (no hidden value in the text, result, code or files), stream against batch, the alarms at the expected checks, a
 saved analysis written by the workbench in the same run (of beer, and of a
 CSV study, and crafted ones), Stop while the engine loads, files opened in
 quick succession, a failed engine load and recovery, HTML in every kind of
@@ -6207,6 +6251,14 @@ identifiers. Indices and fold numbers are 0-based.
     PATworks' `FeatureSchema` raises `patworks:io:FeatureAxis` and also
     checks units; there is no `Metadata` option. Preprocessing is the
     port's steps (no GLSW; no stochastic steps, so no `StochasticPrefix`).
+  - The monitoring view's predictions (`patworks.app.Predict`): rows are
+    listed in the order they are charted, with their row in the file, where
+    PATworks keeps the table in row order; the order comes from the
+    spectra's CSV or the files' time stamps, not from a reference table; the
+    axis must be equal, where PATworks allows 1e-9; blind mode, the box for
+    it, and refusing an order column that could be the references are the
+    port's. One response; the window's `Model=`, `Results` and figure export
+    are the generated code and the CSV files.
   - The Kalman filter's singularity test uses the exact 1-norm reciprocal
     condition number of the innovation covariance (from its inverse), where
     MATLAB's `rcond` estimates it; they can differ only for a covariance
@@ -7034,6 +7086,12 @@ identifiers. Indices and fold numbers are 0-based.
   with cohorts, batches, NaN pairs, specimens and bootstrap intervals; and
   the metrics in rational arithmetic (`fractions`) at extreme units and
   offsets.
+- `crates/patworks-core/tests/fixtures/predict_patworks.json` is transcribed
+  by `tools/extract_predict_fixtures.py` from `AppPredictTest` and
+  `Predict.m` (the case, what its checks must find, tolerances), quoting the
+  MATLAB lines; `predict_reference.json` is written by
+  `tools/make_predict_reference.py`, the same case from definitions in NumPy
+  and SciPy. Read by `tools/check_monitor_page.mjs`.
 - `crates/patworks-core/tests/fixtures/transfer_patworks.json` is copied by
   `tools/extract_transfer_fixtures.py`: every `adaptation_*` case of
   `upstream_reference.json` for DS, PDS, SST, `XAxisInterpolator` and the

@@ -1,0 +1,146 @@
+{
+ "_comment": "Transcribed by tools/extract_predict_fixtures.py from PATworks' AppPredictTest and Predict.m; see its docstring.",
+ "case": {
+  "source": {
+   "file": "tests/AppPredictTest.m",
+   "lines": [
+    328,
+    331,
+    332,
+    333,
+    335,
+    338
+   ],
+   "matlab": [
+    "patworks.regression.PLS(NumComponents=4)}), cal);",
+    "bump = 0.3 * exp(-((cal.Axis - 1200) / 15) .^ 2);",
+    "perturbed = test.X(1, :) + bump;",
+    "extrapolated = cal.X(high, :) + 1.5 * (cal.X(high, :) - cal.X(low, :));",
+    "ids = [string(test.SampleID); \"perturbed\"; \"extrapolated\"];",
+    "reference = [test.Y(:, 1); NaN; NaN];"
+   ]
+  },
+  "components": 4,
+  "band": {
+   "height": 0.3,
+   "centre": 1200.0,
+   "width": 15.0
+  },
+  "extrapolation": 1.5,
+  "ids": [
+   "perturbed",
+   "extrapolated"
+  ]
+ },
+ "expected": {
+  "source": {
+   "file": "tests/AppPredictTest.m",
+   "lines": [
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    39,
+    82
+   ],
+   "matlab": [
+    "testCase.verifyTrue(r.Flags.Q(perturbed));",
+    "testCase.verifySubstring(p.Reason(perturbed), \"Q \");",
+    "testCase.verifyTrue(r.Flags.Range(extrapolated));",
+    "testCase.verifyGreaterThan(p.Predicted(extrapolated), max(cal.Y));",
+    "testCase.verifySubstring(p.Reason(extrapolated), \"outside the calibration range\");",
+    "testCase.verifyEqual(p.Flagged, r.Flags.T2 | r.Flags.Q | r.Flags.Range | r.Flags.Chart);",
+    "testCase.verifyEqual(p.Reason == \"\", ~p.Flagged);",
+    "testCase.verifyEqual(r.Limits.YRange, [min(cal.Y) max(cal.Y)]);",
+    "testCase.verifyEqual(app.Views.Influence.NumPoints, cal.NumSamples + n);"
+   ]
+  },
+  "qFlag": "perturbed",
+  "qReason": "Q ",
+  "rangeFlag": "extrapolated",
+  "rangeReason": "outside the calibration range"
+ },
+ "tolerances": {
+  "source": {
+   "file": "tests/AppPredictTest.m",
+   "lines": [
+    28,
+    35,
+    37,
+    59,
+    69
+   ],
+   "matlab": [
+    "testCase.verifyEqual(p.Predicted, predict(fitted, newData), AbsTol=1e-12);",
+    "testCase.verifyEqual(p.T2, T.T2(cal.NumSamples + 1:end), RelTol=1e-10);",
+    "testCase.verifyEqual(r.Limits.T2, L.T2PredictionLimit, RelTol=1e-12);",
+    "testCase.verifyEqual(r.Statistics.RMSE, summary.Summary.RMSE, RelTol=1e-12);",
+    "testCase.verifyEqual(r.Statistics.RPD, rpdp, RelTol=1e-10);"
+   ]
+  },
+  "predicted": 1e-12,
+  "t2q": 1e-10,
+  "limits": 1e-12,
+  "statistics": 1e-12,
+  "rpd": 1e-10
+ },
+ "chart": {
+  "source": {
+   "file": "tests/AppPredictTest.m",
+   "lines": [
+    105,
+    127,
+    140,
+    141,
+    142
+   ],
+   "matlab": [
+    "chart = fit(patworks.monitoring.ResidualControlChart(), cv.OutOfFoldPredictions(:, 1) - cal.Y(:, 1), Target=0);",
+    "times = datetime(2026, 12, 1) + hours(newData.NumSamples:-1:1).';",
+    "chart = fit(patworks.monitoring.ResidualControlChart(), predict(fitted, cal) - cal.Y, Target=0);",
+    "expected = update(chart, flipud(predict(fitted, newData) - reference));",
+    "testCase.verifyEqual(r.Flags.Chart, flipud(expected.EWMAAlarm));"
+   ]
+  },
+  "timesFrom": "2026-12-01",
+  "hours": "numSamples:-1:1",
+  "folds": 5
+ },
+ "rules": {
+  "source": {
+   "file": "+patworks/+app/Predict.m",
+   "lines": [
+    467,
+    479,
+    480,
+    513,
+    514,
+    962,
+    963,
+    1112,
+    933,
+    333,
+    338,
+    340
+   ],
+   "matlab": [
+    "outside = predicted < yRange(1) | predicted > yRange(2);",
+    "limitT2 = modelLimits.T2PredictionLimit;",
+    "limitQ = modelLimits.QCritical;",
+    "t2Flag = t2 > limitT2;",
+    "qFlag = q > limitQ;",
+    "obj.OrderX = hours(values - min(values));",
+    "obj.OrderLabel = \"Time (h from the first sample)\";",
+    "if nnz(known) >= 2",
+    "name = \"Time\";",
+    "rows = find(computed.Flags.Flagged);",
+    "next = rows(find(rows > obj.Highlighted, 1));",
+    "next = rows(1);"
+   ]
+  }
+ },
+ "patworksCommit": "432f9a3"
+}

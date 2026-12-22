@@ -483,6 +483,71 @@ export function readSpectraCsv(text, options = {}) {
   };
 }
 
+// The order (or time) of the rows of a spectra file: a column beside the
+// spectrum that says when each row was measured (the Order= of
+// patworks.app.Predict). A Dataset keeps no such column, so it is read on its
+// own; pass its header to fromCSV as { classes } (or name the { response })
+// so that it is not taken for the references.
+const ORDER_NAMES = /^(time|timestamp|time stamp|date|datetime|date time|order|sequence|acquired|acquisition time)$/i;
+
+/** Rows of cells and the columns that could hold references or an order: every named one that is not the spectrum, id, role, group or class. */
+function sideColumns(text, delimiter = detectDelimiter(text)) {
+  const rows = splitCsv(text, delimiter);
+  const header = (rows[0]?.cells ?? []).map((h) => h.trim());
+  const columns = header.flatMap((name, j) => {
+    const lower = name.toLowerCase();
+    if (name === "" || looksNumeric(name) || ID_NAMES.has(lower) || lower === "role" || GROUP_NAMES.has(lower) || CLASS_NAMES.has(lower)) return [];
+    return [{ index: j, header: name, ordering: ORDER_NAMES.test(nameAndUnit(name).name) }];
+  });
+  return { rows, delimiter, columns };
+}
+
+/** The columns of a spectra file (one row per spectrum) that could be its order: [{ header, ordering }], `ordering` when the name says so (time, date, order, ...). */
+export function orderColumns(text) {
+  return sideColumns(text).columns.map(({ header, ordering }) => ({ header, ordering }));
+}
+
+// An ISO 8601 date, or date and time, with seconds, decimals and a zone optional.
+const ISO_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2}(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
+function isoTime(text) {
+  const m = ISO_TIME.exec(text);
+  if (!m) return NaN;
+  const zone = m[4] ? (/^z$/i.test(m[4]) ? "Z" : m[4].replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2")) : "Z";
+  const at = Date.parse(`${m[1]}T${m[2] ?? "00:00"}${(m[3] ?? ":00").replace(",", ".")}${zone}`);
+  // Date.parse takes 2026-02-30 as 2 March: a date that does not exist is no date.
+  const day = Date.parse(`${m[1]}T00:00:00Z`);
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === m[1] ? at : NaN;
+}
+
+/**
+ * The order column headed `name`: { header, kind, values, text }. All cells
+ * are finite numbers (kind "number") or ISO 8601 dates or date-times (kind
+ * "time", values in ms; without a zone read as UTC); a missing or other cell
+ * is INVALID_ORDER, naming its line.
+ */
+export function readOrderColumn(text, name) {
+  const { rows, delimiter, columns } = sideColumns(text);
+  const matches = columns.filter((c) => c.header === name);
+  if (matches.length !== 1) throw new CsvError("UNKNOWN_COLUMN", matches.length ? `Several columns are called "${name}".` : `No column that could be an order is called "${name}".`);
+  const { index, header } = matches[0];
+  const body = rows.slice(1);
+  const cells = body.map((row) => (row.cells[index] ?? "").trim());
+  const parse = numberParser(delimiter !== "," && cells.some((c) => COMMA_DECIMAL.test(c)) ? "," : ".");
+  const numbers = cells.map((c) => parse(c));
+  const times = cells.map(isoTime);
+  const kind = times.filter(Number.isFinite).length > numbers.filter(Number.isFinite).length ? "time" : "number";
+  const values = kind === "time" ? times : numbers;
+  const bad = values.findIndex((v) => !Number.isFinite(v));
+  if (bad >= 0) {
+    throw new CsvError(
+      "INVALID_ORDER",
+      `Line ${body[bad].line}, column "${header}": ${cells[bad] === "" ? "the order is missing" : `"${cells[bad]}" is not ${kind === "time" ? "a date and time" : "a finite number or a date and time"}`}. An order column holds one finite number, or one date and time as 2026-01-31 14:05:00, per row.`,
+      { line: body[bad].line, column: header },
+    );
+  }
+  return { header, kind, values, text: cells };
+}
+
 // Reference tables: the reference values of spectra read from instrument
 // files (JCAMP-DX, SPC), one row per spectrum, matched by id. Delimiter and
 // decimal mark as above. Headers are compared without regard to case or

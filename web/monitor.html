@@ -28,7 +28,7 @@
 
 <div class="error" id="error" hidden></div>
 
-<p class="mon-note" id="blind-note"><strong>Blind mode does not apply here.</strong> This view has no test set: a sequence is charted with whatever references it carries, and nothing here is logged in the workbench's blind-mode log. A saved analysis is read for its settings and calibration rows only; its test rows are never used.</p>
+<p class="mon-note" id="blind-note"><strong>Blind mode.</strong> New spectra are charted with whatever references they carry, except those of a study whose test set is blind in the workbench: their references stay hidden here, with everything computed from them (residuals, alarms, RMSEP), until you lock the model there. <em>Keep the references hidden</em> under the sequence does the same for any file. Nothing here is logged in the workbench's blind-mode log. A saved analysis is read for its settings and calibration rows; its test rows are only compared with the new spectra, to recognise them.</p>
 
 <main id="monitor">
   <!-- 1. Blend end point -->
@@ -96,8 +96,8 @@
 
   <!-- 2. Prediction control chart -->
   <section class="card mon-card" id="chart-card" aria-labelledby="chart-title">
-    <h2 id="chart-title">Prediction control chart: EWMA, CUSUM, T² and Q</h2>
-    <p class="hint">A calibration predicts each new spectrum of a sequence. With references, the residuals (prediction − reference) are charted by EWMA and CUSUM referenced on the <strong>cross-validated residuals of the calibration rows</strong>: their SD is the scale, as the monitoring recipe does. Without references there is no such reference (see the note under the sequence): EWMA and CUSUM are drawn only on your own set point and process SD. Hotelling T² and Q of each new spectrum against the model's limits flag a change in the spectra even without references.</p>
+    <h2 id="chart-title">Predict new spectra: which predictions to trust, and control charts</h2>
+    <p class="hint">A calibration predicts each new spectrum of a sequence, and each prediction is checked: T² and Q against the model's limits, and the range of the calibration's reference values. A row that fails a check is flagged, with the reason. With references, the residuals (prediction − reference) are charted by EWMA and CUSUM referenced on the <strong>cross-validated residuals of the calibration rows</strong>: their SD is the scale, as the monitoring recipe does. Without references there is no such reference (see the note under the sequence): EWMA and CUSUM are drawn only on your own set point and process SD. Hotelling T² and Q of each new spectrum against the model's limits flag a change in the spectra even without references.</p>
     <p class="hint" id="chart-caveats">The cross-validated residuals can be optimistic, and the charts then alarm more often than their nominal rate: when the number of components was chosen by the lowest RMSECV (auto), and when calibration rows are replicates or neighbours in time that the folds put on both sides of a split (venetian blinds do). The Q limit comes from the calibration's own (in-sample) residuals, which are smaller than a new spectrum's, so more new spectra of an unchanged process exceed it than 1 − confidence (on beer, 5 of the 20 test beers at 95 %).</p>
     <fieldset class="mon-step">
       <legend>1. Calibration</legend>
@@ -124,7 +124,7 @@
         <label class="mon-field" for="cal-to">to <input type="number" id="cal-to" step="any" value="2250" inputmode="decimal"></label>
         <label class="mon-field" for="cal-model">Model <select id="cal-model"><option value="pls" selected>PLS</option><option value="pcr">PCR</option></select></label>
         <label class="mon-field" for="cal-lv">Components <select id="cal-lv"></select></label>
-        <label class="mon-field" for="cal-cv">Cross-validation <select id="cal-cv"><option value="venetian" selected>venetian blinds</option><option value="contiguous">contiguous blocks</option><option value="loo">leave-one-out</option></select></label>
+        <label class="mon-field" for="cal-cv">Cross-validation <select id="cal-cv"><option value="venetian" selected>venetian blinds</option><option value="contiguous">contiguous blocks</option><option value="loo">leave-one-out</option><option value="none">none (use the fit residuals)</option></select></label>
         <label class="mon-field" for="cal-folds">Folds <input type="number" id="cal-folds" min="2" max="20" step="1" value="5" inputmode="numeric"></label>
       </div>
       <p class="code-status" id="cal-source-status" aria-live="polite"></p>
@@ -139,10 +139,16 @@
         <button type="button" id="seq-example-drift">Example: test beers, then a +1.5 % Plato drift</button>
         <button type="button" id="seq-example-band">Example: a band appears (no references)</button>
       </div>
-      <p class="hint" id="seq-files-hint">One CSV (one spectrum per row in acquisition order; a value column gives references), or instrument files with an optional reference table, on the calibration's axis.</p>
+      <p class="hint" id="seq-files-hint">One CSV (one spectrum per row in acquisition order; a value column gives references, and a column headed time, date or order the order), or instrument files with an optional reference table, on the calibration's axis.</p>
       <p class="code-status" id="seq-source" aria-live="polite">No sequence opened.</p>
       <div class="mon-controls">
         <label class="mon-field" for="seq-order">Order <select id="seq-order"><option value="time">by acquisition time</option><option value="name">by file name</option></select></label>
+        <label class="mon-field" for="seq-column" id="seq-column-field" hidden>Order column <select id="seq-column"></select></label>
+        <label class="check mon-check" for="seq-blind"><input type="checkbox" id="seq-blind"> Keep the references hidden (blind)</label>
+        <span class="mon-field" id="seq-blind-note"></span>
+      </div>
+      <div class="mon-controls">
+        <label class="mon-field" for="chart-flag">Also flag a row on <select id="chart-flag"><option value="none" selected>no chart alarm</option><option value="ewma">an EWMA alarm</option><option value="cusum">a CUSUM alarm</option></select></label>
         <label class="mon-field" for="chart-lambda">EWMA λ <input type="number" id="chart-lambda" min="0" max="1" step="any" value="0.2" inputmode="decimal"></label>
         <label class="mon-field" for="chart-limit">Limit (SDs of EWMA) <input type="number" id="chart-limit" min="0" step="any" value="3" inputmode="decimal"></label>
         <label class="mon-field" for="chart-k">CUSUM k <input type="number" id="chart-k" min="0" step="any" value="0.5" inputmode="decimal"></label>
@@ -162,10 +168,36 @@
     <p class="code-status" id="chart-status" aria-live="polite"></p>
     <div id="chart-result" hidden>
       <p class="mon-text" id="chart-text" aria-live="polite"></p>
+      <h3 class="mon-sub" id="predict-title">Which predictions to trust</h3>
+      <div class="predict-summary">
+        <ul class="mon-limits" id="predict-checks"></ul>
+        <div>
+          <p class="mon-text" id="predict-accuracy"></p>
+          <p class="hint" id="predict-accuracy-note">RMSEP, bias, SEP and R² of the new rows with a reference; RPDP is the SD of their references divided by RMSEP.</p>
+        </div>
+      </div>
+      <div class="row mon-actions">
+        <button type="button" id="predict-next">Next flagged</button>
+        <button type="button" id="predict-clear" disabled>Clear the mark</button>
+        <label class="check mon-check" for="predict-only"><input type="checkbox" id="predict-only"> Flagged rows only</label>
+      </div>
+      <p class="mon-text mon-readout" id="predict-mark" aria-live="polite"></p>
+      <div class="predict-plots">
+        <div>
+          <h3 class="mon-sub" id="chart-pred-title">Predictions</h3>
+          <div class="legend"><span><i class="key line key-1"></i>Prediction</span><span><i class="key dot critical"></i>Flagged</span><span id="chart-range-key"><i class="key wash"></i>Calibration range</span><span id="chart-ref-key"><i class="key dot key-3"></i>Reference</span><span id="chart-target-key"><i class="key dash ink"></i>Target</span></div>
+          <canvas id="chart-pred" class="chart short" role="img" aria-label="Predictions of the new spectra in order, with the calibration range and the flagged rows"></canvas>
+        </div>
+        <div>
+          <h3 class="mon-sub">T² against Q</h3>
+          <div class="legend"><span><i class="key dot hollow"></i>Calibration</span><span><i class="key dot key-1"></i>New</span><span><i class="key dot critical"></i>New, flagged</span><span><i class="key dash ink"></i>Limits</span></div>
+          <canvas id="predict-influence" class="chart short" role="img" aria-label="Q residual against Hotelling T squared of the calibration rows and the new spectra, with both limits"></canvas>
+        </div>
+      </div>
+      <div class="table-scroll predict-table" tabindex="0" role="region" aria-label="Every new spectrum with its prediction, checks and reason"><table id="predict-table"></table></div>
+      <p class="row export"><button type="button" id="predict-download">Download predictions and flags (CSV)</button><button type="button" id="predict-stats-download">Download accuracy (CSV)</button></p>
+      <h3 class="mon-sub">Control charts</h3>
       <ul class="mon-limits" id="chart-limits"></ul>
-      <h3 class="mon-sub" id="chart-pred-title">Predictions</h3>
-      <div class="legend"><span><i class="key line key-1"></i>Prediction</span><span id="chart-ref-key"><i class="key dot key-3"></i>Reference</span><span id="chart-target-key"><i class="key dash ink"></i>Target</span></div>
-      <canvas id="chart-pred" class="chart short" role="img" aria-label="Predictions of the sequence, check by check"></canvas>
       <p class="mon-text" id="chart-nochart" hidden></p>
       <div id="chart-ewma-cusum">
       <h3 class="mon-sub" id="chart-ewma-title">EWMA</h3>
