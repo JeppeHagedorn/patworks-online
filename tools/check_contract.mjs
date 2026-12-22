@@ -16,10 +16,17 @@
 // 2. Consistent. No route scores a pipeline that fit() refuses, and no route
 //    that refits runs a step that holds a fitted model (VIPSelector,
 //    SRSelector: its selection saw the held-out rows).
-// 3. The same as before. tools/fixtures/contract_golden.json holds, per cell,
+// 3. Declared. web/contract.js says what every step learns and needs, and which
+//    route takes it. Complete: every step of the engine and every model has an
+//    entry, and every exported function that refits is a route. True: the facts
+//    the engine writes about its own steps (step_facts.json, from a Rust test)
+//    equal the declaration, and each flag holds in what a fitted step does.
+//    Every cell: it runs, or it is refused with the declared code, id and words.
+// 4. The same as before. tools/fixtures/contract_golden.json holds, per cell,
 //    a hash of the numbers the route returns (of a cross-validation also its
 //    warnings and the names of the held-out groups), or "!" and the key of the
 //    refusal (code, PATworks id, message). A cell that differs fails.
+//
 //
 // The golden file is a tool for the step-by-step rewrite of the pipeline
 // contract, not a permanent law. A change that means to alter cells re-records
@@ -36,6 +43,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import * as contract from "../web/contract.js";
 import * as pw from "../web/patworks.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -310,6 +318,18 @@ const REPRESENTATIVES = [
 /** Folds that hold out rows of every group, so that OPLEC and GroupCenter(within) can run. */
 const rowFolds = data.y.map((_, i) => 1 + (i % 3));
 
+/** Exported functions that fit something and are no route of the contract, by the reason. */
+const NOT_ROUTES = [
+  ["it names the options of steps and fits nothing", ["resolveSteps"]],
+  ["it runs one FoldPLSSelector, which it makes itself", ["plsSelectionWorkflow"]],
+  ["it fits an object of its own, not a pipeline or its steps", ["refitTransfer", "checkMetadataFunction"]],
+];
+/** Cells whose declared refusal the code does not give yet. */
+const PENDING = new Set([
+  ...["GroupCenter(within)", "GroupCenter(centroid)", "FittedImputer"].flatMap((step) => [`${step}, influenceRefit`, `${step}, batchMonitor`]),
+  ...["plsdaPathSearch", "plsdaPathSearch(refit: false)", "plsdaPathSearch(second candidate)", "screenPLS", "multiBlock"].map((route) => `Augment, ${route}`),
+]);
+
 // ------------------------------------------------------------ the timings
 
 if (flags.includes("--time")) {
@@ -480,14 +500,207 @@ check(`${REPRESENTATIVES.length ** 2} pairs of steps before pls(): bit for bit i
 check("no route scores a pipeline that fit() refuses", !unfit.length, `${unfit.length}: ${unfit.slice(0, 20).join("\n         ")}`);
 check("no route that refits runs VIPSelector or SRSelector, which hold a fitted model", !leaking.length, `${leaking.length}: ${leaking.slice(0, 20).join("\n         ")}`);
 
-// ------------------------------------------------------------ 3. the same as before
+// ------------------------------------------------------------ 3. as declared (web/contract.js)
+
+const facts = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/step_facts.json", "utf8"));
+const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n         ")}`;
+const say = (token, table) => (token === undefined ? "no such cell" : token.startsWith("!") ? `refused, ${table[token.slice(1)]?.code}: ${table[token.slice(1)]?.message.slice(0, 150)}` : `ran, ${token}`);
+const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+
+console.log("\nThe declaration (web/contract.js)\n");
+{
+  const steps = Object.keys(contract.STEPS);
+  const missing = facts.names.filter((name) => !steps.includes(name)).concat(steps.filter((name) => !facts.names.includes(name)));
+  check(`every step of the engine has an entry in STEPS, and no other (${steps.length})`, !missing.length, missing.join(", "));
+  const tried = Object.values(STEPS).filter(Boolean).map((make) => contract.canonicalStep(make()).op);
+  check("every step is tried here", steps.every((name) => tried.includes(name)), steps.filter((name) => !tried.includes(name)).join(", "));
+  const models = Object.values(MODELS).filter(Boolean).map((make) => make().op);
+  check("every model has an entry in MODELS, and every entry is tried here", same(new Set([...models, "PredictionEnsemble"]), Object.keys(contract.MODELS)));
+  check("the models named in messages are those", contract.PIPELINE_MODELS.split(/, | or /).length === new Set(models).size && contract.REGRESSION_MODELS.split(/, | or /).length === Object.values(contract.MODELS).filter((m) => m.kind === "regression").length);
+  // An exported function that fits steps or templates names its route, or one of these reasons not to.
+  const notRoutes = NOT_ROUTES.flatMap(([, names]) => names);
+  const fitting = Object.entries(pw).filter(([, f]) => typeof f === "function" && /\bresolvePlan\(|\btemplate\.fit\(|\b(fitPreprocessing|fitChain|engineSteps|crossValidate|gridSearch)\(/.test(String(f))).map(([name]) => name);
+  const unknown = fitting.filter((name) => !Object.hasOwn(contract.ROUTES, name) && !notRoutes.includes(name));
+  check(`every exported function that fits steps or pipelines is in ROUTES or has a reason not to be (${fitting.length})`, !unknown.length, unknown.join(", "));
+  const gone = notRoutes.filter((name) => !fitting.includes(name));
+  check("no reason is given for a function that does not", !gone.length, gone.join(", "));
+}
+{
+  const wrong = [];
+  for (const { step: { step: op, ...options }, name, item, rowwise, response, missing, holdsFittedModel } of facts.facts) {
+    const d = contract.declared({ op, ...options });
+    const says = { name: d.op, item: d.item, rowwise: d.learns === "none" && !d.mixesRows, response: d.response === "numeric", missing: d.missing === "accepts", holdsFittedModel: d.holdsFittedModel };
+    for (const [key, value] of Object.entries({ name, item, rowwise, response, missing, holdsFittedModel })) if (value !== null && says[key] !== value) wrong.push(`${JSON.stringify({ op, ...options })}: ${key} is ${value} in the engine, ${says[key]} in STEPS`);
+  }
+  check(`STEPS says of every step, option and spelling what the engine says (${facts.facts.length} facts)`, !wrong.length, wrongOnes(wrong));
+}
+{
+  // The flags by behaviour: the output of fixed rows through the step as fitted.
+  const X0 = Array.from(full.X.subarray(0, p));
+  const more = {
+    "MSC(reference)": () => pw.msc({ reference: X0 }), "EMSC(reference)": () => pw.emsc({ reference: X0 }), "PQN(reference)": () => pw.pqn({ reference: X0 }), "FeatureModeScaler(std)": () => pw.featureModeScale({ scaling: "sample-std" }),
+    "PSplineSmoother(gcv,calibration)": () => pw.psplineSmoother({ numKnots: 12, lambda: "gcv", lambdaScope: "calibration" }), "ModifiedSincFilter(samples)": () => pw.modifiedSincFilter({ window: 11, dimension: 1 }), "GLSW(paired)": () => pw.glsw({ mode: "paired", xExternal: external, xReference: external.map((r, i) => r.map((v, j) => v + 0.01 * ((i + j) % 3))) }),
+    "MCUVESelector(groups)": () => pw.mcuveSelector({ numResamples: 20, numComponents: 2, groupField: "GroupLabels" }),
+  };
+  // Rust calls these learned though their output does not move: cautious, never wrong.
+  const CAUTIOUS = ["MSC(reference)", "EMSC(reference)"];
+  // Two sets of rows that hold rows of every group, on which OPLEC can be fitted.
+  const [some, others] = [1, 2].map((fold) => data.y.map((_, i) => i).filter((i) => rowFolds[i] !== fold));
+  const changed = (d, more) => new pw.Dataset({ ...d, ...more });
+  const [A, B] = [full.take(some), full.take(others)];
+  // OPLEC cannot be fitted on responses far from the spectra's.
+  const otherY = (name) => changed(A, { y: Float64Array.from(A.y, (v, i) => v + (name === "OPLEC" ? 0.001 : 0.3) * ((i % 5) - 2)) });
+  const otherGroups = changed(A, { groups: A.groups.map((_, i) => A.groups[(5 * i) % A.rows]) });
+  const another = (name) => (name === "OPLEC" ? otherY(name) : changed(A, { y: Float64Array.from(A.y, (_, i) => A.X[i * p + 30] + 0.05 * ((i % 3) - 1)) }));
+  const noisy = changed(A, { X: A.X.map((v, k) => (k % p < 20 ? 0.2 : 2) * v + 0.02 * Math.sin(7 * Math.floor(k / p) + 3 * (k % p))) });
+  const wrong = [];
+  let count = 0;
+  for (const [name, make] of Object.entries({ ...STEPS, ...more })) {
+    if (name === NONE || name === "Augment") continue;
+    count++;
+    const step = make();
+    const d = contract.declared(step);
+    const say = (what, declared, seen) => declared !== seen && wrong.push(`${name}: ${what} is declared ${declared}, seen ${seen}`);
+    if (d.output === "features") {
+      const [f, g] = [await pw.fitStep(step, A), await pw.fitStep(step, B)];
+      const [a, b] = [await f.transform(full), await g.transform(full)].map((r) => Array.from(r.X ?? r.values));
+      say("learns nothing", d.learns === "none", digest(a) === digest(b));
+      say("the output's columns are new", true, a.length / n !== p);
+      continue;
+    }
+    const fit = (on) => pw.pipeline(make(), pw.pls({ components: 1 })).fit(on);
+    /** The step's output for `rows`, its group codes as the fitted pipeline codes them. */
+    const through = (fitted, rows) => {
+      const h = fitted.preprocessor;
+      const names = h.prepGroupNames;
+      return Array.from(names ? h.transformGrouped(rows.X, rows.rows, Uint32Array.from(rows.groups, (g) => names.indexOf(g))) : h.transform(rows.X, rows.rows));
+    };
+    const onA = await fit(A);
+    const kept = Array.from(onA.keptColumns);
+    const shown = d.missing === "accepts" ? gaps : full;
+    const a = through(onA, shown);
+    /** Whether the step fitted on one of these datasets gives the rows another output than fitted on A. */
+    const moves = async (...sets) => {
+      let moved = false;
+      for (const on of sets) {
+        const fitted = await fit(on);
+        moved ||= digest(through(fitted, shown)) !== digest(a) || digest(Array.from(fitted.keptColumns)) !== digest(kept);
+        fitted.dispose();
+      }
+      return moved;
+    };
+    const learns = await moves(B, ...(name === "OPLEC" ? [] : [noisy]));
+    if (!CAUTIOUS.includes(name)) say("learns from its rows", d.learns !== "none", learns);
+    say("learns from the response", d.learns === "y", await moves(otherY(name), another(name)));
+    say("the response is needed", d.response === "numeric", d.learns === "y");
+    say("mixes the rows it is given", d.mixesRows, d.missing !== "accepts" && digest(a.slice((14 * a.length) / n, (15 * a.length) / n)) !== digest(through(onA, full.take([14]))));
+    say("keeps every column", d.output === "same", kept.length === p);
+    if (d.output === "subset") {
+      const onB = await fit(B);
+      say("keeps the same columns whatever it is fitted on", true, digest(kept) === digest(Array.from(onB.keptColumns)));
+      onB.dispose();
+    }
+    // Groups: other labels of the same rows give another step; at predict, the label of a row counts. (A selector may choose alike by luck.)
+    if (!(d.item === "selector" && d.rows.length)) {
+      const onG = await fit(otherGroups);
+      say("reads the rows' groups at fit", d.rows.length > 0, digest(through(onG, shown)) !== digest(a));
+      onG.dispose();
+    }
+    say("reads the rows' groups at predict", d.rows.some((f) => f.at === "fit+predict"), digest(a) !== digest(through(onA, changed(shown, { groups: Array(shown.rows).fill("g5") }))));
+    const takesGaps = await cell(() => fit(gaps));
+    say("accepts spectra with NaN", d.missing === "accepts", takesGaps.ok);
+    takesGaps.value?.dispose();
+    onA.dispose();
+  }
+  check(`each flag of STEPS holds in what the fitted step does (${count} steps and options)`, !wrong.length, wrongOnes(wrong));
+}
+{
+  // Every cell against the first refusal the table gives for it.
+  const NO_CANDIDATE = { code: "NO_SUCCESSFUL_CANDIDATES", id: "patworks:modelSelection:NoSuccessfulCandidates" };
+  const model = (name) => MODELS[name]();
+  const raw = (steps, name) => (name === "ensemble" ? { members: [{ steps: [...steps, model("pls")] }, { steps: [model("pcr")] }] } : { steps: [...steps, model(name)] });
+  const about = { got: "<got>", k: 0, what: "Member 1 of predictionEnsemble()" };
+  const plan = (t, route) => contract.planOf(t, route, about).refusal;
+  const built = (t) => (t.members ? (t.members.map(built).find(Boolean) ?? thrown(plan({ members: t.members }, "crossValidate(splits)") && plan(t.members[0], "predictionEnsemble"))) : plan(t, "build"));
+  const thrown = (r) => (r?.by === "contract" ? r : null);
+  /** The route of a column of this file. */
+  const NAMES = { fit: "fit", cv: "crossValidate", splits: "crossValidate(splits)", grid: "gridSearch", perm: "permutationTest", conformal: "splitConformal", ensemble: "predictionEnsemble", "ensemble(cvWeighting)": "predictionEnsemble" };
+  const refusalAt = (t, column) => {
+    const early = built(t);
+    if (column === "build") return early;
+    if (column === "nested") return refusalAt(t, "grid") && NO_CANDIDATE;
+    return early ?? plan(t, NAMES[column]);
+  };
+  const viaPls = (steps, route) => built(raw(steps, "pls")) ?? plan(raw(steps, "pls"), route);
+  /** The routes with one model of their own: the refusal of a list of steps. */
+  const FIXED_REFUSAL = {
+    imputedCV: (steps) => viaPls([pw.fittedImputerStep(), ...steps], "crossValidate"),
+    bootstrapPLS: (steps) => viaPls(steps, "bootstrapPLS"),
+    plsPathSearch: (steps) => viaPls(steps, "gridSearch"),
+    plsdaPathSearch: (steps) => plan(steps, "plsdaPathSearch"),
+    // The engine's refusals are a candidate's failure there: recorded, and of a lone candidate the end of the search.
+    "plsdaPathSearch(refit: false)": (steps) => (plan(steps, "plsdaPathSearch")?.by === "engine" ? NO_CANDIDATE : plan(steps, "plsdaPathSearch")),
+    "plsdaPathSearch(second candidate)": (steps) => thrown(plan(steps, "plsdaPathSearch")),
+    screenPLS: (steps) => plan(steps, "screenPLS"),
+    intervalSearch: (steps) => plan(steps, "intervalPLSSearch"),
+    mccvOutlierMap: (steps) => viaPls(steps, "mccvOutlierMap"),
+    influenceRefit: (steps) => viaPls(steps, "fit") ?? viaPls(steps, "deletionRefit"),
+    batchMonitor: (steps) => plan(steps, "batchMonitor"),
+    selectSamples: (steps) => plan(steps, "selectSamples"),
+    preprocess: (steps) => plan(steps, "preprocess"),
+    fitSteps: (steps) => (steps.length ? plan(steps, "fitSteps") : { code: "INVALID_OPTION", id: null }),
+    multiBlock: (steps) => plan(steps, "multiBlockRegressor"),
+  };
+  /** What these data (and the option "Within") do where whole groups are held out: no declaration can know it. */
+  const BY_DATA = { OPLEC: /NonPositivePathLength/, "GroupCenter(within)": /UnseenGroup/ };
+  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS"];
+  const outcome = (token) => (token.startsWith("!") ? refusals[token.slice(1)] : null);
+  const count = { runs: 0, declared: 0, data: 0 };
+  const wrong = [];
+  const compare = (where, token, expected, data) => {
+    const got = outcome(token);
+    if (PENDING.has(where)) return void (got?.code === expected?.code && wrong.push(`${where}: as declared now, so take it out of PENDING`));
+    if (!expected && got && data && data.test(got.message)) return void count.data++;
+    if (!expected && !got) return void count.runs++;
+    // Its own words too, where the table refuses it (a refusal the engine raises may name the fold).
+    const words = expected?.message === undefined || expected.by === "engine" || (got && expected.message.split("<got>").every((part) => got.message.includes(part)));
+    if (expected && got && expected.code === got.code && expected.id === got.id && words) return void count.declared++;
+    wrong.push(`${where}: declared ${expected ? `refused, ${expected.code} ${expected.id}: ${String(expected.message).slice(0, 110)}` : "to run"}\n             ${say(token, refusals)}`);
+  };
+  const steps = (name) => list(name);
+  for (const [row, line] of Object.entries(record.models)) {
+    const [step, name] = row.split(" | ");
+    for (const [column, token] of Object.entries(line)) compare(`${row}, ${column}`, token, refusalAt(raw(steps(step), name), column), HELD_OUT.includes(column) && BY_DATA[step]);
+  }
+  for (const [step, line] of Object.entries(record.routes)) for (const [column, token] of Object.entries(line)) compare(`${step}, ${column}`, token, FIXED_REFUSAL[column](steps(step)), HELD_OUT.includes(column) && BY_DATA[step]);
+  // With gaps: refused with NON_FINITE unless the first step fills them and the route lets them through.
+  for (const [row, line] of Object.entries(record.gaps)) {
+    const [step, name] = row.split(" | ");
+    for (const [column, token] of Object.entries(line)) {
+      const t = raw(steps(step), name);
+      const refusal = refusalAt(t, column);
+      const route = NAMES[column] ?? "gridSearch";
+      const lets = contract.planOf(t, route, about).missing;
+      const gap = { code: "NON_FINITE", id: route === "gridSearch" ? "MATLAB:validators:mustBeFinite" : null };
+      compare(`${row}, ${column} (gaps)`, token, refusal ?? (lets ? null : column === "nested" ? NO_CANDIDATE : gap));
+    }
+  }
+  for (const s of SPELLINGS) {
+    const unread = contract.canonicalStep(s).op === null ? { code: "INVALID_STEP", id: null } : null;
+    const line = record.spellings[spelled(s)];
+    for (const name of ["pls", "plsda", "knn", "cls"]) for (const column of ["fit", "cv"]) compare(`${spelled(s)} | ${name}, ${column}`, line[`${name} ${column}`], unread ?? refusalAt(raw([s], name), column), /^groupcenter$/i.test(s.op) ? /Mode must be one of/ : /oplec$/i.test(s.op) && BY_DATA.OPLEC);
+    compare(`${spelled(s)}, plsdaPathSearch`, line.plsdaPathSearch, unread ?? thrown(plan([s], "plsdaPathSearch")));
+  }
+  check(`every cell is as declared: ${count.runs} run, ${count.declared} are refused with the declared code, id and words, ${count.data} by these data (OPLEC, GroupCenter within)`, !wrong.length, wrongOnes(wrong));
+}
+
+// ------------------------------------------------------------ 4. the same as before
 
 const goldenFile = root + "tools/fixtures/contract_golden.json";
 const golden = existsSync(goldenFile) ? JSON.parse(readFileSync(goldenFile, "utf8")) : { cells: {}, refusals: {} };
 /** The file: per section the columns once, then one line of tokens per row, so that a change shows as the rows it touches. */
 const columnsOf = (rows) => [...new Set(Object.values(rows).flatMap((row) => Object.keys(row)))];
 const unpack = (section) => Object.fromEntries(Object.entries(golden.cells[section]?.rows ?? {}).map(([row, line]) => [row, Object.fromEntries(line.split(" ").map((token, k) => [golden.cells[section].columns[k], token]))]));
-const say = (token, table) => (token === undefined ? "no such cell" : token.startsWith("!") ? `refused, ${table[token.slice(1)]?.code}: ${table[token.slice(1)]?.message.slice(0, 150)}` : `ran, ${token}`);
 const changed = [];
 for (const section of new Set([...Object.keys(record), ...Object.keys(golden.cells)])) {
   const before = unpack(section);

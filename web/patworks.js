@@ -6238,6 +6238,11 @@ class AugmenterTemplate {
     Object.freeze(this);
   }
 
+  /** What web/contract.js reads: an augmenter is not a step of a pipeline. */
+  get augmenter() {
+    return true;
+  }
+
   get options() {
     return this.#options;
   }
