@@ -4345,6 +4345,150 @@ export class DiscriminantModel {
     }
 }
 
+const ExportProgramFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_exportprogram_free(ptr >>> 0, 1));
+/**
+ * An exportable calibration and, once `setDomain` has run, its limits.
+ */
+export class ExportProgram {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(ExportProgram.prototype);
+        obj.__wbg_ptr = ptr;
+        ExportProgramFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ExportProgramFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_exportprogram_free(ptr, 0);
+    }
+    /**
+     * @returns {boolean}
+     */
+    get acceptsMissing() {
+        const ret = wasm.exportprogram_acceptsMissing(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The exported arithmetic on each row; NaN where it refuses the row.
+     * @param {Float64Array} x
+     * @returns {Float64Array}
+     */
+    run(x) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.exportprogram_run(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The limits as JSON, "null" without them.
+     * @returns {string}
+     */
+    get domain() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.exportprogram_domain(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The Python module's text.
+     * @returns {string}
+     */
+    python() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.exportprogram_python(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * `verify.py` for `rows` reference rows.
+     * @param {number} rows
+     * @param {number} abs_tol
+     * @param {number} rel_tol
+     * @returns {string}
+     */
+    verifier(rows, abs_tol, rel_tol) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.exportprogram_verifier(retptr, this.__wbg_ptr, rows, abs_tol, rel_tol);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr1 = r0;
+            var len1 = r1;
+            if (r3) {
+                ptr1 = 0; len1 = 0;
+                throw takeObject(r2);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * Ten verification columns per probe.
+     * @returns {Float64Array}
+     */
+    get reference() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.exportprogram_reference(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
 const FeatureScoresFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_featurescores_free(ptr >>> 0, 1));
@@ -6198,6 +6342,30 @@ export class MlrModel {
                 throw takeObject(r1);
             }
             return Diagnostics.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * This model behind the fitted preprocessing `stages` (empty:
+     * none) on raw rows of `width` values.
+     * @param {Float64Array} stages
+     * @param {number} width
+     * @returns {ExportProgram}
+     */
+    exportProgram(stages, width) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(stages, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.mlrmodel_exportProgram(retptr, this.__wbg_ptr, ptr0, len0, width);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ExportProgram.__wrap(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -8207,6 +8375,30 @@ export class PcrModel {
         }
     }
     /**
+     * This model behind the fitted preprocessing `stages` (empty:
+     * none) on raw rows of `width` values.
+     * @param {Float64Array} stages
+     * @param {number} width
+     * @returns {ExportProgram}
+     */
+    exportProgram(stages, width) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(stages, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.pcrmodel_exportProgram(retptr, this.__wbg_ptr, ptr0, len0, width);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ExportProgram.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * modelContributions of a PCR read as the PCA of its X (see `PlsModel`).
      * @param {Float64Array} x
      * @param {number} rows
@@ -8293,6 +8485,34 @@ export class PcrModel {
                 throw takeObject(r1);
             }
             return Diagnostics.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Give `program` the limits of the calibration rows `x` and
+     * the verification columns of `probes` (both model input).
+     * @param {ExportProgram} program
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} confidence
+     * @param {Float64Array} probes
+     * @param {number} probe_rows
+     */
+    exportDomain(program, x, rows, confidence, probes, probe_rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(program, ExportProgram);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.pcrmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, ptr1, len1, probe_rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -9389,6 +9609,30 @@ export class PlsModel {
         }
     }
     /**
+     * This model behind the fitted preprocessing `stages` (empty:
+     * none) on raw rows of `width` values.
+     * @param {Float64Array} stages
+     * @param {number} width
+     * @returns {ExportProgram}
+     */
+    exportProgram(stages, width) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(stages, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.plsmodel_exportProgram(retptr, this.__wbg_ptr, ptr0, len0, width);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ExportProgram.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * plsInnerRelations of the model-input rows `x` with observed `y`;
      * `components` 1-based (empty: all); `mode` "deflated",
      * "unit-direction", "direct-scores" or "projection". Numbers: `[n, k,
@@ -9498,6 +9742,34 @@ export class PlsModel {
                 throw takeObject(r1);
             }
             return PlsModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Give `program` the limits of the calibration rows `x` and
+     * the verification columns of `probes` (both model input).
+     * @param {ExportProgram} program
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} confidence
+     * @param {Float64Array} probes
+     * @param {number} probe_rows
+     */
+    exportDomain(program, x, rows, confidence, probes, probe_rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(program, ExportProgram);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.plsmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, ptr1, len1, probe_rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -12574,6 +12846,28 @@ export class SupervisedPreprocessor {
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var v1 = getArrayU32FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_0(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * As `Preprocessor.portable`.
+     * @returns {Float64Array}
+     */
+    portable() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.supervisedpreprocessor_portable(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
             return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);

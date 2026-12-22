@@ -28,10 +28,11 @@
 use crate::bias_correction::median;
 use crate::error::{Error, Result};
 use crate::fitted_scalers::{
-    FittedGroupCenter, FittedImputer, GroupCenter, GroupLabels, ImputerOptions,
+    FittedGroupCenter, FittedImputer, GroupCenter, GroupLabels, ImputerOptions, Strategy,
 };
 use crate::json::Value;
 use crate::matrix::Mat;
+use crate::preprocess::portable::{unsupported, Stage};
 use crate::preprocess::scalers::{Fit, Location, Scaler};
 use crate::preprocess::{Fitted, Step};
 
@@ -643,6 +644,36 @@ pub enum FittedPrep {
 }
 
 impl FittedPrep {
+    /// This item as a stage of an exported model (PATworks
+    /// `io.internal.exportPlan` and `exportRowStage`).
+    pub fn portable_stage(&self, position: usize) -> Result<Stage> {
+        match self {
+            FittedPrep::GroupCenter(g) if g.options.centroid => Stage::Scale {
+                center: g.centroid.clone(),
+                scale: g.scale.clone(),
+            },
+            FittedPrep::GroupCenter(_) => {
+                return Err(unsupported(
+                    position,
+                    "GroupCenter",
+                    "Within-group centering requires a group ID for each row.",
+                ))
+            }
+            FittedPrep::Imputer { fitted, .. } => {
+                if position != 1 || fitted.options.strategy == Strategy::Interpolate {
+                    return Err(unsupported(
+                        position,
+                        "FittedImputer",
+                        "Use a mean, median or constant imputer as the first step for missing numeric channels.",
+                    ));
+                }
+                Stage::Impute(fitted.statistics.clone())
+            }
+            FittedPrep::Select { positions, .. } => Stage::Select(positions.clone()),
+        }
+        .checked()
+    }
+
     fn select(kind: &'static str, scores: Vec<f64>, threshold: f64) -> FittedPrep {
         // Strictly above; a NaN score is never kept.
         let mask: Vec<bool> = scores.iter().map(|s| *s > threshold).collect();

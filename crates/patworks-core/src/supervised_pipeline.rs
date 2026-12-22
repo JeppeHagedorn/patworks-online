@@ -1196,6 +1196,26 @@ impl FittedChain {
         }
     }
 
+    /// Every item as a stage of an exported model (PATworks
+    /// `io.internal.exportPlan`); a step without one is refused by name.
+    pub fn portable_stages(&self) -> Result<Vec<crate::preprocess::portable::Stage>> {
+        use crate::preprocess::portable::{unsupported, Stage};
+        let mut stages = Vec::new();
+        for item in &self.items {
+            let position = stages.len() + 1;
+            match item {
+                FittedItem::Steps(f) => stages.extend(f.portable_stages(position)?),
+                FittedItem::Mask(kept) => stages.push(Stage::Select(kept.clone()).checked()?),
+                FittedItem::Filter(k) => {
+                    return Err(unsupported(position, self.filters[*k].fitted.kind, ""))
+                }
+                FittedItem::Smoother(f) => return Err(unsupported(position, f.step.name(), "")),
+                FittedItem::Prep(f) => stages.push(f.portable_stage(position)?),
+            }
+        }
+        Ok(stages)
+    }
+
     /// The fitted GroupCenter, FittedImputer, VIPSelector and SRSelector
     /// items, in order.
     pub fn prep_items(&self) -> Vec<&crate::prep_completions::FittedPrep> {

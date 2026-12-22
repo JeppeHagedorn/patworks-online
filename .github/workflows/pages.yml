@@ -129,6 +129,10 @@ jobs:
       # ---- wave 8: models
       - name: PCA options, PLS algorithms, linear diagnostics and more sample diagnostics against their references
         run: node tools/check_models.mjs
+      # ---- wave 9: model export
+      - name: Exported Python source and bundles, executed, against PATworks and NumPy
+        run: node tools/check_export.mjs
+      # ---- end wave 9 export
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API

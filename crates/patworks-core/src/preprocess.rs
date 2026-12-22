@@ -39,6 +39,7 @@ use crate::matrix::Mat;
 
 // ---- wave 7: scalers, row normalisers, fixed baselines (scalers.rs)
 pub mod normalization;
+pub mod portable;
 pub mod scalers;
 // ---- end wave 7 scalers
 

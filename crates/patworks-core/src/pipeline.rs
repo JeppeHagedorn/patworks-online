@@ -160,6 +160,16 @@ impl Preprocessing {
 }
 
 impl FittedPreprocessing {
+    /// Every step as a stage of an exported model, numbered from `first`
+    /// (1-based) in refusals.
+    pub fn portable_stages(&self, first: usize) -> Result<Vec<crate::preprocess::portable::Stage>> {
+        self.fitted
+            .iter()
+            .enumerate()
+            .map(|(k, f)| f.portable_stage(first + k))
+            .collect()
+    }
+
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
         if x.cols != self.columns_in {
             return Err(Error::new(

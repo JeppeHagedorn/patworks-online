@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Copy the cases of PATworks' export tests that the port covers into one fixture.
+
+    python3 -I tools/extract_export_fixtures.py /path/to/patworks
+
+Pinned to PATworks commit 432f9a3: the script stops when the checkout is at
+another commit, and every case quotes MATLAB lines that must occur verbatim
+in the test it comes from (their line numbers are recorded), so an upstream
+change stops the script instead of leaving a stale fixture.
+
+Sources in the PATworks repository (tests/):
+  RawSpectrumExportTest.m    examplePCA's data and the T2, Q, leverage and
+                             flags the test asserts for four queries (AbsTol
+                             1e-12). The port exports no PCA yet; a PCR of
+                             the same X has the same scores and variances, so
+                             the asserted numbers hold for it unchanged. Also
+                             the refusal ids and the "raw width" pipeline.
+  ExportBundleTest.m         data, probes and assertions (first response:
+                             the port's PLS has one).
+  ExportMissingDataTest.m    gappedData, its probes and the refusals.
+  +testSupport/exportCases.m the pipelines PortableExportRuntimeTest executes,
+                             as far as the port's steps cover them, with
+                             their data and probes.
+  PortableExportRuntimeTest.m the tolerances (1e-10 + 1e-10 relative), the
+                             corrupted and unguarded controls.
+
+The MATLAB expressions are evaluated with NumPy. Port conventions: indices
+0-based, one response, no FeatureSchema step (the axis is the dataset's).
+
+Writes crates/patworks-core/tests/fixtures/export_patworks.json, read by
+tools/make_export_reference.py and tools/check_export.mjs.
+"""
+import json
+import pathlib
+import subprocess
+import sys
+
+import numpy as np
+
+COMMIT = "432f9a3"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "crates/patworks-core/tests/fixtures/export_patworks.json"
+
+
+def pin(root, name, start, *snippets):
+    """The line numbers of `snippets`, verbatim, after the line holding `start`."""
+    lines = (root / "tests" / name).read_text(encoding="utf-8").splitlines()
+    first = next((k for k, line in enumerate(lines) if start in line), None)
+    if first is None:
+        sys.exit(f"{name}: {start} not found")
+    found = []
+    for snippet in snippets:
+        hits = [k for k in range(first, len(lines)) if snippet in lines[k]]
+        if not hits:
+            sys.exit(f"{name}: line not found: {snippet}")
+        found.append(hits[0] + 1)
+    return {"file": f"tests/{name}", "after": start, "lines": found, "matlab": list(snippets)}
+
+
+def rows(a):
+    return [[None if np.isnan(v) else float(v) for v in row] for row in np.atleast_2d(np.asarray(a, dtype=float))]
+
+
+def axes_pca(root):
+    source = pin(
+        root, "RawSpectrumExportTest.m", "function orthogonalAndInPlaneAnomaliesRemainDistinct",
+        "query = [0 0 0;10 0 0;0 0 5;10 0 5];",
+        "testCase.verifyEqual(values(:,6),[0;35;0;35],AbsTol=1e-12);",
+        "testCase.verifyEqual(values(:,7),[0;0;25;25],AbsTol=1e-12);",
+        "testCase.verifyEqual(values(:,8),1/8+[0;5;0;5],AbsTol=1e-12);",
+        "testCase.verifyEqual(values(:,end-3:end),[0 0 0 0;1 0 1 1;0 1 0 1;1 1 1 1]);",
+        "'patworks:io:ExportCalibration');",
+        "'patworks:diagnostics:InfluenceCalibrationOnly');",
+        "x = [3 0 0;-3 0 0;0 2 0;0 -2 0;0 0 .25;0 0 -.25;1 0 0;-1 0 0];",
+    )
+    return {
+        "source": source,
+        "X": rows([[3, 0, 0], [-3, 0, 0], [0, 2, 0], [0, -2, 0], [0, 0, .25], [0, 0, -.25], [1, 0, 0], [-1, 0, 0]]),
+        "query": rows([[0, 0, 0], [10, 0, 0], [0, 0, 5], [10, 0, 5]]),
+        "t2": [0, 35, 0, 35], "q": [0, 0, 25, 25], "leverage": [1 / 8, 1 / 8 + 5, 1 / 8, 1 / 8 + 5],
+        "flags": [[0, 0, 0, 0], [1, 0, 1, 1], [0, 1, 0, 1], [1, 1, 1, 1]],
+        "absTol": 1e-12,
+    }
+
+
+def bundle(root):
+    source = pin(
+        root, "ExportBundleTest.m", "function prepare",
+        "k = (1:24)';",
+        "testCase.X = sin(k*(1:4)/5)+cos(k/7);",
+        "testCase.Y = [k/13,sin(k/5)];",
+        "m = fit(patworks.regression.PLS(NumComponents=2),testCase.X,testCase.Y);",
+        "probes = [1 0 1 0;0 2 -1 4];",
+        "testCase.verifyEqual(values(:,5:6),predict(m,probes),AbsTol=1e-14);",
+        "'patworks:io:NoExportSchema');",
+    )
+    k = np.arange(1, 25.0)
+    return {
+        "source": source,
+        "X": rows(np.sin(np.outer(k, np.arange(1, 5)) / 5) + np.cos(k / 7)[:, None]),
+        "y": (k / 13).tolist(), "probes": rows([[1, 0, 1, 0], [0, 2, -1, 4]]),
+        "modelID": 'our "batch" α', "absTol": 1e-14,
+    }
+
+
+def gapped(root):
+    source = pin(
+        root, "ExportMissingDataTest.m", "function leadingImputerAcceptsRawRowsWithGaps",
+        'imputer = patworks.preprocessing.FittedImputer(Strategy="median");',
+        "imputer, patworks.preprocessing.SNV(), pls}), gapped, y, Metadata=meta);",
+        "probes = X(1:4, :) + .01;", "probes(1, 3) = NaN;", "probes(4, [1 12]) = NaN;",
+        "'patworks:io:ExportProbes');", "'patworks:io:ExportCalibrationMissing');",
+        "'patworks:io:UnsupportedExport');",
+        "X = 1 + sin(i/5)*cos(j/3) + .5*cos(i/7)*sin(j/4) + .01*sin(i*j);",
+        "y = sin(i/5) + .3*cos(i/7);",
+        "gapped(mod((1:numel(X))*7919, 97) < 8) = NaN;",
+        "gapped(:, 1) = X(:, 1);",
+    )
+    i, j = np.arange(1, 41.0)[:, None], np.arange(1, 13.0)
+    X = 1 + np.sin(i / 5) * np.cos(j / 3) + .5 * np.cos(i / 7) * np.sin(j / 4) + .01 * np.sin(i * j)
+    holes = X.flatten(order="F")
+    holes[np.arange(1, X.size + 1) * 7919 % 97 < 8] = np.nan
+    G = holes.reshape(X.shape, order="F")
+    G[:, 0] = X[:, 0]
+    probes = X[:4] + .01
+    probes[0, 2] = np.nan
+    probes[3, [0, 11]] = np.nan
+    return {"source": source, "X": rows(X), "gapped": rows(G), "y": (np.sin(i / 5) + .3 * np.cos(i / 7)).ravel().tolist(),
+            "probes": rows(probes)}
+
+
+def raw_width(root):
+    source = pin(
+        root, "RawSpectrumExportTest.m", "function rawWidthSurvivesScatterDerivativeAndSelection",
+        "x = 2+sin(i*(1:31)/150)+cos((1:31)/5);",
+        'patworks.preprocessing.SavGol(Window=7,PolyOrder=2,Derivative=1,PaddingMode="interp"), ...',
+        "patworks.preprocessing.RangeSelector(Ranges=[900 909;920 930]), ...",
+        "patworks.regression.PLS(NumComponents=2,Scale=true)});",
+        "probes = x(1:3,:)+.01;",
+        "testCase.verifyEqual(info.Domain.CalibrationRows,30);",
+    )
+    i, j = np.arange(1, 31.0)[:, None], np.arange(1, 32.0)
+    x = 2 + np.sin(i * j / 150) + np.cos(j / 5)
+    return {"source": source, "X": rows(x), "y": i.ravel().tolist(), "axis": [900 + k for k in range(31)], "probes": rows(x[:3] + .01)}
+
+
+def raw_pipelines(root):
+    source = pin(
+        root, "+testSupport/exportCases.m", "function cases = rawSpectrumPipelines",
+        "X = 2 + cos(5*t) + sin(i/6).*exp(-10*(t - .3).^2) + cos(i/4).*exp(-12*(t + .5).^2) ...",
+        "+ 0.01*cos(i*(1:71));",
+        "test(9, 8) = test(9, 8) + 1;",
+        "test(10, :) = 2 + cos(5*t) + 6*exp(-10*(t - .3).^2);",
+        "pls = patworks.regression.PLS(NumComponents=2, Scale=true);",
+        'sg = patworks.preprocessing.SavGol(Window=9, PolyOrder=3, Derivative=1, PaddingMode="interp");',
+        "select = patworks.preprocessing.RangeSelector(Ranges=[900 927; 940 970]);",
+        "raw = fitPipe({identify, patworks.preprocessing.MSC(), sg, select, pls});",
+        "w = linspace(.3, 1, 71);", "w(4:6) = 0;",
+        'msc = patworks.preprocessing.MSC(Method="median", Weights=w);',
+        "idx = patworks.preprocessing.IndexSelector(Features=[1:3:65, 67:71]);",
+        "patworks.preprocessing.NorrisWilliamsDerivative(Window=5, GapSize=5, Derivative=2), ...",
+        "patworks.regression.PCR(NumComponents=3)});",
+        "impulses = [eye(71); ones(1, 71); t; t.^2; test(1:2, :)];",
+        'filters = {"SavGolNearest", patworks.preprocessing.SavGol(Window=9, PolyOrder=3, PaddingMode="nearest"); ...',
+        '"SavGolWrap2", patworks.preprocessing.SavGol(Window=9, PolyOrder=3, Derivative=2, PaddingMode="wrap"); ...',
+        '"NorrisWilliamsMirror", patworks.preprocessing.NorrisWilliamsDerivative(Window=4, GapSize=5, ...',
+        '"MeanFilterConstant", patworks.preprocessing.MeanFilter(Window=4, PaddingMode="constant")};',
+        "gappedCal([7 63 140 333 1210 2004 3020]) = NaN;",
+        "gappedTest(1, 5) = NaN;", "gappedTest(3, [20 21 22]) = NaN;", "gappedTest(10, 71) = NaN;",
+        "zero = fit(patworks.regression.PCR(NumComponents=3, FitIntercept=false), cal, y);",
+        'patworks.preprocessing.SavGol(Window=11, PolyOrder=3, Derivative=1, PaddingMode="mirror"), ...',
+        "patworks.regression.PLS(NumComponents=3)}), train.X, train.Y);",
+    )
+    tolerances = pin(
+        root, "PortableExportRuntimeTest.m", "classdef PortableExportRuntimeTest",
+        "%   MATLAB outputs within the bundle's tolerance (1e-10 absolute plus",
+        "%   1e-10 relative) and every expected header rejection must occur. A",
+        "1.001*str2double(values(target)) + 1e-3);",
+        '["if any(math.isinf(v) for v in x):", "if not all(math.isfinite(x) for x in values):"], ...',
+    )
+    i, t = np.arange(1, 61.0)[:, None], np.linspace(-1, 1, 71)
+    X = (2 + np.cos(5 * t) + np.sin(i / 6) * np.exp(-10 * (t - .3) ** 2) + np.cos(i / 4) * np.exp(-12 * (t + .5) ** 2)
+         + .01 * np.cos(i * np.arange(1, 72)))
+    cal, test = X[:50].copy(), X[50:].copy()
+    test[8, 7] += 1
+    test[9] = 2 + np.cos(5 * t) + 6 * np.exp(-10 * (t - .3) ** 2)
+    w = np.linspace(.3, 1, 71)
+    w[3:6] = 0
+    gap = cal.flatten(order="F")
+    gap[np.array([7, 63, 140, 333, 1210, 2004, 3020]) - 1] = np.nan
+    gapped_cal = gap.reshape(cal.shape, order="F")
+    gapped_test = test.copy()
+    gapped_test[0, 4] = gapped_test[9, 70] = np.nan
+    gapped_test[2, 19:22] = np.nan
+    index = [*range(0, 65, 3), *range(66, 71)]
+    pls = {"op": "pls", "components": 2, "scale": True}
+    small = {"op": "pls", "components": 2, "scale": False}
+    select = {"op": "RangeSelector", "ranges": [[900, 927], [940, 970]]}
+    savgol = {"op": "SavGol", "window": 9, "polyOrder": 3, "derivative": 1, "paddingMode": "interp"}
+
+    def case(name, steps, data="cal", probes="test", domain=True):
+        return {"name": name, "steps": steps, "data": data, "probes": probes, "domain": domain}
+
+    return {
+        "source": source, "tolerances": tolerances,
+        "axis": list(range(900, 971)), "cal": rows(cal), "y": np.sin(i[:50] / 6).ravel().tolist(), "test": rows(test),
+        "impulses": rows(np.vstack([np.eye(71), np.ones(71), t, t ** 2, test[:2]])),
+        "gappedCal": rows(gapped_cal), "gappedTest": rows(gapped_test),
+        # The filters are stages of their own upstream; here each ends in the
+        # same PLS, as the port exports whole pipelines only.
+        "cases": [
+            case("RawPLS", [{"op": "MSC"}, savgol, select, pls]),
+            case("SelectedPCR", [{"op": "IndexSelector", "features": index}, {"op": "SNV"},
+                                 {"op": "NorrisWilliamsDerivative", "window": 5, "gapSize": 5, "derivative": 2},
+                                 {"op": "pcr", "components": 3, "fitIntercept": True}]),
+            case("WeightedMSC", [{"op": "MSC", "method": "median", "weights": w.tolist()}, small]),
+            case("ParetoScaler", [{"op": "ParetoScaler"}, small]),
+            case("SNV", [{"op": "SNV"}, small]),
+            case("StandardScaler", [{"op": "StandardScaler"}, small]),
+            case("SavGolNearest", [{**savgol, "derivative": 0, "paddingMode": "nearest"}, small], probes="impulses"),
+            case("SavGolWrap2", [{**savgol, "derivative": 2, "paddingMode": "wrap"}, small], probes="impulses"),
+            case("SavGolInterp", [savgol, small], probes="impulses"),
+            case("NorrisWilliamsMirror", [{"op": "NorrisWilliamsDerivative", "window": 4, "gapSize": 5, "derivative": 1,
+                                           "paddingMode": "mirror"}, small], probes="impulses"),
+            case("MeanFilterConstant", [{"op": "MeanFilter", "window": 4, "paddingMode": "constant"}, small], probes="impulses"),
+            case("GappedImputerPLS", [{"op": "FittedImputer", "strategy": "median"}, {"op": "SNV"}, pls],
+                 data="gappedCal", probes="gappedTest"),
+            case("PCRZeroIntercept", [{"op": "pcr", "components": 3, "fitIntercept": False}]),
+            case("MLR", [select, {"op": "IndexSelector", "features": [2, 11, 30, 44]}, {"op": "mlr", "fitIntercept": True}], domain=False),
+        ],
+        "beer": {"name": "BeerPLS", "steps": [{"op": "MSC"}, {"op": "SavGol", "window": 11, "polyOrder": 3, "derivative": 1,
+                                                             "paddingMode": "mirror"}, {"op": "pls", "components": 3, "scale": False}]},
+        "absTol": 1e-10, "relTol": 1e-10,
+    }
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    root = pathlib.Path(sys.argv[1])
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    if not head.startswith(COMMIT):
+        sys.exit(f"PATworks is at {head[:7]}; this script is pinned to {COMMIT}")
+    fixture = {
+        "patworks": head, "script": "tools/extract_export_fixtures.py",
+        "axes": axes_pca(root), "bundle": bundle(root), "gapped": gapped(root),
+        "rawWidth": raw_width(root), "raw": raw_pipelines(root),
+    }
+    OUT.write_text(json.dumps(fixture, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(f"{OUT.name}: {OUT.stat().st_size} bytes")
+
+
+main()
