@@ -255,3 +255,132 @@ fn numbers_are_python_floats_and_the_verifier_is_filled_in() {
         .unwrap()
         .contains("nonfinite.tsv"));
 }
+
+/// The exact sum by integers: every value is a multiple of 2^-60 below 2^60.
+fn by_integers(values: &[f64]) -> f64 {
+    let unit = 2f64.powi(60);
+    // i128 to f64 rounds to nearest, ties to even.
+    values.iter().map(|v| (v * unit) as i128).sum::<i128>() as f64 / unit
+}
+
+#[test]
+fn sums_are_exact_and_rounded_once_as_fsum() {
+    let ulp = f64::EPSILON;
+    for (values, expected) in [
+        (vec![], 0.0),
+        (vec![0.1; 10], 1.0),
+        (vec![1e16, 1.0, -1e16], 1.0),
+        (vec![1e100, 1.0, -1e100, 1e-9], 1.000000001),
+        // Half-way cases: to even alone, away from it with a crumb.
+        (vec![1.0, ulp / 2.0], 1.0),
+        (vec![1.0, ulp / 2.0, 1e-300], 1.0 + ulp),
+        (vec![1.0, ulp, ulp / 2.0], 1.0 + 2.0 * ulp),
+        (vec![1.0, ulp, ulp / 2.0, -1e-300], 1.0 + ulp),
+    ] {
+        assert_eq!(sum(values.iter().copied()), expected, "{values:?}");
+        assert_eq!(exact_sum(values.iter().copied()), expected, "{values:?}");
+    }
+    assert!(!sum([f64::MAX, f64::MAX].into_iter()).is_finite());
+    let mut rng = Mt19937::matlab(5);
+    for case in 0..4000 {
+        // Few bits per value make exact half-way sums common.
+        let bits = [50, 26, 4][case % 3];
+        let mut values: Vec<f64> = (0..2 + case % 17)
+            .map(|_| {
+                let scale = 2f64.powi((rng.rand() * 58.0) as i32 - 6);
+                ((rng.rand() - 0.5) * 2f64.powi(bits)).round() / 2f64.powi(bits) * scale
+            })
+            .map(|v| (v * 2f64.powi(60)).round() / 2f64.powi(60))
+            .collect();
+        if case % 2 == 0 {
+            values.push(-values.iter().sum::<f64>());
+        }
+        let expected = by_integers(&values);
+        assert_eq!(sum(values.iter().copied()), expected, "{values:?}");
+        assert_eq!(exact_sum(values.iter().copied()), expected, "{values:?}");
+    }
+}
+
+#[test]
+fn a_model_whose_rounding_decides_the_prediction_is_refused() {
+    let none = |m: &Mat| Mat::zeros(0, m.cols);
+    let (x, y, groups) = data();
+    let (chain, z) = fit(r#"[{"step":"SNV"}]"#, &x, &y, &groups);
+    let pls = Pls::fit(&z, &y, 3, true).unwrap();
+    let engine = pls.predict(&z).unwrap();
+    let exported = program(&chain, Final::Pls(&pls));
+    let (domain, _) = Domain::new(Latent::Pls(&pls), &z, 0.95, &none(&z)).unwrap();
+    exported.check(&z, &engine, None, 1e-10, 1e-10).unwrap();
+    let raw = Some((&x, &domain));
+    exported.check(&z, &engine, raw, 1e-10, 1e-10).unwrap();
+    let id = |r: Result<()>| r.unwrap_err().id;
+    // Another prediction, another metric, other rows.
+    let mut moved = engine.clone();
+    moved[5] += 1e-8;
+    assert_eq!(
+        id(exported.check(&z, &moved, None, 1e-10, 1e-10)),
+        "patworks:io:UnsupportedExport"
+    );
+    let mut other = domain.clone();
+    other.calibration[3][2] += 1e-8;
+    assert_eq!(
+        id(exported.check(&z, &engine, Some((&x, &other)), 1e-10, 1e-10)),
+        "patworks:io:ExportDomain"
+    );
+    assert!(exported.check(&z, &engine[1..], None, 1.0, 1.0).is_err());
+    // SNV rows sum to zero, so a constant added to every coefficient changes
+    // no prediction, but its rounding does: refused even if the calibration
+    // rows happen to agree.
+    let shifted = |by: f64| {
+        let mut p = exported.clone();
+        let last = p.stages.len() - 1;
+        let Stage::Scale { scale, .. } = p.stages[last - 1].clone() else {
+            unreachable!()
+        };
+        if let Stage::Linear { coef, .. } = &mut p.stages[last] {
+            coef.iter_mut().zip(&scale).for_each(|(b, s)| *b += by * s);
+        }
+        let own: Vec<f64> = (0..x.rows)
+            .map(|i| apply(&p.stages[last - 1..], z.row(i).to_vec()).unwrap()[0])
+            .collect();
+        p.check(&z, &own, None, 1e-10, 1e-10)
+    };
+    shifted(1.0).unwrap();
+    assert_eq!(id(shifted(1e9)), "patworks:io:UnsupportedExport");
+}
+
+#[test]
+fn the_exported_assess_gives_the_reference_metrics() {
+    let (x, y, groups) = data();
+    for json in CHAINS {
+        let (chain, z) = fit(json, &x, &y, &groups);
+        let pls = Pls::fit(&z, &y, 3, true).unwrap();
+        let pcr = Pcr::fit(&z, &y, 3, RegressionOptions::default()).unwrap();
+        for (latent, model) in [
+            (Latent::Pls(&pls), Final::Pls(&pls)),
+            (Latent::Pcr(&pcr), Final::Pcr(&pcr)),
+        ] {
+            let mut probes = z.clone();
+            probes.data.iter_mut().for_each(|v| *v *= 1.5);
+            let (d, reference) = Domain::new(latent, &z, 0.93, &probes).unwrap();
+            let whole = program(&chain, model);
+            let bare = Program {
+                width: z.cols,
+                stages: whole.stages[whole.stages.len() - 2..].to_vec(),
+            };
+            for (i, row) in reference.iter().enumerate() {
+                let own = bare.assess(probes.row(i), &d).unwrap();
+                assert_eq!(own[0], bare.run(probes.row(i)).unwrap());
+                let calibration = whole.assess(x.row(i), &d).unwrap();
+                for k in 0..3 {
+                    for (a, e) in [
+                        (own[k + 1], row[k]),
+                        (calibration[k + 1], d.calibration[i][k]),
+                    ] {
+                        assert!((a - e).abs() <= 1e-10 * (1.0 + e.abs()), "{json}: {a} {e}");
+                    }
+                }
+            }
+        }
+    }
+}

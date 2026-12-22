@@ -91,6 +91,9 @@ pub struct Domain {
     pub rows: usize,
     pub confidence: f64,
     pub t2_definition: &'static str,
+    /// T², Q and leverage of the calibration rows, for [`Program::check`]
+    /// only: they are not exported.
+    calibration: Vec<[f64; 3]>,
 }
 
 /// The verification columns after the prediction, in order.
@@ -195,20 +198,26 @@ impl Domain {
                 "Nonfinite leverage map or calibration limits.",
             ));
         }
+        // An independent thin QR value of the leverage: R' w = t - centre.
+        let columns: Vec<Vec<f64>> = (0..a).map(|j| centred.column(j)).collect();
+        let r = Qr::new(&columns).r_by_rows();
+        let independent = |t: &[f64]| {
+            let mut w = vec![0.0; a];
+            for j in 0..a {
+                let partial: f64 = (0..j).map(|k| r[k * a + j] * w[k]).sum();
+                w[j] = (t[j] - center[j] - partial) / r[j * a + j];
+            }
+            1.0 / n as f64 + w.iter().map(|v| v * v).sum::<f64>()
+        };
+        let calibration = (0..n)
+            .map(|i| [t2[i], q[i], independent(scores.row(i))])
+            .collect();
         let mut reference = Vec::with_capacity(probes.rows);
         if probes.rows > 0 {
             let test = cohort(probes, &g)?;
-            // An independent thin QR value: R' w = t - centre.
-            let columns: Vec<Vec<f64>> = (0..a).map(|j| centred.column(j)).collect();
-            let r = Qr::new(&columns).r_by_rows();
             for i in 0..probes.rows {
                 let t = test.scores.row(i);
-                let mut w = vec![0.0; a];
-                for j in 0..a {
-                    let partial: f64 = (0..j).map(|k| r[k * a + j] * w[k]).sum();
-                    w[j] = (t[j] - center[j] - partial) / r[j * a + j];
-                }
-                let h = 1.0 / n as f64 + w.iter().map(|v| v * v).sum::<f64>();
+                let h = independent(t);
                 let calculated = leverage_of(t);
                 if !h.is_finite() || (h - calculated).abs() > 1e-10 * (1.0 + h.abs()) {
                     return Err(Error::new(
@@ -265,6 +274,7 @@ impl Domain {
                 rows: n,
                 confidence,
                 t2_definition: definition,
+                calibration,
             },
             reference,
         ))
@@ -304,20 +314,88 @@ pub struct Program {
     pub stages: Vec<Stage>,
 }
 
-/// A sum with a running compensation (Neumaier), as close to Python's
-/// `math.fsum` as the check rows need.
-fn sum(values: impl Iterator<Item = f64>) -> f64 {
-    let (mut total, mut lost) = (0.0f64, 0.0f64);
-    for v in values {
+/// Python's `math.fsum`: the exact sum, rounded once, so that a check here
+/// and the one on the receiving computer see the same numbers. Not finite
+/// where `fsum` raises.
+fn sum(values: impl Iterator<Item = f64> + Clone) -> f64 {
+    // The running sum and the sum of its rounding errors, which `error`
+    // bounds: enough unless the exact sum lies next to a half-way case.
+    let (mut total, mut lost, mut size, mut count) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for v in values.clone() {
         let next = total + v;
-        lost += if total.abs() >= v.abs() {
-            (total - next) + v
-        } else {
-            (v - next) + total
-        };
+        let part = next - total;
+        let slip = (total - (next - part)) + (v - part);
+        lost += slip;
+        size += slip.abs();
+        count += 1.0;
         total = next;
     }
-    total + lost
+    let rounded = total + lost;
+    let error = (lost - (rounded - total)).abs() + 2.0 * count * f64::EPSILON * size;
+    let near = f64::from_bits(rounded.to_bits().saturating_sub(1));
+    if size == 0.0 && rounded.is_finite() {
+        // Python's sum of negative zeros is 0.0, as this one.
+        return total;
+    }
+    if rounded != 0.0 && 2.0 * error < (rounded - near).abs() {
+        return rounded;
+    }
+    exact_sum(values)
+}
+
+/// Shewchuk's partial sums, as `math.fsum` keeps them.
+fn exact_sum(values: impl Iterator<Item = f64>) -> f64 {
+    // Nonoverlapping, in increasing magnitude.
+    let mut partials: Vec<f64> = Vec::with_capacity(8);
+    for mut x in values {
+        let mut kept = 0;
+        for k in 0..partials.len() {
+            let mut y = partials[k];
+            if x.abs() < y.abs() {
+                std::mem::swap(&mut x, &mut y);
+            }
+            let high = x + y;
+            let low = y - (high - x);
+            if low != 0.0 {
+                partials[kept] = low;
+                kept += 1;
+            }
+            x = high;
+        }
+        if !x.is_finite() {
+            return f64::NAN;
+        }
+        partials.truncate(kept);
+        partials.push(x);
+    }
+    let Some(mut high) = partials.pop() else {
+        return 0.0;
+    };
+    let mut low = 0.0;
+    while let Some(y) = partials.pop() {
+        let x = high;
+        high = x + y;
+        low = y - (high - x);
+        if low != 0.0 {
+            break;
+        }
+    }
+    // Half-way cases round to even by what is left below.
+    if let Some(next) = partials.last() {
+        if (low < 0.0 && *next < 0.0) || (low > 0.0 && *next > 0.0) {
+            let y = low * 2.0;
+            let x = high + y;
+            if y == x - high {
+                high = x;
+            }
+        }
+    }
+    high
+}
+
+/// The largest absolute value.
+fn largest(values: impl Iterator<Item = f64>) -> f64 {
+    values.fold(0.0, |m, v| m.max(v.abs()))
 }
 
 fn flat(row: &[f64], deviation: &[f64]) -> Option<f64> {
@@ -328,6 +406,78 @@ fn flat(row: &[f64], deviation: &[f64]) -> Option<f64> {
     let sd = scale * (sum(deviation.iter().map(|v| (v / scale).powi(2))) / row.len() as f64).sqrt();
     let largest = row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     (sd > 1e-12 * largest).then_some(sd)
+}
+
+/// `stages` on one row; `None` where one of them refuses it.
+fn apply(stages: &[Stage], mut x: Vec<f64>) -> Option<Vec<f64>> {
+    for stage in stages {
+        let p = x.len();
+        x = match stage {
+            Stage::Snv => {
+                let mean = sum(x.iter().map(|v| v / p as f64));
+                let deviation: Vec<f64> = x.iter().map(|v| v - mean).collect();
+                let sd = flat(&x, &deviation)?;
+                deviation.iter().map(|v| v / sd).collect()
+            }
+            Stage::Select(columns) => columns.iter().map(|&j| x[j]).collect(),
+            Stage::Scale { center, scale } => x
+                .iter()
+                .zip(center)
+                .zip(scale)
+                .map(|((v, c), s)| (v - c) / s)
+                .collect(),
+            Stage::Impute(fill) => x
+                .iter()
+                .zip(fill)
+                .map(|(v, f)| if v.is_nan() { *f } else { *v })
+                .collect(),
+            Stage::Window {
+                indices,
+                kernel,
+                edges,
+            } => {
+                let w = kernel.len();
+                let half = edges.len() / (2 * w);
+                let padded: Vec<f64> = indices
+                    .iter()
+                    .map(|&i| if i == 0 { 0.0 } else { x[i - 1] })
+                    .collect();
+                let dot = |a: &[f64], b: &[f64]| sum(a.iter().zip(b).map(|(a, b)| a * b));
+                (0..p)
+                    .map(|j| {
+                        if j < half {
+                            dot(&x[..w], &edges[j * w..(j + 1) * w])
+                        } else if j >= p - half {
+                            let e = half + j - (p - half);
+                            dot(&x[p - w..], &edges[e * w..(e + 1) * w])
+                        } else {
+                            dot(&padded[j..j + w], kernel)
+                        }
+                    })
+                    .collect()
+            }
+            Stage::Scatter { weights, basis } => {
+                let mean = sum(x.iter().map(|v| v / p as f64));
+                let deviation: Vec<f64> = x.iter().map(|v| v - mean).collect();
+                flat(&x, &deviation)?;
+                let z: Vec<f64> = x.iter().zip(weights).map(|(v, w)| v * w).collect();
+                let slope = sum(z.iter().zip(&basis[..p]).map(|(a, b)| a * b));
+                let offset = sum(z.iter().zip(&basis[p..2 * p]).map(|(a, b)| a * b));
+                let size = sum(z.iter().zip(&basis[..p]).map(|(a, b)| (a * b).abs()));
+                if slope.abs() <= p as f64 * f64::EPSILON * size {
+                    return None;
+                }
+                x.iter().map(|v| (v - offset) / slope).collect()
+            }
+            Stage::Linear { bias, gain, coef } => {
+                vec![sum(x.iter().zip(coef).map(|(v, c)| v * c)) * gain + bias]
+            }
+        };
+        if x.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+    }
+    Some(x)
 }
 
 impl Program {
@@ -378,82 +528,154 @@ impl Program {
     }
 
     /// The exported program's own arithmetic on one row; `None` where it
-    /// refuses the row. exportBundle compares it with the engine's
-    /// predictions before it writes anything.
+    /// refuses the row.
     pub fn run(&self, row: &[f64]) -> Option<f64> {
-        let gaps = self.accepts_missing();
-        if row.len() != self.width || row.iter().any(|v| !(v.is_finite() || gaps && v.is_nan())) {
-            return None;
-        }
-        let mut x = row.to_vec();
-        for stage in &self.stages {
-            let p = x.len();
-            x = match stage {
-                Stage::Snv => {
-                    let mean = sum(x.iter().map(|v| v / p as f64));
-                    let deviation: Vec<f64> = x.iter().map(|v| v - mean).collect();
-                    let sd = flat(&x, &deviation)?;
-                    deviation.iter().map(|v| v / sd).collect()
-                }
-                Stage::Select(columns) => columns.iter().map(|&j| x[j]).collect(),
-                Stage::Scale { center, scale } => x
-                    .iter()
-                    .zip(center)
-                    .zip(scale)
-                    .map(|((v, c), s)| (v - c) / s)
-                    .collect(),
-                Stage::Impute(fill) => x
-                    .iter()
-                    .zip(fill)
-                    .map(|(v, f)| if v.is_nan() { *f } else { *v })
-                    .collect(),
-                Stage::Window {
-                    indices,
-                    kernel,
-                    edges,
-                } => {
-                    let w = kernel.len();
-                    let half = edges.len() / (2 * w);
-                    let padded: Vec<f64> = indices
-                        .iter()
-                        .map(|&i| if i == 0 { 0.0 } else { x[i - 1] })
-                        .collect();
-                    let dot = |a: &[f64], b: &[f64]| sum(a.iter().zip(b).map(|(a, b)| a * b));
-                    (0..p)
-                        .map(|j| {
-                            if j < half {
-                                dot(&x[..w], &edges[j * w..(j + 1) * w])
-                            } else if j >= p - half {
-                                let e = half + j - (p - half);
-                                dot(&x[p - w..], &edges[e * w..(e + 1) * w])
-                            } else {
-                                dot(&padded[j..j + w], kernel)
-                            }
-                        })
-                        .collect()
-                }
-                Stage::Scatter { weights, basis } => {
-                    let mean = sum(x.iter().map(|v| v / p as f64));
-                    let deviation: Vec<f64> = x.iter().map(|v| v - mean).collect();
-                    flat(&x, &deviation)?;
-                    let z: Vec<f64> = x.iter().zip(weights).map(|(v, w)| v * w).collect();
-                    let slope = sum(z.iter().zip(&basis[..p]).map(|(a, b)| a * b));
-                    let offset = sum(z.iter().zip(&basis[p..2 * p]).map(|(a, b)| a * b));
-                    let size = sum(z.iter().zip(&basis[..p]).map(|(a, b)| (a * b).abs()));
-                    if slope.abs() <= p as f64 * f64::EPSILON * size {
-                        return None;
-                    }
-                    x.iter().map(|v| (v - offset) / slope).collect()
-                }
-                Stage::Linear { bias, gain, coef } => {
-                    vec![sum(x.iter().zip(coef).map(|(v, c)| v * c)) * gain + bias]
-                }
-            };
-            if x.iter().any(|v| !v.is_finite()) {
-                return None;
+        let (prefix, model) = self.stages.split_at(self.stages.len() - 2);
+        Some(apply(model, apply(prefix, self.accepted(row)?)?)?[0])
+    }
+
+    /// The exported `assess`: the output, T², Q and leverage of one row.
+    pub fn assess(&self, row: &[f64], d: &Domain) -> Option<[f64; 4]> {
+        let (prefix, model) = self.stages.split_at(self.stages.len() - 2);
+        let x = apply(prefix, self.accepted(row)?)?;
+        let (p, a) = (x.len(), d.components);
+        let mut residual: Vec<f64> = x
+            .iter()
+            .zip(&d.mean)
+            .zip(&d.scale)
+            .map(|((v, c), s)| (v - c) / s)
+            .collect();
+        let scores: Vec<f64> = (0..a)
+            .map(|j| {
+                let map = &d.projection[j * p..(j + 1) * p];
+                sum(residual.iter().zip(map).map(|(v, w)| v * w))
+            })
+            .collect();
+        for (j, score) in scores.iter().enumerate() {
+            for (r, l) in residual.iter_mut().zip(&d.loadings[j * p..(j + 1) * p]) {
+                *r -= score * l;
             }
         }
-        Some(x[0])
+        let square = |v: f64| v * v;
+        let t2 = sum(scores
+            .iter()
+            .zip(&d.score_scale)
+            .map(|(t, s)| square(t / s)));
+        let q = sum(residual.iter().zip(&d.scale).map(|(r, s)| square(r * s)));
+        let h = 1.0 / d.rows as f64
+            + sum((0..a).map(|j| {
+                let map = &d.leverage_map[j * a..(j + 1) * a];
+                let centred = scores.iter().zip(&d.center).map(|(t, c)| t - c);
+                square(sum(centred.zip(map).map(|(t, w)| t * w)))
+            }));
+        let out = [apply(model, x)?[0], t2, q, h];
+        out.iter().all(|v| v.is_finite()).then_some(out)
+    }
+
+    fn accepted(&self, row: &[f64]) -> Option<Vec<f64>> {
+        let gaps = self.accepts_missing();
+        (row.len() == self.width && row.iter().all(|v| v.is_finite() || gaps && v.is_nan()))
+            .then(|| row.to_vec())
+    }
+
+    /// Refuse a program that does not compute what the engine computes.
+    ///
+    /// `input` holds the calibration rows as model input and `engine` the
+    /// engine's predictions of them. With their unprocessed rows and the
+    /// limits (`raw`) the whole program runs on them, `assess` included;
+    /// without, its two model stages. Every value has to agree within
+    /// `abs_tol + rel_tol * largest`, `largest` being the largest value of
+    /// its kind: the engine's own rounding is relative to that size, not to
+    /// a prediction that happens to lie near zero.
+    ///
+    /// Rows that agree are not enough when the coefficients are large and
+    /// cancel (columns collinear to rounding): the next row can differ. So
+    /// the rounding of the preprocessed values, carried through the
+    /// coefficients, has to stay within the same tolerance.
+    pub fn check(
+        &self,
+        input: &Mat,
+        engine: &[f64],
+        raw: Option<(&Mat, &Domain)>,
+        abs_tol: f64,
+        rel_tol: f64,
+    ) -> Result<()> {
+        let (prefix, model) = self.stages.split_at(self.stages.len() - 2);
+        let [Stage::Scale { center, scale }, Stage::Linear { gain, coef, .. }] = model else {
+            return Err(invalid("The last two stages must be the model's."));
+        };
+        let rows = engine.len();
+        if rows == 0
+            || input.rows != rows
+            || input.cols != coef.len()
+            || raw.is_some_and(|(x, d)| {
+                x.rows != rows || x.cols != self.width || d.calibration.len() != rows
+            })
+        {
+            return Err(invalid("The calibration rows do not fit the model."));
+        }
+        // Filling gaps and keeping columns round nothing; without other
+        // steps the model input is exact and only the centred values round.
+        let exact = prefix
+            .iter()
+            .all(|s| matches!(s, Stage::Select(_) | Stage::Impute(_)));
+        let tolerance = abs_tol + rel_tol * largest(engine.iter().copied());
+        let metric = |k: usize| {
+            raw.map_or(0.0, |(_, d)| {
+                abs_tol + rel_tol * largest(d.calibration.iter().map(|m| m[k]))
+            })
+        };
+        let metric_tolerance = [metric(0), metric(1), metric(2)];
+        for (i, &expected) in engine.iter().enumerate() {
+            let row = input.row(i);
+            let (output, metrics) = match raw {
+                Some((x, d)) => match self.assess(x.row(i), d) {
+                    Some([y, t2, q, h]) => (y, Some(([t2, q, h], d.calibration[i]))),
+                    None => (f64::NAN, None),
+                },
+                None => (apply(model, row.to_vec()).map_or(f64::NAN, |x| x[0]), None),
+            };
+            let carried = row
+                .iter()
+                .zip(center)
+                .zip(scale.iter().zip(coef))
+                .map(|((v, c), (s, b))| {
+                    let size = if exact {
+                        v - c
+                    } else {
+                        v.abs().max((v - c).abs())
+                    };
+                    (size / s * b * gain).powi(2)
+                })
+                .sum::<f64>()
+                .sqrt();
+            // Four times one rounding per value, added at random.
+            let rounding = 4.0 * f64::EPSILON * carried;
+            let error = (output - expected).abs();
+            if error.is_nan() || error > tolerance || rounding.is_nan() || rounding > tolerance {
+                return Err(Error::new(
+                    "patworks:io:UnsupportedExport",
+                    format!(
+                        "The model is too ill-conditioned to export: on calibration row {i} (0-based) the exported arithmetic gives {output} and the engine {expected}, and rounding alone moves such a prediction by about {rounding:.1e} (at most {tolerance:.1e} is accepted). The largest coefficient is {:.1e}. Variables that are collinear after the preprocessing cause this, as in MLR after SNV or MSC: use fewer variables, or PLS or PCR with fewer components. Nothing was exported.",
+                        largest(coef.iter().zip(scale).map(|(b, s)| b / s * gain))
+                    ),
+                ));
+            }
+            if let Some((own, engine)) = metrics {
+                for k in 0..3 {
+                    if (own[k] - engine[k]).abs() > metric_tolerance[k] {
+                        return Err(Error::new(
+                            "patworks:io:ExportDomain",
+                            format!(
+                                "The exported arithmetic gives {} for the {} of calibration row {i} (0-based) and the engine {}: the score path is too ill-conditioned for domain checks. Fit fewer components, or export without calibration.",
+                                own[k], VERIFICATION_COLUMNS[k], engine[k]
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The standalone Python module (PATworks `emitPython`).

@@ -3,7 +3,8 @@
 //! [`crate::export_model`] turns the stages into Python source.
 //!
 //! A step without a stage is refused by name: nothing is skipped or
-//! approximated, so a model that exports predicts as the engine does.
+//! approximated. That the whole then computes what the engine computes is
+//! tested on the calibration rows by [`crate::export_model::Program::check`].
 
 use super::{pad_row, savgol_rows, scalers, Fitted, Padding, State, Step};
 use crate::error::{Error, Result};

@@ -21880,7 +21880,7 @@ function exportStages(fitted, what, allowTrainingData) {
   }
 }
 
-/** The calibration rows as model input (exportDomain's checks of the raw rows). */
+/** The calibration rows, unprocessed and as model input (exportDomain's checks of the raw rows). */
 function exportCalibration(fitted, calibration) {
   if (fitted.modelType === "mlr") throw exportFail("ExportDomain", "Domain checks require terminal PLS or PCR.");
   if (!sameAxis(calibration.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "The calibration rows are not on the model's axis.");
@@ -21892,7 +21892,7 @@ function exportCalibration(fitted, calibration) {
   if (gaps && !isImputerStep(fitted.steps[0])) {
     throw exportFail("ExportCalibrationMissing", "The calibration rows contain NaN. Keep NaN only for a pipeline that starts with fittedImputerStep().");
   }
-  return { X: modelInput(fitted, calibration, "The export", { missing: true }), rows: calibration.rows };
+  return { raw: Float64Array.from(calibration.X), X: modelInput(fitted, calibration, "The export", { missing: true }), rows: calibration.rows };
 }
 
 function exportReport(program, fitted, filename) {
@@ -21912,13 +21912,23 @@ function exportReport(program, fitted, filename) {
   };
 }
 
-/** Build the program in the extras module, give it to `use`, and free it. */
+/** How closely (absolute and relative) the exported arithmetic has to follow the engine on the calibration rows, whatever tolerance verify.py is given. */
+const EXPORT_TOLERANCE = 1e-10;
+
+/**
+ * Build the program in the extras module, check that it computes what the
+ * engine computes on the calibration rows (the whole program when they are
+ * given, its model stages on the fitted model input otherwise), give it to
+ * `use`, and free it.
+ */
 function withExportProgram(fitted, stages, calibration, confidence, probes, use) {
+  const own = calibration ?? { raw: new Float64Array(0), X: Float64Array.from(fitted.calibration.X), rows: fitted.calibration.rows };
   return withExtrasModel(fitted, (model) => {
     let program;
     try {
       program = model.exportProgram(stages, fitted.axis.length);
       if (calibration) model.exportDomain(program, calibration.X, calibration.rows, confidence, probes.X, probes.rows);
+      model.exportCheck(program, own.X, own.raw, own.rows, EXPORT_TOLERANCE, EXPORT_TOLERANCE);
       return use(program);
     } catch (error) {
       throw exportError(error);
@@ -21941,7 +21951,12 @@ function withExportProgram(fitted, stages, calibration, confidence, probes, use)
  * meanCenter, standardScale, paretoScale, vastScaler, blockScaler, a
  * groupCenterStep of mode "centroid", every variable selector, and a mean,
  * median or constant fittedImputerStep first. Any other step is refused by
- * name (UNSUPPORTED_EXPORT); none is skipped.
+ * name (UNSUPPORTED_EXPORT); none is skipped. So is a model whose exported
+ * arithmetic does not give the engine's predictions of the calibration rows
+ * within 1e-10 + 1e-10 relative, or whose coefficients are so large that
+ * rounding alone could move a prediction further (MLR on variables that are
+ * collinear after SNV or MSC). Without calibration only the model's own
+ * arithmetic can be run; with it the whole program is, assess() included.
  *
  * The source holds every fitted parameter as plain numbers. These can
  * reveal the mean and spread of the calibration spectra: share it only with
@@ -22076,11 +22091,21 @@ export async function exportBundle(fitted, probes, options = {}) {
   const { values } = await fitted.predict(probeSet);
   if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
   return withExportProgram(fitted, stages, rows, confidence, probeInput, (program) => {
-    // The exported arithmetic, run here on the probes before anything is returned.
-    const own = program.run(input.X);
+    // What verify.py will do, run here with the exported arithmetic before anything is returned.
+    const refuse = (i, what, got, expected) => {
+      throw exportFail("ExportProbes", `The exported arithmetic gives ${got} for ${what} probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);
+    };
+    const near = (got, expected) => Math.abs(got - expected) <= absTol + relTol * Math.abs(expected);
+    const assessed = rows ? program.assess(input.X) : null;
+    const own = assessed ? values.map((_, i) => assessed[4 * i]) : program.run(input.X);
     values.forEach((expected, i) => {
-      if (!(Math.abs(own[i] - expected) <= absTol + relTol * Math.abs(expected))) {
-        throw exportFail("ExportProbes", `The exported arithmetic gives ${own[i]} for probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);
+      if (!near(own[i], expected)) refuse(i, "the prediction of", own[i], expected);
+      if (!assessed) return;
+      const wanted = program.reference.subarray(10 * i, 10 * i + 10);
+      for (let k = 0; k < 3; k++) {
+        const got = assessed[4 * i + 1 + k];
+        if (!near(got, wanted[k])) refuse(i, `the ${EXPORT_DOMAIN_COLUMNS[k]} of`, got, wanted[k]);
+        if (Number(got > wanted[3 + k]) !== wanted[6 + k]) refuse(i, `the ${EXPORT_DOMAIN_COLUMNS[k]} flag of`, Number(got > wanted[3 + k]), wanted[6 + k]);
       }
     });
     const report = exportReport(program, fitted, "Calibration.py");

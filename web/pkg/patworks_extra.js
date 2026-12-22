@@ -4400,6 +4400,27 @@ export class ExportProgram {
         }
     }
     /**
+     * The exported output, T², Q and leverage of each row; NaN where the
+     * program refuses the row. Empty without limits.
+     * @param {Float64Array} x
+     * @returns {Float64Array}
+     */
+    assess(x) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.exportprogram_assess(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * The limits as JSON, "null" without them.
      * @returns {string}
      */
@@ -6342,6 +6363,35 @@ export class MlrModel {
                 throw takeObject(r1);
             }
             return Diagnostics.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Refuse `program` unless it computes what this model does on
+     * the calibration rows: `input` as model input and, once the
+     * limits are set, `raw` unprocessed.
+     * @param {ExportProgram} program
+     * @param {Float64Array} input
+     * @param {Float64Array} raw
+     * @param {number} rows
+     * @param {number} abs_tol
+     * @param {number} rel_tol
+     */
+    exportCheck(program, input, raw, rows, abs_tol, rel_tol) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(program, ExportProgram);
+            const ptr0 = passArrayF64ToWasm0(input, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(raw, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.mlrmodel_exportCheck(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, ptr1, len1, rows, abs_tol, rel_tol);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -8375,6 +8425,35 @@ export class PcrModel {
         }
     }
     /**
+     * Refuse `program` unless it computes what this model does on
+     * the calibration rows: `input` as model input and, once the
+     * limits are set, `raw` unprocessed.
+     * @param {ExportProgram} program
+     * @param {Float64Array} input
+     * @param {Float64Array} raw
+     * @param {number} rows
+     * @param {number} abs_tol
+     * @param {number} rel_tol
+     */
+    exportCheck(program, input, raw, rows, abs_tol, rel_tol) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(program, ExportProgram);
+            const ptr0 = passArrayF64ToWasm0(input, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(raw, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.pcrmodel_exportCheck(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, ptr1, len1, rows, abs_tol, rel_tol);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * This model behind the fitted preprocessing `stages` (empty:
      * none) on raw rows of `width` values.
      * @param {Float64Array} stages
@@ -9604,6 +9683,35 @@ export class PlsModel {
                 throw takeObject(r1);
             }
             return Packed.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Refuse `program` unless it computes what this model does on
+     * the calibration rows: `input` as model input and, once the
+     * limits are set, `raw` unprocessed.
+     * @param {ExportProgram} program
+     * @param {Float64Array} input
+     * @param {Float64Array} raw
+     * @param {number} rows
+     * @param {number} abs_tol
+     * @param {number} rel_tol
+     */
+    exportCheck(program, input, raw, rows, abs_tol, rel_tol) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(program, ExportProgram);
+            const ptr0 = passArrayF64ToWasm0(input, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(raw, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.plsmodel_exportCheck(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, ptr1, len1, rows, abs_tol, rel_tol);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

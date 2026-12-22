@@ -39,6 +39,32 @@ macro_rules! export_methods {
                     reference: vec![],
                 })
             }
+
+            /// Refuse `program` unless it computes what this model does on
+            /// the calibration rows: `input` as model input and, once the
+            /// limits are set, `raw` unprocessed.
+            #[wasm_bindgen(js_name = exportCheck)]
+            pub fn export_check(
+                &self,
+                program: &ExportProgram,
+                input: &[f64],
+                raw: &[f64],
+                rows: f64,
+                abs_tol: f64,
+                rel_tol: f64,
+            ) -> Result<(), JsError> {
+                let input = matrix_of(input, rows, self.0.x_mean.len() as f64)?;
+                let engine = self.0.predict(&input).map_err(js_error)?;
+                let inner = &program.program;
+                let raw = match &program.domain {
+                    Some(d) => Some((matrix_of(raw, rows, inner.width as f64)?, d)),
+                    None => None,
+                };
+                let raw = raw.as_ref().map(|(x, d)| (x, *d));
+                inner
+                    .check(&input, &engine, raw, abs_tol, rel_tol)
+                    .map_err(js_error)
+            }
         }
     };
 }
@@ -99,6 +125,16 @@ impl ExportProgram {
         x.chunks(self.program.width)
             .map(|row| self.program.run(row).unwrap_or(f64::NAN))
             .collect()
+    }
+
+    /// The exported output, T², Q and leverage of each row; NaN where the
+    /// program refuses the row. Empty without limits.
+    pub fn assess(&self, x: &[f64]) -> Vec<f64> {
+        self.domain.as_ref().map_or(vec![], |d| {
+            x.chunks(self.program.width)
+                .flat_map(|row| self.program.assess(row, d).unwrap_or([f64::NAN; 4]))
+                .collect()
+        })
     }
 
     /// The limits as JSON, "null" without them.

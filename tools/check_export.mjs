@@ -15,8 +15,9 @@
 //    itself returns, with the same tolerance;
 // 3. the contract: refusals by name, wrong rows, infinite values, NaN,
 //    the disclosure guard, that no text or row of the data reaches the
-//    source, that probes change neither source nor limits, and that a
-//    damaged bundle fails.
+//    source, that probes change neither source nor limits, that a model or
+//    bundle whose arithmetic would differ from the engine's is refused, and
+//    that a damaged bundle fails.
 //
 //   node tools/check_export.mjs
 //
@@ -360,6 +361,69 @@ console.log("Refusals");
   await refused("a probe on a limit to rounding", () => pw.exportBundle(fitted, cal, { calibration: cal, confidence: 1 - 1e-15 }), "INVALID_PROBES", "patworks:io:ExportProbes");
   fitted.dispose();
   await refused("a disposed pipeline", () => pw.exportModel(fitted), "STALE_HANDLE");
+}
+
+console.log("Only what computes what the engine computes is exported");
+{
+  // Integer arithmetic (Lehmer's generator) and + - * / only: the same data everywhere.
+  const generator = (seed) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  // Few channels, collinear after SNV or MSC up to rounding: where the rank
+  // test keeps the rounding direction, MLR's coefficients reach 1e14.
+  const chains = { "SNV + MLR": () => [pw.snv()], "MSC + MLR": () => [pw.msc()], "SNV + StandardScaler + MLR": () => [pw.snv(), pw.standardScale()] };
+  for (const [name, steps] of Object.entries(chains)) {
+    let [kept, refusals, other, largest] = [0, 0, "", 0];
+    for (let seed = 1; seed <= 24; seed++) {
+      const r = generator(seed * 7919);
+      const p = seed % 2 ? 5 : 8;
+      const X = Array.from({ length: 28 }, () => {
+        const gain = 0.8 + 0.4 * r();
+        return Array.from({ length: p }, (_, j) => gain * (1 + ((37 * j) % 11) / 22 + 0.3 * r()));
+      });
+      const y = X.map((x) => 1 + x[0] - 0.6 * x[1] + 0.3 * x[2] + 0.02 * r());
+      const fitted = await pw.pipeline(...steps(), pw.mlr()).fit(dataset(X.slice(0, 22), y.slice(0, 22)));
+      const engine = await fitted.predict(dataset(X.slice(22)));
+      try {
+        const { source } = await pw.exportModel(fitted);
+        kept++;
+        largest = Math.max(largest, worst(call(source, X.slice(22).map((x) => ["predict", list(x)])).map((o) => o.value?.[0]), engine.values));
+      } catch (error) {
+        if (error.code === "UNSUPPORTED_EXPORT" && error.message.includes("ill-conditioned") && error.details.id === "patworks:io:UnsupportedExport") refusals++;
+        else other = `${error.code} ${error.message}`;
+        const bundle = await pw.exportBundle(fitted, X.slice(22), { absTol: 10 }).then(() => "accepted", (e) => e.code);
+        if (bundle !== "UNSUPPORTED_EXPORT") other = `bundle: ${bundle}`;
+      }
+      fitted.dispose();
+    }
+    check(`${name}: ill-conditioned fits are refused (${refusals} of 24), in a bundle too`, refusals > 0 && !other, other);
+    check(`${name}: the ${kept} exported predict new rows as the engine (${largest.toExponential(1)} of the tolerance)`, largest <= 1);
+  }
+  // Six beer channels: collinear when SNV comes after the selection,
+  // well-conditioned when it comes before.
+  const cal = beer.role("calibration");
+  const channels = pw.step("IndexSelector", { features: [100, 250, 400, 550, 700, 850] });
+  const after = await pw.pipeline(channels, pw.snv(), pw.mlr()).fit(cal);
+  await refused("six beer channels + SNV + MLR", () => pw.exportModel(after), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  const six = await pw.pipeline(pw.snv(), channels, pw.mlr()).fit(cal);
+  passes("SNV + six beer channels + MLR", (await pw.exportBundle(six, beer.role("test"))).files, ["PASS reference.tsv (20 rows)"]);
+  // A prediction that agrees and a Q that does not: values near 1e8 of which
+  // the residual is 1e-6. verify.py would reject the bundle.
+  const r = generator(1236 * 7919);
+  const X = Array.from({ length: 36 }, () => {
+    const [a, b, gain] = [r(), r(), 0.7 + 0.6 * r()];
+    return Array.from({ length: 12 }, (_, j) => 1e8 * (gain * (0.3 + a / (1 + (j - 3) ** 2) + b / (1 + (j - 8) ** 2)) + 1e-5 * r()));
+  });
+  const large = dataset(X.slice(0, 30), X.slice(0, 30).map((x) => 1 + x[3] / x[8]));
+  const fitted = await pw.pipeline(pw.msc(), pw.pls({ components: 3 })).fit(large);
+  const probes = X.slice(30);
+  let error;
+  const bundle = await pw.exportBundle(fitted, probes, { calibration: large }).catch((e) => (error = e));
+  check("a bundle whose Q verify.py would reject is not returned", error?.code === "INVALID_PROBES" && /for the Q of probe row 1 /.test(error.message), error ? error.message : verify(bundle.files).stderr.trim().split("\n").pop());
+  passes("the same probes without limits", (await pw.exportBundle(fitted, probes)).files, ["PASS reference.tsv (6 rows)"]);
+  passes("the same probes with a looser relTol", (await pw.exportBundle(fitted, probes, { calibration: large, relTol: 1e-8 })).files, ["PASS reference.tsv (6 rows)"]);
+  // n = 21: 0.95 (n - 1) is whole, so each limit is one calibration row's own value.
+  const some = cal.take(Array.from({ length: 21 }, (_, i) => i));
+  const small = await pw.pipeline(pw.pls({ components: 3 })).fit(some);
+  await refused("21 calibration rows as their own probes: one lies on each limit", () => pw.exportBundle(small, some, { calibration: some }), "INVALID_PROBES", "patworks:io:ExportProbes");
 }
 
 console.log("What leaves: numbers of the fit only");
