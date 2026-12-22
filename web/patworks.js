@@ -3435,12 +3435,11 @@ export function selectSamples(...args) {
     if (solver !== undefined && (on !== "scores" || !["auto", "full"].includes(solver))) {
       throw new PatworksError("INVALID_OPTION", on === "scores" ? `solver must be "auto" or "full"; got "${solver}".` : `solver applies to on: "scores" only.`);
     }
-    refuseAugmenters(steps, "selectSamples()");
     if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isModel(s))) {
       throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
     }
     if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
-    refuseReferenceSteps(steps, "selectSamples");
+    resolvePlan(steps, "selectSamples");
     if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `selectSamples can select by "group" only, not "${by}".`);
     if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Selecting by group needs a dataset with groups.");
 
@@ -16551,29 +16550,6 @@ function filterError(message) {
   const id = /\((patworks:[\w:]+)\)$/.exec(message)?.[1];
   const code = ORTHOGONAL_CODES[id] ?? (id === "patworks:preprocessing:InvalidOption" && FILTER_OPTION_MESSAGE.test(message) ? "INVALID_OPTION" : null);
   return code ? new PatworksError(code, message, { id }) : null;
-}
-
-/** The filters that learn from the reference values, and the selectors that do (all but SPASelector). */
-const REFERENCE_STEPS = ["OSC", "OPLSFilter", "DirectOrthogonalization", "FoldPLSSelector", "IntervalPLSSelector", "CARSSelector", "MCUVESelector", "CovSelSelector", "RecursivePLSSelector"];
-
-/** Refuse steps that learn from reference values where only the spectra may count (selectSamples). */
-function refuseReferenceSteps(steps, where) {
-  const name = (s) => String(s?.op ?? "").replace(/^patworks\.(preprocessing|featureSelection)\./, "").toLowerCase();
-  const found = steps.find((s) => REFERENCE_STEPS.some((op) => op.toLowerCase() === name(s)));
-  // Baselines and smoothers section: EISC (without constituentSpectra) and OPLEC learn from the references; the others may stay.
-  const learner = steps.map(supervisedSmootherOp).find((op) => op !== null);
-  if (!found && learner) {
-    throw new PatworksError(
-      "INVALID_OPTION",
-      `${where} measures the spectra alone, but ${learner} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps${learner === "EISC" ? ", or give EISC constituentSpectra" : ""} (the other baselines and smoothers learn no references and may stay).`,
-    );
-  }
-  if (found) {
-    throw new PatworksError(
-      "INVALID_OPTION",
-      `${where} measures the spectra alone, but ${found.op} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay).`,
-    );
-  }
 }
 
 /** Whether `step` is one of the orthogonal filters (any case, with or without "patworks.preprocessing."). */
