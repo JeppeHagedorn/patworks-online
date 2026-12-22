@@ -3373,9 +3373,9 @@ blind-mode or curation logs.
     charts ordered by a column that could be the references, blends timed by
     one, and calibrations fitted to them; a result that arrives after that is
     not shown. A table's cell that is not a number is quoted in the error
-    only while nothing is hidden: with the box ticked, or any study blind in
-    the workbench, every card names the line and column alone, and an error
-    already on the page loses the cell then. A file
+    only while nothing is hidden. With the box ticked, the sequence card names
+    the line and column alone; with any study blind in the workbench, every
+    card does. An error already on the page loses the cell then. A file
     whose workbench split is blind is refused as a calibration (its test
     rows are among the file's calibration rows), as is one holding beer's
     hidden test spectra, and while blind only a

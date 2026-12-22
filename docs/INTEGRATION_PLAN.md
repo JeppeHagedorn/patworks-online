@@ -1,7 +1,7 @@
 # Integrating all of PATworks: the code and the pages
 
 **For:** the owner of PATworks Online. **Date:** 22 December 2026.
-**Compared:** the port at commit 3308913 with PATworks at commit 432f9a3. Wave 9 is assumed to land as planned.
+**Compared:** the port at commit 3308913 with PATworks at commit 432f9a3. Wave 9 was still being built then; it has since been merged.
 
 **Status:** wave 10 was approved in its larger form on 22 December 2026: packages A1 to A4 and page steps B0 to B2 (decision 3 in section 7). Later waves are proposals.
 
@@ -9,7 +9,7 @@
 
 **How to read the claims.** *Checked* means read in the files, or run as a small probe in desktop Node. *Judgement* means my estimate. All sizes (S, M, L, XL) and all "after wave" counts are judgement. MATLAB was not available, and nothing new here has been tested on a real iPad.
 
-**Mock-up:** [the clickable page design](https://claude.ai/artifact/K4VwPeCPuWyPuS6NbFNYFY) (private: on 22 December 2026 the link opens for the owner only). Open it beside Part B. Two things to try: in *Splits*, choose Venetian blinds and see the scores withheld; in *Validate*, lock the model, show the test result, then change the model and lock it again. The code it prints is not invented: I ran it in the current engine on made-up data, for every step and selector the mock-up can add. One combination was refused (OSC before k-NN), which is the gap package A2 closes.
+**Mock-up:** a clickable page design was made with this plan. It is the owner's private page and is not part of this repository.
 
 **Short of time?** Read sections 1, 6 and 7. The large tables in sections 4 and 5 are for looking things up.
 
@@ -86,7 +86,7 @@ Two limits remain whatever we build. Methods that draw random numbers will use t
 
 | Wave | Content | Size | Depends on | Finished when |
 |---|---|---|---|---|
-| **9** (running) | RPD and stable metrics; strict cross-validation options; searches with gaps; missing-data fixes; first Python export | as planned | – | The wave 9 plan's own checks pass |
+| **9** (merged) | RPD and stable metrics; strict cross-validation options; searches with gaps; missing-data fixes; first Python export | as planned | – | The wave 9 plan's own checks pass |
 | **10** (approved in full, 22 December 2026) | **A1** List the 133 functions, correct the reasons, add the check | S | – | A public function without a row fails the check; each plot and window names the page view that replaces it, or "not yet" |
 | | **A2** One contract for every step and model: what it needs, and how it refits in each fold | L | wave 9 | A table of every step against every model: each pair runs, or is refused with the reason written down |
 | | **A3** Missing values in PLS and PLS-DA; imputer and GroupCenter before every model | L | A2 | Cross-validation and grid search give the same score for the same gapped data; a gap in a held-out row never changes the fitted model |
