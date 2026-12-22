@@ -10140,19 +10140,7 @@ function conformalOptions(options) {
  * per sample: every interval has the same width.
  */
 export function splitConformal(template, options = {}) {
-  // Wave-7 regressors: pipelines ending with huberPls(), kernelPls(), ... fit and predict as pls() pipelines do.
-  // Wave 8: cls(), pacls() and knnRegression() pipelines too (they fit and predict one response the same way).
-  if (!(template instanceof Pipeline) && !(template instanceof RegressorPipeline) && !(template instanceof MixturePipeline) && !(template instanceof NeighborRegressionPipeline)) {
-    throw uncertaintyError(
-      "patworks:regression:ConformalEstimator",
-      template instanceof ClassifierPipeline
-        ? "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier."
-        : template instanceof EnsembleTemplate
-            ? "splitConformal takes pipeline templates here; a predictionEnsemble() is not supported yet (a port limitation: PATworks wraps any regressor)."
-          : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...)).",
-    );
-  }
-  refuseFittedModelSteps(template, "splitConformal()", "FITTED_TEMPLATE");
+  resolvePlan(isPipelineTemplate(template) ? template : null, "splitConformal");
   return new ConformalTemplate(template, conformalOptions(options));
 }
 
