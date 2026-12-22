@@ -16,7 +16,9 @@ tools/check_cv.mjs. Shares no code with the port:
                 r2   1 - sum w e^2 / sum w (y - ybar)^2,
                 sep  sqrt(sum w (e - bias)^2 m / (m - 1)),
                 slope weighted least squares of p on y,
-                syx  sqrt(sum w (p - line)^2 m / (m - 2))
+                syx  sqrt(sum w (p - line)^2 m / (m - 2)),
+              rpd  s_y / rmse and rpdsep s_y / sep, with s_y =
+                   sqrt(sum w (y - ybar)^2 m / (m - 1))
               pooled over all held-out rows, or the mean of the fold scores
   k-NN        scikit-learn KNeighborsClassifier (3 neighbours, Euclidean),
               a vote tied three ways going to the nearest neighbour's class
@@ -25,7 +27,7 @@ tools/check_cv.mjs. Shares no code with the port:
 
 Cases: the manual fold calculations of PATworks' tests of cv_patworks.json
 (run tools/extract_cv_fixtures.py first); SNV + PLS with 1-4 components on
-beer, five venetian folds, seven metrics, both aggregations, with and
+beer, five venetian folds, nine metrics, both aggregations, with and
 without weights; the grid, the fold fill values and a nested validation of
 FittedImputer + PLS on beer with 1 % of the values missing.
 """
@@ -76,6 +78,9 @@ def score(name, y, p, w=None):
         return 1 - np.sum(w * e**2) / np.sum(w * dy**2)
     if name == "sep":
         return np.sqrt(np.sum(w * (e - bias) ** 2) * m / (m - 1))
+    if name in ("rpd", "rpdsep"):
+        error = e if name == "rpd" else (e - bias) * np.sqrt(m / (m - 1))
+        return np.sqrt(np.sum(w * dy**2) * m / (m - 1)) / np.sqrt(np.sum(w * error**2))
     slope = np.sum(w * dy * (p - np.sum(w * p))) / np.sum(w * dy**2)
     if name == "slope":
         return slope
@@ -157,7 +162,7 @@ def main():
     for test in folds:
         train = np.setdiff1d(np.arange(N), test)
         path[:, test] = pls_path(snv(X[train]), Y[train], snv(X[test]), 4)
-    metrics = ["rmse", "mse", "mae", "r2", "sep", "slope", "syx"]
+    metrics = ["rmse", "mse", "mae", "r2", "sep", "slope", "syx", "rpd", "rpdsep"]
     curves = {m: {k: [scored(m, Y, p, folds, w) for p in path] for k, w in (("plain", None), ("weighted", W))} for m in metrics}
 
     # Gaps: every 97th value of the spectra, row by row, from the fourth.
@@ -167,18 +172,25 @@ def main():
     grid = {}
     for name, rule in (("mean", np.nanmean), ("median", np.nanmedian)):
         p, fills = imputed_path(G, Y, folds, 4, rule)
-        grid[name] = {"predictions": p, "rmse": [score("rmse", Y, v) for v in p], "weightedMae": [score("mae", Y, v, W) for v in p], "fold1Fill": fills[0][:12]}
+        grid[name] = {"predictions": p, "rmse": [score("rmse", Y, v) for v in p], "weightedMae": [score("mae", Y, v, W) for v in p], "rpd": [score("rpd", Y, v) for v in p], "weightedRpdsep": [score("rpdsep", Y, v, W) for v in p], "meanFoldRpd": [scored("rpd", Y, v, folds)["mean"] for v in p], "fold1Fill": fills[0][:12]}
     # Nested: four venetian outer folds; inside, three venetian folds choose 1-4 components.
-    outer, chosen, oof = [np.arange(k, N, 4) for k in range(4)], [], np.zeros(N)
-    for test in outer:
-        train = np.setdiff1d(np.arange(N), test)
-        inner = [np.arange(k, len(train), 3) for k in range(3)]
-        p, _ = imputed_path(G[train], Y[train], inner, 4)
-        a = int(np.argmin([score("rmse", Y[train], v) for v in p]))
-        chosen.append(a + 1)
-        fill = np.nanmean(G[train], axis=0)
-        oof[test] = pls_path(filled(G[train], fill), Y[train], filled(G[test], fill), a + 1)[-1]
-    nested = {"components": chosen, "predictions": oof, "score": score("rmse", Y, oof), "folds": [score("rmse", Y[t], oof[t]) for t in outer]}
+    # The choice by the lowest pooled RMSE, or by the highest mean of the inner folds' RPD.
+    outer = [np.arange(k, N, 4) for k in range(4)]
+
+    def nest(metric, choose):
+        chosen, oof = [], np.zeros(N)
+        for test in outer:
+            train = np.setdiff1d(np.arange(N), test)
+            inner = [np.arange(k, len(train), 3) for k in range(3)]
+            p, _ = imputed_path(G[train], Y[train], inner, 4)
+            a = choose(Y[train], p, inner)
+            chosen.append(a + 1)
+            fill = np.nanmean(G[train], axis=0)
+            oof[test] = pls_path(filled(G[train], fill), Y[train], filled(G[test], fill), a + 1)[-1]
+        return {"components": chosen, "predictions": oof, "score": score(metric, Y, oof), "folds": [score(metric, Y[t], oof[t]) for t in outer]}
+
+    nested = nest("rmse", lambda y, p, _: int(np.argmin([score("rmse", y, v) for v in p])))
+    nested_rpd = nest("rpd", lambda y, p, inner: int(np.argmax([scored("rpd", y, v, inner)["mean"] for v in p])))
 
     # Classes: thirds of the reference values, 3-NN on the SNV spectra.
     cuts = np.sort(Y)[[N // 3, 2 * N // 3]]
@@ -205,9 +217,9 @@ def main():
     L[rng.random_sample(L.shape) < 0.1] = np.nan
     low = {"complete": full, "X": L, "y": T @ [1, -0.5, 0.25] + 0.05 * rng.standard_normal(30)}
 
-    out = {"weights": W, "beer": {"predictions": path, "curves": curves}, "gapped": {"start": 3, "step": 97, "grid": grid, "nested": nested}, "knn": knn, "lowRank": low, "upstream": upstream()}
+    out = {"weights": W, "beer": {"predictions": path, "curves": curves}, "gapped": {"start": 3, "step": 97, "grid": grid, "nested": nested, "nestedRpd": nested_rpd}, "knn": knn, "lowRank": low, "upstream": upstream()}
     (FIXTURES / "cv_reference.json").write_text(json.dumps(tidy(out)) + "\n")
-    print("wrote cv_reference.json; best:", {k: int(np.argmin(v["rmse"])) + 1 for k, v in grid.items()}, "nested", chosen, nested["score"])
+    print("wrote cv_reference.json; best:", {k: int(np.argmin(v["rmse"])) + 1 for k, v in grid.items()}, "nested", nested["components"], nested["score"], nested_rpd["components"], nested_rpd["score"])
 
 
 if __name__ == "__main__":

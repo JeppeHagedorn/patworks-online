@@ -2603,7 +2603,7 @@ const isPipelineTemplate = (t) =>
  * options: the split options (method, folds, blockSize, seed; or foldIds;
  * or splits, any makeSplits design), and PATworks' scoring options, for
  * every kind of pipeline:
- *   scoring      a metric name ("rmse", "mae", "r2", "sep", ...; for a
+ *   scoring      a metric name ("rmse", "mae", "r2", "sep", "rpd", ...; for a
  *                classifier "accuracy", "balancedAccuracy", "mcc"), "auto"
  *                (the default: RMSE, or the classifier's own) or a function
  *                (truth, predictions[, weights]) => number
@@ -2621,8 +2621,9 @@ const isPipelineTemplate = (t) =>
  * exceptions: a classifier given a metric name alone keeps its route's own
  * fields (no aggregation or pooledScore; `scores` for plsda() only, foldScores
  * and meanScore for the others only), and `splits` that are not a
- * partition return the split loop's result (crossValidateSplits: no
- * `scores`, bestComponents or rmsecv; `rmse` for the pooled RMSE only).
+ * partition trained on all other rows return the split loop's result
+ * (crossValidateSplits: no `scores`, bestComponents or rmsecv; `rmse` for
+ * the pooled RMSE only; `predictions` only when every row is tested once).
  */
 export function crossValidate(...args) {
   args = args.slice(0, 3);
@@ -9202,20 +9203,14 @@ function cvScorer(template, dataset, o, always = false) {
     }
     if (name === null) return callScore(fn, truth, predicted, w, allowNaN);
     const value = classifier ? nativeScore(truth, predicted, name, w) : scoreResponse(truth, predicted, w)[name];
-    if (value === Infinity && /^rpd/i.test(name)) {
-      throw workflowError(
-        "patworks:modelSelection:InvalidScore",
-        'RPD is infinite because its denominator is zero (zero error: the predictions match the references exactly; for rpdsep also a constant offset, zero SEP), so it cannot be ranked. Score this model with "rmse".',
-      );
-    }
-    if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw workflowError("patworks:modelSelection:InvalidScore", "Scoring must return a finite real numeric scalar.");
+    if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw invalidScore(name, value, "Scoring must return a finite real numeric scalar.");
     return value;
   };
   /** The pooled, mean and chosen score, given the fold scores (finalizeCVScore). */
   const finish = async (foldScores, rows, predicted) => {
     const pooled = aggregation === "pooled";
     const pooledScore = pooled || metric ? await score(rows, predicted, !pooled) : null;
-    if (pooled && !Number.isFinite(pooledScore)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
+    if (pooled && !Number.isFinite(pooledScore)) throw invalidScore(metric, pooledScore, "The pooled scoring rule must produce one finite real scalar.");
     const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
     return { scoring: metric ?? "custom", aggregation, score: pooled ? pooledScore : meanScore, pooledScore, meanScore, foldScores };
   };
@@ -9306,11 +9301,13 @@ async function scoredClassCV(result, dataset, scorer) {
  * testIndices }): a partition (every row tested once, trained on all others)
  * runs as { foldIds }, with the split and pooled predictions added when a
  * regression is given a scoring option; any other design (holdout, repeats,
- * time windows, partial) refits the template on each split's training rows
+ * time windows, partial, or every row tested once but not trained on all
+ * others) refits the template on each split's training rows
  * and predicts its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
  * over all held-out appearances in split order, and per split), the split
  * predictions, the pooled predictions with their rows, testCounts and
- * isPartition.
+ * isPartition (every row tested once: `predictions` then has them in row
+ * order, as PATworks' OutOfFoldPredictions; else it is null).
  */
 async function crossValidateSplits(template, dataset, o, runPartition) {
   for (const key of SPLIT_KEYS) {
@@ -9334,7 +9331,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     return { ...result, numSplits: rows.length, splitPredictions: rows.map(held), pooledPredictions: held(order), pooledSampleIndices: order };
   }
   if (classifier) {
-    throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, cls, pacls, ensembles); give a partition, or { foldIds }.");
+    throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once with all other rows in training are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, cls, pacls, ensembles); give a partition, or { foldIds }.");
   }
   // With FittedImputer first (prep completions), NaN spectra are missing values.
   requireFiniteFor(template.steps ?? [], dataset, { response: true });
@@ -9362,6 +9359,13 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     pooledValues.push(...values);
   }
   const scores = await finish(foldScores, pooledRows, Float64Array.from(pooledValues));
+  // assembleCVResult: out-of-fold predictions whenever every row is tested once.
+  let predictions = null;
+  if (design.isPartition) {
+    const inOrder = new Float64Array(dataset.rows);
+    pooledRows.forEach((i, j) => (inOrder[i] = pooledValues[j]));
+    predictions = new Predictions(dataset.ids.slice(), inOrder, dataset.responseName, dataset.responseUnit);
+  }
   const warnings = [];
   if (dataset.groups) {
     const leaks = design.splits.filter((s) => {
@@ -9379,7 +9383,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     foldIds: null,
     ...scores,
     rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
-    predictions: null,
+    predictions,
     splitPredictions,
     pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
     pooledSampleIndices: pooledRows,
@@ -18691,8 +18695,11 @@ class PcaTemplate {
   fit(...args) {
     const run = async function (dataset) {
       checkDataset(dataset, "pca().fit()");
-      if (dataset.X.some((v) => v === Infinity || v === -Infinity) || (this.options.missingX !== "em" && dataset.X.some(Number.isNaN))) {
-        requireFinite(dataset);
+      if (this.options.missingX !== "em") requireFinite(dataset);
+      else {
+        // NaN is a missing value here: name the rows with Inf only.
+        const ids = dataset.ids.filter((_, i) => dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols).some((v) => v === Infinity || v === -Infinity));
+        if (ids.length) throw new PatworksError("NON_FINITE", `These rows have infinite spectra (missingX "em" fills NaN only): ${ids.join(", ")}.`, { ids });
       }
       const handle = modelsCall("FIT_FAILED", () => xengine().PcaEstimator.fit(dataset.X, dataset.rows, dataset.cols, JSON.stringify(this.options)));
       return new FittedPca(this, handle, dataset);

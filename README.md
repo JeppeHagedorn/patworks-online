@@ -2928,7 +2928,10 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `transform`, `score` and `predictionDiagnostics` (PATworks' Pipeline
   transform, score and diagnostics) and `latentDiagnostics` (reference, test
   and validation rows), take spectra with NaN, the fill values
-  learned in each fit (each training fold); infinite values are still
+  learned in each fit (each training fold). `gridSearch`, `randomSearch` and
+  `nestedValidate` take such spectra too: a candidate that starts with the
+  imputer is scored as `crossValidate` scores it, any other fails alone.
+  Infinite values are still
   refused (`InvalidMissingData`), and so are missing reference values. The
   diagnostics whose PATworks functions take finite matrices only
   (`sampleDiagnostics`, `studentizedResiduals`, `regressionInfluence`, `cooksDistance`, `modelContributions`,
@@ -4364,7 +4367,7 @@ intervals included, to 1.5·10⁻¹⁴ relative, natively and in WebAssembly.
 At extreme units, offsets and biases the reference is rational arithmetic
 on the stored numbers (Python's `fractions`; 30 cases, confirmed by a
 long-double NumPy evaluation): the kernel agrees to 10⁻¹⁵ of each
-statistic's largest term. `tools/check_metrics.mjs` (130 checks) runs these
+statistic's largest term. `tools/check_metrics.mjs` (136 checks) runs these
 cases through the API, with `screenPLS`, RPD scoring and
 `summarizeWorkflow`. The bootstrap takes about 10–20 % longer than with the
 former formulas and eight metrics (20,000 replicates of 200 rows: 95 ms
@@ -4669,7 +4672,8 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   `aggregation` and `weights`: `score`, `pooledScore` (all held-out
   appearances in split order), `meanScore`, `foldScores`,
   `splitPredictions`, `pooledPredictions`, `testCounts`, `isPartition`,
-  no `predictions` (PATworks' empty OutOfFoldPredictions), no `scores`,
+  `predictions` only when every row is tested once (PATworks'
+  OutOfFoldPredictions, else empty), no `scores`,
   `bestComponents` or `rmsecv`, and `rmse` for the pooled RMSE only. As
   runCVFolds, a split with no positive weight is
   `InvalidWeights` under "mean-fold", and a non-finite score
@@ -4795,12 +4799,13 @@ await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], co
   `ReturnModels`, `ReturnIndices`, `NJobs`), with what to use instead.
   Names ignore case; `sampleWeights` is `weights`, and both together are
   refused. Without these options every result is what it was, to the bit.
-- `scoring` is "auto", a name of the metric list (`pw.metricDefinition`) or
-  a function; `aggregation` "pooled" (default) or "mean-fold"; `weights`
+- `scoring` is "auto", a name of the metric list (`pw.metricDefinition`;
+  "rpd" and "rpdsep" too, larger being better) or a function; `aggregation` "pooled" (default) or "mean-fold"; `weights`
   one value >= 0 per row, used in scoring only, never in the fits (as
   PATworks). Any of the three adds `scoring`, `aggregation`, `score`,
   `pooledScore`, `meanScore`, `foldScores` and `scores`, for folds and for a
-  partition given as `splits` alike; other designs (holdout, repeats, time)
+  partition given as `splits` alike; other designs (holdout, repeats, time,
+  or a partition whose splits leave some of the other rows out of training)
   have no `scores` or `bestComponents`, and `rmse` for the pooled RMSE
   only. An empty `weights` list is none. A metric undefined
   on a fold (R² of one row) is NaN there under "pooled" and
@@ -4824,16 +4829,19 @@ await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], co
 - `allowNonconvergedEM` (gridSearch, randomSearch) must be true or false
   and changes nothing: no model of the port's pipelines imputes by EM yet.
 
-Checked by `tools/check_cv.mjs` (200 checks) against the cases of
+Checked by `tools/check_cv.mjs` (250 checks) against the cases of
 PATworks' tests (`tools/extract_cv_fixtures.py`: IntervalImputedAggregation,
 CrossValidation, ChemometricCV, ModelSelectionCompatibility, PipelineSearch,
 MissingDataFit and RPDStages, at their own tolerances) and a NumPy / ikpls /
-scikit-learn recomputation (`tools/make_cv_reference.py`): seven metrics,
+scikit-learn recomputation (`tools/make_cv_reference.py`): nine metrics,
 pooled and mean-fold, plain and weighted, at 1 to 4 components on beer, the
-grid and nested validation with 1 % of the values missing, and three
+grid and nested validation with 1 % of the values missing (by RMSE and by
+RPD), and three
 classification metrics, to 10⁻⁹ and 10⁻¹² relative. Then 19 kinds of
 regression pipeline and 6 of classifier are each run with every option, by
-folds and through `splits`, and with 15 calls that must be refused.
+folds and through `splits`, and with 15 or 16 calls that must be refused;
+the searches and `permutationTest` are run by RPD, whose largest value is
+the best.
 <!-- ---- end wave 9 cv -->
 
 <!-- ---- end wave 8 modelsel -->
@@ -6343,8 +6351,8 @@ identifiers. Indices and fold numbers are 0-based.
   labels are refused as MATLAB's `strtrim` decides (a no-break space is a
   label). Bootstraps are limited to 2²⁴ kept values (above).
 - **Metrics.** `pw.evaluateMetric` refuses classification names (they are
-  `pw.classificationScore`'s). A pipeline search refuses an infinite RPD of
-  a fold with PATworks' RPD message on every `gridSearch` route; PATworks'
+  `pw.classificationScore`'s). `crossValidate` and `gridSearch` refuse an
+  infinite RPD with PATworks' RPD message on every route; PATworks'
   component-path route gives its general "nonfinite" message there. Field
   names are camelCase (`referenceSD`, `rpdPerOutput`, 1 value). An unscaled
   `pls()` whose references are beyond 2^±256 is fitted to them times a power

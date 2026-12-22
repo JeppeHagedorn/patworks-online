@@ -853,6 +853,10 @@ mod tests {
                 low.push(1.0 + (0.5 * fi).sin() * (0.3 * fj).cos() + (0.2 * fi).cos() * (0.7 * fj).sin());
             }
         }
+        // The largest values lie in a column without gaps, which max_abs_observed leaves out (centring removes the 100).
+        for i in 0..n {
+            low[i * p + 3] += 100.0;
+        }
         let low = Mat::new(n, p, low).unwrap();
         let mut gapped = low.clone();
         for &(i, j) in &[(1usize, 2usize), (4, 7), (9, 0), (13, 5), (17, 9)] {
@@ -869,6 +873,7 @@ mod tests {
             .filter(|v| !v.is_nan())
             .fold(0.0, |m: f64, v| m.max(v.abs()));
         assert_eq!(model.max_abs_observed, observed);
+        assert!(observed < 10.0 && max_abs(&low.data) > 90.0);
         assert!(em.converged() && em.last_relative_change == 0.0 && em.max_abs_imputed == 0.0 && em.max_abs_observed == 0.0);
         let limited = PcaModel::fit(&gapped, &PcaOptions { num_components: ComponentCount::Count(2), max_iterations: 2, ..em_opts.clone() }).unwrap();
         assert!(!limited.converged() && limited.num_iterations == 2 && limited.last_relative_change > 1e-13);

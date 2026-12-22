@@ -146,17 +146,20 @@ for (const c of upstream.cases) {
     const template = P(pw.knnRegression({ neighbors: 1 }));
     const plainFit = await pw.crossValidate(template, data, o);
     check(`${c.name}: RMSE ${c.rmse}`, plainFit.rmse === c.rmse);
-    // "rpd" is a metric once the metrics list has it.
-    if (await thrown(async () => pw.metricDefinition("rpd"))) console.log("    --   scoring \"rpd\" is not in this build's metric list: skipped");
-    else {
-      for (const aggregation of ["pooled", "mean-fold"]) {
-        const error = await thrown(() => pw.crossValidate(template, data, { ...o, scoring: "rpd", aggregation }));
-        check(`    scoring "rpd", ${aggregation}: ${c.id} naming the ${c.message}`, idOf(error) === c.id && error.message.includes(c.message), error?.message);
+    for (const aggregation of ["pooled", "mean-fold"]) {
+      const error = await thrown(() => pw.crossValidate(template, data, { ...o, scoring: "rpd", aggregation }));
+      check(`    scoring "rpd", ${aggregation}: ${c.id} naming the ${c.message}`, idOf(error) === c.id && error.message.includes(c.message), error?.message);
+      // The searches: the exact candidate fails with that message, and the inexact one is chosen (RPDSEP too).
+      for (const scoring of ["rpd", "rpdsep"]) {
+        const s = await pw.gridSearch((p) => P(pw.knnRegression(p)), [{ neighbors: 1 }, { neighbors: 3 }], data, { ...o, scoring, aggregation, refit: false });
+        check(`    gridSearch by "${scoring}", ${aggregation}: the exact candidate recorded as ${c.id}, the other chosen`, s.results[0].errorId === c.id && s.results[0].errorMessage.includes(c.message) && s.bestIndex === 1 && s.direction === "maximize", s.results[0].errorMessage);
       }
-      const r = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 4 })), cal, { folds: 5, scoring: "rpdcv" });
-      const mean = cal.y.reduce((s, v) => s + v, 0) / cal.rows;
-      const sd = Math.sqrt(cal.y.reduce((s, v) => s + (v - mean) ** 2, 0) / (cal.rows - 1));
-      check(`    scoring "rpdcv" on beer: SD / RMSECV, ${sci(rel(r.score, sd / r.rmse))} (1e-12)`, r.scoring === "rpd" && rel(r.score, sd / r.rmse) <= 1e-12);
+    }
+    const mean = cal.y.reduce((s, v) => s + v, 0) / cal.rows;
+    const sd = Math.sqrt(cal.y.reduce((s, v) => s + (v - mean) ** 2, 0) / (cal.rows - 1));
+    for (const name of ["rpdc", "RPDCV", "rpdp"]) {
+      const r = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 4 })), cal, { folds: 5, scoring: name });
+      check(`    scoring "${name}" on beer: SD / RMSECV, ${sci(rel(r.score, sd / r.rmse))} (1e-12)`, r.scoring === "rpd" && rel(r.score, sd / r.rmse) <= 1e-12);
     }
   } else check(`unknown case kind ${c.kind}`, false);
 }
@@ -165,7 +168,7 @@ console.log("beer, SNV + PLS with 1-4 components, five venetian folds, against N
 const w = reference.weights;
 const folds = Array.from({ length: 5 }, (_, k) => cal.ids.flatMap((_, i) => (i % 5 === k ? [i] : [])));
 const split5 = { method: "venetian", folds: 5 };
-const direction = { rmse: 1, mse: 1, mae: 1, r2: -1, sep: 1, slope: 0, syx: 1 };
+const direction = { rmse: 1, mse: 1, mae: 1, r2: -1, sep: 1, slope: 0, syx: 1, rpd: -1, rpdsep: -1 };
 {
   const template = P(pw.snv(), pw.pls({ components: 4 }));
   const plain = await pw.crossValidate(template, cal, split5);
@@ -305,6 +308,24 @@ console.log("every kind of pipeline x every option: honoured or refused");
     );
     const none = await pw.crossValidate(template, data, { ...split5, weights: [] }).catch((error) => error);
     check(`${name}: an empty weights list is none (PATworks' SampleWeights = [])`, !(none instanceof Error) && strip(none) === strip(plain), String(none?.message));
+    // RPD (larger is better): from the route's own predictions, by folds and through splits.
+    const sum = (rows, f) => rows.reduce((s, i) => s + w[i] * f(i), 0) / weightIn(rows);
+    const ratio = (rows, metric) => {
+      const m = weightIn(rows) ** 2 / rows.reduce((s, i) => s + w[i] ** 2, 0);
+      const [ybar, bias] = [sum(rows, (i) => cal.y[i]), metric === "rpdsep" ? sum(rows, (i) => e[i]) : 0];
+      const error = sum(rows, (i) => (e[i] - bias) ** 2) * (metric === "rpdsep" ? m / (m - 1) : 1);
+      return Math.sqrt((sum(rows, (i) => (cal.y[i] - ybar) ** 2) * (m / (m - 1))) / error);
+    };
+    let rpdOff = 0;
+    let rpdBest = true;
+    for (const [alias, metric] of [["RPDCV", "rpd"], ["rpdsep", "rpdsep"]]) {
+      for (const where of [split5, { splits: design }]) {
+        const r = await pw.crossValidate(template, data, { ...where, scoring: alias, aggregation: "mean-fold", weights: w });
+        rpdOff = Math.max(rpdOff, rel(r.score, mean(folds.map((rows) => ratio(rows, metric)))), rel(r.pooledScore, ratio(all, metric)), worst(r.foldScores, folds.map((rows) => ratio(rows, metric))));
+        rpdBest &&= r.scoring === metric && (r.bestComponents == null || r.scores[r.bestComponents - 1] === Math.max(...r.scores));
+      }
+    }
+    check(`${name}: RPD and RPDSEP, weighted, pooled and mean-fold, by folds and splits, ${sci(rpdOff)} (1e-12); bestComponents has the largest`, rpdOff <= 1e-12 && rpdBest);
     const wrong = await refusals(template, data, [[{ scoring: "accuracy" }, "INVALID_OPTION"]]);
     check(`${name}: unknown names and bad values refused (${refused.length + 1})`, !wrong.length, wrong.join("; "));
   }
@@ -322,8 +343,48 @@ console.log("every kind of pipeline x every option: honoured or refused");
     const off = Math.max(abs(full.score, mean(folds.map(wAcc))), abs(full.pooledScore, wAcc(all)), worst(full.foldScores, folds.map(wAcc), abs), abs(custom.score, wAcc(all)), abs(unweighted.score, byName.score), abs(partition.score, full.score), abs((full.metrics ?? { accuracy: full.curve?.accuracy[1] }).accuracy, wAcc(all)));
     check(`${name}: accuracy, weights, mean-fold, a callback, splits, ${sci(off)} (1e-12)`, off <= 1e-12 && custom.scoring === "custom" && same(Array.from(unweighted.scores ?? []), Array.from(byName.scores ?? [])) && unweighted.bestComponents === byName.bestComponents, `${full.score} ${mean(folds.map(wAcc))}`);
     check(`${name}: scoring "auto" is the plain result`, strip(plain) === strip(again));
-    const wrong = await refusals(template, classed, [[{ scoring: "rmse" }, "INVALID_OPTION"]]);
-    check(`${name}: unknown names and bad values refused (${refused.length + 1})`, !wrong.length, wrong.join("; "));
+    const wrong = await refusals(template, classed, [[{ scoring: "rmse" }, "INVALID_OPTION"], [{ scoring: "rpd" }, "INVALID_OPTION"]]);
+    check(`${name}: unknown names and bad values refused (${refused.length + 2})`, !wrong.length, wrong.join("; "));
+  }
+  // Every row tested once, but not trained on all others: the split loop, with the out-of-fold predictions PATworks gives.
+  const thinned = design.splits.map((s) => ({ trainIndices: s.trainIndices.slice(1), testIndices: s.testIndices }));
+  const thin = await pw.crossValidate(P(pls), cal, { splits: thinned, scoring: "rpd" });
+  const byHand = new Float64Array(cal.rows);
+  for (const s of thinned) {
+    const values = (await (await P(pls).fit(cal.take(s.trainIndices))).predict(cal.take(s.testIndices))).values;
+    s.testIndices.forEach((i, j) => (byHand[i] = values[j]));
+  }
+  const thinClass = await thrown(() => pw.crossValidate(P(pw.plsda({ components: 2 })), classed, { splits: thinned }));
+  check("splits that test every row once without training on all others: isPartition, predictions in row order; a classifier refused with that reason", thin.isPartition && same(Array.from(thin.predictions.values), Array.from(byHand)) && same(thin.predictions.ids, Array.from(cal.ids)) && thinClass?.code === "INVALID_SPLIT" && thinClass.message.includes("all other rows in training"), thinClass?.message);
+  // The searches and permutationTest by RPD: the same choices and scores as crossValidate, larger being better.
+  const counts = [1, 2, 3, 4].map((components) => ({ components }));
+  const byRpd = { ...split5, scoring: "rpdcv", aggregation: "mean-fold", weights: w };
+  const kindsOf = {
+    "a shared component path": (p) => P(pw.snv(), pw.pls(p)),
+    "a selector, refitted per fold": (p) => P(pw.spaSelector({ numVariables: 8 }), pw.pls(p)),
+    "a filter, refitted per fold": (p) => P(pw.osc({ numComponents: 1 }), pw.pls(p)),
+    "huberPls": (p) => P(pw.huberPls(p)),
+  };
+  for (const [name, factory] of Object.entries(kindsOf)) {
+    const s = await pw.gridSearch(factory, counts, cal, { ...byRpd, refit: false });
+    const want = [];
+    for (const p of counts) want.push((await pw.crossValidate(factory(p), cal, byRpd)).score);
+    const gap = worst(s.results.map((r) => r.score), want);
+    check(`gridSearch by RPD, ${name}: crossValidate's scores, ${sci(gap)} (1e-12), the largest chosen`, gap <= 1e-12 && s.scoring === "rpd" && s.direction === "maximize" && s.bestIndex === want.indexOf(Math.max(...want)) && s.results[s.bestIndex].rank === 1);
+  }
+  const grid = await pw.gridSearch(kindsOf["a shared component path"], counts, cal, { ...byRpd, refit: false });
+  const drawn = await pw.randomSearch(kindsOf["a shared component path"], counts, cal, { ...byRpd, numCandidates: 4, refit: false });
+  check("randomSearch by RPD: the same scores and choice", drawn.bestOriginalIndex === grid.bestIndex && drawn.results.every((r, j) => r.score === grid.results[drawn.candidateIndices[j]].score));
+  const path = await pw.plsPathSearch([[pw.snv()]], [1, 2, 3, 4], cal, byRpd);
+  const tolerant = await pw.plsPathSearch([[pw.snv()]], [1, 2, 3, 4], cal, { ...byRpd, scoreTolerance: path.optimalScore - path.results[0].score });
+  check("plsPathSearch by RPD: the same scores and choice; scoreTolerance as wide as the 1-LV gap gives 1 LV", same(path.results.map((r) => r.score), grid.results.map((r) => r.score)) && path.bestIndex === grid.bestIndex && path.direction === "maximize" && tolerant.bestNumComponents === 1 && tolerant.optimalIndex === grid.bestIndex);
+  const backward = await pw.gridSearch(kindsOf["a shared component path"], counts, cal, { ...byRpd, direction: "minimize", refit: false });
+  check('direction "minimize" given with RPD is followed, as PATworks follows an explicit Direction', backward.bestScore === Math.min(...grid.results.map((r) => r.score)));
+  // The SD of shuffled references is one number, so RPD and RMSE count the same shuffles.
+  for (const [name, template] of [["pls", P(pw.snv(), pls)], ["huberPls", P(pw.huberPls({ components: 2 }))]]) {
+    const test = (scoring) => pw.permutationTest(template, cal, { numPermutations: 19, cv: { ...split5, scoring } });
+    const [rmse, rpd] = [await test("rmse"), await test("rpd")];
+    check(`permutationTest by RPD, ${name}: maximized, the p-value of the RMSE`, rpd.pValue === rmse.pValue && rpd.direction === "maximize" && rmse.direction === "minimize", `${rpd.pValue} ${rmse.pValue} ${rpd.direction}`);
   }
   // A callback sees a split's rows in the split's own order (runCVFolds), weights with them.
   const backwards = design.splits.map((s) => ({ trainIndices: s.trainIndices, testIndices: s.testIndices.slice().reverse() }));
@@ -355,17 +416,24 @@ console.log("every kind of pipeline x every option: honoured or refused");
 
 console.log("gaps in gridSearch, randomSearch and nestedValidate (beer, 1 % of the values missing)");
 {
-  const { start, step, grid, nested } = reference.gapped;
+  const { start, step, grid, nested, nestedRpd } = reference.gapped;
   const X = Float64Array.from(cal.X, (v, k) => ((k - start) % step === 0 && k >= start ? NaN : v));
   const gapped = new pw.Dataset({ ...cal, X });
   const candidates = pw.parameterGrid({ components: [1, 2, 3, 4], strategy: ["mean", "median"] });
   const factory = (p) => imputed(p.components, { strategy: p.strategy });
+  const counts4 = () => pw.parameterGrid({ components: [1, 2, 3, 4], strategy: ["mean"] });
   const search = await pw.gridSearch(factory, candidates, gapped, split5);
   const want = candidates.map((p) => grid[p.strategy].rmse[p.components - 1]);
   check(`gridSearch: 8 scores, ${sci(worst(search.results.map((r) => r.score), want))} from NumPy (1e-9); best ${JSON.stringify(search.bestParameters)}`, worst(search.results.map((r) => r.score), want) <= 1e-9 && search.bestIndex === want.indexOf(Math.min(...want)));
   const mae = await pw.gridSearch(factory, candidates, gapped, { ...split5, scoring: "mae", sampleWeights: w, refit: false });
   const wantMae = candidates.map((p) => grid[p.strategy].weightedMae[p.components - 1]);
   check(`gridSearch by the weighted MAE, ${sci(worst(mae.results.map((r) => r.score), wantMae))} (1e-9)`, worst(mae.results.map((r) => r.score), wantMae) <= 1e-9);
+  for (const [scoring, key, extra] of [["rpd", "rpd", {}], ["rpdsep", "weightedRpdsep", { weights: w }], ["rpdcv", "meanFoldRpd", { aggregation: "mean-fold" }]]) {
+    const s = await pw.gridSearch(factory, candidates, gapped, { ...split5, scoring, ...extra, refit: false });
+    const wantRpd = candidates.map((p) => grid[p.strategy][key][p.components - 1]);
+    const off = worst(s.results.map((r) => r.score), wantRpd);
+    check(`gridSearch by ${key}, ${sci(off)} from NumPy (1e-9), the largest chosen`, off <= 1e-9 && s.bestIndex === wantRpd.indexOf(Math.max(...wantRpd)) && s.direction === "maximize");
+  }
   let exact = true;
   let score = 0;
   for (const [k, p] of candidates.entries()) {
@@ -420,6 +488,11 @@ console.log("gaps in gridSearch, randomSearch and nestedValidate (beer, 1 % of t
   check(`nestedValidate: ${chosen.join(", ")} components chosen, ${sci(off)} from NumPy (1e-9); the gaps reach innerSplits`, same(chosen, nested.components) && off <= 1e-9 && seen === 4);
   const byInner = await pw.nestedValidate((train, inner) => pw.gridSearch(factory, candidates.slice(0, 4), train, inner), gapped, { method: "venetian", folds: 4, inner: { method: "venetian", folds: 3 }, sampleWeights: w });
   check("... the same choices with inner: venetian, and sampleWeights honoured", same(byInner.outerFolds.map((f) => f.bestParameters.components), chosen) && rel(byInner.score, wrmse(cal.y, byInner.predictions.values, w)) <= 1e-12);
+
+  const outerRpd = await pw.nestedValidate((train, inner) => pw.gridSearch(factory, counts4(), train, { ...inner, scoring: "rpd", aggregation: "mean-fold" }), gapped, { method: "venetian", folds: 4, inner: { method: "venetian", folds: 3 } });
+  const chosenRpd = outerRpd.outerFolds.map((f) => f.bestParameters.components);
+  const offRpd = Math.max(worst(outerRpd.predictions.values, nestedRpd.predictions), rel(outerRpd.score, nestedRpd.score), worst(outerRpd.foldScores, nestedRpd.folds));
+  check(`nestedValidate of a search by mean-fold RPD: ${chosenRpd.join(", ")} components, scored by RPD too ("auto"), ${sci(offRpd)} from NumPy (1e-9)`, same(chosenRpd, nestedRpd.components) && offRpd <= 1e-9 && outerRpd.scoring === "rpd");
 
   // Refused up front, by every search.
   const bad = { infinite: new pw.Dataset({ ...gapped, X: X.map((v, k) => (k === 11 ? Infinity : v)) }), reference: new pw.Dataset({ ...gapped, y: cal.y.map((v, i) => (i === 2 ? NaN : v)) }) };
