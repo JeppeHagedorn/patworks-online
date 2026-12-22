@@ -3262,7 +3262,7 @@ Not ported from this group: `replayReferenceRun`'s `SpectralWindow` above 1
 published: refused with `UNSUPPORTED_OPTION`), its `LibraryModel` (a CLS
 object; the CLS class is another branch's) and `traceRunPrediction` (not in
 this group); `applyTargetDetection` / `scoreTargetTiles` (they apply a model
-of `iterativeTargetDetection`, which is not planned for the browser, and
+of `iterativeTargetDetection`, which waits for a real need, and
 need its NNLS `mixtureBlock`).
 <!-- end of wave 7: adaptation group -->
 
@@ -6084,9 +6084,20 @@ node tools/check_glucose.mjs
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are
   refused.
-- `tools/check_porting.mjs` checks `docs/PORTING.md`: its Summary line
-  counts the table's statuses, every `pw.` name in a note is an export of
-  `web/patworks.js`, and no row that is not (partly) ported names an export.
+- `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
+  and class of PATworks has one row and every row names one that exists, no
+  line of a table is one it cannot read, its Summary line counts the table's
+  statuses, every row that is not ported has a note, no row is planned
+  without a wave, a ported row can be found in the API or on the page,
+  every `pw.` name in a note is an export of `web/patworks.js` and every
+  `fitted.` name a method of a fitted object, every page view names an element
+  of the page that exists, and no row planned, waiting or excluded names an
+  export. The
+  list of functions is `tools/fixtures/upstream_functions.json`, written by
+  `python3 -I tools/list_upstream_functions.py /path/to/patworks` from the
+  commit it names (`--check` compares instead); run it when PATworks moves on.
+  `python3 -I tools/porting_ledger.py` prints how many rows each wave of
+  `docs/INTEGRATION_PLAN.md` closes.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares
@@ -6256,6 +6267,7 @@ node tools/check_glucose.mjs
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
 | `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
+| `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |
 
