@@ -1801,18 +1801,9 @@ export function fitSteps(...args) {
     if (!Array.isArray(steps) || !steps.length || steps.some((s) => !s || typeof s.op !== "string" || isAnyModel(s))) {
       throw new PatworksError("INVALID_OPTION", "fitSteps needs a list of preprocessing steps (pw.snv(), pw.minMaxScale(), ...), without a model.");
     }
-    refuseAugmenters(steps, "fitSteps()");
-    // Selectors and orthogonal filters learn from reference values (pipelines); the smoothers have pw.fitStep.
-    const chained = steps.find((s) => hasSelectorSteps([s]));
-    if (chained) {
-      const op = smootherOp(chained);
-      throw new PatworksError(
-        "INVALID_OPTION",
-        op ? `fitSteps takes plain preprocessing steps; fit ${op} with await pw.fitStep(step, dataset), or use it in a pipeline.` : `fitSteps takes steps that do not need reference values; ${chained.op} does (or needs the extras module's chain): use a pipeline.`,
-      );
-    }
+    const plan = resolvePlan(steps, "fitSteps");
     checkDataset(dataset, "fitSteps");
-    requireFinite(dataset);
+    checkInput(plan, dataset);
     const prepared = fitPreprocessing(steps, dataset);
     return new FittedSteps(steps, prepared.handle, dataset, prepared);
   };
@@ -3653,35 +3644,14 @@ export function movingBlockStream({ ...options } = {}) {
  * wave-7 scaler steps (pw.pqn(), pw.minMaxScale(), ...) it returns a promise
  * until the engine's extras module is loaded: await it.
  */
-/** Augmenters (pw.augmentation.*) are not steps: a typed refusal naming the augmenter and the place. */
-function refuseAugmenters(steps, where) {
-  const found = Array.isArray(steps) ? steps.find((s) => s instanceof AugmenterTemplate) : null;
-  if (found) {
-    throw new PatworksError("UNSUPPORTED_PIPELINE", `${found.op} is an augmenter, not a step of ${where}: augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it.`);
-  }
-}
-
 export function preprocess(dataset, steps) {
-  refuseAugmenters(steps, "preprocess()");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "preprocess needs a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).");
   if (!Array.isArray(steps) || steps.some((s) => !s || typeof s.op !== "string" || isAnyModel(s))) {
     throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps (pw.snv(), pw.savgol(...), ...), without a model.");
   }
-  if (steps.some((s) => isOrthogonalStep(s))) {
-    throw new PatworksError("INVALID_OPTION", "preprocess takes steps that do not need reference values or the extras module; an orthogonal filter (OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW) does: use it in a pipeline.");
-  }
-  if (steps.some(isSelectorStep)) {
-    const needsY = steps.some((s) => isSelectorStep(s) && !/^(patworks\.featureSelection\.)?SPASelector$/i.test(String(s.op)));
-    throw new PatworksError(
-      "INVALID_OPTION",
-      needsY
-        ? "preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector, MCUVESelector, CovSelSelector and RecursivePLSSelector do: put them in a pipeline, or run carsSelect / mcuveSelect / covSel / recursivePLS on their own."
-        : "preprocess does not take selector steps: SPASelector needs no reference values, but runs in the extras module, which preprocess does not wait for. Use pw.spaSelect(dataset, options) (then selectFeatures({ features: result.selected.columns })), or spaSelector() in a pipeline.",
-    );
-  }
-  if (hasSmootherSteps(steps)) throw new PatworksError("INVALID_OPTION", "preprocess takes the steps of the start module; fit SNIPBaseline, EISC and the other steps of their section with await pw.fitStep(step, dataset).");
+  const plan = resolvePlan(steps, "preprocess");
   const run = (data, chain) => {
-    requireFinite(data);
+    checkInput(plan, data);
     const prepared = fitPreprocessing(chain, data);
     try {
       return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
@@ -3689,9 +3659,9 @@ export function preprocess(dataset, steps) {
       prepared.handle?.free();
     }
   };
-  // The wave-7 scaler steps run in the extras module: with one of them,
-  // always a promise (whether or not that module is loaded yet).
-  return runsInExtras(steps) ? new Promise((resolve) => resolve(viaExtras(run, null, [dataset, steps]))) : run(dataset, steps);
+  // With a step of the extras module, always a promise (whether or not that
+  // module is loaded yet).
+  return plan.module === "extra" ? new Promise((resolve) => resolve(viaExtras(run, null, [dataset, steps]))) : run(dataset, steps);
 }
 
 /**
