@@ -28,6 +28,7 @@ import init, * as engine from "./pkg/patworks_wasm.js";
 import { readSpectraCsv, readReferenceTable } from "./csv.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
+import { PIPELINE_MODELS, REGRESSION_MODELS, declared, planOf } from "./contract.js";
 
 export const API_VERSION = 1;
 
@@ -39,6 +40,30 @@ export class PatworksError extends Error {
     if (details !== undefined) this.details = details;
   }
 }
+
+// ---------------------------------------------------------------- contract
+// contract.js declares what every step and model learns and needs, and which
+// route takes it. A route asks for its plan before it fits anything.
+
+/**
+ * How `route` runs `template` (planOf in contract.js: a pipeline, an ensemble,
+ * or a list of steps), or the declared refusal, thrown. A refusal the engine
+ * raises in the fit, with the rows or the widths it saw, is left to it.
+ */
+function resolvePlan(template, route, about) {
+  const plan = planOf(template, route, about);
+  const { refusal } = plan;
+  if (refusal?.by === "contract") throw new PatworksError(refusal.code, refusal.message, refusal.id ? { id: refusal.id } : undefined);
+  return plan;
+}
+
+/** Refuse rows a plan cannot use: NaN spectra unless its first step fills them, and references where a step or the model learns them. */
+function checkInput(plan, dataset, { response = plan.response === "numeric" } = {}) {
+  requireFinite(dataset, { response, missing: plan.missing });
+}
+
+/** Whether fitting `steps` needs the extras module. */
+const runsInExtras = (steps) => steps.some((step) => declared(step).module === "extra");
 
 // ------------------------------------------------------------------ engine
 
@@ -1309,17 +1334,6 @@ export const referenceBaseline = named("ReferenceBaseline");
 // The fitting code of these steps is in the extras module only (it would
 // grow the start module by about 35 kB): a pipeline or crossValidate with
 // one of them loads the extras module first, as with the selector steps.
-const SCALER_OPS = ["MinMaxScaler", "VastScaler", "PoissonScaler", "BlockScaler", "FeatureModeScaler", "PQN", "SubsetSNV", "CenteredVectorNormalizer", "ConstantBaseline", "ReferenceBaseline"];
-
-/** Whether a list of steps holds one of the scaler steps above. */
-function hasScalerSteps(steps) {
-  return steps.some((s) => SCALER_OPS.some((name) => name.toLowerCase() === String(s?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase()));
-}
-
-/** Whether fitting `steps` needs the extras module (selector or scaler steps). */
-function runsInExtras(steps) {
-  return hasSelectorSteps(steps) || hasScalerSteps(steps);
-}
 
 const SCALER_CODES = {
   "patworks:preprocessing:NormalizationMethod": "INVALID_STEP",
@@ -2103,18 +2117,23 @@ function fitPreprocessing(steps, dataset) {
 }
 
 
-/** Refuse rows with NaN or infinite values, naming them. */
-function requireFinite(dataset, { response = false } = {}) {
+/** Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in the spectra stands for a missing value (PATworks' missingMatrix). */
+function requireFinite(dataset, { response = false, missing = false } = {}) {
+  const usable = missing ? (v) => v !== Infinity && v !== -Infinity : Number.isFinite;
   const bad = [];
   for (let i = 0; i < dataset.rows; i++) {
     let finite = !response || Number.isFinite(dataset.y[i]);
-    for (let j = 0; finite && j < dataset.cols; j++) finite = Number.isFinite(dataset.X[i * dataset.cols + j]);
+    for (let j = 0; finite && j < dataset.cols; j++) finite = usable(dataset.X[i * dataset.cols + j]);
     if (!finite) bad.push(dataset.ids[i]);
   }
-  if (bad.length) {
-    const what = response ? "spectra or reference values" : "spectra";
-    throw new PatworksError("NON_FINITE", `These rows have missing or infinite ${what}: ${bad.join(", ")}.`, { ids: bad });
+  if (!bad.length) return;
+  if (missing) {
+    throw new PatworksError("NON_FINITE", `These rows have infinite spectra${response ? " or missing reference values" : ""} (FittedImputer fills NaN only): ${bad.join(", ")}.`, {
+      ids: bad,
+      id: "patworks:preprocessing:InvalidMissingData",
+    });
   }
+  throw new PatworksError("NON_FINITE", `These rows have missing or infinite ${response ? "spectra or reference values" : "spectra"}: ${bad.join(", ")}.`, { ids: bad });
 }
 
 function sameAxis(a, b) {
@@ -2265,7 +2284,7 @@ class FittedPipeline {
     let ids = cal.ids;
     if (dataset !== undefined && dataset !== null) {
       if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
-      requireFiniteFor(this.steps, dataset);
+      checkInput(planOf(this, "fit"), dataset, { response: false });
       X = dataset.X;
       if (this.preprocessor) {
         checkFlat(this.steps.slice(0, -1), dataset);
@@ -2320,7 +2339,7 @@ class FittedPipeline {
           `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
       );
     }
-    requireFiniteFor(this.steps, dataset);
+    checkInput(planOf(this, "fit"), dataset, { response: false });
     let X = dataset.X;
     if (this.preprocessor) {
       checkFlat(this.steps.slice(0, -1), dataset);
@@ -2414,9 +2433,6 @@ class FittedPipeline {
   }
 }
 
-/** The regression models of the workflows that refit (gridSearch, permutationTest, nestedValidate, correctBias), for their messages. */
-const REFIT_REGRESSION_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls() or pacls()";
-
 /** What a workflow argument is, for a refusal ("a fitted pipeline", "a classifier pipeline (simca())", a value). */
 function describeWorkflow(value) {
   const last = Array.isArray(value?.steps) ? value.steps[value.steps.length - 1] : null;
@@ -2428,9 +2444,6 @@ function describeWorkflow(value) {
   if (value && typeof value === "object") return value.constructor?.name ?? "an object";
   return shown(value);
 }
-
-/** The models a pipeline may end with, for its refusals. */
-const PIPELINE_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), plsda(), simca(), knn(), discriminantAnalysis(), cls() or pacls()";
 
 /**
  * What an object that is not a pipeline step is, and how it is used
@@ -2479,16 +2492,16 @@ class Pipeline {
       throw new PatworksError("UNSUPPORTED_PIPELINE", `A pipeline must end with a model: ${PIPELINE_MODELS}.${named}`);
     }
     checkModelStep(steps[steps.length - 1]);
-    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
 
   /** Fit on the rows of `dataset` alone and return a new fitted pipeline. */
   fit(...args) {
+    const plan = resolvePlan(this, "fit");
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
-      requireFiniteFor(this.steps, dataset, { response: true });
+      checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
       let model;
       try {
@@ -2509,8 +2522,7 @@ class Pipeline {
       }
       return new FittedPipeline(this.steps, model, dataset, prepared);
     };
-    // pls({ algorithm }) other than ikpls1 is fitted in the extras module (wave 8).
-    return runsInExtras(this.steps.slice(0, -1)) || this.steps[this.steps.length - 1].algorithm ? viaExtras(run, this, args) : run.apply(this, args);
+    return plan.module === "extra" ? viaExtras(run, this, args) : run.apply(this, args);
   }
 
   /** The steps with every parameter resolved, for a recipe. */
@@ -2531,14 +2543,20 @@ function groupSpellingWarnings(dataset, names) {
 
 /** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr(), knnRegression(), a classifier: plsda(), simca(), knn(), discriminantAnalysis(), or a mixture model: cls(), pacls(). */
 export function pipeline(...steps) {
-  refuseAugmenters(steps, "a pipeline");
   const last = steps[steps.length - 1];
-  // GroupCenter / FittedImputer before other models than pls(), pcr() and mlr(): see refuseGroupedPrepSteps.
-  if (isMixtureModel(last)) return refuseGroupedPrepSteps(steps, last) ?? new MixturePipeline(steps);
-  if (last?.op === "knnRegression") return refuseGroupedPrepSteps(steps, last) ?? new NeighborRegressionPipeline(steps);
+  resolvePlan(isAnyModel(last) ? { steps } : steps, "build");
+  const template = templateOf(steps, last);
+  refuseNonSteps(steps.slice(0, -1));
+  return template;
+}
+
+/** The pipeline of `steps` by its model; its constructor checks the model's options. */
+function templateOf(steps, last) {
+  if (isMixtureModel(last)) return new MixturePipeline(steps);
+  if (last?.op === "knnRegression") return new NeighborRegressionPipeline(steps);
   // Wave-7 regressors (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SPORT): see their section.
-  if (isRegressorStep(last)) return refuseGroupedPrepSteps(steps, last) ?? new RegressorPipeline(steps);
-  return isClassifier(last) ? (refuseGroupedPrepSteps(steps, last) ?? new ClassifierPipeline(steps)) : new Pipeline(steps);
+  if (isRegressorStep(last)) return new RegressorPipeline(steps);
+  return isClassifier(last) ? new ClassifierPipeline(steps) : new Pipeline(steps);
 }
 
 // ------------------------------------------------------------------ validation
@@ -2677,7 +2695,7 @@ export function crossValidate(...args) {
     const last = template.steps[template.steps.length - 1];
     const names = dataset.groupNames();
     const split = resolveSplit(dataset.rows, options, names.length);
-    requireFiniteFor(template.steps, dataset, { response: true });
+    checkInput(resolvePlan(template, "fit"), dataset, { response: true });
     const steps = template.steps.slice(0, -1);
     checkFlat(steps, dataset);
     // Leave one group out: the fold of a row is its group's place in groupNames().
@@ -3683,7 +3701,7 @@ export function preprocess(dataset, steps) {
   };
   // The wave-7 scaler steps run in the extras module: with one of them,
   // always a promise (whether or not that module is loaded yet).
-  return hasScalerSteps(steps) ? new Promise((resolve) => resolve(viaExtras(run, null, [dataset, steps]))) : run(dataset, steps);
+  return runsInExtras(steps) ? new Promise((resolve) => resolve(viaExtras(run, null, [dataset, steps]))) : run(dataset, steps);
 }
 
 /**
@@ -8035,7 +8053,7 @@ function chainPredictions(template, dataset, plan, y) {
 /** Whether a search's spectra have gaps (NaN); infinite spectra and missing references are refused. */
 function searchInput(dataset) {
   const gapped = dataset.X.some(Number.isNaN);
-  if (gapped) requireFiniteFor([{ op: "FittedImputer" }], dataset, { response: true });
+  if (gapped) requireFinite(dataset, { response: true, missing: true });
   else requireFinite(dataset, { response: true });
   return gapped;
 }
@@ -8094,7 +8112,7 @@ export function gridSearch(...args) {
       try {
         const template = await factory(plainCopy(grid[k]));
         if (!(template instanceof Pipeline) && !isRefitTemplate(template)) {
-          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REFIT_REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${describeWorkflow(template)}.`);
+          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${describeWorkflow(template)}.`);
         }
         const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
@@ -8568,7 +8586,7 @@ export function permutationTest(...args) {
       } else {
         throw new PatworksError(
           workflow instanceof ClassifierPipeline ? "UNSUPPORTED_PIPELINE" : "INVALID_OPTION",
-          `permutationTest needs a workflow: a regression pipeline template (ending with ${REFIT_REGRESSION_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${describeWorkflow(workflow)}${workflow instanceof ClassifierPipeline ? " (it permutes the reference values; classification pipelines are not taken)" : ""}.`,
+          `permutationTest needs a workflow: a regression pipeline template (ending with ${REGRESSION_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${describeWorkflow(workflow)}${workflow instanceof ClassifierPipeline ? " (it permutes the reference values; classification pipelines are not taken)" : ""}.`,
         );
       }
 
@@ -9359,7 +9377,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once with all other rows in training are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, cls, pacls, ensembles); give a partition, or { foldIds }.");
   }
   // With FittedImputer first (prep completions), NaN spectra are missing values.
-  requireFiniteFor(template.steps ?? [], dataset, { response: true });
+  checkInput(resolvePlan(template, "fit"), dataset, { response: true });
   const { metric, aggregation, score, finish } = cvScorer(template, dataset, o, true);
   const splitPredictions = [];
   const foldScores = [];
@@ -11278,27 +11296,18 @@ class FittedClassifier {
 class ClassifierPipeline {
   constructor(steps) {
     checkModelOptions(steps[steps.length - 1]);
-    // uncert2: EPO and GLSW learn no response and stay (PATworks fits them in classifier pipelines); OSC, OPLSFilter and DO are refused.
-    refuseResponseFilters(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
-    // PLS-DA's cross-validation and searches run the engine's plain chains (no selector refitted per fold).
-    if (steps[steps.length - 1]?.op === "plsda") refuseSelectorSteps(steps.slice(0, -1), "plsda()");
-    // PATworks' Pipeline gives every step of a classifier pipeline the class
-    // labels (patworks.internal.dataResponses), which the selectors that
-    // learn from a response refuse: SPASelector (no response) may stay.
-    else refuseResponseSelectors(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
-    refuseNonSteps(steps.slice(0, -1));
-    refuseLabelLearners(steps.slice(0, -1), steps[steps.length - 1]?.op);
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
 
   /** Fit on the rows of `dataset` (its spectra and class labels). */
   fit(...args) {
+    const plan = resolvePlan(this, "fit");
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
-      if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset);
+      if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset, plan);
       const classes = requireClasses(dataset, "plsda()");
-      requireFinite(dataset);
+      checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
       let model;
       try {
@@ -12025,10 +12034,10 @@ function preparedRows(fitted, dataset) {
 const rowLists = (flat, rows, map = (v) => v) => Array.from({ length: rows }, (_, i) => Array.from(flat.subarray(i * (flat.length / rows), (i + 1) * (flat.length / rows)), map));
 
 /** Fit a simca(), knn() or discriminantAnalysis() pipeline (ClassifierPipeline.fit). */
-function fitNativeClassifier(steps, dataset) {
+function fitNativeClassifier(steps, dataset, plan) {
   const last = steps[steps.length - 1];
   const classes = requireClasses(dataset, `${last.op}()`);
-  requireFinite(dataset);
+  checkInput(plan, dataset);
   const prepared = fitPreprocessing(steps.slice(0, -1), dataset);
   let model;
   try {
@@ -12374,17 +12383,16 @@ class NeighborRegressionPipeline {
     const { op, version, ...options } = steps[steps.length - 1];
     if (version !== undefined && version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 model steps; got version ${shown(version)}.`);
     knnRegression(options);
-    refuseOrthogonalSteps(steps.slice(0, -1), "knnRegression()");
-    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
 
   /** Fit on the rows of `dataset` (its spectra and reference values y). */
   fit(...args) {
+    const plan = resolvePlan(this, "fit");
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
-      requireFinite(dataset, { response: true });
+      checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
       let model;
       try {
@@ -12580,8 +12588,7 @@ function modelInput(fitted, dataset, what, { response = false, missing = false }
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
   if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
-  if (missing) requireFiniteFor(fitted.steps, dataset, { response });
-  else requireFinite(dataset, { response });
+  requireFinite(dataset, { response, missing: missing && planOf(fitted, "fit").missing });
   if (!fitted.preprocessor) return dataset.X;
   checkFlat(fitted.steps.slice(0, -1), dataset);
   try {
@@ -14755,25 +14762,6 @@ function refuseSelectorSteps(steps, where) {
 }
 
 /**
- * Refuse the selectors that learn which variables to keep from a numeric
- * response (all but SPASelector) in a classifier pipeline (simca(), knn(),
- * discriminantAnalysis()). PATworks' Pipeline passes such a pipeline's steps
- * the class labels, and CARS, MC-UVE, CovSel, rPLS, interval PLS and fold
- * PLS (with its PLS support model) refuse text labels as their response
- * (responseMatrix's mustBeNumeric); here they would select from the
- * dataset's numeric reference values, which the classifier never sees.
- */
-function refuseResponseSelectors(steps, where) {
-  const found = steps.find((s) => isSelectorStep(s) && String(s.op).replace(/^patworks\.featureSelection\./, "").toLowerCase() !== "spaselector");
-  if (found) {
-    throw new PatworksError(
-      "UNSUPPORTED_PIPELINE",
-      `${found.op} is not available in a ${where} pipeline: it learns which variables to keep from a numeric response, and a ${where} pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`,
-    );
-  }
-}
-
-/**
  * Numbers of these options must be finite: JSON (how options reach the
  * engine) writes Infinity and NaN as null, which reads as "not given".
  */
@@ -14939,7 +14927,7 @@ function requireFittedModel(model) {
       "BIAS_MODEL",
       classifier
         ? `A slope and bias correction needs a regression model; ${model.modelType}() predicts class labels.`
-        : `Supply a fitted model: a regression pipeline after fit() (ending with ${REFIT_REGRESSION_MODELS}), a fitted predictionEnsemble(), or a fitted bias correction (not a template, not disposed); got ${describeWorkflow(model)}.`,
+        : `Supply a fitted model: a regression pipeline after fit() (ending with ${REGRESSION_MODELS}), a fitted predictionEnsemble(), or a fitted bias correction (not a template, not disposed); got ${describeWorkflow(model)}.`,
     );
   }
 }
@@ -16496,8 +16484,6 @@ class MixturePipeline {
     // the factory checks it, and kept as the factory resolves it: canonical
     // names, every default and the component filled in.
     const resolved = Object.freeze({ op, version: 1, ...(op === "cls" ? clsOptions : paclsOptions)(`${op}()`, options, { pipelineStep: true }) });
-    refuseOrthogonalSteps(steps.slice(0, -1), `${op}()`);
-    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze([...steps.slice(0, -1), resolved]);
     Object.freeze(this);
   }
@@ -16509,10 +16495,10 @@ class MixturePipeline {
 
   /** Fit on the rows of `dataset` alone and return a new fitted pipeline. */
   fit(...args) {
+    const plan = resolvePlan(this, "fit");
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
-      const responses = this.usesResponses || hasSelectorSteps(this.steps.slice(0, -1));
-      requireFinite(dataset, { response: responses });
+      checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
       let handle;
       try {
@@ -17054,30 +17040,6 @@ Object.defineProperty(FittedPipeline.prototype, "filters", {
 // knnRegression, the remaining write*Report functions and helpers of the
 // sections above (kept here so the change to shared code stays small).
 
-/** The orthogonal filters that learn from the reference values (EPO and GLSW learn none). */
-const RESPONSE_FILTER_OPS = ["OSC", "OPLSFilter", "DirectOrthogonalization"];
-
-/** Whether `step` is OSC, OPLSFilter or DirectOrthogonalization (any case, with or without "patworks.preprocessing."). */
-function isResponseFilterStep(step) {
-  const name = String(step?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase();
-  return RESPONSE_FILTER_OPS.some((op) => op.toLowerCase() === name);
-}
-
-/**
- * Refuse the filters that learn from a numeric response in a classifier
- * pipeline (fitted on class labels: PATworks' Pipeline gives every step the
- * labels, which OSC, OPLSFilter and DirectOrthogonalization refuse as text).
- */
-function refuseResponseFilters(steps, where) {
-  const found = steps.find(isResponseFilterStep);
-  if (found) {
-    throw new PatworksError(
-      "UNSUPPORTED_PIPELINE",
-      `${found.op} is not available in ${where}: it learns its directions from a numeric response, and a ${where} pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines.`,
-    );
-  }
-}
-
 // ---- bootstrapPLS and bootstrapPCA: orthogonal filters and smoothers refitted per replicate
 
 /** Whether a bootstrap template's steps hold an orthogonal filter or a smoother (the chain route; plain steps keep the plain route, bit for bit). */
@@ -17576,17 +17538,17 @@ class FittedRegressor {
 class RegressorPipeline {
   constructor(steps) {
     checkRegressorStep(steps[steps.length - 1]);
-    refuseNonSteps(steps.slice(0, -1));
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
 
   /** Fit on the rows of `dataset` alone and return a fitted model. */
   fit(...args) {
+    const plan = resolvePlan(this, "fit");
     const run = async function (dataset) {
       checkDataset(dataset, "fit()");
       const last = this.steps[this.steps.length - 1];
-      requireFinite(dataset, { response: true });
+      checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
       let model;
       try {
@@ -20308,27 +20270,6 @@ function refuseFittedModelSteps(template, where, code = "CV_FAILED") {
 /** The rows' group codes for a chain with GroupCenter (groupCodes), else none: what the searches' chain cross-validation passes. */
 function prepGroupCodes(steps, dataset) {
   return hasPrepChainSteps(steps) ? groupCodes(dataset) : new Uint32Array(0);
-}
-
-/**
- * requireFinite for a pipeline's steps: with FittedImputer first, NaN
- * spectra are missing values (infinite ones are still refused, as PATworks'
- * missingMatrix); the reference values must be finite.
- */
-function requireFiniteFor(steps, dataset, options = {}) {
-  if (!isImputerStep(steps[0])) return requireFinite(dataset, options);
-  const bad = [];
-  for (let i = 0; i < dataset.rows; i++) {
-    let ok = !options.response || Number.isFinite(dataset.y[i]);
-    for (let j = 0; ok && j < dataset.cols; j++) ok = !(dataset.X[i * dataset.cols + j] === Infinity || dataset.X[i * dataset.cols + j] === -Infinity);
-    if (!ok) bad.push(dataset.ids[i]);
-  }
-  if (bad.length) {
-    throw new PatworksError("NON_FINITE", `These rows have infinite spectra${options.response ? " or missing reference values" : ""} (FittedImputer fills NaN only): ${bad.join(", ")}.`, {
-      ids: bad,
-      id: "patworks:preprocessing:InvalidMissingData",
-    });
-  }
 }
 
 /** Keep on a fitted chain the dataset's groups in the order of their codes (groupCodes), to code new rows' groups alike. */

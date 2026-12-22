@@ -328,7 +328,7 @@ export const REFUSALS = {
   rowsBeforeModel: {
     ...unsupported,
     reason: "rows",
-    applies: (s, m) => isPrep(s) && !isLatent(m) && (s.op !== "GroupCenter" || m.op === "plsda" || s.rows[0].at === "fit+predict"),
+    applies: (s, m) => isPrep(s) && m.op !== null && !isLatent(m) && (s.op !== "GroupCenter" || m.op === "plsda" || s.rows[0].at === "fit+predict"),
     message: (s, m) => {
       const imputer = s.op === "FittedImputer";
       const what = imputer ? "FittedImputer" : m.op === "plsda" ? "GroupCenter" : 'GroupCenter in mode "within"';

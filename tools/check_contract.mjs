@@ -320,6 +320,7 @@ const rowFolds = data.y.map((_, i) => 1 + (i % 3));
 
 /** Exported functions that fit something and are no route of the contract, by the reason. */
 const NOT_ROUTES = [
+  ["it makes the template (the route \"build\")", ["pipeline"]],
   ["it names the options of steps and fits nothing", ["resolveSteps"]],
   ["it runs one FoldPLSSelector, which it makes itself", ["plsSelectionWorkflow"]],
   ["it fits an object of its own, not a pipeline or its steps", ["refitTransfer", "checkMetadataFunction"]],
@@ -371,9 +372,9 @@ if (flags.includes("--time")) {
     console.log(`  ${name.padEnd(46)} ${times[4].toFixed(1).padStart(7)} (${times[0].toFixed(1)})`);
   }
   console.log("\nSizes, bytes (gzipped)\n");
-  for (const file of ["pkg/patworks_wasm_bg.wasm", "pkg/patworks_extra_bg.wasm", "patworks.js"]) {
+  for (const file of ["pkg/patworks_wasm_bg.wasm", "pkg/patworks_extra_bg.wasm", "patworks.js", "contract.js"]) {
     const bytes = readFileSync(`${root}web/${file}`);
-    console.log(`  ${file.padEnd(46)} ${bytes.length} (${gzipSync(bytes, { level: 9 }).length})${file.endsWith("patworks.js") ? `, ${bytes.toString().split("\n").length - 1} lines` : ""}`);
+    console.log(`  ${file.padEnd(46)} ${bytes.length} (${gzipSync(bytes, { level: 9 }).length})${!file.includes("/") ? `, ${bytes.toString().split("\n").length - 1} lines` : ""}`);
   }
   process.exit(0);
 }
