@@ -1,0 +1,235 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "later-preprocessing",
+  "split",
+  "classes"
+ ],
+ "savedAt": "2026-12-22T22:22:19.862Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "675ead682a3d"
+ },
+ "study": {
+  "name": "made-up.csv",
+  "sha256": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa"
+ },
+ "split": {
+  "method": "kennard-stone",
+  "space": "file",
+  "count": 24,
+  "testIds": [
+   "M4",
+   "M10",
+   "M14",
+   "M20",
+   "M22",
+   "M23",
+   "M25",
+   "M26"
+  ],
+  "notCandidates": [],
+  "scale": false,
+  "chosenIn": "page",
+  "key": "csv-8a5ff60692a71a01~split-9cd54c4b25fbbb73",
+  "appliedAt": "2026-12-22T22:22:19.447Z",
+  "afterTestResultsSeen": true,
+  "chosenAgain": false,
+  "previewed": 1
+ },
+ "settings": {
+  "preprocess": "median(5)>snv",
+  "model": "plsda",
+  "classes": "column",
+  "from": 1100,
+  "to": 1490,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": "auto",
+  "numComponents": 1,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [
+   {
+    "id": "M5",
+    "reason": "made up",
+    "at": "2026-12-22T22:22:19.610Z"
+   }
+  ],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 1100–1490, venetian blinds cross-validation.\n// Needs made-up.csv attached (Attach files…; Open spectra… attaches it).\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst file = pw.datasets.fromCSV(files[\"made-up.csv\"]);\n// The calibration/test split chosen in this page, not the file's roles: Kennard–Stone on the spectra as in the file, 8 test of 32 candidates.\n// selectSamples measures distances between spectra (or their PCA scores) only; the reference values play no part.\n// Kennard-Stone puts the extreme rows in calibration, so the test rows are interior and the test error is optimistic.\nconst testIds = [\"M4\",\"M10\",\"M14\",\"M20\",\"M22\",\"M23\",\"M25\",\"M26\"];\nconst split = await pw.selectSamples(file, { count: 24, method: \"kennard-stone\" });\nif (JSON.stringify(split.testIds) !== JSON.stringify(testIds)) throw new Error(\"selectSamples gives another split than the one chosen in the page.\");\nconst data = file.assignRoles({ ids: file.ids.filter((id) => !testIds.includes(id)), testIds }).window(1100, 1490);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 3 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 3, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": false,
+  "revealed": false,
+  "audit": true,
+  "exposures": [
+   {
+    "at": "2026-12-22T22:22:19.447Z",
+    "how": "split changed after test results were seen",
+    "model": "Kennard–Stone on the spectra as in the file, 8 test of 32 candidates, replacing the file's roles (24 calibration, 8 test)",
+    "key": "split|9cd54c4b25fbbb73|applied",
+    "seq": 1797978139461,
+    "mac": "7dd73241a32e434ff606742f3d07f5b71411e075fa0dc8f35ffec2183dca8805"
+   },
+   {
+    "at": "2026-12-22T22:22:19.468Z",
+    "how": "seen without locking",
+    "model": "SNV, 1100–1490, 3 LV, venetian blinds (5 folds), Kennard–Stone split (8 test)",
+    "key": "snv|1100|1490|venetian|5||3|s:9cd54c4b25fbbb73",
+    "seq": 1797978139468,
+    "mac": "5ddb5ed0f06538a4713698bd5e5b0aa38cd0fa78b4ee16bfa293e1619a4f9c6c"
+   },
+   {
+    "at": "2026-12-22T22:22:19.610Z",
+    "how": "sample excluded after test results were seen",
+    "model": "SNV, 1100–1490, 3 LV, venetian blinds (5 folds), Kennard–Stone split (8 test); excluded M5 (“made up”)",
+    "key": "snv|1100|1490|venetian|5||3|s:9cd54c4b25fbbb73|excluded:M5",
+    "seq": 1797978139610,
+    "mac": "505e43b007d845004c9621f3276161babdcbc40f10e3dae603d18d540254ecfd"
+   },
+   {
+    "at": "2026-12-22T22:22:19.613Z",
+    "how": "seen without locking",
+    "model": "SNV, 1100–1490, 3 LV, venetian blinds (5 folds), Kennard–Stone split (8 test), without M5",
+    "key": "snv|1100|1490|venetian|5||3|x1:17df8dd7|s:9cd54c4b25fbbb73",
+    "seq": 1797978139613,
+    "mac": "96f89e59c7d5fa3f252cb4ae5586eab835734af2a06aefad5a91381225f396e7"
+   },
+   {
+    "at": "2026-12-22T22:22:19.651Z",
+    "how": "seen without locking",
+    "model": "median despiking (window 5), SNV, 1100–1490, 3 LV, venetian blinds (5 folds), Kennard–Stone split (8 test), without M5",
+    "key": "median(5)>snv|1100|1490|venetian|5||3|x1:17df8dd7|s:9cd54c4b25fbbb73",
+    "seq": 1797978139651,
+    "mac": "d930acd27f945c848bf8ac83ee6ae118f59b1e6c46a657c142a0ca9ed0bff173"
+   },
+   {
+    "at": "2026-12-22T22:22:19.776Z",
+    "how": "seen without locking",
+    "model": "median despiking (window 5), SNV, 1100–1490, PLS-DA with 1 LV, classes the class column \"class\", venetian blinds (5 folds), Kennard–Stone split (8 test), without M5",
+    "key": "median(5)>snv|1100|1490|venetian|5||1|x1:17df8dd7|m:plsda|c:column|s:9cd54c4b25fbbb73",
+    "seq": 1797978139776,
+    "mac": "a9d0135361a92b7ab6596067e726a5f1e611e68deaf075f82a4d7bddc6fb4f5c"
+   }
+  ]
+ },
+ "curation": {
+  "log": [
+   {
+    "at": "2026-12-22T22:22:19.447Z",
+    "action": "split applied",
+    "reason": "",
+    "testSeen": true,
+    "split": {
+     "method": "kennard-stone",
+     "space": "file",
+     "count": 24,
+     "testIds": [
+      "M4",
+      "M10",
+      "M14",
+      "M20",
+      "M22",
+      "M23",
+      "M25",
+      "M26"
+     ],
+     "notCandidates": [],
+     "scale": false
+    },
+    "previewed": 1,
+    "seq": 1797978139461,
+    "mac": "5da8e84b70f747e76c1a62552b0f7b26ef9d07e87fc31ec16c4c101ba111a2b8"
+   },
+   {
+    "at": "2026-12-22T22:22:19.610Z",
+    "action": "excluded",
+    "reason": "made up",
+    "testSeen": true,
+    "id": "M5",
+    "seq": 1797978139610,
+    "mac": "56395ce1982eefcbde9bbb5a5407570f627def32508631c913d8e0d6d7d7fa8d"
+   }
+  ]
+ },
+ "results": {
+  "balancedAccuracyCv": 0.9128787878787878,
+  "accuracyCv": 0.9130434782608695,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2
+  ],
+  "outOfFoldClasses": [
+   "low",
+   "low",
+   "high",
+   "low",
+   "high",
+   "low",
+   "high",
+   "low",
+   "low",
+   "low",
+   "high",
+   "high",
+   "high",
+   "high",
+   "low",
+   "low",
+   "high",
+   "low",
+   "low",
+   "high",
+   "high",
+   "high",
+   "low"
+  ],
+  "excludedIds": [
+   "M5"
+  ],
+  "excludedClasses": [
+   "high"
+  ],
+  "testClasses": [
+   "low",
+   "high",
+   "high",
+   "low",
+   "high",
+   "high",
+   "high",
+   "high"
+  ],
+  "testAccuracy": 1,
+  "testBalancedAccuracy": 1,
+  "testMcc": 1
+ }
+}
