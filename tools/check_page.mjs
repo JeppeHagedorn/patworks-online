@@ -6,7 +6,10 @@
 //
 //   NODE_PATH=$(npm root -g) node tools/check_page.mjs
 //
-// Serves web/ itself on a free local port.
+// Serves web/ itself on a free local port. Written for Chromium: another
+// browser can be asked for (--browser=webkit, see page_browser.mjs), but
+// this whole script has not been tried in one; tools/check_page_core.mjs is
+// the part meant for every browser.
 
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -15,8 +18,7 @@ import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-
-const { chromium } = createRequire(import.meta.url)("playwright");
+import { launchBrowser } from "./page_browser.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const web = join(root, "web");
@@ -100,7 +102,7 @@ const check = (what, actual, wanted) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}: ${JSON.stringify(actual)}${ok ? "" : ` (expected ${JSON.stringify(wanted)})`}`);
 };
 
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 
 // The page computes in a worker, so a result arrives a little after the

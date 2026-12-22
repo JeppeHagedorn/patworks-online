@@ -3,6 +3,7 @@
 # tested. Pull requests run the checks without deploying. The glucose study
 # (handoff Appendix A3) is checked on the same build in a separate job, with
 # the data from the public PATworks repository; it does not hold up a deploy.
+# Neither does the core of the page in WebKit (see the job `webkit`).
 # Pushes to main run this only when they touch the paths listed below.
 name: Test and deploy page
 
@@ -153,13 +154,19 @@ jobs:
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API
         run: node tools/check_porting.mjs
+      # wave 10: the offline copy holds every file the page can ask for
+      - name: The offline file list agrees with web/, with what its files import, and with the recorded protocols
+        run: node tools/check_offline.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
       - name: Page in Chromium, desktop and emulated iPad
         run: |
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps chromium
+          node tools/check_page_core.mjs
           node tools/check_page.mjs
+      - name: Saved analyses written by earlier pages open and give their numbers again
+        run: node tools/check_saved_analyses.mjs
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline
         run: node tools/check_monitor_page.mjs
       - name: Script-cell recipes run in the page and print their expected numbers
@@ -195,6 +202,36 @@ jobs:
           python tools/convert_glucose.py "$RUNNER_TEMP/patworks"
       - name: Glucose, each run held out, through WebAssembly
         run: node tools/check_glucose.mjs
+
+  # The core of the page in WebKit, the engine Safari is built on. This is
+  # Playwright's own WebKit build on Linux, not Safari on an iPad: fonts,
+  # keyboard, downloads, memory and the Home Screen differ there, and only an
+  # iPad can show them. The job was added without a machine to try it on, so
+  # nobody has seen it run: until it has passed a few times, `deploy` does not
+  # wait for it (it needs only `test`), and a failure here holds nothing up.
+  # Once it is known to be steady, add `webkit` to the `needs` of `deploy`.
+  webkit:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-build
+          path: web/pkg
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Playwright's WebKit
+        run: |
+          npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps webkit
+      - name: Start, beer numbers, save and open, blind mode, layout at 768 and 1024 px
+        run: node tools/check_page_core.mjs --browser=webkit
+      - name: Saved analyses written by earlier pages
+        if: ${{ !cancelled() }}
+        run: node tools/check_saved_analyses.mjs --browser=webkit
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
