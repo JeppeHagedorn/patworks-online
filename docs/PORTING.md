@@ -1,8 +1,22 @@
 # PATworks capabilities in the port
 
-Every public capability of PATworks (the MATLAB toolbox, commit 432f9a3), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Upstream 432f9a3 is ahead" marks what PATworks changed since commit 987286c, the reference until wave 9, that this port does not have yet. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
+Every public function and class of PATworks (the MATLAB toolbox, commit 432f9a3) and where it stands in this port. The list of names comes from the source itself (`tools/list_upstream_functions.py` writes `tools/fixtures/upstream_functions.json`), and `tools/check_porting.mjs` fails when one has no row here, when a row names one that does not exist, or when a count below is off.
 
-Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later, 147 ported, 47 partly ported, 0 in progress (of 246). Status as of this commit; the README says what each ported piece is checked against.
+What each status means:
+
+- **ported**, **partly ported**: it works here; the note says how to call it and what is missing, if anything. The README says what each piece is checked against.
+- **planned, wave N**: scheduled in docs/INTEGRATION_PLAN.md, which describes the packages (A1 to A17). `planned` alone is under way.
+- **waiting for a real need**: could be ported, and will be when a study asks for it.
+- **excluded**: not to be ported, with the reason.
+- **page view**: a plot or app window of PATworks whose question a view of the page answers today; the note names the element (`index.html#…`, `monitor.html#…`) or the drawing code (`plot.js#…`). The page fits PLS, PCR and PLS-DA, so a page view covers those models.
+- **page view in part**: the page answers some of it; the note says what is missing.
+- **no page view yet**: nothing on the page shows it. The note names the function that gives the numbers, to use from a script, where there is one.
+
+A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
+
+Summary: 147 ported, 51 partly ported, 0 in progress, 37 planned, 18 waiting for a real need, 21 excluded, 26 page view, 34 page view in part, 45 no page view yet (of 379).
+
+The 379 rows name 404 of the 409 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
 ## patworks
 
@@ -10,7 +24,13 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 |---|---|---|---|---|
 | `Pipeline` | ported | core | easy |  |
 | `Transformer` | ported | core | easy |  |
-| `doctor` | not planned for the browser | low | hard | new in 432f9a3; it diagnoses the MATLAB path and installation. The page's build identity is in `web/pkg/build.json`. |
+| `doctor` | excluded | low | hard | it looks for mixed or extra PATworks copies on the MATLAB path; there is no such path here. The page's build identity is in `web/pkg/build.json` |
+| `Curation` | partly ported | – | – | the page excludes calibration samples with a reason and axis ranges, and keeps the log (`index.html#curation`, in *Save analysis* and in the generated code); missing: an object with `apply` and `generateCode` for scripts (package A5, wave 11) |
+| `GettingStarted` | excluded | – | – | a MATLAB walkthrough on simulated spectra; the page opens on the beer study, and docs/SCRIPT_RECIPES.md holds tested examples |
+| `inspect` | page view in part | – | – | opens the inspector of a fitted PCA or PLS model; see `inspector.PCAInspector` and `inspector.PLSInspector` below: `index.html#chart-scores`, `index.html#chart-outliers` |
+| `setup` | excluded | – | – | adds PATworks to the MATLAB path; the module is imported instead |
+| `SpectralData` | partly ported | – | – | `pw.Dataset` (spectra, axis and units, one response or class column, ids, roles, groups; `take`, `window`, `role`, `select`) and `pw.datasets`; missing: the sample table with any column (package A5, wave 11), several responses (package A8, wave 12), MATLAB's indexing |
+| `version` | excluded | – | – | the version of the MATLAB copy; here `pw.API_VERSION` and `pw.buildId` |
 
 ## patworks.preprocessing
 
@@ -43,15 +63,15 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `StandardScaler` | ported | core | easy |  |
 | `VectorNormalizer` | ported | medium | easy |  |
 | `WhittakerFilter` | ported | medium | easy | with selectLambda |
-| `BackgroundFit` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
-| `BEADS` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. 432f9a3 adds `Solver="pcg"` (default "original", unchanged); not planned either |
+| `BackgroundFit` | planned, wave 11 | medium | moderate | package A6. Takes the measured background as an option and fits each spectrum on its own: no repeat scans or dark spectra needed |
+| `BEADS` | planned, wave 11 | low | moderate | package A6. Works on one spectrum at a time, no random numbers; 432f9a3 adds `Solver="pcg"` (default "original", unchanged) |
 | `BlockScaler` | ported | medium | easy | pw.blockScale; inverseTransform on `pw.fitSteps([step])` |
 | `CenteredVectorNormalizer` | ported | low | easy | pw.centeredVectorNormalize |
 | `ConstantBaseline` | ported | low | easy | index positions 0-based; pw.constantBaseline |
 | `DirectOrthogonalization` | partly ported | medium | moderate | `pw.directOrthogonalization`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, the deletion refit (`method: "refit"`) and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit pls/pcr/mlr candidates with it per fold; `bootstrapPLS` refits it on every replicate, `bootstrapPCA` refuses it: no responses); `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); directions beyond the residual's rank removed as zero (PATworks: arbitrary) |
 | `EISC` | ported | low | moderate | one response column |
 | `EPO` | partly ported | high | moderate | `pw.epo` with `xExternal` / `externalSampleIDs` as step options (PATworks' fit metadata; no legacy `SampleIDs` fallback); pipeline step refitted on every training fold, the external spectra whole in each; in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines (fit, predict, crossValidate refitting it per fold) and refitted on every replicate of `bootstrapPLS` / `bootstrapPCA` (wave 8); refused (`UNSUPPORTED_PIPELINE`) in `knnRegression()`, `cls()` and `pacls()` pipelines, `plsdaPathSearch`, the deletion refit (`method: "refit"`) and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit pls/pcr/mlr candidates with it per fold); `preprocess()` refuses it (`INVALID_OPTION`); allowed in `selectSamples` steps (learns no references) |
-| `estimateDetectorNoise` | not planned for the browser | low | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
+| `estimateDetectorNoise` | planned, wave 11 | low | moderate | package A6. Reads repeated dark spectra, or repeat scans of a stable material, given as their own matrix |
 | `FeatureModeScaler` | ported | low | easy | pw.featureModeScale; fiberCenters and inverseTransform (with the centres) on `pw.fitSteps([step])` |
 | `FittedImputer` | partly ported | medium | easy | a fitted object (pw.fittedImputer) and a pipeline step (pw.fittedImputerStep, refitted per fold): as the first step NaN spectra fit, predict and crossValidate in pls()/pcr()/mlr() pipelines, and pass the fitted pipeline's transform, score and predictionDiagnostics (PATworks Pipeline transform/score/diagnostics) and latentDiagnostics (every cohort); sampleDiagnostics, studentizedResiduals, regressionInfluence, cooksDistance, modelContributions, plsInnerRelations and limitOfDetection refuse NaN (NON_FINITE), as their PATworks functions (finite matrices only); as the first step also in gridSearch, randomSearch and nestedValidate on NaN spectra, refitted per fold (wave 9); refused (UNSUPPORTED_PIPELINE, when the pipeline is built) before the other pipeline kinds' models, and in `bootstrapPLS` / `bootstrapPCA` (UNSUPPORTED_PIPELINE); the other workflows still refuse NaN |
 | `GaussianSmoother` | ported | low | easy |  |
@@ -69,7 +89,7 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `PQN` | ported | medium | easy | pw.pqn; dilutionFactors and inverseTransform (factors) on `pw.fitSteps([step])`, also through normalizationReport |
 | `PSplineSmoother` | ported | low | easy | Lambda=0 on a singular system: dense LU fallback (arbitrary numbers, as MATLAB's `\`) |
 | `ReferenceBaseline` | ported | medium | easy | index End exclusive and 0-based; pw.referenceBaseline |
-| `removeCosmicRays` | not planned for the browser | medium | moderate | L-XL effort, and they need replicate/dark data in the data model. Revisit if Raman users ask. |
+| `removeCosmicRays` | planned, wave 11 | medium | moderate | package A6. Compares repeat scans of one group row by row, so it is a repair before modelling (in PATworks too), not a pipeline step |
 | `SIMCADerivative` | ported | medium | easy |  |
 | `SNIPBaseline` | ported | medium | easy |  |
 | `SpectralBandFeatures` | partly ported | medium | easy | pw.fitStep only: not a pipeline step (PATworks' is a Pipeline transformer; the chain maps output columns to input variables, which band measures are not); no intensity units, so no FeatureUnits on the output and no BandUnits check (mixed units in a band) |
@@ -77,7 +97,7 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `SubsetSNV` | ported | medium | easy | pw.subsetSNV |
 | `TopHatBaseline` | ported | low | easy |  |
 | `VastScaler` | ported | low | easy | pw.vastScale; inverseTransform on `pw.fitSteps([step])` |
-| `VSN` | not planned for the browser | medium | hard | bit parity needs MATLAB mrg32k3a randi/randperm. Port the transform-from-fitted-weights only if asked. |
+| `VSN` | planned, wave 11 | medium | hard | package A6. The fit draws random pairs of spectra, so the weights of a seed will not be MATLAB's; the transform from given weights has no random part |
 | `WaveletDenoiser` | ported | low | easy |  |
 
 ## decomposition
@@ -85,17 +105,17 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `PCA` | partly ported | core | easy | `pw.pca()`: NumComponents as a count, a variance fraction or all, Whiten, Solver "full" and "covariance_eigh" (and the port's "auto"), StoreCovariance, MissingX "em" (EM imputation, with `converged`, `lastRelativeChange`, `maxAbsImputed` and `maxAbsObserved`) and "tsr"/"pmp" for new rows with gaps (rank-deficient rows by minimum norm without squaring the condition number), transform, transformLatent, inverseTransform, diagnostics, modelContributions; missing: Solver "randomized" (MATLAB's `randn` stream; Seed, Oversamples, PowerIterations), PCA as a pipeline step; note: "covariance_eigh" is O(p³) (about 53 s at 786 × 2729) and each "em" iteration is a full exact PCA (1.8–3 s at 786 × 2729, up to MaxIterations = 500) |
-| `Autoencoder` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `ConvAutoencoder` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `KernelPCA` | not planned for the browser | low | moderate | exploration only, O(n^2) or random. |
+| `Autoencoder` | excluded | low | hard | needs far more spectra than a typical calibration has (PATworks' own help asks for hundreds of spectra or more, and recommends PCA for tens of them). It could be ported: PATworks trains it with its own MATLAB code (`+internal/+nn`), and the Deep Learning Toolbox is only an optional faster backend |
+| `ConvAutoencoder` | excluded | low | unsuitable | needs far more spectra than a typical calibration has (PATworks' own help asks for hundreds of spectra or more, and recommends PCA for tens of them). It could be ported: PATworks trains it with its own MATLAB code (`+internal/+nn`), and the Deep Learning Toolbox is only an optional faster backend |
+| `KernelPCA` | planned, wave 14 | low | moderate | package A16. An eigenproblem of the n × n kernel matrix, no random numbers |
 | `MCR` | ported | high | moderate | `pw.mcr`: masks, closure, known and initial spectra, MATLAB-stream random starts, history, predict, score; no NJobs (one thread) or Execution records |
-| `orthomax` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
-| `RobustPCA` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |
-| `RotatedPCA` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
-| `RotatedPredictor` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
-| `SparsePCA` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
-| `TSNE` | not planned for the browser | low | moderate | exploration only, O(n^2) or random. |
-| `UMAP` | not planned for the browser | low | hard | exploration only, O(n^2) or random. |
+| `orthomax` | planned, wave 14 | low | easy | package A16. Plane rotations of the loadings, no random numbers |
+| `RobustPCA` | planned, wave 12 | medium | hard | package A9. Its search starts from random subsets on `mt19937ar`, so another seed can keep other samples; with Alpha = 1 nothing is trimmed and it equals classical PCA |
+| `RotatedPCA` | planned, wave 14 | low | easy | package A16. A PCA whose loadings `orthomax` rotates, no random numbers |
+| `RotatedPredictor` | planned, wave 14 | low | easy | package A16. Rotates the latent variables of a fitted PLS, PCR or PLS-DA model; its predictions do not change |
+| `SparsePCA` | planned, wave 14 | low | easy | package A16. No random numbers |
+| `TSNE` | planned, wave 14 | low | moderate | package A16. Random start: the map of a seed need not be MATLAB's; judged by how well it keeps neighbours |
+| `UMAP` | planned, wave 14 | low | hard | package A16. Random start and sampling: the map of a seed need not be MATLAB's; judged by how well it keeps neighbours |
 
 ## regression
 
@@ -104,46 +124,46 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `PLS` | partly ported | core | easy | every Algorithm for one response (`pls({ algorithm })`: "ikpls1", "ikpls2", "simpls", "dspls", with PATworks' score scale), Scale, transform, score, `latentVariables()`; several responses are the raw `Pls2Model` binding (IKPLS 1 and 2); crossValidate's fold and partition routes and the refitting workflows fit algorithm 1 in their folds (crossValidate's split loop, for a design that is not a partition, refits the chosen algorithm); missing: MissingX/MissingY/StoreCovariance, single precision |
 | `MLR` | ported | medium | easy | one response, FitIntercept, Scale; JS `mlr()` in pipelines and crossValidate; diagnostics(X, Y) as `fitted.predictionDiagnostics()` (`diagnostics()` is the port's outlier API, refused for MLR), `fitted.score()`; NJobs not applicable (one thread) |
 | `PCR` | ported | medium | easy | one response, FitIntercept, Scale; JS `pcr()` in pipelines, crossValidate with the RMSECV per component, transform, `latentVariables()` (XScores, XLoadings, variances, ScoreCoefficients), diagnostics(X, Y) as `fitted.predictionDiagnostics()`, score; `diagnostics()` reads it as the PCA of X; NJobs not applicable (one thread) |
-| `bayesianCLS` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
+| `bayesianCLS` | waiting for a real need | low | hard | Markov chain sampling of mixture fractions. `pw.fitCLS` gives the point estimates; the draws of a seed would not be MATLAB's |
 | `BiasCorrectedRegressor` | ported | high | easy | one response in JS (`pw.biasCorrected`, wrapping any fitted pipeline or correction), q responses in Rust; least-squares and robust, `Input="predictions"`; statistics; `score` (R²); no `diagnostics()` (use `pw.evaluate`) |
 | `CLS` | ported | high | moderate | `pw.fitCLS` (every algorithm, IOT with EstimateScale), `pw.cls()` in pipelines (fixed library or one analyte); no NJobs or Execution records; the axis guard is the dataset's |
-| `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
-| `ConsistencyRegressor` | not planned for the browser | low | moderate | optimiser- or MCMC-heavy research methods with no parity. |
+| `CNN1D` | excluded | low | unsuitable | needs far more spectra than a typical calibration has (PATworks' own help asks for hundreds of spectra or more, and recommends PLS for tens of them). It could be ported: PATworks trains it with its own MATLAB code (`+internal/+nn`), and the Deep Learning Toolbox is only an optional faster backend |
+| `ConsistencyRegressor` | waiting for a real need | low | moderate | needs spectra paired between two instruments or states, few of them with references. The default method is one ridge solve; only its synthetic pairs draw random numbers |
 | `correctBias` | ported | high | easy | `pw.correctBias(model, dataset, options)` |
 | `DomainInvariantPLS` | ported | medium | moderate | `pw.domainInvariantPls({ components, regularization, preprocessing }).fit(source, target)`: labelled source and unlabelled target datasets; predictions centred on the target (default) or source mean; one response; no Metadata/persistence |
-| `GaussianProcess` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
-| `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
+| `GaussianProcess` | waiting for a real need | low | hard | searches its kernel settings with MATLAB's optimisers and random restarts, so they may differ. `pw.lssvm()` covers smooth nonlinear calibrations, without the predictive SD |
+| `GradientBoosting` | waiting for a real need | low | moderate | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS for full spectra with a linear response. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
 | `HuberPLS` | ported | medium | easy | pipeline model `pw.huberPls()` (fit, predict, transform, crossValidate refitting every fold); TuningConstant (Inf = PLS), MaxIterations, Tolerance, Scale; training weights and convergence in `details` |
 | `KernelPLS` | partly ported | low | easy | pipeline model `pw.kernelPls()`; rbf, polynomial and linear kernels, KernelScale auto or fixed, Degree, Offset, Scale; transform gives the scores; missing: several responses (PATworks takes a response matrix; datasets carry one) |
 | `KNN` | ported | low | easy | Euclidean, cosine and shrunk Mahalanobis distances, equal / 1/d / 1/d² weights, Scale, findNeighbors; q responses in Rust and the `KnnRegressorModel` binding, one in JS: `pw.knnRegression()` ends a pipeline (crossValidate refits per fold, evaluate); `diagnostics()` refused (`pw.evaluate` gives the residuals and metrics) |
 | `LocallyWeightedPLS` | partly ported | medium | easy | pipeline model `pw.locallyWeightedPls()`; NumNeighbors, Localization, DistanceSpace scores/x, Euclidean or Mahalanobis, NumGlobalComponents, Scale; `localDetails()` gives neighbours and weights; missing: several responses (PATworks takes a response matrix; datasets carry one) |
 | `LSSVM` | partly ported | medium | easy | pipeline model `pw.lssvm()`; linear, rbf, polynomial and sigmoid kernels, Gamma, KernelScale, Degree, Coef0, Scale; closed-form leave-one-out residuals; missing: several responses (PATworks takes a response matrix; datasets carry one) |
-| `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `MLP` | excluded | low | hard | needs far more spectra than a typical calibration has (PATworks' own help asks for hundreds of spectra or more, and recommends PLS for tens of them). It could be ported: PATworks trains it with its own MATLAB code (`+internal/+nn`), and the Deep Learning Toolbox is only an optional faster backend |
 | `MultiBlockRegressor` | partly ported | medium | easy | `pw.multiBlockRegressor({ estimator, preprocessing, join, blockScaling }).fit(blocks, { y, sampleIds })`: named blocks matched by sample id, strict or inner join, per-block preprocessing, unit-variance block scaling, any model step or pipeline as estimator; no Metadata functions; missing: several responses (PATworks' fit takes a response matrix; `y` here is one response) |
 | `PACLS` | ported | medium | easy | `pw.fitPACLS` (supplied, reduced, residual and prediction-time shapes), `pw.pacls()` in pipelines (fixed library or one analyte) |
-| `PairedBarlowRegressor` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
+| `PairedBarlowRegressor` | waiting for a real need | low | hard | needs spectra paired between two instruments or states. Gradient descent without random numbers |
 | `PredictionEnsemble` | partly ported | low | easy | `pw.predictionEnsemble(members, { method, weights, cvWeighting, numWeightFolds, seed, groups })`; mean, fixed weights, CV weights (1/MSE), median; crossValidate, gridSearch and permutationTest refit it per fold; CV-weight folds are this port's shuffled k-fold (not MATLAB's stream); missing: several responses (PATworks' fit takes a response matrix; datasets carry one) |
-| `PredictorEnvelope` | not planned for the browser | low | hard | optimiser- or MCMC-heavy research methods with no parity. |
-| `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
-| `RobustPLS` | not planned for the browser | medium | hard | FAST-MCD random subsets. Only Alpha=1 is deterministic, and that equals classical PCA/PLS. |
+| `PredictorEnvelope` | waiting for a real need | low | hard | an alternative to PLS for one response, by gradient descent without random numbers |
+| `RandomForest` | waiting for a real need | low | hard | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS for full spectra with a linear response. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
+| `RobustPLS` | planned, wave 12 | medium | hard | package A9. Its search starts from random subsets on `mt19937ar`, so another seed can keep other samples; with Alpha = 1 nothing is trimmed and it equals classical PLS |
 | `SBC` | ported | medium | easy | `pw.sbc({ analyteSpectrum, numNoiseComponents, regularization, center, scale, concentrationOffset }).fit(noise)`; coefficients, unit response, noise SD, noise eigenvalues and rank in `details`; fit takes no responses, so `NoiseCalibrationOnly` cannot arise; no `diagnostics`/`score` (use `pw.evaluate`) |
 | `SplitConformalRegressor` | partly ported | medium | easy | JS `pw.splitConformal()` around a pls/pcr/mlr, huberPls/kernelPls/locallyWeightedPls/lssvm/sport, cls/pacls or knnRegression pipeline (wave 8: the last three): makeSplits hold-out on MATLAB's `mt19937ar`, whole groups (`groups: true` for GroupField), marginal and joint scores (several responses in Rust, one in JS), `fitCalibration`, finite-sample quantile; no `predictionEnsemble()`, arbitrary MATLAB estimators, SampleMetadataFields or saved models |
 | `SPORT` | ported | medium | easy | pipeline model `pw.sport({ views, components })`: views are lists of unsupervised preprocessing steps; per-view contributions; no selector steps inside views |
-| `SVR` | not planned for the browser | low | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
+| `SVR` | planned, wave 14 | low | moderate | package A14. An SMO solver without random numbers, checked by its optimality conditions |
 
 ## classification
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `CNN1D` | not planned for the browser | low | unsuitable | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `CNN1D` | excluded | low | unsuitable | needs far more spectra than a typical calibration has (PATworks' own help asks for hundreds of spectra or more, and recommends PLS-DA for tens of them). It could be ported: PATworks trains it with its own MATLAB code (`+internal/+nn`), and the Deep Learning Toolbox is only an optional faster backend |
 | `DiscriminantAnalysis` | ported | medium | easy | LDA, QDA, Pooling and Regularization (Friedman's RDA, shrinkage raised along PATworks' ladder), priors; predict, predictProba, decisionFunction, diagnostics, Coefficients and Constants; JS `pw.discriminantAnalysis()` in pipelines, crossValidate and evaluate |
-| `GradientBoosting` | not planned for the browser | low | moderate | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
+| `GradientBoosting` | waiting for a real need | low | moderate | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS-DA for full spectra. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
 | `KNN` | ported | low | easy | the distances, weights and ties of `regression.KNN`'s entry; predict, predictProba (vote shares), findNeighbors; JS `pw.knn()` in pipelines, crossValidate and evaluate, `neighbors()` |
-| `MLP` | not planned for the browser | low | hard | they need an NN training stack, cannot match MATLAB RNG or Deep Learning Toolbox, and add little for small NIR/Raman sets. |
+| `MLP` | excluded | low | hard | needs far more spectra than a typical calibration has (PATworks' own help asks for hundreds of spectra or more, and recommends PLS-DA for tens of them). It could be ported: PATworks trains it with its own MATLAB code (`+internal/+nn`), and the Deep Learning Toolbox is only an optional faster backend |
 | `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath, score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; `fitted.sampleDiagnostics()`; missing: MissingX ("em", "tsr", "pmp"), single precision, diagnostics() (scores and Q; refused) |
-| `RandomForest` | not planned for the browser | low | hard | the seeded trees kernel cannot be reproduced and their value is low. The GB classifier has a numpy reference if ever wanted. |
+| `RandomForest` | waiting for a real need | low | hard | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS-DA for full spectra. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
 | `SIMCA` | ported | high | moderate | class PCAs, Q (Jackson–Mudholkar, moment fallback, floor) and T² limits, the four rules, strict and most-probable labels, diagnostics, per-class components; JS `pw.simca()` in pipelines, crossValidate and evaluate (membership report); a strict label not assigned is `null` (PATworks: `""`, with numeric classes turned into text), scored as text as `SIMCA.score` does, in crossValidate too (where PATworks' crossValidate would raise InvalidLabels for numeric classes); crossValidate counts notAssigned, ambiguous and rejected; no NJobs (classes fitted in turn) |
-| `SVMDA` | not planned for the browser | medium | moderate | a large SMO port for low PAT value. T2/Q covers novelty detection. |
+| `SVMDA` | planned, wave 14 | medium | moderate | package A14. Only the class probabilities draw random numbers (their inner folds); the machines are checked by their optimality conditions |
 
 ## modelSelection
 
@@ -164,15 +184,15 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `nextReferenceSample` | ported | medium | easy | JS `pw.nextReferenceSample` (igs, gsx, gsy, specimen groups); without groups the specimen ids are 0-based rows |
 | `parameterGrid` | ported | medium | easy | JS `pw.parameterGrid`; at most 1000 combinations |
 | `permutationTest` | partly ported | high | moderate | JS `pw.permutationTest` with a pipeline template (selector steps refitted per fold and shuffle) or a workflow function, exchangeability blocks, groups, supplied orders; MATLAB `mt19937ar` row orders (`randperm` as sorted `rand`: four published outputs up to n = 10 reproduced, MATLAB not run); one response; at most 100000 shuffles |
-| `plsCVWorkflow` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
+| `plsCVWorkflow` | excluded | low | easy | `pw.permutationTest` takes the pipeline itself as its template and prepares each fold once, which is what this function is for |
 | `plsdaPathSearch` | partly ported | medium | easy | candidates x counts over fold ids, preprocessing refitted per fold, pooled or mean-fold, weights, ScoreTolerance, ErrorAction, refit; JS `pw.plsdaPathSearch`; scoring callbacks (explicit direction), `foldIds` and any `pw.makeSplits` design as `splits` (stratified, partial and repeated: testCounts, split predictions), `groups` check (GROUP_LEAKAGE), smoother candidates refitted on each split; selector and orthogonal-filter candidates refused (UNSUPPORTED_PIPELINE: PATworks' selectors refuse class labels), GroupCenter and FittedImputer candidates too (as before plsda()); no Metadata |
 | `plsSelectionWorkflow` | ported | low | easy | JS `pw.plsSelectionWorkflow`; selectionStability fits it per subsample (PATworks' batched PLS1 route gives the same selections) |
 | `randomSearch` | partly ported | low | easy | JS `pw.randomSearch` over gridSearch; the draw is on `mt19937ar` but not MATLAB's `randperm(n, k)`, so the candidates differ; `seed` is the draw's, `splitSeed` the folds'; NaN spectra and `allowNonconvergedEM` as in gridSearch (wave 9) |
-| `reconstructScreenedPipeline` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
+| `reconstructScreenedPipeline` | excluded | low | easy | a `pw.screenPLS` result keeps the steps of every recipe in `plan`, so any screened model is `pw.pipeline(...)` of its row |
 | `sampleParameters` | ported | low | easy | JS `pw.sampleParameters`, PATworks' draws on `mt19937ar` |
 | `screeningPlan` | partly ported | medium | easy | JS `pw.screeningPlan` (rows to filter, concatenate, extend); several steps as one option with `pw.stepChain` (PATworks: a Pipeline of steps), labelled by its steps joined with "+"; random mode on `mt19937ar`, not `mrg32k3a` |
 | `screenPLS` | partly ported | high | moderate | JS `pw.screenPLS`: plans or stages (`pw.stepChain` options), every statistic, Pareto front, sweet spot, both choose rules, 1se, weights, elite pool, refit; one response; fold-id designs (`foldIds` too), `groups` (venetian folds over whole groups by default, GROUP_LEAKAGE for given folds that split one); the dataset's groups sliced per fold for GroupCenter stage options; no repeated designs, Metadata, NJobs; random mode not PATworks' draw; no inspector or plots |
-| `screenPLSDA` | not yet scheduled | medium | moderate |  |
+| `screenPLSDA` | planned, wave 10 | medium | moderate | package A4 |
 | `selectAssayBatch` | ported | low | moderate | JS `pw.selectAssayBatch`; clusters 0-based |
 | `selectionStability` | partly ported | medium | easy | JS `pw.selectionStability` with any selector, resamples, groups, bands, errorAction, `metadata` (to every call; its xAxis kept, the dataset's axis by default) and `sampleMetadata` (sliced to each subset); random subsets are not MATLAB's `randperm(n, k)` draws |
 | `stepGrid` | ported | medium | easy | JS `pw.stepGrid` (factory or step name, `filter`), equivalent Savitzky-Golay filters dropped |
@@ -181,12 +201,16 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `assessMethodPerformance` | not planned for the browser | high | moderate | XL table surface. Do assessSpectralPrecision first. |
+| `assessMethodPerformance` | planned, wave 13 | high | moderate | package A11: accuracy, precision and range with intervals (ICH Q2 style) |
 | `assessSpectralPrecision` | ported | high | moderate | JS `pw.assessSpectralPrecision` (study as columns or rows, ColumnMap, join on dataset ids; a fitted pipeline or coefficients as Model; ByMaterial, SpectralIntervals); bootstrap normals as the inverse CDF of mt19937ar `rand` (other draws than MATLAB's `randn`); no study file names, Samples table or plotSpectralPrecision |
 | `challengeModel` | ported | high | easy | JS `pw.challengeModel` (any fitted pipeline or correction with predict; T² and Q alarms with the model's own calibration rows); noise from mt19937ar blocks instead of mrg32k3a substreams (other draws than PATworks); no Metadata |
 | `compareChallenges` | ported | medium | easy | JS `pw.compareChallenges` |
 | `propagateSpectralUncertainty` | ported | medium | easy | JS `pw.propagateSpectralUncertainty` (any model with predict); one mt19937ar stream instead of mrg32k3a substreams (other draws; independent of MaxBatchRows); no Metadata |
-| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | partly ported | low | easy | `writeSpectralPrecisionReport` and `writePairedModelReport` as content (JS `pw.writeSpectralPrecisionReport`: index.html, settings.json, the CSV tables; `pw.writePairedModelReport` (wave 8): comparison.html and the CSV tables with PATworks' column names; no PNG plots or .mat); `writeValidationReport` and `writeModelReport` not yet scheduled (crossValidate results without PATworks' FoldScores/Splits fields, model description and PNG diagnostics); `writeMethodPerformanceReport` not planned for the browser (its input, assessMethodPerformance, is not) |
+| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | partly ported | low | easy | `writeSpectralPrecisionReport` and `writePairedModelReport` as content (JS `pw.writeSpectralPrecisionReport`: index.html, settings.json, the CSV tables; `pw.writePairedModelReport` (wave 8): comparison.html and the CSV tables with PATworks' column names; no PNG plots or .mat); `writeValidationReport` and `writeModelReport` come in wave 13, package A12 (crossValidate results without PATworks' FoldScores/Splits fields, model description and PNG diagnostics); `writeMethodPerformanceReport` waits for its input, assessMethodPerformance (wave 13) |
+| `methodPerformanceApp` | no page view yet | – | – | its numbers, `assessMethodPerformance`, come in wave 13 |
+| `plotChallenge` | no page view yet | – | – | the numbers: `pw.challengeModel` |
+| `plotMethodPerformance` | no page view yet | – | – | its numbers, `assessMethodPerformance`, come in wave 13 |
+| `plotSpectralPrecision` | no page view yet | – | – | the numbers: `pw.assessSpectralPrecision` |
 
 ## metrics
 
@@ -205,7 +229,7 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `rpd` | ported | high | easy | JS `pw.rpd` (denominator "rmse" or "sep", weights, vectorAsSamples) with evaluate's details |
 | `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; matrices in Rust and through `pw.evaluateMetric`, one response in `pw.evaluate`; from PATworks' scale- and offset-stable moments (`agreementMoments`, Rust `agreement`) |
 | `spectralDistance` | ported | medium | easy | JS `pw.spectralDistance`, all six methods |
-| `trustworthiness` | not planned for the browser | low | easy | exploration only, O(n^2) or random. |
+| `trustworthiness` | planned, wave 14 | low | easy | package A16, with the maps it judges. No random numbers |
 
 ## featureSelection
 
@@ -231,7 +255,7 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; page outlier panel |
 | `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | ported | high | moderate | JS `pw.mccvOutlierMap` (a component count or a pipeline of preprocessing and pls/pcr/mlr; groups); splits from mt19937ar, not PATworks' mrg32k3a substreams (other splits for the same seed); no NJobs, Metadata or selector steps |
-| `OneClassSVM` | not planned for the browser | low | hard | a large SMO port for low PAT value. T2/Q covers novelty detection. |
+| `OneClassSVM` | planned, wave 14 | low | hard | package A14. No random numbers, checked by its optimality conditions |
 | `scoreEllipse` | ported | medium | easy | one or two components, points; JS `pw.scoreEllipse()`; curve may start at another point (eigenvector signs) |
 | `StudentizedResiduals` | ported | high | easy | PLS, one or more responses; JS `fitted.studentizedResiduals()` |
 
@@ -239,13 +263,13 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (robust models not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics`; NaN in any cohort behind a leading FittedImputer, as PATworks |
-| `modelContributions` | ported | high | easy | JS `fitted.modelContributions()` of pls() and pcr() (with intercept) pipelines, of `pw.pca()` models and of one class of a simca() pipeline (`{ class }`, ClassRequired / UnknownClass); a class given to a pls() or pcr() pipeline or a `pw.pca()` model is INVALID_OPTION with PATworks' ClassOption id |
-| `plsInnerRelations` | partly ported | medium | easy | JS `fitted.plsInnerRelations()`, all four YScoreMode, every PLS Algorithm; PLS1 only (no several responses) |
-| `regressionInfluence` | ported | high | easy | conditional and refit with RefitRows; MLR, PCR, PLS; no NJobs or metadata; JS `fitted.regressionInfluence()` |
-| `sampleDiagnostics` | partly ported | core | easy | PLS, PCR, PLS-DA (class `response`, Class and PredictedClass columns) and KernelPLS (feature-space leverage, studentized residual); RobustPLS not ported (its model is not planned); ids instead of SampleID/Occurrence, no Unavailable tables; JS `fitted.sampleDiagnostics()` |
-| `sampleDiagnosticsSupport` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
-| `summarizeWorkflow` | partly ported | medium | easy | JS `pw.summarizeWorkflow(fitted, calibration, { test, crossValidation, groups, confidence })` of pls/pcr/mlr and plsda() pipelines: model (with PATworks' Algorithm), data, calibration / CV / test metrics with RPD from the shared metrics (RPDLabel, RPDDenominator, ReferenceSD, RPDPerOutput, NumSamples), the outlier triage of pls() from sampleDiagnostics (GroupCenter pipelines included: the rows' groups), the warnings and JSON text; no explained variance of PLS, no other estimators, no Metadata (the augmenter warning cannot arise: pipelines refuse augmenters) |
+| `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (robust models not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics`; NaN in any cohort behind a leading FittedImputer, as PATworks; old name in PATworks: `inspector.latentDiagnostics` |
+| `modelContributions` | ported | high | easy | JS `fitted.modelContributions()` of pls() and pcr() (with intercept) pipelines, of `pw.pca()` models and of one class of a simca() pipeline (`{ class }`, ClassRequired / UnknownClass); a class given to a pls() or pcr() pipeline or a `pw.pca()` model is INVALID_OPTION with PATworks' ClassOption id; old name in PATworks: `inspector.modelContributions` |
+| `plsInnerRelations` | partly ported | medium | easy | JS `fitted.plsInnerRelations()`, all four YScoreMode, every PLS Algorithm; PLS1 only (no several responses); old name in PATworks: `inspector.plsInnerRelations` |
+| `regressionInfluence` | ported | high | easy | conditional and refit with RefitRows; MLR, PCR, PLS; no NJobs or metadata; JS `fitted.regressionInfluence()`; old name in PATworks: `inspector.regressionInfluence` |
+| `sampleDiagnostics` | partly ported | core | easy | PLS, PCR, PLS-DA (class `response`, Class and PredictedClass columns) and KernelPLS (feature-space leverage, studentized residual); RobustPLS not ported (its model comes in wave 12); ids instead of SampleID/Occurrence, no Unavailable tables; JS `fitted.sampleDiagnostics()` |
+| `sampleDiagnosticsSupport` | excluded | low | easy | tells which columns of `sampleDiagnostics` a model has; `fitted.sampleDiagnostics()` itself refuses other models with a typed error, and leaves empty what a model does not have |
+| `summarizeWorkflow` | partly ported | medium | easy | JS `pw.summarizeWorkflow(fitted, calibration, { test, crossValidation, groups, confidence })` of pls/pcr/mlr and plsda() pipelines: model (with PATworks' Algorithm), data, calibration / CV / test metrics with RPD from the shared metrics (RPDLabel, RPDDenominator, ReferenceSD, RPDPerOutput, NumSamples), the outlier triage of pls() from sampleDiagnostics (GroupCenter pipelines included: the rows' groups), the warnings and JSON text; no explained variance of PLS, no other estimators, no Metadata (the augmenter warning cannot arise: pipelines refuse augmenters); old name in PATworks: `inspector.summarizeWorkflow` |
 
 ## monitoring
 
@@ -259,7 +283,7 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | `kernelTwoSampleTest` | ported | medium | easy | JS `pw.kernelTwoSampleTest`; permutation subsets drawn by a partial Fisher-Yates shuffle on mt19937ar (MATLAB's `randperm(s, n, k)` is unpublished): same null distribution, other draws |
 | `replayReferenceRun` | partly ported | medium | easy | JS `pw.replayReferenceRun` (tables as rows or columns, numeric or Date clocks, 0-based rows, components and channels): every option but `SpectralWindow` above 1 (MATLAB's `smoothdata` LOESS, refused); the CLS library fit is its own least-squares projector; no `LibraryModel` object; `traceRunPrediction` not ported |
 | `ResidualControlChart` | ported | high | easy | JS `pw.residualControlChart`, with a check-by-check stream |
-| `traceRunPrediction` | not planned for the browser | low | easy | bookkeeping that is redundant in the port. |
+| `traceRunPrediction` | excluded | low | easy | filters a `pw.replayReferenceRun` result, whose `predictions`, `calibrations` (with their `assayIds`) and `assays` already hold everything it returns |
 | `variogram` | ported | medium | easy | JS `pw.variogram`, every option; one series per column |
 
 ## adaptation
@@ -297,29 +321,29 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `applyTargetDetection / scoreTargetTiles` | not planned for the browser | low | moderate | they apply a model of `iterativeTargetDetection`, which is not planned for the browser |
+| `applyTargetDetection / scoreTargetTiles` | waiting for a real need | low | moderate | imaging: they apply a model of `iterativeTargetDetection`, which waits too |
 | `fitNetAnalyteSignal / applyNetAnalyteSignal` | ported | medium | easy | JS `pw.fitNetAnalyteSignal` (a plain-data model, axis recorded from datasets), `pw.applyNetAnalyteSignal` |
-| `iterativeTargetDetection` | not planned for the browser | low | moderate | imaging, out of scope. SAM alone is trivial if wanted. |
-| `spectralSimilarity` | not planned for the browser | medium | easy | imaging, out of scope. SAM alone is trivial if wanted. |
-| `StreamingRX` | not planned for the browser | low | easy | imaging, out of scope. SAM alone is trivial if wanted. |
-| `unmixSuccessiveProjection` | not planned for the browser | low | moderate | imaging, out of scope. SAM alone is trivial if wanted. |
+| `iterativeTargetDetection` | waiting for a real need | low | moderate | imaging: labels the pixels of a spectral image |
+| `spectralSimilarity` | waiting for a real need | medium | easy | compares any spectra with a library by angle (SAM), not only pixels, and is small; `pw.spectralDistance` covers distances between spectra. GSAM and ACE need background spectra |
+| `StreamingRX` | waiting for a real need | low | easy | imaging: scores the lines of a line-scan camera as they arrive |
+| `unmixSuccessiveProjection` | waiting for a real need | low | moderate | imaging: finds pure pixels. `pw.mcr` resolves mixtures without an image |
 
 ## multiway
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `MLPCA` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
+| `MLPCA` | waiting for a real need | low | moderate | needs a known standard deviation for every value; no random numbers |
 | `MultiwayPCA` | ported | medium | easy | `pw.multiwayPCA()`: PATworks' unfolding, centred full-SVD PCA, transform, inverseTransform, diagnostics; arrays in C order |
-| `NPLS` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
-| `PARAFAC` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
-| `Tucker` | not planned for the browser | low | moderate | fluorescence EEM or known-noise niches. |
+| `NPLS` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) with references; follows several responses (package A8, wave 12) |
+| `PARAFAC` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) |
+| `Tucker` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) |
 
 ## augmentation
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `AddNoise` | ported | medium | easy | `pw.augmentation.addNoise`; Gaussian draws by the polar method (NumPy's legacy normals), not MATLAB's Ziggurat; exponential and Poisson noise are MATLAB's draws |
-| `Augmenter (base) + RandomState + seedGlobalRandomState` | ported | low | moderate | MATLAB's mt19937ar stream (rand bit for bit), getState/setState, the draws; `pw.augmentation.augment()` stacks copies with ids; augmenters are not pipeline steps |
+| `Augmenter (base) + seedGlobalRandomState` | ported | low | moderate | PATworks' internal RandomState as `pw.augmentation.randomState`: MATLAB's mt19937ar stream (rand bit for bit), getState/setState, the draws; `pw.augmentation.augment()` stacks copies with ids; augmenters are not pipeline steps |
 | `BaselineShift` | ported | low | easy |  |
 | `FractionalShift` | ported | low | easy | every padding mode; MATLAB's spline |
 | `GaussianBroadening` | ported | low | easy | kernel radius at most 10^6 points |
@@ -332,10 +356,178 @@ Summary: 1 not yet scheduled, 1 planned, 50 not planned for the browser, 0 later
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `asca` | ported | medium | easy | `pw.doe.asca`: one or two crossed factors; scores and loadings with the PCA's sign convention |
-| `design` | not planned for the browser | low | moderate | not spectral calibration. |
-| `designSpaceMC` | not planned for the browser | low | moderate | not spectral calibration. |
+| `design` | planned, wave 11 | low | moderate | package A7. Random run orders and Latin hypercubes draw on `mt19937ar`; four of its families (fractional factorial, central composite, Box-Behnken, D-optimal) call the Statistics Toolbox in PATworks and need their own code here |
+| `designSpaceMC` | planned, wave 11 | low | moderate | package A7. Monte Carlo with `randn` on `mrg32k3a`: same method, other draws than MATLAB |
 | `desirability / optimizeCandidates` | ported | low | easy | `pw.doe.desirability`, `pw.doe.optimizeCandidates` (constraint as a function of row objects) |
 | `FactorSchema` | ported | low | easy | `pw.doe.factorSchema`: encode, decode, toStruct; tables as row objects or columns |
 | `fitResponseSurface / ResponseSurfaceModel` | ported | low | moderate | `pw.doe.fitResponseSurface`, `predict` with mean and prediction intervals |
-| `joinSpectra / planRunSheet / exportPlan` | ported | low | easy | `pw.doe.joinSpectra`, `pw.doe.planRunSheet`, `pw.doe.exportPlan` (CSV or JSON text; nothing written to disk) on plans the caller writes (design is not planned for the browser; fields design sets are filled in as it does without randomisation) |
+| `joinSpectra / planRunSheet / exportPlan` | ported | low | easy | `pw.doe.joinSpectra`, `pw.doe.planRunSheet`, `pw.doe.exportPlan` (CSV or JSON text; nothing written to disk) on plans the caller writes (`design` comes in wave 11; fields design sets are filled in as it does without randomisation) |
 | `modelMatrix / diagnostics` | ported | low | moderate | `pw.doe.modelMatrix`, `pw.doe.diagnostics` of a caller's plan { schema, physicalRuns, model, terms } |
+
+## compose
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `ColumnTransformer` | planned, wave 10 | – | – | package A4 |
+| `FeatureUnion` | planned, wave 10 | – | – | package A4 |
+| `MatlabEstimator` | excluded | – | – | wraps the SVM and tree functions of MATLAB's Statistics and Machine Learning Toolbox |
+
+## explain
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `accumulatedLocalEffects` | planned, wave 12 | – | – | package A10 |
+| `mathworksAvailable` | excluded | – | – | asks whether MATLAB's own explainers are installed |
+| `mathworksExplain` | excluded | – | – | calls MATLAB's own `shapley` and `lime` explainers; PATworks' `permutationShapley` is planned |
+| `partialDependence` | planned, wave 12 | – | – | package A10 |
+| `permutationImportance` | planned, wave 12 | – | – | package A10 |
+| `permutationShapley` | planned, wave 12 | – | – | package A10 |
+| `plotImportance` | no page view yet | – | – | its numbers, `permutationImportance` and `permutationShapley`, come in wave 12 |
+| `PredictionGateway` | planned, wave 12 | – | – | package A10: chooses the one output (response or class score) to explain |
+
+## report
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `calibration` | planned, wave 13 | – | – | package A12; the page exports tables only (`index.html#export-panel`) |
+| `classification` | planned, wave 13 | – | – | package A12 |
+| `Report` | planned, wave 13 | – | – | package A12 |
+
+## datasets
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `load` | partly ported | – | – | `pw.datasets.load("beer")` only; the other seven studies come in wave 13 (package A13), where their terms allow it |
+| `loadBjerringGranules` | planned, wave 13 | – | – | package A13: reads your own copy, four MAT files, so it needs a MAT reader |
+| `loadCoffee` | planned, wave 13 | – | – | package A13 |
+| `loadFermentationTest` | planned, wave 13 | – | – | package A13 |
+| `loadFermentationTrain` | planned, wave 13 | – | – | package A13 |
+| `loadStudy` | partly ported | – | – | as `datasets.load`, which returns the same studies |
+
+## utils
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `allDisplays` | excluded | – | – | lists the MATLAB classes and functions that have a counterpart in the Python package chemotools |
+| `allEstimators` | excluded | – | – | lists the MATLAB classes and functions that have a counterpart in the Python package chemotools |
+| `allFunctions` | excluded | – | – | lists the MATLAB classes and functions that have a counterpart in the Python package chemotools |
+
+## plot
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `biplot` | no page view yet | – | – | the numbers: `pw.pca` |
+| `blandAltman` | no page view yet | – | – | the page plots residuals against the measured value only |
+| `bootstrap` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
+| `candidates` | page view in part | – | – | `index.html#grid-table`: the lowest RMSECV of each preprocessing chain and its component count, as a table; no curves |
+| `classScores` | no page view yet | – | – | the Coomans plot; the numbers: `pw.simca` |
+| `coefficients` | page view | – | – | `index.html#chart-coef`: PLS and PCR |
+| `comparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
+| `confusion` | page view | – | – | `index.html#class-confusion-cv`, `index.html#class-confusion-test`: PLS-DA, counts |
+| `contributions` | no page view yet | – | – | the numbers: `fitted.modelContributions()` |
+| `correlation` | no page view yet | – | – | nor a function for its numbers |
+| `correlationLoadings` | no page view yet | – | – | nor a function for its numbers |
+| `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
+| `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
+| `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface` |
+| `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
+| `effects` | no page view yet | – | – | its numbers, `partialDependence` and `accumulatedLocalEffects`, come in wave 12 |
+| `embedding` | no page view yet | – | – | its maps, UMAP and TSNE, come in wave 14 |
+| `importance` | page view in part | – | – | VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export; not drawn; no selectivity ratio (`fitted.selectivityRatio()`) |
+| `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
+| `intervals` | no page view yet | – | – | the numbers: `pw.splitConformal` |
+| `landscape` | no page view yet | – | – | a general colour map of a matrix |
+| `loadings` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
+| `loadingsHeatmap` | no page view yet | – | – | the numbers: `pw.pca` |
+| `multiwayLoadings` | no page view yet | – | – | PARAFAC and Tucker wait for a real need |
+| `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
+| `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
+| `pipeline` | no page view yet | – | – | the page describes the chain in words only |
+| `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart` |
+| `predicted` | page view | – | – | `index.html#chart-predicted`, with the statistics in the tiles above |
+| `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
+| `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
+| `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
+| `scores` | page view in part | – | – | `index.html#chart-scores` (PCA, any two components) and `index.html#chart-class-scores` (PLS-DA); no scores of a PLS or PCR model, no T² ellipse (`pw.scoreEllipse`) |
+| `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
+| `screening` | no page view yet | – | – | the numbers: `pw.screenPLS` |
+| `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS` |
+| `shapley` | no page view yet | – | – | its numbers, `permutationShapley` and `permutationImportance`, come in wave 12 |
+| `spectra` | page view | – | – | `index.html#chart-spectra`: coloured by the response or the class; no mean ± SD |
+| `splits` | no page view yet | – | – | the fold of each sample is only a column of the predictions CSV; the designs: `pw.makeSplits` |
+| `stability` | no page view yet | – | – | the numbers: `pw.selectionStability` |
+| `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
+| `transfer` | page view in part | – | – | `index.html#chart-transfer`: one transfer standard at a time, before and after; no mean difference along the axis |
+| `tuning` | no page view yet | – | – | the numbers: `pw.gridSearch` |
+
+## plotting
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `addConfidenceEllipse` | no page view yet | – | – | the numbers: `pw.scoreEllipse` |
+| `annotatePoints` | page view in part | – | – | only the selected sample is labelled, in `index.html#chart-spectra`; scripts can label the points of a scatter |
+| `BasePlot` | page view | – | – | base class of the older plots; the page draws with `plot.js#Chart` |
+| `calculateYLimForXLim` | page view | – | – | the y range fits what is shown (`plot.js#padded`); `index.html#view-model` shows the window alone |
+| `DetectionPerformancePlot` | no page view yet | – | – | ROC and precision-recall curves; the numbers: `pw.detectionPerformance` |
+| `Display` | page view | – | – | interface of the older plots; the page draws with `plot.js#Chart` |
+| `DistancesPlot` | page view in part | – | – | as `plot.distances`: `index.html#chart-outliers`, `index.html#table-diagnostics` |
+| `ExplainedVariancePlot` | page view in part | – | – | as `plot.scree`: `index.html#table-lv`, not drawn |
+| `FeatureSelectionPlot` | page view | – | – | `index.html#chart-spectra` shades the excluded ranges and dims what lies outside the window |
+| `getColorsFromLabels` | page view | – | – | one colour and shape per class: `index.html#class-legend-spectra`, `index.html#class-legend-pca` |
+| `InfluenceExplorer` | page view in part | – | – | `index.html#chart-outliers` linked with `index.html#chart-spectra` by selecting a sample; no contributions |
+| `InnerRelationsPlot` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
+| `isDisplayable` | page view | – | – | tests for the `Display` interface; the page has one chart class, `plot.js#Chart` |
+| `LatentDiagnosticsPlot` | page view in part | – | – | `index.html#chart-outliers` at the component count chosen with `index.html#lv`; no T² and Q over the counts (`fitted.latentDiagnostics()`) |
+| `linkSelections` | page view | – | – | a sample selected in one chart is selected in all: `index.html#selection-text` |
+| `LoadingsPlot` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
+| `OutlierTriagePlot` | page view | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage, sortable |
+| `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
+| `plotCVSplits` | no page view yet | – | – | the designs: `pw.makeSplits` |
+| `plotDesignSpace` | no page view yet | – | – | its numbers, `designSpaceMC`, come in wave 11 |
+| `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
+| `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
+| `plotPLSComponentSelection` | page view | – | – | `index.html#chart-rmse` |
+| `plotRegressionResiduals` | page view | – | – | `index.html#chart-residuals`: cross-validation, excluded and test samples |
+| `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
+| `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |
+| `plotTargetDetection` | no page view yet | – | – | target detection waits for a real need |
+| `PredictedVsActualPlot` | page view | – | – | `index.html#chart-predicted` |
+| `QQPlot` | no page view yet | – | – | nor a function for its numbers |
+| `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |
+| `ResidualDistributionPlot` | no page view yet | – | – | nor a function for its numbers |
+| `ScoresPlot` | page view in part | – | – | as `plot.scores`: `index.html#chart-scores`, `index.html#chart-class-scores` |
+| `ScreeningRatioPlot` | no page view yet | – | – | the numbers: `pw.screenPLS` |
+| `SelectionLink` | page view | – | – | as `plotting.linkSelections`: `index.html#selection-text` |
+| `setupFigure` | page view | – | – | the page draws with `plot.js#Chart` |
+| `SpectraPlot` | page view | – | – | `index.html#chart-spectra` |
+| `Style` | page view | – | – | colours and fonts from `web/style.css`, read by `plot.js#readTheme` |
+| `YResidualsPlot` | page view in part | – | – | as `plot.residuals`: `index.html#chart-residuals`, against the measured value only |
+
+## inspector
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `InspectorPlotConfig` | page view | – | – | figure sizes; the page's charts fit their cards (`plot.js#Chart`) |
+| `PCAInspector` | page view in part | – | – | `index.html#chart-scores`; the page draws no loadings, explained variance or T²/Q map of the PCA (T² and Q show when you point at a sample) |
+| `PLSInspector` | page view in part | – | – | `index.html#chart-predicted`, `index.html#chart-residuals`, `index.html#chart-outliers`, `index.html#chart-diagnostics`, `index.html#chart-coef`, `index.html#chart-spectra`, linked by the selected sample; no scores, loadings or explained-variance plot of the PLS model |
+| `PreprocessingInspector` | page view in part | – | – | as `plot.preprocessing`: `index.html#view-raw`, `index.html#view-model`, not after each step |
+| `ScreeningInspector` | no page view yet | – | – | the numbers: `pw.screenPLS` |
+
+## app
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `Classification` | page view in part | – | – | PLS-DA only: `index.html#chart-class-cv`, `index.html#class-confusion-cv`, `index.html#class-report-cv`, `index.html#chart-class-scores`; no other classifier, no Coomans plot |
+| `Compare` | page view in part | – | – | `index.html#check-grid`: a fixed list of preprocessing chains for the page's own model on the same folds; no choice of models, no curves |
+| `CVScheme` | page view in part | – | – | `index.html#cv-method`, `index.html#cv-folds` choose the design; no map of the folds, no check for groups in both parts, no second design |
+| `Data` | page view | – | – | `index.html#chart-spectra` (drag to set the window or exclude a range) and `index.html#curation` (exclude calibration samples with a reason) |
+| `Diagnostics` | page view in part | – | – | `index.html#chart-diagnostics`, `index.html#table-diagnostics`, `index.html#chart-outliers`; no contributions, inner relations or explanations |
+| `Explore` | page view in part | – | – | `index.html#chart-scores`: PCA scores only; no loadings, ellipse, rotated or sparse PCA, UMAP or t-SNE |
+| `Model` | page view in part | – | – | `index.html#model`, `index.html#lv`, `index.html#chart-rmse`, `index.html#chart-predicted`, `index.html#chart-residuals`: PLS and PCR; other regressors are not on the page |
+| `Predict` | page view in part | – | – | the monitoring page predicts a new sequence with T², Q and control charts: `monitor.html#chart-card`; no list of reasons per prediction, no check against the calibration range |
+| `Preprocessing` | page view in part | – | – | `index.html#pre-spikes`, `index.html#pre-baseline`, `index.html#pre-scatter`, `index.html#pre-filter`, `index.html#pre-scaling`: one step of each kind in a fixed order, redrawn at once; no free order |
+| `Validation` | page view in part | – | – | the tiles (`index.html#tile-rmsec`, `index.html#tile-rmsecv`, `index.html#tile-rmsep`), `index.html#chart-predicted`, `index.html#chart-residuals`; no comparison with a baseline, method performance or report |
+| `VariableSelection` | page view in part | – | – | `index.html#check-ipls`: interval PLS only; no other selector, no selection frequency |
+| `Workbench` | page view in part | – | – | the whole page is one workflow with its script (`index.html#code-panel`); no stages, status, hand-offs or undo |
+| `WorkflowState` | page view in part | – | – | `index.html#analysis-save`, `index.html#analysis-open` keep the settings, exclusions and results in a file and refit it; no stages marked out of date |
+| `replayStudy` | excluded | – | – | runs the MATLAB script of an exported study again; the page checks its own files the same way when it opens one (`index.html#analysis-open` refits and compares every prediction) |
