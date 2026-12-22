@@ -3218,7 +3218,7 @@ is `COMPONENTS_UNAVAILABLE`, `MissingTemperature` `MISSING_TEMPERATURE`,
 
 Checked (`cargo test` `tests/adaptation_reference.rs`,
 `tests/reference_run_reference.rs`, `tools/check_adaptation.mjs` through
-the WebAssembly modules, 383 checks): 68 hand cases of PATworks' tests
+the WebAssembly modules, 388 checks): 68 hand cases of PATworks' tests
 (`AdvancedTransferTest`, `AuditModelFixesTest`, `AxisAndBugFixesTest`,
 `LoadingSpaceStandardizationTest`, `RegistrationHandoffExpansionTest`,
 `PiecewiseRegistrationTest`, `KernelTwoSampleTest`, `VariogramTest`,
@@ -4973,7 +4973,7 @@ await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], co
 - `allowNonconvergedEM` (gridSearch, randomSearch) must be true or false
   and changes nothing: no model of the port's pipelines imputes by EM yet.
 
-Checked by `tools/check_cv.mjs` (250 checks) against the cases of
+Checked by `tools/check_cv.mjs` (252 checks) against the cases of
 PATworks' tests (`tools/extract_cv_fixtures.py`: IntervalImputedAggregation,
 CrossValidation, ChemometricCV, ModelSelectionCompatibility, PipelineSearch,
 MissingDataFit and RPDStages, at their own tolerances) and a NumPy / ikpls /
