@@ -926,7 +926,7 @@ console.log("\npatworks.js API, sample selection (Kennard-Stone, DUPLEX)");
 // SciPy / pandas reference (tools/make_metrics_reference.py).
 console.log("\npatworks.js API, regression metrics and regressionStatistics");
 {
-  const fixture = (name) => JSON.parse(readFileSync(root + `crates/patworks-core/tests/fixtures/${name}`, "utf8"), (key, value) => (value === null && key !== "weights" && key !== "error" ? NaN : value));
+  const fixture = (name) => JSON.parse(readFileSync(root + `crates/patworks-core/tests/fixtures/${name}`, "utf8"), (key, value) => (value === "Infinity" ? Infinity : value === null && key !== "weights" && key !== "error" ? NaN : value));
   const upstream = fixture("metrics_patworks.json");
   const independent = fixture("metrics_reference.json");
   // Worst difference relative to max(1, |expected|); NaN must match NaN.
@@ -937,11 +937,12 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
         if (!(Number.isNaN(e) && Number.isNaN(a))) return Infinity;
         continue;
       }
+      if (a === e) continue; // infinities too
       worst = Math.max(worst, Math.abs(a - e) / Math.max(1, Math.abs(e)));
     }
     return worst;
   };
-  const SCORES = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias"];
+  const SCORES = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias", "rpd", "rpdsep"];
   const scoresOf = (t, p, w) => {
     const out = wasm.regressionScores(Float64Array.from(t), Float64Array.from(p), w ? Float64Array.from(w) : new Float64Array(0));
     return Object.fromEntries(SCORES.map((key, k) => [key, out[k]]));
@@ -1255,7 +1256,7 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
   });
   await guard("review check 13", async () => {
     const { error } = await outcome(() => pw.regressionStatistics(y8, p8, { batches: b8, numBootstraps: 1e9 }));
-    check("numBootstraps 1e9 refused naming the true 8000000000 kept values", error?.code === "INVALID_OPTION" && error.message.includes("would keep 8000000000 values") ? 0 : 1, 0);
+    check("numBootstraps 1e9 refused naming the true 9000000000 kept values", error?.code === "INVALID_OPTION" && error.message.includes("would keep 9000000000 values") ? 0 : 1, 0);
   });
   await guard("review check 14", async () => {
     // C's %g rounds exact ties half to even; Inf, -Inf and NaN as MATLAB writes them.

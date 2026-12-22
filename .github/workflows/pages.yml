@@ -107,6 +107,9 @@ jobs:
       # regressors (wave 7)
       - name: HuberPLS, KernelPLS, LW-PLS, LS-SVM, SPORT, SBC, di-PLS, multi-block and ensembles against their references
         run: node tools/check_regressors.mjs
+      # wave 9: metrics
+      - name: Regression metrics at any units and offset, RPD and its scoring against their references
+        run: node tools/check_metrics.mjs
       - name: Validation group (challenges, distances, detection, contributions, MCCV; spectral precision, uncertainty propagation) against its references
         run: node tools/check_validation.mjs
       # wave 7, adaptation group

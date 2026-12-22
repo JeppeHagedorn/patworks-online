@@ -11,7 +11,7 @@
 
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
-use crate::metrics::evaluate;
+use crate::metrics::{evaluate, regression_scores};
 use crate::outliers::{HotellingT2, Latent, QLimit, QResiduals};
 use crate::plsda::Plsda;
 use crate::regressors::kernel_pls::KernelPls;
@@ -532,85 +532,30 @@ pub struct PredictionMetrics {
     pub r2: f64,
     pub slope: f64,
     pub intercept: f64,
+    /// Sample SD of the references (n - 1).
+    pub reference_sd: f64,
+    /// `reference_sd` / `rmse` (SD/RMSE, the default of `metrics.rpd`).
+    pub rpd: f64,
     pub num_samples: usize,
 }
 
-/// Port of `+regression/+internal/predictionMetrics.m` for one response.
+/// Port of `+regression/+internal/predictionMetrics.m` for one response:
+/// the moments of [`crate::agreement`]; a constant reference gives NaN
+/// slope, intercept and Syx, and R² 1 (exact predictions) or 0.
 pub fn prediction_metrics(truth: &[f64], prediction: &[f64]) -> Result<PredictionMetrics> {
-    let n = truth.len();
-    if n == 0 || prediction.len() != n {
-        return Err(Error::new(
-            "patworks:metrics:SizeMismatch",
-            "Predictions must have one value per reference.",
-        ));
-    }
-    if !truth.iter().chain(prediction).all(|v| v.is_finite()) {
-        return Err(Error::new(
-            "patworks:metrics:InvalidResponses",
-            "References and predictions must be finite.",
-        ));
-    }
-    let nf = n as f64;
-    let residual: Vec<f64> = prediction.iter().zip(truth).map(|(p, t)| p - t).collect();
-    let rmse = residual.iter().map(|e| e * e).sum::<f64>().sqrt() / nf.sqrt();
-    let mae = residual.iter().map(|e| e.abs()).sum::<f64>() / nf;
-    let bias = residual.iter().sum::<f64>() / nf;
-    if n < 2 {
-        return Ok(PredictionMetrics {
-            rmse,
-            mae,
-            bias,
-            sep: f64::NAN,
-            syx: f64::NAN,
-            r2: f64::NAN,
-            slope: f64::NAN,
-            intercept: f64::NAN,
-            num_samples: n,
-        });
-    }
-    let rmean = bias;
-    let sep = (residual.iter().map(|e| (e - rmean) * (e - rmean)).sum::<f64>() / (nf - 1.0)).sqrt();
-    let mu_y = truth.iter().sum::<f64>() / nf;
-    let mu_p = prediction.iter().sum::<f64>() / nf;
-    let dy: Vec<f64> = truth.iter().map(|t| t - mu_y).collect();
-    let dp: Vec<f64> = prediction.iter().map(|p| p - mu_p).collect();
-    let sum_y2: f64 = dy.iter().map(|d| d * d).sum();
-    let constant = truth.iter().all(|t| *t == truth[0]);
-    let slope = if constant { f64::NAN } else { dot(&dy, &dp) / sum_y2 };
-    let intercept = mu_p - slope * mu_y;
-    let ss_res: f64 = residual.iter().map(|e| e * e).sum();
-    let r2 = if constant {
-        if ss_res == 0.0 {
-            1.0
-        } else {
-            0.0
-        }
-    } else {
-        1.0 - ss_res / sum_y2
-    };
-    let syx = if n >= 3 && slope.is_finite() {
-        let fit: f64 = dp
-            .iter()
-            .zip(&dy)
-            .map(|(p, y)| {
-                let r = p - slope * y;
-                r * r
-            })
-            .sum();
-        fit.sqrt() / (nf - 2.0).sqrt()
-    } else {
-        f64::NAN
-    };
+    let s = regression_scores(truth, prediction, None)?;
     Ok(PredictionMetrics {
-        rmse,
-        mae,
-        bias,
-        sep,
-        syx,
-        r2,
-        slope,
-        intercept,
-        num_samples: n,
+        rmse: s.rmse,
+        mae: s.mae,
+        bias: s.bias,
+        sep: s.sep,
+        syx: s.syx,
+        r2: s.r2,
+        slope: s.slope,
+        intercept: s.intercept,
+        reference_sd: s.reference_sd,
+        rpd: s.rpd,
+        num_samples: truth.len(),
     })
 }
 

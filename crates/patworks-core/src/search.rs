@@ -505,6 +505,21 @@ fn evaluate(
     Ok(metrics::evaluate(&t, &p, metric, weights)?.value)
 }
 
+/// The `InvalidScore` error of a score that is not finite: for an infinite
+/// "rpd" or "rpdsep" PATworks' message naming the zero error, else `message`
+/// (`scoreFold` of runCVFolds.m and finalizeCVScore.m).
+pub fn invalid_score(metric: &str, value: f64, message: &str) -> Error {
+    let ratio = value == f64::INFINITY && metric.to_ascii_lowercase().starts_with("rpd");
+    Error::new(
+        "patworks:modelSelection:InvalidScore",
+        if ratio {
+            "RPD is infinite because its denominator is zero (zero error: the predictions match the references exactly; for rpdsep also a constant offset, zero SEP), so it cannot be ranked. Score this model with \"rmse\"."
+        } else {
+            message
+        },
+    )
+}
+
 /// The score of a cross-validation with a named metric, as `runCVFolds`
 /// (`scoreFold`) and `finalizeCVScore` compute it: each fold's metric (NaN
 /// for a fold whose weights are all 0, allowed only when pooled), their mean,
@@ -555,8 +570,9 @@ pub fn cv_score(
             )?
         };
         if !value.is_finite() && !(aggregation == Aggregation::Pooled && value.is_nan()) {
-            return Err(Error::new(
-                "patworks:modelSelection:InvalidScore",
+            return Err(invalid_score(
+                metric,
+                value,
                 "Scoring must return a finite real numeric scalar.",
             ));
         }
@@ -573,8 +589,9 @@ pub fn cv_score(
     let score = match aggregation {
         Aggregation::Pooled => {
             if !pooled.is_finite() {
-                return Err(Error::new(
-                    "patworks:modelSelection:InvalidScore",
+                return Err(invalid_score(
+                    metric,
+                    pooled,
                     "The pooled scoring rule must produce one finite real scalar.",
                 ));
             }
@@ -746,6 +763,25 @@ mod tests {
             maximizes("slope").unwrap_err().id,
             "patworks:modelSelection:MissingDirection"
         );
+    }
+
+    #[test]
+    fn an_infinite_rpd_is_refused_with_its_reason() {
+        // RPDStagesTest.exactOutOfFoldFitCannotBeRankedByRPD.
+        let folds = Folds::new(&[0, 0, 1, 1, 2, 2]).unwrap();
+        let y = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0];
+        for aggregation in [Aggregation::Pooled, Aggregation::MeanFold] {
+            let e = cv_score(&y, &y, &folds, "rpd", aggregation, None).unwrap_err();
+            assert_eq!(e.id, "patworks:modelSelection:InvalidScore");
+            assert!(e.message.contains("zero error"), "{}", e.message);
+        }
+        assert_eq!(
+            cv_score(&y, &y, &folds, "rmse", Aggregation::Pooled, None)
+                .unwrap()
+                .score,
+            0.0
+        );
+        assert!(maximizes("RPDCV").unwrap());
     }
 
     #[test]

@@ -18,6 +18,15 @@ MATLAB source line by line; nothing here does):
 - slope and intercept of predicted on reference: `scipy.stats.linregress`,
   weighted `numpy.polyfit(w=sqrt(w))`; Syx the residual SD about that line
   (n - 2, weighted nEff/(nEff - 2))
+- RPD: `numpy.std(ddof=1)` of the reference (weighted as SEP) over the RMSE,
+  `rpdsep` over the SEP; infinite for a zero denominator, 0 for a constant
+  reference predicted with errors, NaN where both are 0 or below two samples
+- the "exact" section: the same definitions in rational arithmetic
+  (fractions.Fraction) on the doubles as stored, square roots with 60 digits,
+  rounded to a double only at the end: extreme units, large offsets,
+  shrunk predictions, weights. A second evaluation in NumPy (long double,
+  rescaled by powers of two and centred about the first value) must agree
+  with it before anything is written
 - numeric labels as MATLAB's string() names them: num2str's digit count,
   max(1, floor(log10|x|) + 1) + 4, from the exact decimal value (decimal
   module), written by Python's printf-style %g (round half to even on the
@@ -29,12 +38,14 @@ MATLAB source line by line; nothing here does):
   quantiles; specimen means and pooled within-specimen SD with pandas
 
 Writes crates/patworks-core/tests/fixtures/metrics_reference.json (NaN as
-null), read by crates/patworks-core/tests/metrics_reference.rs and
-tools/check_wasm.mjs.
+null, infinities as text), read by
+crates/patworks-core/tests/metrics_reference.rs, tools/check_wasm.mjs and
+tools/check_metrics.mjs.
 """
 import json
 import math
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
+from fractions import Fraction
 import pathlib
 import warnings
 
@@ -47,8 +58,8 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "crates/patworks-core/tests/fixtures/metrics_reference.json"
-METRICS = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx"]
-TABLE = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept"]
+METRICS = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "rpd", "rpdsep"]
+TABLE = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "rpd"]
 
 warnings.simplefilter("ignore")
 
@@ -64,11 +75,19 @@ def clean(value):
     if isinstance(value, (int, np.integer)):
         return int(value)
     if isinstance(value, (float, np.floating)):
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
         return None if math.isnan(value) else float(value)
     return value
 
 
 # ------------------------------------------------------------------ evaluate
+
+
+def ratio(sd, error):
+    if math.isnan(error) or math.isnan(sd) or (sd == 0 and error == 0):
+        return math.nan
+    return math.inf if error == 0 else sd / error
 
 
 def one_response(t, p, w):
@@ -118,6 +137,141 @@ def one_response(t, p, w):
             out["syx"] = math.nan
     else:
         out["slope"] = out["syx"] = math.nan
+    if pos >= 2 and n_eff > 1:
+        sd = 0.0 if constant else float(np.std(t, ddof=1)) if wa is None else math.sqrt(np.cov(ta, aweights=wa))
+        out["rpd"], out["rpdsep"] = ratio(sd, out["rmse"]), ratio(sd, out["sep"])
+    else:
+        out["rpd"] = out["rpdsep"] = math.nan
+    return out
+
+
+# ------------------------------------------------------------------ exact arithmetic
+
+
+def double(x):
+    """The double nearest to a Fraction or Decimal (infinite beyond the range)."""
+    try:
+        return float(x)
+    except OverflowError:
+        return math.inf if x > 0 else -math.inf
+
+
+def root(x):
+    """sqrt of a nonnegative Fraction, to 60 digits."""
+    with localcontext(Context(prec=60, Emax=999999, Emin=-999999)):
+        return (Decimal(x.numerator) / Decimal(x.denominator)).sqrt()
+
+
+def quotient(a, b):
+    with localcontext(Context(prec=60, Emax=999999, Emin=-999999)):
+        return double(a / b)
+
+
+def exact_response(t, p, w):
+    """The definitions in rational arithmetic. The errors are the stored
+    doubles P - Y (rounded once, as every implementation sees them); the
+    line is fitted to P itself."""
+    e = [Fraction(float(b) - float(a)) for a, b in zip(t, p)]
+    y, q = [Fraction(float(v)) for v in t], [Fraction(float(v)) for v in p]
+    w = [Fraction(1)] * len(y) if w is None else [Fraction(float(v)) for v in w]
+    total = sum(w)
+    w = [v / total for v in w]
+    n_eff = 1 / sum(v * v for v in w)
+    mean = lambda v: sum(a * b for a, b in zip(w, v))
+    my, mq, me = mean(y), mean(q), mean(e)
+    syy = mean([(v - my) ** 2 for v in y])
+    see = mean([(v - me) ** 2 for v in e])
+    mse = mean([v * v for v in e])
+    unbiased = n_eff / (n_eff - 1)
+    b = mean([(u - my) * (v - mq) for u, v in zip(y, q)]) / syy
+    line = mean([(v - mq - b * (u - my)) ** 2 for u, v in zip(y, q)])
+    sd = root(syy * unbiased)
+    return {
+        "mse": double(mse), "rmse": double(root(mse)), "mae": double(mean([abs(v) for v in e])), "bias": double(me),
+        "r2": double(1 - mse / syy), "sep": double(root(see * unbiased)), "slope": double(b),
+        "intercept": double(mq - b * my), "syx": double(root(line * n_eff / (n_eff - 2))) if n_eff > 2 else math.nan,
+        "referenceSD": double(sd), "rpd": quotient(sd, root(mse)), "rpdsep": quotient(sd, root(see * unbiased)),
+    }
+
+
+def numpy_response(t, p, w):
+    """The same statistics in long double: each column divided by a power of
+    two and centred about its first value, the line always from P."""
+    L = np.longdouble
+    wn = np.full(len(t), L(1) / len(t)) if w is None else np.asarray(w, L) / np.sum(np.asarray(w, L))
+    n_eff = 1 / np.sum(wn ** 2)
+
+    def frame(v):
+        v = np.asarray(v, L)
+        origin = v[0]
+        local = v - origin
+        unit = L(2) ** int(np.frexp(np.max(np.abs(local)))[1])
+        local = local / unit
+        centre = np.sum(wn * local)
+        return local - centre, unit, origin + centre * unit
+
+    e = np.asarray(np.asarray(p) - np.asarray(t), L)
+    unit = L(2) ** int(np.frexp(np.max(np.abs(e)))[1])
+    scaled = e / unit
+    square = np.sum(wn * scaled ** 2)
+    rmse = np.sqrt(square) * unit
+    (dy, uy, my), (dp, up, mp), (de, ue, _) = frame(t), frame(p), frame(e)
+    syy = np.sum(wn * dy ** 2)
+    b = np.sum(wn * dy * dp) / syy
+    sd = np.sqrt(syy * n_eff / (n_eff - 1)) * uy
+    sep = np.sqrt(np.sum(wn * de ** 2) * n_eff / (n_eff - 1)) * ue
+    slope = b * (up / uy)
+    return {
+        "mse": rmse ** 2, "rmse": rmse, "mae": np.sum(wn * np.abs(scaled)) * unit, "bias": np.sum(wn * scaled) * unit,
+        "r2": 1 - square / syy * (unit / uy) ** 2, "sep": sep, "slope": slope, "intercept": mp - slope * my,
+        "syx": np.sqrt(np.sum(wn * (dp - b * dy) ** 2) * n_eff / (n_eff - 2)) * up if n_eff > 2 else math.nan,
+        "referenceSD": sd, "rpd": sd / rmse, "rpdsep": sd / sep,
+    }
+
+
+def exact_cases(rng):
+    n = 40
+    t = np.round(rng.uniform(2, 12, n), 3)
+    e = np.round(0.4 * rng.standard_normal(n), 3)
+    w = np.round(rng.uniform(0.2, 3, n), 2)
+    w[[4, 19]] = 0
+    data = {
+        "ordinary": (t, t + e),
+        "slope 0.7": (t, 0.7 * t + 1.3 + e),
+        "units 1e-170": (t * 1e-170, (t + e) * 1e-170),
+        "units 1e160": (t * 1e160, (t + e) * 1e160),
+        "units 1e-307 (subnormal errors)": (t * 1e-307, (t + e) * 1e-307),
+        "units 1e307": (t * 1e306, (t + e) * 1e306),
+        "offset 1e6": (t + 1e6, (t + e) + 1e6),
+        "offset 1e12": (t + 1e12, (t + e) + 1e12),
+        "biased by 1e9": (t, (t + e) + 1e9),
+        "biased by 1e9, slope 0.5": (t, (0.5 * t + e) + 1e9),
+        "predictions in 1e-9 units": (t, (t + e) * 1e-9),
+        "predictions in 1e9 units": (t, (t + e) * 1e9),
+        "reversed": (t, 14 - t + e),
+        "nearly exact": (t, t * (1 + 1e-11)),
+    }
+    out = []
+    worst = 0.0
+    for name, (y, p) in data.items():
+        for weights in (None, w):
+            expected = exact_response(y, p, weights)
+            second = numpy_response(y, p, weights)
+            for key, value in expected.items():
+                other = float(second[key])
+                if math.isfinite(value) and value != 0 and abs(value) > 1e-290:
+                    # R2, the bias and the intercept may cancel: absolute in
+                    # their own units. The residuals of a line fitted to P
+                    # resolve to 2^-63 (1e-4 x 1e-15) of P's spread.
+                    size = {"r2": max(1.0, abs(value)), "bias": expected["mae"],
+                            "syx": max(value, 1e-4 * abs(expected["slope"]) * expected["referenceSD"]),
+                            "intercept": max(abs(value), abs(float(np.mean(p))), abs(expected["slope"] * float(np.mean(y))))}
+                    difference = abs(other - value) / size.get(key, abs(value))
+                    worst = max(worst, difference)
+                    assert difference < 1e-15, (name, key, value, other)
+            out.append({"name": name + ("" if weights is None else ", weighted"), "truth": y, "prediction": p,
+                        "weights": None if weights is None else weights.tolist(), "expected": expected})
+    print(f"exact: {len(out)} cases; NumPy long double within {worst:.1e} of the rational values")
     return out
 
 
@@ -177,11 +331,11 @@ def grouped_case(name, truth, prediction, groups, weights=None):
 
 
 def measures(y, p):
-    """One response, NaN pairs dropped: rmse, mae, bias, sep, syx, r2, slope, intercept."""
+    """One response, NaN pairs dropped: rmse, mae, bias, sep, syx, r2, slope, intercept, rpd, and the reference SD."""
     frame = pd.DataFrame({"y": y, "p": p}).dropna()
     n = len(frame)
     e = frame.p - frame.y
-    out = dict.fromkeys(TABLE, math.nan)
+    out = dict.fromkeys([*TABLE, "referenceSD"], math.nan)
     if n:
         out["rmse"] = math.sqrt(np.mean(e ** 2))
         out["mae"] = float(np.mean(np.abs(e)))
@@ -195,6 +349,8 @@ def measures(y, p):
             if n >= 3:
                 resid = frame.p - (fit.intercept + fit.slope * frame.y)
                 out["syx"] = math.sqrt(np.sum(resid ** 2) / (n - 2))
+        out["referenceSD"] = float(frame.y.std(ddof=1)) if frame.y.nunique() > 1 else 0.0
+        out["rpd"] = ratio(out["referenceSD"], out["rmse"])
     return out, n
 
 
@@ -416,6 +572,7 @@ def main():
                      "scikit-learn": sklearn.__version__, "pandas": pd.__version__},
         "evaluate": evaluate_cases,
         "grouped": grouped,
+        "exact": exact_cases(np.random.default_rng(432)),
         "regressionStatistics": statistics,
         "numberLabels": number_labels(np.random.default_rng(5)),
     }

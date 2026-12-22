@@ -876,6 +876,10 @@ pub struct PredictionMetrics {
     pub r2: Vec<f64>,
     pub slope: Vec<f64>,
     pub intercept: Vec<f64>,
+    /// Sample SD of the references (n - 1).
+    pub reference_sd: Vec<f64>,
+    /// `reference_sd` / `rmse`.
+    pub rpd: Vec<f64>,
     pub num_samples: usize,
 }
 
@@ -892,68 +896,27 @@ pub fn prediction_metrics(truth: &Mat, prediction: &Mat) -> Result<PredictionMet
             "Responses and predictions must have identical sample/response sizes.",
         ));
     }
-    let (n, q) = (truth.rows, truth.cols);
-    let nf = n as f64;
-    let mut m = PredictionMetrics {
-        rmse: vec![],
-        mae: vec![],
-        bias: vec![],
-        sep: vec![],
-        syx: vec![],
-        r2: vec![],
-        slope: vec![],
-        intercept: vec![],
-        num_samples: n,
+    let per = (0..truth.cols)
+        .map(|j| {
+            crate::model_completions::prediction_metrics(&truth.column(j), &prediction.column(j))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let all = |f: &dyn Fn(&crate::model_completions::PredictionMetrics) -> f64| {
+        per.iter().map(f).collect::<Vec<f64>>()
     };
-    for j in 0..q {
-        let t: Vec<f64> = truth.column(j);
-        let p: Vec<f64> = prediction.column(j);
-        let e: Vec<f64> = (0..n).map(|i| p[i] - t[i]).collect();
-        m.rmse
-            .push(crate::metrics::norm2(e.iter().cloned()) / nf.sqrt());
-        m.mae.push(e.iter().map(|v| v.abs()).sum::<f64>() / nf);
-        let bias = e.iter().sum::<f64>() / nf;
-        m.bias.push(bias);
-        if n >= 2 {
-            let sd = (e.iter().map(|v| (v - bias) * (v - bias)).sum::<f64>() / (nf - 1.0)).sqrt();
-            m.sep.push(sd);
-            let mu_y = t.iter().sum::<f64>() / nf;
-            let mu_p = p.iter().sum::<f64>() / nf;
-            let dy: Vec<f64> = t.iter().map(|v| v - mu_y).collect();
-            let dp: Vec<f64> = p.iter().map(|v| v - mu_p).collect();
-            let sum_y2: f64 = dy.iter().map(|v| v * v).sum();
-            let constant = t.iter().all(|v| *v == t[0]);
-            let mut slope = dy.iter().zip(&dp).map(|(a, b)| a * b).sum::<f64>() / sum_y2;
-            if constant {
-                slope = f64::NAN;
-            }
-            m.slope.push(slope);
-            m.intercept.push(mu_p - slope * mu_y);
-            let ss_res: f64 = e.iter().map(|v| v * v).sum();
-            let mut r2 = 1.0 - ss_res / sum_y2;
-            if constant {
-                r2 = if ss_res == 0.0 { 1.0 } else { 0.0 };
-            }
-            m.r2.push(r2);
-            if n >= 3 && slope.is_finite() {
-                let fit = crate::metrics::norm2((0..n).map(|i| dp[i] - slope * dy[i]));
-                m.syx.push(fit / (nf - 2.0).sqrt());
-            } else {
-                m.syx.push(f64::NAN);
-            }
-        } else {
-            for v in [
-                &mut m.sep,
-                &mut m.syx,
-                &mut m.r2,
-                &mut m.slope,
-                &mut m.intercept,
-            ] {
-                v.push(f64::NAN);
-            }
-        }
-    }
-    Ok(m)
+    Ok(PredictionMetrics {
+        rmse: all(&|m| m.rmse),
+        mae: all(&|m| m.mae),
+        bias: all(&|m| m.bias),
+        sep: all(&|m| m.sep),
+        syx: all(&|m| m.syx),
+        r2: all(&|m| m.r2),
+        slope: all(&|m| m.slope),
+        intercept: all(&|m| m.intercept),
+        reference_sd: all(&|m| m.reference_sd),
+        rpd: all(&|m| m.rpd),
+        num_samples: truth.rows,
+    })
 }
 
 /// `responseMatrix`: one row per sample and, when given, `targets` columns.

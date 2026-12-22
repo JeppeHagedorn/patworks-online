@@ -778,12 +778,18 @@ fn path_search(
                         best_fold_scores = task.scores[k].clone();
                     }
                 } else {
-                    let message = if options.aggregation == Aggregation::Pooled {
-                        "The pooled scoring rule must produce one finite real scalar."
+                    let e = if options.aggregation == Aggregation::Pooled {
+                        crate::search::invalid_score(
+                            scoring,
+                            score,
+                            "The pooled scoring rule must produce one finite real scalar.",
+                        )
                     } else {
-                        "Candidate selection score is nonfinite and cannot be ranked."
+                        Error::new(
+                            "patworks:modelSelection:InvalidScore",
+                            "Candidate selection score is nonfinite and cannot be ranked.",
+                        )
                     };
-                    let e = Error::new("patworks:modelSelection:InvalidScore", message);
                     if options.raise_errors {
                         return Err(e);
                     }

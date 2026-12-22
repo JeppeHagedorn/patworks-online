@@ -193,8 +193,8 @@ pub fn regression_metrics(y: &[f64], prediction: &[f64]) -> Result<Vec<f64>, JsE
 
 #[cfg(feature = "start")]
 /// Every regression metric of `patworks.metrics.evaluate` for one response:
-/// `[mse, rmse, mae, r2, sep, slope, syx, bias, sampleCount,
-/// positiveWeightCount, totalWeight]`. `weights` holds one nonnegative
+/// `[mse, rmse, mae, r2, sep, slope, syx, bias, rpd, rpdsep, referenceSD,
+/// sampleCount, positiveWeightCount, totalWeight]`. `weights` holds one nonnegative
 /// weight per sample (`SampleWeights`), or is empty for none. With
 /// `unchecked` (and no weights) NaN and infinite values are not refused:
 /// they propagate into the metrics.
@@ -221,6 +221,9 @@ pub fn regression_scores(
         s.slope,
         s.syx,
         s.bias,
+        s.rpd,
+        s.rpd_sep,
+        s.reference_sd,
         s.sample_count as f64,
         s.positive_weight_count as f64,
         s.total_weight,
@@ -242,11 +245,85 @@ pub fn metric_definition(name: &str) -> Result<String, JsError> {
 }
 
 #[cfg(feature = "extra")]
+/// `[value, details] = patworks.metrics.evaluate(...)` of one regression
+/// metric of `observed` and `predicted` (rows x cols, row-major) as JSON:
+/// `value`, `metric`, `direction`, `perOutput`, the counts, and for "rpd" and
+/// "rpdsep" also `label`, `denominator`, `referenceSD` and `predictionError`
+/// (one per response). `weights` is empty for none. Infinite values are the
+/// texts "Infinity" and "-Infinity", NaN is null.
+#[wasm_bindgen(js_name = evaluateMetric)]
+pub fn evaluate_metric(
+    metric: &str,
+    observed: &[f64],
+    predicted: &[f64],
+    rows: usize,
+    cols: usize,
+    weights: &[f64],
+) -> Result<String, JsError> {
+    use core::json::Value;
+    let e = core::metrics::evaluate(
+        &matrix(observed, rows, cols)?,
+        &matrix(predicted, rows, cols)?,
+        metric,
+        (!weights.is_empty()).then_some(weights),
+    )
+    .map_err(js_error)?;
+    let text = |s: &str| Value::String(s.to_string());
+    let number = Value::Number;
+    let numbers = |v: &[f64]| Value::Array(v.iter().map(|v| number(*v)).collect());
+    let mut members = vec![
+        ("value", number(e.value)),
+        ("metric", text(e.definition.name)),
+        ("direction", text(e.definition.direction)),
+        ("perOutput", numbers(&e.per_output)),
+        ("sampleCount", Value::Number(e.sample_count as f64)),
+        (
+            "positiveWeightCount",
+            Value::Number(e.positive_weight_count as f64),
+        ),
+        ("totalWeight", number(e.total_weight)),
+    ];
+    if let Some(r) = &e.ratio {
+        members.push(("label", text(&r.label)));
+        members.push(("denominator", text(r.denominator)));
+        members.push(("referenceSD", numbers(&r.reference_sd)));
+        members.push(("predictionError", numbers(&r.prediction_error)));
+    }
+    let object = Value::Object(
+        members
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    );
+    Ok(infinities_as_text(object).to_json())
+}
+
+#[cfg(feature = "extra")]
+/// JSON has no infinities: a zero error's RPD goes as the text "Infinity".
+pub(crate) fn infinities_as_text(value: core::json::Value) -> core::json::Value {
+    use core::json::Value;
+    match value {
+        Value::Number(v) if v.is_infinite() => {
+            Value::String(if v > 0.0 { "Infinity" } else { "-Infinity" }.into())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(infinities_as_text).collect()),
+        Value::Object(members) => Value::Object(
+            members
+                .into_iter()
+                .map(|(k, v)| (k, infinities_as_text(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+#[cfg(feature = "extra")]
 /// `patworks.metrics.regressionStatistics` of `observed` and `predicted`
 /// (rows x cols, row-major; NaN marks a missing value). `options_json` is a
 /// JSON object with `cohorts`, `batches`, `specimenIds`, `scanIds`,
 /// `conditions`, `responseNames` (lists of strings), `numBootstraps`,
-/// `confidence` and `seed`. Returns the tables as JSON (NaN as null).
+/// `confidence` and `seed`. Returns the tables as JSON (NaN as null,
+/// infinities as text).
 #[wasm_bindgen(js_name = regressionStatistics)]
 pub fn regression_statistics(
     observed: &[f64],
@@ -264,7 +341,7 @@ pub fn regression_statistics(
         &options,
     )
     .map_err(js_error)?;
-    Ok(result.to_json().to_json())
+    Ok(infinities_as_text(result.to_json()).to_json())
 }
 
 /// Fitted PCA model. Port of `patworks.decomposition.PCA`.

@@ -13,7 +13,8 @@
 //! | [`split_designs`] | every `makeSplits.m` design (Groups, Labels, FoldIDs, holdout, time), MATLAB's stream |
 //! | [`selection`]| `+patworks/+modelSelection/selectSamples.m`              |
 //! | [`cv`]    | `plsPathSearch` with `Aggregation="pooled"` (PLS1, PCR, MLR) |
-//! | [`metrics`]| `+patworks/+metrics/{evaluate,definition}.m` (regression)  |
+//! | [`agreement`]| `+metrics/+internal/agreementMoments.m`                |
+//! | [`metrics`]| `+patworks/+metrics/{evaluate,definition,rpd}.m` (regression) |
 //! | [`regression_statistics`]| `+patworks/+metrics/regressionStatistics.m` |
 //! | [`mt19937`]| MATLAB's `RandStream('mt19937ar')` (`rand`, `randi`)       |
 //! | [`feature_selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` (PLS1) |
@@ -86,6 +87,7 @@
 //! | [`prep_completions`] | `inverseTransform` of the scalers; GroupCenter, FittedImputer, VIPSelector, SRSelector as chain steps |
 
 pub mod acquisition;
+pub mod agreement;
 pub mod align;
 pub mod augment;
 pub mod banded;
