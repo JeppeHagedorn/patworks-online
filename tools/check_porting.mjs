@@ -103,7 +103,8 @@ const faults = {
   "a wave the plan does not have": [(text) => text.replace(savgol, savgol.replace("| ported |", "| planned, wave 99 |")), (f) => f.unknownStatus, ["preprocessing.SavGol: planned, wave 99"]],
   "an old name that is not noted": [(text) => text.replaceAll("`inspector.latentDiagnostics`", ""), (f) => f.oldNamesNotNoted, ["inspector.latentDiagnostics"]],
 };
-for (const [what, [spoil, read, wanted]] of Object.entries(faults)) check(`caught: ${what}`, read(coverage(spoil(doc))), wanted);
+if (failures) console.log("     (whether faults are caught is tried once the document has none)");
+else for (const [what, [spoil, read, wanted]] of Object.entries(faults)) check(`caught: ${what}`, read(coverage(spoil(doc))), wanted);
 
 // 2. Every `pw.name` in a note is exported.
 const named = [...new Set(rows.flatMap((row) => [...row.note.matchAll(/`pw\.([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)/g)].map((m) => m[1])))];
