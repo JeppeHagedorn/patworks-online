@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 147 ported, 51 partly ported, 0 in progress, 37 planned, 18 waiting for a real need, 21 excluded, 26 page view, 34 page view in part, 45 no page view yet (of 379).
+Summary: 147 ported, 51 partly ported, 0 in progress, 37 planned, 18 waiting for a real need, 21 excluded, 25 page view, 35 page view in part, 45 no page view yet (of 379).
 
 The 379 rows name 404 of the 409 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -23,7 +23,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `Pipeline` | ported | core | easy |  |
-| `Transformer` | ported | core | easy |  |
+| `Transformer` | ported | core | easy | `pw.step(name, options)` and the named steps; fit and transform of steps on their own: `pw.fitSteps` |
 | `doctor` | excluded | low | hard | it looks for mixed or extra PATworks copies on the MATLAB path; there is no such path here. The page's build identity is in `web/pkg/build.json` |
 | `Curation` | partly ported | – | – | the page excludes calibration samples with a reason and axis ranges, and keeps the log (`index.html#curation`, in *Save analysis* and in the generated code); missing: an object with `apply` and `generateCode` for scripts (package A5, wave 11) |
 | `GettingStarted` | excluded | – | – | a MATLAB walkthrough on simulated spectra; the page opens on the beer study, and docs/SCRIPT_RECIPES.md holds tested examples |
@@ -250,9 +250,9 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `DModX` | ported | high | easy | PCA, PLS, PLS2, PCR (with intercept); workset factor; JS `fitted.diagnostics()` |
-| `HotellingT2` | ported | core | easy | prediction and calibration limits; PCA, PLS, PLS2, PCR (with intercept); page outlier panel |
-| `Leverage` | ported | medium | easy | PCA, PLS, PLS2, PCR (with intercept) |
-| `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; page outlier panel |
+| `HotellingT2` | ported | core | easy | prediction and calibration limits; PCA, PLS, PLS2, PCR (with intercept); JS `fitted.diagnostics()`; page outlier panel |
+| `Leverage` | ported | medium | easy | PCA, PLS, PLS2, PCR (with intercept); in JS a column of `fitted.regressionInfluence()` for MLR, PCR and PLS |
+| `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; JS `fitted.diagnostics()`; page outlier panel |
 | `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | ported | high | moderate | JS `pw.mccvOutlierMap` (a component count or a pipeline of preprocessing and pls/pcr/mlr; groups); splits from mt19937ar, not PATworks' mrg32k3a substreams (other splits for the same seed); no NJobs, Metadata or selector steps |
 | `OneClassSVM` | planned, wave 14 | low | hard | package A14. No random numbers, checked by its optimality conditions |
@@ -402,7 +402,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `loadCoffee` | planned, wave 13 | – | – | package A13 |
 | `loadFermentationTest` | planned, wave 13 | – | – | package A13 |
 | `loadFermentationTrain` | planned, wave 13 | – | – | package A13 |
-| `loadStudy` | partly ported | – | – | as `datasets.load`, which returns the same studies |
+| `loadStudy` | partly ported | – | – | as `pw.datasets.load`, which returns the same studies |
 
 ## utils
 
@@ -486,7 +486,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `plotDesignSpace` | no page view yet | – | – | its numbers, `designSpaceMC`, come in wave 11 |
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
-| `plotPLSComponentSelection` | page view | – | – | `index.html#chart-rmse` |
+| `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-rmse` draws RMSEC and RMSECV of the preprocessing chain in use; `index.html#grid-table` gives the lowest RMSECV of each chain and its component count, as a table; missing: one curve per chain, with the best and the chosen one marked |
 | `plotRegressionResiduals` | page view | – | – | `index.html#chart-residuals`: cross-validation, excluded and test samples |
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |

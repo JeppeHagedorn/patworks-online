@@ -5813,10 +5813,14 @@ node tools/check_glucose.mjs
   when made (also while the extras load), extras of another build are
   refused.
 - `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
-  and class of PATworks has one row and every row names one that exists, its
-  Summary line counts the table's statuses, every `pw.` name in a note is an
-  export of `web/patworks.js`, every page view names an element of the page
-  that exists, and no row planned, waiting or excluded names an export. The
+  and class of PATworks has one row and every row names one that exists, no
+  line of a table is one it cannot read, its Summary line counts the table's
+  statuses, every row that is not ported has a note, only `exportModel` is
+  planned without a wave, a ported row can be found in the API or on the page,
+  every `pw.` name in a note is an export of `web/patworks.js` and every
+  `fitted.` name a method of a fitted object, every page view names an element
+  of the page that exists, and no row planned, waiting or excluded names an
+  export. The
   list of functions is `tools/fixtures/upstream_functions.json`, written by
   `python3 -I tools/list_upstream_functions.py /path/to/patworks` from the
   commit it names (`--check` compares instead); run it when PATworks moves on.

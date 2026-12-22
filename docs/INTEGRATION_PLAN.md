@@ -9,7 +9,7 @@
 
 **How to read the claims.** *Checked* means read in the files, or run as a small probe in desktop Node. *Judgement* means my estimate. All sizes (S, M, L, XL) and all "after wave" counts are judgement. MATLAB was not available, and nothing new here has been tested on a real iPad.
 
-**Mock-up:** [the clickable page design](https://claude.ai/artifact/K4VwPeCPuWyPuS6NbFNYFY). Open it beside Part B. Two things to try: in *Splits*, choose Venetian blinds and see the scores withheld; in *Validate*, lock the model, show the test result, then change the model and lock it again. The code it prints is not invented: I ran it in the current engine on made-up data, for every step and selector the mock-up can add. One combination was refused (OSC before k-NN), which is the gap package A2 closes.
+**Mock-up:** [the clickable page design](https://claude.ai/artifact/K4VwPeCPuWyPuS6NbFNYFY) (private: on 22 December 2026 the link opens for the owner only). Open it beside Part B. Two things to try: in *Splits*, choose Venetian blinds and see the scores withheld; in *Validate*, lock the model, show the test result, then change the model and lock it again. The code it prints is not invented: I ran it in the current engine on made-up data, for every step and selector the mock-up can add. One combination was refused (OSC before k-NN), which is the gap package A2 closes.
 
 **Short of time?** Read sections 1, 6 and 7. The large tables in sections 4 and 5 are for looking things up.
 
