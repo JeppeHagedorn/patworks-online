@@ -258,21 +258,26 @@ async function readFiles(files, { needTable = false, sequence = null } = {}) {
  * `asked` for; without a choice, the only column that could be (not the
  * order used, not named as an order, not text, not counting the rows). A
  * class column is one only when it holds numbers and is the file's only
- * column, as in the reader. With several the user has to choose.
+ * column, as in the reader. With several the user has to choose. The reader
+ * finds a column by its header, so one that several columns have is refused.
  */
 function referenceOf(columns, order, asked, file) {
   if (asked === null) return null;
+  const only = (header) => {
+    if (columns.filter((c) => c.header === header).length > 1) throw fail(`Several columns are called "${header}", so which one holds the references is not clear: rename one in the file, or choose another Reference column, or none.`, "AMBIGUOUS_REFERENCE");
+    return header;
+  };
   if (asked !== undefined) {
     if (asked === order) throw fail(`"${asked}" orders the spectra, so it is not read as the references too: choose another Order column first.`, "INVALID_REFERENCE");
     if (!columns.some((c) => c.header === asked && c.use !== "group")) throw fail(`${file} has no column "${asked}" to read references from.`, "INVALID_REFERENCE");
-    return asked;
+    return only(asked);
   }
   const readable = (c) => ["number", "mixed", "empty"].includes(c.values);
   const others = columns.filter((c) => c.use === "other" && c.header !== order && !c.ordering && readable(c));
-  if (others.length > 1) {
+  if (new Set(others.map((c) => c.header)).size > 1) {
     throw fail(`Several columns could hold the references (${others.slice(0, 5).map((c) => `"${c.header}"`).join(", ")}${others.length > 5 ? `, and ${others.length - 5} more` : ""}): choose one under Reference column, or none.`, "AMBIGUOUS_REFERENCE");
   }
-  if (others.length) return others[0].header;
+  if (others.length) return only(others[0].header);
   const named = columns.filter((c) => c.use !== "group");
   return named.length === 1 && named[0].use === "class" && named[0].values === "number" ? named[0].header : null;
 }

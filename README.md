@@ -3319,7 +3319,8 @@ blind-mode or curation logs.
     column can be chosen; it is then not read as the references. The
     references are the one other column that can be (not text, not counting
     the rows, not headed as an order, group or class); with several, choose
-    one under *Reference column*, or none. The columns not read are named.
+    one under *Reference column*, or none. A header that two columns have is
+    refused for either. The columns not read are named.
     The calibration and blend cards have no such choice: their CSV has one
     value column. Order values are
     finite numbers, or ISO dates or date-times (no zone means UTC) drawn in

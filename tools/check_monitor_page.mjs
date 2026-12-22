@@ -1069,6 +1069,27 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   check("columns: a date that cannot be read is refused as the order, and the file opens without it", [refusedDate, (await out()).ids[0], (await out()).statistics.n], [[true, "choose…"], ids[0], 20]);
   await openSeq("typo.csv", csvOf([time, { ...refs, cells: refs.cells.map((c, i) => (i === 3 ? "12.5x" : c)) }]));
   check("columns: a reference that is no number is refused, naming its line, without the API's hint", [/Line 5, .*"12\.5x" is not a number\. Choose another Reference column, or none\./.test(await seqText()), /\{/.test(await seqText())], [true, false]);
+  // Two columns of one name: the reader would take the first, whichever is chosen.
+  const shifted = { ...refs, cells: refs.cells.map((c) => (c === "" ? "" : String(Number(c) + 5))) };
+  await openSeq("twins.csv", csvOf([time, refs, shifted]));
+  const twins = [[await seqText(), await used()]];
+  for (const index of [1, 0]) {
+    await openSeq("twins.csv", csvOf([time, temp, refs, shifted]));
+    await act(v, async () => {
+      const values = await v.$$eval("#seq-reference option", (o, header) => o.filter((x) => x.textContent === header).map((x) => x.value), refs.header);
+      await v.selectOption("#seq-reference", values[index]);
+    });
+    twins.push([await seqText(), await used()]);
+  }
+  const twinsRefused = [`Not opened: AMBIGUOUS_REFERENCE: Several columns are called "${refs.header}", so which one holds the references is not clear: rename one in the file, or choose another Reference column, or none.`, ["Time (min)", "choose…"]];
+  check("columns: a header two columns have is refused as the references, found or chosen, the second or the first", twins, [twinsRefused, twinsRefused, twinsRefused]);
+  await act(v, () => v.selectOption("#seq-reference", { label: "none" }));
+  await chartIt();
+  check("columns: ... and the file opens without references", [(await out()).withReferences, (await out()).ids[0]], [false, "extrapolated"]);
+  // A time from 0 reads as 0.
+  await openSeq("from-zero.csv", csvOf([{ header: "Time (min)", cells: ids.map((_, i) => i / 2) }, refs]));
+  await chartIt();
+  check("predict: an order that starts at 0 is listed as 0", await v.$$eval("#predict-table tbody tr", (rows) => rows.slice(0, 3).map((row) => row.cells[3].textContent)), ["0", "0.5", "1"]);
   // The reason is read without scrolling sideways, on the narrow iPad with every column there.
   await v.setViewportSize({ width: 768, height: 1024 });
   await openSeq("timed.csv", timed);
@@ -1327,6 +1348,49 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await late.evaluate((key) => localStorage.setItem(`patworks-online:${key}:logs:v4`, JSON.stringify({ blind: true, revealed: false, curation: [] })), labKey);
   await chartIt(late);
   check("blind: a run refused as BLIND clears the earlier result", [again, /^BLIND: /.test(await late.textContent("#chart-status")), await late.evaluate(() => [window.patworksMonitor.chart, window.patworksMonitor.calibration, document.getElementById("chart-result").hidden])], [40, true, [null, null, true]]);
+  // A replay whose scan times become blind after the job was sent, before its first message: not one scan is shown.
+  const timesText = csvOf([{ ...refs, header: "Extract" }], [...test.ids.keys()]).replaceAll("\n", "\r\n"); // (a file of its own, so a record of its own)
+  const timesKey = `csv-${createHash("sha256").update(timesText).digest("hex").slice(0, 16)}`;
+  await act(late, () => late.setInputFiles("#blend-files", csvFile("late-times.csv", timesText)));
+  await late.selectOption("#blend-time", "column");
+  await late.selectOption("#blend-pace", "250");
+  const replaySeen = async (key) => {
+    await late.evaluate((key) => {
+      window.replaySeen = [];
+      const look = () => {
+        const text = document.getElementById("blend-progress").textContent;
+        if (text) window.replaySeen.push(text);
+        if (!document.getElementById("blend-result").hidden) window.replaySeen.push("chart");
+      };
+      window.replayObserver = new MutationObserver(look);
+      window.replayObserver.observe(document.getElementById("blend-result"), { attributes: true });
+      window.replayObserver.observe(document.getElementById("blend-progress"), { childList: true });
+      if (!key) return;
+      const { blend } = window.patworksMonitor.runners;
+      blend.ensureWorker(); // (Stop ended the last one)
+      const { worker } = blend;
+      worker.postMessage = (message) => {
+        delete worker.postMessage;
+        worker.postMessage(message);
+        localStorage.setItem(`patworks-online:${key}:logs:v4`, JSON.stringify({ blind: true, revealed: false, curation: [] }));
+        window.dispatchEvent(new StorageEvent("storage")); // (as from another tab)
+      };
+    }, key);
+    await late.click("#blend-replay");
+    if (!key) {
+      await late.waitForFunction(() => /scan [3-9]/.test(document.getElementById("blend-progress").textContent), null, { timeout: 20000 });
+      await late.click("#blend-stop");
+    }
+    await idle(late);
+    return late.evaluate(() => {
+      window.replayObserver.disconnect();
+      return [window.replaySeen.includes("chart"), window.replaySeen.some((t) => /scan 1 of/.test(t))];
+    });
+  };
+  const openReplay = await replaySeen(null);
+  await late.evaluate(() => (document.getElementById("blend-result").hidden = true));
+  await late.evaluate(() => (document.getElementById("blend-progress").textContent = ""));
+  check("blind: a replay timed by a column made blind before its first scan came back shows nothing (it does when not blind)", [openReplay, await replaySeen(timesKey), /may hold references/.test(await late.textContent("#blend-status")), await late.isVisible("#blend-result")], [[true, true], [false, false], true, false]);
   await both.close();
 }
 

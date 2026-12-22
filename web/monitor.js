@@ -18,7 +18,7 @@ import { describePreprocess, isPreprocessToken, preprocessCalls, acceptMinusSign
 const $ = (id) => document.getElementById(id);
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const fixed = (v, d = 3) => (Number.isFinite(v) ? v.toFixed(d) : "–");
-const sig = (v, d = 4) => (Number.isFinite(v) ? (Math.abs(v) >= 1e-3 && Math.abs(v) < 1e5 ? String(Number(v.toPrecision(d))) : v.toExponential(d - 1)) : "–");
+const sig = (v, d = 4) => (v === 0 ? "0" : Number.isFinite(v) ? (Math.abs(v) >= 1e-3 && Math.abs(v) < 1e5 ? String(Number(v.toPrecision(d))) : v.toExponential(d - 1)) : "–");
 const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
@@ -796,13 +796,18 @@ async function runBlend(kind) {
   blend.hiddenWhy = null;
   try {
     const out = await runners.blend.run(job, (progress) => {
-      live.timeStudies = progress.timeStudies;
+      if (!live.timeStudies) {
+        // The first word of whose references the times may be: made blind since the job was sent, the replay ends unseen.
+        live.timeStudies = progress.timeStudies;
+        blend.live = live;
+        applyBlindToBlend();
+        if (blend.live !== live) return;
+      }
       live.ids[progress.scan] = progress.id;
       if (progress.block) {
         live.blocks.push(progress.block);
         if (progress.block.endPoint && !live.endPoint) live.endPoint = { scan: progress.block.last };
       }
-      blend.live = live;
       $("blend-result").hidden = false;
       blendChart.schedule();
       // The count goes to a line that is not announced; at most a few times a second.
