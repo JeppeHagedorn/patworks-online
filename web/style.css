@@ -109,10 +109,23 @@ input[type="number"], select, button {
   height: 32px;
   padding: 0 8px;
 }
-input[type="number"] { width: 78px; font-variant-numeric: tabular-nums; }
-#cv-folds { width: 52px; }
-#window-from, #window-to { width: 64px; }
-#cv-seed { width: 84px; }
+/* A number field shows its whole value: it is at least --digits wide and grows
+   with what it holds (field-sizing), in the size its text is drawn, so a large
+   axis value or a larger text size is not cut off. --chrome: padding, border
+   and the stepping arrows, which some browsers keep inside the field. Where
+   field-sizing is not known the width is fixed, so the fields that hold axis
+   values and seeds are given the room from the start. */
+input[type="number"] { --digits: 5; --chrome: 36px; width: calc(var(--digits) * 1ch + var(--chrome)); max-width: 100%; font-variant-numeric: tabular-nums; }
+@supports (field-sizing: content) {
+  input[type="number"] { field-sizing: content; width: auto; min-width: calc(var(--digits) * 1ch + var(--chrome)); }
+}
+#cv-folds { --digits: 2; }
+#window-from, #window-to { --digits: 4; }
+#cv-seed { --digits: 6; }
+@supports not (field-sizing: content) {
+  #window-from, #window-to, #range-from, #range-to { --digits: 10; }
+  #cv-seed { --digits: 10; }
+}
 button { cursor: pointer; }
 button:hover, select:hover { border-color: var(--ink-2); }
 button.preset[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--wash); }
@@ -129,7 +142,7 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .control-row .segmented { flex: none; }
 .inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
-.inline-field input { width: 56px; }
+.inline-field input[type="number"] { --digits: 3; }
 .inline-field input:disabled { opacity: 0.5; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
 
@@ -318,14 +331,17 @@ footer strong { color: var(--ink); font-weight: 600; }
 .prep-name { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prep-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .prep-card select, .prep-card input[type="number"], #model, #lv { height: 44px; }
-.prep-card select, .prep-card input[type="number"] { padding: 0 4px; min-width: 44px; }
+.prep-card select, .prep-card input[type="number"] { padding: 0 4px; }
+.prep-card select { min-width: 44px; }
 .prep-card .inline-field { gap: 3px; font-size: 12px; }
 /* Option fields: a smaller font, so that a slot and its options keep one line. */
-.prep-card .inline-field select, .prep-card .inline-field input { font-size: 13px; padding: 0 4px; min-width: 48px; }
-.prep-card .inline-field input { width: 48px; }
+.prep-card .inline-field select, .prep-card .inline-field input { font-size: 13px; padding: 0 4px; }
+.prep-card .inline-field select { min-width: 48px; }
+.prep-card .inline-field input[type="number"] { --digits: 3; --chrome: 26px; }
 .prep-card .inline-field[hidden] { display: none; }
 .prep-summary { margin: 0; max-width: none; }
-.prep-card .prep-position input { width: 64px; }
+.prep-card .prep-position input[type="number"] { --digits: 5; }
+@supports not (field-sizing: content) { .prep-card .prep-position input[type="number"] { --digits: 10; } }
 .prep-card input[aria-invalid="true"] { border-color: var(--critical); outline: 2px solid var(--critical); outline-offset: -1px; }
 .prep-card.prep-invalid .prep-summary { color: var(--critical); }
 /* Sample diagnostics card (diagnostics-card.js): a closed details panel until opened. */
@@ -421,9 +437,11 @@ table.report tfoot td { white-space: normal; text-align: left; border-top: 1px s
 #split-state { font-size: 13px; }
 .split-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 4px; font-size: 13px; }
 .split-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-.split-field { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.split-field { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; color: var(--ink-2); }
+/* The longest choice of "Distances on" is wider than an iPad in portrait. */
+.split-field select { flex: 0 1 auto; min-width: 0; }
 .split-card select, .split-card input[type="number"], .split-card input[type="text"], .split-card button { height: 44px; }
-.split-card input[type="number"] { width: 72px; }
+.split-card input[type="number"] { --digits: 4; }
 .split-card input[type="text"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; width: min(320px, 60vw); }
 .split-option { min-height: 44px; }
 .split-option input { width: 22px; height: 22px; }
@@ -434,7 +452,7 @@ table.report tfoot td { white-space: normal; text-align: left; border-top: 1px s
 .split-card details.split-ids p { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 /* Calibration transfer (transfer-card.js): the Model checks card's layout; fields at least 44 px tall for touch. */
 .transfer-card .check-controls input[type="number"], .transfer-card .check-controls input[type="text"], .transfer-card .check-controls label.button { height: 44px; }
-.transfer-card .check-controls input[type="number"] { width: 64px; }
+.transfer-card .check-controls input[type="number"] { --digits: 4; }
 .transfer-card .transfer-ids textarea { width: min(360px, 60vw); min-height: 44px; padding: 6px 8px; box-sizing: border-box; resize: vertical; font: inherit; border: 1px solid var(--grid); border-radius: 6px; background: var(--surface); color: var(--ink); }
 .transfer-card [hidden] { display: none !important; }
 .transfer-card label.button { display: inline-flex; align-items: center; }
