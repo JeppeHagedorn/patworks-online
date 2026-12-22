@@ -34,6 +34,12 @@ Sources in the PATworks repository (tests/):
                              their data from MATLAB's randn stream, which the
                              port does not reproduce: the checks apply the
                              same assertions to deterministic data)
+  TrimmedScoreRankTest.m     TSR scores of rank-deficient rows (minimum norm
+                             without squaring the condition number)
+  LearnMissingDataTest.m     the printed results of the lessons
+                             beerMissingBands and beerImputationCheck
+  ExportMissingDataTest.m    gapped spectra through FeatureSchema, a leading
+                             FittedImputer and latentDiagnostics
 
 Port conventions: indices 0-based; PLSDA's test rows at TestPositions
 [2 7 11 18] (1-based) are given as 0-based positions.
@@ -59,8 +65,16 @@ class Source:
         self.name = f"tests/{name}"
         self.lines = (root / "tests" / name).read_text().splitlines()
 
+    def test_of(self, line):
+        """The name of the test function holding `line`."""
+        at = next((k for k, text in enumerate(self.lines) if line in text), None)
+        if at is None:
+            sys.exit(f"{self.name}: line not found: {line}")
+        head = next(k for k in range(at, -1, -1) if self.lines[k].strip().startswith("function "))
+        return self.lines[head].strip().split("function ")[1].split("(")[0]
+
     def pin(self, test, *snippets):
-        start = next((k for k, line in enumerate(self.lines) if f"function {test}(" in line), None)
+        start = next((k for k, line in enumerate(self.lines) if f"function {test}(" in line or line.strip().endswith(f"= {test}()")), None)
         if start is None:
             sys.exit(f"{self.name}: test {test} not found")
         found = []
@@ -279,6 +293,113 @@ def missing_cases(root):
     }
 
 
+def rank_cases(root):
+    t = Source(root, "TrimmedScoreRankTest.m")
+    return {
+        "sources": [
+            t.pin("weakObservedBandStillDeterminesTheSecondContrast",
+                  "h = hadamard(8);",
+                  "x = [3*h(:,2), 2*h(:,3), h(:,4), 2e-4*h(:,3)];",
+                  "pca = fit(patworks.decomposition.PCA(NumComponents=3, StoreCovariance=true), x);",
+                  "query = [3 NaN NaN 2e-4];",
+                  "expected = [3 2 0 2e-4];",
+                  "testCase.verifyEqual(inverseTransform(pca, t), expected, AbsTol=1e-10);"),
+            # Their inputs are rotations and factors, not data: run in the unit tests of missing.rs.
+            t.pin("dependentObservedRowsDoNotLoseAWeakDirection",
+                  "f = diag([1 1e-9 0 1]);",
+                  "testCase.verifyEqual(t, [1 2 0], AbsTol=1e-12);"),
+            t.pin("fewerObservedThanComponentsSolvesInObservedSpace",
+                  "rotations = diag([1 1e-8 1]);", "f = diag([1 1e-8 1]);",
+                  "testCase.verifyEqual(t(2), 2e-8, RelTol=1e-12);",
+                  "testCase.verifyEqual(t([1 3]), [1 0], AbsTol=1e-14);"),
+        ],
+        "numComponents": 3, "query": [3, None, None, 2e-4], "expected": [3, 2, 0, 2e-4], "absTol": 1e-10,
+        "hadamard": hadamard8().tolist(),
+    }
+
+
+def hadamard8():
+    """MATLAB's hadamard(8): Sylvester's construction from [1 1; 1 -1]."""
+    h = np.array([[1]])
+    for _ in range(3):
+        h = np.block([[h, h], [h, -h]])
+    return h
+
+
+def diagnostic_fields(root):
+    f = Source(root, "MissingDataFitTest.m")
+    return [
+        f.pin(f.test_of("testCase.verifyEqual(model.MaxAbsImputed, max(abs(model.ImputedValues)));"),
+              "testCase.verifyTrue(model.Converged);",
+              "testCase.verifyLessThanOrEqual(model.LastRelativeChange, model.Tolerance);",
+              "testCase.verifyEqual(model.MaxAbsImputed, max(abs(model.ImputedValues)));",
+              "observed = gapped(:, any(isnan(gapped), 1));",
+              "testCase.verifyEqual(model.MaxAbsObserved, max(abs(observed(~isnan(observed)))));",
+              "testCase.verifyFalse(limited.Converged);",
+              "testCase.verifyGreaterThan(limited.LastRelativeChange, limited.Tolerance);",
+              "testCase.verifyTrue(complete.Converged);"),
+        f.pin(f.test_of("testCase.verifyFalse(contains(plainFit, \"raise MaxIterations\"));"),
+              "\"MaxIterations=500\", \"last relative update of \" + sprintf('%.3g', model.LastRelativeChange), ...",
+              "\"Largest imputed |value| \" + sprintf('%.4g', model.MaxAbsImputed), ...",
+              "\"largest observed |value| of the variables with gaps \" + sprintf('%.4g', model.MaxAbsObserved), ...",
+              "testCase.verifyFalse(contains(plainFit, \"raise MaxIterations\"));"),
+    ]
+
+
+def lesson_cases(root):
+    t = Source(root, "LearnMissingDataTest.m")
+    return {
+        "sources": [
+            t.pin("bandResultsMatchTheLessonText",
+                  "testCase.verifyEqual(r.Metrics.CompleteRMSE,0.19638,AbsTol=1e-5);",
+                  "testCase.verifyEqual(r.Metrics.TrainingRMSE,0.58943,AbsTol=1e-5);",
+                  "testCase.verifyEqual(r.Metrics.RotatedRMSE,0.68878,AbsTol=1e-5);",
+                  "testCase.verifyEqual(r.Metrics.MeanRMSE,2.71864,AbsTol=1e-5);",
+                  "testCase.verifyEqual(r.Comparison.Extract_TSR,[0.22654;0.22642],AbsTol=1e-5);",
+                  "testCase.verifyEqual(r.Comparison.Extract_PMP,[0.24130;0.24141],AbsTol=1e-5);"),
+            t.pin("imputationResultsMatchTheLessonText",
+                  "testCase.verifyEqual(r.Comparison.AbsorbanceRMSE(1:2),[0.038102;0.001850], ...",
+                  "RelTol=1e-3);",
+                  "testCase.verifyEqual(r.Comparison.ExtractRMSECV,[0.89058;0.93078;0.93490],AbsTol=1e-5);",
+                  "testCase.verifyGreaterThanOrEqual(r.Iterations,28);",
+                  "testCase.verifyLessThanOrEqual(r.Iterations,62);",
+                  "testCase.verifyLessThan(r.ImputedRange(:,1),2*r.ImputedRange(:,2));"),
+            t.pin("beerGrid", "x = cal.X(:,ismember(cal.Axis,600:10:1320));"),
+        ],
+        "note": "Extract_TSR, Extract_PMP and the first two RMSECVs need MissingX of PLS, which the port has not: the script recipes compute them from the definitions and expect these numbers.",
+        "completeRmse": 0.19638, "trainingRmse": 0.58943, "rotatedRmse": 0.68878, "meanRmse": 2.71864, "absTol": 1e-5,
+        "absorbanceRmse": [0.038102, 0.001850], "absorbanceRelTol": 1e-3, "controlRmsecv": 0.93490,
+        "iterations": [28, 62],
+    }
+
+
+def gapped_cases(root):
+    t = Source(root, "ExportMissingDataTest.m")
+    source = [
+        t.pin("schemaThenImputerPipelineAcceptsGaps",
+              "testCase.verifyEqual(predict(imputed, gapped, Metadata=meta), predict(bare, gapped), ...",
+              "AbsTol=1e-12, RelTol=1e-12);",
+              "alone = patworks.diagnostics.latentDiagnostics(bare, gapped, XTest=gapped(1:3, :));",
+              "testCase.verifyEqual(withSchema.Calibration.Q, alone.Calibration.Q, AbsTol=1e-12, RelTol=1e-12);",
+              "testCase.verifyEqual(withSchema.Test.T2, alone.Test.T2, AbsTol=1e-12, RelTol=1e-12);",
+              "testCase.verifyError(@() patworks.diagnostics.latentDiagnostics(plain, gapped, ...",
+              "Metadata=meta), 'MATLAB:validators:mustBeFinite');"),
+        t.pin("gappedData",
+              "X = 1 + sin(i/5)*cos(j/3) + .5*cos(i/7)*sin(j/4) + .01*sin(i*j);",
+              "y = sin(i/5) + .3*cos(i/7);",
+              "gapped(mod((1:numel(X))*7919, 97) < 8) = NaN;",
+              "gapped(:, 1) = X(:, 1);   % one complete channel"),
+    ]
+    i, j = np.arange(1, 41)[:, None], np.arange(1, 13)[None, :]
+    X = 1 + np.sin(i / 5) * np.cos(j / 3) + .5 * np.cos(i / 7) * np.sin(j / 4) + .01 * np.sin(i * j)
+    y = np.sin(i / 5) + .3 * np.cos(i / 7)
+    linear = (np.arange(1, X.size + 1) * 7919) % 97 < 8  # column-major positions
+    gaps = linear.reshape(X.shape, order="F")
+    gaps[:, 0] = False
+    return {"sources": source, "X": X.tolist(), "y": y[:, 0].tolist(),
+            "gaps": np.argwhere(gaps).tolist(), "numComponents": 2, "tol": 1e-12}
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -295,6 +416,10 @@ def main():
         "sampleDiagnostics": sample_diagnostics_cases(root, fixtures),
         "simca": simca_cases(root),
         "missing": missing_cases(root),
+        "missingRank": rank_cases(root),
+        "missingFields": diagnostic_fields(root),
+        "missingLessons": lesson_cases(root),
+        "missingChain": gapped_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/models_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")) + "\n")

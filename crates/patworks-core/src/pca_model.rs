@@ -27,6 +27,7 @@ use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
 use crate::missing::{covariance_factor, covariance_factor_from, missing_scores, missing_start, MissingMethod};
 use crate::pca::{Pca, Solver};
+use crate::spectral_precision::format_g;
 use crate::svd::svd_econ;
 
 /// PATworks' `NumComponents`.
@@ -161,8 +162,51 @@ pub struct PcaModel {
     /// (row, column), 0-based, in MATLAB's column-major order of `find`.
     pub missing_entries: Vec<(usize, usize)>,
     pub imputed_values: Vec<f64>,
+    /// `LastRelativeChange`: relative update of the imputed values in the
+    /// last iteration (0 when nothing was imputed).
+    pub last_relative_change: f64,
+    /// `MaxAbsImputed`: largest |imputed value| (0 when nothing was imputed).
+    pub max_abs_imputed: f64,
+    /// `MaxAbsObserved`: largest |observed value| of the variables with gaps
+    /// (0 when nothing was imputed).
+    pub max_abs_observed: f64,
     /// patworks:missing:NotConverged, when it applies.
     pub warnings: Vec<String>,
+}
+
+/// The imputation of a calibration block with gaps.
+#[derive(Default)]
+struct Imputation {
+    iterations: usize,
+    reason: &'static str,
+    entries: Vec<(usize, usize)>,
+    values: Vec<f64>,
+    change: f64,
+    max_abs_observed: f64,
+}
+
+/// `emNotConvergedMessage.m` for a PCA on its own, without its last
+/// sentence (gridSearch and randomSearch rejecting such candidates): this
+/// port has no PCA step that a search could reach.
+fn not_converged_message(components: usize, options: &PcaOptions, em: &Imputation) -> String {
+    format!(
+        "The MissingX=\"em\" imputation of patworks.decomposition.PCA ({components} components) did not converge: \
+         it stopped at MaxIterations={} with a last relative update of {} (Tolerance {}). \
+         Largest imputed |value| {}; largest observed |value| of the variables with gaps {}. \
+         The {} imputed values and the model fitted to them may be unreliable, and more iterations or a looser \
+         Tolerance can make a diverging imputation worse. Check ImputedValues, try fewer components, or fill the \
+         gaps in a separate Pipeline step before the model (FittedImputer). (patworks:missing:NotConverged)",
+        options.max_iterations,
+        format_g(em.change, 3),
+        format_g(options.tolerance, 3),
+        format_g(max_abs(&em.values), 4),
+        format_g(em.max_abs_observed, 4),
+        em.values.len(),
+    )
+}
+
+fn max_abs(values: &[f64]) -> f64 {
+    values.iter().fold(0.0, |m, v| m.max(v.abs()))
 }
 
 /// Diagnostics of rows (PATworks `diagnostics`).
@@ -394,7 +438,7 @@ impl PcaModel {
         options.validate()?;
         let (n, p) = (x.rows, x.cols);
         let has_gaps = x.data.iter().any(|v| v.is_nan());
-        let mut report = (0usize, "complete-data", 0usize, 0.0, Vec::new(), Vec::new(), Vec::new());
+        let mut em = Imputation { reason: "complete-data", ..Imputation::default() };
         let mut data = x.clone();
         if options.missing_em && has_gaps {
             if x.data.iter().any(|v| v.is_infinite()) {
@@ -413,7 +457,12 @@ impl PcaModel {
                     }
                 }
             }
+            let gapped: Vec<bool> = (0..p).map(|j| (0..n).any(|i| gaps[i * p + j])).collect();
+            let max_abs_observed = (0..n * p)
+                .filter(|&k| gapped[k % p] && !gaps[k])
+                .fold(0.0, |m: f64, k| m.max(x.data[k].abs()));
             let mut previous: Vec<f64> = order.iter().map(|&k| filled.data[k]).collect();
+            let mut change = 0.0;
             let mut reason = "maximum-iterations";
             let mut iterations = 0;
             for iteration in 1..=options.max_iterations {
@@ -437,7 +486,7 @@ impl PcaModel {
                     .sum::<f64>()
                     .sqrt();
                 let size = dot(&current, &current).sqrt();
-                let change = diff / size.max(f64::MIN_POSITIVE);
+                change = diff / size.max(f64::MIN_POSITIVE);
                 for (&k, v) in order.iter().zip(&current) {
                     filled.data[k] = *v;
                 }
@@ -448,39 +497,43 @@ impl PcaModel {
                     break;
                 }
             }
-            let mut warnings = Vec::new();
-            if reason == "maximum-iterations" {
-                warnings.push(format!(
-                    "The imputation of the missing calibration values did not converge in {} iterations; raise MaxIterations or Tolerance. (patworks:missing:NotConverged)",
-                    options.max_iterations
-                ));
-            }
-            let entries: Vec<(usize, usize)> = order.iter().map(|&k| (k / p, k % p)).collect();
-            report = (
+            em = Imputation {
                 iterations,
                 reason,
-                order.len(),
-                order.len() as f64 / (n * p) as f64,
-                entries,
-                previous,
-                warnings,
-            );
+                entries: order.iter().map(|&k| (k / p, k % p)).collect(),
+                values: previous,
+                change,
+                max_abs_observed,
+            };
             data = filled;
         }
         let keep_factor = options.store_covariance || options.missing_em;
         let (pca, factor) = fit_complete(&data, options, keep_factor)?;
+        let warnings = if em.reason == "maximum-iterations" {
+            vec![not_converged_message(pca.num_components, options, &em)]
+        } else {
+            Vec::new()
+        };
         Ok(PcaModel {
             options: options.clone(),
             pca,
             covariance_factor: factor,
-            num_iterations: report.0,
-            termination_reason: report.1,
-            num_missing: report.2,
-            missing_fraction: report.3,
-            missing_entries: report.4,
-            imputed_values: report.5,
-            warnings: report.6,
+            num_iterations: em.iterations,
+            termination_reason: em.reason,
+            num_missing: em.values.len(),
+            missing_fraction: em.values.len() as f64 / (n * p) as f64,
+            missing_entries: em.entries,
+            last_relative_change: em.change,
+            max_abs_imputed: max_abs(&em.values),
+            max_abs_observed: em.max_abs_observed,
+            imputed_values: em.values,
+            warnings,
         })
+    }
+
+    /// `Converged`: false when the imputation stopped at MaxIterations.
+    pub fn converged(&self) -> bool {
+        self.termination_reason != "maximum-iterations"
     }
 
     pub fn num_components(&self) -> usize {
@@ -807,11 +860,65 @@ mod tests {
         }
         let model = PcaModel::fit(&gapped, &PcaOptions { num_components: ComponentCount::Count(2), ..em_opts.clone() }).unwrap();
         assert_eq!(model.num_missing, 5);
+        assert!(model.converged() && model.last_relative_change <= 1e-13 && model.warnings.is_empty());
+        assert_eq!(model.max_abs_imputed, max_abs(&model.imputed_values));
+        let gapped_columns = [0usize, 2, 5, 7, 9];
+        let observed = (0..n * p)
+            .filter(|k| gapped_columns.contains(&(k % p)))
+            .map(|k| gapped.data[k])
+            .filter(|v| !v.is_nan())
+            .fold(0.0, |m: f64, v| m.max(v.abs()));
+        assert_eq!(model.max_abs_observed, observed);
+        assert!(em.converged() && em.last_relative_change == 0.0 && em.max_abs_imputed == 0.0 && em.max_abs_observed == 0.0);
+        let limited = PcaModel::fit(&gapped, &PcaOptions { num_components: ComponentCount::Count(2), max_iterations: 2, ..em_opts.clone() }).unwrap();
+        assert!(!limited.converged() && limited.num_iterations == 2 && limited.last_relative_change > 1e-13);
+        for part in [
+            "patworks.decomposition.PCA (2 components) did not converge: it stopped at MaxIterations=2 with a last relative update of ".to_string(),
+            format!("last relative update of {} (Tolerance 1e-13)", format_g(limited.last_relative_change, 3)),
+            format!("Largest imputed |value| {}; largest observed |value| of the variables with gaps {}.", format_g(limited.max_abs_imputed, 4), format_g(observed, 4)),
+            "The 5 imputed values".to_string(),
+        ] {
+            assert!(limited.warnings[0].contains(&part), "{part}\n{}", limited.warnings[0]);
+        }
         for (&(i, j), v) in model.missing_entries.iter().zip(&model.imputed_values) {
             assert!((v - low.get(i, j)).abs() < 1e-6, "{i} {j}");
         }
         // Too many components cannot impute.
         let err = PcaModel::fit(&gapped, &PcaOptions { num_components: ComponentCount::All, ..em_opts }).unwrap_err();
         assert_eq!(err.id, "patworks:missing:TooManyComponents");
+    }
+
+    /// TrimmedScoreRankTest.weakObservedBandStillDeterminesTheSecondContrast:
+    /// orthogonal Hadamard contrasts, column 4 a 1e-4 copy of column 2.
+    /// Observing columns 1 and 4 fixes both; the reconstruction was
+    /// [3 0 0 0] with the pseudo-inverse of the Gram matrix (AbsTol 1e-10).
+    #[test]
+    fn tsr_reconstructs_from_a_weak_observed_band() {
+        // Columns 2, 3 and 4 of hadamard(8) (Sylvester's construction).
+        let sign = |i: usize, j: usize| if (i & j).count_ones() % 2 == 0 { 1.0 } else { -1.0 };
+        let mut x = Vec::new();
+        for i in 0..8 {
+            x.extend([3.0 * sign(i, 1), 2.0 * sign(i, 2), sign(i, 3), 2e-4 * sign(i, 2)]);
+        }
+        let x = Mat::new(8, 4, x).unwrap();
+        for solver in [PcaSolverOption::Full, PcaSolverOption::CovarianceEigh] {
+            let model = PcaModel::fit(
+                &x,
+                &PcaOptions {
+                    num_components: ComponentCount::Count(3),
+                    store_covariance: true,
+                    solver,
+                    ..PcaOptions::default()
+                },
+            )
+            .unwrap();
+            let query = Mat::new(1, 4, vec![3.0, f64::NAN, f64::NAN, 2e-4]).unwrap();
+            let (t, ill) = model.transform(&query, Some(MissingMethod::Tsr)).unwrap();
+            assert!(ill);
+            let rebuilt = model.inverse_transform(&t).unwrap();
+            for (a, b) in rebuilt.data.iter().zip([3.0, 2.0, 0.0, 2e-4]) {
+                assert!((a - b).abs() <= 1e-10, "{solver:?}: {:?}", rebuilt.data);
+            }
+        }
     }
 }

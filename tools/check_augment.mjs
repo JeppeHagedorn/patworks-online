@@ -747,16 +747,25 @@ section("3. API contract and timings");
   const restored = await fs.transform(reversed);
   check("FeatureSchema on beer: reversed columns restored, axis and unit the calibration's", worst(restored.X, test.X) === 0 && worst(restored.axis, test.axis) === 0 && restored.axisUnit === cal.axisUnit);
   await fails("FeatureSchema strict on reversed beer", async () => (await pw.featureSchema().fit(cal)).transform(reversed), "patworks:io:FeatureAxis");
-  // Review round 1. FeatureSchema takes finite, nonempty spectra
-  // (patworks.internal.matrix in Transformer.fit and validateTransformInput).
+  // FeatureSchema takes nonempty spectra, finite or NaN, at fit and at
+  // transform (missingMatrix through acceptsMissingX and
+  // validateTransformInput, since 432f9a3): NaN passes unchanged, Inf and
+  // empty input are InvalidMissingData.
   const named = { metadata: { featureNames: ["a", "b"] } };
-  await fails("FeatureSchema fit of NaN spectra", () => pw.featureSchema().fit(mat([[NaN, 2]]), named), "MATLAB:validators:mustBeFinite");
-  await fails("FeatureSchema fit of empty spectra", () => pw.featureSchema().fit({ X: new Float64Array(0), rows: 0, cols: 2 }, named), "MATLAB:validators:mustBeNonempty");
+  const missingData = "patworks:preprocessing:InvalidMissingData";
+  const onNaN = await pw.featureSchema().fit(mat([[NaN, 2]]), named);
+  const passed = await onNaN.transform(mat([[1, NaN], [NaN, 4]]), named);
+  check("FeatureSchema fitted on NaN spectra passes NaN unchanged", [1, NaN, NaN, 4].every((v, k) => Object.is(passed.X[k], v)));
+  await fails("FeatureSchema fit of Inf spectra", () => pw.featureSchema().fit(mat([[-Infinity, 2]]), named), missingData);
+  await fails("FeatureSchema fit of empty spectra", () => pw.featureSchema().fit({ X: new Float64Array(0), rows: 0, cols: 2 }, named), missingData);
   const ab = await pw.featureSchema().fit(mat([[1, 2], [3, 4]]), named);
-  await fails("FeatureSchema transform of Inf spectra", () => ab.transform(mat([[Infinity, 2]]), named), "MATLAB:validators:mustBeFinite");
+  await fails("FeatureSchema transform of Inf spectra", () => ab.transform(mat([[Infinity, 2]]), named), missingData);
   const nanBeer = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k === 3 ? NaN : v)) });
-  const nanRow = await outcome(() => fs.transform(nanBeer));
-  check("FeatureSchema transform of a dataset with NaN: NON_FINITE naming the row", nanRow.error?.code === "NON_FINITE" && nanRow.error.details?.ids?.[0] === test.ids[0], nanRow.error?.message ?? "no error");
+  const nanReversed = new pw.Dataset({ ...reversed, X: Float64Array.from(reversed.X, (v, k) => (k === p - 1 - 3 ? NaN : v)) });
+  check("FeatureSchema puts a dataset's NaN back with its column", (await fs.transform(nanReversed)).X.every((v, k) => Object.is(v, nanBeer.X[k])));
+  const infBeer = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k === p + 3 ? Infinity : v)) });
+  const infRow = await outcome(() => fs.transform(infBeer));
+  check("FeatureSchema transform of a dataset with Inf: NON_FINITE naming the row, InvalidMissingData", infRow.error?.code === "NON_FINITE" && infRow.error.details?.id === missingData && infRow.error.details.ids?.join() === test.ids[1], infRow.error?.message ?? "no error");
   // A transform that fails at a row keeps the draws made before (and for)
   // that row, as PATworks' handle stream: IndexShift mirror on 2 variables
   // fails at the first shift of -2 or lower; FractionalShift on one

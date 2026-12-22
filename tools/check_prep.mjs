@@ -368,8 +368,10 @@ imputerFit.dispose();
 // statistics by hand and calling the method on the pipeline without the
 // imputer, fitted on the hand-imputed rows (1e-12 max(1, |value|): one
 // float path, the imputer's fill values written in either way). The
+// latentDiagnostics of gapped reference, test and validation cohorts does
+// the same (PATworks since 432f9a3: its leadingImputer). The
 // diagnostics functions whose PATworks code takes finite matrices only
-// (sampleDiagnostics, latentDiagnostics, StudentizedResiduals,
+// (sampleDiagnostics, StudentizedResiduals,
 // regressionInfluence, modelContributions, plsInnerRelations,
 // limitOfDetection) still refuse NaN, as does a pipeline without the
 // imputer first; infinite spectra and missing references are refused.
@@ -413,13 +415,20 @@ for (const [name, tail] of [
   await expectError(`${name}: score of NaN rows without the imputer`, () => manual.score(gappyTest), "NON_FINITE");
   await expectError(`${name}: predictionDiagnostics of NaN rows without the imputer`, () => manual.predictionDiagnostics(gappyTest), "NON_FINITE");
   if (name !== "mlr()") {
-    // PATworks: sampleDiagnostics (MissingValues), latentDiagnostics,
+    const l = await outcome(() => imputed.latentDiagnostics(gappy, { test: gappyTest, validation: gappyTest }));
+    const lm = await manual.latentDiagnostics(fill(gappy, statistics), { test: filledTest, validation: filledTest });
+    const own = await imputed.latentDiagnostics();
+    const paths = (d) => [d.qLimit, d.t2Limit, ...["calibration", "test", "validation"].flatMap((c) => ["q", "t2", "t2Increment", "scores"].flatMap((f) => d[c][f]))].flatMap((v) => Array.from(v));
+    check(`${name}: latentDiagnostics of NaN cohorts = manual imputation`, !l.error && l.value.components.length === 3 && worst(paths(l.value), paths(lm), scaled(1e-12)) < Infinity, shown(l.error));
+    check(`${name}: latentDiagnostics of the NaN calibration rows = its own calibration path`, !l.error && worst([l.value.qLimit, l.value.t2Limit, ...l.value.calibration.q].flatMap((v) => Array.from(v)), [own.qLimit, own.t2Limit, ...own.calibration.q].flatMap((v) => Array.from(v)), scaled(0)) < Infinity);
+    await expectError(`${name}: latentDiagnostics of infinite test spectra (FittedImputer first)`, () => imputed.latentDiagnostics(undefined, { test: infiniteTest }), "NON_FINITE", "patworks:preprocessing:InvalidMissingData");
+    await expectError(`${name}: latentDiagnostics of NaN rows without the imputer`, () => manual.latentDiagnostics(gappy), "NON_FINITE");
+    await expectError(`${name}: latentDiagnostics of a NaN test cohort without the imputer`, () => manual.latentDiagnostics(undefined, { test: gappyTest }), "NON_FINITE");
+    // PATworks: sampleDiagnostics (MissingValues),
     // StudentizedResiduals, regressionInfluence, modelContributions,
     // plsInnerRelations and limitOfDetection validate finite matrices.
     const refusals = [
       ["sampleDiagnostics", () => imputed.sampleDiagnostics(gappy)],
-      ["latentDiagnostics", () => imputed.latentDiagnostics(gappy)],
-      ["latentDiagnostics (test cohort)", () => imputed.latentDiagnostics(undefined, { test: gappyTest })],
       ["regressionInfluence", () => imputed.regressionInfluence(gappy)],
       ["modelContributions", () => imputed.modelContributions(gappyTest)],
       ["limitOfDetection", () => pw.limitOfDetection(imputed, gappy)],
