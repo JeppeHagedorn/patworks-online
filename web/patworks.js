@@ -2093,11 +2093,12 @@ function fitPreprocessing(steps, dataset) {
 
 /** Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in the spectra stands for a missing value (PATworks' missingMatrix). */
 function requireFinite(dataset, { response = false, missing = false } = {}) {
-  const usable = missing ? (v) => v !== Infinity && v !== -Infinity : Number.isFinite;
+  const { X, rows, cols } = dataset;
   const bad = [];
-  for (let i = 0; i < dataset.rows; i++) {
+  for (let i = 0; i < rows; i++) {
     let finite = !response || Number.isFinite(dataset.y[i]);
-    for (let j = 0; finite && j < dataset.cols; j++) finite = usable(dataset.X[i * dataset.cols + j]);
+    // Called for every fold: a test chosen beforehand and called per value costs twice as much.
+    for (let j = i * cols; finite && j < (i + 1) * cols; j++) finite = Number.isFinite(X[j]) || (missing && Number.isNaN(X[j]));
     if (!finite) bad.push(dataset.ids[i]);
   }
   if (!bad.length) return;
