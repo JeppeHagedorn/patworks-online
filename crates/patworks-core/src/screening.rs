@@ -24,6 +24,7 @@
 //! Rows are held out exactly once (fold ids), so the pooled statistics are
 //! over all rows; PATworks' repeated designs are not ported.
 
+use crate::agreement::{moments, Parts};
 use crate::cv::CvModel;
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
@@ -418,27 +419,12 @@ impl Screen {
         let fold_rmse = (0..self.folds.count())
             .map(|f| {
                 let rows = &self.folds.test[f];
-                match &self.weights {
-                    None => (rows
-                        .iter()
-                        .map(|&i| (pred_cv[i] - y[i]).powi(2))
-                        .sum::<f64>()
-                        / rows.len() as f64)
-                        .sqrt(),
-                    Some(w) => {
-                        let total: f64 = rows.iter().map(|&i| w[i]).sum();
-                        if total > 0.0 {
-                            (rows
-                                .iter()
-                                .map(|&i| w[i] * (pred_cv[i] - y[i]).powi(2))
-                                .sum::<f64>()
-                                / total)
-                                .sqrt()
-                        } else {
-                            f64::NAN
-                        }
-                    }
+                let pick = |v: &[f64]| rows.iter().map(|&i| v[i]).collect::<Vec<f64>>();
+                let w = self.weights.as_deref().map(pick);
+                if w.as_ref().is_some_and(|w| !w.iter().any(|v| *v > 0.0)) {
+                    return f64::NAN;
                 }
+                moments(&pick(y), &pick(pred_cv), w.as_deref(), Parts::ERRORS).rms
             })
             .collect();
         CountOutcome {
@@ -459,75 +445,22 @@ fn ratio_of(rmsec: f64, rmsecv: f64) -> f64 {
     }
 }
 
-/// `quickR2`: 1 - SSres / SStot (NaN for a constant reference).
-fn quick_r2(y: &[f64], p: &[f64]) -> f64 {
-    let n = y.len() as f64;
-    let mean = y.iter().sum::<f64>() / n;
-    let ss_res: f64 = y.iter().zip(p).map(|(a, b)| (a - b).powi(2)).sum();
-    let ss_tot: f64 = y.iter().map(|a| (a - mean).powi(2)).sum();
-    if ss_tot > 0.0 {
-        1.0 - ss_res / ss_tot
-    } else {
-        f64::NAN
-    }
-}
-
-/// `quickSlopeSyx`: slope of the predictions on the reference and the SD
-/// of the residuals about that line (n - 2).
-fn quick_slope_syx(y: &[f64], p: &[f64]) -> (f64, f64) {
-    let n = y.len();
-    if n < 2 {
-        return (f64::NAN, f64::NAN);
-    }
-    let my = y.iter().sum::<f64>() / n as f64;
-    let mp = p.iter().sum::<f64>() / n as f64;
-    let den: f64 = y.iter().map(|a| (a - my).powi(2)).sum();
-    if !(den > 0.0) {
-        return (f64::NAN, f64::NAN);
-    }
-    let slope = y
-        .iter()
-        .zip(p)
-        .map(|(a, b)| (a - my) * (b - mp))
-        .sum::<f64>()
-        / den;
-    let syx = if n >= 3 {
-        y.iter()
-            .zip(p)
-            .map(|(a, b)| ((b - mp) - slope * (a - my)).powi(2))
-            .sum::<f64>()
-            .sqrt()
-            / ((n - 2) as f64).sqrt()
-    } else {
-        f64::NAN
-    };
-    (slope, syx)
-}
-
 fn unweighted(y: &[f64], cal: &[f64], cv: &[f64]) -> ScreenMetrics {
-    let n = y.len();
-    let rms =
-        |p: &[f64]| (y.iter().zip(p).map(|(a, b)| (b - a).powi(2)).sum::<f64>() / n as f64).sqrt();
-    let rmsec = rms(cal);
-    let rmsecv = rms(cv);
-    let errors: Vec<f64> = y.iter().zip(cv).map(|(a, b)| b - a).collect();
-    let bias = errors.iter().sum::<f64>() / n as f64;
-    let sep = if n >= 2 {
-        (errors.iter().map(|e| (e - bias).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt()
-    } else {
-        f64::NAN
-    };
-    let (slope, syx) = quick_slope_syx(y, cv);
+    let c = moments(y, cal, None, Parts::REFERENCE);
+    let v = moments(y, cv, None, Parts::ALL);
+    // quickR2 and quickSlopeSyx: a constant reference (compared exactly) has
+    // no R², slope or Syx.
+    let defined = |value: f64| if v.constant { f64::NAN } else { value };
     ScreenMetrics {
-        rmsec,
-        rmsecv,
-        ratio: ratio_of(rmsec, rmsecv),
-        r2_cal: quick_r2(y, cal),
-        r2_cv: quick_r2(y, cv),
-        bias_cv: bias,
-        sep_cv: sep,
-        syx_cv: syx,
-        slope_cv: slope,
+        rmsec: c.rms,
+        rmsecv: v.rms,
+        ratio: ratio_of(c.rms, v.rms),
+        r2_cal: defined(c.r2),
+        r2_cv: defined(v.r2),
+        bias_cv: v.bias,
+        sep_cv: v.error_sd,
+        syx_cv: defined(v.line_sd),
+        slope_cv: defined(v.slope),
     }
 }
 
@@ -665,13 +598,13 @@ pub fn rank(
             }
             let finite: Vec<f64> = folds.iter().copied().filter(|v| !v.is_nan()).collect();
             let k = finite.len() as f64;
-            let mean = finite.iter().sum::<f64>() / k;
-            // std(foldRMSE, 'omitnan'): MATLAB's std of a single value is 0
-            // (only one fold with weight), of none NaN.
+            // std(foldRMSE, 'omitnan') without squaring raw values: MATLAB's
+            // std of a single value is 0 (only one fold with weight), of none
+            // NaN.
             let sd = match finite.len() {
                 0 => f64::NAN,
                 1 => 0.0,
-                _ => (finite.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (k - 1.0)).sqrt(),
+                n => moments(&vec![0.0; n], &finite, None, Parts::SPREAD).error_sd,
             };
             let se = sd / k.sqrt();
             let fraction = if min_rmsecv > 0.0 {

@@ -2735,7 +2735,7 @@ export function crossValidate(...args) {
 
 // ------------------------------------------------------------------ metrics
 
-const SCORE_KEYS = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias", "sampleCount", "positiveWeightCount", "totalWeight"];
+const SCORE_KEYS = ["mse", "rmse", "mae", "r2", "sep", "slope", "syx", "bias", "rpd", "rpdsep", "referenceSD", "sampleCount", "positiveWeightCount", "totalWeight"];
 
 // PATworks option names, as the JavaScript API spells them.
 const JS_OPTION_NAMES = {
@@ -2829,7 +2829,8 @@ function scoreResponse(reference, predicted, weights, unchecked = false) {
 /**
  * What a metric is: `{ name, task, direction }` from
  * patworks.metrics.definition. Names in any case, with "-", "_" and spaces
- * ignored: "rmse", "mse", "mae", "r2", "sep", "syx", "slope" (regression)
+ * ignored: "rmse", "mse", "mae", "r2", "rpd", "rpdsep", "sep", "syx",
+ * "slope" (regression; "rpdc", "rpdcv" and "rpdp" are "rpd")
  * and "accuracy", "balancedAccuracy", "mcc" (classification: see
  * classificationScore). direction is "minimize", "maximize" or "none" (the slope,
  * whose target is 1). An unknown name is UNKNOWN_METRIC.
@@ -2857,7 +2858,13 @@ export function metricDefinition(name) {
  *                    rows or for a constant reference
  *   syx              SD about the predicted-vs-reference line (n - 2);
  *                    NaN below three rows
+ *   rpd              referenceSD / rmse; rpdsep: referenceSD / sep.
+ *                    Infinity for a zero denominator, 0 for a constant
+ *                    reference predicted with error, NaN below two rows or
+ *                    for a constant reference predicted exactly
+ *   referenceSD      sample SD of the references (divides by n - 1)
  *
+ * They do not depend on the units or on a common offset (Rust: agreement).
  * Each row reports its share of the squared error. A missing (NaN) or
  * infinite reference or prediction is not refused: the metrics then come
  * out NaN (or infinite) and every row is still listed, as before these
@@ -2947,7 +2954,12 @@ export async function evaluate(dataset, predictions, options = {}) {
   // Shares of the squared error, with normalised weights (scale-free).
   const total = w ? w.reduce((a, b) => a + b, 0) : 1;
   const weightOf = (k) => (w ? w[k] / total : 1);
-  const sse = residual.reduce((sum, e, k) => sum + weightOf(k) * e * e, 0);
+  // In units of a power of two near the largest error, so that squares of
+  // very small or very large errors neither vanish nor overflow.
+  const largest = residual.reduce((m, e) => Math.max(m, Math.abs(e)), 0);
+  const unit = largest > 0 && Number.isFinite(largest) ? 2 ** Math.max(-1022, Math.min(1023, Math.floor(Math.log2(largest)))) : 1;
+  const squared = residual.map((e) => (e / unit) ** 2);
+  const sse = squared.reduce((sum, e, k) => sum + weightOf(k) * e, 0);
   const scored = {
     n: residual.length,
     unit: dataset.responseUnit,
@@ -2959,6 +2971,9 @@ export async function evaluate(dataset, predictions, options = {}) {
     sep: s.sep,
     slope: s.slope,
     syx: s.syx,
+    rpd: s.rpd,
+    rpdsep: s.rpdsep,
+    referenceSD: s.referenceSD,
     ...(w ? { totalWeight: s.totalWeight, positiveWeightCount: s.positiveWeightCount } : {}),
     rows: predictions.ids.map((id, k) => ({
       id,
@@ -2966,7 +2981,7 @@ export async function evaluate(dataset, predictions, options = {}) {
       predicted: values[k],
       residual: residual[k],
       ...(w ? { weight: w[k] } : {}),
-      squaredErrorShare: sse > 0 ? (weightOf(k) * residual[k] * residual[k]) / sse : 0,
+      squaredErrorShare: sse > 0 ? (weightOf(k) * squared[k]) / sse : 0,
     })),
   };
   if (by !== "group") return scored;
@@ -2991,17 +3006,102 @@ export async function evaluate(dataset, predictions, options = {}) {
       const rows = rowsOf.get(group);
       const weight = w ? rows.reduce((sum, k) => sum + w[k], 0) : rows.length;
       const g = weight > 0 ? score(rows) : Object.fromEntries(SCORE_KEYS.map((key) => [key, NaN]));
-      return { group, n: rows.length, rmse: g.rmse, bias: g.bias, mse: g.mse, mae: g.mae, r2: g.r2, sep: g.sep, slope: g.slope, syx: g.syx, ...(w ? { weight } : {}) };
+      return { group, n: rows.length, rmse: g.rmse, bias: g.bias, mse: g.mse, mae: g.mae, r2: g.r2, sep: g.sep, slope: g.slope, syx: g.syx, rpd: g.rpd, rpdsep: g.rpdsep, referenceSD: g.referenceSD, ...(w ? { weight } : {}) };
     });
   const counted = groups.filter((g) => !w || g.weight > 0);
   scored.byGroup = groups;
   scored.rmseByGroup = {
     pooled: s.rmse,
-    equalGroup: Math.sqrt(counted.reduce((sum, g) => sum + g.mse, 0) / counted.length),
+    equalGroup: rootMeanSquare(counted.map((g) => g.rmse), counted.map((g) => g.mse)),
     meanGroup: counted.reduce((sum, g) => sum + g.rmse, 0) / counted.length,
     groups: counted.length,
   };
   return scored;
+}
+
+// sqrt(mean of `squares`), whose square roots are `roots`; scaled by the
+// largest root where the sum would leave the normal range.
+function rootMeanSquare(roots, squares) {
+  const n = roots.length;
+  const plain = squares.reduce((sum, v) => sum + v, 0) / n;
+  const largest = roots.reduce((m, r) => Math.max(m, r), -Infinity);
+  if (!Number.isFinite(largest) || !(largest > 0) || (plain > 1e-290 && plain < Infinity)) return Math.sqrt(plain);
+  return largest * Math.sqrt(roots.reduce((sum, r) => sum + (r / largest) ** 2, 0) / n);
+}
+
+// The engine writes infinite values in JSON as text, NaN as null.
+const reviveNumbers = (value) => (value === null ? NaN : value === "Infinity" ? Infinity : value === "-Infinity" ? -Infinity : value);
+
+/**
+ * One regression metric of predictions against reference values, per
+ * response: patworks.metrics.evaluate for arrays (evaluate() scores a
+ * dataset with every metric). `name` as in metricDefinition ("rpd", "sep",
+ * ...); `reference` and `predicted` as in regressionStatistics, all finite.
+ * options:
+ *   weights           one nonnegative weight per row
+ *   vectorAsSamples   a single row (or column) of numbers is one response of
+ *                     several samples (default true); false keeps [[1, 2, 3]]
+ *                     as one sample of three responses
+ * Resolves to { value (the mean over the responses), metric, direction,
+ * perOutput, sampleCount, positiveWeightCount, totalWeight }, and for "rpd"
+ * and "rpdsep" also the terms of the ratio: label (the name as given, in
+ * capitals: "RPDCV"), denominator ("rmse" or "sep"), referenceSD and
+ * predictionError, one per response.
+ */
+export function evaluateMetric(...args) {
+  const run = async (name, reference, predicted, options = {}) => {
+    const definition = metricDefinition(name);
+    if (definition.task !== "regression") throw new PatworksError("INVALID_OPTION", `evaluateMetric computes regression metrics; "${definition.name}" is a classification metric (classificationScore).`);
+    if (!isPlainObject(options)) throw new PatworksError("INVALID_OPTION", "evaluateMetric options must be an object, e.g. { weights }.");
+    const unknown = Object.keys(options).find((key) => !["weights", "vectorAsSamples"].includes(key));
+    if (unknown !== undefined) throw new PatworksError("INVALID_OPTION", `"${unknown}" is not an option of evaluateMetric (weights, vectorAsSamples).`);
+    const { weights, vectorAsSamples = true } = options;
+    if (typeof vectorAsSamples !== "boolean") throw new PatworksError("INVALID_OPTION", "vectorAsSamples must be true or false.");
+    const asSamples = (m) => (vectorAsSamples && (m.rows === 1 || m.cols === 1) ? { ...m, rows: m.values.length, cols: 1 } : m);
+    const observed = asSamples(responseMatrix(reference, "reference"));
+    const estimate = asSamples(responseMatrix(predicted, "predicted"));
+    if (!observed.values.length) throw new PatworksError("EMPTY", "There are no reference values.");
+    if (observed.rows !== estimate.rows || observed.cols !== estimate.cols) {
+      throw new PatworksError("SHAPE_MISMATCH", `reference is ${observed.rows} x ${observed.cols} but predicted is ${estimate.rows} x ${estimate.cols}.`);
+    }
+    if (observed.ids && estimate.ids && observed.ids.some((id, i) => id !== estimate.ids[i])) {
+      throw new PatworksError("SHAPE_MISMATCH", "reference and predicted carry the same ids in a different order, or different ids; score the same rows in the same order.");
+    }
+    let w = new Float64Array(0);
+    if (weights !== undefined && weights !== null) {
+      if (typeof weights !== "object" || weights.length !== observed.rows || !Array.from(weights).every((v) => typeof v === "number")) {
+        throw new PatworksError("INVALID_OPTION", `weights must hold one number per row (${observed.rows}).`);
+      }
+      w = Float64Array.from(weights);
+    }
+    try {
+      return JSON.parse(xengine().evaluateMetric(name, observed.values, estimate.values, observed.rows, observed.cols, w), (_, value) => reviveNumbers(value));
+    } catch (error) {
+      throw metricsError(error, "EVALUATE_FAILED");
+    }
+  };
+  return viaExtras(run, this, args);
+}
+
+/**
+ * Port of patworks.metrics.rpd: the ratio of performance to deviation, the
+ * sample SD of the references (n - 1) over the prediction error of the same
+ * rows. options:
+ *   denominator       "rmse" (default: SD/RMSE, bias included) or "sep"
+ *                     (SD/SEP, bias removed)
+ *   weights, vectorAsSamples   as evaluateMetric's
+ * The rows decide what it is: calibration fits give RPDC, out-of-fold
+ * predictions RPDCV, an external test RPDP. RPD² is n/(n - 1)/(1 - R²) with
+ * the "rmse" denominator, so it ranks models as R² does and grows with the
+ * range of the references: do not compare it between datasets. Resolves to
+ * evaluateMetric's object.
+ */
+export function rpd(reference, predicted, options = {}) {
+  if (!isPlainObject(options)) throw new PatworksError("INVALID_OPTION", 'rpd options must be an object, e.g. { denominator: "sep" }.');
+  const { denominator = "rmse", ...rest } = options;
+  const kind = typeof denominator === "string" ? denominator.toLowerCase() : "";
+  if (kind !== "rmse" && kind !== "sep") throw new PatworksError("INVALID_OPTION", 'denominator must be "rmse" (SD/RMSE) or "sep" (SD/SEP).');
+  return evaluateMetric(kind === "sep" ? "rpdsep" : "rpd", reference, predicted, rest);
 }
 
 // Reference or predicted values as a row-major matrix (rows x cols).
@@ -3040,6 +3140,7 @@ function responseMatrix(input, what) {
   return { values, rows: values.length, cols: 1 };
 }
 
+const NUMERIC_COLUMNS = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "rpd", "referenceSD", "estimate", "lower", "upper", "observed", "meanPrediction", "residual", "withinSumSquares", "pooledSd"];
 const STATISTICS_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames", "numBootstraps", "confidence", "seed"];
 const LABEL_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames"];
 
@@ -3144,8 +3245,8 @@ function labelList(value, name, count) {
  *   numBootstraps  whole-batch bootstrap replicates for intervals (default
  *                  0; needs batches; MATLAB's mt19937ar stream, so a seed
  *                  gives PATworks' intervals). Every replicate is kept to
- *                  take percentiles, so replicates x responses x 8 may not
- *                  exceed 2^24 (2 million replicates of one response)
+ *                  take percentiles, so replicates x responses x 9 may not
+ *                  exceed 2^24 (1.86 million replicates of one response)
  *   confidence     interval level (default 0.95)
  *   seed           seed of the bootstrap stream (default 2300)
  *   specimenIds    physical specimen of each row: adds specimenMeans,
@@ -3158,7 +3259,8 @@ function labelList(value, name, count) {
  * 1/3 is "0.33333") or true/false.
  * Returns summary, byBatch, intervals, specimenSummary, specimenMeans and
  * repeatability (arrays of row objects with rmse, mae, bias, sep, syx, r2,
- * slope, intercept), residuals (predicted - reference, row-major), observed,
+ * slope, intercept, rpd = referenceSD / rmse; also referenceSD, without an
+ * interval), residuals (predicted - reference, row-major), observed,
  * predicted, rows, responses, responseNames, cohorts, batches and the
  * resolved numBootstraps, confidence and seed. Bias is prediction minus
  * reference; SEP divides by n - 1 and Syx by n - 2; slope and intercept are
@@ -3202,7 +3304,11 @@ export function regressionStatistics(...args) {
     } catch (error) {
       throw metricsError(error, "STATISTICS_FAILED");
     }
-    const result = JSON.parse(text, (key, value) => (value === null && key !== "batches" ? NaN : value));
+    const result = JSON.parse(text, (key, value) => (typeof value === "string" ? value : value === null && key !== "batches" ? NaN : value));
+    // Infinite numbers come as text; labels keep theirs.
+    for (const row of [result.summary, result.byBatch, result.intervals, result.specimenSummary, result.specimenMeans, result.repeatability].flatMap((rows) => rows ?? [])) {
+      for (const key of NUMERIC_COLUMNS) if (typeof row[key] === "string") row[key] = reviveNumbers(row[key]);
+    }
     return {
       ...result,
       rows: observed.rows,
@@ -8986,7 +9092,7 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
     }
     if (metric) {
       const value = scoreResponse(truth, values, w)[metric];
-      if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw workflowError("patworks:modelSelection:InvalidScore", "Scoring must return a finite real numeric scalar.");
+      if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw invalidScore(metric, value, "Scoring must return a finite real numeric scalar.");
       return value;
     }
     return callScore(scoringName, truth, values, w, allowNaN);
@@ -9015,7 +9121,7 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
   }
   // finalizeCVScore: the pooled score is needed (and must be finite) only when pooled.
   const pooledScore = aggregation === "pooled" || metric ? await score(pooledRows, Float64Array.from(pooledValues), aggregation !== "pooled") : null;
-  if (aggregation === "pooled" && !Number.isFinite(pooledScore)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
+  if (aggregation === "pooled" && !Number.isFinite(pooledScore)) throw invalidScore(metric, pooledScore, "The pooled scoring rule must produce one finite real scalar.");
   const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
   const warnings = [];
   if (dataset.groups) {
@@ -9432,17 +9538,43 @@ function describeStepChain(chain, axis) {
 
 // summarizeWorkflow (patworks.diagnostics.summarizeWorkflow).
 
+/** InvalidScore of a score that cannot be ranked (Rust: search::invalid_score). */
+function invalidScore(metric, value, message) {
+  const ratio = value === Infinity && String(metric).startsWith("rpd");
+  return workflowError(
+    "patworks:modelSelection:InvalidScore",
+    ratio
+      ? 'RPD is infinite because its denominator is zero (zero error: the predictions match the references exactly; for rpdsep also a constant offset, zero SEP), so it cannot be ranked. Score this model with "rmse".'
+      : message,
+  );
+}
+
 const SUMMARY_OPTIONS = ["test", "crossValidation", "groups", "confidence", "responseUnits", "axisUnits", "prettyJSON"];
 
-/** regressionMetricsSummary: predictionMetrics of one response and its RPD. */
+/**
+ * regressionMetricsSummary: predictionMetrics of one response, and its RPD
+ * (reference SD / RMSE of the same rows) with the label that says which rows.
+ */
 function workflowMetrics(truth, predicted, label) {
-  const s = scoreResponse(Float64Array.from(truth), Float64Array.from(predicted), null, true);
-  const n = truth.length;
-  const muY = truth.reduce((t, v) => t + v, 0) / n;
-  const muP = predicted.reduce((t, v) => t + v, 0) / n;
-  const intercept = n >= 2 && Number.isFinite(s.slope) ? muP - s.slope * muY : NaN;
-  const sd = n >= 2 ? Math.sqrt(truth.reduce((t, v) => t + (v - muY) ** 2, 0) / (n - 1)) : NaN;
-  return { label, rmse: s.rmse, mae: s.mae, r2: s.r2, bias: s.bias, sep: s.sep, syx: s.syx, slope: s.slope, intercept, rpd: sd / Math.max(s.rmse, 2.2250738585072014e-308) };
+  const v = engineCall("EVALUATE_FAILED", () => xengine().predictionMetrics(Float64Array.from(truth), Float64Array.from(predicted)));
+  const m = Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
+  return {
+    label,
+    rmse: m.rmse,
+    mae: m.mae,
+    r2: m.r2,
+    bias: m.bias,
+    sep: m.sep,
+    syx: m.syx,
+    slope: m.slope,
+    intercept: m.intercept,
+    rpd: m.rpd,
+    rpdLabel: label.replace("RMSE", "RPD"),
+    rpdDenominator: "rmse",
+    referenceSD: m.referenceSD,
+    rpdPerOutput: [m.rpd],
+    numSamples: m.numSamples,
+  };
 }
 
 /**
@@ -9460,7 +9592,9 @@ function workflowMetrics(truth, predicted, label) {
  * "patworks.workflowSummary.v1", model (task, algorithm, steps with roles,
  * numComponents, maxStableComponents, feature counts, explained variance
  * of PCR), data (sample counts, groups, axis span), performance
- * (calibration, crossValidation, externalTest), outlierTriage (pls()
+ * (calibration, crossValidation, externalTest; for regression each with
+ * rpd = referenceSD / rmse of the same rows, rpdDenominator "rmse",
+ * rpdLabel RPDC, RPDCV or RPDP, rpdPerOutput and numSamples), outlierTriage (pls()
  * only, from fitted.sampleDiagnostics: limits and the calibration rows that
  * are good-leverage anchors, spectral-residual anomalies and influential
  * assay suspects, as 0-based rows and ids; available false with the error
@@ -9548,8 +9682,8 @@ export function summarizeWorkflow(...args) {
         const truth = pooledPredictions.ids.map((id) => calibration.y[pos.get(id)]);
         const values = Array.from(pooledPredictions.values);
         if (truth.length && truth.every(Number.isFinite) && values.every(Number.isFinite)) {
-          const m = workflowMetrics(truth, values, "CV");
-          Object.assign(entry, { bias: m.bias, sep: m.sep, syx: m.syx, slope: m.slope, intercept: m.intercept });
+          const { label: _label, mae: _mae, r2: _r2, ...m } = workflowMetrics(truth, values, "RMSECV");
+          Object.assign(entry, m);
         }
       }
       performance.crossValidation = entry;
@@ -9606,7 +9740,7 @@ export function summarizeWorkflow(...args) {
     if (performance.externalTest.overfitRatio > 2) {
       warn("LargeGeneralizationGap", "warning", `External RMSEP is ${performance.externalTest.overfitRatio.toFixed(2)}x larger than calibration RMSEC.`, "Check for excess latent components, lot/instrument drift, or ungrouped replicate leakage.");
     }
-    const summary = frozenCopy({ schemaVersion: "patworks.workflowSummary.v1", toolbox: "PATworks Online (port of PATworks 987286c)", model, data, performance, outlierTriage, warnings });
+    const summary = frozenCopy({ schemaVersion: "patworks.workflowSummary.v1", toolbox: "PATworks Online (port of PATworks 432f9a3)", model, data, performance, outlierTriage, warnings });
     const finite = (_, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v);
     return { summary, json: JSON.stringify(summary, finite, (o.prettyJSON ?? true) ? 2 : undefined) };
   };
@@ -15605,7 +15739,7 @@ function withMetrics(detail, reference, what) {
     } catch (error) {
       throw mixtureError(error, "DIAGNOSTICS_FAILED");
     }
-    metrics = Object.fromEntries(Object.entries(json).map(([key, v]) => [key, Array.isArray(v) ? Float64Array.from(v, (x) => x ?? NaN) : v]));
+    metrics = Object.fromEntries(Object.entries(json).map(([key, v]) => [key, Array.isArray(v) ? Float64Array.from(v, reviveNumbers) : v]));
   }
   return { ...detail, concentrationResiduals: { X: residuals, rows: C.rows, cols: C.cols }, metrics };
 }
@@ -17962,7 +18096,7 @@ function fitPlsAlgorithm(m, X, y, rows, cols) {
 
 // ---------------------------------------------------------------- methods of fitted pls(), pcr(), mlr() pipelines
 
-const METRIC_NAMES = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "numSamples"];
+const METRIC_NAMES = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "referenceSD", "rpd", "numSamples"];
 
 Object.assign(FittedPipeline.prototype, {
   /**

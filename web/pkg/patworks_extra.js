@@ -103,23 +103,7 @@ export function version() {
     }
 }
 
-let cachedFloat64ArrayMemory0 = null;
-
-function getFloat64ArrayMemory0() {
-    if (cachedFloat64ArrayMemory0 === null || cachedFloat64ArrayMemory0.byteLength === 0) {
-        cachedFloat64ArrayMemory0 = new Float64Array(wasm.memory.buffer);
-    }
-    return cachedFloat64ArrayMemory0;
-}
-
 let WASM_VECTOR_LEN = 0;
-
-function passArrayF64ToWasm0(arg, malloc) {
-    const ptr = malloc(arg.length * 8, 8) >>> 0;
-    getFloat64ArrayMemory0().set(arg, ptr / 8);
-    WASM_VECTOR_LEN = arg.length;
-    return ptr;
-}
 
 const cachedTextEncoder = (typeof TextEncoder !== 'undefined' ? new TextEncoder('utf-8') : { encode: () => { throw Error('TextEncoder not available') } } );
 
@@ -174,12 +158,77 @@ function passStringToWasm0(arg, malloc, realloc) {
     WASM_VECTOR_LEN = offset;
     return ptr;
 }
+
+let cachedFloat64ArrayMemory0 = null;
+
+function getFloat64ArrayMemory0() {
+    if (cachedFloat64ArrayMemory0 === null || cachedFloat64ArrayMemory0.byteLength === 0) {
+        cachedFloat64ArrayMemory0 = new Float64Array(wasm.memory.buffer);
+    }
+    return cachedFloat64ArrayMemory0;
+}
+
+function passArrayF64ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 8, 8) >>> 0;
+    getFloat64ArrayMemory0().set(arg, ptr / 8);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+/**
+ * `[value, details] = patworks.metrics.evaluate(...)` of one regression
+ * metric of `observed` and `predicted` (rows x cols, row-major) as JSON:
+ * `value`, `metric`, `direction`, `perOutput`, the counts, and for "rpd" and
+ * "rpdsep" also `label`, `denominator`, `referenceSD` and `predictionError`
+ * (one per response). `weights` is empty for none. Infinite values are the
+ * texts "Infinity" and "-Infinity", NaN is null.
+ * @param {string} metric
+ * @param {Float64Array} observed
+ * @param {Float64Array} predicted
+ * @param {number} rows
+ * @param {number} cols
+ * @param {Float64Array} weights
+ * @returns {string}
+ */
+export function evaluateMetric(metric, observed, predicted, rows, cols, weights) {
+    let deferred6_0;
+    let deferred6_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(metric, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(observed, wasm.__wbindgen_export_1);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(predicted, wasm.__wbindgen_export_1);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passArrayF64ToWasm0(weights, wasm.__wbindgen_export_1);
+        const len3 = WASM_VECTOR_LEN;
+        wasm.evaluateMetric(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr5 = r0;
+        var len5 = r1;
+        if (r3) {
+            ptr5 = 0; len5 = 0;
+            throw takeObject(r2);
+        }
+        deferred6_0 = ptr5;
+        deferred6_1 = len5;
+        return getStringFromWasm0(ptr5, len5);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export_0(deferred6_0, deferred6_1, 1);
+    }
+}
+
 /**
  * `patworks.metrics.regressionStatistics` of `observed` and `predicted`
  * (rows x cols, row-major; NaN marks a missing value). `options_json` is a
  * JSON object with `cohorts`, `batches`, `specimenIds`, `scanIds`,
  * `conditions`, `responseNames` (lists of strings), `numBootstraps`,
- * `confidence` and `seed`. Returns the tables as JSON (NaN as null).
+ * `confidence` and `seed`. Returns the tables as JSON (NaN as null,
+ * infinities as text).
  * @param {Float64Array} observed
  * @param {Float64Array} predicted
  * @param {number} rows
@@ -1799,7 +1848,7 @@ export function kernelPlsSampleDiagnostics(model, x, rows, y, other, other_rows,
 
 /**
  * predictionMetrics of one response: `[RMSE, MAE, Bias, SEP, Syx, R2,
- * Slope, Intercept, NumSamples]`.
+ * Slope, Intercept, ReferenceSD, RPD, NumSamples]`.
  * @param {Float64Array} truth
  * @param {Float64Array} prediction
  * @returns {Float64Array}
@@ -2385,7 +2434,8 @@ export function doeDesirability(prediction, rows, cols, settings) {
 
 /**
  * `predictionMetrics` of concentrations (rows x cols each) as JSON: RMSE,
- * MAE, Bias, SEP, Syx, R2, Slope, Intercept (one per column), NumSamples.
+ * MAE, Bias, SEP, Syx, R2, Slope, Intercept, ReferenceSD, RPD (one per
+ * column), NumSamples.
  * @param {Float64Array} truth
  * @param {Float64Array} prediction
  * @param {number} rows

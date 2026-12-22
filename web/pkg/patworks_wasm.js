@@ -465,8 +465,8 @@ export function regressionMetrics(y, prediction) {
 
 /**
  * Every regression metric of `patworks.metrics.evaluate` for one response:
- * `[mse, rmse, mae, r2, sep, slope, syx, bias, sampleCount,
- * positiveWeightCount, totalWeight]`. `weights` holds one nonnegative
+ * `[mse, rmse, mae, r2, sep, slope, syx, bias, rpd, rpdsep, referenceSD,
+ * sampleCount, positiveWeightCount, totalWeight]`. `weights` holds one nonnegative
  * weight per sample (`SampleWeights`), or is empty for none. With
  * `unchecked` (and no weights) NaN and infinite values are not refused:
  * they propagate into the metrics.

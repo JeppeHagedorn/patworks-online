@@ -551,7 +551,8 @@ impl McrModel {
 
 #[cfg(feature = "extra")]
 /// `predictionMetrics` of concentrations (rows x cols each) as JSON: RMSE,
-/// MAE, Bias, SEP, Syx, R2, Slope, Intercept (one per column), NumSamples.
+/// MAE, Bias, SEP, Syx, R2, Slope, Intercept, ReferenceSD, RPD (one per
+/// column), NumSamples.
 #[wasm_bindgen(js_name = mixtureMetrics)]
 pub fn mixture_metrics(
     truth: &[f64],
@@ -564,7 +565,7 @@ pub fn mixture_metrics(
         &shaped(prediction, rows, cols)?,
     )
     .map_err(js_error)?;
-    Ok(obj(vec![
+    Ok(crate::infinities_as_text(obj(vec![
         ("RMSE", numbers(&m.rmse)),
         ("MAE", numbers(&m.mae)),
         ("Bias", numbers(&m.bias)),
@@ -573,7 +574,9 @@ pub fn mixture_metrics(
         ("R2", numbers(&m.r2)),
         ("Slope", numbers(&m.slope)),
         ("Intercept", numbers(&m.intercept)),
+        ("ReferenceSD", numbers(&m.reference_sd)),
+        ("RPD", numbers(&m.rpd)),
         ("NumSamples", Value::Number(m.num_samples as f64)),
-    ])
+    ]))
     .to_json())
 }
