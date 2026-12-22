@@ -1460,3 +1460,59 @@ const i = C.ids.indexOf("T7");
 const j = C.qContributions[i].indexOf(Math.max(...C.qContributions[i]));
 print(`SIMCA medium: T7 Q ${C.qResiduals[i].toFixed(4)}, largest contribution at ${C.axis[j]} nm`);
 ```
+
+## Compare recipes by PLS and PCR, the number of components by van der Voet
+
+What the page's *Compare preprocessing and models* does, for recipes of your
+own: every candidate cross-validated on the same folds, its number of
+components by the lowest RMSECV and by the van der Voet rule (the fewest whose
+errors are not significantly larger), with RMSEC, R²CV, bias and RPDCV.
+
+<!-- expect: Lowest RMSECV: SNV \+ SG1, PLS, 4 LV: RMSECV 0\.8820, RPDCV 2\.76 -->
+<!-- expect: none, PLS: 9 LV by lowest RMSECV, 3 LV by van der Voet \(p = 0\.0145, 0\.0005, 0\.4120\) -->
+<!-- expect: In pairs of replicates: 1 LV \(20 units, p = 0\.0610\) -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration");
+
+const recipes = { none: [], SNV: [pw.snv()], "SNV + SG1": [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })] };
+const models = { PLS: pw.pls({ components: 10, scale: false }), PCR: pw.pcr({ components: 10, scale: false }) };
+
+// The fewest components whose errors are not significantly larger than at the lowest RMSECV.
+// Rows of one group (replicates, a batch) are one unit: pass one label per row.
+async function vanDerVoet(cv, y, groups) {
+  const p = [];
+  let units = null;
+  for (let k = 1; k < cv.bestComponents; k++) {
+    const t = await pw.randomizationTest(y, cv.outOfFold[k - 1], cv.outOfFold[cv.bestComponents - 1], { tail: "left", ...(groups ? { groups } : {}) });
+    p.push(t.pValue.toFixed(4));
+    units = t.numUnits;
+    if (t.pValue >= 0.05) return { components: k, p, units };
+  }
+  return { components: cv.bestComponents, p, units };
+}
+
+const board = [], curves = {};
+for (const [model, step] of Object.entries(models)) {
+  for (const [recipe, steps] of Object.entries(recipes)) {
+    const cv = (curves[`${recipe}, ${model}`] = await pw.crossValidate(pw.pipeline(...steps, step), cal, { method: "venetian", folds: 5 }));
+    const k = cv.bestComponents;
+    const s = (await pw.regressionStatistics(cal.y, cv.outOfFold[k - 1])).summary[0];
+    const v = await vanDerVoet(cv, cal.y);
+    board.push({ recipe, model, components: k, RMSECV: s.rmse, RMSEC: cv.rmsec[k - 1], R2CV: s.r2, bias: s.bias, RPDCV: s.rpd, "van der Voet": v.components, p: v.p.join(", ") });
+  }
+}
+board.sort((a, b) => a.RMSECV - b.RMSECV);
+table(board.map((r) => Object.fromEntries(Object.entries(r).map(([key, v]) => [key, typeof v === "number" && !Number.isInteger(v) ? +v.toFixed(4) : v]))));
+const top = board[0];
+print(`Lowest RMSECV: ${top.recipe}, ${top.model}, ${top.components} LV: RMSECV ${top.RMSECV.toFixed(4)}, RPDCV ${top.RPDCV.toFixed(2)}`);
+const raw = board.find((r) => r.recipe === "none" && r.model === "PLS");
+print(`none, PLS: ${raw.components} LV by lowest RMSECV, ${raw["van der Voet"]} LV by van der Voet (p = ${raw.p})`);
+
+// If each two rows were scans of one specimen, their signs would have to flip together
+const pairs = Array.from({ length: cal.rows }, (_, i) => `specimen ${i >> 1}`);
+const byPair = await vanDerVoet(curves["none, PLS"], cal.y, pairs);
+print(`In pairs of replicates: ${byPair.components} LV (${byPair.units} units, p = ${byPair.p.join(", ")})`);
+```

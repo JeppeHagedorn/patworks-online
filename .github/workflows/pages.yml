@@ -110,6 +110,9 @@ jobs:
       # wave 9: metrics
       - name: Regression metrics at any units and offset, RPD and its scoring against their references
         run: node tools/check_metrics.mjs
+      # wave 9: compare
+      - name: The page's Compare leaderboard and van der Voet rule against PATworks' definitions and an independent reference
+        run: node tools/check_compare.mjs
       - name: Validation group (challenges, distances, detection, contributions, MCCV; spectral precision, uncertainty propagation) against its references
         run: node tools/check_validation.mjs
       # wave 7, adaptation group
