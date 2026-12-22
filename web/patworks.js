@@ -1414,14 +1414,9 @@ function normalizerSteps(source) {
  * normaliser only).
  */
 function reportedSteps(steps, step) {
-  const chained = steps.slice(0, step + 1).find((s) => hasSelectorSteps([s]));
-  if (chained) {
-    throw new PatworksError(
-      "INVALID_OPTION",
-      `normalizationReport takes plain preprocessing steps; ${smootherOp(chained) ?? chained.op} (a selector, orthogonal filter or a baseline/smoother of pw.fitStep) is not one: report a step before it.`,
-    );
-  }
-  return steps.slice(0, step + 1);
+  const reported = steps.slice(0, step + 1);
+  resolvePlan(reported, "normalizationReport");
+  return reported;
 }
 
 /** A fitted source of a report (its steps were fitted on its calibration rows), or null. */
