@@ -20247,9 +20247,7 @@ export function fittedImputerStep(options = {}) {
  */
 export function imputedCrossValidate(template, dataset, options = {}) {
   try {
-    if (!(template instanceof Pipeline)) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", `imputedCrossValidate takes a pls(), pcr() or mlr() pipeline template; got ${describeWorkflow(template)}.`);
-    }
+    resolvePlan(isPipelineTemplate(template) ? template : null, "imputedCrossValidate", { got: describeWorkflow(template) });
     if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "Options of imputedCrossValidate must be an object.");
     const names = Object.keys(options).filter((key) => key.toLowerCase() === "imputer");
     if (names.length > 1) throw new PatworksError("INVALID_OPTION", "Give imputer once.");
