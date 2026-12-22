@@ -41,7 +41,8 @@ const check = (what, ok, detail = "") => {
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const rel = (a, b) => Math.abs(a - b) / Math.max(1e-300, Math.abs(b));
-const worst = (a, b, d = rel) => (a.length === b.length ? Array.from(a).reduce((m, v, i) => Math.max(m, Number.isNaN(v) && (b[i] === null || Number.isNaN(b[i])) ? 0 : (d(v, b[i]) >= 0 ? d(v, b[i]) : Infinity)), 0) : Infinity);
+// Infinity (a FAIL line, not a crash) when a route returns no such field.
+const worst = (a, b, d = rel) => (a && b && a.length === b.length ? Array.from(a).reduce((m, v, i) => Math.max(m, Number.isNaN(v) && (b[i] === null || Number.isNaN(b[i])) ? 0 : (d(v, b[i]) >= 0 ? d(v, b[i]) : Infinity)), 0) : Infinity);
 const abs = (a, b) => Math.abs(a - b);
 const sci = (v) => v.toExponential(1);
 const thrown = async (run) => {
@@ -293,6 +294,17 @@ console.log("every kind of pipeline x every option: honoured or refused");
     const viaSplits = rel(partition.score, full.score);
     check(`${name}: MAE, weights, mean-fold, a callback, ${sci(off)} (1e-12); the same through splits, ${sci(viaSplits)} (1e-9)`, off <= 1e-12 && viaSplits <= 1e-9 && custom.scoring === "custom" && custom.bestComponents == null, `${full.score} ${partition.score}`);
     check(`${name}: without those options, or "auto", the plain result`, strip(plain) === strip(again) && kept(plain, auto) && auto.score === plain.rmse && !("score" in plain));
+    // The partition as fold ids: every field of that result, to the bit, whatever the metric.
+    const asFolds = await pw.crossValidate(template, data, { foldIds: design.foldIds, sampleWeights: w, scoring: "mae", aggregation: "mean-fold" });
+    const asSplits = Object.fromEntries(Object.keys(asFolds).map((k) => [k, partition[k]]));
+    const pooled = design.splits.flatMap((s) => s.testIndices);
+    check(
+      `${name}: a partition as splits gives the result of its fold ids (scores, rmse, bestComponents, rmsecv), and the split predictions`,
+      strip(asSplits) === strip(asFolds) && rel(partition.rmse, wRmse) <= 1e-9 && (!plain.rmsecv || partition.scores?.length === plain.rmsecv.length) && partition.splitPredictions?.length === design.splits.length && same(partition.pooledSampleIndices, pooled) && same(Array.from(partition.pooledPredictions.values), pooled.map((i) => partition.predictions.values[i])),
+      Object.keys(asFolds).filter((k) => !same(asFolds[k], partition[k])).join(", "),
+    );
+    const none = await pw.crossValidate(template, data, { ...split5, weights: [] }).catch((error) => error);
+    check(`${name}: an empty weights list is none (PATworks' SampleWeights = [])`, !(none instanceof Error) && strip(none) === strip(plain), String(none?.message));
     const wrong = await refusals(template, data, [[{ scoring: "accuracy" }, "INVALID_OPTION"]]);
     check(`${name}: unknown names and bad values refused (${refused.length + 1})`, !wrong.length, wrong.join("; "));
   }
@@ -312,6 +324,25 @@ console.log("every kind of pipeline x every option: honoured or refused");
     check(`${name}: scoring "auto" is the plain result`, strip(plain) === strip(again));
     const wrong = await refusals(template, classed, [[{ scoring: "rmse" }, "INVALID_OPTION"]]);
     check(`${name}: unknown names and bad values refused (${refused.length + 1})`, !wrong.length, wrong.join("; "));
+  }
+  // A callback sees a split's rows in the split's own order (runCVFolds), weights with them.
+  const backwards = design.splits.map((s) => ({ trainIndices: s.trainIndices, testIndices: s.testIndices.slice().reverse() }));
+  const seen = [];
+  await pw.crossValidate(P(pls), cal, { splits: backwards, weights: w, scoring: (t, p, v) => (seen.push([Array.from(t), Array.from(v)]), 1) });
+  check("splits: a callback gets every split's rows in their own order", backwards.every((s, k) => same(seen[k], [s.testIndices.map((i) => cal.y[i]), s.testIndices.map((i) => w[i])])));
+  // An empty list is none in the searches too.
+  const two = [{ components: 1 }, { components: 2 }];
+  const make = (p) => P(pw.pls(p));
+  const empties = {
+    gridSearch: (o) => pw.gridSearch(make, two, cal, { ...split5, ...o }).then((r) => r.results),
+    randomSearch: (o) => pw.randomSearch(make, two, cal, { ...split5, numCandidates: 2, ...o }).then((r) => r.results),
+    nestedValidate: (o) => pw.nestedValidate((train, inner) => pw.gridSearch(make, two, train, inner), cal, { ...split5, ...o }).then((r) => [r.score, r.foldScores]),
+    plsPathSearch: (o) => pw.plsPathSearch([[]], [1, 2], cal, { ...split5, ...o }).then((r) => r.results),
+  };
+  for (const [name, run] of Object.entries(empties)) {
+    const want = await run({});
+    const got = await run({ weights: new Float64Array(0) }).catch((error) => error);
+    check(`${name}: an empty weights list is none`, same(got, want), String(got?.message));
   }
   // "auto" is what each classifier route scores by; a metric undefined at some counts leaves those out.
   const allSame = pw.datasets.withClasses(cal, (row) => (row.position < 3 ? "a" : "b"));

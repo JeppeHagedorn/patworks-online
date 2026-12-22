@@ -2617,9 +2617,15 @@ const isPipelineTemplate = (t) =>
  * and for models without a curve), and bestComponents is the best of
  * `scores` in the metric's direction (null when there is none: a function,
  * the slope). `rmse` and `rmsecv` stay the pooled RMSE, weighted when
- * weights are given; `rmsec` is of the plain fits, never weighted.
+ * weights are given; `rmsec` is of the plain fits, never weighted. Two
+ * exceptions: a classifier given a metric name alone keeps its route's own
+ * fields (no aggregation or pooledScore; `scores` for plsda() only, foldScores
+ * and meanScore for the others only), and `splits` that are not a
+ * partition return the split loop's result (crossValidateSplits: no
+ * `scores`, bestComponents or rmsecv; `rmse` for the pooled RMSE only).
  */
 export function crossValidate(...args) {
+  args = args.slice(0, 3);
   // A fitted pipeline, or { steps }: the template of its steps (as this
   // function has always read template.steps).
   const given = args[0];
@@ -2637,7 +2643,8 @@ export function crossValidate(...args) {
       return Promise.reject(error);
     }
   }
-  const run = async (template, dataset, options = {}) => {
+  // `folds`: the held-out rows of a `splits` partition, in its own order.
+  const run = async (template, dataset, options = {}, folds = null) => {
     if (!isPipelineTemplate(template)) {
       const conformal = template instanceof ConformalTemplate || template instanceof FittedConformal;
       throw new PatworksError(
@@ -2651,8 +2658,9 @@ export function crossValidate(...args) {
     // and weights are applied to whatever the route predicts (scoredCV).
     const o = crossValidateOptions(options);
     // Any makeSplits design (model-selection completions section).
-    if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (partition) => run(template, dataset, partition));
+    if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (partition, rows) => run(template, dataset, partition, rows));
     const scorer = cvScorer(template, dataset, o);
+    if (scorer) scorer.folds = folds;
     options = Object.fromEntries(SPLIT_KEYS.filter((key) => o[key] !== undefined).map((key) => [key, o[key]]));
     if (template instanceof ClassifierPipeline) {
       const isPlsda = template.steps[template.steps.length - 1].op === "plsda";
@@ -7543,9 +7551,12 @@ function frozenCopy(value) {
   return copy;
 }
 
-/** Row weights (PATworks' SampleWeights), checked as runCVFolds checks them. */
+/** An array or typed array of length 0 (MATLAB's []). */
+const isEmptyList = (v) => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === 0;
+
+/** Row weights (PATworks' SampleWeights; empty is none), checked as runCVFolds checks them. */
 function rowWeights(weights, rows, id = "patworks:modelSelection:InvalidWeights") {
-  if (weights === undefined || weights === null) return null;
+  if (weights === undefined || weights === null || isEmptyList(weights)) return null;
   if (typeof weights !== "object" || weights.length !== rows || !Array.from(weights).every((v) => typeof v === "number")) {
     throw workflowError(id, `weights must hold one number per row (${rows}).`);
   }
@@ -9000,12 +9011,12 @@ const CROSS_VALIDATE_NOT_PORTED = {
   njobs: "the folds run one after the other",
 };
 
-/** `weights` under either name (PATworks' SampleWeights), once; null is none. */
+/** `weights` under either name (PATworks' SampleWeights), once; null or an empty list is none. */
 function oneWeightsOption({ sampleWeights, ...o }) {
   if (sampleWeights !== undefined && o.weights !== undefined) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
   const weights = o.weights ?? sampleWeights ?? undefined;
   delete o.weights;
-  return weights === undefined ? o : { ...o, weights };
+  return weights === undefined || isEmptyList(weights) ? o : { ...o, weights };
 }
 
 /** crossValidate's options by their canonical names; unknown ones refused, whatever the route. */
@@ -9120,7 +9131,7 @@ async function scoreCurve(curve, folds, scorer) {
  */
 async function scoredCV(result, dataset, scorer, curve = null) {
   if (!scorer) return result;
-  const folds = heldOutRows(result.foldIds);
+  const folds = scorer.folds ?? heldOutRows(result.foldIds);
   const plain = scorer.metric === "rmse" && scorer.aggregation === "pooled" && !scorer.weights;
   const scored = await scorer.all(result.predictions.values, folds);
   if (plain) scored.score = scored.pooledScore = result.rmse;
@@ -9142,7 +9153,7 @@ async function scoredCV(result, dataset, scorer, curve = null) {
 
 /** scoredCV for a classifier route: from its out-of-fold labels (plsda(): of every count), every metric weighted. */
 async function scoredClassCV(result, dataset, scorer) {
-  const folds = heldOutRows(result.foldIds);
+  const folds = scorer.folds ?? heldOutRows(result.foldIds);
   const scored = await scorer.all(result.predictions.labels, folds);
   const weighted = (labels, metric) => nativeScore(dataset.classes, labels, metric, scorer.weights);
   if (!result.outOfFold) {
@@ -9161,12 +9172,13 @@ async function scoredClassCV(result, dataset, scorer) {
 /**
  * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
  * testIndices }): a partition (every row tested once, trained on all others)
- * runs as { foldIds }; any other design (holdout, repeats, time windows,
- * partial) refits the template on each split's training rows and predicts
- * its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
+ * runs as { foldIds }, with the split and pooled predictions added when a
+ * regression is given a scoring option; any other design (holdout, repeats,
+ * time windows, partial) refits the template on each split's training rows
+ * and predicts its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
  * over all held-out appearances in split order, and per split), the split
  * predictions, the pooled predictions with their rows, testCounts and
- * isPartition; `predictions` (one per row) only for a partition.
+ * isPartition.
  */
 async function crossValidateSplits(template, dataset, o, runPartition) {
   for (const key of SPLIT_KEYS) {
@@ -9179,16 +9191,15 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
   refuseFittedModelSteps(template, "crossValidate()");
   // cls() / pacls() pipelines predict one value per row: regression templates here.
   const classifier = template instanceof ClassifierPipeline;
-  // runCVFolds scores every design with Scoring, Aggregation and SampleWeights:
-  // a regression partition given another metric, a callback, "mean-fold" or
-  // weights runs through the split loop below; pooled RMSE (scoring "rmse" or
-  // "auto") is crossValidate's own rmse, so that partition keeps the plain
-  // result, and a classifier's partition its route's.
-  const { splits: _, ...rest } = o;
-  const plainRmse = (o.scoring === undefined || (typeof o.scoring === "string" && /^(rmse|auto)$/i.test(o.scoring))) && (o.aggregation === undefined || /^(auto|pooled)$/.test(o.aggregation)) && o.weights === undefined;
-  if (design.foldIds && (classifier || plainRmse)) {
-    const out = await runPartition({ ...rest, foldIds: design.foldIds });
-    return { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
+  if (design.foldIds) {
+    const { splits: _, ...rest } = o;
+    const rows = design.splits.map((split) => split.testIndices);
+    const out = await runPartition({ ...rest, foldIds: design.foldIds }, rows);
+    const result = { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
+    if (classifier || out.score === undefined) return result;
+    const held = (list) => new Predictions(list.map((i) => dataset.ids[i]), Float64Array.from(list, (i) => out.predictions.values[i]), dataset.responseName, dataset.responseUnit);
+    const order = rows.flat();
+    return { ...result, numSplits: rows.length, splitPredictions: rows.map(held), pooledPredictions: held(order), pooledSampleIndices: order };
   }
   if (classifier) {
     throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, cls, pacls, ensembles); give a partition, or { foldIds }.");
@@ -9233,10 +9244,10 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     splits: frozenCopy(design.splits),
     testCounts: design.testCounts,
     isPartition: design.isPartition,
-    foldIds: design.foldIds,
+    foldIds: null,
     ...scores,
     rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
-    predictions: design.foldIds ? new Predictions(dataset.ids, pooledRows.reduce((out, i, k) => ((out[i] = pooledValues[k]), out), new Float64Array(dataset.rows)), dataset.responseName, dataset.responseUnit) : null,
+    predictions: null,
     splitPredictions,
     pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
     pooledSampleIndices: pooledRows,
