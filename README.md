@@ -5778,6 +5778,7 @@ node tools/check_regressors.mjs
 node tools/check_augment.mjs
 node tools/check_scalers.mjs
 node tools/check_grid.mjs
+node tools/check_contract.mjs
 ```
 
 ```bash
@@ -5808,6 +5809,13 @@ node tools/check_glucose.mjs
   through the public API against PATworks' test cases and the independent
   NumPy/SciPy reference, then `augment()` on beer and timings at the
   glucose study's size.
+- `tools/check_contract.mjs` runs every pipeline step before every model on
+  every route of the public API (about 15,000 cells, on small synthetic
+  spectra): where `crossValidate` runs, it equals refitting the pipeline by
+  hand on every fold, bit for bit; and each cell gives the result, or the
+  refusal, recorded in `tools/fixtures/contract_golden.json`. A change that
+  means to alter cells records them with `--write`, which prints each one;
+  `--pairs` tries every pair of steps, `--time` prints timings on beer.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are
@@ -7300,6 +7308,11 @@ identifiers. Indices and fold numbers are 0-based.
   principles with Python's standard library, with the NIPALS PLS2
   predictions `LatentGeometryTest` defines evaluated in NumPy; read by
   `tools/check_grid.mjs`.
+- `tools/fixtures/contract_data.json` holds the synthetic spectra of
+  `tools/check_contract.mjs` as numbers, and
+  `tools/fixtures/contract_golden.json` what every cell gave when it was last
+  recorded (`node tools/check_contract.mjs --write`): a hash of the numbers,
+  or the refusal. It guards rewrites of the pipeline code, not correctness.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged.
 
