@@ -8026,10 +8026,8 @@ function chainPredictions(template, dataset, plan, y) {
   const last = template.steps[template.steps.length - 1];
   const steps = template.steps.slice(0, -1);
   const components = last.components ?? 1;
-  const groupCodes = selectorGroupCodes(steps, dataset) ?? prepGroupCodes(steps, dataset);
-  const out = xengine().crossValidateChainGrouped(
-    engineSteps(steps), MODELS[last.op].engine, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis),
-    groupCodes, new Float64Array(0), new Uint32Array(0), plan.foldIds, components, last.fitIntercept ?? true, last.scale,
+  const out = chainCrossValidation(dataset, steps)(
+    null, MODELS[last.op].engine, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, components, last.fitIntercept ?? true, last.scale,
   );
   try {
     if (out.maxComponents < components) {
@@ -8102,34 +8100,18 @@ export function gridSearch(...args) {
     for (let k = 0; k < total; k++) {
       try {
         const template = await factory(plainCopy(grid[k]));
-        if (!(template instanceof Pipeline) && !isRefitTemplate(template)) {
-          throw new PatworksError("INVALID_ESTIMATOR", `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${describeWorkflow(template)}.`);
-        }
+        const how = resolvePlan(isPipelineTemplate(template) ? template : null, "gridSearch", { k, got: describeWorkflow(template) });
         const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
         // predictorMatrix: gaps only for a candidate that fits with missing values.
-        if (gapped && !(template instanceof Pipeline && isImputerStep(pre[0]))) throw missingPredictors(dataset);
-        // pls(), pcr() and mlr() pipelines with orthogonal filters take this
-        // route too (the chain route below would take the filters as
-        // selectors): as crossValidate, the filters are fitted on every
-        // training fold, with its nuisance matrices and groups.
-        if (isRefitTemplate(template) || pre.some(isOrthogonalStep)) {
-          // Refitted per fold through template.fit: selectors, filters and
-          // smoothers are fitted on each training fold with its groups and
-          // nuisance matrices.
-          templates[k] = template;
-          refitted.push(k);
-          continue;
-        }
+        if (gapped && !how.missing) throw missingPredictors(dataset);
+        // Plain steps share their work between the candidates; a chain with
+        // steps refitted in every fold runs alone, and so does a template
+        // the engine's loops do not take (another model, an orthogonal
+        // filter, an ensemble), refitted through template.fit.
+        if (how.loop === "engine-plain") specs.push(candidateSpec(template));
         templates[k] = template;
-        // Templates with selector steps run the chain cross-validation, which
-        // refits every selector on each training fold.
-        if (hasSelectorSteps(pre)) {
-          chained.push(k);
-        } else {
-          specs.push(candidateSpec(template));
-          built.push(k);
-        }
+        ({ "engine-plain": built, "engine-chain": chained, refit: refitted })[how.loop].push(k);
       } catch (error) {
         outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
       }
@@ -20250,11 +20232,6 @@ function refuseFittedModelSteps(template, where, code = "CV_FAILED") {
       { id: "patworks:modelSelection:FittedTemplate" },
     );
   }
-}
-
-/** The rows' group codes for a chain with GroupCenter (groupCodes), else none: what the searches' chain cross-validation passes. */
-function prepGroupCodes(steps, dataset) {
-  return hasPrepChainSteps(steps) ? groupCodes(dataset) : new Uint32Array(0);
 }
 
 /** Keep on a fitted chain the dataset's groups in the order of their codes (groupCodes), to code new rows' groups alike. */
