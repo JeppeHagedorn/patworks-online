@@ -48,7 +48,12 @@ to `main` that touches the page, the crates, the tools or the examples, runs
 the native tests, `check_wasm`, the example and `check_page` on that build,
 and only then publishes it; pull requests run the same checks without
 publishing. A separate job runs the glucose check on the same build, with the
-data from the public PATworks repository. `tools/build.sh` maps machine paths
+data from the public PATworks repository. Another runs the core of the page
+(start, beer numbers, save and open, blind mode, layout at 768 and 1024 px)
+in Playwright's WebKit. It is new and has not been seen to run, so publishing
+does not wait for it (a failure marks the run red, and a later push waits up
+to 10 minutes for the job to end); and WebKit on a Linux runner is not Safari on an iPad,
+so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
 out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
 warns when it does not. A link can set the analysis:
@@ -3424,7 +3429,7 @@ blind-mode or curation logs.
 
 The worker keeps the last few files read and the last two calibrations
 fitted (older models are freed), and frees every chart and monitor when a
-job ends or fails. The view is in the offline copy (protocol 6), registers
+job ends or fails. The view is in the offline copy (since protocol 7), registers
 the service worker itself, and works offline after one visit. The Kalman
 filter and the alignment of offline samples to scans are not in the view
 (their inputs are process tables rather than spectra); they stay in the
@@ -6027,6 +6032,12 @@ node tools/check_wasm.mjs
 ```
 
 ```bash
+node tools/check_offline.mjs
+NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
+NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
+```
+
+```bash
 NODE_PATH=$(npm root -g) node tools/check_page.mjs
 ```
 
@@ -6103,7 +6114,7 @@ node tools/check_glucose.mjs
   refused.
 - `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
   and class of PATworks has one row and every row names one that exists, no
-  line of a table is one it cannot read, its Summary line counts the table's
+  line of a table is one it cannot read or hides a name in parentheses, its Summary line counts the table's
   statuses, every row that is not ported has a note, no row is planned
   without a wave, a ported row can be found in the API or on the page,
   every `pw.` name in a note is an export of `web/patworks.js` and every
@@ -6133,6 +6144,28 @@ node tools/check_glucose.mjs
   of the readers) and compares every value, block choice, timestamp,
   coordinate and sample column and every error code; then the limits, every
   truncated prefix of several files and thousands of mutated copies.
+- `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
+  `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
+  and style sheets name, and to the list recorded for its `PROTOCOL` in
+  `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
+  them fails by name. A name is found in any quotes, but one put
+  together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
+- `tools/check_page_core.mjs` checks the core of the page in a few seconds:
+  start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
+  mode, and at 768 and 1024 px that nothing scrolls sideways and no number
+  field cuts off its value (also with large values, and with the text at
+  twice its size). `--browser=webkit` or `--browser=firefox` (or
+  `PAGE_BROWSER`) runs it in another of Playwright's browsers;
+  `check_page`, `check_monitor_page`, `check_recipes` and
+  `check_saved_analyses` take the same choice, but have been run in Chromium
+  only.
+- `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
+  `tools/fixtures/saved` (39 files of versions 1 to 4, blind and not, each
+  written by the page of the commit that its `index.json` names) and finds
+  every saved number again within 1e-9. A page that cannot open one of them
+  is at fault, not the file: the files are never rewritten or removed (their
+  SHA-256 are checked, and the size and a checksum of the whole set). A new name in `requires` needs its files, blind and not blind,
+  added with `tools/make_saved_analyses.mjs`.
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
@@ -7697,6 +7730,9 @@ identifiers. Indices and fold numbers are 0-based.
   `export_reference.json` beside it is written by
   `tools/make_export_reference.py` (NumPy, SciPy, from the definitions).
   Both are read by `tools/check_export.mjs`.
+- `tools/fixtures/saved` holds saved analyses written by earlier pages from
+  beer and from `made-up.csv`, spectra made by a fixed-seed generator
+  (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.
 - `tools/fixtures/contract_data.json` holds the synthetic spectra of
   `tools/check_contract.mjs` as numbers, and
   `tools/fixtures/contract_golden.json` what every cell gave when it was last

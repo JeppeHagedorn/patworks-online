@@ -15,8 +15,9 @@ import { readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { launchBrowser } from "./page_browser.mjs";
 
-const { chromium, devices } = createRequire(import.meta.url)("playwright");
+const { devices } = createRequire(import.meta.url)("playwright");
 const root = fileURLToPath(new URL("..", import.meta.url));
 const web = join(root, "web");
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png", ".webmanifest": "application/manifest+json" };
@@ -42,7 +43,7 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
 let failures = 0;
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 try {
   if (recipes.length === 0) throw new Error("no recipes found in docs/SCRIPT_RECIPES.md");
   for (const recipe of recipes) {

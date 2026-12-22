@@ -8,7 +8,8 @@
 // the screen, the view works offline after one visit, the layout fits an
 // iPad in both orientations with 44 px targets, and nothing but the page's
 // own files is requested. Every sequence is made here from the repository's
-// beer study. Needs Playwright with Chromium (not a project dependency):
+// beer study. Needs Playwright with Chromium (not a project dependency;
+// --browser=webkit is accepted but has not been tried, see page_browser.mjs):
 //
 //   NODE_PATH=$(npm root -g) node tools/check_monitor_page.mjs
 
@@ -22,9 +23,10 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { splitCsv } from "../web/csv.js";
+import { browserName, launchBrowser } from "./page_browser.mjs";
 
 const require = createRequire(import.meta.url);
-const { chromium, devices } = require("playwright");
+const { devices } = require("playwright");
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const web = join(root, "web");
@@ -136,7 +138,24 @@ const scratch = mkdtempSync(join(tmpdir(), "patworks-monitor-"));
 
 // ------------------------------------------------------------- browser
 
-const browser = await chromium.launch();
+const browser = await launchBrowser();
+/** How many chart results with residuals a page still holds anywhere, after a garbage collection; null where the browser cannot say (Chromium's debugger can). */
+async function chartResultsHeld(tab) {
+  if (browserName !== "chromium") return null;
+  const cdp = await tab.context().newCDPSession(tab);
+  try {
+    const { result: proto } = await cdp.send("Runtime.evaluate", { expression: "Object.prototype" });
+    const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: proto.objectId });
+    const { result } = await cdp.send("Runtime.callFunctionOn", {
+      objectId: objects.objectId,
+      functionDeclaration: "function () { return this.filter((o) => Object.hasOwn(o, 'studies') && Object.hasOwn(o, 'residuals') && o.residuals?.length > 0).length; }",
+      returnByValue: true,
+    });
+    return result.value;
+  } finally {
+    await cdp.detach();
+  }
+}
 const errors = [];
 const foreign = [];
 const watch = (page, label) => {
@@ -1359,6 +1378,16 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   }));
   await openSlips();
   const slipsBefore = await slipTexts();
+  // A copy of the test rows under another name, charted while nothing is blind.
+  const fifth = await both.newPage();
+  watch(fifth, "blind monitor, a charted copy");
+  await fifth.goto(`${origin}/monitor.html`);
+  await ready(fifth);
+  await openSeq("new-beers.csv", plain, fifth);
+  await chartIt(fifth);
+  const seqSays = (tab) => tab.evaluate(() => [/ Blind: the references are hidden/.test(document.getElementById("seq-source").textContent), /are charted/.test(document.getElementById("seq-source").textContent), document.getElementById("seq-blind-note").textContent !== "", document.getElementById("seq-blind").disabled]);
+  const copyBefore = [await seqSays(fifth), await fifth.evaluate(() => window.patworksMonitor.chart?.withReferences)];
+  const heldBefore = await chartResultsHeld(fifth);
   // A replay in progress, timed by the same column.
   await fourth.setInputFiles("#blend-files", csvFile("copy.csv", testBlend));
   await idle(fourth);
@@ -1375,6 +1404,11 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   check("blind: ... and a chart ordered by, and a blend timed by, a value column that holds them", [before[0].orderX.length, before[1].times, (await thirdOut()).slice(0, 2), await visible(third, ["chart-result", "blend-result"])], [20, [...test.y], [null, null], [false, false]]);
   check("blind: ... and a calibration fitted to beer's test spectra, and a replay timed by them", [fittedBefore, await fourth.evaluate(() => [window.patworksMonitor.calibration, window.patworksMonitor.runners.blend.busy]), await visible(fourth, ["blend-result"]), /may hold references/.test(await fourth.textContent("#blend-status")), /keeps blind now/.test(await fourth.textContent("#cal-text"))], [20, [null, false], [false], true, true]);
   await fourth.close();
+  await fifth.waitForFunction(() => window.patworksMonitor.chart === null, null, { timeout: 10000 }).catch(() => {});
+  check("blind: ... and a charted copy of the test rows: its sequence line and the box's note change with it", [copyBefore, await seqSays(fifth), await fifth.evaluate(() => window.patworksMonitor.chart)], [[[false, true, false, false], true], [true, false, true, true], null]);
+  if (heldBefore === null) console.log(`skip blind: no chart result stays in memory (${browserName} does not let a check look through a page's objects)`);
+  else check("blind: ... and no chart result with their residuals stays in the page's memory", [heldBefore > 0, await chartResultsHeld(fifth)], [true, 0]);
+  await fifth.close();
   const slipsAfter = await slipTexts();
   await openSlips();
   check("blind: an error in any card quotes a table's cell only while nothing is hidden: it goes at once, and is not written again", [slipsBefore, slipsAfter, await slipTexts()], [Array(4).fill([true, true]), Array(4).fill([true, false]), Array(4).fill([true, false])]);
@@ -1392,8 +1426,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await chartIt(mon);
   check("blind: beer's test spectra opened from another file are recognised by their values", [(await monOut()).hiddenBy, (await monOut()).studies.includes("beer"), closed.studies], ["workbench", true, ["beer"]]);
   check("blind: no reference, residual or statistic there either", await leaks(mon), []);
-  const seqSays = () => mon.evaluate(() => [/ Blind: the references are hidden/.test(document.getElementById("seq-source").textContent), /are charted/.test(document.getElementById("seq-source").textContent), document.getElementById("seq-blind-note").textContent !== "", document.getElementById("seq-blind").disabled]);
-  check("blind: ... and the sequence's line and the box's note say so, as the result does", await seqSays(), [true, false, true, true]);
+  check("blind: ... and the sequence's line and the box's note say so, as the result does", await seqSays(mon), [true, false, true, true]);
   // Nor may they be the calibration: its range and residuals would be the hidden references.
   await mon.selectOption("#cal-source", "spectra");
   await act(mon, () => mon.setInputFiles("#cal-files", csvFile("as-calibration.csv", csvOf([refs], [...test.ids.keys()]))));
@@ -1428,7 +1461,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await openSeq("elsewhere.csv", moved, mon);
   await chartIt(mon);
   check("blind: other spectra are charted with their references", [(await monOut()).blind, (await monOut()).withReferences], [false, true]);
-  check("blind: ... and their line says they are charted, with the box free", await seqSays(), [false, true, false, false]);
+  check("blind: ... and their line says they are charted, with the box free", await seqSays(mon), [false, true, false, false]);
   await wb.locator("#reveal").click();
   await settled();
   await mon.waitForTimeout(200);

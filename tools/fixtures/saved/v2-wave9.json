@@ -1,0 +1,203 @@
+{
+ "schema": "patworks.analysis",
+ "version": 2,
+ "savedAt": "2026-12-22T22:21:59.032Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "675ead682a3d"
+ },
+ "study": {
+  "name": "beer",
+  "sha256": "a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f"
+ },
+ "settings": {
+  "preprocess": "snv",
+  "model": "pls",
+  "from": 400,
+  "to": 2250,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 4,
+  "numComponents": 4,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [
+   {
+    "id": "C7",
+    "reason": "made up: a spilled cuvette",
+    "at": "2026-12-22T22:21:58.911Z"
+   }
+  ],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 400–2250 nm, venetian blinds cross-validation.\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = (await pw.datasets.load(\"beer\")).window(400, 2250);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 4 latent variables, chosen by hand.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": false,
+  "revealed": false,
+  "audit": false,
+  "exposures": []
+ },
+ "curation": {
+  "log": [
+   {
+    "at": "2026-12-22T22:21:58.911Z",
+    "action": "excluded",
+    "reason": "made up: a spilled cuvette",
+    "testSeen": true,
+    "id": "C7",
+    "seq": 1797978118911,
+    "mac": "2d1b00bf6f44c714ee85d70354116f7aaca102d5d3b2fc4ede43ecd4744ff944"
+   }
+  ]
+ },
+ "results": {
+  "rmsecv": 0.9830003848543246,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3
+  ],
+  "outOfFoldPredictions": [
+   6.777466428909954,
+   7.077976189614163,
+   7.920421207749357,
+   9.177727388970006,
+   9.385077389221474,
+   10.442938987080439,
+   10.247929772258777,
+   10.41945779278259,
+   10.491800341077838,
+   11.371540655937904,
+   10.422859514100017,
+   10.247390638397617,
+   10.804881668143123,
+   10.694974701206553,
+   10.615588112282412,
+   10.58693133551724,
+   11.049662203635606,
+   10.830667448907322,
+   11.198392653371101,
+   12.330582529382491,
+   10.919813239611655,
+   10.945020143324843,
+   10.529324467385676,
+   11.342836263160574,
+   11.322086814499146,
+   11.365103389272711,
+   11.479654054486023,
+   11.826383894785915,
+   11.618473270218665,
+   10.600400889859475,
+   8.313482626940596,
+   12.429842140363878,
+   12.1531396327808,
+   13.508846896616932,
+   12.474293188214563,
+   13.486089928171372,
+   14.367298526553434,
+   14.706726728165401,
+   17.77605024503516
+  ],
+  "excludedIds": [
+   "C7"
+  ],
+  "excludedPredictions": [
+   9.092414541364848
+  ],
+  "testPredictions": [
+   6.2977436509471625,
+   9.176574964559418,
+   9.976086221204342,
+   10.730250794257202,
+   9.666806469933984,
+   9.750650677900788,
+   10.969153098910217,
+   10.287243452946413,
+   10.70568691229916,
+   10.716470445839208,
+   10.891054023536082,
+   11.291081730345192,
+   10.884486097640401,
+   10.973794910590765,
+   11.50331776274228,
+   11.430238979549495,
+   12.373777140288219,
+   12.994980418942253,
+   14.704532764602023,
+   15.38037157720872
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 39,
+    "rmse": 0.1343565912102744,
+    "bias": -1.047595059133481e-15,
+    "sep": 0.13611296106583357,
+    "r2": 0.9969555451314256,
+    "referenceSD": 2.4668611858104463,
+    "rpd": 18.360552047273156
+   },
+   "crossValidation": {
+    "n": 39,
+    "rmse": 0.9830003848543246,
+    "bias": -0.03515040517967172,
+    "sep": 0.9952137302839812,
+    "r2": 0.8370332657463948,
+    "referenceSD": 2.4668611858104463,
+    "rpd": 2.509522095635824
+   },
+   "test": {
+    "n": 20,
+    "rmse": 0.7913282151583886,
+    "bias": -0.03628488028783368,
+    "sep": 0.811031670202743,
+    "r2": 0.8948714981344522,
+    "referenceSD": 2.5040016490546626,
+    "rpd": 3.1643022466391817
+   }
+  },
+  "rmsep": 0.7913282151583886,
+  "biasTest": -0.03628488028783368,
+  "r2Test": 0.8948714981344522
+ }
+}

@@ -10,8 +10,9 @@
 .mon-sub { font-size: 13px; font-weight: 600; margin: 8px 0 0; }
 .mon-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .mon-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
-.mon-card select, .mon-card input[type="number"], .mon-card button, .mon-card label.button { height: 44px; min-width: 44px; }
-.mon-card input[type="number"] { width: 92px; }
+.mon-card select, .mon-card input[type="number"], .mon-card button, .mon-card label.button { height: 44px; }
+.mon-card select, .mon-card button, .mon-card label.button { min-width: 44px; }
+.mon-card input[type="number"] { --digits: 7; }
 .mon-card label.button { font-size: 14px; }
 .mon-check { min-height: 44px; }
 .mon-check input { width: 22px; height: 22px; }
@@ -50,5 +51,6 @@
 .code-status, .hint { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .mon-controls { gap: 6px 10px; }
-  .mon-card input[type="number"] { width: 80px; }
+  .mon-card input[type="number"] { --digits: 5; }
 }
+@supports not (field-sizing: content) { .mon-card input[type="number"] { --digits: 10; } } /* (see style.css) */

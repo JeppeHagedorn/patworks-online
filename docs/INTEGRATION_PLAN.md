@@ -270,7 +270,7 @@ If sealed spectra are opened again in Predict or Monitor, their references stay 
 - **The seal comes before missing references reach the page,** so "hidden" and "not measured" are never confused.
 - **Good places to stop:** after wave 10 (honest validation), after wave 12 (a sound workspace), or after wave 15 (everything in one place).
 
-A page step is finished when its generated code matches the screen exactly, old files still open, and its tests pass at 1024 × 768 and 768 × 1024 in Chromium and WebKit. Today the tests run in Chromium only, so WebKit starts with B0. WebKit on a server is still not Safari on your iPad.
+A page step is finished when its generated code matches the screen exactly, old files still open, and its tests pass at 1024 × 768 and 768 × 1024 in Chromium and WebKit. The tests run in Chromium; since B0 a separate job runs the core of the page in WebKit, but it has not been seen to run yet, so publishing does not wait for it. WebKit on a server is still not Safari on your iPad.
 
 ## 7. Decisions for you
 

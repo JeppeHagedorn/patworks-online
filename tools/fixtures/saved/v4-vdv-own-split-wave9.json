@@ -1,0 +1,239 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "later-preprocessing",
+  "split",
+  "van-der-voet"
+ ],
+ "savedAt": "2026-12-22T22:22:23.094Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "675ead682a3d"
+ },
+ "study": {
+  "name": "made-up.csv",
+  "sha256": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa"
+ },
+ "split": {
+  "method": "duplex",
+  "space": "scores",
+  "count": 24,
+  "testIds": [
+   "M4",
+   "M5",
+   "M8",
+   "M11",
+   "M14",
+   "M17",
+   "M18",
+   "M25"
+  ],
+  "notCandidates": [],
+  "scale": false,
+  "preprocess": "snv",
+  "from": 1100,
+  "to": 1490,
+  "ranges": null,
+  "components": 5,
+  "solver": "auto",
+  "chosenIn": "page",
+  "key": "csv-8a5ff60692a71a01~split-01c7b8b43d717529",
+  "appliedAt": "2026-12-22T22:22:22.863Z",
+  "afterTestResultsSeen": true,
+  "chosenAgain": false,
+  "previewed": 1
+ },
+ "settings": {
+  "preprocess": "snv>whittaker(1e3)",
+  "model": "pls",
+  "from": 1100,
+  "to": 1490,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": "vandervoet",
+  "numComponents": 3,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 1100–1490, venetian blinds cross-validation.\n// Needs made-up.csv attached (Attach files…; Open spectra… attaches it).\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst file = pw.datasets.fromCSV(files[\"made-up.csv\"]);\n// The calibration/test split chosen in this page, not the file's roles: DUPLEX on 5 PCA scores (auto solver) of the spectra as the model saw them (SNV, 1100–1490), 8 test of 32 candidates.\n// selectSamples measures distances between spectra (or their PCA scores) only; the reference values play no part.\nconst testIds = [\"M4\",\"M5\",\"M8\",\"M11\",\"M14\",\"M17\",\"M18\",\"M25\"];\nconst split = await pw.selectSamples(file.window(1100, 1490), { count: 24, method: \"duplex\", steps: [pw.snv()], on: \"scores\", components: 5, solver: \"auto\" });\nif (JSON.stringify(split.testIds) !== JSON.stringify(testIds)) throw new Error(\"selectSamples gives another split than the one chosen in the page.\");\nconst data = file.assignRoles({ ids: file.ids.filter((id) => !testIds.includes(id)), testIds }).window(1100, 1490);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 5 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 5, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": false,
+  "revealed": false,
+  "audit": true,
+  "exposures": [
+   {
+    "at": "2026-12-22T22:22:22.863Z",
+    "how": "split changed after test results were seen",
+    "model": "DUPLEX on 5 PCA scores (auto solver) of the spectra as the model saw them (SNV, 1100–1490), 8 test of 32 candidates, replacing the file's roles (24 calibration, 8 test)",
+    "key": "split|01c7b8b43d717529|applied",
+    "seq": 1797978142879,
+    "mac": "9e2406508f32d83f58519ee524687fa5f8f5f5eeff17dca98b87750f3537692f"
+   },
+   {
+    "at": "2026-12-22T22:22:22.889Z",
+    "how": "seen without locking",
+    "model": "SNV, 1100–1490, 5 LV, venetian blinds (5 folds), DUPLEX split (8 test)",
+    "key": "snv|1100|1490|venetian|5||5|s:01c7b8b43d717529",
+    "seq": 1797978142889,
+    "mac": "8494bde7daa9518f94bb6b37b6666aec34e18d4850d1ede06d3e55e931c7aa3e"
+   },
+   {
+    "at": "2026-12-22T22:22:22.936Z",
+    "how": "seen without locking",
+    "model": "SNV, smoothing (Whittaker λ 10³), 1100–1490, 4 LV, venetian blinds (5 folds), DUPLEX split (8 test)",
+    "key": "snv>whittaker(1e3)|1100|1490|venetian|5||4|s:01c7b8b43d717529",
+    "seq": 1797978142936,
+    "mac": "c6fe348506527dc8ff822126776c3479049f942375e6d7cbb6539366e0a3fe5f"
+   },
+   {
+    "at": "2026-12-22T22:22:23.038Z",
+    "how": "seen without locking",
+    "model": "SNV, smoothing (Whittaker λ 10³), 1100–1490, 3 LV, venetian blinds (5 folds), DUPLEX split (8 test)",
+    "key": "snv>whittaker(1e3)|1100|1490|venetian|5||3|s:01c7b8b43d717529",
+    "seq": 1797978143038,
+    "mac": "d98d2d14148c89a83845220d9b131a501068abca8cd1064721cb5d764bcffc01"
+   }
+  ]
+ },
+ "curation": {
+  "log": [
+   {
+    "at": "2026-12-22T22:22:22.863Z",
+    "action": "split applied",
+    "reason": "",
+    "testSeen": true,
+    "split": {
+     "method": "duplex",
+     "space": "scores",
+     "count": 24,
+     "testIds": [
+      "M4",
+      "M5",
+      "M8",
+      "M11",
+      "M14",
+      "M17",
+      "M18",
+      "M25"
+     ],
+     "notCandidates": [],
+     "scale": false,
+     "preprocess": "snv",
+     "from": 1100,
+     "to": 1490,
+     "ranges": null,
+     "components": 5,
+     "solver": "auto"
+    },
+    "previewed": 1,
+    "seq": 1797978142878,
+    "mac": "1ad95c57977def4c251d9303fd6688bf1e764133390e777359edf63b50224f6a"
+   }
+  ]
+ },
+ "results": {
+  "rmsecv": 0.05742012905387263,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3
+  ],
+  "outOfFoldPredictions": [
+   6.470024004085411,
+   5.009924851331046,
+   13.889300489927969,
+   7.277482001142854,
+   14.90380365185808,
+   12.069636569311175,
+   15.058052197511556,
+   10.852233358417957,
+   7.620430969705404,
+   12.030956938931908,
+   13.098948947634323,
+   8.025345710981101,
+   7.8316767613363085,
+   7.328363468243265,
+   12.931586535093203,
+   14.568963832294724,
+   10.54672746663449,
+   10.384225633466627,
+   9.568241910556708,
+   7.0411360499464,
+   9.316077881104452,
+   14.03266870311553,
+   14.893731817975958,
+   6.221912583241255
+  ],
+  "testPredictions": [
+   7.689080804888561,
+   10.368958311090784,
+   5.6191269259951815,
+   7.8783411092541185,
+   12.911000583663846,
+   14.340901759953532,
+   10.842510216943063,
+   12.717757876018975
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 24,
+    "rmse": 0.042391823522569,
+    "bias": 2.8495724298712353e-15,
+    "sep": 0.04330357994923104,
+    "r2": 0.999819121915005,
+    "referenceSD": 3.219814306239829,
+    "rpd": 75.95366367114713
+   },
+   "crossValidation": {
+    "n": 24,
+    "rmse": 0.05742012905387263,
+    "bias": 0.00672718057698755,
+    "sep": 0.05825117662150016,
+    "r2": 0.99966814368774,
+    "referenceSD": 3.219814306239829,
+    "rpd": 56.07466160897931
+   },
+   "test": {
+    "n": 8,
+    "rmse": 0.07291868612453817,
+    "bias": -0.00654030152399232,
+    "sep": 0.07763915979602914,
+    "r2": 0.9993509569878151,
+    "referenceSD": 3.0598354297482824,
+    "rpd": 41.962295158779675
+   }
+  },
+  "rmsep": 0.07291868612453817,
+  "biasTest": -0.00654030152399232,
+  "r2Test": 0.9993509569878151
+ }
+}
