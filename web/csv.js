@@ -251,9 +251,19 @@ const isCounter = (values) => values.length > 2 && values.every((v, i) => v === 
 
 function readRows(rows, delimiter, options) {
   const header = rows[0].cells.map((h) => h.trim());
+  // Columns named in { ignore } are left out before anything is decided, whatever they hold.
+  const ignore = options.ignore ?? [];
+  if (!Array.isArray(ignore) || ignore.some((name) => typeof name !== "string")) throw new CsvError("INVALID_OPTION", "ignore must be a list of column headers.");
+  const absent = ignore.find((name) => !header.some((h) => h === name && !looksNumeric(h)));
+  if (absent !== undefined) throw new CsvError("UNKNOWN_COLUMN", `No column beside the spectrum is called "${absent}".`);
   const axisColumns = [];
   const otherColumns = [];
-  header.forEach((h, j) => (looksNumeric(h) ? axisColumns : otherColumns).push(j));
+  let ignored = 0;
+  header.forEach((h, j) => {
+    if (looksNumeric(h)) axisColumns.push(j);
+    else if (ignore.includes(h)) ignored++;
+    else otherColumns.push(j);
+  });
   if (axisColumns.length < 2) {
     throw new CsvError("NO_AXIS", "At least two columns must have numbers as headers (the wavelengths or wavenumbers). For one spectrum per column, use { layout: \"columns\" }.");
   }
@@ -412,12 +422,13 @@ function readRows(rows, delimiter, options) {
     groupName: groupColumn !== undefined ? header[groupColumn] : null,
     ...classFields(body, classColumn, header, responseColumn !== undefined),
     sourceRows,
-    source: { file: options.name ?? null, layout: "rows", delimiter, decimalMark: mark, ignoredColumns: unnamed.length },
+    source: { file: options.name ?? null, layout: "rows", delimiter, decimalMark: mark, ignoredColumns: unnamed.length + ignored },
   };
 }
 
 function readColumns(rows, delimiter, options) {
   if (options.classes !== undefined) throw new CsvError("INVALID_OPTION", 'With { layout: "columns" } there is no class column: each column is one spectrum. Set the classes with pw.datasets.withClasses.');
+  if (options.ignore !== undefined) throw new CsvError("INVALID_OPTION", 'With { layout: "columns" } each column is one spectrum: there is no column to ignore.');
   const header = rows[0].cells.map((h) => h.trim());
   if (header.length < 2) throw new CsvError("INVALID_CSV", "With one spectrum per column, there must be an axis column and at least one spectrum column.");
   const body = rows.slice(1);
@@ -466,7 +477,7 @@ function readColumns(rows, delimiter, options) {
 /**
  * Parse spectra from CSV text into the fields of a patworks.js Dataset.
  * options: { layout: "rows" | "columns", delimiter, response, classes,
- *            name, axisName, axisUnit }
+ *            ignore (headers of columns not to read), name, axisName, axisUnit }
  */
 export function readSpectraCsv(text, options = {}) {
   const delimiter = options.delimiter ?? detectDelimiter(text);
@@ -481,6 +492,92 @@ export function readSpectraCsv(text, options = {}) {
     axisUnit: options.axisUnit ?? "",
     ...fields,
   };
+}
+
+// The order (or time) of the rows of a spectra file: a column beside the
+// spectrum that says when each row was measured (the Order= of
+// patworks.app.Predict). A Dataset keeps no such column, so it is read on its
+// own; pass its header to fromCSV in { ignore } so that it is not taken for
+// the references.
+const ORDER_NAMES = /^(time|timestamp|time stamp|date|datetime|date time|order|sequence|acquired|acquisition time)$/i;
+
+/** Is a column headed so named as an order (time, date, order, ...; a unit may follow)? */
+export const isOrderName = (header) => ORDER_NAMES.test(nameAndUnit(header).name);
+
+/** What the cells of a column hold: "number" (or missing), "counter" (1, 2, 3, ... or 0, 1, 2, ...), "empty", "text", or "mixed" (some numbers, some text). */
+function cellsKind(cells, delimiter) {
+  const parse = numberParser(delimiter !== "," && cells.some((c) => COMMA_DECIMAL.test(c.trim())) ? "," : ".");
+  const values = cells.map(parse);
+  if (values.every((v) => Number.isNaN(v))) return "empty";
+  if (values.every((v) => v !== undefined)) return isCounter(values) ? "counter" : "number";
+  return values.some((v) => v !== undefined && !Number.isNaN(v)) ? "mixed" : "text";
+}
+
+/** Rows of cells and every named column that is not the spectrum, the id or the role. */
+function sideColumns(text, delimiter = detectDelimiter(text)) {
+  const rows = splitCsv(text, delimiter);
+  const header = (rows[0]?.cells ?? []).map((h) => h.trim());
+  const id = header.findIndex((h) => ID_NAMES.has(h.toLowerCase()));
+  const role = header.findIndex((h) => h.toLowerCase() === "role");
+  const columns = header.flatMap((name, j) => {
+    if (name === "" || looksNumeric(name) || j === id || j === role) return [];
+    const lower = name.toLowerCase();
+    return [{ index: j, header: name, use: GROUP_NAMES.has(lower) ? "group" : CLASS_NAMES.has(lower) ? "class" : "other", ordering: isOrderName(name) }];
+  });
+  return { rows, delimiter, columns };
+}
+
+/**
+ * The columns of a spectra file (one row per spectrum) beside its spectrum,
+ * id and role: [{ header, use, ordering, values }]. `use` is "group" or
+ * "class" for a column headed as one, else "other"; `ordering` when the name
+ * says it is an order (time, date, order, ...); `values`: see cellsKind.
+ */
+export function fileColumns(text) {
+  const { rows, delimiter, columns } = sideColumns(text);
+  const body = rows.slice(1);
+  return columns.map(({ index, ...column }) => ({ ...column, values: cellsKind(body.map(({ cells }) => cells[index] ?? ""), delimiter) }));
+}
+
+// An ISO 8601 date, or date and time, with seconds, decimals and a zone optional.
+const ISO_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2}(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
+function isoTime(text) {
+  const m = ISO_TIME.exec(text);
+  if (!m) return NaN;
+  const zone = m[4] ? (/^z$/i.test(m[4]) ? "Z" : m[4].replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2")) : "Z";
+  const at = Date.parse(`${m[1]}T${m[2] ?? "00:00"}${(m[3] ?? ":00").replace(",", ".")}${zone}`);
+  // Date.parse takes 2026-02-30 as 2 March: a date that does not exist is no date.
+  const day = Date.parse(`${m[1]}T00:00:00Z`);
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === m[1] ? at : NaN;
+}
+
+/**
+ * The order column headed `name`: { header, kind, values, text }. All cells
+ * are finite numbers (kind "number") or ISO 8601 dates or date-times (kind
+ * "time", values in ms; without a zone read as UTC); a missing or other cell
+ * is INVALID_ORDER, naming its line.
+ */
+export function readOrderColumn(text, name) {
+  const { rows, delimiter, columns } = sideColumns(text);
+  const matches = columns.filter((c) => c.header === name && c.use === "other");
+  if (matches.length !== 1) throw new CsvError("UNKNOWN_COLUMN", matches.length ? `Several columns are called "${name}".` : `No column that could be an order is called "${name}".`);
+  const { index, header } = matches[0];
+  const body = rows.slice(1);
+  const cells = body.map((row) => (row.cells[index] ?? "").trim());
+  const parse = numberParser(delimiter !== "," && cells.some((c) => COMMA_DECIMAL.test(c)) ? "," : ".");
+  const numbers = cells.map((c) => parse(c));
+  const times = cells.map(isoTime);
+  const kind = times.filter(Number.isFinite).length > numbers.filter(Number.isFinite).length ? "time" : "number";
+  const values = kind === "time" ? times : numbers;
+  const bad = values.findIndex((v) => !Number.isFinite(v));
+  if (bad >= 0) {
+    throw new CsvError(
+      "INVALID_ORDER",
+      `Line ${body[bad].line}, column "${header}": ${cells[bad] === "" ? "the order is missing" : `"${cells[bad]}" is not ${kind === "time" ? "a date and time" : "a finite number or a date and time"}`}. An order column holds one finite number, or one date and time as 2026-01-31 14:05:00, per row.`,
+      { line: body[bad].line, column: header },
+    );
+  }
+  return { header, kind, values, text: cells };
 }
 
 // Reference tables: the reference values of spectra read from instrument

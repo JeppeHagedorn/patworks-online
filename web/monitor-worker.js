@@ -11,6 +11,7 @@
 // and the only requests are for the app's own files.
 
 import * as pw from "./patworks.js";
+import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
 import { preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
@@ -121,10 +122,18 @@ const keyOf = (files) => files.map((f) => `${f.name}|${f.size}|${f.lastModified}
  * where plan describes the reading for the generated code ({ csv } or
  * { jcamp, spc, opus, mrspectra, table }) and digest is the SHA-256 the main
  * page keys the same files by (a saved analysis names it).
+ *
+ * `sequence` (new spectra to predict): a column of a CSV beside the spectrum
+ * can be the order or time of the rows: { column } names it, null takes none,
+ * undefined takes one headed time, date, order, ... when there is one (as
+ * patworks.app.Predict takes a Samples column Time). It is then never read as
+ * the references; `out.order` holds it. { reference } likewise names the
+ * column of the references (null: none; undefined: see referenceOf).
+ * `out.columns` holds every column of the file beside the spectra.
  */
-async function readFiles(files, { needTable = false } = {}) {
+async function readFiles(files, { needTable = false, sequence = null } = {}) {
   if (!files?.length) throw fail("No files were picked.");
-  const key = keyOf(files);
+  const key = keyOf(files) + (sequence ? `\ncolumns ${JSON.stringify([sequence.column, sequence.reference].map((c) => c ?? (c === null ? 0 : 1)))}` : "");
   if (cache.has(key)) return cache.get(key);
   const total = files.reduce((sum, f) => sum + f.size, 0);
   if (total > MAX_BYTES) throw fail(`The files are ${(total / 1e6).toFixed(0)} MB together; this view reads up to ${MAX_BYTES / 1e6} MB.`);
@@ -138,12 +147,58 @@ async function readFiles(files, { needTable = false } = {}) {
   if (entries.length === 1 && ["table", "other"].includes(kinds.get(entries[0].name))) {
     const [e] = entries;
     const { text, windows1252 } = decodeText(e.bytes);
-    const dataset = pw.datasets.fromCSV(text, { name: e.name });
+    const notes = windows1252 ? [`${e.name} is not UTF-8; it was read as Windows-1252.`] : [];
+    const digest = await sha256Hex(new TextEncoder().encode(text));
+    let columns = null;
+    let order = null;
+    let reference = null;
+    let csvOptions = null;
+    if (sequence) {
+      columns = fileColumns(text);
+      const choosable = columns.filter((c) => c.use === "other");
+      const picked = sequence.column === undefined ? choosable.find((c) => c.ordering && c.header !== sequence.reference) : choosable.find((c) => c.header === sequence.column);
+      if (sequence.column && !picked) throw fail(`${e.name} has no column "${sequence.column}" to order the spectra by.`, "INVALID_ORDER");
+      if (picked) {
+        if (!picked.ordering && (sequence.blind || hidden.has(studyKeyOf({ digest, plan: { csv: e.name } })))) refuseOrderColumn(picked.header);
+        try {
+          order = { ...readOrderColumn(text, picked.header), ordering: picked.ordering };
+        } catch (error) {
+          // Only a column named as an order is quoted: any other could hold references that are hidden (see studiesOf).
+          if (error.line && !picked.ordering) error.message = `Line ${error.line}, column "${picked.header}": an order column holds one finite number, or one date and time, per row.`;
+          error.message += " Choose another Order column, or none for the file's order.";
+          throw Object.assign(error, { columns });
+        }
+      }
+      try {
+        reference = referenceOf(columns, picked?.header, sequence.reference, e.name);
+      } catch (error) {
+        throw Object.assign(error, { columns, order: picked?.header ?? null });
+      }
+      csvOptions = sequenceCsvOptions(columns, reference);
+      const unread = columns.filter((c) => c.header !== reference && c.header !== picked?.header && c.use === "other");
+      if (unread.length) {
+        const could = reference === null && unread.some((c) => c.values !== "text");
+        notes.push(`Not read: ${unread.length > 1 ? "the columns" : "the column"} ${unread.slice(0, 5).map((c) => `"${c.header}"`).join(", ")}${unread.length > 5 ? `, and ${unread.length - 5} more` : ""}${could ? " (choose it under Reference column if it holds the references)" : ""}.`);
+      }
+    }
+    let dataset;
+    try {
+      dataset = pw.datasets.fromCSV(text, { name: e.name, ...csvOptions });
+    } catch (error) {
+      if (reference !== null && error.code === "INVALID_NUMBER" && error.details?.column === reference) {
+        error.message = `${error.message.replace(/ If the column holds class labels.*$/, "")} Choose another Reference column, or none.`;
+        Object.assign(error, { columns, order: order?.header ?? null });
+      }
+      throw error;
+    }
     out = {
       dataset,
-      plan: { csv: e.name },
-      digest: await sha256Hex(new TextEncoder().encode(text)),
-      notes: windows1252 ? [`${e.name} is not UTF-8; it was read as Windows-1252.`] : [],
+      columns,
+      order,
+      reference,
+      plan: { csv: e.name, ...(csvOptions ? { csvOptions } : {}), ...(order ? { orderColumn: order.header } : {}) },
+      digest,
+      notes,
       timed: false,
       what: e.name,
     };
@@ -198,6 +253,57 @@ async function readFiles(files, { needTable = false } = {}) {
   return out;
 }
 
+/**
+ * The column of a sequence's CSV read as its references, or null: the one
+ * `asked` for; without a choice, the only column that could be (not the
+ * order used, not named as an order, not text, not counting the rows). A
+ * class column is one only when it holds numbers and is the file's only
+ * column, as in the reader. With several the user has to choose. The reader
+ * finds a column by its header, so one that several columns have is refused.
+ */
+function referenceOf(columns, order, asked, file) {
+  if (asked === null) return null;
+  const only = (header) => {
+    if (columns.filter((c) => c.header === header).length > 1) throw fail(`Several columns are called "${header}", so which one holds the references is not clear: rename one in the file, or choose another Reference column, or none.`, "AMBIGUOUS_REFERENCE");
+    return header;
+  };
+  if (asked !== undefined) {
+    if (asked === order) throw fail(`"${asked}" orders the spectra, so it is not read as the references too: choose another Order column first.`, "INVALID_REFERENCE");
+    if (!columns.some((c) => c.header === asked && c.use !== "group")) throw fail(`${file} has no column "${asked}" to read references from.`, "INVALID_REFERENCE");
+    return only(asked);
+  }
+  const readable = (c) => ["number", "mixed", "empty"].includes(c.values);
+  const others = columns.filter((c) => c.use === "other" && c.header !== order && !c.ordering && readable(c));
+  if (new Set(others.map((c) => c.header)).size > 1) {
+    throw fail(`Several columns could hold the references (${others.slice(0, 5).map((c) => `"${c.header}"`).join(", ")}${others.length > 5 ? `, and ${others.length - 5} more` : ""}): choose one under Reference column, or none.`, "AMBIGUOUS_REFERENCE");
+  }
+  if (others.length) return only(others[0].header);
+  const named = columns.filter((c) => c.use !== "group");
+  return named.length === 1 && named[0].use === "class" && named[0].values === "number" ? named[0].header : null;
+}
+
+/**
+ * The fromCSV options that read `reference` (null: no references) and none
+ * of the other columns: the view uses no classes, and groups only when one
+ * column holds them. Null when the file needs no options.
+ */
+function sequenceCsvOptions(columns, reference) {
+  const groups = columns.filter((c) => c.use === "group").length;
+  const ignore = [...new Set(columns.filter((c) => c.header !== reference && (c.use !== "group" || groups > 1)).map((c) => c.header))];
+  const only = columns.filter((c) => c.use !== "group").length === 1;
+  const options = { ...(reference !== null && !(only && columns.find((c) => c.header === reference).values !== "counter") ? { response: reference } : {}), ...(ignore.length ? { ignore } : {}) };
+  return Object.keys(options).length ? options : null;
+}
+
+/**
+ * The studies of the workbench a read belongs to, by the key its records
+ * have: the same file or files (their SHA-256), or beer for the examples.
+ */
+const studyKeyOf = (read) => {
+  if (read.plan?.example) return ["blend", "band", "beer-calibration"].includes(read.plan.example) ? null : "beer";
+  return read.digest ? `${read.plan.csv ? "csv" : "spectra"}-${read.digest.slice(0, 16)}` : null;
+};
+
 /** Milliseconds of a row's acquisition time stamp (an ISO time without zone, read as UTC), or NaN. */
 function stampOf(dataset, sourceRow) {
   const s = dataset.source?.spectra?.[sourceRow]?.timestamp;
@@ -245,6 +351,13 @@ function ordered(read, order, timeSource) {
   return { dataset: data, times, order: used, timeScale };
 }
 
+// The studies whose test references the workbench hides now (blind mode), as
+// the page read them from its records just before it sent the job (see
+// blindStudies in monitor.js); set for every job.
+let hidden = new Set();
+let recorded = new Set(); // those with any record: the browser's record decides, not a saved analysis's own blind state
+let blindSplits = new Set(); // files whose split in use is blind: their own calibration rows hold its test rows
+
 /** A summary of a read for the page: what it holds and how it can be ordered and timed. */
 function summary(read, order) {
   const d = read.dataset;
@@ -280,6 +393,11 @@ function summary(read, order) {
     lastId: firstIds[firstIds.length - 1],
     notes: read.notes,
     digest: read.digest,
+    studyKey: studyKeyOf(read),
+    hidden: hidden.has(studyKeyOf(read)),
+    columns: read.columns ?? null,
+    orderColumn: read.order ? { header: read.order.header, kind: read.order.kind, ordering: read.order.ordering } : null,
+    referenceColumn: read.reference ?? null,
   };
 }
 
@@ -379,6 +497,31 @@ function windowed(dataset, from, to) {
   return dataset.window(axis[first], axis[last]);
 }
 
+/**
+ * The studies whose test references the times of a blend may be: those times
+ * are a CSV's value column, so they are the references of the study the file
+ * is (its SHA-256), and of beer when a scan is one of its spectra and the
+ * column is not named as a time. The page hides the blend when one becomes
+ * blind; one that is blind now is refused.
+ */
+async function timeStudies(job, read, raw) {
+  if (job.timeSource !== "column") return [];
+  await loadBeer();
+  const name = read.dataset.responseName;
+  const own = studyKeyOf(read);
+  const studies = [...(own ? [own] : []), ...(!isOrderName(name) && (sharesRow(beer, read.dataset) || sharesRow(beer, raw)) ? ["beer"] : [])];
+  const over = studies.find((key) => hidden.has(key));
+  if (over !== undefined) {
+    throw fail(
+      over === own
+        ? `The test set of ${read.what} is blind in the workbench, so its ${name} column is not read here.`
+        : `The test set of the bundled beer study is blind in the workbench, and some scans of ${read.what} are its spectra: the ${name} column could be their references, so it is not read here.`,
+      "BLIND",
+    );
+  }
+  return studies;
+}
+
 const sameAxis = (a, b) => a.length === b.length && Array.from(a).every((v, j) => v === b[j]);
 
 // ------------------------------------------------------- 1. blend end point
@@ -391,8 +534,9 @@ async function blendScans(job) {
   if (job.relative && token !== "none") throw fail("% RSD needs the scans as measured: after SNV or a derivative the block means are near zero or change sign, so a relative SD means nothing. Choose no preprocessing or plain SD.", "INVALID_OPTION");
   const steps = stepsOf(token);
   const raw = windowed(dataset, job.from, job.to);
+  const studies = await timeStudies(job, read, raw);
   const data = steps.length ? pw.preprocess(raw, steps) : raw;
-  return { read, raw, data, steps, times, token, order, timeScale };
+  return { read, raw, data, steps, times, token, order, timeScale, timeStudies: studies };
 }
 
 function mbsdOptions(job, times) {
@@ -410,7 +554,7 @@ function mbsdOptions(job, times) {
 const blockOut = (b) => ({ first: b.first, last: b.last, time: b.time, value: Number.isFinite(b.value) ? b.value : null, below: b.below, gap: b.gap });
 
 async function blend(job) {
-  const { read, data, times, token, order, timeScale } = await blendScans(job);
+  const { read, data, times, token, order, timeScale, timeStudies } = await blendScans(job);
   const options = mbsdOptions(job, times);
   const out = await pw.movingBlockSD(data, options);
   return {
@@ -426,6 +570,7 @@ async function blend(job) {
     preprocessText: describePreprocess(token),
     options: { ...options, time: undefined },
     timed: Boolean(options.time),
+    timeStudies,
     blocks: out.blocks.map(blockOut),
     endPoint: out.endPoint,
   };
@@ -437,7 +582,7 @@ async function blend(job) {
  * whole run, and how the two compare.
  */
 async function replay(job, post) {
-  const { read, raw, data, steps, times, token, order, timeScale } = await blendScans(job);
+  const { read, raw, data, steps, times, token, order, timeScale, timeStudies } = await blendScans(job);
   const options = mbsdOptions(job, times);
   const { time, ...streamOptions } = options;
   const stream = pw.movingBlockStream(streamOptions);
@@ -448,7 +593,7 @@ async function replay(job, post) {
       const scan = steps.length ? pw.preprocess(raw.take([i]), steps).X : raw.X.subarray(i * raw.cols, (i + 1) * raw.cols);
       const b = stream.push(scan, time ? time[i] : undefined);
       if (b) blocks.push({ first: b.last - job.blockSize + 1, last: b.last, time: b.time, value: Number.isFinite(b.value) ? b.value : null, below: options.threshold ? b.below : null, gap: b.gap, endPoint: b.endPoint });
-      post({ type: "progress", scan: i, id: raw.ids[i], rows: raw.rows, block: b ? blocks[blocks.length - 1] : null });
+      post({ type: "progress", scan: i, id: raw.ids[i], rows: raw.rows, timeStudies, block: b ? blocks[blocks.length - 1] : null });
       if (job.pace > 0) await new Promise((resolve) => setTimeout(resolve, job.pace));
     }
     streamEnd = stream.endPoint;
@@ -478,6 +623,7 @@ async function replay(job, post) {
     preprocessText: describePreprocess(token),
     options: { ...options, time: undefined },
     timed: Boolean(options.time),
+    timeStudies,
     blocks,
     endPoint: streamEnd === null ? null : { scan: streamEnd, id: raw.ids[streamEnd] },
     batch: { blocks: batch.blocks.map(blockOut), endPoint: batch.endPoint },
@@ -487,7 +633,8 @@ async function replay(job, post) {
 
 // ------------------------------------------------- 2. prediction control chart
 
-const CV_METHODS = ["venetian", "contiguous", "kfold", "loo"];
+// "none": no cross-validation; the charts' spread is then the fit's own residuals (as patworks.app.Predict without CV=).
+const CV_METHODS = ["venetian", "contiguous", "kfold", "loo", "none"];
 // Fitted calibrations, the latest two; an older one's model is freed.
 const calibrations = boundedCache(2, (c) => c.fitted?.dispose());
 
@@ -508,7 +655,7 @@ function analysisSettings(saved, fileName) {
     model: isModelKind,
     from: Number.isFinite,
     to: Number.isFinite,
-    cvMethod: (v) => CV_METHODS.includes(v),
+    cvMethod: (v) => v !== "none" && CV_METHODS.includes(v),
     folds: whole(2, 20),
     seed: whole(0, 4294967295),
     numComponents: whole(1, 10),
@@ -539,6 +686,67 @@ function analysisSettings(saved, fileName) {
  * cross-validated residuals of the calibration rows.
  */
 async function calibrate(spec) {
+  const c = await fitOrCached(spec);
+  // The records can change between two runs, so a cached fit is asked too.
+  if (blindSplits.has(c.studyKey)) {
+    throw fail(
+      `The calibration/test split chosen in the workbench for ${c.studyName} is blind, and its test rows are among the calibration rows used here: the fit, its range and its residuals would be computed from hidden references. Lock the model there (or restore the file's roles) first.`,
+      "BLIND",
+    );
+  }
+  // Beer's hidden test spectra opened from another file (with references) as calibration rows: the same.
+  // Looked for whatever is blind now, so that the page can hide the calibration when beer becomes blind later.
+  if (!c.beerRows) {
+    await loadBeer();
+    c.beerRows = c.studyKey === "beer" ? { test: false, any: false } : { test: sharesRow(beer.role("test"), c.cal), any: sharesRow(beer, c.cal) };
+  }
+  if (blindSplits.has("beer") ? c.beerRows.any : hidden.has("beer") && c.beerRows.test) {
+    throw fail(`The test set of the bundled beer study is blind in the workbench, and some calibration rows of ${c.studyName} are its test spectra: nothing is fitted to their references. Lock the model there first.`, "BLIND");
+  }
+  return c;
+}
+
+// Spectra are compared where two axes meet; fewer common points than this say nothing.
+const MIN_SHARED_POINTS = 5;
+
+/** The columns of two axes (each increasing or decreasing) at the same points (to 1e-9 relative): [[column of a, column of b], ...]. */
+function sharedPoints(a, b) {
+  const upward = (axis) => [...axis.keys()].sort((i, j) => axis[i] - axis[j]);
+  const [ia, ib] = [upward(a), upward(b)];
+  const pairs = [];
+  for (let i = 0, k = 0; i < ia.length && k < ib.length; ) {
+    const d = a[ia[i]] - b[ib[k]];
+    if (Math.abs(d) <= 1e-9 * Math.abs(a[ia[i]])) pairs.push([ia[i++], ib[k++]]);
+    else if (d < 0) i++;
+    else k++;
+  }
+  return pairs;
+}
+
+/**
+ * Is any spectrum of `seq` one of `data`, value for value at every axis point
+ * the two have in common (at least MIN_SHARED_POINTS)? A cropped, thinned or
+ * reversed copy is found; one with a changed digit is not.
+ */
+function sharesRow(data, seq) {
+  const points = sharedPoints(data.axis, seq.axis);
+  if (points.length < MIN_SHARED_POINTS) return false;
+  const [d0, s0] = points[0];
+  const first = new Map(); // rows by their first common value
+  for (let i = 0; i < data.rows; i++) {
+    const value = data.X[i * data.cols + d0];
+    if (first.has(value)) first.get(value).push(i);
+    else first.set(value, [i]);
+  }
+  for (let i = 0; i < seq.rows; i++) {
+    for (const k of first.get(seq.X[i * seq.cols + s0]) ?? []) {
+      if (points.every(([d, s]) => data.X[k * data.cols + d] === seq.X[i * seq.cols + s])) return true;
+    }
+  }
+  return false;
+}
+
+async function fitOrCached(spec) {
   const key = JSON.stringify({ ...spec, files: spec.files ? keyOf(spec.files) : null, analysis: spec.analysis ? keyOf([spec.analysis]) : null });
   if (calibrations.has(key)) return calibrations.get(key);
   let settings;
@@ -584,6 +792,8 @@ async function calibrate(spec) {
       study = read.dataset;
     }
   }
+  const studyKey = study === beer ? "beer" : studyKeyOf(read);
+  if (blindSplits.has(studyKey)) return { studyKey, studyName: saved?.study?.name ?? read?.what ?? "beer" }; // (refused by calibrate, before anything is fitted)
   const data = windowed(study, settings.from, settings.to);
   const all = data.role("calibration");
   // Unknown ids among the excluded are ignored and named, as the workbench does.
@@ -598,6 +808,8 @@ async function calibrate(spec) {
   const cvOptions = cvOf(settings.cvMethod, settings.folds, settings.seed);
   let lv = settings.lv;
   let curve = null;
+  const crossValidated = settings.cvMethod !== "none";
+  if (lv === "auto" && !crossValidated) throw fail("Without cross-validation there is no RMSECV to choose the number of components by: choose Components, or a cross-validation.", "INVALID_OPTION");
   if (lv === "auto") {
     // The main page's rule: the lowest RMSECV of 1-10 components (fewer when the folds support fewer).
     let max = 10;
@@ -614,12 +826,13 @@ async function calibrate(spec) {
     lv = curve.bestComponents;
   }
   const template = pw.pipeline(...steps(), modelStep(lv));
-  const cv = await pw.crossValidate(template, cal, cvOptions);
+  const cv = crossValidated ? await pw.crossValidate(template, cal, cvOptions) : null;
   const fitted = await template.fit(cal);
   try {
-    const residuals = Array.from(cv.predictions.values, (p, i) => p - cal.y[i]);
+    // The charts' reference: the cross-validated residuals, or without them the fit's (narrower: the charts alarm sooner).
+    const residuals = Array.from((cv ? cv.predictions : await fitted.predict(cal)).values, (p, i) => p - cal.y[i]);
     let reproduction = null;
-    if (saved) {
+    if (saved) { // (a saved analysis always has a cross-validation)
       const kept = saved.results?.outOfFoldPredictions;
       const values = Array.from(cv.predictions.values);
       const numbers = Array.isArray(kept) && kept.every((v) => typeof v === "number" && Number.isFinite(v));
@@ -641,10 +854,17 @@ async function calibrate(spec) {
       ignoredExclusions,
       fitted,
       cal,
-      rmsecv: cv.rmse,
+      rmsecv: cv?.rmse ?? null,
+      rmsec: cv ? null : Math.sqrt(residuals.reduce((t, e) => t + e * e, 0) / residuals.length),
       curve: curve ? list(curve.rmsecv) : null,
-      numFolds: cv.numFolds,
+      numFolds: cv?.numFolds ?? null,
       residuals,
+      residualSource: cv ? "cv" : "fit",
+      studyKey,
+      studyName: saved?.study?.name ?? read?.what ?? "beer", // (no file read: beer)
+      // Every row of the study (its test rows too) on the model's window: new spectra are looked up among them (see studiesOf).
+      studyData: data,
+      savedBlind: saved ? saved.blind?.blind === true && saved.blind?.revealed !== true : false,
       yMean,
       yMin: Math.min(...cal.y),
       yMax: Math.max(...cal.y),
@@ -653,9 +873,8 @@ async function calibrate(spec) {
       axis: [cal.axis[0], cal.axis[cal.cols - 1]],
       stepsCode: calls,
       analysisName: spec.analysis?.name ?? null,
-      studyName: saved?.study?.name ?? (spec.source === "beer" ? "beer" : read?.what),
       savedVersion: saved?.version ?? null,
-      warnings: [...(cv.warnings ?? []), ...(fitted.warnings ?? [])],
+      warnings: [...(cv?.warnings ?? []), ...(fitted.warnings ?? [])],
     };
     calibrations.set(key, calibration);
     return calibration;
@@ -670,6 +889,10 @@ function calibrationOut(c) {
     settings: c.settings,
     ignoredExclusions: c.ignoredExclusions,
     rmsecv: c.rmsecv,
+    rmsec: c.rmsec,
+    residualSource: c.residualSource,
+    studyKey: c.studyKey,
+    beerRows: c.beerRows,
     curve: c.curve,
     numFolds: c.numFolds,
     rows: c.cal.rows,
@@ -767,17 +990,28 @@ function chartOf(chartOptions, reference, values) {
  */
 async function controlChart(job) {
   const c = await calibrate(job.calibration);
-  const read = await source(job.sequence);
-  const { dataset, order } = ordered(read, job.order, "none");
-  const seq = windowed(dataset, c.settings.from, c.settings.to);
+  const read = await sequenceOf(job.sequence, job);
+  const { dataset, order: used } = ordered(read, job.order, "none");
+  const placed = sequenceOrder(read, dataset, used);
+  const seq = windowed(placed.dataset, c.settings.from, c.settings.to);
   if (!sameAxis(seq.axis, c.cal.axis)) {
     throw fail(
       `The sequence's spectra are not on the calibration's axis: the model uses ${c.cal.cols} points from ${c.cal.axis[0]} to ${c.cal.axis[c.cal.cols - 1]}; the sequence's window has ${seq.cols} from ${seq.axis[0]} to ${seq.axis[seq.cols - 1]}. Spectra are never resampled.`,
       "AXIS_MISMATCH",
     );
   }
+  const units = [seq.axisUnit, c.cal.axisUnit].map((u) => (u ?? "").trim());
+  if (units[0] && units[1] && units[0].toLowerCase() !== units[1].toLowerCase()) {
+    throw fail(`The sequence's axis is in ${units[0]}; the calibration's in ${units[1]}.`, "AXIS_MISMATCH");
+  }
+  // Blind: the references leave this function only as "there are some"; nothing below is computed from them.
+  const studies = studiesOf(read, seq, c);
+  const hiddenBy = studies.some((key) => hidden.has(key) || (key === c.studyKey && c.savedBlind && !recorded.has(key))) ? "workbench" : job.blind ? "view" : null;
+  const given = Array.from(seq.y).some(Number.isFinite);
+  const blind = hiddenBy !== null && given;
+  if (hiddenBy !== null && read.order && !read.order.ordering) refuseOrderColumn(read.order.header);
+  const references = blind ? new Array(seq.rows).fill(NaN) : Array.from(seq.y);
   const predictions = Array.from((await c.fitted.predict(seq)).values);
-  const references = Array.from(seq.y);
   const withReferences = references.some(Number.isFinite);
   const chartOptions = { lambda: job.lambda, limitMultiplier: job.limitMultiplier, allowance: job.allowance, decisionInterval: job.decisionInterval };
   let mode;
@@ -797,15 +1031,27 @@ async function controlChart(job) {
     values = predictions.map(() => null);
   }
   const d = await c.fitted.diagnostics(seq, { confidence: job.confidence });
+  const own = await c.fitted.diagnostics(null, { confidence: job.confidence }); // the calibration rows, for the T² against Q plot
+  const rule = ["ewma", "cusum"].includes(job.flagChart) ? job.flagChart : "none";
+  const checks = checkRows({ predictions, t2: d.rows.map((r) => r.t2), q: d.rows.map((r) => r.q), limitT2: d.limits.t2, limitQ: d.limits.q, range: rangeOf(c.cal.y), rule, chart: charted?.chart ?? null });
   return {
     kind: "chart",
     calibration: calibrationOut(c),
     sequence: { ...summary(read, job.order), what: read.what },
-    order,
+    order: used,
+    orderKind: placed.kind,
+    orderLabel: placed.label,
+    orderX: placed.x,
+    orderText: placed.text,
+    sourceRows: placed.rows,
     ids: seq.ids,
     predictions: list(predictions),
     references: list(references),
+    residuals: predictions.map((p, i) => (Number.isFinite(p - references[i]) ? p - references[i] : null)),
     withReferences,
+    blind,
+    hiddenBy: blind ? hiddenBy : null,
+    studies,
     mode,
     setPoint: mode === "process" ? job.setPoint : null,
     processSd: mode === "process" ? job.processSd : null,
@@ -819,8 +1065,128 @@ async function controlChart(job) {
       q: d.rows.map((r) => (Number.isFinite(r.q) ? r.q : null)),
       t2Ratio: d.rows.map((r) => (Number.isFinite(r.t2Ratio) ? r.t2Ratio : null)),
       qRatio: d.rows.map((r) => (Number.isFinite(r.qRatio) ? r.qRatio : null)),
+      calibration: { ids: own.rows.map((r) => r.id), t2: list(own.rows.map((r) => r.t2)), q: list(own.rows.map((r) => r.q)) },
     },
+    checks,
+    statistics: await accuracy(references, predictions),
   };
+}
+
+// ---- predict new spectra: which predictions to trust (patworks.app.Predict)
+
+/** The new spectra of a job: a CSV's order and reference columns are those chosen, or looked for (see readFiles). */
+function sequenceOf(spec, { orderColumn, referenceColumn, blind }) {
+  return source(spec, { sequence: { column: orderColumn, reference: referenceColumn, blind } });
+}
+
+const refuseOrderColumn = (header) => {
+  throw fail(`The references are hidden (blind), and "${header}" could be them: while they are, only a column headed time, date, order, sequence or acquired can order the spectra.`, "BLIND");
+};
+
+/**
+ * The spectra in the order the chart runs over, and where each is drawn: by
+ * the CSV's order column (equal values in file order; dates in hours from the
+ * first), by the files' time stamps (hours from the first), or 1, 2, 3, ...
+ */
+function sequenceOrder(read, dataset, used) {
+  const hours = (ms) => {
+    const first = ms.reduce((a, b) => Math.min(a, b), Infinity);
+    return ms.map((v) => (v - first) / 3600000);
+  };
+  const LABEL = "Time (h from the first sample)";
+  if (read.order) {
+    const { values, text, kind, header } = read.order;
+    const positions = [...dataset.ids.keys()].sort((a, b) => values[a] - values[b] || a - b);
+    const sorted = positions.map((i) => values[i]);
+    return {
+      dataset: dataset.take(positions),
+      kind: "column",
+      label: kind === "time" ? LABEL : header,
+      x: kind === "time" ? hours(sorted) : sorted,
+      text: positions.map((i) => (kind === "time" ? text[i] : String(values[i]))),
+      rows: positions.map((i) => i + 1),
+    };
+  }
+  const rows = dataset.sourceRows.map((r) => r + 1);
+  if (used === "time") {
+    const stamps = dataset.sourceRows.map((r) => stampOf(dataset, r));
+    return { dataset, kind: "time", label: LABEL, x: hours(stamps), text: stamps.map((t) => new Date(t).toISOString().replace("T", " ").replace(/(\.000)?Z$/, "")), rows };
+  }
+  return { dataset, kind: "row", label: "check", x: dataset.ids.map((_, i) => i + 1), text: null, rows };
+}
+
+/**
+ * The workbench's studies the new spectra belong to: the file's own (by its
+ * SHA-256), and the calibration's or beer when any of the spectra is, value
+ * for value, one of that study's (its test rows opened from another file).
+ */
+function studiesOf(read, seq, c) {
+  const keys = new Set([studyKeyOf(read)]);
+  if (sharesRow(c.studyData, seq)) keys.add(c.studyKey);
+  if (c.studyKey !== "beer" && sharesRow(beer, seq)) keys.add("beer"); // (loaded by calibrate)
+  keys.delete(null);
+  return [...keys];
+}
+
+/** The range of the calibration's reference values, [NaN, NaN] when it has none. */
+function rangeOf(y) {
+  const known = Array.from(y).filter(Number.isFinite);
+  return known.length ? [known.reduce((a, b) => Math.min(a, b)), known.reduce((a, b) => Math.max(a, b))] : [NaN, NaN];
+}
+
+/** C's %.3g, as the reasons in PATworks are written. */
+function threeDigits(v) {
+  if (!Number.isFinite(v)) return Number.isNaN(v) ? "NaN" : v < 0 ? "-Inf" : "Inf";
+  if (v === 0) return "0";
+  const [mantissa, exponent] = v.toExponential(2).split("e");
+  const e = Number(exponent);
+  const trim = (text) => (text.includes(".") ? text.replace(/\.?0+$/, "") : text);
+  return e < -4 || e >= 3 ? `${trim(mantissa)}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}` : trim(v.toFixed(Math.max(0, 2 - e)));
+}
+
+/**
+ * The checks of each new row, as patworks.app.Predict makes them: T² and Q
+ * strictly above their limits, a prediction strictly outside the range of the
+ * calibration references, and an alarm of the chart chosen. A limit that is
+ * not a number flags nothing, and `skipped` says the check did not run.
+ */
+function checkRows({ predictions, t2, q, limitT2, limitQ, range, rule, chart }) {
+  const alarm = rule === "none" || !chart ? predictions.map(() => false) : chart[`${rule}Alarm`].map(Boolean);
+  const flags = {
+    t2: t2.map((v) => v > limitT2),
+    q: q.map((v) => v > limitQ),
+    range: predictions.map((p) => p < range[0] || p > range[1]),
+    chart: alarm,
+  };
+  const flagged = predictions.map((_, i) => flags.t2[i] || flags.q[i] || flags.range[i] || flags.chart[i]);
+  const reasons = predictions.map((p, i) =>
+    [
+      flags.t2[i] ? `T² ${threeDigits(t2[i])} > ${threeDigits(limitT2)}` : "",
+      flags.q[i] ? `Q ${threeDigits(q[i])} > ${threeDigits(limitQ)}` : "",
+      flags.range[i] ? `prediction ${threeDigits(p)} outside the calibration range ${threeDigits(range[0])} to ${threeDigits(range[1])}` : "",
+      flags.chart[i] ? `${rule.toUpperCase()} alarm` : "",
+    ]
+      .filter(Boolean)
+      .join("; "),
+  );
+  const skipped = [];
+  if (!Number.isFinite(limitT2)) skipped.push("t2");
+  if (!Number.isFinite(limitQ)) skipped.push("q");
+  if (!Number.isFinite(range[0])) skipped.push("range");
+  if (rule !== "none" && !chart) skipped.push("chart");
+  return { rule, range: list(range), flags, flagged, reasons, skipped, count: flagged.filter(Boolean).length };
+}
+
+/** pw.regressionStatistics of the rows with a reference; null with fewer than two. */
+async function accuracy(references, predictions) {
+  const known = references.flatMap((r, i) => (Number.isFinite(r) ? [i] : []));
+  if (known.length < 2) return null;
+  const { summary: rows } = await pw.regressionStatistics(
+    known.map((i) => references[i]),
+    known.map((i) => predictions[i]),
+    { cohorts: known.map(() => "New") },
+  );
+  return rows[0];
 }
 
 // ---------------------------------------------------------- 3. batch monitor
@@ -900,7 +1266,9 @@ async function batchMonitor(job) {
 // ------------------------------------------------------------------ messages
 
 async function open(job) {
-  const read = await source(job.source, { needTable: false });
+  if (!job.sequence) return { kind: "open", summary: summary(await source(job.source, { needTable: false }), job.order) };
+  const read = await sequenceOf(job.source, job);
+  if ((job.blind || hidden.has(studyKeyOf(read))) && read.order && !read.order.ordering) refuseOrderColumn(read.order.header);
   return { kind: "open", summary: summary(read, job.order) };
 }
 
@@ -912,10 +1280,13 @@ self.onmessage = async ({ data }) => {
     await ready;
     const run = JOBS[data.job?.kind];
     if (!run) throw new Error(`Unknown job ${data.job?.kind}.`);
+    hidden = new Set(data.blind?.hidden ?? []);
+    recorded = new Set(data.blind?.recorded ?? []);
+    blindSplits = new Set(data.blind?.splits ?? []);
     const out = await run(data.job, post);
     post({ type: "result", out });
   } catch (error) {
-    post({ type: "error", message: error?.message ?? String(error), code: error?.code ?? null });
+    post({ type: "error", message: error?.message ?? String(error), code: error?.code ?? null, columns: error?.columns ?? null, order: error?.order });
   }
 };
 ready.then(

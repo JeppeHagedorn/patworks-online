@@ -1689,3 +1689,42 @@ const emsc = await pw.pipeline(pw.emsc(), pw.pls({ components: 4 })).fit(cal);
 await pw.exportModel(emsc).catch((e) => print(`refused: ${e.message}`));
 fitted.dispose(); emsc.dispose();
 ```
+
+## Which predictions to trust
+
+New spectra predicted by an SNV + PLS model, each with the checks it fails: T² or Q above the model's 95 % limits, or a prediction outside the range of the calibration's references (what the *Monitoring* view's prediction card shows, and `patworks.app.Predict`). The new rows are the 20 test beers, one of them with a band the calibration never had, and a spectrum extrapolated past the strongest beer. The band is caught by Q; the extrapolation by all three.
+
+<!-- expect: 7 of 22 flagged -->
+<!-- expect: perturbed: 7\.50 \(Q\)\nextrapolated: 41\.28 \(T², Q, range\) -->
+<!-- expect: RMSEP 0\.7922 \(expect 0\.7922\), bias 0\.0043, SEP 0\.8127, R² 0\.8946, SD/RMSEP 3\.161 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const p = cal.cols, high = cal.y.indexOf(Math.max(...cal.y)), low = cal.y.indexOf(Math.min(...cal.y));
+
+// The new rows: 20 test beers, a test beer with a band at 1200 nm, and an extrapolated spectrum (no references for the two)
+const band = Array.from(cal.axis, (nm, j) => test.X[j] + 0.3 * Math.exp(-(((nm - 1200) / 15) ** 2)));
+const beyond = Array.from(cal.axis, (_, j) => cal.X[high * p + j] + 1.5 * (cal.X[high * p + j] - cal.X[low * p + j]));
+const fresh = new pw.Dataset({
+  ...test, X: Float64Array.from([...test.X, ...band, ...beyond]), y: Float64Array.from([...test.y, NaN, NaN]),
+  ids: [...test.ids, "perturbed", "extrapolated"], roles: Array(22).fill("test"), sourceRows: [...Array(22).keys()],
+});
+
+const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+const predicted = (await fitted.predict(fresh)).values;
+const d = await fitted.diagnostics(fresh, { confidence: 0.95 });
+const [min, max] = [Math.min(...cal.y), Math.max(...cal.y)];
+const flagged = d.rows.flatMap((row, i) => {
+  const why = [row.t2 > d.limits.t2 && "T²", row.q > d.limits.q && "Q", (predicted[i] < min || predicted[i] > max) && "range"].filter(Boolean);
+  return why.length ? [`${row.id}: ${predicted[i].toFixed(2)} (${why.join(", ")})`] : [];
+});
+print(`${flagged.length} of ${fresh.rows} flagged`);
+print(flagged.join("\n"));
+
+// Accuracy, from the rows with a reference
+const known = [...fresh.ids.keys()].filter((i) => Number.isFinite(fresh.y[i]));
+const [s] = (await pw.regressionStatistics(known.map((i) => fresh.y[i]), known.map((i) => predicted[i]))).summary;
+print(`RMSEP ${s.rmse.toFixed(4)} (expect 0.7922), bias ${s.bias.toFixed(4)}, SEP ${s.sep.toFixed(4)}, R² ${s.r2.toFixed(4)}, SD/RMSEP ${s.rpd.toFixed(3)}`);
+```

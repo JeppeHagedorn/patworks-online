@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 432f9a3), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Upstream 432f9a3 is ahead" marks what PATworks changed since commit 987286c, the reference until wave 9, that this port does not have yet. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 1 not yet scheduled, 0 planned, 50 not planned for the browser, 0 later, 147 ported, 48 partly ported, 0 in progress (of 246). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 1 not yet scheduled, 0 planned, 50 not planned for the browser, 0 later, 147 ported, 49 partly ported, 0 in progress (of 247). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -339,3 +339,11 @@ Summary: 1 not yet scheduled, 0 planned, 50 not planned for the browser, 0 later
 | `fitResponseSurface / ResponseSurfaceModel` | ported | low | moderate | `pw.doe.fitResponseSurface`, `predict` with mean and prediction intervals |
 | `joinSpectra / planRunSheet / exportPlan` | ported | low | easy | `pw.doe.joinSpectra`, `pw.doe.planRunSheet`, `pw.doe.exportPlan` (CSV or JSON text; nothing written to disk) on plans the caller writes (design is not planned for the browser; fields design sets are filled in as it does without randomisation) |
 | `modelMatrix / diagnostics` | ported | low | moderate | `pw.doe.modelMatrix`, `pw.doe.diagnostics` of a caller's plan { schema, physicalRuns, model, terms } |
+
+## app
+
+Of the interactive windows only those ported as a view of the page are listed.
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `Predict` | partly ported | high | easy | the monitoring view's prediction card: T², Q, range and chart flags with PATworks' reasons, next flagged, RMSEP/bias/SEP/R²/RPDP, T² against Q, order column, fit-residual spread, CSV; blind mode added. PLS and PCR, one response, calibrations fitted in the view or from a saved analysis; no order column from a reference table, no figure export |
