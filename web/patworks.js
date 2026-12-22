@@ -17851,11 +17851,11 @@ function alignBlocks(parsed, names, requested, join) {
   return { parts, retained };
 }
 
-/** A pipeline template from a model step or a template. */
-function asTemplate(estimator, what) {
-  if (estimator instanceof Pipeline || estimator instanceof RegressorPipeline || estimator instanceof NeighborRegressionPipeline || estimator instanceof MixturePipeline) return estimator;
-  if (isModel(estimator) || isRegressorStep(estimator) || estimator?.op === "knnRegression" || isMixtureModel(estimator)) return pipeline(estimator);
-  throw regressorFailure("patworks:regression:InvalidTemplate", `${what} must be a regression model step (pw.pls(), pw.kernelPls(), ...) or a pipeline ending with one.`);
+/** The regression template of `estimator`, a model step or a pipeline, as `route` takes it. */
+function asTemplate(estimator, route, what) {
+  const template = isAnyModel(estimator) ? pipeline(estimator) : isPipelineTemplate(estimator) ? estimator : null;
+  resolvePlan(template, route, { what });
+  return template;
 }
 
 /**
@@ -17874,7 +17874,7 @@ function asTemplate(estimator, what) {
 export function multiBlockRegressor(options = {}) {
   const f = "multiBlockRegressor()";
   const o = wave7Options(f, options, { estimator: null, preprocessing: {}, join: "strict", blockScaling: "none" });
-  const template = asTemplate(o.estimator ?? pls({ components: 2 }), `estimator of ${f}`);
+  const template = asTemplate(o.estimator ?? pls({ components: 2 }), "multiBlockRegressor", `estimator of ${f}`);
   if (!o.preprocessing || typeof o.preprocessing !== "object" || Array.isArray(o.preprocessing)) {
     throw new PatworksError("INVALID_OPTION", `preprocessing of ${f} must be an object of step lists by block name.`);
   }
@@ -18033,8 +18033,7 @@ export function predictionEnsemble(members, options = {}) {
   if (!Array.isArray(members) || members.length < 2) {
     throw regressorFailure("patworks:regression:EnsembleMembers", "Supply at least two unfitted regression estimators.");
   }
-  const templates = Object.freeze(members.map((m, k) => asTemplate(m, `Member ${k + 1} of ${f}`)));
-  templates.forEach((t) => refuseFittedModelSteps(t, f, "FITTED_TEMPLATE"));
+  const templates = Object.freeze(members.map((m, k) => asTemplate(m, "predictionEnsemble", `Member ${k + 1} of ${f}`)));
   const o = wave7Options(f, options, { method: "mean", weights: null, cvWeighting: false, numWeightFolds: 3, seed: 2300, groups: false });
   const method = member(f, "method", o.method, ["mean", "median"]);
   let weights = null;
@@ -18113,7 +18112,6 @@ class EnsembleTemplate {
 
 /** Out-of-fold predictions of `template` for fold ids `folds` (one per row). */
 async function outOfFold(template, dataset, folds) {
-  refuseFittedModelSteps(template, "predictionEnsemble()'s weight validation");
   const values = new Float64Array(dataset.rows).fill(NaN);
   const numFolds = Math.max(...folds) + 1;
   for (let k = 0; k < numFolds; k++) {
