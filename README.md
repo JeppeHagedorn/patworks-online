@@ -642,7 +642,9 @@ without a visit to the site. Saved analysis files are the durable record.
 ## From code
 
 `web/patworks.js` is the public API the page's code panel writes against; it
-runs in a browser and under Node with the same engine:
+runs in a browser and under Node with the same engine. What each pipeline step
+and model needs, and which of them every fitting function takes, is declared in
+one table, `web/contract.js`; `docs/PORTING.md` lists what is refused and why.
 
 ```js
 const pw = await import("./patworks.js");
@@ -5819,7 +5821,10 @@ node tools/check_glucose.mjs
   cross-validation also its warnings and the names of the held-out groups),
   or the refusal, recorded in `tools/fixtures/contract_golden.json`. A change that
   means to alter cells records them with `--write`, which prints each one;
-  `--pairs` tries every pair of steps, `--time` prints timings on beer.
+  Every refusal is the one `web/contract.js` declares, whose facts about the
+  steps are tested by behaviour and against the engine
+  (`tools/fixtures/step_facts.json`); `--write` also writes the reasons into
+  `docs/PORTING.md`. `--pairs` tries every pair of steps, `--time` prints timings on beer.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are

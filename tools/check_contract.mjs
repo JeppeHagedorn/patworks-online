@@ -318,6 +318,16 @@ const REPRESENTATIVES = [
 /** Folds that hold out rows of every group, so that OPLEC and GroupCenter(within) can run. */
 const rowFolds = data.y.map((_, i) => 1 + (i % 3));
 
+/** The other routes of the contract, by one call each: compared with the declaration, not recorded in the golden file. */
+const UNRECORDED = {
+  bootstrapPCA: (s) => pw.bootstrapPCA({ components: 2, steps: list(s) }, full, { numBootstraps: 50 }),
+  multiIntervalPLSSearch: (s) => pw.multiIntervalPLSSearch(full, { width: 20, components: [1], steps: list(s), foldIds, errorAction: "error" }), // the default records the refusal as a failed candidate, as PATworks does
+  randomSearch: (s) => pw.randomSearch(() => template(s, "pls"), { q: [1] }, full, { numCandidates: 1, foldIds, refit: false, errorAction: "error" }),
+  sportView: (s) => pw.sport({ views: [list(s)], components: [1] }),
+  normalizationReport: (s) => pw.normalizationReport([...list(s), pw.snv()], full, { step: list(s).length }),
+  domainInvariantPls: async (s) => (await pw.domainInvariantPls({ components: 2, preprocessing: list(s) }).fit(full, full)).predict(full),
+};
+
 /** Exported functions that fit something and are no route of the contract, by the reason. */
 const NOT_ROUTES = [
   ["it makes the template (the route \"build\")", ["pipeline"]],
@@ -687,12 +697,86 @@ console.log("\nThe declaration (web/contract.js)\n");
     for (const name of ["pls", "plsda", "knn", "cls"]) for (const column of ["fit", "cv"]) compare(`${spelled(s)} | ${name}, ${column}`, line[`${name} ${column}`], unread ?? refusalAt(raw([s], name), column), /^groupcenter$/i.test(s.op) ? /Mode must be one of/ : /oplec$/i.test(s.op) && BY_DATA.OPLEC);
     compare(`${spelled(s)}, plsdaPathSearch`, line.plsdaPathSearch, unread ?? thrown(plan([s], "plsdaPathSearch")));
   }
+  for (const [route, run] of Object.entries(UNRECORDED)) {
+    for (const s of Object.keys(STEPS)) {
+      const { token } = await cell(() => run(s));
+      const through = contract.ROUTES[route].through;
+      compare(`${s}, ${route}`, token, through ? viaPls(steps(s), through) : plan(steps(s), route), through && BY_DATA[s]);
+    }
+  }
   check(`every cell is as declared: ${count.runs} run, ${count.declared} are refused with the declared code, id and words, ${count.data} by these data (OPLEC, GroupCenter within)`, !wrong.length, wrongOnes(wrong));
+}
+
+// The reasons in docs/PORTING.md: a table made from the declaration, between two markers.
+{
+  const WHY = {
+    augmenter: "an augmenter is applied to the calibration data first, with pw.augmentation.augment",
+    "fitted-model": "the step holds a model fitted on all its rows, so held-out rows would have been seen",
+    labels: "the step learns from a numeric response, and a classifier is fitted on class labels (or, for a selector, none is refitted there)",
+    "no-response": "the step learns from reference values, which the route does not have",
+    columns: "the step changes the number of variables, or chooses them anew in every refit",
+    rows: "the step reads the rows' groups or missing values, which do not reach it there",
+    features: "the step's output is a table of features, not spectra",
+    chain: "the route runs the start module's plain steps, and this one is fitted in the engine's chain",
+  };
+  const doc = `${root}docs/PORTING.md`;
+  const [START, END] = ["<!-- refusals: written by tools/check_contract.mjs --write -->", "<!-- end of refusals -->"];
+  const models = Object.entries(MODELS).filter(([name, make]) => make && !name.includes("(simpls)") && !name.includes("(dspls)"));
+  const groups = new Map();
+  /** Every step a route refuses, once per reason: the models it is before, together. */
+  for (const [route, r] of Object.entries(contract.ROUTES)) {
+    if (!r.refuse) continue;
+    const alone = r.model !== undefined;
+    for (const [name, make] of Object.entries(STEPS)) {
+      if (name === NONE || name === "Augment") continue;
+      for (const [model, last] of alone ? [["", null]] : models) {
+        const t = alone ? [make()] : { steps: [make(), last()] };
+        const about = { got: "", k: 0, what: "" };
+        if (route !== "build" && !alone && contract.planOf(t, "build").refusal) continue;
+        const { refusal } = contract.planOf(t, route, about);
+        if (!refusal || refusal.reason === "model") continue;
+        const why = [refusal.reason, refusal.upstream ? "refused too" : "runs", refusal.opens ?? "stays refused"].join(" | ");
+        const key = `${route} | ${why}`;
+        if (!groups.has(key)) groups.set(key, { route, why, steps: new Map() });
+        const { steps } = groups.get(key);
+        steps.set(name, [...(steps.get(name) ?? []), model]);
+      }
+    }
+  }
+  const merged = new Map();
+  for (const { route, why, steps } of groups.values()) {
+    // The steps refused before the same models, together.
+    const byModels = new Map();
+    for (const [name, before] of steps) byModels.set(before.join(", "), [...(byModels.get(before.join(", ")) ?? []), name]);
+    for (const [before, names] of byModels) {
+      const key = [names.join(", "), before.split(", ").length === models.length ? "any model it reaches" : before || "its own model or none", why].join(" | ");
+      merged.set(key, [...(merged.get(key) ?? []), route]);
+    }
+  }
+  const table = [
+    START,
+    "",
+    "Refused pairs of a step and a route, from `web/contract.js`. \"build\" is `pw.pipeline(...)`; a pair it refuses is not listed again for the routes behind it. A name in brackets is an option of the step.",
+    "",
+    ...Object.entries(WHY).map(([reason, text]) => `- ${reason}: ${text}`),
+    "",
+    "| Where | Steps | Before | Reason | In PATworks | Opens with |",
+    "|---|---|---|---|---|---|",
+    ...[...merged].map(([key, routes]) => `| ${routes.join(", ")} | ${key} |`),
+    "",
+    END,
+  ].join("\n");
+  const text = readFileSync(doc, "utf8");
+  const [from, to] = [text.indexOf(START), text.indexOf(END) + END.length];
+  const written = from >= 0 && text.slice(from, to) === table;
+  if (flags.includes("--write") && !written) writeFileSync(doc, from >= 0 ? text.slice(0, from) + table + text.slice(to) : `${text.trimEnd()}\n\n## Steps a route refuses, and why\n\n${table}\n`);
+  else check(`docs/PORTING.md gives these reasons (${merged.size} rows; --write writes them)`, written);
 }
 
 // ------------------------------------------------------------ 4. the same as before
 
 const goldenFile = root + "tools/fixtures/contract_golden.json";
+const recorded = new Set(tokens);
 const golden = existsSync(goldenFile) ? JSON.parse(readFileSync(goldenFile, "utf8")) : { cells: {}, refusals: {} };
 /** The file: per section the columns once, then one line of tokens per row, so that a change shows as the rows it touches. */
 const columnsOf = (rows) => [...new Set(Object.values(rows).flatMap((row) => Object.keys(row)))];
@@ -726,7 +810,7 @@ if (flags.includes("--write")) {
           return [section, { columns, rows: Object.fromEntries(Object.entries(rows).map(([row, line]) => [row, columns.map((c) => line[c]).join(" ")])) }];
         }),
       ),
-      refusals: Object.fromEntries(Object.entries(refusals).sort(([a], [b]) => (a < b ? -1 : 1))),
+      refusals: Object.fromEntries(Object.entries(refusals).filter(([key]) => recorded.has(`!${key}`)).sort(([a], [b]) => (a < b ? -1 : 1))),
     },
     null,
     1,

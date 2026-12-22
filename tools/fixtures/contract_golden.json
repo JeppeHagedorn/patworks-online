@@ -1870,11 +1870,6 @@
    "id": null,
    "message": "osc is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
   },
-  "0233c473": {
-   "code": "COMPONENTS_UNAVAILABLE",
-   "id": null,
-   "message": "pls() with 2 components needs at least that many calibration rows and variables; these give min(24, 1) = 1."
-  },
   "03b485af": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -2455,11 +2450,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: GroupCenter in mode \"within\" is not available before the LocallyWeightedPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' groups through their steps (a port limitation; PATworks' Pipeline takes it before any model). GroupCenter in mode \"centroid\" runs in this pipeline. Otherwise fit pw.groupCenter() on its own and transform the data first. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "4064d87e": {
-   "code": "NON_FINITE",
-   "id": null,
-   "message": "These rows have missing or infinite spectra or reference values: r7."
-  },
   "410eed58": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2624,11 +2614,6 @@
    "code": "UNSUPPORTED_MODEL",
    "id": "patworks:regression:ConformalEstimator",
    "message": "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier. (patworks:regression:ConformalEstimator)"
-  },
-  "4ff64894": {
-   "code": "NON_FINITE",
-   "id": null,
-   "message": "These rows have missing or infinite spectra: r7."
   },
   "505b37e2": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3384,11 +3369,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "FittedImputer is not available before the HuberPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' missing values through their steps (a port limitation; PATworks' Pipeline takes it before any model). Otherwise fit pw.fittedImputer() on its own and transform the data first."
-  },
-  "a5b7ac8c": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Requested more columns than the maximum centered rank. (patworks:featureSelection:ProjectionRank)"
   },
   "a5ee91fa": {
    "code": "NO_SUCCESSFUL_CANDIDATES",

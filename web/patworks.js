@@ -28,7 +28,7 @@ import init, * as engine from "./pkg/patworks_wasm.js";
 import { readSpectraCsv, readReferenceTable } from "./csv.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
-import { PIPELINE_MODELS, REGRESSION_MODELS, declared, planOf } from "./contract.js";
+import { PIPELINE_MODELS, REGRESSION_MODELS, canonicalStep, declared, planOf, stepName } from "./contract.js";
 
 export const API_VERSION = 1;
 
@@ -1514,7 +1514,7 @@ const calibrationDigests = new WeakMap();
  */
 function recordCalibrationDigest(fitted, steps, dataset) {
   const pre = steps.length && isAnyModel(steps[steps.length - 1]) ? steps.slice(0, -1) : steps;
-  const first = pre.findIndex((s) => hasSelectorSteps([s]));
+  const first = pre.findIndex((s) => declared(s).item !== "plain");
   const plain = first < 0 ? pre : pre.slice(0, first);
   if (!plain.length) return;
   let learned;
@@ -2018,8 +2018,7 @@ function engineSteps(steps) {
 
 /** Every option of `steps` resolved (defaults filled in), as a recipe records them. */
 export function resolveSteps(steps) {
-  // Chains with FoldPLSSelector or IntervalPLSSelector steps: see the PLS family section.
-  const resolve = hasSelectorSteps(steps) ? engine.resolveChainSteps : engine.resolveSteps;
+  const resolve = steps.some((s) => declared(s).item !== "plain") ? engine.resolveChainSteps : engine.resolveSteps;
   // Orthogonal filters: their nuisance matrices stay here (see resolveFilterSteps).
   const { light, attach } = resolveFilterSteps(steps);
   let text;
@@ -3745,15 +3744,13 @@ export function recipe(options) {
 // fitting and validation run in the extras module, as for the selector
 // steps. SpectralBandFeatures turns spectra into band measures: fit it with
 // pw.fitStep (its transform is a dataset of features); it is not a pipeline
-// step here. They are chain items (hasSelectorSteps), so gridSearch,
+// step here. They are chain items, so gridSearch,
 // permutationTest, nestedValidate and splitConformal refit them per fold
 // through the chain, with selectors and orthogonal filters before or after
 // them. crossValidate of a plsda() pipeline with them refits every training
-// fold (crossValidateClassesByRefit), and so does plsdaPathSearch (wave 8);
-// the interval searches do not take them yet; the bootstraps, batchMonitor and the deletion refit run plain
-// steps and refuse them (refuseSmootherSteps); selectSamples refuses EISC
-// without constituentSpectra and OPLEC (refuseReferenceSteps), and so do
-// classifier pipelines and plsdaPathSearch (refuseLabelLearners).
+// fold (crossValidateClassesByRefit), and so does plsdaPathSearch (wave 8).
+// The routes that run plain steps only, or see no reference values, refuse
+// them: contract.js says which and why.
 
 const SMOOTHER_STEPS = {
   SplineBaseline: { factory: "splineBaseline", options: ["indices"] },
@@ -3773,58 +3770,6 @@ const SMOOTHER_STEPS = {
   OPLEC: { factory: "oplec", options: ["numComponents"] },
   SpectralBandFeatures: { factory: "spectralBandFeatures", options: ["bands", "bandNames", "measures", "baselineCorrection"] },
 };
-
-/** The class name of a step of this section, or null. */
-function smootherOp(step) {
-  const raw = String(step?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase();
-  return Object.keys(SMOOTHER_STEPS).find((name) => name.toLowerCase() === raw) ?? null;
-}
-
-/** Whether a list of steps holds a step of this section (they run in the extras module). */
-function hasSmootherSteps(steps) {
-  return steps.some((s) => smootherOp(s) !== null);
-}
-
-/** EISC (without constituentSpectra) or OPLEC: the steps of this section that learn from the reference values, or null. */
-function supervisedSmootherOp(step) {
-  const op = smootherOp(step);
-  // Of an option given in two spellings the engine reads the first that is not null (Opts::get in smoothers.rs).
-  const given = op === "EISC" ? Object.keys(step).find((k) => k.toLowerCase() === "constituentspectra" && step[k] != null) : undefined;
-  return op === "OPLEC" || (op === "EISC" && !step[given]?.length) ? op : null;
-}
-
-/**
- * Refuse EISC (without constituentSpectra) and OPLEC before the classifier
- * `model` ("plsda", ...): PATworks' Pipeline gives every step the labels it is
- * fitted on, and these two refuse text labels (patworks.internal.matrix). Here
- * they would be fitted on the dataset's reference values, which a classifier
- * must not see. Every route that takes classifier steps calls this before it
- * fits any: pipeline(...) for the pipelines, plsdaPathSearch for its candidates.
- */
-function refuseLabelLearners(steps, model) {
-  const learner = steps.map(supervisedSmootherOp).find((op) => op !== null);
-  if (learner) {
-    throw new PatworksError(
-      "INVALID_STEP",
-      `${learner} learns from a numeric response, and a ${model}() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline${learner === "EISC" ? ", or give EISC constituentSpectra" : ""}.`,
-    );
-  }
-}
-
-/**
- * Refuse the steps of this section where only the start module's plain
- * preprocessing runs (batchMonitor, the deletion refit, the bootstraps): a
- * typed error naming the step and the place.
- */
-function refuseSmootherSteps(steps, where) {
-  const found = steps.find((s) => smootherOp(s) !== null);
-  if (found) {
-    throw new PatworksError(
-      "UNSUPPORTED_PIPELINE",
-      `${smootherOp(found)} is not available in ${where}, which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first.`,
-    );
-  }
-}
 
 function smootherStep(name, options = {}) {
   const { factory, options: allowed } = SMOOTHER_STEPS[name];
@@ -4001,15 +3946,15 @@ class FittedStep {
  */
 export function fitStep(...args) {
   const run = async (stepValue, dataset) => {
-    const op = smootherOp(stepValue);
-    if (!op) {
+    const { op, item, response } = declared(stepValue);
+    if (item !== "smoother") {
       throw new PatworksError(
         "INVALID_OPTION",
         `fitStep takes a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; for the other preprocessing steps use pw.preprocess.`,
       );
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
-    const supervised = supervisedSmootherOp(stepValue) !== null;
+    const supervised = response === "numeric";
     if (supervised && dataset.y.every((v) => Number.isNaN(v))) {
       throw new PatworksError("MISSING_RESPONSE", `${op} learns from the reference values, and this dataset has none (patworks:preprocessing:MissingResponse).`, {
         id: "patworks:preprocessing:MissingResponse",
@@ -9828,7 +9773,8 @@ export function summarizeWorkflow(...args) {
     const nCal = calibration.rows;
     const pRaw = calibration.cols;
     const steps = fitted.steps;
-    const roles = steps.map((step, k) => (k === steps.length - 1 ? "estimator" : isSelectorStep(step) || /^(indexSelector|rangeSelector|IndexSelector|RangeSelector)$/.test(step.op) ? "selector" : "preprocessor"));
+    const selectsVariables = (step) => ((d) => d.output !== "same" && d.item !== "smoother")(declared(step));
+    const roles = steps.map((step, k) => (k === steps.length - 1 ? "estimator" : selectsVariables(step) ? "selector" : "preprocessor"));
     const hasSelector = roles.includes("selector");
     const last = steps[steps.length - 1];
     const numComponents = classifier ? fitted.components : (fitted.components ?? null);
@@ -14598,40 +14544,6 @@ export function propagateSpectralUncertainty(...args) {
 // patworks.modelSelection.intervalPLSSearch, multiIntervalPLSSearch and
 // intervalSteps. Window and variable indices are 0-based.
 
-const SELECTOR_OPS = ["FoldPLSSelector", "IntervalPLSSelector", "CARSSelector", "MCUVESelector", "SPASelector"];
-
-/**
- * Whether a list of steps needs the engine's chain (extras module): a
- * selector that learns from the responses, an orthogonal filter (see the
- * orthogonal filters section), or a step of the baselines and smoothers
- * section.
- */
-function hasSelectorSteps(steps) {
-  return steps.some((s) => isSelectorStep(s) || isOrthogonalStep(s)) || hasSmootherSteps(steps) || hasPrepChainSteps(steps); // smoothers, GroupCenter, FittedImputer: chain items too
-}
-
-/** Whether `step` is one of the selector steps (any case, with or without "patworks.featureSelection."). */
-function isSelectorStep(step) {
-  return SELECTOR_OPS.some((name) => name.toLowerCase() === String(step?.op ?? "").replace(/^patworks\.featureSelection\./, "").toLowerCase());
-}
-
-/**
- * Refuse selector steps where no selector is refitted: plsda() pipelines and
- * plsdaPathSearch (they refit smoothers and run EPO/GLSW, but PATworks'
- * selectors refuse class labels), the deletion refit and batchMonitor (plain
- * preprocessing only).
- */
-function refuseSelectorSteps(steps, where) {
-  const found = steps.find(isSelectorStep);
-  if (found) {
-    const why = /plsda/i.test(where) ? "where no selector is refitted (PATworks' selectors refuse class labels)" : "which runs plain preprocessing steps only (no selector is refitted there)";
-    throw new PatworksError(
-      "UNSUPPORTED_PIPELINE",
-      `${found.op} is not available in ${where}, ${why}: use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures.`,
-    );
-  }
-}
-
 /**
  * Numbers of these options must be finite: JSON (how options reach the
  * engine) writes Infinity and NaN as null, which reads as "not given".
@@ -15275,32 +15187,23 @@ export function spaSelector(options = {}) {
   return variableSelectorStep("spaSelector", "SPASelector", options, SPA_OPTIONS, []);
 }
 
-/** The selector steps of a chain that draw whole groups (groupField set). */
-function groupedSelectorSteps(steps) {
-  return steps.filter((s) => /^(patworks\.featureSelection\.)?(CARSSelector|MCUVESelector)$/i.test(String(s?.op ?? "")) && (s.groupField ?? s.GroupField ?? "") !== "");
-}
-
 /**
- * Group codes (first appearance) for selector steps with a groupField, which
- * must name the dataset's groups; undefined when no step draws groups. A
- * dataset without groups is left to the engine (its Groups error).
+ * The rows' group codes (groupCodes) for selector steps with a groupField,
+ * which must name the dataset's groups; undefined when no step draws groups.
  */
 function selectorGroupCodes(steps, dataset) {
-  const grouped = groupedSelectorSteps(steps);
+  const grouped = steps.map(canonicalStep).filter((s) => s.groupField && declared(s).item === "selector");
   if (!grouped.length) return undefined;
-  for (const s of grouped) {
-    const field = s.groupField ?? s.GroupField;
+  for (const { op, groupField: field } of grouped) {
+    const id = op === "MCUVESelector" ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
     if (!dataset.groups) {
-      const id = /MCUVE/i.test(s.op) ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
       throw new PatworksError("NO_GROUPS", `Supply row-aligned training group labels (${field}): this dataset has no groups. (${id})`, { id });
     }
     if (field !== (dataset.groupName ?? "group")) {
-      const id = /MCUVE/i.test(s.op) ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
       throw new PatworksError("INVALID_OPTION", `groupField "${field}" is not this dataset's groups (they are called "${dataset.groupName ?? "group"}"). (${id})`, { id });
     }
   }
-  const codes = new Map();
-  return Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
+  return groupCodes(dataset);
 }
 
 /** A number of the engine's selector JSON: null is NaN, "Infinity" / "-Infinity" infinite. */
@@ -16480,8 +16383,6 @@ async function crossValidateMixture(template, dataset, options, plan) {
 // xReference (PATworks' fit metadata). A fitted pipeline lists what they
 // learned in `fitted.filters`; their warnings are in `fitted.warnings`.
 
-const ORTHOGONAL_OPS = ["OSC", "OPLSFilter", "DirectOrthogonalization", "EPO", "GLSW"];
-
 /**
  * The PATworks identifiers only the orthogonal filters raise, and their typed
  * codes. Errors of the other preprocessing steps keep their codes
@@ -16515,23 +16416,6 @@ function filterError(message) {
   const id = /\((patworks:[\w:]+)\)$/.exec(message)?.[1];
   const code = ORTHOGONAL_CODES[id] ?? (id === "patworks:preprocessing:InvalidOption" && FILTER_OPTION_MESSAGE.test(message) ? "INVALID_OPTION" : null);
   return code ? new PatworksError(code, message, { id }) : null;
-}
-
-/** Whether `step` is one of the orthogonal filters (any case, with or without "patworks.preprocessing."). */
-function isOrthogonalStep(step) {
-  const name = String(step?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase();
-  return ORTHOGONAL_OPS.some((op) => op.toLowerCase() === name);
-}
-
-/** Refuse orthogonal filters where only plain preprocessing chains run (knnRegression, cls/pacls, plsdaPathSearch, the deletion refit, monitoring). */
-function refuseOrthogonalSteps(steps, where) {
-  const found = steps.find(isOrthogonalStep);
-  if (found) {
-    throw new PatworksError(
-      "UNSUPPORTED_PIPELINE",
-      `${found.op} is not available in ${where}: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references.`,
-    );
-  }
 }
 
 /** One code per row of `dataset.groups` (in order of first appearance), or none. */
@@ -16651,7 +16535,7 @@ function chainPayload(steps, dataset) {
   const json = JSON.stringify(
     steps.map(({ op, version, ...options }) => {
       if (op === "snv" && options.ddof === 0) delete options.ddof;
-      if (!isOrthogonalStep({ op })) return { step: op, ...options };
+      if (declared({ op }).item !== "filter") return { step: op, ...options };
       const out = { step: op };
       for (const [key, value] of Object.entries(options)) {
         if (!isNuisanceKey(key) || value === null || value === undefined) {
@@ -16695,7 +16579,7 @@ function resolveFilterSteps(steps) {
   const attach = [];
   const light = steps.map((s) => {
     const back = {};
-    if (!isOrthogonalStep(s)) {
+    if (declared(s).item !== "filter") {
       attach.push(back);
       return s;
     }
@@ -18690,10 +18574,6 @@ export function pca(options = {}) {
 // callbacks and tables are here. Rows, variables, pipelines and models are
 // 0-based; ranks are 1-based.
 
-// CovSel and rPLS learn from the responses: pipelines holding them are
-// fitted and cross-validated as chains with selectors (see the PLS family).
-SELECTOR_OPS.push("CovSelSelector", "RecursivePLSSelector");
-
 // PATworks identifiers of this section and the codes they get here.
 const SELECTION_WORKFLOW_CODES = {
   "patworks:modelSelection:InvalidDistribution": "INVALID_OPTION",
@@ -20010,71 +19890,6 @@ export function screenPLS(...args) {
 //   refused as in PATworks (patworks:modelSelection:FittedTemplate); for a
 //   selection refitted in every fold use foldPLSSelector.
 
-// VIPSelector and SRSelector are selector steps (chains of the extras module).
-SELECTOR_OPS.push("VIPSelector", "SRSelector");
-
-const PREP_CHAIN_OPS = ["GroupCenter", "FittedImputer"];
-const opName = (step) => String(step?.op ?? "").replace(/^patworks\.(preprocessing|featureSelection)\./, "").toLowerCase();
-
-/** Whether a list of steps holds GroupCenter or FittedImputer (chain items of the extras module). */
-function hasPrepChainSteps(steps) {
-  return steps.some((s) => PREP_CHAIN_OPS.some((name) => name.toLowerCase() === opName(s)));
-}
-
-const isImputerStep = (step) => opName(step) === "fittedimputer";
-
-/**
- * GroupCenter and FittedImputer steps where only pls(), pcr() and mlr()
- * pipelines thread the rows' groups and missing values through the chain (a
- * port limitation; PATworks' Pipeline takes them before any estimator).
- * Refused when the pipeline is built: FittedImputer before any other model
- * (the other kinds refuse NaN spectra before their steps run), GroupCenter
- * before plsda() (its cross-validation runs the start module's plain
- * preprocessing) and GroupCenter in mode "within" before any other model
- * (their fit and predict transform without the rows' groups). GroupCenter in
- * mode "centroid", which centres every row alike, runs and is refitted per
- * fold in knn(), simca(), discriminantAnalysis(), knnRegression() and the
- * wave-7 regressors' pipelines. Declared without the section's constants:
- * pipeline() may run before this section is evaluated.
- */
-function refuseGroupedPrepSteps(steps, last) {
-  const op = last?.op;
-  const name = (s) => String(s?.op ?? "").replace(/^patworks\.preprocessing\./, "").toLowerCase();
-  for (const s of steps.slice(0, -1)) {
-    const n = name(s);
-    if (n !== "groupcenter" && n !== "fittedimputer") continue;
-    const mode = String(s.mode ?? s.Mode ?? "within").toLowerCase();
-    if (n === "groupcenter" && op !== "plsda" && mode === "centroid") continue;
-    const what = n === "fittedimputer" ? "FittedImputer" : op === "plsda" ? "GroupCenter" : 'GroupCenter in mode "within"';
-    throw new PatworksError(
-      "UNSUPPORTED_PIPELINE",
-      `${what} is not available before the ${op} model here: only pls(), pcr() and mlr() pipelines pass the rows' ${n === "fittedimputer" ? "missing values" : "groups"} through their steps (a port limitation; PATworks' Pipeline takes it before any model).${n === "groupcenter" && op !== "plsda" ? ' GroupCenter in mode "centroid" runs in this pipeline.' : ""} Otherwise fit ${n === "fittedimputer" ? "pw.fittedImputer()" : "pw.groupCenter()"} on its own and transform the data first.`,
-    );
-  }
-}
-
-const FITTED_MODEL_OPS = ["vipselector", "srselector"];
-
-/**
- * Refuse a template whose steps hold a fitted model (VIPSelector,
- * SRSelector), as PATworks' validateEstimator.requireUnfitted does in
- * crossValidate, the searches, SplitConformalRegressor and
- * PredictionEnsemble (patworks:modelSelection:FittedTemplate): the selection
- * saw every row, so held-out or calibration rows would not be new to it.
- * `template` is a pipeline, an ensemble template (its members) or a list of steps.
- */
-function refuseFittedModelSteps(template, where, code = "CV_FAILED") {
-  const steps = Array.isArray(template) ? template : (template?.steps ?? (template?.members ?? []).flatMap((m) => m?.steps ?? []));
-  const found = steps.find((s) => FITTED_MODEL_OPS.includes(opName(s)));
-  if (found) {
-    throw new PatworksError(
-      code,
-      `Every model and pipeline step must be unfitted in ${where}: ${found.op} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)`,
-      { id: "patworks:modelSelection:FittedTemplate" },
-    );
-  }
-}
-
 /** Keep on a fitted chain the dataset's groups in the order of their codes (groupCodes), to code new rows' groups alike. */
 function withGroupOrder(handle, dataset) {
   if (dataset.groups && handle && typeof handle === "object") handle.prepGroupNames = [...new Set(dataset.groups)];
@@ -20119,12 +19934,12 @@ function prepError(error, fallback, dataset) {
 
 // ---- inverse transforms and factors of one fitted scaler (FittedSteps)
 
-const INVERTIBLE = ["minmaxscaler", "vastscaler", "blockscaler", "poissonscaler", "pqn", "featuremodescaler"];
+const INVERTIBLE = ["MinMaxScaler", "VastScaler", "BlockScaler", "PoissonScaler", "PQN", "FeatureModeScaler"];
 
 /** The handle of fitted steps of one scaler, checked; `what` names the method. */
 function singleScaler(fitted, handle, what, ops) {
   if (!handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
-  const op = opName(fitted.steps[0]);
+  const op = stepName(fitted.steps[0]?.op);
   if (fitted.steps.length !== 1 || !ops.includes(op)) {
     const owners = { "inverseTransform()": "MinMaxScaler, VastScaler, BlockScaler, PoissonScaler, PQN or FeatureModeScaler", "scaleFactors()": "PoissonScaler", "dilutionFactors()": "PQN", "fiberCenters()": "FeatureModeScaler" }[what];
     throw new PatworksError(
@@ -20171,11 +19986,11 @@ async function stepsInverse(fitted, handle, dataset, options) {
   onlyOptions("inverseTransform()", options ?? {}, ["rowFactors", "factors", "centers"]);
   const h = singleScaler(fitted, handle, "inverseTransform()", INVERTIBLE);
   onAxis(fitted, dataset, fitted.outputAxis, "inverseTransform()");
-  const op = opName(fitted.steps[0]);
+  const op = stepName(fitted.steps[0]?.op);
   const { rowFactors, factors, centers } = options ?? {};
   // PATworks' names: PoissonScaler's RowFactors, PQN's factors, FeatureModeScaler's centers.
   const given = { rowFactors, factors, centers };
-  const takes = op === "poissonscaler" ? "rowFactors" : op === "pqn" ? "factors" : op === "featuremodescaler" ? "centers" : null;
+  const takes = op === "PoissonScaler" ? "rowFactors" : op === "PQN" ? "factors" : op === "FeatureModeScaler" ? "centers" : null;
   for (const [key, value] of Object.entries(given)) {
     if (value !== undefined && key !== takes) {
       throw new PatworksError("INVALID_OPTION", `inverseTransform() of ${fitted.steps[0].op} takes ${takes ? `{ ${takes} }` : "no options"}; not ${key}. (MATLAB:TooManyInputs)`, { id: "MATLAB:TooManyInputs" });
@@ -20193,7 +20008,7 @@ async function stepsInverse(fitted, handle, dataset, options) {
 
 async function stepsFactors(fitted, handle, dataset, what) {
   const method = { "scaleFactors()": "scaleFactors", "dilutionFactors()": "dilutionFactors", "fiberCenters()": "fiberCenters" }[what];
-  const ops = { "scaleFactors()": ["poissonscaler"], "dilutionFactors()": ["pqn"], "fiberCenters()": ["featuremodescaler"] }[what];
+  const ops = { "scaleFactors()": ["PoissonScaler"], "dilutionFactors()": ["PQN"], "fiberCenters()": ["FeatureModeScaler"] }[what];
   const h = singleScaler(fitted, handle, what, ops);
   onAxis(fitted, dataset, fitted.axis, what);
   let out;
