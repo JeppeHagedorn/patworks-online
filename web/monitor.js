@@ -1192,7 +1192,8 @@ async function openSequence(source, { orderColumn, referenceColumn } = {}) {
 /**
  * Are the sequence's references hidden by the workbench: is its own file one
  * whose test set is blind, or did the worker recognise its spectra as such a
- * study's in its last chart? (Until a chart, a copy is not recognised.) A
+ * study's in its last chart, whether that study was blind then or became so
+ * since (in another tab)? (Until a chart, a copy is not recognised.) A
  * study blind only in the calibration's saved analysis hides them for as
  * long as that chart is shown.
  */
@@ -1303,6 +1304,9 @@ async function runChart() {
     chartState.lastJob = job;
     const out = await runners.chart.run(job);
     // Made blind (here or in the workbench) while it was computed: dropped unseen, with any earlier result.
+    const { hidden } = blindStudies();
+    // Which studies' spectra these are is known from now on, also when none of them is blind yet (see sequenceHidden).
+    chartState.recognised = { sequence: job.sequence, studies: out.studies, bySaved: out.hiddenBy === "workbench" && !out.studies.some((key) => hidden.includes(key)), result: out };
     if (calibrationHidden(out.calibration) || chartHidden(out)) {
       clearChart();
       applyBlind();
@@ -1312,8 +1316,6 @@ async function runChart() {
     chartState.result = out;
     chartState.marked = null;
     chartState.calibration = out.calibration;
-    const { hidden } = blindStudies();
-    chartState.recognised = out.hiddenBy === "workbench" ? { sequence: job.sequence, studies: out.studies, bySaved: !out.studies.some((key) => hidden.includes(key)), result: out } : null;
     say($("cal-text"), calibrationParts(out.calibration));
     showChart(out);
     if (job.sequence === chartState.sequence) blindShown();
