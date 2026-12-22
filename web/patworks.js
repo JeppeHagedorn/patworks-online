@@ -11300,8 +11300,6 @@ function groupWarnings(dataset, split, foldIds, names) {
 
 /** Run the engine's path search; `search.free()` is the caller's. */
 function runClassSearch(dataset, candidates, components, foldIds, model, settings) {
-  const smoother = candidates.flat().map(smootherOp).find((op) => op !== null); // smoothers section
-  if (smoother) throw new PatworksError("INVALID_STEP", `plsdaPathSearch does not take ${smoother} yet (its candidates run the engine's plain chains); crossValidate of a plsda() pipeline with it refits every training fold.`);
   const classes = requireClasses(dataset, "PLS-DA cross-validation");
   requireFinite(dataset);
   for (const steps of candidates) checkFlat(steps, dataset);
@@ -11497,16 +11495,12 @@ export function plsdaPathSearch(...args) {
     if (!Array.isArray(candidates) || !candidates.length || !candidates.every(Array.isArray)) {
       throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
     }
-    for (const steps of candidates) {
+    const plans = candidates.map((steps) => {
       if (steps.some((s) => !s || typeof s.op !== "string" || isAnyModel(s))) {
         throw new PatworksError("INVALID_OPTION", "A candidate holds preprocessing steps only; the model is plsda() with modelOptions.");
       }
-      refuseOrthogonalSteps(steps, "plsdaPathSearch");
-      refuseSelectorSteps(steps, "plsdaPathSearch");
-      // GroupCenter and FittedImputer before plsda(): refused as pw.pipeline(...) refuses them (prep completions section).
-      if (hasPrepChainSteps(steps)) refuseGroupedPrepSteps([...steps, { op: "plsda" }], { op: "plsda" });
-      refuseLabelLearners(steps, "plsda");
-    }
+      return resolvePlan(steps, "plsdaPathSearch");
+    });
     if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
       throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
     }
@@ -11541,7 +11535,7 @@ export function plsdaPathSearch(...args) {
     let summary;
     let bestLabels;
     let splitPredictions = null;
-    if (resolved && foldIds && !candidates.flat().some((s) => smootherOp(s) !== null)) {
+    if (resolved && foldIds && plans.every((plan) => plan.loop === "engine-plain")) {
       const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction });
       try {
         summary = JSON.parse(search.summary);

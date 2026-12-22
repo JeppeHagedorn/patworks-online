@@ -1589,7 +1589,7 @@
     "GroupCenter(within)": "!8a6d01ab !0bcb13ce !8a6d01ab !d756cb47 !d756cb47 !d756cb47 !7450bf98 !65d15034 !aeb6390a !94b799d1 !e80edb41 d66ebf10 0d856b0c !cc038cdd !cc644392",
     "GroupCenter(centroid)": "e6395af5 !0bcb13ce ab76341a !d756cb47 !d756cb47 !d756cb47 51454466 !65d15034 !aeb6390a !94b799d1 !e80edb41 3c48b2f1 f9dd7d2e !cc038cdd !cc644392",
     "FittedImputer": "eaac19a1 !e44b878e 17260621 !03ddfc89 !03ddfc89 !03ddfc89 65c6c718 !65d15034 !72ff0df4 !04e630f3 !f2c4ba03 3c48b2f1 2f8b5ab1 !ac6582d7 372286e1",
-    "Augment": "!224bc951 !224bc951 !224bc951 !abafd27a !abafd27a !abafd27a !abafd27a !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !abafd27a"
+    "Augment": "!224bc951 !224bc951 !224bc951 !5ff7042d !5ff7042d !5ff7042d !abafd27a !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !abafd27a"
    }
   },
   "gaps": {
@@ -2769,6 +2769,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of preprocess(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
+  },
+  "5ff7042d": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "AddNoise is an augmenter, not a step of plsdaPathSearch: augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
   },
   "600d68ec": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
