@@ -5813,10 +5813,11 @@ node tools/check_glucose.mjs
   NumPy/SciPy reference, then `augment()` on beer and timings at the
   glucose study's size.
 - `tools/check_contract.mjs` runs every pipeline step before every model on
-  every route of the public API (about 15,000 cells, on small synthetic
+  every route of the public API (about 17,000 cells, on small synthetic
   spectra): where `crossValidate` runs, it equals refitting the pipeline by
-  hand on every fold, bit for bit; and each cell gives the result, or the
-  refusal, recorded in `tools/fixtures/contract_golden.json`. A change that
+  hand on every fold, bit for bit; and each cell gives the result (of a
+  cross-validation also its warnings and the names of the held-out groups),
+  or the refusal, recorded in `tools/fixtures/contract_golden.json`. A change that
   means to alter cells records them with `--write`, which prints each one;
   `--pairs` tries every pair of steps, `--time` prints timings on beer.
 - `tools/check_split.mjs` checks that the start and extras modules behave as

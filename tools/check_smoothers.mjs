@@ -477,7 +477,7 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
   // Wave 10: refused where the pipeline is written, before every classifier, and by plsdaPathSearch for every
   // candidate. crossValidate and plsdaPathSearch used to fit them on the numeric references and return a score.
   const classifiers = { plsda: () => pw.plsda({ components: 2 }), simca: () => pw.simca({ components: 2 }), knn: () => pw.knn({ neighbors: 3 }), discriminantAnalysis: () => pw.discriminantAnalysis({ regularization: 0.5 }) };
-  const learners = { EISC: pw.eisc(), OPLEC: pw.oplec(), "eisc by hand": { op: "patworks.preprocessing.eisc" }, "EISC without a spectrum": { op: "EISC", ConstituentSpectra: [] } };
+  const learners = { EISC: pw.eisc(), OPLEC: pw.oplec(), "eisc by hand": { op: "patworks.preprocessing.eisc" }, "EISC without a spectrum": { op: "EISC", ConstituentSpectra: [] }, "EISC with the option twice, the empty one first": { op: "EISC", constituentSpectra: [], ConstituentSpectra: [Array.from({ length: 926 }, (_, j) => Math.exp(-(((j - 400) / 60) ** 2)))] } };
   const labelled = (r) => r.error?.code === "INVALID_STEP" && /^(EISC|OPLEC) learns from a numeric response, and a \w+\(\) pipeline is fitted on class labels/.test(r.error.message);
   const saw = (r) => (r.error ? `${r.error.code}: ${r.error.message}` : "ran");
   for (const [name, learner] of Object.entries(learners)) {

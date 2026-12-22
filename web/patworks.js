@@ -3815,8 +3815,9 @@ function hasSmootherSteps(steps) {
 /** EISC (without constituentSpectra) or OPLEC: the steps of this section that learn from the reference values, or null. */
 function supervisedSmootherOp(step) {
   const op = smootherOp(step);
-  const learns = op === "OPLEC" || (op === "EISC" && !Object.keys(step).some((k) => k.toLowerCase() === "constituentspectra" && step[k]?.length));
-  return learns ? op : null;
+  // Of an option given in two spellings the engine reads the first that is not null (Opts::get in smoothers.rs).
+  const given = op === "EISC" ? Object.keys(step).find((k) => k.toLowerCase() === "constituentspectra" && step[k] != null) : undefined;
+  return op === "OPLEC" || (op === "EISC" && !step[given]?.length) ? op : null;
 }
 
 /**
