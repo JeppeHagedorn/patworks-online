@@ -15015,10 +15015,8 @@ function searchRequest(kind, options, extra) {
     throw new PatworksError("INVALID_OPTION", "preprocessingCandidates must be a nonempty list of step lists.");
   }
   for (const recipe of recipes) {
-    refuseAugmenters(recipe, `${kind}()`);
-    const smoother = recipe.map(smootherOp).find((op) => op !== null); // smoothers section
-    if (smoother) throw new PatworksError("INVALID_OPTION", `Interval searches do not take ${smoother} yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep).`);
-    if (recipe.some((s) => isModel(s) || hasSelectorSteps([s]))) {
+    resolvePlan(recipe, kind);
+    if (recipe.some(isAnyModel)) {
       throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
     }
   }
