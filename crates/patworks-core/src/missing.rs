@@ -41,7 +41,8 @@ pub fn missing_start(x: &Mat) -> Result<(Mat, Vec<bool>)> {
                     "Calibration sample {} has every variable missing; it cannot be fitted. Remove it before fitting.",
                     i + 1
                 ),
-            ));
+            )
+            .at_row(i));
         }
     }
     let mut means = vec![0.0; p];
@@ -111,6 +112,26 @@ pub fn covariance_factor_from(right: &Mat, singular: &[f64], n: usize) -> Mat {
 pub fn covariance_factor(centered: &Mat) -> Mat {
     let svd = svd_econ(centered);
     covariance_factor_from(&svd.v, &svd.s, centered.rows)
+}
+
+/// A factor of the calibration covariance without a decomposition: `F =
+/// Zc'/sqrt(n-1)` (p x n) for the centred (and scaled) block `Zc`, so
+/// `F F' = Zc'Zc/(n-1)` as for [`covariance_factor`]. TSR depends on `F F'`
+/// only: the scores agree with those of the SVD form up to rounding, at a
+/// small part of its cost for many samples and variables.
+pub fn direct_covariance_factor(scaled: &Mat) -> Mat {
+    let (n, p) = (scaled.rows, scaled.cols);
+    if n < 2 {
+        return Mat::zeros(p, 0);
+    }
+    let root = ((n - 1) as f64).sqrt();
+    let mut f = Mat::zeros(p, n);
+    for i in 0..n {
+        for (j, v) in scaled.row(i).iter().enumerate() {
+            f.data[j * n + i] = v / root;
+        }
+    }
+    f
 }
 
 /// MATLAB `pinv(A)`: the SVD with singular values above
@@ -256,11 +277,24 @@ pub fn missing_scores(
     rotations: &Mat,
     factor: Option<&Mat>,
 ) -> Result<(Mat, bool)> {
+    missing_scores_rows(centered, method, loadings, rotations, factor)
+        .map(|(scores, ill)| (scores, !ill.is_empty()))
+}
+
+/// [`missing_scores`] naming the rows (0-based, ascending) that needed the
+/// minimum-norm estimate.
+pub fn missing_scores_rows(
+    centered: &Mat,
+    method: MissingMethod,
+    loadings: &Mat,
+    rotations: &Mat,
+    factor: Option<&Mat>,
+) -> Result<(Mat, Vec<usize>)> {
     let (m, p) = (centered.rows, centered.cols);
     let count = loadings.cols;
     let mut scores = Mat::zeros(m, count);
     if m == 0 || count == 0 {
-        return Ok((scores, false));
+        return Ok((scores, Vec::new()));
     }
     let missing: Vec<bool> = centered.data.iter().map(|v| v.is_nan()).collect();
     for i in 0..m {
@@ -271,7 +305,8 @@ pub fn missing_scores(
                     "Row {} has every variable missing; its scores cannot be estimated.",
                     i + 1
                 ),
-            ));
+            )
+            .at_row(i));
         }
     }
     let score_map = match method {
@@ -301,8 +336,9 @@ pub fn missing_scores(
             None => patterns.push((pattern, vec![i])),
         }
     }
-    let mut ill = false;
+    let mut ill_rows = Vec::new();
     for (pattern, rows) in &patterns {
+        let mut ill = false;
         let observed: Vec<usize> = (0..p).filter(|&j| !pattern[j]).collect();
         let o = observed.len();
         // |O| x k values.
@@ -416,8 +452,12 @@ pub fn missing_scores(
         for (k, &i) in rows.iter().enumerate() {
             scores.row_mut(i).copy_from_slice(&estimates[k]);
         }
+        if ill {
+            ill_rows.extend_from_slice(rows);
+        }
     }
-    Ok((scores, ill))
+    crate::sort::sort_usize(&mut ill_rows);
+    Ok((scores, ill_rows))
 }
 
 #[cfg(test)]

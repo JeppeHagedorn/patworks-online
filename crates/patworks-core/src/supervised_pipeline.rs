@@ -768,12 +768,36 @@ fn smoother_output_finite(fitted: &crate::smoothers::FittedSmoother, out: &Mat) 
             message.push_str(": ");
             message.push_str(&fitted.warnings.join(" "));
         }
-        return Err(Error::new(
-            "patworks:preprocessing:NonFiniteOutput",
-            message,
-        ));
+        return Err(Error::new("patworks:preprocessing:NonFiniteOutput", message).at_row(i));
     }
     Ok(())
+}
+
+/// A row OPLEC cannot correct (a non-positive path length) stops the chain
+/// directly after OPLEC: it leaves as NaN, and a FittedImputer after it would
+/// fill it with the calibration means and give a plausible prediction.
+/// PATworks warns; its next finite check then stops, but not an imputer.
+fn oplec_rows_corrected(
+    fitted: &crate::smoothers::FittedSmoother,
+    input: &Mat,
+    out: &Mat,
+) -> Result<()> {
+    if !matches!(fitted.step, crate::smoothers::Smoother::Oplec { .. }) {
+        return Ok(());
+    }
+    let failed = |i: &usize| {
+        out.row(*i).iter().any(|v| v.is_nan()) && input.row(*i).iter().all(|v| v.is_finite())
+    };
+    match (0..out.rows).find(failed) {
+        Some(i) => Err(Error::new(
+            "patworks:preprocessing:NonPositivePathLength",
+            format!(
+                "OPLEC cannot correct row {i} (0-based): its estimated path-length factor is not positive."
+            ),
+        )
+        .at_row(i)),
+        None => Ok(()),
+    }
 }
 
 /// What a fitted selector chose.
@@ -1172,7 +1196,11 @@ impl FittedChain {
             current = Some(match item {
                 FittedItem::Steps(f) => f.transform(input)?,
                 FittedItem::Filter(k) => self.filters[*k].fitted.transform(input)?,
-                FittedItem::Smoother(f) => f.transform(input)?,
+                FittedItem::Smoother(f) => {
+                    let out = f.transform(input)?;
+                    oplec_rows_corrected(f, input, &out)?;
+                    out
+                }
                 FittedItem::Prep(f) => f.transform(input, groups)?,
                 FittedItem::Mask(positions) => {
                     let all: Vec<usize> = (0..input.rows).collect();

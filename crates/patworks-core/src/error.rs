@@ -8,6 +8,10 @@ pub struct Error {
     /// PATworks-style identifier, e.g. `patworks:regression:TooManyComponents`.
     pub id: &'static str,
     pub message: String,
+    /// The row at fault, 0-based among the rows given to the function that
+    /// failed, for a caller that names rows by id. The message holds the
+    /// same number; [`Error::remap_rows`] keeps the two together.
+    pub row: Option<usize>,
 }
 
 impl Error {
@@ -15,7 +19,51 @@ impl Error {
         Self {
             id,
             message: message.into(),
+            row: None,
         }
+    }
+
+    /// This error, about row `row` (0-based).
+    pub fn at_row(mut self, row: usize) -> Self {
+        self.row = Some(row);
+        self
+    }
+
+    /// An error raised on the rows `rows` of some data, about the row of the
+    /// whole data: in `row` and in the message ("row 3 (0-based)", or
+    /// PATworks' 1-based "sample 4" and "Row 4"). An error without `row` is
+    /// read from its message ("row 3 (0-based)"), and gets it.
+    pub fn remap_rows(mut self, rows: &[usize]) -> Self {
+        const MARK: &str = " (0-based)";
+        let (local, texts) = match self.row {
+            Some(local) => (
+                local,
+                vec![
+                    (format!("row {local}{MARK}"), 4, 0),
+                    (format!("sample {} ", local + 1), 7, 1),
+                    (format!("Row {} ", local + 1), 4, 1),
+                ],
+            ),
+            None => {
+                let found = self.message.find(MARK).and_then(|end| {
+                    let start = self.message[..end].rfind("row ")? + 4;
+                    self.message[start..end].parse::<usize>().ok()
+                });
+                let Some(local) = found else { return self };
+                (local, vec![(format!("row {local}{MARK}"), 4, 0)])
+            }
+        };
+        let Some(&global) = rows.get(local) else { return self };
+        for (text, prefix, base) in texts {
+            if let Some(at) = self.message.find(&text) {
+                let start = at + prefix;
+                let end = start + (local + base).to_string().len();
+                self.message.replace_range(start..end, &(global + base).to_string());
+                break;
+            }
+        }
+        self.row = Some(global);
+        self
     }
 }
 
@@ -28,3 +76,26 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_renamed_as_data_and_in_the_text() {
+        let rows = [4usize, 7, 11];
+        for (error, text) in [
+            (Error::new("a", "SNV is undefined: row 2 (0-based).").at_row(2), "SNV is undefined: row 11 (0-based)."),
+            (Error::new("a", "SNV is undefined: row 2 (0-based)."), "SNV is undefined: row 11 (0-based)."),
+            (Error::new("a", "Calibration sample 3 has no value.").at_row(2), "Calibration sample 12 has no value."),
+            (Error::new("a", "Row 3 has no value.").at_row(2), "Row 12 has no value."),
+        ] {
+            let moved = error.remap_rows(&rows);
+            assert_eq!((moved.message.as_str(), moved.row), (text, Some(11)));
+        }
+        let plain = Error::new("a", "Row 3 has no value.");
+        assert_eq!(plain.clone().remap_rows(&rows), plain);
+        let outside = Error::new("a", "x: row 5 (0-based)").at_row(5);
+        assert_eq!(outside.clone().remap_rows(&rows), outside);
+    }
+}

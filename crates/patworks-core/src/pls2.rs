@@ -57,8 +57,8 @@
 //! `known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale`
 //! pins this, so that a change is a deliberate departure.
 //!
-//! Not ported: SIMPLS and DSPLS, single precision, missing values
-//! (`MissingX`, `MissingY`, `StoreCovariance`). PLS-DA is [`crate::plsda`].
+//! Not ported: SIMPLS and DSPLS, single precision, `MissingY`. `MissingX` and
+//! `StoreCovariance` are in [`crate::pls_missing`], PLS-DA in [`crate::plsda`].
 
 use crate::error::{Error, Result};
 use crate::matrix::{dot, norm, Mat};
@@ -1002,7 +1002,7 @@ fn relative_pinv_transposed(loadings: &Mat) -> Mat {
 }
 
 /// `S L(:, 1:k)' .* std + mean` for n x k scores `S`.
-fn reconstruct(scores: &Mat, loadings: &Mat, std: &[f64], mean: &[f64]) -> Mat {
+pub(crate) fn reconstruct(scores: &Mat, loadings: &Mat, std: &[f64], mean: &[f64]) -> Mat {
     let width = loadings.rows;
     let k = scores.cols;
     let mut out = Mat::zeros(scores.rows, width);
