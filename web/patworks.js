@@ -17127,13 +17127,14 @@ const kernelWidth = (value) => {
 };
 
 /** A step that is preprocessing (not a model) for a view, a block or a prefix. */
-function checkPreprocessingSteps(steps, what) {
+function checkPreprocessingSteps(steps, route, what) {
   if (!Array.isArray(steps)) throw new PatworksError("INVALID_OPTION", `${what} must be a list of preprocessing steps ([] for none).`);
   for (const s of steps) {
     if (!s || typeof s.op !== "string" || isAnyModel(s)) {
       throw regressorFailure("patworks:regression:SpectralView", `${what} may hold preprocessing steps only (pw.snv(), pw.step("SavGol", ...)), not a model.`);
     }
   }
+  resolvePlan(steps, route);
   return Object.freeze(steps.slice());
 }
 
@@ -17211,8 +17212,7 @@ export function sport(options = {}) {
   const f = "sport()";
   const o = wave7Options(f, options, { views: [[]], components: null }, { numComponents: "components" });
   if (!Array.isArray(o.views) || !o.views.length) throw new PatworksError("INVALID_OPTION", `views of ${f} must be a non-empty list of step lists ([] for the spectra themselves).`);
-  const views = Object.freeze(o.views.map((v, k) => checkPreprocessingSteps(v ?? [], `View ${k + 1} of ${f}`)));
-  for (const view of views) resolvePlan(view, "sportView");
+  const views = Object.freeze(o.views.map((v, k) => checkPreprocessingSteps(v ?? [], "sportView", `View ${k + 1} of ${f}`)));
   const counts = o.components === null ? views.map(() => 1) : o.components;
   if (!Array.isArray(counts) || counts.length !== views.length) {
     throw regressorFailure("patworks:regression:SPORTComponents", "Specify one component count per preprocessing view.");
@@ -17629,7 +17629,7 @@ export function domainInvariantPls(options = {}) {
   const o = wave7Options(f, options, { components: 2, regularization: 1, preprocessing: [] }, { numComponents: "components" });
   wholeAtLeast(f, "components", o.components, 1);
   finiteNumber(f, "regularization", o.regularization, { nonNegative: true });
-  const steps = checkPreprocessingSteps(o.preprocessing ?? [], `preprocessing of ${f}`);
+  const steps = checkPreprocessingSteps(o.preprocessing ?? [], "domainInvariantPls", `preprocessing of ${f}`);
   const resolved = Object.freeze({ components: o.components, regularization: o.regularization, preprocessing: steps });
   return Object.freeze({
     method: "DomainInvariantPLS",
@@ -17762,7 +17762,7 @@ export function multiBlockRegressor(options = {}) {
   if (!o.preprocessing || typeof o.preprocessing !== "object" || Array.isArray(o.preprocessing)) {
     throw new PatworksError("INVALID_OPTION", `preprocessing of ${f} must be an object of step lists by block name.`);
   }
-  const prefixes = Object.freeze(Object.fromEntries(Object.entries(o.preprocessing).map(([name, s]) => [name, checkPreprocessingSteps(s, `preprocessing.${name} of ${f}`)])));
+  const prefixes = Object.freeze(Object.fromEntries(Object.entries(o.preprocessing).map(([name, s]) => [name, checkPreprocessingSteps(s, "multiBlockRegressor", `preprocessing.${name} of ${f}`)])));
   const join = member(f, "join", o.join, ["strict", "inner"]);
   const blockScaling = member(f, "blockScaling", o.blockScaling, ["none", "unit-variance"]);
   const resolved = Object.freeze({ estimator: template, preprocessing: prefixes, join, blockScaling });

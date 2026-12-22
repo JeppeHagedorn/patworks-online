@@ -326,10 +326,6 @@ const NOT_ROUTES = [
   ["it runs one FoldPLSSelector, which it makes itself", ["plsSelectionWorkflow"]],
   ["it fits an object of its own, not a pipeline or its steps", ["refitTransfer", "checkMetadataFunction"]],
 ];
-/** Cells whose declared refusal the code does not give yet. */
-const PENDING = new Set([
-  ...["multiBlock"].map((route) => `Augment, ${route}`),
-]);
 
 // ------------------------------------------------------------ the timings
 
@@ -520,7 +516,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   check("the models named in messages are those", contract.PIPELINE_MODELS.split(/, | or /).length === new Set(models).size && contract.REGRESSION_MODELS.split(/, | or /).length === Object.values(contract.MODELS).filter((m) => m.kind === "regression").length);
   // An exported function that fits steps or templates names its route, or one of these reasons not to.
   const notRoutes = NOT_ROUTES.flatMap(([, names]) => names);
-  const fitting = Object.entries(pw).filter(([, f]) => typeof f === "function" && /\bresolvePlan\(|\btemplate\.fit\(|\b(fitPreprocessing|fitChain|engineSteps|crossValidate|gridSearch)\(/.test(String(f))).map(([name]) => name);
+  const fitting = Object.entries(pw).filter(([, f]) => typeof f === "function" && /\bresolvePlan\(|\btemplate\.fit\(|\b(fitPreprocessing|fitChain|engineSteps|crossValidate|gridSearch|asTemplate|checkPreprocessingSteps)\(/.test(String(f))).map(([name]) => name);
   const unknown = fitting.filter((name) => !Object.hasOwn(contract.ROUTES, name) && !notRoutes.includes(name));
   check(`every exported function that fits steps or pipelines is in ROUTES or has a reason not to be (${fitting.length})`, !unknown.length, unknown.join(", "));
   const gone = notRoutes.filter((name) => !fitting.includes(name));
@@ -660,7 +656,6 @@ console.log("\nThe declaration (web/contract.js)\n");
   const wrong = [];
   const compare = (where, token, expected, data) => {
     const got = outcome(token);
-    if (PENDING.has(where)) return void (got?.code === expected?.code && wrong.push(`${where}: as declared now, so take it out of PENDING`));
     if (!expected && got && data && data.test(got.message)) return void count.data++;
     if (!expected && !got) return void count.runs++;
     // Its own words too, where the table refuses it (a refusal the engine raises may name the fold).

@@ -1589,7 +1589,7 @@
     "GroupCenter(within)": "!8a6d01ab !0bcb13ce !8a6d01ab !d756cb47 !d756cb47 !d756cb47 !7450bf98 !65d15034 !aeb6390a !b1cc7419 !b4134cef d66ebf10 0d856b0c !cc038cdd !cc644392",
     "GroupCenter(centroid)": "e6395af5 !0bcb13ce ab76341a !d756cb47 !d756cb47 !d756cb47 51454466 !65d15034 !aeb6390a !b1cc7419 !b4134cef 3c48b2f1 f9dd7d2e !cc038cdd !cc644392",
     "FittedImputer": "eaac19a1 !e44b878e 17260621 !03ddfc89 !03ddfc89 !03ddfc89 65c6c718 !65d15034 !72ff0df4 !caf7b719 !5916499f 3c48b2f1 2f8b5ab1 !ac6582d7 372286e1",
-    "Augment": "!224bc951 !224bc951 !224bc951 !5ff7042d !5ff7042d !5ff7042d !16aa3205 !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !abafd27a"
+    "Augment": "!224bc951 !224bc951 !224bc951 !5ff7042d !5ff7042d !5ff7042d !16aa3205 !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !c3568f15"
    }
   },
   "gaps": {
@@ -3455,11 +3455,6 @@
    "id": null,
    "message": "preprocess takes steps that do not need reference values or the extras module; an orthogonal filter (OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW) does: use it in a pipeline."
   },
-  "abafd27a": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Unknown step \"AddNoise\". Known steps: SNV, MSC, SavGol, NorrisWilliamsDerivative, PolynomialBaseline, LinearBaseline, VectorNormalizer, RangeNormalizer, StandardScaler, ParetoScaler, MeanCenter, NonNegativeClip, MeanFilter, MedianFilter, IntensityConverter, IndexSelector, RangeSelector, AsLS, ArPLS, AirPLS, WhittakerFilter, EMSC, RNV, RubberbandBaseline, HampelFilter, BandNormalizer, PeakNormalizer, MinMaxScaler, VastScaler, PoissonScaler, BlockScaler, FeatureModeScaler, PQN, SubsetSNV, CenteredVectorNormalizer, ConstantBaseline, ReferenceBaseline. (patworks:preprocessing:UnknownStep)"
-  },
   "abc8d38f": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3689,6 +3684,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "c3568f15": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "AddNoise is an augmenter, not a step of multiBlockRegressor(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
   },
   "c4a9c3a8": {
    "code": "UNSUPPORTED_PIPELINE",
