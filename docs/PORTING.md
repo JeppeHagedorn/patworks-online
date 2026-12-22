@@ -444,11 +444,11 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | no page view yet | – | – | the page describes the chain in words only |
 | `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart` |
-| `predicted` | page view | – | – | `index.html#chart-predicted`, with the statistics in the tiles above |
+| `predicted` | page view | – | – | `index.html#chart-predicted`, with RMSE, R² and bias in the tiles above; no SEP, slope or Syx |
 | `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
 | `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
 | `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
-| `scores` | page view in part | – | – | `index.html#chart-scores` (PCA, any two components) and `index.html#chart-class-scores` (PLS-DA); no scores of a PLS or PCR model, no T² ellipse (`pw.scoreEllipse`) |
+| `scores` | page view in part | – | – | `index.html#chart-scores` (PCA, any two of its first six components) and `index.html#chart-class-scores` (PLS-DA); no scores of a PLS or PCR model, no T² ellipse (`pw.scoreEllipse`) |
 | `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
 | `screening` | no page view yet | – | – | the numbers: `pw.screenPLS` |
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS` |
@@ -465,7 +465,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `addConfidenceEllipse` | no page view yet | – | – | the numbers: `pw.scoreEllipse` |
-| `annotatePoints` | page view in part | – | – | only the selected sample is labelled, in `index.html#chart-spectra`; scripts can label the points of a scatter |
+| `annotatePoints` | page view in part | – | – | names the selected sample in `index.html#chart-spectra` and samples with a Cook's distance above 4/N in `index.html#chart-diagnostics`; other charts name a sample when you point at it |
 | `BasePlot` | page view | – | – | base class of the older plots; the page draws with `plot.js#Chart` |
 | `calculateYLimForXLim` | page view | – | – | the y range fits what is shown (`plot.js#padded`); `index.html#view-model` shows the window alone |
 | `DetectionPerformancePlot` | no page view yet | – | – | ROC and precision-recall curves; the numbers: `pw.detectionPerformance` |
