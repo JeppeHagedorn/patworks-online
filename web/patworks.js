@@ -13528,23 +13528,14 @@ export function mccvOutlierMap(...args) {
     if (typeof template === "number") {
       if (!Number.isInteger(template) || template < 1) throw new PatworksError("INVALID_ESTIMATOR", "A numeric template is a number of PLS components: a whole number of at least 1.");
       spec = { kind: "plain", components: template, scale: false };
-    } else if (template instanceof Pipeline) {
+    } else {
+      resolvePlan(isPipelineTemplate(template) ? template : null, "mccvOutlierMap");
       const pre = template.steps.slice(0, -1);
       const last = template.steps[template.steps.length - 1];
-      // Selectors, orthogonal filters and the smoothers section's steps are chain items, which its engine does not refit.
-      const chained = pre.find((s) => hasSelectorSteps([s]));
-      if (chained) {
-        throw new PatworksError(
-          "UNSUPPORTED_PIPELINE",
-          `${smootherOp(chained) ?? chained.op} is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr().`,
-        );
-      }
-      const model = { pls1: "pls", pcr: "pcr", mlr: "mlr" }[last.op];
+      const model = MODELS[last.op].engine;
       spec = pre.length === 0 && model === "pls"
         ? { kind: "plain", components: last.components, scale: last.scale ?? false }
         : { kind: "pipeline", steps: JSON.parse(engineSteps(pre)), model, components: last.components ?? 1, fitIntercept: last.fitIntercept ?? true, scale: last.scale ?? false };
-    } else {
-      throw new PatworksError("INVALID_ESTIMATOR", "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr().");
     }
     let groups = null;
     if (options.groups !== undefined && options.groups !== null && options.groups !== false) {
