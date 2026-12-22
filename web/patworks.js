@@ -19562,25 +19562,9 @@ function flattenStage(stage, name) {
     if (item instanceof FittedPipeline || item instanceof Pipeline) {
       throw selectionError(item instanceof FittedPipeline ? "patworks:modelSelection:FittedTemplate" : "patworks:modelSelection:InvalidScreeningStep", "Every screening stage option must be an unfitted step (pw.snv(), pw.savgol({...}), a selector), not a pipeline.");
     }
+    resolvePlan([item], "screenPLS");
     if (!isPlainObject(item) || typeof item.op !== "string") throw selectionError("patworks:modelSelection:InvalidScreeningStep", "Stage entries must be steps (pw.snv(), pw.savgol({...}), selectors), null, or stepGrid lists.");
     if (isAnyModel(item)) throw selectionError("patworks:modelSelection:InvalidScreeningStep", "Stage entries are preprocessing steps or selectors; screenPLS adds the PLS model.");
-    // As the other cross-validating searches (refuseFittedModelSteps): a
-    // VIPSelector or SRSelector holds a PLS model fitted on every row, so
-    // its selection would see each fold's held-out rows.
-    refuseFittedModelSteps([item], "screenPLS");
-    // The screen's engine chains carry no nuisance spectra, and the rows'
-    // groups only for GroupCenter (the dataset's groups, sliced per fold):
-    // EPO and GLSW, and selectors drawing by groupField, are refused here
-    // (OSC, OPLSFilter, DirectOrthogonalization, GroupCenter, the other
-    // selectors and the smoothers are refitted in every training fold).
-    const op = String(item.op).replace(/^patworks\.(preprocessing|featureSelection)\./, "");
-    if (/^(EPO|GLSW)$/i.test(op)) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} is not available in screenPLS, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate.`);
-    }
-    const groupKey = Object.keys(item).find((k) => k.toLowerCase() === "groupfield");
-    if (isSelectorStep(item) && groupKey && item[groupKey]) {
-      throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} with groupField is not available in screenPLS, which passes no groupField labels to its pipelines: leave groupField out there, or tune it with pw.gridSearch.`);
-    }
     return item;
   });
 }
@@ -19928,7 +19912,7 @@ export function screenPLS(...args) {
         scale,
         weights ?? new Float64Array(0),
         // GroupCenter reads the rows' groups (sliced per fold in the engine, as runScreen slices Metadata).
-        pipes.some((pipe) => hasPrepChainSteps(pipe.steps)) ? groupCodes(dataset) : new Uint32Array(0),
+        pipes.some((pipe) => pipe.steps.some((s) => declared(s).rows.length)) ? groupCodes(dataset) : new Uint32Array(0),
       );
     } catch (error) {
       throw selectionEngineError(error, "SCREEN_FAILED", dataset);

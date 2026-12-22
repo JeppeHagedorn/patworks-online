@@ -328,7 +328,7 @@ const NOT_ROUTES = [
 /** Cells whose declared refusal the code does not give yet. */
 const PENDING = new Set([
   ...["GroupCenter(within)", "GroupCenter(centroid)", "FittedImputer"].flatMap((step) => [`${step}, influenceRefit`, `${step}, batchMonitor`]),
-  ...["screenPLS", "multiBlock"].map((route) => `Augment, ${route}`),
+  ...["multiBlock"].map((route) => `Augment, ${route}`),
 ]);
 
 // ------------------------------------------------------------ the timings
