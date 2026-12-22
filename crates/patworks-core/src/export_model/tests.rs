@@ -310,24 +310,18 @@ fn a_model_whose_rounding_decides_the_prediction_is_refused() {
     let engine = pls.predict(&z).unwrap();
     let exported = program(&chain, Final::Pls(&pls));
     let (domain, _) = Domain::new(Latent::Pls(&pls), &z, 0.95, &none(&z)).unwrap();
-    exported.check(&z, &engine, None, 1e-10, 1e-10).unwrap();
-    let raw = Some((&x, &domain));
-    exported.check(&z, &engine, raw, 1e-10, 1e-10).unwrap();
+    let check = |engine: &[f64], domain| exported.check(&x, &z, engine, domain, 1e-10, 1e-10);
+    check(&engine, None).unwrap();
+    check(&engine, Some(&domain)).unwrap();
     let id = |r: Result<()>| r.unwrap_err().id;
     // Another prediction, another metric, other rows.
     let mut moved = engine.clone();
     moved[5] += 1e-8;
-    assert_eq!(
-        id(exported.check(&z, &moved, None, 1e-10, 1e-10)),
-        "patworks:io:UnsupportedExport"
-    );
+    assert_eq!(id(check(&moved, None)), "patworks:io:UnsupportedExport");
     let mut other = domain.clone();
     other.calibration[3][2] += 1e-8;
-    assert_eq!(
-        id(exported.check(&z, &engine, Some((&x, &other)), 1e-10, 1e-10)),
-        "patworks:io:ExportDomain"
-    );
-    assert!(exported.check(&z, &engine[1..], None, 1.0, 1.0).is_err());
+    assert_eq!(id(check(&engine, Some(&other))), "patworks:io:ExportDomain");
+    assert!(check(&engine[1..], None).is_err());
     // SNV rows sum to zero, so a constant added to every coefficient changes
     // no prediction, but its rounding does: refused even if the calibration
     // rows happen to agree.
@@ -340,10 +334,8 @@ fn a_model_whose_rounding_decides_the_prediction_is_refused() {
         if let Stage::Linear { coef, .. } = &mut p.stages[last] {
             coef.iter_mut().zip(&scale).for_each(|(b, s)| *b += by * s);
         }
-        let own: Vec<f64> = (0..x.rows)
-            .map(|i| apply(&p.stages[last - 1..], z.row(i).to_vec()).unwrap()[0])
-            .collect();
-        p.check(&z, &own, None, 1e-10, 1e-10)
+        let own: Vec<f64> = (0..x.rows).map(|i| p.run(x.row(i)).unwrap()).collect();
+        p.check(&x, &z, &own, None, 1e-10, 1e-10)
     };
     shifted(1.0).unwrap();
     assert_eq!(id(shifted(1e9)), "patworks:io:UnsupportedExport");
@@ -383,4 +375,71 @@ fn the_exported_assess_gives_the_reference_metrics() {
             }
         }
     }
+}
+
+/// What the last stages amplify was rounded by the first ones: a model whose
+/// own coefficients are small is refused too, with the cause.
+#[test]
+fn rounding_that_a_later_step_amplifies_is_refused() {
+    let (x, y, groups) = data();
+    let refusal = |json: &str, x: &Mat, scale: bool| {
+        let (chain, z) = fit(json, x, &y, &groups);
+        let pls = Pls::fit(&z, &y, 3, scale).unwrap();
+        // The program's own predictions as the engine's: only the rounding
+        // can refuse them.
+        let exported = program(&chain, Final::Pls(&pls));
+        let own: Vec<f64> = (0..x.rows)
+            .map(|i| exported.run(x.row(i)).unwrap())
+            .collect();
+        exported
+            .check(x, &z, &own, None, 1e-10, 1e-10)
+            .err()
+            .map(|e| {
+                assert_eq!(e.id, "patworks:io:UnsupportedExport");
+                e.message
+            })
+    };
+    let mirror =
+        r#"{"step":"SavGol","window":11,"polyOrder":2,"derivative":1,"paddingMode":"mirror"}"#;
+    // A mirrored first derivative is zero at the first and last variable.
+    let message = refusal(
+        &format!(r#"[{mirror},{{"step":"StandardScaler"}}]"#),
+        &x,
+        false,
+    )
+    .unwrap();
+    assert!(
+        message.contains("step 2 (a scaler)") && message.contains("constant to rounding"),
+        "{message}"
+    );
+    let interp = mirror.replace("mirror", "interp");
+    assert_eq!(refusal(&format!("[{mirror}]"), &x, false), None);
+    assert_eq!(
+        refusal(
+            &format!(r#"[{interp},{{"step":"StandardScaler"}}]"#),
+            &x,
+            true
+        ),
+        None
+    );
+    // The same spectra on a baseline of 1e8: the PLS's own scaling then
+    // meets a divisor above its floor (one eps) that is rounding all the same.
+    let mut high = x.clone();
+    high.data.iter_mut().for_each(|v| *v += 1e8);
+    let message = refusal(&format!("[{mirror}]"), &high, true).unwrap();
+    assert!(
+        message.contains("the scaling inside the model"),
+        "{message}"
+    );
+    // SNV alone loses nothing more here: the differences from the mean are
+    // exact and the mean's own rounding is common to all. A moving average
+    // before it rounds each variable on its own.
+    let filtered = r#"[{"step":"MeanFilter","window":4},{"step":"SNV"}]"#;
+    assert_eq!(refusal(r#"[{"step":"SNV"}]"#, &high, false), None);
+    assert_eq!(refusal(filtered, &x, false), None);
+    let message = refusal(filtered, &high, false).unwrap();
+    assert!(
+        message.contains("values up to 1.0e8") && message.contains("baseline"),
+        "{message}"
+    );
 }

@@ -405,6 +405,83 @@ console.log("Only what computes what the engine computes is exported");
   await refused("six beer channels + SNV + MLR", () => pw.exportModel(after), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
   const six = await pw.pipeline(pw.snv(), channels, pw.mlr()).fit(cal);
   passes("SNV + six beer channels + MLR", (await pw.exportBundle(six, beer.role("test"))).files, ["PASS reference.tsv (20 rows)"]);
+  // A mirrored first derivative is zero at both ends up to rounding, and a
+  // scaler divides that rounding by its own size: refused by the plain call,
+  // with the variable and the step. Another padding leaves a signal there.
+  const beers = beer.role("test");
+  const spectra = Array.from({ length: beers.rows }, (_, i) => beers.X.subarray(i * beers.cols, (i + 1) * beers.cols));
+  for (const paddingMode of ["mirror", "interp"]) {
+    let [refusals, other, largest] = [0, "", 0];
+    for (const window of [7, 11, 15]) {
+      for (const first of [[], [pw.snv()]]) {
+        for (const model of [pw.pls({ components: 4 }), pw.pcr({ components: 4 })]) {
+          const fitted = await pw.pipeline(...first, pw.savgol({ window, polyOrder: 2, derivative: 1, paddingMode }), pw.standardScale(), model).fit(cal);
+          try {
+            const { source } = await pw.exportModel(fitted);
+            const engine = await fitted.predict(beers);
+            largest = Math.max(largest, worst(call(source, spectra.map((x) => ["predict", list(x)])).map((o) => o.value?.[0]), engine.values));
+          } catch (error) {
+            const cause = `The cause is variable (0|925) .* step ${first.length + 2} \\(a scaler\\) divides it by .*paddingMode`;
+            if (error.code === "UNSUPPORTED_EXPORT" && new RegExp(cause).test(error.message) && !error.message.includes("largest coefficient")) refusals++;
+            else other = `${error.code} ${error.message}`;
+          }
+          fitted.dispose();
+        }
+      }
+    }
+    if (paddingMode === "mirror") check(`beer, ${paddingMode} derivative + StandardScaler + PLS or PCR: all refused with the cause (${refusals} of 12)`, refusals === 12, other || `Python differs by ${largest.toExponential(1)} of the tolerance`);
+    else check(`beer, ${paddingMode} derivative + StandardScaler + PLS or PCR: all exported, the test beers as the engine (${largest.toExponential(1)} of the tolerance)`, refusals === 0 && !other && largest <= 1, other);
+  }
+  // The same small signal on baselines of 10 and 1e6: what the first step
+  // rounds, a later one or the coefficients amplify. New rows are compared
+  // within 1e-10 + 1e-10 of the largest reference.
+  const onBaseline = {
+    "SNV + six channels + MLR": () => [pw.snv(), pw.step("IndexSelector", { features: [0, 2, 4, 6, 8, 10] }), pw.mlr()],
+    "MeanFilter + SNV + six channels + MLR": () => [pw.meanFilter({ window: 3 }), pw.snv(), pw.step("IndexSelector", { features: [0, 2, 4, 6, 8, 10] }), pw.mlr()],
+    "MSC + StandardScaler + PLS": () => [pw.msc(), pw.standardScale(), pw.pls({ components: 3 })],
+    "MeanFilter + SNV + PCR": () => [pw.meanFilter({ window: 3 }), pw.snv(), pw.pcr({ components: 3 })],
+    "SavGol + StandardScaler + PLS": () => [pw.savgol({ window: 5, polyOrder: 2, derivative: 1 }), pw.standardScale(), pw.pls({ components: 3 })],
+  };
+  for (const [name, steps] of Object.entries(onBaseline)) {
+    const refusals = { 10: 0, 1e6: 0 };
+    let [kept, other, largest] = [0, "", 0];
+    for (const base of [10, 1e6]) {
+      for (let seed = 1; seed <= 12; seed++) {
+        const r = generator(seed * 7919 + 1);
+        const p = 12;
+        const X = Array.from({ length: 36 }, () => {
+          const [a, b, gain] = [r(), r(), 0.8 + 0.4 * r()];
+          return Array.from({ length: p }, (_, j) => base + gain * (0.3 + a / (1 + (j - 4) ** 2 / 9) + b / (1 + (j - 8) ** 2 / 9)) + 0.03 * r());
+        });
+        const y = X.map((x) => 1 + x[4] - x[8] + 0.01 * r());
+        const fitted = await pw.pipeline(...steps()).fit(dataset(X.slice(0, 28), y.slice(0, 28)));
+        const engine = await fitted.predict(dataset(X.slice(28)));
+        try {
+          const { source } = await pw.exportModel(fitted);
+          kept++;
+          const size = Math.max(...y.map(Math.abs));
+          largest = Math.max(largest, worst(call(source, X.slice(28).map((x) => ["predict", list(x)])).map((o) => o.value?.[0]), engine.values, 1e-10 * (1 + size), 0));
+        } catch (error) {
+          if (error.code === "UNSUPPORTED_EXPORT" && error.message.includes("ill-conditioned") && /baseline|constant to rounding/.test(error.message)) refusals[base]++;
+          else other = `${error.code} ${error.message}`;
+        }
+        fitted.dispose();
+      }
+    }
+    check(`${name} on a baseline: refused at 10 ${refusals[10]} and at 1e6 ${refusals[1e6]} of 12, the ${kept} exported predict new rows as the engine (${largest.toExponential(1)} of the tolerance)`, !other && largest <= 1 && kept > 0 && refusals[1e6] > 0, other);
+  }
+  // The plain call runs the program on the rows of the fit: if they were
+  // edited since, it says so; the rows given as calibration serve instead.
+  const edited = dataset(rows(raw.cal), raw.y, raw.axis);
+  const own = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(edited);
+  const { source: before } = await pw.exportModel(own);
+  edited.X[5] += 1;
+  await refused("spectra edited after the fit", () => pw.exportModel(own), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  await refused("... in a bundle", () => pw.exportBundle(own, raw.test), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  check("... unless the original rows are given", (await pw.exportModel(own, { calibration: dataset(rows(raw.cal), raw.y, raw.axis) })).source.includes("def assess("));
+  edited.X.set(rows(raw.cal).flat());
+  check("... or restored", (await pw.exportModel(own)).source === before);
+
   // A prediction that agrees and a Q that does not: values near 1e8 of which
   // the residual is 1e-6. verify.py would reject the bundle.
   const r = generator(1236 * 7919);

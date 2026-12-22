@@ -2220,6 +2220,7 @@ class FittedPipeline {
     // The preprocessed calibration rows: the outlier limits come from them.
     this.calibration = { X: Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
+    exportRows.set(this, { dataset, X: dataset.X, mark: rowsMark(dataset.X) }); // exportModel's check of the whole pipeline
   }
 
   /**
@@ -2411,6 +2412,7 @@ class FittedPipeline {
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
+    exportRows.delete(this);
   }
 }
 
@@ -21880,6 +21882,35 @@ function exportStages(fitted, what, allowTrainingData) {
   }
 }
 
+/**
+ * The dataset each live FittedPipeline was fitted on, for the export's check
+ * of the whole pipeline on its unprocessed rows: a reference, not a copy,
+ * dropped by dispose(), with a mark that shows whether the rows were changed
+ * since (sums of the values and of their squares; about 2 ms at 786 x 2729).
+ */
+const exportRows = new WeakMap();
+
+function rowsMark(X) {
+  let [sum, squares, gaps] = [0, 0, 0];
+  for (let i = 0; i < X.length; i++) {
+    const v = X[i];
+    if (v === v) {
+      sum += v;
+      squares += v * v;
+    } else gaps += i + 1;
+  }
+  return `${X.length} ${sum} ${squares} ${gaps}`;
+}
+
+/** The rows of the fit, unprocessed and as model input, when the caller gives none. */
+function exportFitRows(fitted) {
+  const own = exportRows.get(fitted);
+  if (own.dataset.X !== own.X || rowsMark(own.X) !== own.mark) {
+    throw exportFail("ExportCalibration", "The spectra this pipeline was fitted on were changed after the fit, so the export cannot be checked on them. Fit the pipeline again, on a copy if the spectra are edited in place.");
+  }
+  return { raw: Float64Array.from(own.X), X: modelInput(fitted, own.dataset, "The export", { missing: true }), rows: own.dataset.rows };
+}
+
 /** The calibration rows, unprocessed and as model input (exportDomain's checks of the raw rows). */
 function exportCalibration(fitted, calibration) {
   if (fitted.modelType === "mlr") throw exportFail("ExportDomain", "Domain checks require terminal PLS or PCR.");
@@ -21917,12 +21948,11 @@ const EXPORT_TOLERANCE = 1e-10;
 
 /**
  * Build the program in the extras module, check that it computes what the
- * engine computes on the calibration rows (the whole program when they are
- * given, its model stages on the fitted model input otherwise), give it to
- * `use`, and free it.
+ * engine computes on the calibration rows (the whole program, from the
+ * unprocessed rows: those given, or those of the fit), give it to `use`, and
+ * free it.
  */
-function withExportProgram(fitted, stages, calibration, confidence, probes, use) {
-  const own = calibration ?? { raw: new Float64Array(0), X: Float64Array.from(fitted.calibration.X), rows: fitted.calibration.rows };
+function withExportProgram(fitted, stages, calibration, own, confidence, probes, use) {
   return withExtrasModel(fitted, (model) => {
     let program;
     try {
@@ -21953,10 +21983,12 @@ function withExportProgram(fitted, stages, calibration, confidence, probes, use)
  * median or constant fittedImputerStep first. Any other step is refused by
  * name (UNSUPPORTED_EXPORT); none is skipped. So is a model whose exported
  * arithmetic does not give the engine's predictions of the calibration rows
- * within 1e-10 + 1e-10 relative, or whose coefficients are so large that
- * rounding alone could move a prediction further (MLR on variables that are
- * collinear after SNV or MSC). Without calibration only the model's own
- * arithmetic can be run; with it the whole program is, assess() included.
+ * within 1e-10 + 1e-10 relative, or in which rounding alone could move a
+ * prediction further: MLR on variables that are collinear after SNV or MSC,
+ * a scaler on a variable that is constant to rounding (the ends of a
+ * mirrored derivative), a small signal on a very large baseline. The whole
+ * program is run for this on the unprocessed rows of the fit, which must not
+ * have been edited since; with calibration, assess() too.
  *
  * The source holds every fitted parameter as plain numbers. These can
  * reveal the mean and spread of the calibration spectra: share it only with
@@ -21968,7 +22000,7 @@ export async function exportModel(fitted, options = {}) {
   const filename = exportFilename(options.filename ?? "Calibration.py");
   const stages = exportStages(fitted, what, allowTrainingData);
   const rows = calibration ? exportCalibration(fitted, calibration) : null;
-  return withExportProgram(fitted, stages, rows, confidence, { X: new Float64Array(0), rows: 0 }, (program) => ({
+  return withExportProgram(fitted, stages, rows, rows ?? exportFitRows(fitted), confidence, { X: new Float64Array(0), rows: 0 }, (program) => ({
     source: program.python(),
     report: exportReport(program, fitted, filename),
   }));
@@ -22068,6 +22100,7 @@ export async function exportBundle(fitted, probes, options = {}) {
     });
   // The calibration rows and the probes as the model sees them, before the first wait.
   const rows = calibration ? exportCalibration(fitted, calibration) : null;
+  const own = rows ?? exportFitRows(fitted);
   const probeSet = asDataset(input.X, input.rows);
   const probeInput = rows ? { X: modelInput(fitted, probeSet, what, { missing: true }), rows: input.rows } : null;
   const steps = exportStepNames(fitted.steps);
@@ -22090,7 +22123,7 @@ export async function exportBundle(fitted, probes, options = {}) {
   }
   const { values } = await fitted.predict(probeSet);
   if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
-  return withExportProgram(fitted, stages, rows, confidence, probeInput, (program) => {
+  return withExportProgram(fitted, stages, rows, own, confidence, probeInput, (program) => {
     // What verify.py will do, run here with the exported arithmetic before anything is returned.
     const refuse = (i, what, got, expected) => {
       throw exportFail("ExportProbes", `The exported arithmetic gives ${got} for ${what} probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);

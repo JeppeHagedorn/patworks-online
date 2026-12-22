@@ -6369,8 +6369,8 @@ export class MlrModel {
     }
     /**
      * Refuse `program` unless it computes what this model does on
-     * the calibration rows: `input` as model input and, once the
-     * limits are set, `raw` unprocessed.
+     * the calibration rows: `raw` unprocessed, `input` as model
+     * input.
      * @param {ExportProgram} program
      * @param {Float64Array} input
      * @param {Float64Array} raw
@@ -8426,8 +8426,8 @@ export class PcrModel {
     }
     /**
      * Refuse `program` unless it computes what this model does on
-     * the calibration rows: `input` as model input and, once the
-     * limits are set, `raw` unprocessed.
+     * the calibration rows: `raw` unprocessed, `input` as model
+     * input.
      * @param {ExportProgram} program
      * @param {Float64Array} input
      * @param {Float64Array} raw
@@ -9689,8 +9689,8 @@ export class PlsModel {
     }
     /**
      * Refuse `program` unless it computes what this model does on
-     * the calibration rows: `input` as model input and, once the
-     * limits are set, `raw` unprocessed.
+     * the calibration rows: `raw` unprocessed, `input` as model
+     * input.
      * @param {ExportProgram} program
      * @param {Float64Array} input
      * @param {Float64Array} raw

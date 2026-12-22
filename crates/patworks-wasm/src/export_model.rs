@@ -41,8 +41,8 @@ macro_rules! export_methods {
             }
 
             /// Refuse `program` unless it computes what this model does on
-            /// the calibration rows: `input` as model input and, once the
-            /// limits are set, `raw` unprocessed.
+            /// the calibration rows: `raw` unprocessed, `input` as model
+            /// input.
             #[wasm_bindgen(js_name = exportCheck)]
             pub fn export_check(
                 &self,
@@ -56,13 +56,10 @@ macro_rules! export_methods {
                 let input = matrix_of(input, rows, self.0.x_mean.len() as f64)?;
                 let engine = self.0.predict(&input).map_err(js_error)?;
                 let inner = &program.program;
-                let raw = match &program.domain {
-                    Some(d) => Some((matrix_of(raw, rows, inner.width as f64)?, d)),
-                    None => None,
-                };
-                let raw = raw.as_ref().map(|(x, d)| (x, *d));
+                let raw = matrix_of(raw, rows, inner.width as f64)?;
+                let domain = program.domain.as_ref();
                 inner
-                    .check(&input, &engine, raw, abs_tol, rel_tol)
+                    .check(&raw, &input, &engine, domain, abs_tol, rel_tol)
                     .map_err(js_error)
             }
         }
