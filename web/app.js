@@ -2607,6 +2607,8 @@ function setBusy(on) {
   else $("app").classList.remove("stale");
   refreshBusy();
 }
+// Why the last fit that failed did (start() says it when it leaves a setting out).
+let fitError = "";
 // Busy while a fit runs or a write to the logs waits for its turn (checks wait for both).
 let computing = false;
 let operations = 0;
@@ -2728,6 +2730,7 @@ async function compute() {
       );
       return false;
     }
+    fitError = error.message;
     showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
     return false;
   }
@@ -3027,7 +3030,7 @@ function bindModelChecks() {
     $("checks-model").textContent = "Loading the checks…";
     modelChecksLoading = import("./model-checks.js")
       .then(({ attachModelChecks }) => {
-        modelChecks = attachModelChecks({ current: checkedModel, setWindow, useCandidate, candidates: checkCandidates, models: compareModels, download: (text) => download(exportName("compare"), text, "text/csv") });
+        modelChecks = attachModelChecks({ current: checkedModel, setWindow, useCandidate, candidates: checkCandidates, models: compareModels, download: (text) => download(exportName("compare"), text, "text/csv"), csvCell });
       })
       .catch((error) => {
         $("checks-model").textContent = `The checks could not load (${error?.message ?? error}). Reload the page while online.`;
@@ -4333,8 +4336,10 @@ function windowContext() {
 }
 
 function syncControls() {
-  const { cv, pls } = result;
   showPreprocessing(state.preprocess, state.model, windowContext());
+  // No fit yet (a study whose first fit failed): the rest describes a result.
+  if (!result) return;
+  const { cv, pls } = result;
   $("model").value = state.model;
   $(`view-${state.view}`).checked = true;
   $(`drag-${state.dragMode}`).checked = true;
@@ -7397,6 +7402,19 @@ async function start(saved) {
     // page shows results without waiting for it.
     startEngine();
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
+    // The van der Voet rule needs the engine's extras module: when that is all that fails,
+    // the page starts with the lowest RMSECV and keeps the other settings.
+    let ruleLeft = ""; // why the page starts without the rule
+    const withoutRule = async () => {
+      if (result || state.lv !== "vandervoet") return;
+      const why = fitError;
+      state.lv = "auto";
+      await setWindow(state.from, state.to);
+      if (!result) return void (state.lv = "vandervoet");
+      ruleLeft = "The van der Voet rule could not be used; the page starts with the lowest RMSECV.";
+      showError(ruleLeft, ` ${why} Choose the rule again under Latent variables to retry.`);
+    };
+    await withoutRule();
     if (!result) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
       const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
@@ -7404,8 +7422,9 @@ async function start(saved) {
       state.model = "pls";
       state.classes = null;
       await setWindow(state.from, state.to);
+      await withoutRule();
       // A band or peak normalisation outside the window: say why the page starts with SNV.
-      if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}`);
+      if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}${ruleLeft && ` ${ruleLeft}`}`);
     }
     let storedScript = null;
     try {

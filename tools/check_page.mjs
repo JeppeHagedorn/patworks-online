@@ -5507,6 +5507,115 @@ await broken.close();
   );
   await rpContext.close();
 
+  // Review fixes (these failed on 70889d0, except that a linked chain keeps the rule).
+  // The rule needs the engine's extras module: when that cannot load, a page that starts with the rule still starts.
+  for (const [query, wanted, said = /^The van der Voet rule could not be used; the page starts with the lowest RMSECV\./] of [
+    ["lv=vandervoet", ["snv", "pls", "auto", 7]],
+    ["lv=vandervoet&pre=none&model=pcr", ["none", "pcr", "auto", 6]],
+    // A chain that cannot be fitted either: both are left out, and both are said.
+    [`lv=vandervoet&pre=${encodeURIComponent("peak(300)")}`, ["snv", "pls", "auto", 7], /^The linked preprocessing was not fitted; .*300 nm, lies outside .*The van der Voet rule could not be used/],
+  ]) {
+    const noExtras = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+    await noExtras.route("**/patworks_extra*", (route) => route.abort());
+    const nx = await noExtras.newPage();
+    nx.on("pageerror", (error) => errors.push(`no extras: ${error.message}`));
+    await nx.goto(`${origin}/?${query}`);
+    await nx.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 30000 }).catch(() => {});
+    await idle(nx);
+    check(
+      `van der Voet: ?${query} without the extras module starts with the lowest RMSECV, keeps what can be fitted and says so`,
+      await nx.evaluate((words) => {
+        const s = globalThis.patworksPage?.state();
+        return [s?.preprocess, s?.model, s?.lv, Number(document.getElementById("tile-lv").textContent), document.getElementById("lv").value, new RegExp(words).test(document.getElementById("error").textContent)];
+      }, said.source),
+      [...wanted, "auto", true],
+    );
+    await noExtras.close();
+  }
+  {
+    const fixContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], acceptDownloads: true });
+    const fx = await fixContext.newPage();
+    fx.on("pageerror", (error) => errors.push(`compare fixes: ${error.message}`));
+    // Beer with SNV: both rules choose 7 LV, but the shuffles choose by another rule, so the permutation test is stale.
+    await ready(fx, `${origin}/?lv=vandervoet&pre=${encodeURIComponent("peak(300)")}`);
+    check(
+      "van der Voet: a linked chain that cannot be fitted does not take the rule with it",
+      [await fx.evaluate(() => [globalThis.patworksPage.state().preprocess, globalThis.patworksPage.state().lv]), /^The linked preprocessing was not fitted/.test(await fx.textContent("#error"))],
+      [["snv", "vandervoet"], true],
+    );
+    await ready(fx, `${origin}/?lv=auto`);
+    await fx.locator("#checks-panel > summary").tap();
+    await fx.waitForFunction(() => globalThis.patworksModelChecks);
+    await fx.selectOption("#perm-count", "99");
+    await runCheck(fx, "#perm-run");
+    await fx.selectOption("#ipls-count", "10");
+    await runCheck(fx, "#ipls-run");
+    const permBefore = [await fx.textContent("#tile-lv"), (await checks(fx)).permutation.stale];
+    await fx.selectOption("#lv", "vandervoet");
+    await idle(fx);
+    const byVoet = [await fx.textContent("#tile-lv"), (await checks(fx)).permutation.stale, (await checks(fx)).intervals.stale, /count chosen by the lowest RMSECV; it is now chosen by the van der Voet rule/.test(await fx.textContent("#check-perm-stale"))];
+    await fx.selectOption("#lv", "7");
+    await idle(fx);
+    const byHand = (await checks(fx)).permutation.stale;
+    await fx.selectOption("#lv", "auto");
+    await idle(fx);
+    check(
+      "checks: a permutation test is stale when the rule for the count changes, also at the same count, and current again when it is back; interval PLS stays current",
+      [permBefore, byVoet, byHand, (await checks(fx)).permutation.stale, await fx.isVisible("#check-perm-stale")],
+      [["7", false], ["7", true, false, true], true, false, false],
+    );
+    // Spectra of four sources of variance (PCR stops at the rank of the folds) with a unit that a spreadsheet would run.
+    const source = (i, k) => Math.sin(1.7 * i * k + k) + 0.3 * Math.cos(0.9 * i + 2 * k);
+    const rankCsv = [
+      ["id", "conc (=1+1)", ...Array.from({ length: 30 }, (_, j) => 1000 + 10 * j)].join(","),
+      ...Array.from({ length: 24 }, (_, i) =>
+        [`R${i + 1}`, 10 + source(i, 1) + 0.5 * source(i, 2) + 0.2 * Math.sin(5.3 * i), ...Array.from({ length: 30 }, (_, j) => 1 + [1, 2, 3, 4].reduce((sum, k) => sum + source(i, k) * Math.exp(-(((j - 6 * k) / 4) ** 2)), 0))].join(","),
+      ),
+    ].join("\n");
+    await fx.setInputFiles("#spectra-open", { name: "rank.csv", mimeType: "text/csv", buffer: Buffer.from(rankCsv) });
+    await fx.waitForFunction(() => /^Opened rank\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(fx);
+    await runCheck(fx, "#grid-run");
+    const rankBoard = await board(fx);
+    const rankCode = await fx.evaluate(async (text) => {
+      const table = console.table;
+      let shown = null;
+      console.table = (rows) => (shown = rows);
+      try {
+        await new (Object.getPrototypeOf(async function () {}).constructor)("files", document.getElementById("grid-code").textContent)({ "rank.csv": text });
+      } finally {
+        console.table = table;
+      }
+      return shown.filter((r) => r.rule !== "van der Voet").map((r) => [r.recipe, r.model, r.components ?? null, r.rmsecv ?? null]);
+    }, rankCsv);
+    const rankLabels = await fx.evaluate(() => [...document.querySelectorAll("#grid-table tbody tr")].map((tr) => tr.cells[1].textContent.replace(" (in use)", "")));
+    const rawPcr = (await checks(fx)).grid.data.candidates[10];
+    const plainRows = (rows) => rows.map((r) => JSON.stringify(r)).sort();
+    check(
+      "compare: PCR at the rank of the folds: the code shown gives the table, not a failed row",
+      [rawPcr.status, rawPcr.maxComponents, same(plainRows(rankCode), plainRows(rankBoard.map((r, k) => [rankLabels[k], r.model.toUpperCase(), r.components ?? null, r.rmsecv ?? null])))],
+      ["done", 4, true],
+    );
+    const [rankFile] = await Promise.all([fx.waitForEvent("download"), fx.locator("#grid-download").tap()]);
+    const rankLines = readFileSync(await rankFile.path(), "utf8").trim().split("\n");
+    check(
+      "compare: a unit that a spreadsheet would take for a formula gets the apostrophe in the leaderboard file; negative numbers stay numbers",
+      [rankLines.length, rankLines.slice(1).every((line) => line.endsWith(",'=1+1")), rankLines.some((line) => /,-\d/.test(line)), rankLines.some((line) => /,'-/.test(line))],
+      [21, true, true, false],
+    );
+    // A study whose first fit fails (a flat spectrum with SNV): the preprocessing controls still work.
+    const flatCsv2 = rankCsv.split("\n").map((line, i) => (i === 3 ? [...line.split(",").slice(0, 2), ...Array(30).fill("0.5")].join(",") : line)).join("\n");
+    await fx.setInputFiles("#spectra-open", { name: "flat2.csv", mimeType: "text/csv", buffer: Buffer.from(flatCsv2) });
+    await fx.waitForFunction(() => /could not be fitted/.test(document.getElementById("error").textContent) && !document.getElementById("error").hidden, null, { timeout: 30000 });
+    await idle(fx);
+    await fx.evaluate(() => document.getElementById("pre-scatter").dispatchEvent(new Event("change", { bubbles: true }))); // the same chain again
+    await fx.waitForTimeout(100);
+    await fx.selectOption("#pre-scatter", "none");
+    await idle(fx);
+    check("a study whose first fit failed: choosing the same chain again changes nothing, and another chain is fitted", [await fx.isVisible("#error"), (await fx.textContent("#tile-rmsecv")) !== "–"], [false, true]);
+    await fixContext.close();
+  }
+
   // A phone: the figures stack, nothing but the table scrolls sideways.
   for (const [name, device, colorScheme] of [["a phone, light", "iPhone 13 Mini", "light"], ["an iPad upright, dark", "iPad (gen 7)", "dark"]]) {
     const narrow = await browser.newContext({ ...devices[device], colorScheme });

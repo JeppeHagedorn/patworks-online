@@ -3286,7 +3286,8 @@ here enters the blind-mode or curation logs.
   window, which opened spectra set to their whole axis and which is never
   narrower than 10 variables, PLS or PCR, a number of components or the
   lowest RMSECV of 1–10, venetian, contiguous or leave-one-out
-  cross-validation; calibration rows only), or a file from *Save analysis*:
+  cross-validation; calibration rows only), or a file from *Save analysis*
+  (versions 1 to 3, and version 4 when all it needs is the van der Voet rule):
   its settings (window, preprocessing, model and components, folds,
   excluded samples and variable ranges; excluded ids not in the study are
   named as ignored) are fitted again on its study (beer, or the same spectra
@@ -4598,7 +4599,8 @@ and SNV with Whittaker smoothing (λ by GCV per spectrum): one list in
   in one fit; the page then shows the row's count and numbers. Nothing is
   selected or changed before that. *Stop* keeps the candidates finished so
   far and lists the others as `not run`. *Download leaderboard* writes the
-  table at full precision, with the rule.
+  table at full precision, with the rule; its text cells are guarded as in
+  the other exports (a unit such as `=1+1` gets an apostrophe).
 
 On beer the 20 candidates take about 0.7 s in the worker in headless
 Chromium. SNV with Whittaker smoothing is lowest (PLS, 5 LV, RMSECV 0.411,
@@ -4618,7 +4620,11 @@ the lowest RMSECV is kept. On beer it takes 3 LV instead of 9 for raw
 spectra (p = 0.0145, 0.0005, 0.412) and keeps the 7 LV of SNV. The recipe and
 the script name the rule with the count fixed; the permutation test chooses
 the count again by it in every shuffle; a saved analysis keeps it and lists
-`"van-der-voet"` in `requires`. It is not offered for PLS-DA.
+`"van-der-voet"` in `requires`, and the monitoring view fits such a file with
+the count it holds. A permutation test run under one rule is stale under
+another, also at the same count. The rule needs the engine's extras module:
+if that cannot load, a page opened with the rule starts with the lowest
+RMSECV and says so. It is not offered for PLS-DA.
 
 **RPD and SEP**: the tiles give RPDC, RPDCV and RPDP, the SD of the
 references of those rows (n − 1) over the RMSE, and the test set's

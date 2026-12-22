@@ -500,7 +500,9 @@ function cvOf(method, folds, seed) {
 
 /** A saved analysis (the main page's Save analysis file), checked as the main page checks it. */
 function analysisSettings(saved, fileName) {
-  if (saved?.schema !== "patworks.analysis" || ![1, 2, 3].includes(saved.version)) throw fail(`${fileName} is not a saved analysis of a version this view reads.`);
+  // Version 4 names the features it needs. The van der Voet rule needs nothing here: the file holds the count it chose.
+  const readable = [1, 2, 3].includes(saved?.version) || (saved?.version === 4 && Array.isArray(saved.requires) && saved.requires.length > 0 && saved.requires.every((name) => name === "van-der-voet"));
+  if (saved?.schema !== "patworks.analysis" || !readable) throw fail(`${fileName} is not a saved analysis of a version this view reads.`);
   const s = saved.settings && typeof saved.settings === "object" ? saved.settings : {};
   const whole = (low, high) => (v) => Number.isInteger(v) && v >= low && v <= high;
   const rules = {

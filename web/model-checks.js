@@ -76,7 +76,7 @@ function lowest(values) {
   return best < 0 ? { index: -1, value: NaN } : { index: best, value: values[best] };
 }
 
-export function attachModelChecks({ current, setWindow, useCandidate, candidates, models, download }) {
+export function attachModelChecks({ current, setWindow, useCandidate, candidates, models, download, csvCell }) {
   let worker = null;
   let running = null; // { kind, id, started, timer, model }
   let jobs = 0;
@@ -458,17 +458,32 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       `];`,
       `const models = [${kinds.map((m) => `[${JSON.stringify(m.name)}, ${m.code(m.maxComponents)}]`).join(", ")}];`,
       ...VOET_CODE,
+      ...(kinds.some((m) => m.kind === "pcr")
+        ? [
+            `// PCR cannot have more components than the rank of its smallest training fold: it is then compared up to that rank.`,
+            `const crossValidate = async (steps, step) => {`,
+            `  const run = (model) => pw.crossValidate(pw.pipeline(...steps, model), cal, ${model.cvCode});`,
+            `  try {`,
+            `    return await run(step);`,
+            `  } catch (error) {`,
+            `    const rank = step.op === "pcr" ? Number(/numerical rank \\((\\d+)\\)/.exec(error.message)?.[1]) : NaN;`,
+            `    if (!(rank < step.components)) throw error;`,
+            `    return run({ ...step, components: rank });`,
+            `  }`,
+            `};`,
+          ]
+        : [`const crossValidate = (steps, step) => pw.crossValidate(pw.pipeline(...steps, step), cal, ${model.cvCode});`]),
       `const board = [];`,
       `for (const [model, step] of models) {`,
       `  for (const [recipe, steps] of recipes) {`,
       `    try {`,
-      `      const cv = await pw.crossValidate(pw.pipeline(...steps, step), cal, ${model.cvCode});`,
+      `      const cv = await crossValidate(steps, step);`,
       `      for (const [rule, components] of [["lowest RMSECV", cv.bestComponents], ["van der Voet", await vanDerVoet(cv, cal)]]) {`,
       `        const s = (await pw.regressionStatistics(cal.y, cv.outOfFold[components - 1])).summary[0];`,
       `        board.push({ rule, recipe, model, components, rmsecv: cv.rmsecv[components - 1], rmsec: cv.rmsec[components - 1], r2cv: s.r2, biasCv: s.bias, referenceSD: s.referenceSD, rpdcv: s.rpd });`,
       `      }`,
       `    } catch (error) {`,
-      `      board.push({ recipe, model, status: error.message }); // e.g. PCR with more components than a fold's rank: lower its count`,
+      `      board.push({ recipe, model, status: error.message });`,
       `    }`,
       `  }`,
       `}`,
@@ -487,14 +502,20 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
 
   // ------------------------------------------------------------ results
 
-  // The comparison of preprocessing does not depend on the preprocessing or the count in use.
-  const keyOf = (kind, model) => (kind === "grid" ? model?.gridKey : model?.key);
+  // The comparison of preprocessing does not depend on the preprocessing or the count in use. The permutation
+  // test also depends on how the count was chosen (its shuffles choose it that way), interval PLS does not.
+  const ruleKey = (model) => (model && chosenByRule(model) ? model.lvRule : "fixed");
+  const keyOf = (kind, model) => (kind === "grid" ? model?.gridKey : kind === "permutation" && model ? `${model.key}|${ruleKey(model)}` : model?.key);
+  const ruleText = (model) => ({ auto: "by the lowest RMSECV", vandervoet: "by the van der Voet rule" })[ruleKey(model)] ?? "by hand";
   const stale = (kind) => Boolean(results[kind] && keyOf(kind, results[kind].model) !== keyOf(kind, shown));
   // Nothing may be applied from a stale result, nor while the page refits newer settings.
   const frozen = (kind) => stale(kind) || Boolean(shown?.pending);
 
   function staleNote(kind) {
     const r = results[kind];
+    // The same model and count, chosen another way.
+    if (stale(kind) && r.model.key === shown?.key && kind === "permutation")
+      return `Stale: computed for ${r.model.text} with the count chosen ${ruleText(r.model)}; it is now chosen ${ruleText(shown)}, so the shuffles would differ. Run the check again.`;
     if (stale(kind)) return `Stale: computed for ${r.model.text}. The model on screen has changed since; run the check again.`;
     if (r && shown?.pending) return "The settings above changed and the model is being refitted: applying waits for it.";
     return "";
@@ -785,11 +806,10 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   function downloadGrid() {
     const r = results.grid;
     if (!r || stale("grid")) return;
-    const quote = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     const num = (v) => (v === Infinity ? "Inf" : Number.isFinite(v) ? String(v) : "");
     const header = ["rank", "preprocessing", "preprocessing_token", "model", "components", "rmsecv", "rmsec", "r2cv", "bias_cv", "reference_sd", "rpdcv_sd_over_rmse", "rule", "status", "message", "unit"];
     const lines = board().map(({ rank, candidate, choice: c, status, message }) =>
-      [rank ?? "", candidate.label, candidate.token, candidate.name, c?.components ?? "", num(c?.rmsecv), num(c?.rmsec), num(c?.r2cv), num(c?.biasCv), num(c?.referenceSD), num(c?.rpdcv), rule() === "vandervoet" ? "van der Voet" : "lowest RMSECV", status, message ?? "", r.model.unit].map(quote).join(","),
+      [rank ?? "", csvCell(candidate.label), csvCell(candidate.token), csvCell(candidate.name), c?.components ?? "", num(c?.rmsecv), num(c?.rmsec), num(c?.r2cv), num(c?.biasCv), num(c?.referenceSD), num(c?.rpdcv), rule() === "vandervoet" ? "van der Voet" : "lowest RMSECV", status, csvCell(message ?? ""), csvCell(r.model.unit ?? "")].join(","),
     );
     download(`${[header.join(","), ...lines].join("\n")}\n`);
   }
@@ -934,7 +954,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     // A check of another study is of no use: end it.
     if (running && model?.studyKey !== running.model.studyKey) stop("another study was opened");
     // Drawn again with the same model (a selection, the theme): repaint the charts only.
-    const key = model ? JSON.stringify([model.key, model.gridKey, model.pending, model.requestedWindow]) : null;
+    const key = model ? JSON.stringify([model.key, model.lvRule, model.gridKey, model.pending, model.requestedWindow]) : null;
     if (key === shownKey) {
       if (results.permutation) permChart.render();
       if (results.intervals) iplsChart.render();
