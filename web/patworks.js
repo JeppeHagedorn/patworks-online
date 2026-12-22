@@ -3785,7 +3785,8 @@ export function recipe(options) {
 // fold (crossValidateClassesByRefit), and so does plsdaPathSearch (wave 8);
 // the interval searches do not take them yet; the bootstraps, batchMonitor and the deletion refit run plain
 // steps and refuse them (refuseSmootherSteps); selectSamples refuses EISC
-// without constituentSpectra and OPLEC (refuseReferenceSteps).
+// without constituentSpectra and OPLEC (refuseReferenceSteps), and so do
+// classifier pipelines and plsdaPathSearch (refuseLabelLearners).
 
 const SMOOTHER_STEPS = {
   SplineBaseline: { factory: "splineBaseline", options: ["indices"] },
@@ -3822,6 +3823,24 @@ function supervisedSmootherOp(step) {
   const op = smootherOp(step);
   const learns = op === "OPLEC" || (op === "EISC" && !Object.keys(step).some((k) => k.toLowerCase() === "constituentspectra" && step[k]?.length));
   return learns ? op : null;
+}
+
+/**
+ * Refuse EISC (without constituentSpectra) and OPLEC before the classifier
+ * `model` ("plsda", ...): PATworks' Pipeline gives every step the labels it is
+ * fitted on, and these two refuse text labels (patworks.internal.matrix). Here
+ * they would be fitted on the dataset's reference values, which a classifier
+ * must not see. Every route that takes classifier steps calls this before it
+ * fits any: pipeline(...) for the pipelines, plsdaPathSearch for its candidates.
+ */
+function refuseLabelLearners(steps, model) {
+  const learner = steps.map(supervisedSmootherOp).find((op) => op !== null);
+  if (learner) {
+    throw new PatworksError(
+      "INVALID_STEP",
+      `${learner} learns from a numeric response, and a ${model}() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline${learner === "EISC" ? ", or give EISC constituentSpectra" : ""}.`,
+    );
+  }
 }
 
 /**
@@ -11268,6 +11287,7 @@ class ClassifierPipeline {
     // learn from a response refuse: SPASelector (no response) may stay.
     else refuseResponseSelectors(steps.slice(0, -1), `${steps[steps.length - 1]?.op}()`);
     refuseNonSteps(steps.slice(0, -1));
+    refuseLabelLearners(steps.slice(0, -1), steps[steps.length - 1]?.op);
     this.steps = Object.freeze(steps.slice());
     Object.freeze(this);
   }
@@ -11276,14 +11296,6 @@ class ClassifierPipeline {
   fit(...args) {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
-      // smoothers section: PATworks' Pipeline gives EISC and OPLEC the labels it is fitted on, and refuses text labels (patworks.internal.matrix).
-      const learner = this.steps.slice(0, -1).map(supervisedSmootherOp).find((op) => op !== null);
-      if (learner) {
-        throw new PatworksError(
-          "INVALID_STEP",
-          `${learner} learns from a numeric response, and a ${last.op}() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline${learner === "EISC" ? ", or give EISC constituentSpectra" : ""}.`,
-        );
-      }
       if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset);
       const classes = requireClasses(dataset, "plsda()");
       requireFinite(dataset);
@@ -11559,6 +11571,7 @@ export function plsdaPathSearch(...args) {
       refuseSelectorSteps(steps, "plsdaPathSearch");
       // GroupCenter and FittedImputer before plsda(): refused as pw.pipeline(...) refuses them (prep completions section).
       if (hasPrepChainSteps(steps)) refuseGroupedPrepSteps([...steps, { op: "plsda" }], { op: "plsda" });
+      refuseLabelLearners(steps, "plsda");
     }
     if (!Array.isArray(components) || !components.length || !components.every((c) => Number.isInteger(c) && c >= 1)) {
       throw new PatworksError("INVALID_OPTION", "components must be a non-empty list of whole numbers of at least 1.");
@@ -16533,6 +16546,7 @@ async function crossValidateMixture(template, dataset, options) {
   const split = resolveSplit(dataset.rows, options, names.length);
   requireFinite(dataset, { response: true });
   checkFlat(template.steps.slice(0, -1), dataset);
+  refuseFittedModelSteps(template, "crossValidate()");
   const foldIds = classFolds(dataset, split, names);
   const numFolds = Math.max(...foldIds) + 1;
   const values = new Float64Array(dataset.rows).fill(NaN);

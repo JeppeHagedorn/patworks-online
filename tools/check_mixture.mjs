@@ -638,6 +638,23 @@ console.log("\n3. API contract\n");
   const bias = await outcome(() => pw.correctBias(clsFit, new pw.Dataset({ ...ds, y: Float64Array.from(ds.y, (v) => 1.1 * v + 0.2) })));
   truth("correctBias of a fitted cls() pipeline (fixed library): slope 1/1.1 and intercept -0.2/1.1 for references scaled by 1.1 plus 0.2 (1e-3)", !!bias.value && Math.abs(bias.value.statistics.slope - 1 / 1.1) < 1e-3 && Math.abs(bias.value.statistics.intercept + 0.2 / 1.1) < 1e-3, bias.error?.message ?? String(bias.value?.statistics.slope));
   clsFit.dispose();
+
+  // Wave 10: VIPSelector and SRSelector hold a PLS model that saw the held-out rows. crossValidate of these
+  // pipelines gave a score for them (its splits, gridSearch and the other models refused).
+  const seen = await pw.pipeline(pw.pls({ components: 2 })).fit(ds);
+  const partition = await pw.makeSplits(ds.rows, { method: "kfold", numFolds: 3, seed: 1 });
+  for (const [selector, make] of [["VIPSelector", () => pw.vipSelector(seen, { threshold: 0.5 })], ["SRSelector", () => pw.srSelector(seen, { threshold: 1e-4 })]]) {
+    for (const [model, step] of [["cls", () => pw.cls({ algorithm: "ls" })], ["pacls", () => pw.pacls()], ["cls with a fixed library", () => pw.cls({ pureSpectra: S, component: 1 })]]) {
+      const frozen = pw.pipeline(make(), step());
+      for (const [how, options] of [["folds", { folds: 3 }], ["splits", { splits: partition }]]) {
+        await failsWith(`${selector} before ${model}, crossValidate({ ${how} })`, () => pw.crossValidate(frozen, ds, options), "CV_FAILED", "patworks:modelSelection:FittedTemplate");
+      }
+      if (model === "cls with a fixed library") continue;
+      const fits = await outcome(async () => (await frozen.fit(ds)).dispose());
+      truth(`${selector} before ${model} still fits: only its cross-validation is refused`, !fits.error, fits.error?.message);
+    }
+  }
+  seen.dispose();
 }
 
 // ------------------------------------------------------------ timings

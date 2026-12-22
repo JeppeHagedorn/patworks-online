@@ -516,5 +516,19 @@ console.log("gaps in gridSearch, randomSearch and nestedValidate (beer, 1 % of t
   check("plsPathSearch still takes complete spectra only (as PATworks'): NON_FINITE", path?.code === "NON_FINITE");
 }
 
+// outOfFold: the predictions with every count, beside `predictions` (the template's count), and kept when a score is asked for.
+{
+  const make = (model, components) => P(pw.snv(), pw[model]({ components }));
+  for (const model of ["pls", "pcr"]) {
+    const cv = await pw.crossValidate(make(model, 4), cal, split5);
+    const alone = [];
+    for (let a = 1; a <= 4; a++) alone.push((await pw.crossValidate(make(model, a), cal, split5)).predictions.values);
+    const scored = await pw.crossValidate(make(model, 4), cal, { ...split5, scoring: "mae", aggregation: "mean-fold", sampleWeights: cal.y.map((v) => (v > 12 ? 2 : 1)) });
+    const off = Math.max(...alone.map((values, k) => worst(cv.outOfFold[k], values, abs)));
+    check(`${model}: outOfFold holds the predictions of 1-4 components (= one run per count, worst ${sci(off)}), the last are \`predictions\`, and scoring, weights and aggregation leave both alone`,
+      cv.outOfFold.length === 4 && off <= 1e-10 && same(cv.outOfFold[3], cv.predictions.values) && same(scored.outOfFold, cv.outOfFold) && same(scored.predictions.values, cv.predictions.values));
+  }
+}
+
 console.log(`${failures ? `${failures} FAILED` : "all passed"} in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 process.exit(failures ? 1 : 0);

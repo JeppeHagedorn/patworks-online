@@ -146,6 +146,9 @@ jobs:
       - name: Exported Python source and bundles, executed, against PATworks and NumPy
         run: node tools/check_export.mjs
       # ---- end wave 9 export
+      # wave 10: one contract for steps and models
+      - name: Every step before every model on every route, against the manual refit and the recorded behaviour
+        run: node tools/check_contract.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API
