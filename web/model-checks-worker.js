@@ -1,5 +1,6 @@
 // The Model checks card's worker: runs patworks.js's model-selection calls
-// (permutationTest, intervalPLSSearch, multiIntervalPLSSearch, gridSearch)
+// (permutationTest, intervalPLSSearch, multiIntervalPLSSearch, gridSearch) and
+// the preprocessing and model comparison (analysis.js compareCandidate)
 // away from the page, so the page stays usable and Stop can always end a run
 // (the page terminates this worker).
 //
@@ -9,6 +10,7 @@
 // Each job checks that again before it runs.
 
 import * as pw from "./patworks.js";
+import { candidateCurve, compareCandidate, curveVanDerVoet } from "./analysis.js";
 
 const ready = pw.load();
 
@@ -39,12 +41,22 @@ function lowestRmsecv(job, seen) {
   };
 }
 
+/** The same with the page's van der Voet rule: the RMSECV at the count the rule chooses for these responses. */
+function vanDerVoetRmsecv(job, seen) {
+  return async (data) => {
+    const { cv } = await candidateCurve(pw, data, job.pre, { ...job.model, components: Math.max(...job.components) }, job.cv);
+    const { components } = await curveVanDerVoet(pw, data, cv);
+    seen.first ??= { components, warnings: cv.warnings ?? [] };
+    return { score: cv.rmsecv[components - 1], scoring: "rmse" };
+  };
+}
+
 async function permutation(job, progress) {
   const data = datasetOf(job.data);
   const seen = {};
   const options = { numPermutations: job.numPermutations, seed: job.seed, onProgress: progress, ...(job.groups ? { groups: true } : {}) };
   const out = job.rechoose
-    ? await pw.permutationTest(lowestRmsecv(job, seen), data, options)
+    ? await pw.permutationTest((job.rule === "vandervoet" ? vanDerVoetRmsecv : lowestRmsecv)(job, seen), data, options)
     : await pw.permutationTest(pipelineOf(job.steps), data, { ...options, cv: job.cv });
   return {
     pValue: out.pValue,
@@ -57,6 +69,7 @@ async function permutation(job, progress) {
     direction: out.direction,
     scoring: out.scoring,
     rechoose: Boolean(job.rechoose),
+    rule: job.rule ?? "auto",
     observedComponents: job.rechoose ? seen.first.components : job.steps[job.steps.length - 1].components,
     warnings: job.rechoose ? seen.first.warnings : (out.warnings ?? []),
     groups: Boolean(job.groups),
@@ -112,23 +125,27 @@ async function intervals(job) {
   return result;
 }
 
-async function grid(job, progress) {
+/**
+ * The comparison: every preprocessing chain with every model asked for
+ * (analysis.js compareCandidate). Each candidate is sent as soon as it is
+ * done, so stopping keeps the finished ones; one that cannot be fitted is
+ * a failed row, not a failed comparison.
+ */
+async function grid(job, progress, part) {
   const data = datasetOf(job.data);
-  const candidates = pw.parameterGrid({ components: job.components, recipe: job.recipes.map((_, k) => k) });
-  const factory = ({ recipe, components }) => pw.pipeline(...job.recipes[recipe], { ...job.model, components });
-  const search = await pw.gridSearch(factory, candidates, data, { ...job.cv, refit: false, onProgress: progress });
-  return {
-    results: search.results.map((row) => ({
-      recipe: row.parameters.recipe,
-      components: row.parameters.components,
-      score: row.score,
-      status: row.status,
-      errorMessage: row.errorMessage ?? null,
-    })),
-    scoring: search.scoring ?? "rmse",
-    warnings: search.warnings ?? [],
-    rows: data.rows,
-  };
+  const candidates = [];
+  for (const [index, { recipe, model }] of job.candidates.entries()) {
+    let row;
+    try {
+      row = await compareCandidate(pw, data, job.recipes[recipe], job.models[model], job.cv);
+    } catch (error) {
+      row = { status: "failed", message: error?.code ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) };
+    }
+    candidates.push(row);
+    part({ index, row });
+    progress({ done: index + 1, total: job.candidates.length });
+  }
+  return { candidates, rows: data.rows };
 }
 
 const JOBS = { permutation, intervals, grid };
@@ -147,7 +164,7 @@ self.onmessage = async ({ data: job }) => {
   try {
     await ready;
     if (!Object.hasOwn(JOBS, job.kind)) throw new Error(`Unknown check "${job.kind}".`);
-    const result = await JOBS[job.kind](job, progress);
+    const result = await JOBS[job.kind](job, progress, (data) => self.postMessage({ type: "part", id: job.id, ...data }));
     self.postMessage({ type: "done", id: job.id, result, ms: performance.now() - started });
   } catch (error) {
     self.postMessage({ type: "failed", id: job.id, message: error?.code ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) });
