@@ -2152,8 +2152,11 @@ steps do, so `gridSearch`, `nestedValidate`, `permutationTest` and
 pipelines take them; a `plsda()` pipeline fits, predicts and
 cross-validates with them (its `crossValidate` then refits every training
 fold, one PLS-DA fit per component count), `plsdaPathSearch` refits them
-on every fold (model-selection completions), and the classifier pipelines' `fit` refuses EISC without
-`constituentSpectra` and OPLEC, which need a numeric response.
+on every fold (model-selection completions). EISC without
+`constituentSpectra` and OPLEC need a numeric response, and a classifier
+has class labels: `pw.pipeline(...)` refuses them before `plsda()`,
+`simca()`, `knn()` and `discriminantAnalysis()`, and `plsdaPathSearch` as a
+candidate (`INVALID_STEP`).
 `bootstrapPLS` and `bootstrapPCA` refit them on every replicate (see
 "Uncertainty and filter completions"). Where only
 plain steps run (`batchMonitor`, the
@@ -2947,8 +2950,8 @@ items in `supervised_pipeline.rs`; all in the extras module):
   vector, variables strictly above `threshold` kept (`fitted.selectors`,
   `prepSteps` give the choice and scores). The rows reaching the step must
   have the model's width (`FeatureMismatch`). Cross-validation is refused
-  (`patworks:modelSelection:FittedTemplate`), as PATworks refuses it: the
-  model saw every row.
+  before every model (`patworks:modelSelection:FittedTemplate`), as PATworks
+  refuses it: the model saw every row.
 
 On beer (40 calibration rows, five venetian folds, 4 LV) GroupCenter with
 three made-up lots gives RMSECV 1.295 and RMSEP 0.713, the imputer with 1 %
@@ -6640,7 +6643,10 @@ identifiers. Indices and fold numbers are 0-based.
   and predicts, except with EISC without `constituentSpectra` or OPLEC:
   PATworks' `Pipeline` gives them the labels it is fitted on and refuses
   text labels as their response, and the port's labels are text, so
-  `fit` gives `INVALID_STEP` rather than fit them on the reference values);
+  `pw.pipeline(...)` gives `INVALID_STEP` for every classifier rather than
+  fit them on the reference values; `plsdaPathSearch` refuses the whole
+  search when a candidate holds one, where PATworks records that
+  candidate as failed);
   SpectralBandFeatures is fitted with `pw.fitStep` only (its outputs are
   band measures), its transform is a dataset on the axis 0..k-1 with the
   names in `featureNames`, and its units are the axis unit for positions
@@ -7050,15 +7056,25 @@ identifiers. Indices and fold numbers are 0-based.
 
 <!-- wave 8 models: begin -->
 - **Model completions (wave 8)**:
-  - `pls({ algorithm })` other than "ikpls1" changes the fitted model only:
-    crossValidate, gridSearch, nestedValidate, permutationTest, the
-    bootstraps, the deletion refits and the other workflows that refit a
-    pls() pipeline fit IKPLS algorithm 1 in their folds (PATworks refits the
-    chosen algorithm, as does crossValidate's split loop, which refits the
-    pipeline itself: `crossValidate({ splits })` of a design that is not a
-    partition; for one response the four are the same model, and the
-    fitted coefficients agree with algorithm 1 to about 1e-14 relative on
-    beer). A selector step's `supportModel` takes algorithm 1 only.
+  - `pls({ algorithm })` other than "ikpls1" is used where a route fits the
+    pipeline itself, and IKPLS algorithm 1 where the engine fits the folds
+    (PATworks refits the chosen algorithm everywhere).
+    The chosen algorithm: `fit` and every final refit; `splitConformal`;
+    the members of `predictionEnsemble`, also when it is cross-validated;
+    `multiBlockRegressor`; the outer models of `nestedValidate`;
+    `crossValidate({ splits })` of a design that is not a partition; and
+    `gridSearch`, `randomSearch` and `permutationTest` of a pipeline with
+    an orthogonal filter (OSC, OPLSFilter, DO, EPO, GLSW).
+    IKPLS 1: every other `crossValidate` (a partition as `splits` and
+    `imputedCrossValidate` included), every other fold of the searches and
+    `permutationTest`, `bootstrapPLS`, `mccvOutlierMap` and the deletion
+    refits.
+    No result is wrong for it: for one response the four are the same
+    model. The fitted coefficients agree with algorithm 1 to about 1e-14
+    relative on beer, and cross-validated predictions with a refit by the
+    chosen algorithm to 2e-14 with 2 components and 1.4e-12 with 12
+    (`tools/check_contract.mjs` holds the first to 1e-12). A selector
+    step's `supportModel` takes algorithm 1 only.
   - `pw.pca()` has no Solver "randomized" (it draws from MATLAB's `randn`
     stream), and is a fitted object, not a pipeline step (PATworks' PCA is
     a Transformer that can feed a classifier). "covariance_eigh" takes the

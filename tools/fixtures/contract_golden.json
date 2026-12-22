@@ -1019,10 +1019,10 @@
     "EISC | pls(dspls)": "2758a263 80ca0559 9c1c7621 1aceb7cc 020b44b8 47da107e 749710da 9d86f0fd 1cdf0e61",
     "EISC | pcr": "2758a263 0e1b2854 2b4f0f52 37ff2b11 facb6e98 5a4d64ab 55327e86 4ebe6044 1527b6d5",
     "EISC | mlr": "2758a263 8abd240a 480933b3 9f98ac5e 890e5cfb 99f4104c 90318966 e2d55a9c 314f5581",
-    "EISC | plsda": "2758a263 !5da134c2 59ba5635 2efa9d58 !552c2742 !525e138c !dd8c67b8 !4f208271 !4b03ce15",
-    "EISC | simca": "2758a263 !e12d0193 !9cc58e7b !bf0363d2 !2db96913 !0952c407 !22fe8d07 !4f208271 !4b03ce15",
-    "EISC | knn": "2758a263 !eeeff055 !d6a2d68d !1af53d80 !f94b8251 !2b8e2009 !735f0975 !4f208271 !4b03ce15",
-    "EISC | discriminantAnalysis": "2758a263 !3f1589d7 !4cc0c58f !b199a250 !e954ba69 !7b78aa83 !6d489b3d !4f208271 !4b03ce15",
+    "EISC | plsda": "!5da134c2 !5da134c2 !5da134c2 !5da134c2 !5da134c2 !5da134c2 !d40a967c !5da134c2 !5da134c2",
+    "EISC | simca": "!e12d0193 !e12d0193 !e12d0193 !e12d0193 !e12d0193 !e12d0193 !de5ad763 !e12d0193 !e12d0193",
+    "EISC | knn": "!eeeff055 !eeeff055 !eeeff055 !eeeff055 !eeeff055 !eeeff055 !dfc93465 !eeeff055 !eeeff055",
+    "EISC | discriminantAnalysis": "!3f1589d7 !3f1589d7 !3f1589d7 !3f1589d7 !3f1589d7 !3f1589d7 !b27a2207 !3f1589d7 !3f1589d7",
     "EISC | knnRegression": "2758a263 09750681 95635e25 b3609ea4 771e4a8e 2f4cb7fc f601d579 938bb746 3a464a63",
     "EISC | cls": "2758a263 1511c562 b65afefb 8119080d 216cfb3b a26a48d2 5bd6f5f7 b47e5881 56f3109c",
     "EISC | pacls": "2758a263 1511c562 b65afefb 8119080d 216cfb3b a26a48d2 5bd6f5f7 b47e5881 56f3109c",
@@ -1059,10 +1059,10 @@
     "OPLEC | pls(dspls)": "2758a263 5e545a76 !d5e60c72 3e9a765e !d5e60c72 !d5e60c72 !7294a8d4 f64bb121 3d833b9e",
     "OPLEC | pcr": "2758a263 57cc2682 !d5e60c72 3bc080c8 !d5e60c72 !d5e60c72 !7294a8d4 2841a61e 0bc4a07d",
     "OPLEC | mlr": "2758a263 7f5d4ab1 !d5e60c72 83c1c8ec !d5e60c72 !d5e60c72 !7294a8d4 6afbe27d 9ce122af",
-    "OPLEC | plsda": "2758a263 !84ed1787 !d5e60c72 5f962303 !552c2742 !525e138c !dd8c67b8 !4f208271 !4b03ce15",
-    "OPLEC | simca": "2758a263 !866b2a9c !86e8ed54 !bf36a335 !2db96913 !0952c407 !22fe8d07 !4f208271 !4b03ce15",
-    "OPLEC | knn": "2758a263 !b24a99ae !8fa184d6 !9e639057 !f94b8251 !2b8e2009 !735f0975 !4f208271 !4b03ce15",
-    "OPLEC | discriminantAnalysis": "2758a263 !527b5eee !e8433636 !f9489d55 !e954ba69 !7b78aa83 !6d489b3d !4f208271 !4b03ce15",
+    "OPLEC | plsda": "!84ed1787 !84ed1787 !84ed1787 !84ed1787 !84ed1787 !84ed1787 !132a2147 !84ed1787 !84ed1787",
+    "OPLEC | simca": "!866b2a9c !866b2a9c !866b2a9c !866b2a9c !866b2a9c !866b2a9c !cdb4877e !866b2a9c !866b2a9c",
+    "OPLEC | knn": "!b24a99ae !b24a99ae !b24a99ae !b24a99ae !b24a99ae !b24a99ae !8e6779c0 !b24a99ae !b24a99ae",
+    "OPLEC | discriminantAnalysis": "!527b5eee !527b5eee !527b5eee !527b5eee !527b5eee !527b5eee !8354a1f0 !527b5eee !527b5eee",
     "OPLEC | knnRegression": "2758a263 eb01ef1b !3ec83582 0807eb95 !2edcf383 !2edcf383 !750ab5be 1e0532cb 593905b5",
     "OPLEC | cls": "2758a263 41f329cc !3ec83582 13178689 !2edcf383 !2edcf383 !750ab5be 5de37751 52a7baa6",
     "OPLEC | pacls": "2758a263 41f329cc !3ec83582 13178689 !2edcf383 !2edcf383 !750ab5be 5de37751 52a7baa6",
@@ -1264,10 +1264,10 @@
     "VIPSelector | knn": "!36a20071 !36a20071 !36a20071 !36a20071 !36a20071 !36a20071 !75aac0e9 !36a20071 !36a20071",
     "VIPSelector | discriminantAnalysis": "!a986d25f !a986d25f !a986d25f !a986d25f !a986d25f !a986d25f !af96e12f !a986d25f !a986d25f",
     "VIPSelector | knnRegression": "2758a263 888197ab !b5622131 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
-    "VIPSelector | cls": "2758a263 c3f65c33 c5abd4e2 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
-    "VIPSelector | pacls": "2758a263 c3f65c33 c5abd4e2 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
-    "VIPSelector | cls(library)": "2758a263 !9f362c6a !99433952 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
-    "VIPSelector | pacls(library)": "2758a263 !9f362c6a !99433952 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
+    "VIPSelector | cls": "2758a263 c3f65c33 !b5622131 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
+    "VIPSelector | pacls": "2758a263 c3f65c33 !b5622131 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
+    "VIPSelector | cls(library)": "2758a263 !9f362c6a !b5622131 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
+    "VIPSelector | pacls(library)": "2758a263 !9f362c6a !b5622131 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
     "VIPSelector | huberPls": "2758a263 2952f272 !32a182d7 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
     "VIPSelector | kernelPls": "2758a263 8eaa49fd !32a182d7 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
     "VIPSelector | lwpls": "2758a263 5cd5daf7 !32a182d7 !b5622131 !32a182d7 !32a182d7 !e32abcce !8892f7e0 !59413337",
@@ -1284,10 +1284,10 @@
     "SRSelector | knn": "!89d92acb !89d92acb !89d92acb !89d92acb !89d92acb !89d92acb !8558ce03 !89d92acb !89d92acb",
     "SRSelector | discriminantAnalysis": "!61bef259 !61bef259 !61bef259 !61bef259 !61bef259 !61bef259 !3071ab91 !61bef259 !61bef259",
     "SRSelector | knnRegression": "2758a263 f9d80ad0 !4a481dbf !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
-    "SRSelector | cls": "2758a263 c48f1a8e a5aea4a9 !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
-    "SRSelector | pacls": "2758a263 c48f1a8e a5aea4a9 !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
-    "SRSelector | cls(library)": "2758a263 !9f362c6a !9f362c6a !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
-    "SRSelector | pacls(library)": "2758a263 !9f362c6a !9f362c6a !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
+    "SRSelector | cls": "2758a263 c48f1a8e !4a481dbf !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
+    "SRSelector | pacls": "2758a263 c48f1a8e !4a481dbf !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
+    "SRSelector | cls(library)": "2758a263 !9f362c6a !4a481dbf !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
+    "SRSelector | pacls(library)": "2758a263 !9f362c6a !4a481dbf !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
     "SRSelector | huberPls": "2758a263 b1818854 !ed86c645 !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
     "SRSelector | kernelPls": "2758a263 556a01eb !ed86c645 !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
     "SRSelector | lwpls": "2758a263 6cbe4d46 !ed86c645 !4a481dbf !ed86c645 !ed86c645 !6a43462e !dcd860e0 !0c0116e5",
@@ -1565,9 +1565,9 @@
     "ModifiedSincFilter": "eaac19a1 84b276f2 17260621 29d34349 29d34349 50261793 65c6c718 !08a0ec4a !af95be66 !84e5b27f !4bdf9769 3c48b2f1 !391eb51b !34679a23 372286e1",
     "WaveletDenoiser": "397f6422 bbb9881a 56d8237f 29d34349 29d34349 50261793 aa2d7767 !2b468bdb !59ea8b25 !fe7d2610 !44cbe06a 3c48b2f1 !391eb51b !a0a51f4e 7c5a6cc5",
     "SIMCADerivative": "53043163 9a0f40f7 b059eb30 7dbf433f 7dbf433f a5c980b3 15364459 !7e88d4b8 !0a1903b2 !4269c41b !4bff7915 473c5ada !391eb51b !1d1ff787 10ae77a4",
-    "EISC": "03be6cef a25d2f62 ed3c096b !5da134c2 7e9f2f51 c8c90877 6901caca !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 !0e608fe3 !391eb51b !cb57db01 50e2a3d3",
+    "EISC": "03be6cef a25d2f62 ed3c096b !5da134c2 !5da134c2 !5da134c2 6901caca !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 !0e608fe3 !391eb51b !cb57db01 50e2a3d3",
     "EISC(constituents)": "78557b61 eeab1d84 a721a769 c683bbc5 c683bbc5 f3ff4329 eff0e9cd !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 89070915 !391eb51b !cb57db01 e59cecb9",
-    "OPLEC": "!d5e60c72 c3e9663f !d5e60c72 !d5e60c72 !17af4aeb e7989253 !a8ac0f44 !4338c297 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
+    "OPLEC": "!d5e60c72 c3e9663f !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !4338c297 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
     "SpectralBandFeatures": "!5450df01 !5450df01 !5450df01 !5450df01 !f55f1044 3e23a3b1 !5450df01 !f2153c50 !244f32a0 !5450df01 !4c96ab1b !5450df01 !391eb51b !268debe9 !5450df01",
     "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fe215e6e !fe215e6e !fe215e6e b34a3293 !65d15034 !34e53f35 !5dad6ee4 !796c7cde !dc403d2d !96b93ddd !7d91b604 f48731d1",
     "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !2d3e4728 !2d3e4728 !2d3e4728 73954b80 !65d15034 !0143f213 !9220227a !be4a86e4 !1ee719bb !96b93ddd !362a61de cccd588e",
@@ -1667,16 +1667,16 @@
     "patworks.preprocessing.OSC": "5176c32e 86b66c8e !df0302df !df0302df !e5fe256d !e5fe256d !cbf73f9a !cbf73f9a !f54340e8",
     "GROUPCENTER, Mode: Within": "!4d452a78 !4d452a78 !d756cb47 !d756cb47 !0fa639e2 !0fa639e2 !cbfd9649 !cbfd9649 !d756cb47",
     "glsw, Mode: grouped": "685a6f7a af0e4a94 3c8fe51f fd10da7f 700b93fa 91163228 !aec1ca41 !aec1ca41 !59f96fb3",
-    "eisc": "48be6b30 9c1c7621 !5da134c2 59ba5635 !eeeff055 !d6a2d68d 1511c562 b65afefb c8c90877",
-    "patworks.preprocessing.EISC": "48be6b30 9c1c7621 !5da134c2 59ba5635 !eeeff055 !d6a2d68d 1511c562 b65afefb c8c90877",
+    "eisc": "48be6b30 9c1c7621 !5da134c2 !5da134c2 !eeeff055 !eeeff055 1511c562 b65afefb !5da134c2",
+    "patworks.preprocessing.EISC": "48be6b30 9c1c7621 !5da134c2 !5da134c2 !eeeff055 !eeeff055 1511c562 b65afefb !5da134c2",
     "EISC, ConstituentSpectra: …": "d8413413 7fa62f66 e4ef9203 37ddda32 7cc485da bed134ce e0b73644 56178dab f3ff4329",
-    "EISC, constituentSpectra: []": "48be6b30 9c1c7621 !5da134c2 59ba5635 !eeeff055 !d6a2d68d 1511c562 b65afefb c8c90877",
-    "oplec": "f58adede !d5e60c72 !84ed1787 !d5e60c72 !b24a99ae !8fa184d6 41f329cc !3ec83582 e7989253",
-    "patworks.preprocessing.OPLEC, NumComponents: 2": "!1e6a6d9c !394ca5e5 !84ed1787 !394ca5e5 !b24a99ae !8fa184d6 !1e6a6d9c !e99ebcf5 49966211",
+    "EISC, constituentSpectra: []": "48be6b30 9c1c7621 !5da134c2 !5da134c2 !eeeff055 !eeeff055 1511c562 b65afefb !5da134c2",
+    "oplec": "f58adede !d5e60c72 !84ed1787 !84ed1787 !b24a99ae !b24a99ae 41f329cc !3ec83582 !84ed1787",
+    "patworks.preprocessing.OPLEC, NumComponents: 2": "!1e6a6d9c !394ca5e5 !84ed1787 !84ed1787 !b24a99ae !b24a99ae !1e6a6d9c !e99ebcf5 !84ed1787",
     "patworks.featureSelection.SPASelector, numVariables: 6": "8684057a a040c73f !ed92b311 !ed92b311 9fbfecee b8a74643 1b691fc9 a0e406c6 !6f778dc1",
     "covselselector, topK: 6": "a82d7ddf 48d45a41 !73342852 !73342852 !63124868 !63124868 6361b201 b5b8ca56 !07d22dca",
-    "vipselector, threshold: 0.5, featureScores: …": "d0ea3e40 !3c345800 !2077204f !2077204f !318dff31 !318dff31 c3f65c33 c5abd4e2 !3c72aa13",
-    "patworks.featureSelection.SRSelector, threshold: 0.0001, center: true, coef: …": "a78ece89 !18318b96 !2d289eaa !2d289eaa !8f0a9c20 !8f0a9c20 c48f1a8e a5aea4a9 !498364c2",
+    "vipselector, threshold: 0.5, featureScores: …": "d0ea3e40 !3c345800 !2077204f !2077204f !318dff31 !318dff31 c3f65c33 !386077f1 !3c72aa13",
+    "patworks.featureSelection.SRSelector, threshold: 0.0001, center: true, coef: …": "a78ece89 !18318b96 !2d289eaa !2d289eaa !8f0a9c20 !8f0a9c20 c48f1a8e !3b6900b2 !498364c2",
     "Foo": "!72cb3729 !72cb3729 !72cb3729 !72cb3729 !72cb3729 !b5e0b351 !72cb3729 !b5e0b351 !72cb3729"
    }
   },
@@ -1694,12 +1694,12 @@
     "VIPSelector before pls, 900 folds, cv": "!4471c512",
     "VIPSelector before knnRegression, 900 folds, cv": "!4471c512",
     "VIPSelector before cls, 900 folds, cv": "!4471c512",
-    "EISC before plsda, gaps, cv": "!98919ac0",
-    "EISC before plsda, 900 folds, cv": "!4471c512",
+    "EISC before plsda, gaps, cv": "!5da134c2",
+    "EISC before plsda, 900 folds, cv": "!5da134c2",
     "EISC and OSC before plsda, fit": "!17ec116e",
     "EISC and VIPSelector before knn, cv": "!36a20071",
     "OSC and EPO before knnRegression, fit": "!996bd97f",
-    "OPLEC, no candidate counts, plsdaPathSearch": "!26a41cb2"
+    "OPLEC, no candidate counts, plsdaPathSearch": "!84ed1787"
    }
   },
   "pairs before pls": {
@@ -1966,6 +1966,11 @@
    "id": null,
    "message": "CovSelSelector is not available in plsda(), where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
   },
+  "132a2147": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: OPLEC learns from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "136f31be": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -1995,11 +2000,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit SNIPBaseline with await pw.fitStep(step, dataset), or use it in a pipeline."
-  },
-  "17af4aeb": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 2 path candidates failed. First failure [patworks:preprocessing:NonFiniteOutput]: OPLEC gave NaN or infinite values in row r8: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "17ec116e": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2035,11 +2035,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but RecursivePLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
-  },
-  "1af53d80": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r1, r4, r5, … 12 rows): EISC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
   },
   "1bb21b0a": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2160,11 +2155,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit SpectralBandFeatures with await pw.fitStep(step, dataset), or use it in a pipeline."
-  },
-  "26a41cb2": {
-   "code": "INVALID_OPTION",
-   "id": null,
-   "message": "components must be a non-empty list of whole numbers of at least 1."
   },
   "27892de0": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2311,6 +2301,11 @@
    "id": null,
    "message": "VIPSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
+  "386077f1": {
+   "code": "CV_FAILED",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every model and pipeline step must be unfitted in crossValidate(): vipselector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
   "38ebb028": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2335,6 +2330,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FittedImputer is not available before the LocallyWeightedPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' missing values through their steps (a port limitation; PATworks' Pipeline takes it before any model). Otherwise fit pw.fittedImputer() on its own and transform the data first. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "3b6900b2": {
+   "code": "CV_FAILED",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every model and pipeline step must be unfitted in crossValidate(): patworks.featureSelection.SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "3bc2609b": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2540,11 +2540,6 @@
    "code": "INVALID_STEP",
    "id": null,
    "message": "Fitting without fold 1 of 3 (r0, r1, r2, … 12 rows): SpectralBandFeatures turns spectra into band measures, so it cannot be a step of this pipeline; fit it on its own with pw.fitStep(pw.spectralBandFeatures(...), dataset). (patworks:preprocessing:InvalidOption)"
-  },
-  "4cc0c58f": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): EISC learns from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
   },
   "4d452a78": {
    "code": "INVALID_STEP",
@@ -3041,6 +3036,11 @@
    "id": "patworks:modelSelection:FeatureIdentity",
    "message": "SPASelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
   },
+  "8354a1f0": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: OPLEC learns from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "8394a600": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3106,11 +3106,6 @@
    "id": null,
    "message": "GroupCenter in mode \"within\" is not available before the LSSVM model here: only pls(), pcr() and mlr() pipelines pass the rows' groups through their steps (a port limitation; PATworks' Pipeline takes it before any model). GroupCenter in mode \"centroid\" runs in this pipeline. Otherwise fit pw.groupCenter() on its own and transform the data first."
   },
-  "86e8ed54": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): OPLEC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
-  },
   "87de80ce": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3156,15 +3151,15 @@
    "id": null,
    "message": "CARSSelector with groupField is not available in screenPLS, which passes no groupField labels to its pipelines: leave groupField out there, or tune it with pw.gridSearch."
   },
+  "8e6779c0": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: OPLEC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "8f0a9c20": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "patworks.featureSelection.SRSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "8fa184d6": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): OPLEC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
   },
   "907aaed6": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3261,11 +3256,6 @@
    "id": null,
    "message": "DirectOrthogonalization is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
-  "9cc58e7b": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): EISC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
-  },
   "9ddfb67a": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3275,11 +3265,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "DirectOrthogonalization is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
-  },
-  "9e639057": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r1, r4, r5, … 12 rows): OPLEC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
   },
   "9ec566b5": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3461,15 +3446,15 @@
    "id": null,
    "message": "Training rows of fold 1 of 3 (without r0, r3, r6, … 12 rows): NumComponents must be between 1 and min(samples, features) = 1. (patworks:regression:TooManyComponents)"
   },
-  "b199a250": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r1, r4, r5, … 12 rows): EISC learns from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
-  },
   "b24a99ae": {
    "code": "INVALID_STEP",
    "id": null,
    "message": "OPLEC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
+  },
+  "b27a2207": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: EISC learns from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "b35c1c4c": {
    "code": "NON_FINITE_OUTPUT",
@@ -3581,20 +3566,10 @@
    "id": "patworks:modelSelection:FeatureIdentity",
    "message": "CovSelSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
   },
-  "bf0363d2": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r1, r4, r5, … 12 rows): EISC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
-  },
   "bf0ea790": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OSC is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
-  },
-  "bf36a335": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r1, r4, r5, … 12 rows): OPLEC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
   },
   "c12560c5": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3711,6 +3686,11 @@
    "id": null,
    "message": "EPO is not available in plsdaPathSearch: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
+  "cdb4877e": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: OPLEC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "cdc6dccd": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -3751,6 +3731,11 @@
    "id": null,
    "message": "fitSteps takes steps that do not need reference values; CovSelSelector does (or needs the extras module's chain): use a pipeline."
   },
+  "d40a967c": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: EISC learns from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "d4ed45a9": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3775,11 +3760,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "d6a2d68d": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): EISC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
   },
   "d756cb47": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3861,6 +3841,11 @@
    "id": null,
    "message": "GroupCenter in mode \"within\" is not available before the LocallyWeightedPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' groups through their steps (a port limitation; PATworks' Pipeline takes it before any model). GroupCenter in mode \"centroid\" runs in this pipeline. Otherwise fit pw.groupCenter() on its own and transform the data first."
   },
+  "de5ad763": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: EISC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "de80c692": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -3870,6 +3855,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "patworks.preprocessing.OSC is not available in plsda(): it learns its directions from a numeric response, and a plsda() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
+  },
+  "dfc93465": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: EISC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "dfececb4": {
    "code": "INVALID_STEP",
@@ -3985,11 +3975,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "SPASelector is not available in plsdaPathSearch, where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
-  },
-  "e8433636": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): OPLEC learns from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
   },
   "e8f0517e": {
    "code": "INVALID_OPTION",
@@ -4165,11 +4150,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "EPO is not available in batchMonitor(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
-  "f9489d55": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "Training rows of fold 1 of 3 (without r1, r4, r5, … 12 rows): OPLEC learns from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
   },
   "f94b8251": {
    "code": "INVALID_ESTIMATOR",

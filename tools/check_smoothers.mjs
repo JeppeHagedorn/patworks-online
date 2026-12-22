@@ -474,7 +474,40 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
       );
     }
   }
+  // Wave 10: refused where the pipeline is written, before every classifier, and by plsdaPathSearch for every
+  // candidate. crossValidate and plsdaPathSearch used to fit them on the numeric references and return a score.
+  const classifiers = { plsda: () => pw.plsda({ components: 2 }), simca: () => pw.simca({ components: 2 }), knn: () => pw.knn({ neighbors: 3 }), discriminantAnalysis: () => pw.discriminantAnalysis({ regularization: 0.5 }) };
+  const learners = { EISC: pw.eisc(), OPLEC: pw.oplec(), "eisc by hand": { op: "patworks.preprocessing.eisc" }, "EISC without a spectrum": { op: "EISC", ConstituentSpectra: [] } };
+  const labelled = (r) => r.error?.code === "INVALID_STEP" && /^(EISC|OPLEC) learns from a numeric response, and a \w+\(\) pipeline is fitted on class labels/.test(r.error.message);
+  const saw = (r) => (r.error ? `${r.error.code}: ${r.error.message}` : "ran");
+  for (const [name, learner] of Object.entries(learners)) {
+    for (const [op, model] of Object.entries(classifiers)) {
+      const built = await outcome(async () => pw.pipeline(pw.snv(), learner, model()));
+      check(`${name} before ${op}(): pipeline() refuses it (INVALID_STEP)`, labelled(built), saw(built));
+    }
+    const cv = await outcome(() => pw.crossValidate({ steps: [learner, pw.plsda({ components: 2 })] }, classed, { folds: 5 }));
+    check(`${name} before plsda() as plain steps: crossValidate refuses it`, labelled(cv), saw(cv));
+    for (const [how, candidates, options] of [
+      ["the only candidate, refit: false", [[learner]], { folds: 5, refit: false }],
+      ["the second candidate", [[pw.snv()], [learner]], { folds: 5 }],
+      ["splits", [[], [pw.snv(), learner]], { splits: await pw.makeSplits(cal.rows, { method: "kfold", numFolds: 5, seed: 1 }), refit: false }],
+    ]) {
+      const search = await outcome(() => pw.plsdaPathSearch(candidates, [1, 2], classed, options));
+      check(`${name} in plsdaPathSearch (${how}): refused, never scored`, labelled(search), saw(search));
+    }
+  }
   const constituents = Array.from({ length: 926 }, (_, j) => Math.exp(-(((j - 400) / 60) ** 2)));
+  // What a classifier may take never sees the numeric references: other references, or none, give the same labels and scores.
+  const given = () => pw.eisc({ constituentSpectra: [constituents] });
+  const other = new pw.Dataset({ ...classed, y: Float64Array.from(classed.y, (_, i) => classed.y[(7 * i + 3) % cal.rows]) });
+  const noReference = new pw.Dataset({ ...classed, y: new Float64Array(cal.rows).fill(NaN) });
+  const seen = [];
+  for (const d of [classed, other, noReference]) {
+    const cv = await outcome(() => pw.crossValidate(pw.pipeline(given(), pw.plsda({ components: 2 })), d, { folds: 5 }));
+    const search = await outcome(() => pw.plsdaPathSearch([[pw.snipBaseline()], [given()]], [1, 2], d, { folds: 5, refit: false }));
+    seen.push(cv.error?.message ?? search.error?.message ?? JSON.stringify([cv.value.outOfFold, search.value.results.map((r) => r.pooledScore)]));
+  }
+  check("EISC given constituentSpectra before plsda(): crossValidate and plsdaPathSearch give the same with shuffled references and with none", seen[0].startsWith("[[[") && seen.every((s) => s === seen[0]), seen.map((s) => s.slice(0, 120)).join(" | "));
   const daGiven = await outcome(() => pw.pipeline(pw.eisc({ constituentSpectra: [constituents] }), pw.plsda({ components: 2 })).fit(classed));
   check("a plsda() pipeline with EISC given constituentSpectra (no response needed) fits", !!daGiven.value, daGiven.error?.message);
   daGiven.value?.dispose();

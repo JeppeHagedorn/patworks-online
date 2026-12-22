@@ -380,17 +380,6 @@ const wrong = [];
 const unfit = [];
 const leaking = [];
 
-/** Faults this check found, listed until they are fixed: a frozen selection before cls() and pacls(), and EISC and OPLEC fitted on the numeric references of a PLS-DA. */
-const KNOWN_FAULTS = {
-  leaking: [...["VIPSelector", "SRSelector"].flatMap((s) => [`${s} before cls, cv`, `${s} before pacls, cv`]), "vipselector, threshold: 0.5, featureScores: … before cls, cv", "patworks.featureSelection.SRSelector, threshold: 0.0001, center: true, coef: … before cls, cv"],
-  unfit: [
-    ...["cv", "splits", "plsdaPathSearch(refit: false)", "plsdaPathSearch(second candidate)"].map((r) => `EISC before plsda, ${r}`),
-    ...["splits", "plsdaPathSearch(second candidate)"].map((r) => `OPLEC before plsda, ${r}`),
-    ...["eisc", "patworks.preprocessing.EISC", "EISC, constituentSpectra: []"].flatMap((s) => [`${s} before plsda, cv`, `${s} before plsda, plsdaPathSearch`]),
-    "oplec before plsda, plsdaPathSearch",
-  ],
-};
-
 const everyRoute = async (section, step, model, d) => {
   const make = () => template(step, model);
   const ran = {};
@@ -458,14 +447,8 @@ console.log(`  ${tokens.length} cells: ${tokens.length - refused} run, ${refused
 
 check(`crossValidate is the manual refit of every fold: bit for bit in ${agree.bits} cells, to 1e-12 in ${agree.near} (pls({ algorithm })), both refuse in ${agree.refused}`, !wrong.length, `${wrong.length}: ${wrong.slice(0, 20).join("\n         ")}`);
 check(`${REPRESENTATIVES.length ** 2} pairs of steps before pls(): bit for bit in ${pairs.bits}, both refuse in ${pairs.refused}`, !wrongPairs.length, `${wrongPairs.length}: ${wrongPairs.slice(0, 20).join("\n         ")}`);
-const except = (found, known) => [...found.filter((f) => !known.includes(f)), ...known.filter((k) => !found.includes(k)).map((k) => `${k} (listed as known, but it does not happen)`)];
-for (const [what, found, known] of [
-  ["no route scores a pipeline that fit() refuses", unfit, KNOWN_FAULTS.unfit],
-  ["no route that refits runs VIPSelector or SRSelector, which hold a fitted model", leaking, KNOWN_FAULTS.leaking],
-]) {
-  const extra = except(found, known);
-  check(`${what}${known.length ? `, except ${known.length} known faults` : ""}`, !extra.length, extra.slice(0, 20).join("\n         "));
-}
+check("no route scores a pipeline that fit() refuses", !unfit.length, `${unfit.length}: ${unfit.slice(0, 20).join("\n         ")}`);
+check("no route that refits runs VIPSelector or SRSelector, which hold a fitted model", !leaking.length, `${leaking.length}: ${leaking.slice(0, 20).join("\n         ")}`);
 
 // ------------------------------------------------------------ 3. the same as before
 
