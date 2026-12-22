@@ -438,11 +438,23 @@ pub fn kernel_pls_sample_diagnostics(
 // ------------------------------------------------------------------ diagnostics(X, Y) and score
 
 /// predictionMetrics of one response: `[RMSE, MAE, Bias, SEP, Syx, R2,
-/// Slope, Intercept, NumSamples]`.
+/// Slope, Intercept, ReferenceSD, RPD, NumSamples]`.
 #[wasm_bindgen(js_name = predictionMetrics)]
 pub fn prediction_metrics(truth: &[f64], prediction: &[f64]) -> Result<Vec<f64>, JsError> {
     let m = core::model_completions::prediction_metrics(truth, prediction).map_err(js_error)?;
-    Ok(vec![m.rmse, m.mae, m.bias, m.sep, m.syx, m.r2, m.slope, m.intercept, m.num_samples as f64])
+    Ok(vec![
+        m.rmse,
+        m.mae,
+        m.bias,
+        m.sep,
+        m.syx,
+        m.r2,
+        m.slope,
+        m.intercept,
+        m.reference_sd,
+        m.rpd,
+        m.num_samples as f64,
+    ])
 }
 
 /// R² `score`; `weights` empty for none; `pls` true for PLS.score's rules.

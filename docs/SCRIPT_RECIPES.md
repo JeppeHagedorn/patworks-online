@@ -63,6 +63,37 @@ const ks = async (solver) => (await pw.selectSamples(cal, { count: 10, on: "scor
 print(`KS on scores, auto: ${await ks("auto")}\nKS on scores, full: ${await ks("full")}`);
 ```
 
+## RPD: calibration, cross-validation and test
+
+RPD is the SD of the references over the RMSE of the same rows, so each stage has its own SD. The second table converts the test values to other units and adds an offset: RPD does not move.
+
+<!-- expect: RPDP 3\.1610 = SD 2\.5040 / RMSEP 0\.7922 -->
+<!-- expect: SD/SEP 3\.0810 -->
+<!-- expect: rescaled 1e-170: RPD 3\.1610 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+const fitted = await template.fit(cal);
+const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+
+const { summary } = await pw.summarizeWorkflow(fitted, cal, { crossValidation: cv, test });
+const { calibration, crossValidation, externalTest } = summary.performance;
+table([calibration, crossValidation, externalTest].map((s) => ({ stage: s.rpdLabel, rows: s.numSamples, SD: s.referenceSD.toFixed(4), RMSE: s.rmse.toFixed(4), RPD: s.rpd.toFixed(4) })));
+
+const pred = await fitted.predict(test);
+const d = await pw.rpd(test, pred);
+print(`RPDP ${d.value.toFixed(4)} = SD ${d.referenceSD[0].toFixed(4)} / RMSEP ${d.predictionError[0].toFixed(4)}`);
+print(`SD/SEP ${(await pw.rpd(test, pred, { denominator: "sep" })).value.toFixed(4)} (bias removed)`);
+
+const y = Array.from(test.y), p = Array.from(pred.values);
+for (const [name, f] of [["rescaled 1e-170", (v) => v * 1e-170], ["offset 1e6", (v) => v + 1e6]]) {
+  print(`${name}: RPD ${(await pw.rpd(y.map(f), p.map(f))).value.toFixed(4)}`);
+}
+```
+
 ## Validation statistics, PCR, MLR and sample selection
 
 `evaluate` and `regressionStatistics` reproduce Appendix A2: RMSEP 0.7921665930, bias +0.0042708778, R² 0.8946486220. Then:

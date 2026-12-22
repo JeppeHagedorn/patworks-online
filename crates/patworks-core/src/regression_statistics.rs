@@ -12,6 +12,11 @@
 //! - R² is 1 - SSE/SST about the mean of the reference. Unlike
 //!   [`crate::metrics::evaluate`], a constant reference gives NaN R² (and NaN
 //!   slope, intercept and Syx), not 1 or 0;
+//! - RPD is the sample SD of the references over the RMSE of the same pairs
+//!   (SD/RMSE); `reference_sd` is that SD (n - 1);
+//! - the values come from [`crate::agreement`], formed about a local origin
+//!   in a binary-rescaled frame per response, so they depend neither on the
+//!   units nor on a large common offset;
 //! - a pair with NaN in either value is skipped and counted in
 //!   `missing_pairs`; SEP needs two pairs and Syx three;
 //! - bootstrap intervals resample whole batches with replacement within each
@@ -19,21 +24,26 @@
 //!   same seed gives the same intervals as PATworks; limits are NumPy-style
 //!   linear percentiles of the finite replicate values.
 
+use crate::agreement::{centred_deviations, moments, pooled_squares, Parts};
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
 use crate::mt19937::Mt19937;
 use crate::outliers::linear_percentile;
 
-/// Most bootstrap values kept at once (replicates x responses x 8 metrics):
+/// Most bootstrap values kept at once (replicates x responses x 9 metrics):
 /// 2^24 doubles, 128 MiB. PATworks keeps every replicate too (to take
 /// percentiles); a larger request is refused
 /// (`patworks:metrics:BootstrapSize`) rather than exhausting the
 /// WebAssembly memory, which a browser cannot give back.
 pub const MAX_BOOTSTRAP_VALUES: usize = 1 << 24;
 
-/// Column names of the metric tables, in PATworks' order.
-pub const METRIC_NAMES: [&str; 8] = [
+/// The metrics with intervals: the columns of [`METRIC_NAMES`].
+pub const NUM_METRICS: usize = 9;
+
+/// Column names of the metric tables, in PATworks' order. RPD is reference
+/// SD / RMSE.
+pub const METRIC_NAMES: [&str; NUM_METRICS] = [
     "RMSE",
     "MAE",
     "Bias",
@@ -42,10 +52,11 @@ pub const METRIC_NAMES: [&str; 8] = [
     "R2",
     "Slope",
     "Intercept",
+    "RPD",
 ];
 
 /// The same names as JSON keys (camelCase, as the JavaScript API).
-pub const METRIC_KEYS: [&str; 8] = [
+pub const METRIC_KEYS: [&str; NUM_METRICS] = [
     "rmse",
     "mae",
     "bias",
@@ -54,6 +65,7 @@ pub const METRIC_KEYS: [&str; 8] = [
     "r2",
     "slope",
     "intercept",
+    "rpd",
 ];
 
 /// Options of `regressionStatistics`. Labels are one string per row (per
@@ -101,8 +113,11 @@ pub struct MetricRow {
     /// Pairs with both values present.
     pub n: usize,
     pub missing_pairs: usize,
-    /// RMSE, MAE, Bias, SEP, Syx, R2, Slope, Intercept ([`METRIC_NAMES`]).
-    pub values: [f64; 8],
+    /// RMSE, MAE, Bias, SEP, Syx, R2, Slope, Intercept, RPD
+    /// ([`METRIC_NAMES`]).
+    pub values: [f64; NUM_METRICS],
+    /// Sample SD of the references (n - 1).
+    pub reference_sd: f64,
     /// Batches with at least one pair (in `summary`, with batches only).
     pub num_batches: Option<usize>,
 }
@@ -260,49 +275,63 @@ fn sum(x: impl IntoIterator<Item = f64>) -> f64 {
     x.into_iter().fold(0.0, |s, v| s + v)
 }
 
-/// `measures` of `regressionStatistics.m` for one response: the values of
-/// [`METRIC_NAMES`] and the number of complete pairs.
-pub fn measures(y: &[f64], p: &[f64]) -> ([f64; 8], usize) {
-    let pairs: Vec<(f64, f64)> = y
-        .iter()
-        .zip(p)
-        .filter(|(y, p)| !y.is_nan() && !p.is_nan())
-        .map(|(y, p)| (*y, *p))
-        .collect();
-    let count = pairs.len();
-    let c = count as f64;
-    let e: Vec<f64> = pairs.iter().map(|(y, p)| p - y).collect();
-    let bias = sum(e.iter().copied()) / c;
-    let sep = if count < 2 {
-        f64::NAN
+/// `measures` of `regressionStatistics.m` for one response.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measures {
+    /// The values of [`METRIC_NAMES`].
+    pub values: [f64; NUM_METRICS],
+    /// Complete pairs.
+    pub count: usize,
+    pub reference_sd: f64,
+}
+
+pub fn measures(y: &[f64], p: &[f64]) -> Measures {
+    let missing = |(y, p): (&f64, &f64)| y.is_nan() || p.is_nan();
+    let m = if y.iter().zip(p).any(missing) {
+        let (y, p): (Vec<f64>, Vec<f64>) = y
+            .iter()
+            .zip(p)
+            .filter(|&pair| !missing(pair))
+            .map(|(y, p)| (*y, *p))
+            .unzip();
+        moments(&y, &p, None, Parts::ALL)
     } else {
-        (sum(e.iter().map(|v| (v - bias) * (v - bias))) / (c - 1.0)).sqrt()
+        moments(y, p, None, Parts::ALL)
     };
-    let mu_y = sum(pairs.iter().map(|(y, _)| *y)) / c;
-    let mu_p = sum(pairs.iter().map(|(_, p)| *p)) / c;
-    let constant = count > 0 && pairs.iter().all(|(y, _)| *y == pairs[0].0);
-    let sum_y2 = if constant || count < 2 {
-        f64::NAN
+    // Constant references have no identifiable regression slope or R²; the
+    // SDs are NaN already where no degrees of freedom are left.
+    let fitted = |v: f64| {
+        if m.constant || m.count < 2 {
+            f64::NAN
+        } else {
+            v
+        }
+    };
+    let slope = fitted(m.slope);
+    let syx = if slope.is_finite() {
+        m.line_sd
     } else {
-        sum(pairs.iter().map(|(y, _)| (y - mu_y) * (y - mu_y)))
-    };
-    let slope = sum(pairs.iter().map(|(y, p)| (y - mu_y) * (p - mu_p))) / sum_y2;
-    let intercept = mu_p - slope * mu_y;
-    let syx = if count < 3 || !slope.is_finite() {
         f64::NAN
-    } else {
-        let fit = |(y, p): &(f64, f64)| p - (intercept + slope * y);
-        (sum(pairs.iter().map(|q| fit(q) * fit(q))) / (c - 2.0)).sqrt()
     };
-    let sse = sum(e.iter().map(|v| v * v));
-    let r2 = 1.0 - sse / sum_y2;
-    let rmse = (sse / c).sqrt();
-    let mae = sum(e.iter().map(|v| v.abs())) / c;
-    ([rmse, mae, bias, sep, syx, r2, slope, intercept], count)
+    Measures {
+        values: [
+            m.rms,
+            m.mae,
+            m.bias,
+            m.error_sd,
+            syx,
+            fitted(m.r2),
+            slope,
+            fitted(m.intercept),
+            m.rpd,
+        ],
+        count: m.count,
+        reference_sd: m.reference_sd,
+    }
 }
 
 /// `measures` on the rows `rows` of every response.
-fn measures_rows(y: &Mat, p: &Mat, rows: &[usize]) -> Vec<([f64; 8], usize)> {
+fn measures_rows(y: &Mat, p: &Mat, rows: &[usize]) -> Vec<Measures> {
     (0..y.cols)
         .map(|j| {
             let yj: Vec<f64> = rows.iter().map(|&i| y.get(i, j)).collect();
@@ -317,18 +346,19 @@ fn metric_rows(
     batch: Option<&str>,
     names: &[String],
     total: usize,
-    measured: &[([f64; 8], usize)],
+    measured: &[Measures],
 ) -> Vec<MetricRow> {
     names
         .iter()
         .zip(measured)
-        .map(|(name, (values, count))| MetricRow {
+        .map(|(name, m)| MetricRow {
             cohort: cohort.to_string(),
             batch: batch.map(str::to_string),
             response: name.clone(),
-            n: *count,
-            missing_pairs: total - count,
-            values: *values,
+            n: m.count,
+            missing_pairs: total - m.count,
+            values: m.values,
+            reference_sd: m.reference_sd,
             num_batches: None,
         })
         .collect()
@@ -404,14 +434,16 @@ pub fn regression_statistics(
     }
 
     // Counted in u64: usize is 32 bits in WebAssembly.
-    let kept = (boots as u64).saturating_mul(r as u64).saturating_mul(8);
+    let kept = (boots as u64)
+        .saturating_mul(r as u64)
+        .saturating_mul(NUM_METRICS as u64);
     if boots > 0 && kept > MAX_BOOTSTRAP_VALUES as u64 {
         return Err(Error::new(
             "patworks:metrics:BootstrapSize",
             format!(
                 "{boots} bootstrap replicates of {r} response(s) would keep {kept} values; at most {} fit (about {} replicates).",
                 MAX_BOOTSTRAP_VALUES,
-                MAX_BOOTSTRAP_VALUES / (8 * r)
+                MAX_BOOTSTRAP_VALUES / (NUM_METRICS * r)
             ),
         ));
     }
@@ -436,8 +468,8 @@ pub fn regression_statistics(
             let mut represented = vec![0usize; r];
             for (b, idx) in batch_rows.iter().enumerate() {
                 let measured = measures_rows(observed, predicted, idx);
-                for (j, (_, count)) in measured.iter().enumerate() {
-                    represented[j] += usize::from(*count > 0);
+                for (j, m) in measured.iter().enumerate() {
+                    represented[j] += usize::from(m.count > 0);
                 }
                 by_batch.extend(metric_rows(
                     cohort,
@@ -503,7 +535,7 @@ fn cluster_intervals(
     p: &Mat,
     batch_rows: &[Vec<usize>],
     represented: &[usize],
-    point: &[([f64; 8], usize)],
+    point: &[Measures],
     cohort: &str,
     names: &[String],
     stream: &mut Mt19937,
@@ -518,7 +550,7 @@ fn cluster_intervals(
     let mut draws: Vec<f64> = Vec::new();
     let sampled = nb >= 2 && represented.iter().any(|&c| c >= 2);
     if sampled {
-        let size = 8 * r * replicates;
+        let size = NUM_METRICS * r * replicates;
         draws.try_reserve_exact(size).map_err(|_| {
             Error::new(
                 "patworks:metrics:BootstrapSize",
@@ -531,18 +563,18 @@ fn cluster_intervals(
                 .map(|_| stream.randi(nb) - 1)
                 .flat_map(|b| batch_rows[b].iter().copied())
                 .collect();
-            for (response, (values, _)) in measures_rows(y, p, &indices).iter().enumerate() {
-                for (metric, v) in values.iter().enumerate() {
+            for (response, m) in measures_rows(y, p, &indices).iter().enumerate() {
+                for (metric, v) in m.values.iter().enumerate() {
                     draws[(metric * r + response) * replicates + rep] = *v;
                 }
             }
         }
     }
     let tail = (1.0 - confidence) / 2.0;
-    let mut rows = Vec::with_capacity(8 * r);
-    for metric in 0..8 {
+    let mut rows = Vec::with_capacity(NUM_METRICS * r);
+    for metric in 0..NUM_METRICS {
         for response in 0..r {
-            let estimate = point[response].0[metric];
+            let estimate = point[response].values[metric];
             let (mut lower, mut upper, mut valid) = (f64::NAN, f64::NAN, 0);
             if represented[response] >= 2 && estimate.is_finite() {
                 let start = (metric * r + response) * replicates;
@@ -647,7 +679,7 @@ fn specimen_statistics(
     let keys: Vec<String> = ids.iter().map(|(c, _)| c.to_string()).collect();
     let (cohort_first, cohort_of) = unique_stable(&keys);
     for (c, selected) in members(&cohort_of, cohort_first.len()).iter().enumerate() {
-        let measured: Vec<([f64; 8], usize)> = (0..r)
+        let measured: Vec<Measures> = (0..r)
             .map(|j| {
                 let yj: Vec<f64> = selected.iter().map(|&i| reference[i][j]).collect();
                 let pj: Vec<f64> = selected.iter().map(|&i| prediction[i][j]).collect();
@@ -676,18 +708,20 @@ fn specimen_statistics(
     let (design, unit) = unique_stable(&keys);
     let scans = members(&unit, design.len());
     let mut n_scans = vec![vec![0usize; r]; design.len()];
-    let mut sum_squares = vec![vec![0.0f64; r]; design.len()];
+    // Deviations of each scan from its cell's mean (NaN: not a valid scan).
+    let mut deviations = vec![f64::NAN; y.rows * r];
     for (i, rows) in scans.iter().enumerate() {
         for j in 0..r {
-            let estimates: Vec<f64> = rows
+            let valid: Vec<usize> = rows
                 .iter()
-                .filter(|&&k| !y.get(k, j).is_nan())
-                .map(|&k| p.get(k, j))
-                .filter(|v| !v.is_nan())
+                .copied()
+                .filter(|&k| !y.get(k, j).is_nan() && !p.get(k, j).is_nan())
                 .collect();
-            n_scans[i][j] = estimates.len();
-            let mean = sum(estimates.iter().copied()) / estimates.len() as f64;
-            sum_squares[i][j] = sum(estimates.iter().map(|v| (v - mean) * (v - mean)));
+            n_scans[i][j] = valid.len();
+            let estimates: Vec<f64> = valid.iter().map(|&k| p.get(k, j)).collect();
+            for (&k, d) in valid.iter().zip(centred_deviations(&estimates)) {
+                deviations[k * r + j] = d;
+            }
         }
     }
     let keys: Vec<String> = design
@@ -701,7 +735,14 @@ fn specimen_statistics(
         for j in 0..r {
             let counts: Vec<usize> = selected.iter().map(|&i| n_scans[i][j]).collect();
             let df: usize = counts.iter().map(|c| c.saturating_sub(1)).sum();
-            let ss = sum(selected.iter().map(|&i| sum_squares[i][j]));
+            // Pooled after a binary rescale: the SD stays finite where the
+            // sum of squares itself would not.
+            let pooled: Vec<f64> = selected
+                .iter()
+                .flat_map(|&i| scans[i].iter().map(|&k| deviations[k * r + j]))
+                .filter(|d| !d.is_nan())
+                .collect();
+            let (ss, sd) = pooled_squares(&pooled, df as f64);
             out.repeatability.push(RepeatabilityRow {
                 cohort: cohorts[strata[s]].clone(),
                 condition: conditions[strata[s]].clone(),
@@ -710,11 +751,7 @@ fn specimen_statistics(
                 replicated_sets: counts.iter().filter(|&&c| c > 1).count(),
                 degrees_of_freedom: df,
                 within_sum_squares: ss,
-                pooled_sd: if df > 0 {
-                    (ss / df as f64).sqrt()
-                } else {
-                    f64::NAN
-                },
+                pooled_sd: if df > 0 { sd } else { f64::NAN },
             });
         }
     }
@@ -746,6 +783,7 @@ fn metric_row_json(row: &MetricRow) -> Value {
     for (key, value) in METRIC_KEYS.iter().zip(row.values) {
         members.push((key.to_string(), number(value)));
     }
+    members.push(("referenceSD".into(), number(row.reference_sd)));
     if let Some(b) = row.num_batches {
         members.push(("numBatches".into(), count(b)));
     }
@@ -990,14 +1028,14 @@ mod tests {
         let e = regression_statistics(&y, &p, &boot(1_000_000_000)).unwrap_err();
         assert_eq!(e.id, "patworks:metrics:BootstrapSize");
         assert!(
-            e.message.contains("would keep 8000000000 values"),
+            e.message.contains("would keep 9000000000 values"),
             "{}",
             e.message
         );
-        let largest = MAX_BOOTSTRAP_VALUES / 8;
+        let largest = MAX_BOOTSTRAP_VALUES / NUM_METRICS;
         assert!(regression_statistics(&y, &p, &boot(largest + 1)).is_err());
         let s = regression_statistics(&y, &p, &boot(2000)).unwrap();
-        assert_eq!(s.intervals.len(), 8);
+        assert_eq!(s.intervals.len(), 9);
     }
 
     #[test]

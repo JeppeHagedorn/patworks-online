@@ -29,6 +29,7 @@
 //! Not ported: several responses, algorithm 2, SIMPLS, single precision and
 //! missing-value handling.
 
+use crate::agreement;
 use crate::error::{Error, Result};
 use crate::matrix::{dot, norm, Mat};
 
@@ -100,6 +101,26 @@ impl Pls {
                 "MATLAB:validators:mustBeFinite",
                 "Spectra and responses must be finite (no NaN or Inf).",
             ));
+        }
+        // MATLAB's norm(X'y) neither overflows nor underflows; the plain one
+        // below would for responses beyond about 1e±154. Unscaled PLS is
+        // linear in y, so there it is fitted to y times an exact power of two.
+        let k = agreement::exponent(agreement::max_abs(y));
+        if !scale && k.abs() > 256 {
+            let down = agreement::Factor::new(-k);
+            let y: Vec<f64> = y.iter().map(|v| down.of(*v)).collect();
+            let mut model = Self::fit(x, &y, num_components, scale)?;
+            let up = agreement::Factor::new(k);
+            let restored = [&mut model.y_mean, &mut model.intercept];
+            for v in restored
+                .into_iter()
+                .chain(&mut model.y_loadings)
+                .chain(&mut model.component_coefficients.data)
+                .chain(&mut model.coef)
+            {
+                *v = up.of(*v);
+            }
+            return Ok(model);
         }
         let count = num_components;
         let eps = f64::EPSILON;
@@ -578,5 +599,30 @@ mod tests {
             model.predict(&narrow).unwrap_err().id,
             "patworks:estimator:FeatureMismatch"
         );
+    }
+
+    #[test]
+    fn extreme_response_units_scale_the_fit_exactly() {
+        let x = Mat::new(
+            6,
+            3,
+            (0..18).map(|i| (f64::from(i) * 1.7).sin() + 0.1 * f64::from(i % 5)).collect(),
+        )
+        .unwrap();
+        let y: Vec<f64> = (0..6).map(|i| 3.0 + (f64::from(i) * 0.9).cos()).collect();
+        let base = Pls::fit(&x, &y, 2, false).unwrap();
+        for k in [-565, -200, 200, 531] {
+            let s = 2f64.powi(k);
+            let scaled: Vec<f64> = y.iter().map(|v| v * s).collect();
+            let model = Pls::fit(&x, &scaled, 2, false).unwrap();
+            assert_eq!(model.max_stable_components, 2);
+            assert_eq!(model.x_scores.data, base.x_scores.data);
+            for (a, b) in model.coef.iter().zip(&base.coef) {
+                assert_eq!(*a, b * s);
+            }
+            for (a, b) in model.predict(&x).unwrap().iter().zip(base.predict(&x).unwrap()) {
+                assert_eq!(*a, b * s);
+            }
+        }
     }
 }
