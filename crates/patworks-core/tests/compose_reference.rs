@@ -1,0 +1,515 @@
+//! Chains with computed features (PCA, SpectralBandFeatures,
+//! ColumnTransformer, FeatureUnion) on beer.
+//!
+//! - `compose_reference.json` (tools/make_compose_reference.py, NumPy):
+//!   every held-out prediction, RMSEC and RMSECV, to 1e-11 relative;
+//! - the parts fitted by hand in every fold: no difference;
+//! - equalities: PCA(k) then MLR is PCR(k); a union of one branch is its
+//!   chain; passing everything on is no step; X beside itself predicts as X;
+//! - no leak: altering one held-out row moves no other row of its fold, for
+//!   each kind of step in a branch, and does when the composite is fitted
+//!   before the split;
+//! - what is refused, or fitted on the right columns, behind a composite.
+
+mod common;
+
+use common::{chain, chain_with, flat, load, load_beer, matrix, max_abs_diff};
+use patworks_core::cv::{CvModel, CvResult};
+use patworks_core::linear::RegressionOptions;
+use patworks_core::pls2::Pls2Options;
+use patworks_core::screening::Screen;
+use patworks_core::supervised_pipeline::{cross_validate_chain, Chain};
+use patworks_core::{Mat, Pls};
+
+const PLS: CvModel = CvModel::Pls { scale: false };
+
+struct Beer {
+    x: Mat,
+    y: Vec<f64>,
+    axis: Vec<f64>,
+    folds: Vec<usize>,
+}
+
+fn beer() -> Beer {
+    let b = load_beer();
+    let x = matrix(&b["calibration"]["X"]);
+    Beer {
+        y: flat(&b["calibration"]["y"]),
+        axis: flat(&b["axis"]),
+        folds: (0..x.rows).map(|i| i % 5).collect(),
+        x,
+    }
+}
+
+impl Beer {
+    fn cv_of(&self, c: &Chain, model: &CvModel, count: usize) -> patworks_core::Result<CvResult> {
+        cross_validate_chain(
+            &self.x,
+            &self.y,
+            Some(&self.axis),
+            c,
+            &self.folds,
+            model,
+            count,
+        )
+    }
+    fn cv(&self, steps: &str, count: usize) -> CvResult {
+        self.cv_of(&chain(steps), &PLS, count)
+            .unwrap_or_else(|e| panic!("{steps}: {e:?}"))
+    }
+}
+
+fn columns(x: &Mat, columns: &[usize]) -> Mat {
+    let data = (0..x.rows)
+        .flat_map(|i| columns.iter().map(move |&j| x.get(i, j)))
+        .collect();
+    Mat::new(x.rows, columns.len(), data).unwrap()
+}
+
+fn beside(a: &Mat, b: &Mat) -> Mat {
+    let data = (0..a.rows)
+        .flat_map(|i| [a.row(i), b.row(i)].concat())
+        .collect();
+    Mat::new(a.rows, a.cols + b.cols, data).unwrap()
+}
+
+fn relative(a: &[f64], b: &[f64]) -> f64 {
+    let scale = b.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    max_abs_diff(a, b) / scale
+}
+
+fn json(list: &[usize]) -> String {
+    format!("{list:?}")
+}
+
+const SAVGOL: &str = r#"{"step":"SavGol","Window":11,"PolyOrder":2,"Derivative":1}"#;
+
+#[test]
+fn cross_validations_match_numpy() {
+    let b = beer();
+    for case in load("compose_reference.json")["cases"].as_array().unwrap() {
+        let count = case["components"].as_u64().unwrap() as usize;
+        let steps = case["steps"].to_string();
+        let r = b.cv(&steps, count);
+        let worst = [
+            (&r.out_of_fold_predictions.data, "outOfFold"),
+            (&r.rmsec, "rmsec"),
+            (&r.rmsecv, "rmsecv"),
+        ]
+        .map(|(got, key)| relative(got, &flat(&case[key])));
+        println!("{}: {worst:?}", case["name"]);
+        assert!(
+            worst.iter().all(|w| *w <= 1e-11),
+            "{}: {worst:?}",
+            case["name"]
+        );
+        let (fitted, z) = chain(&steps)
+            .fit_transform(&b.x, &b.y, Some(&b.axis))
+            .unwrap();
+        assert_eq!(z.cols as u64, case["width"].as_u64().unwrap());
+        assert_eq!(fitted.layout.width, z.cols);
+        assert_eq!(fitted.layout.feature_names().len(), z.cols);
+        assert!(chain(&steps).widest_output(b.x.cols) >= z.cols);
+    }
+}
+
+/// Branches with a selector and a response filter, and a selector behind.
+#[test]
+fn every_fold_is_the_parts_fitted_by_hand() {
+    let b = beer();
+    let (low, high): (Vec<usize>, Vec<usize>) = ((0..300).collect(), (300..926).rev().collect());
+    let first = r#"[{"step":"SNV"},{"step":"CovSelSelector","TopK":12}]"#;
+    let second =
+        r#"[{"step":"MSC"},{"step":"OSC","NumComponents":1},{"step":"PCA","NumComponents":6}]"#;
+    let last = r#"[{"step":"StandardScaler"},{"step":"CovSelSelector","TopK":9}]"#;
+    let steps = format!(
+        r#"[{{"step":"ColumnTransformer","Branches":[
+            {{"name":"low","steps":{first},"columns":{}}},
+            {{"name":"high","steps":{second},"columns":{}}}]}},{}]"#,
+        json(&low),
+        json(&high),
+        &last[1..last.len() - 1]
+    );
+    let count = 4;
+    let r = b.cv(&steps, count);
+    let mut oof = Mat::zeros(count, b.x.rows);
+    for f in 0..5 {
+        let (test, train): (Vec<usize>, Vec<usize>) = (0..b.x.rows).partition(|i| b.folds[*i] == f);
+        let (xa, xb) = (b.x.select_rows(&train), b.x.select_rows(&test));
+        let ya: Vec<f64> = train.iter().map(|&i| b.y[i]).collect();
+        let part = |steps: &str, a: &Mat, t: &Mat| {
+            let (fitted, z) = chain(steps).fit_transform(a, &ya, None).unwrap();
+            (z, fitted.transform(t).unwrap())
+        };
+        let (la, lb) = part(first, &columns(&xa, &low), &columns(&xb, &low));
+        let (ha, hb) = part(second, &columns(&xa, &high), &columns(&xb, &high));
+        let (za, zb) = part(last, &beside(&la, &ha), &beside(&lb, &hb));
+        for a in 1..=count {
+            let model = Pls::fit(&za, &ya, a, false).unwrap();
+            for (p, &i) in model.predict(&zb).unwrap().iter().zip(&test) {
+                oof.data[(a - 1) * b.x.rows + i] = *p;
+            }
+        }
+    }
+    let worst = max_abs_diff(&r.out_of_fold_predictions.data, &oof.data);
+    println!("by hand: {worst:e}");
+    assert_eq!(worst, 0.0);
+
+    let (fitted, _) = chain(&steps).fit_transform(&b.x, &b.y, None).unwrap();
+    let selectors: Vec<_> = fitted
+        .selectors
+        .iter()
+        .map(|s| {
+            (
+                s.branch.as_deref(),
+                s.input_columns.len(),
+                s.input_names.as_ref().map(Vec::len),
+            )
+        })
+        .collect();
+    assert_eq!(selectors, [(Some("low"), 300, None), (None, 0, Some(18))]);
+    assert_eq!(
+        fitted.selectors[1].input_names.as_ref().unwrap()[12],
+        "high__pca0"
+    );
+    assert_eq!(fitted.filters[0].branch.as_deref(), Some("high"));
+    // Columns of the chain's input, not of the branch.
+    assert_eq!(fitted.filters[0].input_columns[0], 925);
+}
+
+#[test]
+fn scores_then_mlr_is_pcr() {
+    let b = beer();
+    let pcr = b
+        .cv_of(&chain("[]"), &CvModel::Pcr(RegressionOptions::default()), 6)
+        .unwrap();
+    for k in 1..=6 {
+        let mlr = b
+            .cv_of(
+                &chain(&format!(r#"[{{"step":"PCA","NumComponents":{k}}}]"#)),
+                &CvModel::Mlr(RegressionOptions::default()),
+                1,
+            )
+            .unwrap();
+        let worst = relative(
+            &mlr.out_of_fold_predictions.data,
+            pcr.out_of_fold_predictions.row(k - 1),
+        );
+        assert!(worst <= 1e-11, "{k}: {worst:e}");
+    }
+}
+
+#[test]
+fn composites_that_change_nothing_change_no_bit() {
+    let b = beer();
+    let union = |parts: &[(&str, &str)]| {
+        let list: Vec<String> = parts
+            .iter()
+            .map(|(n, s)| format!(r#"{{"name":"{n}","steps":{s}}}"#))
+            .collect();
+        format!(
+            r#"[{{"step":"FeatureUnion","Branches":[{}]}}]"#,
+            list.join(",")
+        )
+    };
+    let same = |a: &CvResult, b: &CvResult| {
+        assert_eq!(a.out_of_fold_predictions, b.out_of_fold_predictions);
+        assert_eq!((&a.rmsec, &a.rmsecv), (&b.rmsec, &b.rmsecv));
+    };
+    let inner = r#"[{"step":"MSC"},{"step":"CovSelSelector","TopK":20},{"step":"StandardScaler"}]"#;
+    same(&b.cv(&union(&[("a", inner)]), 5), &b.cv(inner, 5));
+    let plain = b.cv("[]", 5);
+    same(&b.cv(&union(&[("a", r#""passthrough""#)]), 5), &plain);
+    let twice = b.cv(
+        &union(&[("a", r#""passthrough""#), ("b", r#""passthrough""#)]),
+        5,
+    );
+    let worst = relative(
+        &twice.out_of_fold_predictions.data,
+        &plain.out_of_fold_predictions.data,
+    );
+    println!("X beside itself: {worst:e}");
+    assert!(worst <= 1e-11, "{worst:e}");
+}
+
+/// Every step kind that learns, in a branch.
+#[test]
+fn an_altered_held_out_row_moves_no_other_row_of_its_fold() {
+    let b = beer();
+    let altered = 7; // fold 2
+    let mut x = b.x.clone();
+    for (j, v) in x.row_mut(altered).iter_mut().enumerate() {
+        *v = *v * 1.4 + 0.2 * (j as f64 / 90.0).sin();
+    }
+    let changed = |r: &CvResult, s: &CvResult, same_fold: bool| {
+        let n = b.x.rows;
+        (0..r.out_of_fold_predictions.data.len()).any(|k| {
+            let i = k % n;
+            i != altered
+                && (b.folds[i] == b.folds[altered]) == same_fold
+                && r.out_of_fold_predictions.data[k].to_bits()
+                    != s.out_of_fold_predictions.data[k].to_bits()
+        })
+    };
+    let run = |x: &Mat, c: &Chain| {
+        cross_validate_chain(x, &b.y, Some(&b.axis), c, &b.folds, &PLS, 3).unwrap()
+    };
+    for inner in [
+        r#"{"step":"MSC"}"#,
+        r#"{"step":"StandardScaler"}"#,
+        r#"{"step":"PCA","NumComponents":5}"#,
+        r#"{"step":"CovSelSelector","TopK":8}"#,
+        r#"{"step":"OSC","NumComponents":1}"#,
+        r#"{"step":"EISC"}"#,
+    ] {
+        let steps = format!(
+            r#"[{{"step":"ColumnTransformer","Remainder":"passthrough","Branches":[
+                {{"name":"a","steps":[{inner}],"columns":{}}}]}}]"#,
+            json(&(0..500).collect::<Vec<_>>())
+        );
+        let c = chain(&steps);
+        let (r, s) = (run(&b.x, &c), run(&x, &c));
+        assert!(!changed(&r, &s, true), "{inner}: a held-out row leaks");
+        assert!(changed(&r, &s, false), "{inner}: other folds train on it");
+        // The control: fitted on all rows before the split, it does leak.
+        let whole = |x: &Mat| {
+            let z = c.fit_transform(x, &b.y, Some(&b.axis)).unwrap().1;
+            cross_validate_chain(&z, &b.y, None, &chain("[]"), &b.folds, &PLS, 3).unwrap()
+        };
+        assert!(changed(&whole(&b.x), &whole(&x), true), "{inner}: control");
+    }
+}
+
+/// A composite can return as many columns as it received, in another order:
+/// spectra that belong to the input's columns must not be used behind it.
+#[test]
+fn nuisance_spectra_follow_the_columns_or_are_refused() {
+    let b = beer();
+    let external = Mat::new(
+        6,
+        926,
+        (0..6 * 926)
+            .map(|k| ((k / 926 + 1) as f64 * (k % 926) as f64 / 70.0).sin())
+            .collect(),
+    )
+    .unwrap();
+    let epo = r#"{"step":"EPO","NumComponents":2,"XExternal":{"$matrix":0}}"#;
+    let (left, right): (Vec<usize>, Vec<usize>) = ((0..463).collect(), (463..926).collect());
+    let swap = format!(
+        r#"{{"step":"ColumnTransformer","Branches":[
+            {{"name":"b","steps":"passthrough","columns":{}}},
+            {{"name":"a","steps":"passthrough","columns":{}}}]}}"#,
+        json(&right),
+        json(&left)
+    );
+    let id = |steps: String, matrices: &[&Mat]| {
+        let c = chain_with(&steps, matrices).unwrap();
+        let fit = c.fit_transform(&b.x, &b.y, Some(&b.axis)).unwrap_err().id;
+        assert_eq!(b.cv_of(&c, &PLS, 2).unwrap_err().id, fit);
+        fit
+    };
+    for before in [&swap[..], r#"{"step":"PCA","NumComponents":4}"#] {
+        assert_eq!(
+            id(format!("[{before},{epo}]"), &[&external]),
+            "patworks:preprocessing:ExternalWidth"
+        );
+    }
+    // Refused even when their width happens to fit the scores.
+    let four = columns(&external, &[0, 1, 2, 3]);
+    assert_eq!(
+        id(
+            format!(r#"[{{"step":"PCA","NumComponents":4}},{epo}]"#),
+            &[&four]
+        ),
+        "patworks:preprocessing:ExternalWidth"
+    );
+    // In front of it, and in a branch behind a range (the range is hoisted
+    // out of the folds), they are cut to the right columns.
+    let (start, end) = (b.axis[100], b.axis[799]);
+    let range = format!(r#"{{"step":"RangeSelector","Ranges":[{start},{end}]}}"#);
+    let picked: Vec<usize> = (0..700).rev().step_by(3).collect();
+    let composed = chain_with(
+        &format!(
+            r#"[{range},{{"step":"ColumnTransformer","Branches":[
+                {{"name":"a","steps":[{epo}],"columns":{}}}]}}]"#,
+            json(&picked)
+        ),
+        &[&external],
+    )
+    .unwrap();
+    let absolute: Vec<usize> = picked.iter().map(|j| j + 100).collect();
+    let direct = chain_with(&format!("[{epo}]"), &[&columns(&external, &absolute)]).unwrap();
+    let r = b.cv_of(&composed, &PLS, 3).unwrap();
+    let s = cross_validate_chain(
+        &columns(&b.x, &absolute),
+        &b.y,
+        None,
+        &direct,
+        &b.folds,
+        &PLS,
+        3,
+    )
+    .unwrap();
+    assert_eq!(r.out_of_fold_predictions, s.out_of_fold_predictions);
+    // The screen keeps the cut of a hoisted range too (it lost it before).
+    let mut screen = Screen::new(
+        b.x.clone(),
+        b.y.clone(),
+        Some(b.axis.clone()),
+        &b.folds,
+        vec![
+            composed,
+            chain_with(&format!("[{range},{epo}]"), &[&external]).unwrap(),
+        ],
+        vec![1, 2, 3],
+        false,
+        None,
+    )
+    .unwrap();
+    while screen.step() {}
+    let o = screen.outcome(0).unwrap();
+    assert_eq!(o.support, None);
+    for (a, count) in o.counts.iter().enumerate() {
+        let worst = max_abs_diff(
+            count.oof.as_ref().unwrap(),
+            r.out_of_fold_predictions.row(a),
+        );
+        assert!(worst <= 1e-12, "{worst:e}");
+    }
+    let o = screen.outcome(1).unwrap();
+    assert_eq!(o.support.as_ref().unwrap()[0], 100);
+    assert!(o.counts.iter().all(|c| c.result.is_ok()));
+}
+
+#[test]
+fn columns_by_axis_range_follow_range_selector() {
+    let b = beer();
+    for (columns, ranges) in [
+        (r#"{"start":1500,"end":1200.5}"#, "[1200.5,1500]"),
+        (
+            r#"[{"start":1800,"end":1900},{"start":1200,"end":1300}]"#,
+            "[[1800,1900],[1200,1300]]",
+        ),
+    ] {
+        let (range, _) = chain(&format!(
+            r#"[{{"step":"RangeSelector","Ranges":{ranges}}}]"#
+        ))
+        .fit_transform(&b.x, &b.y, Some(&b.axis))
+        .unwrap();
+        let (branch, _) = chain(&format!(
+            r#"[{{"step":"ColumnTransformer","Branches":[{{"name":"a","steps":"passthrough","columns":{columns}}}]}}]"#
+        ))
+        .fit_transform(&b.x, &b.y, Some(&b.axis))
+        .unwrap();
+        assert_eq!(
+            branch.composites()[0].branches[0].columns,
+            range.layout.columns.unwrap()
+        );
+        assert_eq!(branch.layout.axis, range.layout.axis);
+    }
+}
+
+#[test]
+fn values_that_are_not_finite_are_refused() {
+    let b = beer();
+    let union = |inner: &str| {
+        chain(&format!(
+            r#"[{{"step":"FeatureUnion","Branches":[{{"name":"a","steps":[{inner}]}},{{"name":"b","steps":"passthrough"}}]}}]"#
+        ))
+    };
+    // A new row OPLEC cannot correct (non-positive path length): mixtures of
+    // two bands under a path length, and one of them turned negative.
+    let share: Vec<f64> = (0..20).map(|i| 0.1 + 0.04 * i as f64).collect();
+    let band = |j: usize, at: f64| (-((j as f64 - at) / 8.0).powi(2)).exp();
+    let mixtures = Mat::new(
+        20,
+        60,
+        (0..20 * 60)
+            .map(|k| {
+                let (i, j) = (k / 60, k % 60);
+                let path = 1.0 + 0.2 * (1.7 * i as f64).sin();
+                path * (share[i] * band(j, 20.0) + (1.0 - share[i]) * band(j, 38.0))
+            })
+            .collect(),
+    )
+    .unwrap();
+    let (fitted, _) = union(r#"{"step":"OPLEC","NumComponents":2}"#)
+        .fit_transform(&mixtures, &share, None)
+        .unwrap();
+    let mut new = mixtures.select_rows(&[0, 1, 2]);
+    new.row_mut(1).iter_mut().for_each(|v| *v = -*v);
+    let e = fitted.transform(&new).unwrap_err();
+    println!("{e:?}");
+    assert_eq!(e.id, "patworks:compose:InvalidOutput");
+    assert!(e.message.contains("Branch \"a\"") && e.message.contains("row 1"));
+    // No gaps, even with an imputer in the branch.
+    let mut gaps = b.x.clone();
+    gaps.row_mut(3)[5] = f64::NAN;
+    let e = union(r#"{"step":"FittedImputer"}"#)
+        .fit_transform(&gaps, &b.y, None)
+        .unwrap_err();
+    assert_eq!(e.id, "MATLAB:validators:mustBeFinite");
+    let (fitted, _) = union(r#"{"step":"SNV"}"#)
+        .fit_transform(&b.x, &b.y, None)
+        .unwrap();
+    assert_eq!(
+        fitted.transform(&gaps).unwrap_err().id,
+        "MATLAB:validators:mustBeFinite"
+    );
+}
+
+#[test]
+fn components_are_bounded_by_the_widest_output() {
+    let b = beer();
+    let narrow = chain(r#"[{"step":"PCA","NumComponents":2}]"#);
+    assert_eq!(narrow.widest_output(926), 2);
+    assert!(b.cv_of(&narrow, &PLS, 3).is_err());
+    assert!(b.cv_of(&narrow, &PLS, 2).is_ok());
+    // Six columns beside their three scores give nine features.
+    let small = columns(&b.x, &[0, 150, 300, 450, 600, 750]);
+    let wider = chain(
+        r#"[{"step":"FeatureUnion","Branches":[
+            {"name":"a","steps":[{"step":"SNV"}]},{"name":"b","steps":[{"step":"SavGol","Window":3}]}]}]"#,
+    );
+    assert_eq!(wider.widest_output(6), 12);
+    let r = cross_validate_chain(&small, &b.y, None, &wider, &b.folds, &PLS, 7).unwrap();
+    assert_eq!(r.max_components, 7);
+    let portable = chain(&format!("[{SAVGOL},{{\"step\":\"PCA\"}}]"))
+        .fit_transform(&b.x, &b.y, None)
+        .unwrap()
+        .0
+        .portable_stages();
+    assert!(portable.is_err());
+}
+
+/// Class labels are no responses: refused before anything is fitted, at the
+/// top level and in a branch.
+#[test]
+fn class_screens_take_no_step_that_learns_from_responses() {
+    use patworks_core::class_metrics::Labels;
+    let b = beer();
+    let labels = Labels::Numeric((0..b.x.rows).map(|i| (i % 2) as f64).collect());
+    for inner in [
+        r#"{"step":"CovSelSelector","TopK":8}"#,
+        r#"{"step":"OSC","NumComponents":1}"#,
+        r#"{"step":"OPLEC","NumComponents":2}"#,
+    ] {
+        let steps = format!(
+            r#"[{{"step":"FeatureUnion","Branches":[{{"name":"a","steps":[{{"step":"SNV"}},{inner}]}}]}}]"#
+        );
+        for steps in [format!("[{inner}]"), steps] {
+            let e = Screen::classes(
+                b.x.clone(),
+                labels.clone(),
+                None,
+                &b.folds,
+                vec![chain("[]"), chain(&steps)],
+                vec![1],
+                Pls2Options::default(),
+                None,
+            );
+            let e = e.err().expect("refused");
+            assert_eq!(e.id, "patworks:preprocessing:MissingResponse", "{steps}");
+        }
+    }
+}

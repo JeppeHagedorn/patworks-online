@@ -82,3 +82,18 @@ pub fn transpose(m: &Mat) -> Mat {
     }
     out
 }
+
+/// A chain with every step, those that compute features too.
+pub fn chain_with(
+    steps: &str,
+    matrices: &[&Mat],
+) -> patworks_core::Result<patworks_core::supervised_pipeline::Chain> {
+    patworks_core::supervised_pipeline::Chain::from_json_features(
+        &patworks_core::json::Value::parse(steps)?,
+        &mut matrices.iter().map(|m| Some((*m).clone())).collect(),
+    )
+}
+
+pub fn chain(steps: &str) -> patworks_core::supervised_pipeline::Chain {
+    chain_with(steps, &[]).unwrap_or_else(|e| panic!("{steps}: {e:?}"))
+}
