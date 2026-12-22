@@ -17,7 +17,8 @@
 //    that refits runs a step that holds a fitted model (VIPSelector,
 //    SRSelector: its selection saw the held-out rows).
 // 3. The same as before. tools/fixtures/contract_golden.json holds, per cell,
-//    a hash of the numbers the route returns, or "!" and the key of the
+//    a hash of the numbers the route returns (of a cross-validation also its
+//    warnings and the names of the held-out groups), or "!" and the key of the
 //    refusal (code, PATworks id, message). A cell that differs fails.
 //
 // The golden file is a tool for the step-by-step rewrite of the pipeline
@@ -170,6 +171,8 @@ const byHand = async (make, d, folds) => {
   return out;
 };
 const scoresOf = (r) => [r.score, r.scores, r.rmse, r.rmsecv, r.rmsec, r.foldScores, r.meanScore, r.bestComponents, r.curve, r.outOfFold];
+/** What a cross-validation says about its folds: the warnings and the names of held-out groups. */
+const saidOf = (r) => [r.warnings, r.foldNames];
 const rowsOf = (results) => results.map((r) => [r.status, r.score ?? r.selectionScore, r.pooledScore, r.meanScore, r.foldScores]);
 const failedRows = (results) => results.map((r) => [r.status, r.errorId ?? r.errorCode, r.errorMessage]);
 const grid = (make, d, options) => pw.gridSearch(make, { q: [1] }, d, options);
@@ -185,11 +188,11 @@ const ROUTES = {
   },
   cv: async (make, d) => {
     const r = await pw.crossValidate(make(), d, { foldIds });
-    return { predicted: outputs(r), scores: scoresOf(r) };
+    return { predicted: outputs(r), scores: scoresOf(r), said: saidOf(r) };
   },
   splits: async (make, d) => {
     const r = await pw.crossValidate(make(), d, { splits: kfold });
-    return [outputs(r), scoresOf(r)];
+    return [outputs(r), scoresOf(r), saidOf(r)];
   },
   grid: async (make, d) => {
     const r = await grid(make, d, { foldIds, refit: false, errorAction: "error" });
@@ -208,6 +211,10 @@ const ROUTES = {
     return [r.values, r.lower, r.upper];
   },
   ensemble: async (make, d) => outputs(await (await pw.predictionEnsemble([make(), chain([], MODELS.pcr)]).fit(d)).predict(d)),
+  "ensemble(cvWeighting)": async (make, d) => {
+    const fitted = await pw.predictionEnsemble([make(), chain([], MODELS.pcr)], { cvWeighting: true }).fit(d);
+    return [outputs(await fitted.predict(d)), fitted.cvErrors, fitted.memberWeights];
+  },
 };
 
 const list = (step) => (STEPS[step] ? [STEPS[step]()] : []);
@@ -252,7 +259,7 @@ const FIXED = {
 // patworks. prefix, PATworks' option names), as a recipe file may hold them.
 const SPELLINGS = [
   { op: "SG", window: 7, polyOrder: 2 }, { op: "snv" }, { op: "patworks.preprocessing.SNV" }, { op: "detrend" }, { op: "snipbaseline" }, { op: "osc" }, { op: "patworks.preprocessing.OSC" }, { op: "GROUPCENTER", Mode: "Within" }, { op: "glsw", Mode: "grouped" },
-  { op: "eisc" }, { op: "patworks.preprocessing.EISC" }, { op: "EISC", ConstituentSpectra: pure }, { op: "EISC", constituentSpectra: [] }, { op: "oplec" }, { op: "patworks.preprocessing.OPLEC", NumComponents: 2 },
+  { op: "eisc" }, { op: "patworks.preprocessing.EISC" }, { op: "EISC", ConstituentSpectra: pure }, { op: "EISC", constituentSpectra: [] }, { op: "EISC", constituentSpectra: [], ConstituentSpectra: pure }, { op: "oplec" }, { op: "patworks.preprocessing.OPLEC", NumComponents: 2 },
   { op: "patworks.featureSelection.SPASelector", numVariables: 6 }, { op: "covselselector", topK: 6 }, { ...pw.vipSelector(held, { threshold: 0.5 }), op: "vipselector" }, { ...pw.srSelector(held, { threshold: 0.0001 }), op: "patworks.featureSelection.SRSelector" }, { op: "Foo" },
 ];
 const spelled = ({ op, version: _, ...options }) => [op, ...Object.entries(options).map(([k, v]) => `${k}: ${v !== null && typeof v === "object" ? (Object.keys(v).length ? "…" : "[]") : v}`)].join(", ");
@@ -274,6 +281,26 @@ const DOUBLE = {
   "EISC and VIPSelector before knn, cv": () => ROUTES.cv(() => chain([STEPS.EISC, STEPS.VIPSelector], MODELS.knn), full),
   "OSC and EPO before knnRegression, fit": () => ROUTES.fit(() => chain([STEPS.OSC, STEPS.EPO], MODELS.knnRegression), full),
   "OPLEC, no candidate counts, plsdaPathSearch": () => pw.plsdaPathSearch([[pw.oplec()]], [], full, { foldIds }),
+};
+
+/**
+ * What the routes say about groups, on data whose groups g0 and G00 differ only
+ * in spelling: rows of one group in several folds, whole groups held out (with
+ * their names), and splits that are not a partition. SNIPBaseline sends pls()
+ * and plsda() through another fold loop than no step does.
+ */
+const alike = new pw.Dataset({ ...full, groups: full.groups.map((g) => (g === "g3" ? "G00" : g)) });
+const FOLDS = { "rows of a group apart": { method: "venetian", folds: 4 }, "whole groups": { method: "groups" } };
+const overlapping = await pw.makeSplits(n, { method: "kfold", numFolds: 3, numRepeats: 2, seed: 1 });
+const SAYING = {
+  ...Object.fromEntries([NONE, "SNIPBaseline"].flatMap((s) => Object.keys(MODELS).map((m) => [`crossValidate, ${s} | ${m}`, (o) => pw.crossValidate(template(s, m), alike, o)]))),
+  permutationTest: (o) => pw.permutationTest(template("SNV", "pls"), alike, { cv: o, numPermutations: 2 }),
+  "permutationTest, refitted": (o) => pw.permutationTest(template("SNV", "kernelPls"), alike, { cv: o, numPermutations: 2 }),
+  gridSearch: (o) => grid(() => template("SNV", "pls"), alike, { ...o, refit: false }),
+  nestedValidate: (o) => pw.nestedValidate((train, inner) => grid(() => template("SNV", "pls"), train, inner), alike, o),
+  plsPathSearch: (o) => pw.plsPathSearch([[pw.snv()]], [1, 2], alike, o),
+  plsdaPathSearch: (o) => pw.plsdaPathSearch([[pw.snv()]], [1, 2], alike, o),
+  intervalPLSSearch: (o) => pw.intervalPLSSearch(alike, { width: 20, components: [1, 2], ...o }),
 };
 
 /** One step for every kind of contract (what it learns, from what, how it runs), for the pairs CI runs. */
@@ -426,6 +453,9 @@ for (const s of SPELLINGS) {
   }
   const search = put("spellings", spelled(s), "plsdaPathSearch", await cell(async () => classRows(await pw.plsdaPathSearch([[], [s]], [1, 2], full, { splits: kfold, refit: false }))));
   if (scoredLast(search) && !plsdaFits) unfit.push(`${spelled(s)} before plsda, plsdaPathSearch`);
+}
+for (const [name, run] of Object.entries(SAYING)) {
+  for (const [folds, options] of Object.entries({ ...FOLDS, "overlapping splits": { splits: overlapping } })) put("what is said about groups", name, folds, await cell(async () => saidOf(await run(options))));
 }
 for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answer", await cell(run));
 
