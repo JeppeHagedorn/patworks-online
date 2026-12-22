@@ -5008,6 +5008,8 @@ await broken.close();
     [(await checks(mc)).grid.ms === runsBefore, voetBoard.every((r, k) => !k || voetBoard[k - 1].rmsecv <= r.rmsecv), voetBoard.some((r) => r.components < first.find((f) => f.token === r.token && f.model === r.model).components), await mc.locator("#grid-table tr.selected").getAttribute("data-token")],
     [true, true, true, "snv>sg(15,2,1)"],
   );
+  const r2Cells = await mc.locator("#grid-table tbody tr td:nth-child(7)").allTextContents();
+  check("compare: a negative R²CV has a true minus sign", [r2Cells.length, r2Cells.some((s) => /^−0\.\d{4}$/.test(s)), r2Cells.some((s) => s.includes("-"))], [20, true, false]);
   check("compare: the p-values behind the selected count are said", /Against its lowest RMSECV \(10 PC\), p = .* for 8 PC\.$/.test(await mc.textContent("#grid-detail")), true);
   await boardRow(mc, "none", "pls").locator("button").tap();
   await mc.locator("#grid-use").tap();
@@ -5488,6 +5490,11 @@ await broken.close();
   await rp.setInputFiles("#spectra-open", { name: "batches.csv", mimeType: "text/csv", buffer: Buffer.from(batches) });
   await rp.waitForFunction(() => /^batches/.test(document.getElementById("lede").textContent));
   await idle(rp);
+  check(
+    "van der Voet: opening another file keeps the rule, and the new study is fitted by it",
+    await rp.evaluate(() => [document.getElementById("lv").value, globalThis.patworksPage.state().lv, globalThis.patworksPage.numbers().vanDerVoet?.units, document.getElementById("error").hidden]),
+    ["vandervoet", "vandervoet", 20, true],
+  );
   await rp.selectOption("#pre-scatter", "none");
   await rp.selectOption("#lv", "vandervoet");
   const batchRule = await rp.evaluate(() => globalThis.patworksPage.numbers());
@@ -5531,6 +5538,26 @@ await broken.close();
       [...wanted, "auto", true],
     );
     await noExtras.close();
+  }
+  {
+    // The same fallback when a file is opened: the module cannot load, and the rule is chosen all the same.
+    const goneContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+    const gx = await goneContext.newPage();
+    gx.on("pageerror", (error) => errors.push(`extras gone: ${error.message}`));
+    await goneContext.route("**/patworks_extra*", (route) => route.abort());
+    await ready(gx, `${origin}/`);
+    await gx.selectOption("#lv", "vandervoet");
+    await idle(gx);
+    const before = await gx.evaluate(() => [globalThis.patworksPage.state().lv, /could not be fitted/.test(document.getElementById("error").textContent)]);
+    await gx.setInputFiles("#spectra-open", { name: "batches.csv", mimeType: "text/csv", buffer: Buffer.from(batches) });
+    await gx.waitForFunction(() => /^Opened batches\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(gx);
+    check(
+      "van der Voet: a file opened while the extras module cannot load is shown with the lowest RMSECV, and the page says so",
+      [before, await gx.evaluate(() => [globalThis.patworksPage.state().lv, document.getElementById("lv").value, document.getElementById("tile-rmsecv").textContent !== "–", /^The van der Voet rule could not be used; batches\.csv is shown with the lowest RMSECV\./.test(document.getElementById("error").textContent)])],
+      [["vandervoet", true], ["auto", "auto", true, true]],
+    );
+    await goneContext.close();
   }
   {
     const fixContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], acceptDownloads: true });

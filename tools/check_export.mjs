@@ -155,6 +155,8 @@ console.log("PATworks: RawSpectrumExportTest, the analytical axes");
   check("changing the probes changes neither limits nor source", a.files["Calibration.py"] === b.files["Calibration.py"] && JSON.stringify(a.manifest.Domain) === JSON.stringify(b.manifest.Domain) && a.manifest.Domain.Confidence === 0.9);
   await refused("a missing training row", () => pw.exportBundle(fitted, query, { calibration: cal.take([1, 2, 3, 4, 5, 6, 7]) }), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
   await refused("training rows in another order", () => pw.exportBundle(fitted, query, { calibration: cal.take([7, 6, 5, 4, 3, 2, 1, 0]) }), "NOT_CALIBRATION", "patworks:diagnostics:InfluenceCalibrationOnly");
+  const reordered = await pw.exportBundle(fitted, query, { calibration: cal.take([7, 6, 5, 4, 3, 2, 1, 0]) }).catch((error) => error.message);
+  check("... and the message names the other cause, scores too ill-conditioned", /in the fitted order\. If these are the rows of the fit, in that order, the scores are too ill-conditioned/.test(reordered), String(reordered));
   const plain = await pw.exportModel(fitted);
   check("no limits without calibration", plain.report.domain === null && !plain.source.includes("def assess(") && plain.source.includes("def predict(row):"));
   const mlr = await pw.pipeline(pw.mlr()).fit(cal);

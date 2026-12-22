@@ -2728,6 +2728,7 @@ async function compute() {
           "Try fewer folds (not leave-one-out), PLS instead of PCR, a narrower window or a lighter preprocessing.",
         behind ? { id: "refit", label: "Fit again with the curation", run: () => compute() } : null,
       );
+      fitError = error.message;
       return false;
     }
     fitError = error.message;
@@ -5789,6 +5790,26 @@ function setStudyText() {
   $("footer").firstElementChild.hidden = !i.bundled;
 }
 
+/**
+ * The van der Voet rule needs the engine's extras module. When a fit by it
+ * failed and nothing is on screen, fit with the lowest RMSECV instead and say
+ * so (`instead`: what the page does). Returns what it said, or "" when the
+ * rule was not the reason (it is then kept).
+ */
+async function fitWithoutRule(instead) {
+  if (result || state.lv !== "vandervoet") return "";
+  const why = fitError;
+  state.lv = "auto";
+  await setWindow(state.from, state.to);
+  if (!result) {
+    state.lv = "vandervoet";
+    return "";
+  }
+  const said = `The van der Voet rule could not be used; ${instead}.`;
+  showError(said, ` ${why} Choose the rule again under Latent variables to retry.`);
+  return said;
+}
+
 /** Show another study: reset the settings, restore its stored state, refit. */
 async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   // A file whose split was chosen in this page opens with that split (the latest of its split entries).
@@ -5808,7 +5829,8 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
       : {
           from: study.axis[0],
           to: study.axis[study.axis.length - 1],
-          lv: "auto",
+          // A count belongs to its study; the van der Voet rule applies to any.
+          lv: state.lv === "vandervoet" ? "vandervoet" : "auto",
           selected: null,
           pcX: 1,
           pcY: 2,
@@ -5844,8 +5866,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   // rest of the chain is kept; the page says why, as for a link.
   const outside = preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
   if (outside) state.preprocess = preprocessToken({ ...parsePreprocess(state.preprocess), scatter: { method: "snv" } });
-  const fitted = await setWindow(state.from, state.to);
-  if (outside && result) showError(`The band or peak normalisation does not fit ${info().name}; SNV takes its place.`, ` ${outside}`);
+  let fitted = await setWindow(state.from, state.to);
+  // As at the start: without the engine's extras module the study still opens, with the lowest RMSECV.
+  const ruleLeft = fitted === false && study === next ? await fitWithoutRule(`${info().name} is shown with the lowest RMSECV`) : "";
+  if (ruleLeft) fitted = true;
+  if (outside && result) showError(`The band or peak normalisation does not fit ${info().name}; SNV takes its place.`, ` ${outside}${ruleLeft && ` ${ruleLeft}`}`);
   let storedScript = null;
   try {
     storedScript = localStorage.getItem(storeKey("script"));
@@ -7404,17 +7429,8 @@ async function start(saved) {
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
     // The van der Voet rule needs the engine's extras module: when that is all that fails,
     // the page starts with the lowest RMSECV and keeps the other settings.
-    let ruleLeft = ""; // why the page starts without the rule
-    const withoutRule = async () => {
-      if (result || state.lv !== "vandervoet") return;
-      const why = fitError;
-      state.lv = "auto";
-      await setWindow(state.from, state.to);
-      if (!result) return void (state.lv = "vandervoet");
-      ruleLeft = "The van der Voet rule could not be used; the page starts with the lowest RMSECV.";
-      showError(ruleLeft, ` ${why} Choose the rule again under Latent variables to retry.`);
-    };
-    await withoutRule();
+    const words = "the page starts with the lowest RMSECV";
+    let ruleLeft = await fitWithoutRule(words); // said when the page starts without the rule
     if (!result) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
       const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
@@ -7422,7 +7438,7 @@ async function start(saved) {
       state.model = "pls";
       state.classes = null;
       await setWindow(state.from, state.to);
-      await withoutRule();
+      ruleLeft = (await fitWithoutRule(words)) || ruleLeft;
       // A band or peak normalisation outside the window: say why the page starts with SNV.
       if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}${ruleLeft && ` ${ruleLeft}`}`);
     }

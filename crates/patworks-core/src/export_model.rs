@@ -153,7 +153,7 @@ impl Domain {
             &stored.data,
             a,
             n.max(g.origin.len()),
-            "The calibration rows must reproduce every training score in the fitted order.",
+            "The calibration rows must reproduce every training score in the fitted order. If these are the rows of the fit, in that order, the scores are too ill-conditioned for domain checks (such as a small signal on a large baseline): fit fewer components, subtract the baseline before fitting, or export without calibration.",
         )?;
         // h = 1/n + || (score - centre) V / S ||^2, from the centred scores
         // themselves: the normal equations are neither formed nor inverted.

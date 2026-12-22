@@ -22289,7 +22289,9 @@ function exportStages(fitted, what, allowTrainingData) {
  * The dataset each live FittedPipeline was fitted on, for the export's check
  * of the whole pipeline on its unprocessed rows: a reference, not a copy,
  * dropped by dispose(), with a mark that shows whether the rows were changed
- * since (sums of the values and of their squares; about 2 ms at 786 x 2729).
+ * since (sums of the values and of their squares; every fit pays for it: 6
+ * to 31 ms at 786 x 2729 under Node on a shared server, against some 230 ms
+ * for a fit of SNV, a derivative and 10 LV).
  */
 const exportRows = new WeakMap();
 

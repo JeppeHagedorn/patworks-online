@@ -30,6 +30,8 @@ const factorial = (k) => (k <= 1 ? 1 : k * factorial(k - 1));
 
 const $ = (id) => document.getElementById(id);
 const fixed = (value, digits = 4) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
+/** As `fixed`, with a true minus sign (for values that may be negative). */
+const minusFixed = (value) => fixed(value).replace(/^-/, "−");
 const signedFixed = (value) => (Number.isFinite(value) ? `${value < 0 ? "−" : "+"}${Math.abs(value).toFixed(4)}` : "–");
 /** An RPD: two decimals, ∞ for a zero error. */
 const rpdText = (value) => (value === Infinity ? "∞" : fixed(value, 2));
@@ -736,7 +738,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       kind.className = "text";
       kind.textContent = candidate.name;
       for (const text of [
-        choice ? `${choice.components} ${candidate.comp}` : "–", fixed(choice?.rmsecv), fixed(choice?.rmsec), fixed(choice?.r2cv), signedFixed(choice?.biasCv), fixed(choice?.referenceSD), rpdText(choice?.rpdcv),
+        choice ? `${choice.components} ${candidate.comp}` : "–", fixed(choice?.rmsecv), fixed(choice?.rmsec), minusFixed(choice?.r2cv), signedFixed(choice?.biasCv), fixed(choice?.referenceSD), rpdText(choice?.rpdcv),
       ]) tr.insertCell().textContent = text;
       const status = tr.insertCell();
       status.className = "text status";
