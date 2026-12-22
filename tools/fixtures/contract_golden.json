@@ -1586,9 +1586,9 @@
     "EPO": "76c47834 bc347038 d4ba318b !cd6fb5a6 !cd6fb5a6 !cd6fb5a6 !571bb3bc !65d15034 !1bb21b0a !cfc852b6 !f8983e70 8bf9f557 !ab10f6e3 !ed0d86e5 4e9e4a43",
     "GLSW": "9336dbb4 4a1059cb 80f166a1 !aa009433 !aa009433 !aa009433 !4c265abb !65d15034 !e26c5acd !dc4ab979 !af89fbe3 8bf9f557 !ab10f6e3 !7f4cb522 9db2f97c",
     "GLSW(grouped)": "0e5e6e70 51f93ad0 c26743d4 !aa009433 !aa009433 !aa009433 !4c265abb !65d15034 !e26c5acd !dc4ab979 !af89fbe3 321c07e5 !ab10f6e3 !7f4cb522 !b7c8aace",
-    "GroupCenter(within)": "!8a6d01ab !0bcb13ce !8a6d01ab !d756cb47 !d756cb47 !d756cb47 !7450bf98 !65d15034 !aeb6390a !b1cc7419 !e80edb41 d66ebf10 0d856b0c !cc038cdd !cc644392",
-    "GroupCenter(centroid)": "e6395af5 !0bcb13ce ab76341a !d756cb47 !d756cb47 !d756cb47 51454466 !65d15034 !aeb6390a !b1cc7419 !e80edb41 3c48b2f1 f9dd7d2e !cc038cdd !cc644392",
-    "FittedImputer": "eaac19a1 !e44b878e 17260621 !03ddfc89 !03ddfc89 !03ddfc89 65c6c718 !65d15034 !72ff0df4 !caf7b719 !f2c4ba03 3c48b2f1 2f8b5ab1 !ac6582d7 372286e1",
+    "GroupCenter(within)": "!8a6d01ab !0bcb13ce !8a6d01ab !d756cb47 !d756cb47 !d756cb47 !7450bf98 !65d15034 !aeb6390a !b1cc7419 !b4134cef d66ebf10 0d856b0c !cc038cdd !cc644392",
+    "GroupCenter(centroid)": "e6395af5 !0bcb13ce ab76341a !d756cb47 !d756cb47 !d756cb47 51454466 !65d15034 !aeb6390a !b1cc7419 !b4134cef 3c48b2f1 f9dd7d2e !cc038cdd !cc644392",
+    "FittedImputer": "eaac19a1 !e44b878e 17260621 !03ddfc89 !03ddfc89 !03ddfc89 65c6c718 !65d15034 !72ff0df4 !caf7b719 !5916499f 3c48b2f1 2f8b5ab1 !ac6582d7 372286e1",
     "Augment": "!224bc951 !224bc951 !224bc951 !5ff7042d !5ff7042d !5ff7042d !16aa3205 !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !abafd27a"
    }
   },
@@ -2700,6 +2700,11 @@
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r25: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
+  "5916499f": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "FittedImputer is not available in batchMonitor(), which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there). Fit pw.fittedImputer() on its own and transform the data first."
+  },
   "59321f81": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3540,6 +3545,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: GLSW is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "b4134cef": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "GroupCenter is not available in batchMonitor(), which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there). Fit pw.groupCenter() on its own and transform the data first."
+  },
   "b5622131": {
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
@@ -4060,11 +4070,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FittedImputer is not available before the HuberPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' missing values through their steps (a port limitation; PATworks' Pipeline takes it before any model). Otherwise fit pw.fittedImputer() on its own and transform the data first. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "e80edb41": {
-   "code": "MONITORING_FAILED",
-   "id": "patworks:preprocessing:UnknownStep",
-   "message": "Unknown step \"GroupCenter\". Known steps: SNV, MSC, SavGol, NorrisWilliamsDerivative, PolynomialBaseline, LinearBaseline, VectorNormalizer, RangeNormalizer, StandardScaler, ParetoScaler, MeanCenter, NonNegativeClip, MeanFilter, MedianFilter, IntensityConverter, IndexSelector, RangeSelector, AsLS, ArPLS, AirPLS, WhittakerFilter, EMSC, RNV, RubberbandBaseline, HampelFilter, BandNormalizer, PeakNormalizer, MinMaxScaler, VastScaler, PoissonScaler, BlockScaler, FeatureModeScaler, PQN, SubsetSNV, CenteredVectorNormalizer, ConstantBaseline, ReferenceBaseline. (patworks:preprocessing:UnknownStep)"
-  },
   "e82f6ba1": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4204,11 +4209,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "fitSteps takes steps that do not need reference values; MCUVESelector does (or needs the extras module's chain): use a pipeline."
-  },
-  "f2c4ba03": {
-   "code": "MONITORING_FAILED",
-   "id": "patworks:preprocessing:UnknownStep",
-   "message": "Unknown step \"FittedImputer\". Known steps: SNV, MSC, SavGol, NorrisWilliamsDerivative, PolynomialBaseline, LinearBaseline, VectorNormalizer, RangeNormalizer, StandardScaler, ParetoScaler, MeanCenter, NonNegativeClip, MeanFilter, MedianFilter, IntensityConverter, IndexSelector, RangeSelector, AsLS, ArPLS, AirPLS, WhittakerFilter, EMSC, RNV, RubberbandBaseline, HampelFilter, BandNormalizer, PeakNormalizer, MinMaxScaler, VastScaler, PoissonScaler, BlockScaler, FeatureModeScaler, PQN, SubsetSNV, CenteredVectorNormalizer, ConstantBaseline, ReferenceBaseline. (patworks:preprocessing:UnknownStep)"
   },
   "f4617059": {
    "code": "NON_FINITE_OUTPUT",

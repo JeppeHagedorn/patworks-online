@@ -327,7 +327,6 @@ const NOT_ROUTES = [
 ];
 /** Cells whose declared refusal the code does not give yet. */
 const PENDING = new Set([
-  ...["GroupCenter(within)", "GroupCenter(centroid)", "FittedImputer"].map((step) => `${step}, batchMonitor`),
   ...["multiBlock"].map((route) => `Augment, ${route}`),
 ]);
 

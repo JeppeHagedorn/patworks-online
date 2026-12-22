@@ -20597,13 +20597,10 @@ export function batchMonitor(options = {}) {
   const o = monitoringOptions("batchMonitor", options, BATCH_MONITOR_OPTIONS);
   const resolved = { numComponents: 3, numBins: 10, confidence: 0.99, pseudoCount: 0.5, psiThreshold: 0.2, meanShiftThreshold: 3, limitMethod: "crossvalidated", ...o };
   const steps = resolved.preprocessing ?? [];
-  refuseAugmenters(steps, "batchMonitor()");
   if (!Array.isArray(steps) || steps.some((s) => !s?.op || isModel(s))) {
     throw new PatworksError("INVALID_OPTION", "preprocessing must be a list of preprocessing steps (pw.snv(), pw.msc(), …), without a model.");
   }
-  refuseOrthogonalSteps(steps, "batchMonitor()");
-  refuseSelectorSteps(steps, "batchMonitor()");
-  refuseSmootherSteps(steps, "batchMonitor()");
+  resolvePlan(steps, "batchMonitor");
   if (!["crossvalidated", "resubstitution"].includes(resolved.limitMethod)) {
     throw failWith("MATLAB:validators:mustBeMember", `limitMethod must be "crossvalidated" or "resubstitution"; got ${shown(resolved.limitMethod)}.`);
   }
