@@ -17217,16 +17217,7 @@ export function sport(options = {}) {
   const o = wave7Options(f, options, { views: [[]], components: null }, { numComponents: "components" });
   if (!Array.isArray(o.views) || !o.views.length) throw new PatworksError("INVALID_OPTION", `views of ${f} must be a non-empty list of step lists ([] for the spectra themselves).`);
   const views = Object.freeze(o.views.map((v, k) => checkPreprocessingSteps(v ?? [], `View ${k + 1} of ${f}`)));
-  for (const view of views) {
-    // A view runs the start module's plain steps: selectors, orthogonal filters and the smoothers section's steps are chain items.
-    const chained = view.find((s) => hasSelectorSteps([s]));
-    if (chained) {
-      throw regressorFailure(
-        "patworks:regression:SpectralView",
-        `SPORT views take the plain preprocessing steps (pw.snv(), pw.step("SavGol", ...)); ${smootherOp(chained) ?? chained.op} is not ported in views (selectors, orthogonal filters and the baselines and smoothers of pw.fitStep run in pipelines).`,
-      );
-    }
-  }
+  for (const view of views) resolvePlan(view, "sportView");
   const counts = o.components === null ? views.map(() => 1) : o.components;
   if (!Array.isArray(counts) || counts.length !== views.length) {
     throw regressorFailure("patworks:regression:SPORTComponents", "Specify one component count per preprocessing view.");

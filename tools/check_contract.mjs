@@ -321,6 +321,7 @@ const rowFolds = data.y.map((_, i) => 1 + (i % 3));
 /** Exported functions that fit something and are no route of the contract, by the reason. */
 const NOT_ROUTES = [
   ["it makes the template (the route \"build\")", ["pipeline"]],
+  ["it makes a model step (its views are the route \"sportView\")", ["sport"]],
   ["it names the options of steps and fits nothing", ["resolveSteps"]],
   ["it runs one FoldPLSSelector, which it makes itself", ["plsSelectionWorkflow"]],
   ["it fits an object of its own, not a pipeline or its steps", ["refitTransfer", "checkMetadataFunction"]],
