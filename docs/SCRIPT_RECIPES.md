@@ -1429,3 +1429,43 @@ const i = C.ids.indexOf("T7");
 const j = C.qContributions[i].indexOf(Math.max(...C.qContributions[i]));
 print(`SIMCA medium: T7 Q ${C.qResiduals[i].toFixed(4)}, largest contribution at ${C.axis[j]} nm`);
 ```
+
+## Cross-validation scored your way, and a grid on spectra with gaps
+
+A 4-LV PLS on SNV spectra cross-validated by the mean absolute error, averaged over the folds, with the strongest beers counted double, and by a score of your own (the largest error); a misspelt option is refused. Then a grid over imputation strategy and component count on spectra with 1 % of the values missing, where a candidate without an imputer fails alone.
+
+<!-- expect: Weighted MAE, mean of folds: 0\.7271 at 4 LV, best at 4 LV; plain RMSECV 1\.1864 -->
+<!-- expect: Largest cross-validated error: 5\.1946; per fold 2\.04, 5\.19, 1\.44, 1\.37, 1\.11 -->
+<!-- expect: Refused: "agregation" is not an option of crossValidate -->
+<!-- expect: Best: median, 3 LV, RMSECV 1\.4453 -->
+<!-- expect: Without an imputer: failed \(MATLAB:validators:mustBeFinite\) -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration");
+const folds = { method: "venetian", folds: 5 };
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+
+// 1) Another metric, weights and mean-fold aggregation; scores is the curve over 1-4 components
+const plain = await pw.crossValidate(template, cal, folds);
+const strong = cal.y.map((v) => (v > 12 ? 2 : 1));
+const mae = await pw.crossValidate(template, cal, { ...folds, scoring: "mae", aggregation: "mean-fold", sampleWeights: strong });
+table(Array.from(mae.scores, (v, k) => ({ LV: k + 1, "weighted MAE": +v.toFixed(4), "weighted RMSECV": +mae.rmsecv[k].toFixed(4), "plain RMSECV": +plain.rmsecv[k].toFixed(4) })));
+print(`Weighted MAE, mean of folds: ${mae.score.toFixed(4)} at 4 LV, best at ${mae.bestComponents} LV; plain RMSECV ${plain.rmse.toFixed(4)}`);
+
+// 2) A score of your own, and a misspelt option
+const largest = await pw.crossValidate(template, cal, { ...folds, scoring: (t, p) => Math.max(...t.map((v, i) => Math.abs(v - p[i]))) });
+print(`Largest cross-validated error: ${largest.score.toFixed(4)}; per fold ${Array.from(largest.foldScores, (v) => v.toFixed(2)).join(", ")}`);
+const typo = await pw.crossValidate(template, cal, { ...folds, agregation: "mean-fold" }).catch((e) => e);
+print(`Refused: ${typo.message}`);
+
+// 3) Gaps: the imputer's strategy as a grid setting, refitted in every training fold
+const gappy = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => (k % 97 === 3 ? NaN : v)) });
+const grid = [...pw.parameterGrid({ strategy: ["mean", "median"], components: [2, 3, 4] }), { strategy: "none", components: 4 }];
+const search = await pw.gridSearch((p) => pw.pipeline(...(p.strategy === "none" ? [] : [pw.fittedImputerStep({ strategy: p.strategy })]), pw.pls({ components: p.components })), grid, gappy, folds);
+table(search.results.map((r) => ({ ...r.parameters, RMSECV: r.score === null || Number.isNaN(r.score) ? "" : +r.score.toFixed(4), status: r.status })));
+print(`Best: ${search.bestParameters.strategy}, ${search.bestParameters.components} LV, RMSECV ${search.bestScore.toFixed(4)}`);
+const last = search.results.at(-1);
+print(`Without an imputer: ${last.status} (${last.errorId})`);
+```

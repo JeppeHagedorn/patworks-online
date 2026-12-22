@@ -126,6 +126,10 @@ jobs:
       - name: makeSplits designs, crossValidate of any design, path searches, nested inner designs and summarizeWorkflow against their references
         run: node tools/check_modelsel.mjs
       # ---- end wave 8 modelsel
+      # ---- wave 9: cross-validation options
+      - name: crossValidate options on every route, and searches on spectra with gaps, against their references
+        run: node tools/check_cv.mjs
+      # ---- end wave 9 cv
       # ---- wave 8: models
       - name: PCA options, PLS algorithms, linear diagnostics and more sample diagnostics against their references
         run: node tools/check_models.mjs
