@@ -3140,7 +3140,7 @@ function responseMatrix(input, what) {
   return { values, rows: values.length, cols: 1 };
 }
 
-const NUMERIC_COLUMNS = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "rpd", "referenceSD", "estimate", "lower", "upper"];
+const NUMERIC_COLUMNS = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "rpd", "referenceSD", "estimate", "lower", "upper", "observed", "meanPrediction", "residual", "withinSumSquares", "pooledSd"];
 const STATISTICS_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames", "numBootstraps", "confidence", "seed"];
 const LABEL_OPTIONS = ["cohorts", "batches", "specimenIds", "scanIds", "conditions", "responseNames"];
 
@@ -3306,7 +3306,7 @@ export function regressionStatistics(...args) {
     }
     const result = JSON.parse(text, (key, value) => (typeof value === "string" ? value : value === null && key !== "batches" ? NaN : value));
     // Infinite numbers come as text; labels keep theirs.
-    for (const row of [result.summary, result.byBatch, result.intervals, result.specimenSummary].flatMap((rows) => rows ?? [])) {
+    for (const row of [result.summary, result.byBatch, result.intervals, result.specimenSummary, result.specimenMeans, result.repeatability].flatMap((rows) => rows ?? [])) {
       for (const key of NUMERIC_COLUMNS) if (typeof row[key] === "string") row[key] = reviveNumbers(row[key]);
     }
     return {

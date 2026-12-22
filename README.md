@@ -4339,7 +4339,7 @@ and pandas (weights, groups, NaN pairs, n = 1 and 2, constant references,
 specimens, bootstrap intervals): metrics agree to 6·10⁻¹⁶ and the tables,
 intervals included, to 1.5·10⁻¹⁴ relative, natively and in WebAssembly.
 At extreme units, offsets and biases the reference is rational arithmetic
-on the stored numbers (Python's `fractions`; 28 cases, confirmed by a
+on the stored numbers (Python's `fractions`; 30 cases, confirmed by a
 long-double NumPy evaluation): the kernel agrees to 10⁻¹⁵ of each
 statistic's largest term. `tools/check_metrics.mjs` (130 checks) runs these
 cases through the API, with `screenPLS`, RPD scoring and

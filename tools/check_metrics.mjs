@@ -147,6 +147,18 @@ for (const c of patworks.rpd) {
   check("vectorAsSamples: one row is three samples, or one sample of three responses", row.value === 1 && row.sampleCount === 3 && kept.sampleCount === 1 && kept.perOutput.length === 3 && kept.perOutput.every(Number.isNaN) && kept.predictionError.every(Number.isNaN));
   const infinite = (await pw.regressionStatistics([1, 2, 3], [1, 2, 3], { cohorts: ["Infinity", "Infinity", "Infinity"] })).summary[0];
   check('an exact cohort named "Infinity": rpd is a number, the name stays text', infinite.rpd === Infinity && infinite.cohort === "Infinity" && infinite.referenceSD === 1);
+  // Infinite numbers of every table are numbers; labels "Infinity" stay text.
+  const named = { cohorts: Array(6).fill("Infinity"), conditions: Array(6).fill("Infinity"), responseNames: ["Infinity"] };
+  const large = await pw.regressionStatistics([1, 1, 2, 2, 3, 3].map((v) => v * 1e160), [1.1, 1.2, 2.3, 1.8, 3.1, 2.7].map((v) => v * 1e160), { specimenIds: ["a", "a", "b", "b", "c", "c"], ...named });
+  const [repeat] = large.repeatability; // sum of squares 0.21e320, 3 degrees of freedom
+  check("repeatability in units of 1e160: withinSumSquares is the number Infinity, pooledSd finite", repeat.withinSumSquares === Infinity && equal(repeat.pooledSd, Math.sqrt(0.21 / 3) * 1e160, 0, 1e-14), JSON.stringify([typeof repeat.withinSumSquares, repeat.pooledSd]));
+  const far = await pw.regressionStatistics([-1.5e308, 1e308, 1e308, 1e308], [1.5e308, 1e308, 1.5e308, 1.5e308], { specimenIds: ["Infinity", "b", "c", "c"], cohorts: Array(4).fill("Infinity"), responseNames: ["Infinity"] });
+  const [first, , last] = far.specimenMeans;
+  check("specimenMeans beyond the double range: residual and meanPrediction are the number Infinity", first.residual === Infinity && first.meanPrediction === 1.5e308 && last.meanPrediction === Infinity, JSON.stringify([typeof first.residual, typeof last.meanPrediction]));
+  check('labels "Infinity" of both tables stay text', [repeat.cohort, repeat.condition, repeat.response, first.cohort, first.specimenId, first.response].every((v) => v === "Infinity"));
+  const LABELS = ["cohort", "batch", "response", "metric", "specimenId", "condition"];
+  const texts = [large, far].flatMap((r) => ["summary", "byBatch", "intervals", "specimenSummary", "specimenMeans", "repeatability"].flatMap((table) => (r[table] ?? []).flatMap((row) => Object.keys(row).filter((key) => !LABELS.includes(key) && typeof row[key] !== "number").map((key) => `${table}.${key}`))));
+  check("no other column of any table is text", !texts.length, texts.join());
   const errors = [
     ["INVALID_OPTION", () => pw.rpd([1, 2], [1, 3], { denominator: "mae" })],
     ["INVALID_OPTION", () => pw.evaluateMetric("accuracy", [1, 2], [1, 3])],

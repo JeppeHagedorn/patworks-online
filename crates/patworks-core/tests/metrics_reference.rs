@@ -435,6 +435,32 @@ fn scores_match_exact_arithmetic() {
 }
 
 #[test]
+fn syx_of_a_nearly_exact_fit_is_accurate_relative_to_itself() {
+    // Errors of 4e-10 that the line does not explain, on predictions of 2 to
+    // 12: Syx is as large as the errors' spread, so a line fitted to the
+    // errors (via_errors) loses a few n eps of Syx (1e-14 for n = 40; 1e-13
+    // allowed). Fitted to the predictions it would lose eps x their spread /
+    // Syx, about 1e-6.
+    let fixture = load("metrics_reference.json");
+    let mut cases = 0;
+    for case in get(&fixture, "exact").as_array().unwrap() {
+        if !name(case).starts_with("nearly exact, scattered") {
+            continue;
+        }
+        cases += 1;
+        let t = get(case, "truth").as_f64_vec().unwrap();
+        let p = get(case, "prediction").as_f64_vec().unwrap();
+        let s = regression_scores(&t, &p, weights(case).as_deref()).unwrap();
+        let e = get(get(case, "expected"), "syx").as_f64().unwrap();
+        assert!(e > 1e-10 && e < 1e-9, "{}: Syx {e:e}", name(case));
+        let relative = (s.syx - e).abs() / e;
+        eprintln!("{}: Syx {e:e}, relative error {relative:e}", name(case));
+        assert!(relative <= 1e-13, "{}: {:e} vs {e:e}", name(case), s.syx);
+    }
+    assert_eq!(cases, 2);
+}
+
+#[test]
 fn sep_syx_slope_agree_with_regression_statistics() {
     // SepSyxSlopeReportingTest.randomScatterMultiResponseAndEdgeCasesMatchDefinitions,
     // on the independent fixture's two-response data (the test's own data

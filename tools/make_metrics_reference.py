@@ -250,6 +250,9 @@ def exact_cases(rng):
         "predictions in 1e9 units": (t, (t + e) * 1e9),
         "reversed": (t, 14 - t + e),
         "nearly exact": (t, t * (1 + 1e-11)),
+        # Errors of 4e-10 that no line explains: Syx is theirs, far below P's
+        # spread, so only a line fitted to the errors resolves it.
+        "nearly exact, scattered": (t, t + 1e-9 * e),
     }
     out = []
     worst = 0.0
