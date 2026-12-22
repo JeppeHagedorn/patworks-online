@@ -13,8 +13,12 @@
 //    PLSVIPAlgorithmTest), scikit-learn's PCA cases (EcosystemCompanionTest's
 //    tolerances), the NumPy PLS-DA sampleDiagnostics (SampleDiagnosticsTest's
 //    tolerances), the KernelPLS closed forms, the SIMCA class contributions
-//    of AppDiagnosticsTest (iris) and the assertions of PATworks'
-//    missing-data tests (on deterministic data);
+//    of AppDiagnosticsTest (iris), the assertions of PATworks'
+//    missing-data tests (on deterministic data), the rank-deficient TSR
+//    case of TrimmedScoreRankTest, the printed results of its two
+//    missing-data lessons (LearnMissingDataTest) and gapped spectra through
+//    FeatureSchema, FittedImputer and latentDiagnostics
+//    (ExportMissingDataTest);
 // 2. the independent NumPy/SciPy reference models_reference.json
 //    (tools/make_models_reference.py) on SNV beer spectra, with the
 //    tolerances (and why) it records;
@@ -69,6 +73,7 @@ const within = (actual, expected, { abs = 0, rel = 0 }) => {
 };
 const maxAbs = (v) => flat(v).reduce((m, x) => Math.max(m, Math.abs(x)), 0);
 const relWorst = (actual, expected) => worst(actual, expected, Math.max(maxAbs(expected), Number.MIN_VALUE));
+const same64 = (a, b) => a.length === b.length && a.every((v, k) => Object.is(v, b[k]));
 const sci = (x) => (Number.isFinite(x) ? x.toExponential(1) : String(x));
 async function outcome(run) {
   try {
@@ -401,8 +406,119 @@ console.log("PATworks' own test values (models_patworks.json)");
     check("EM with every component: COMPONENTS_UNAVAILABLE (missing:TooManyComponents)", all.error?.details?.id === "patworks:missing:TooManyComponents", shown(all.error));
     const nan = await outcome(() => pw.pca({ numComponents: 2 }).fit(dataset("gx", gx)));
     check("NaN in the calibration without missingX em: NON_FINITE", nan.error?.code === "NON_FINITE", shown(nan.error));
-    for (const x of [model, em, plain, emDefault]) x.dispose();
+    // The convergence diagnostics and the NotConverged text (MissingDataFitTest).
+    let observed = 0;
+    for (let j = 0; j < 12; j++) if (gx.some((row) => Number.isNaN(row[j]))) for (const row of gx) if (!Number.isNaN(row[j])) observed = Math.max(observed, Math.abs(row[j]));
+    check("EM diagnostics: converged, lastRelativeChange <= tolerance, maxAbsImputed and maxAbsObserved the exact maxima",
+      em.converged === true && em.lastRelativeChange > 0 && em.lastRelativeChange <= 1e-13 && em.maxAbsImputed === maxAbs(em.imputedValues) && em.maxAbsObserved === observed && em.warnings.length === 0);
+    check("EM diagnostics of complete data: converged, 0, 0, 0", emDefault.converged === true && emDefault.lastRelativeChange === 0 && emDefault.maxAbsImputed === 0 && emDefault.maxAbsObserved === 0 && plain.converged === true);
+    const limited = await pw.pca({ numComponents: 3, missingX: "em", maxIterations: 2 }).fit(dataset("gx", gx));
+    const text = limited.warnings[0] ?? "";
+    const four = (v) => String(Number(v.toPrecision(4))); // sprintf's %.4g for 1e-4 <= v < 1e4
+    check("stopped at maxIterations: not converged, the warning gives the last update and both magnitudes, no advice to iterate more",
+      limited.converged === false && limited.numIterations === 2 && limited.terminationReason === "maximum-iterations" && limited.lastRelativeChange > 1e-8 && limited.warnings.length === 1 &&
+        ['MissingX="em" imputation of patworks.decomposition.PCA (3 components)', "MaxIterations=2", `Largest imputed |value| ${four(limited.maxAbsImputed)}`, `largest observed |value| of the variables with gaps ${four(observed)}`, "(patworks:missing:NotConverged)"].every((part) => text.includes(part)) &&
+        Math.abs(Number(/last relative update of (\S+)/.exec(text)?.[1]) / limited.lastRelativeChange - 1) <= 5e-3 && !/raise MaxIterations/.test(text), text);
+    for (const x of [model, em, plain, emDefault, limited]) x.dispose();
   }
+}
+
+// ---- TrimmedScoreRankTest: a weak observed band still gives the second contrast.
+{
+  const m = patworks.missingRank;
+  const h = m.hadamard;
+  const X = h.map((row) => [3 * row[1], 2 * row[2], row[3], 2e-4 * row[2]]);
+  for (const solver of ["full", "covariance_eigh"]) {
+    const model = await pw.pca({ numComponents: m.numComponents, storeCovariance: true, solver }).fit(dataset("hadamard", X));
+    const t = await model.transform(dataset("query", [m.query.map(num)]), { missingX: "tsr" });
+    const back = await model.inverseTransform(t.scores);
+    const e = worst(back.X, m.expected);
+    check(`TSR of a rank-deficient row (${solver}): reconstruction [3 2 0 2e-4] (${sci(e)} <= ${m.absTol}; [3 0 0 0] with the Gram matrix's pseudo-inverse), IllConditioned warned`, e <= m.absTol && /IllConditioned/.test(t.warnings[0] ?? ""), Array.from(back.X).join());
+    model.dispose();
+  }
+}
+
+// ---- ExportMissingDataTest: NaN through FeatureSchema, a leading FittedImputer and latentDiagnostics.
+{
+  const m = patworks.missingChain;
+  const { tol } = m;
+  const G = m.X.map((row) => row.slice());
+  for (const [i, j] of m.gaps) G[i][j] = NaN;
+  const complete = dataset("complete", m.X, { y: m.y });
+  const gapped = dataset("gapped", G, { y: m.y });
+  const first = gapped.take([0, 1, 2]);
+  const schema = await pw.featureSchema().fit(gapped);
+  const checked = await schema.transform(gapped);
+  check(`FeatureSchema passes ${m.gaps.length} NaN unchanged at fit and transform`, same64(checked.X, gapped.X));
+  const bare = await pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: m.numComponents })).fit(gapped);
+  const chained = await pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: m.numComponents })).fit(checked);
+  const both = [(await chained.predict(checked)).values, (await bare.predict(gapped)).values];
+  check(`schema, then imputer and PLS: the predictions without the schema (RelTol and AbsTol ${tol})`, within(both[0], both[1], { abs: tol, rel: tol }));
+  const withSchema = await chained.latentDiagnostics(checked, { test: await schema.transform(first) });
+  const alone = await bare.latentDiagnostics(gapped, { test: first });
+  check(`latentDiagnostics of gapped cohorts behind the imputer, with and without the schema: Q and T² (${tol})`,
+    within(withSchema.calibration.q, alone.calibration.q, { abs: tol, rel: tol }) && within(withSchema.test.t2, alone.test.t2, { abs: tol, rel: tol }) && flat(alone.test.q).every(Number.isFinite));
+  const plain = await pw.pipeline(pw.pls({ components: m.numComponents })).fit(complete);
+  const refused = await outcome(() => plain.latentDiagnostics(gapped));
+  check("latentDiagnostics of gapped rows without the imputer: NON_FINITE", refused.error?.code === "NON_FINITE", shown(refused.error));
+  for (const x of [bare, chained, plain]) x.dispose();
+}
+
+// ---- LearnMissingDataTest: the lessons beerMissingBands and beerImputationCheck.
+{
+  const m = patworks.missingLessons;
+  const r = reference.lessons;
+  const t = r.tolerances;
+  const cal = beer.role("calibration");
+  const p = r.columns.length;
+  const grid = new pw.Dataset({ ...cal, axis: Float64Array.from(r.columns, (j) => cal.axis[j]), X: Float64Array.from({ length: cal.rows * p }, (_, k) => cal.X[Math.floor(k / p) * cal.cols + r.columns[k % p]]) });
+  const rowsOf = (keep) => grid.take(Array.from({ length: grid.rows }, (_, i) => i).filter(keep));
+  const rms = (values) => Math.sqrt(values.reduce((s, v) => s + v * v, 0) / values.length);
+  const relative = (a, e) => Math.abs(a - e) / Math.abs(e);
+  const train = rowsOf((i) => i % 4 !== 3);
+  const known = rowsOf((i) => i % 4 === 3);
+  const template = pw.pipeline(pw.pls({ components: r.components }));
+  const pls = await template.fit(train);
+  const errors = async (d) => rms(Array.from((await pls.predict(d)).values, (v, i) => v - d.y[i]));
+  const mean = train.y.reduce((s, v) => s + v, 0) / train.rows;
+  const got = [await errors(known), await errors(train), (await pw.crossValidate(template, grid, { method: "venetian", folds: 4 })).rmse, rms(Array.from(known.y, (v) => v - mean)), (await pw.crossValidate(template, grid, { method: "venetian", folds: 5 })).rmse];
+  check(`lessons: complete, training, rotated, training-mean and control errors as PATworks prints them (AbsTol ${m.absTol})`, within(got, [m.completeRmse, m.trainingRmse, m.rotatedRmse, m.meanRmse, m.controlRmsecv], { abs: m.absTol }), got.join());
+  const pc = await pw.pca({ numComponents: r.components, storeCovariance: true }).fit(train);
+  let band = 0;
+  for (const b of r.bands) {
+    const query = new pw.Dataset({ ...known, X: known.X.map((v, k) => (b.hidden.includes(k % p) ? NaN : v)) });
+    for (const missingX of ["tsr", "pmp"]) {
+      const back = await pc.inverseTransform((await pc.transform(query, { missingX })).scores);
+      const off = Array.from(back.X, (v, k) => v - known.X[k]).filter((_, k) => b.hidden.includes(k % p));
+      band = Math.max(band, relative(rms(off), b[missingX]));
+    }
+  }
+  check(`beerMissingBands: absorbance RMSE of eight hidden readings, TSR and PMP, scattered and block = NumPy's (${sci(band)} <= ${t.values})`, band <= t.values);
+  const sse = [0, 0];
+  let gaps = 0;
+  let values = 0;
+  let change = 0;
+  let exact = true;
+  for (const [k, f] of r.folds.entries()) {
+    const full = rowsOf((i) => i % 5 !== k);
+    const rows = Array.from({ length: grid.rows }, (_, i) => i).filter((i) => i % 5 !== k);
+    const a = new pw.Dataset({ ...full, X: full.X.map((v, c) => ((7 * (rows[Math.floor(c / p)] + 1) + (c % p) + 1) % 19 === 0 ? NaN : v)) });
+    const byMean = await (await pw.fittedImputer({ strategy: "mean" }).fit(a)).transform(a);
+    const em = await pw.pca({ numComponents: r.components, missingX: "em" }).fit(a);
+    a.X.forEach((v, c) => { if (Number.isNaN(v)) sse[0] += (byMean.X[c] - full.X[c]) ** 2; });
+    const own = em.missingEntries.reduce((s, e, c) => s + (em.imputedValues[c] - full.X[e.row * p + e.column]) ** 2, 0);
+    sse[1] += own;
+    gaps += em.numMissing;
+    exact &&= em.converged && em.numIterations === f.iterations && em.numMissing === f.gaps && em.maxAbsObserved === f.maxAbsObserved && em.numIterations >= m.iterations[0] && em.numIterations <= m.iterations[1] && em.maxAbsImputed < 2 * em.maxAbsObserved;
+    values = Math.max(values, relative(em.maxAbsImputed, f.maxAbsImputed), relative(own, f.sse));
+    change = Math.max(change, relative(em.lastRelativeChange, f.lastRelativeChange));
+    em.dispose();
+  }
+  check(`beerImputationCheck: every fold converges in NumPy's iterations (${r.folds.map((f) => f.iterations).join(", ")}), largest observed value exact, imputed values (${sci(values)} <= ${t.values}) and last relative change (${sci(change)} <= ${t.change})`, exact && values <= t.values && change <= t.change);
+  const absorbance = sse.map((s) => Math.sqrt(s / gaps));
+  check(`beerImputationCheck: hidden-cell RMSE ${absorbance.map((v) => v.toFixed(6)).join(" and ")} as PATworks prints them (RelTol ${m.absorbanceRelTol})`, within(absorbance, m.absorbanceRmse, { rel: m.absorbanceRelTol }));
+  pls.dispose();
+  pc.dispose();
 }
 
 // ============================================================ 2. independent reference
@@ -490,6 +606,10 @@ const stest = await snv(test);
   const es = worst((await m.transform(gt, { missingX: "tsr" })).scores, pxa(r.tsr), scale);
   const ep = worst((await m.transform(gt, { missingX: "pmp" })).scores, pxa(r.pmp), scale);
   check(`TSR (${sci(es)}) and PMP (${sci(ep)}) scores of gapped test rows = the dense formulas (<= ${t.scores})`, es <= t.scores && ep <= t.scores);
+  const few = new pw.Dataset({ ...stest.take(r.fewObserved.map((_, i) => i)), X: Float64Array.from({ length: r.fewObserved.length * stest.cols }, (_, k) => (r.fewObserved[Math.floor(k / stest.cols)].includes(k % stest.cols) ? stest.X[k] : NaN)) });
+  const ft = await m.transform(few, { missingX: "tsr" });
+  const ef = worst(ft.scores, pxa(r.fewTsr), scale);
+  check(`TSR scores with 3, 2 and 1 observed variables for ${r.components} components = the regression on the observed variables (${sci(ef)} <= ${t.scores}), warned once`, ef <= t.scores && ft.warnings.length === 1);
   em.dispose();
   m.dispose();
 }

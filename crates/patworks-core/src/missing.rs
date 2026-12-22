@@ -13,7 +13,12 @@
 //! the scores (fewer observed variables than components, or a reciprocal
 //! condition of R at most 1e-12) the minimum-norm solution through the
 //! pseudo-inverse is used and the result says so (PATworks warns
-//! `patworks:missing:IllConditioned` once per call). The reciprocal
+//! `patworks:missing:IllConditioned` once per call). For TSR that solution
+//! is `pinv(Z') R*'x*` with `Z = F(O,:)'R*`, never a pseudo-inverse of the
+//! Gram matrix `Z'Z`, which would square the condition number; with fewer
+//! observed variables than components, and `R*` and `F(O,:)` of full rank,
+//! it is the equivalent minimum-norm solution of `F(O,:) a = x*` by thin QR
+//! of `F(O,:)'`. The reciprocal
 //! condition is the exact 1-norm one of the small triangular factor; MATLAB's
 //! `rcond` estimates it (LAPACK), which can differ near the 1e-12 threshold.
 
@@ -222,6 +227,23 @@ impl MissingMethod {
     }
 }
 
+/// The thin QR of `F(O,:)'` when TSR can be solved in the space of the
+/// observed variables: fewer of them than components, `R*'` (A x |O|) of
+/// full column rank and `F(O,:)` (|O| x r) of full row rank. Then
+/// `Z'a = R*'x*` reads `R*'(F(O,:) a - x*) = 0`, that is `F(O,:) a = x*`,
+/// without multiplying (and squaring the condition of) the two maps.
+fn observed_space(factor: &Mat, rotations: &Mat, observed: &[usize]) -> Option<Qr> {
+    let o = observed.len();
+    if o >= rotations.cols || o > factor.cols {
+        return None;
+    }
+    let rows = |m: &Mat| observed.iter().map(|&j| m.row(j).to_vec()).collect::<Vec<_>>();
+    let key = Qr::new(&rows(rotations));
+    let qr = Qr::new(&rows(factor));
+    (rcond_upper(&key.r_by_rows(), o) > 1e-12 && rcond_upper(&qr.r_by_rows(), o) > 1e-12)
+        .then_some(qr)
+}
+
 /// `missingScores(XC, METHOD, P, R, F)`: the m x A scores of the centred
 /// (scaled) rows `centered` (NaN marks a missing variable); `loadings` and
 /// `rotations` p x A (both the PCA loadings for PCA), `factor` p x r.
@@ -369,13 +391,20 @@ pub fn missing_scores(
                 }
                 solved.unwrap_or_else(|| {
                     ill = true;
-                    let gram = matmul(&transpose(&trimmed), &trimmed); // A x A
-                    let inverse = pinv(&gram);
-                    trimmed_scores
+                    // The minimum-norm solution a of Z'a = trimmed scores;
+                    // the estimate is scoreMap'a.
+                    let minimum: Vec<Vec<f64>> = observed_space(f, rotations, &observed)
+                        .map(|qr| values.iter().map(|v| qr.min_norm_transposed(v)).collect())
+                        .unwrap_or_else(|| {
+                            let inverse = pinv(&transpose(&trimmed)); // r x A
+                            trimmed_scores
+                                .iter()
+                                .map(|ts| (0..r).map(|a| dot(inverse.row(a), ts)).collect())
+                                .collect()
+                        });
+                    minimum
                         .iter()
-                        .map(|ts| {
-                            let w: Vec<f64> = (0..count).map(|c| dot(inverse.row(c), ts)).collect();
-                            let z: Vec<f64> = (0..r).map(|a| dot(trimmed.row(a), &w)).collect();
+                        .map(|z| {
                             (0..count)
                                 .map(|c| (0..r).map(|a| map.get(a, c) * z[a]).sum())
                                 .collect()
@@ -474,6 +503,45 @@ mod tests {
         }
         let err = missing_scores(&gapped, MissingMethod::Tsr, &loadings, &loadings, None).unwrap_err();
         assert_eq!(err.id, "patworks:missing:CovarianceNotStored");
+    }
+
+    fn tsr(row: Vec<f64>, rotations: &Mat, factor: &Mat) -> (Vec<f64>, bool) {
+        let x = Mat::new(1, row.len(), row).unwrap();
+        let (t, ill) = missing_scores(&x, MissingMethod::Tsr, rotations, rotations, Some(factor)).unwrap();
+        (t.data, ill)
+    }
+
+    fn diagonal(values: &[f64]) -> Mat {
+        let k = values.len();
+        let mut m = Mat::zeros(k, k);
+        for (i, v) in values.iter().enumerate() {
+            m.data[i * k + i] = *v;
+        }
+        m
+    }
+
+    /// TrimmedScoreRankTest.dependentObservedRowsDoNotLoseAWeakDirection:
+    /// Z has singular values 1, 1e-9 and 0 (AbsTol 1e-12).
+    #[test]
+    fn tsr_keeps_a_weak_direction_of_dependent_observed_rows() {
+        let f = diagonal(&[1.0, 1e-9, 0.0, 1.0]);
+        let rotations = Mat::new(4, 3, vec![1., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0., 1.]).unwrap();
+        let (t, ill) = tsr(vec![1.0, 2.0, 0.0, f64::NAN], &rotations, &f);
+        assert!(ill);
+        for (a, b) in t.iter().zip([1.0, 2.0, 0.0]) {
+            assert!((a - b).abs() <= 1e-12, "{t:?}");
+        }
+    }
+
+    /// TrimmedScoreRankTest.fewerObservedThanComponentsSolvesInObservedSpace:
+    /// Z' has singular values 1 and 1e-16 (t(2) = 2e-8 to RelTol 1e-12).
+    #[test]
+    fn tsr_with_fewer_observed_than_components_solves_in_observed_space() {
+        let m = diagonal(&[1.0, 1e-8, 1.0]);
+        let (t, ill) = tsr(vec![1.0, 2.0, f64::NAN], &m, &m);
+        assert!(ill);
+        assert!((t[1] - 2e-8).abs() <= 1e-12 * 2e-8, "{t:?}");
+        assert!((t[0] - 1.0).abs() <= 1e-14 && t[2].abs() <= 1e-14, "{t:?}");
     }
 
     #[test]

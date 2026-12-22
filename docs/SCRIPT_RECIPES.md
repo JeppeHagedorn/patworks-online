@@ -1429,3 +1429,161 @@ const i = C.ids.indexOf("T7");
 const j = C.qContributions[i].indexOf(Math.max(...C.qContributions[i]));
 print(`SIMCA medium: T7 Q ${C.qResiduals[i].toFixed(4)}, largest contribution at ${C.axis[j]} nm`);
 ```
+
+## Missing readings: can a spectrum with a missing band still predict?
+
+PATworks' lesson *beerMissingBands* on the calibration beers (the test beers stay untouched): one model is fitted on complete spectra, then eight readings of ten practice-validation beers are hidden, either scattered or as one long-wavelength block. It compares the extract error with the error of the rebuilt absorbances, for trimmed score regression (TSR) and projection to the model plane (PMP). `pw.pca()` takes `missingX`; `pls()` here does not (PATworks' PLS does), so the script computes its TSR and PMP predictions from the definitions. The expected numbers are those PATworks prints: TSR raises the extract error 1.15 times and PMP 1.23 times for both gaps, although the block is harder to rebuild. Ten beers cannot tell whether an error meets an absolute limit: the same model gives 0.20 on these ten and 0.69 when every beer is predicted once.
+
+<!-- expect: Extract RMSE with 8 readings hidden \(scattered / block\): TSR 0\.22654 / 0\.22642, PMP 0\.24130 / 0\.24141 -->
+<!-- expect: Times the complete-spectrum error: TSR 1\.15 / 1\.15, PMP 1\.23 / 1\.23 -->
+<!-- expect: Absorbance RMSE of the hidden readings: TSR 0\.00154 / 0\.00191, PMP 0\.00153 / 0\.00176 -->
+<!-- expect: Complete spectra 0\.19638, training beers 0\.58943, rotated groups 0\.68878, training mean 2\.71864 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const cal = (await pw.datasets.load("beer")).role("calibration");
+
+// 600-1320 nm on a 10 nm grid; every fourth calibration beer is the practice validation set
+const columns = Array.from(cal.axis, (nm, j) => (nm >= 600 && nm <= 1320 && (nm - 600) % 10 === 0 ? j : -1)).filter((j) => j >= 0);
+const p = columns.length;
+const grid = new pw.Dataset({ ...cal, axis: cal.axis.filter((_, j) => columns.includes(j)), X: Float64Array.from({ length: cal.rows * p }, (_, k) => cal.X[Math.floor(k / p) * cal.cols + columns[k % p]]) });
+const some = (keep) => grid.take(Array.from({ length: grid.rows }, (_, i) => i).filter(keep));
+const train = some((i) => (i + 1) % 4 !== 0), known = some((i) => (i + 1) % 4 === 0);
+const rmse = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0) / a.length);
+
+// 1) Fit once on complete spectra, then hide eight readings: scattered, or the last eight
+const A = 3;
+const pc = await pw.pca({ numComponents: A, storeCovariance: true }).fit(train);
+const pls = await pw.pipeline(pw.pls({ components: A })).fit(train);
+const spread = Array.from({ length: 8 }, (_, k) => Math.round((k * (p - 1)) / 7)), block = Array.from({ length: 8 }, (_, k) => p - 8 + k);
+
+// 2) pw.pca() has missingX "tsr" and "pmp"; for pls() here are the two definitions, on its latent variables.
+// TSR regresses the calibration scores T on the trimmed ones T* (observed channels only); PMP fits the observed readings to the loadings.
+const lv = await pls.latentVariables();
+const mean = Float64Array.from({ length: p }, (_, j) => train.X.reduce((s, v, k) => (k % p === j ? s + v : s), 0) / train.rows);
+const yMean = train.y.reduce((s, v) => s + v, 0) / train.rows;
+const times = (row, M, on) => Array.from({ length: A }, (_, a) => on.reduce((s, j) => s + row[j] * M[j * A + a], 0));
+const lines = (d) => Array.from({ length: d.rows }, (_, i) => Array.from({ length: p }, (_, j) => d.X[i * p + j] - mean[j]));
+const cross = (U, V) => Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => U.reduce((s, u, i) => s + u[a] * V[i][b], 0)));
+function solve(M, B) { // M C = B, small and well conditioned: Gauss-Jordan with row pivoting
+  const W = M.map((row, i) => [...row, ...B[i]]);
+  for (let c = 0; c < W.length; c++) {
+    const at = W.reduce((m, row, r) => (r >= c && Math.abs(row[c]) > Math.abs(W[m][c]) ? r : m), c);
+    [W[c], W[at]] = [W[at], W[c]];
+    W.forEach((row, r) => { if (r !== c) { const f = row[c] / W[c][c]; row.forEach((_, k) => (row[k] -= f * W[c][k])); } });
+  }
+  return W.map((row, r) => row.slice(W.length).map((v) => v / row[r]));
+}
+function plsPredict(query, hidden, method) {
+  const seen = mean.reduce((s, _, j) => (hidden.includes(j) ? s : [...s, j]), []);
+  const Pseen = seen.map((j) => Array.from(lv.xLoadings.subarray(j * A, (j + 1) * A)));
+  const trimmed = lines(train).map((row) => times(row, lv.xRotations, seen));
+  const T = trimmed.map((_, i) => Array.from(lv.xScores.subarray(i * A, (i + 1) * A)));
+  const map = method === "tsr" ? solve(cross(trimmed, trimmed), cross(trimmed, T)) : solve(cross(Pseen, Pseen), [0, 1, 2].map((a) => [0, 1, 2].map((b) => +(a === b))));
+  return lines(query).map((row) => {
+    const t = times(row, method === "tsr" ? lv.xRotations : lv.xLoadings, seen); // trimmed scores, or P*'x*
+    return yMean + t.reduce((s, v, a) => s + v * map[a].reduce((u, m, b) => u + m * lv.yLoadings[b], 0), 0);
+  });
+}
+
+// 3) Two errors: extract against the reference, absorbance against the readings hidden
+const complete = rmse(Array.from((await pls.predict(known)).values), known.y);
+const rows = [];
+for (const [pattern, hidden] of [["scattered", spread], ["long-wavelength block", block]]) {
+  const query = new pw.Dataset({ ...known, X: known.X.map((v, k) => (hidden.includes(k % p) ? NaN : v)) });
+  const row = { pattern };
+  for (const missingX of ["tsr", "pmp"]) {
+    const rebuilt = await pc.inverseTransform((await pc.transform(query, { missingX })).scores);
+    const off = Array.from(rebuilt.X, (v, k) => v - known.X[k]).filter((_, k) => hidden.includes(k % p));
+    row[`extract ${missingX}`] = +rmse(plsPredict(query, hidden, missingX), known.y).toFixed(5);
+    row[`absorbance ${missingX}`] = +rmse(off, off.map(() => 0)).toFixed(5);
+  }
+  rows.push(row);
+}
+table(rows);
+const x = (name) => rows.map((r) => r[name].toFixed(5)).join(" / ");
+print(`Extract RMSE with 8 readings hidden (scattered / block): TSR ${x("extract tsr")}, PMP ${x("extract pmp")}`);
+print(`Times the complete-spectrum error: TSR ${rows.map((r) => (r["extract tsr"] / complete).toFixed(2)).join(" / ")}, PMP ${rows.map((r) => (r["extract pmp"] / complete).toFixed(2)).join(" / ")}`);
+print(`Absorbance RMSE of the hidden readings: TSR ${x("absorbance tsr")}, PMP ${x("absorbance pmp")}`);
+
+// 4) Would you release it? The same ten beers, complete; the 30 training beers; every beer predicted once by a model without its group of ten; the training mean
+const training = rmse(Array.from((await pls.predict(train)).values), train.y);
+const rotated = await pw.crossValidate(pw.pipeline(pw.pls({ components: A })), grid, { method: "venetian", folds: 4 });
+print(`Complete spectra ${complete.toFixed(5)}, training beers ${training.toFixed(5)}, rotated groups ${rotated.rmse.toFixed(5)}, training mean ${rmse(Array.from(known.y, () => yMean), known.y).toFixed(5)}`);
+```
+
+## Missing readings: did the training imputation work?
+
+PATworks' lesson *beerImputationCheck*: about one reading in nineteen of the calibration beers is hidden by a rule on row and column numbers, so the true values are known. In each of five folds the training gaps are filled by column means and by EM-PCA, after a look at the convergence diagnostics (`converged`, `lastRelativeChange`, `maxAbsImputed` against `maxAbsObserved`). PCA fills the absorbances about 20 times more closely, yet its extract RMSECV is slightly the larger of the two, and neither is worse than on complete spectra: the smaller absorbance error need not give the better prediction, and 40 beers cannot name a winner. The held-out beers keep their gaps and are predicted by TSR, computed here from its definition. The expected numbers are those PATworks prints.
+
+<!-- expect: Hidden absorbances, RMSE: column mean 0\.038102, PCA imputation 0\.001850; EM took 28-62 iterations, converged in every fold -->
+<!-- expect: maxIterations 1: converged false, maximum-iterations; last relative update of 0\.0312 -->
+<!-- expect: Extract RMSECV, 3 LV: training gaps filled by means 0\.89058, by PCA 0\.93078; complete spectra 0\.93490 -->
+<!-- expect: latentDiagnostics of the gapped beers: Q limits 3\.94e-1, 5\.31e-2, 2\.61e-2 for 1-3 LVs -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const cal = (await pw.datasets.load("beer")).role("calibration");
+const columns = Array.from(cal.axis, (nm, j) => (nm >= 600 && nm <= 1320 && (nm - 600) % 10 === 0 ? j : -1)).filter((j) => j >= 0);
+const p = columns.length;
+const truth = new pw.Dataset({ ...cal, axis: cal.axis.filter((_, j) => columns.includes(j)), X: Float64Array.from({ length: cal.rows * p }, (_, k) => cal.X[Math.floor(k / p) * cal.cols + columns[k % p]]) });
+
+// 1) A known fault: about one reading in nineteen hidden, by row and column number only
+const hidden = (i, j) => (7 * (i + 1) + (j + 1)) % 19 === 0;
+const gappy = new pw.Dataset({ ...truth, X: truth.X.map((v, k) => (hidden(Math.floor(k / p), k % p) ? NaN : v)) });
+
+// PLS on complete training rows, then the held-out rows with their gaps by trimmed score regression (TSR):
+// the calibration scores T regressed on the trimmed ones T* (a row's observed channels only).
+async function predictGapped(train, held) {
+  const lv = await (await pw.pipeline(pw.pls({ components: A })).fit(train)).latentVariables();
+  const mean = Array.from({ length: p }, (_, j) => train.X.reduce((s, v, k) => (k % p === j ? s + v : s), 0) / train.rows);
+  const yMean = train.y.reduce((s, v) => s + v, 0) / train.rows;
+  return Array.from({ length: held.rows }, (_, r) => {
+    const seen = mean.map((_, j) => j).filter((j) => !Number.isNaN(held.X[r * p + j]));
+    const trimmed = (d, i) => Array.from({ length: A }, (_, a) => seen.reduce((s, j) => s + (d.X[i * p + j] - mean[j]) * lv.xRotations[j * A + a], 0));
+    const S = Array.from({ length: train.rows }, (_, i) => trimmed(train, i));
+    // Least squares of the fitted response (T times the y loadings) on T*: normal equations, 3 x 3.
+    const W = Array.from({ length: A }, (_, a) => [...Array.from({ length: A }, (_, b) => S.reduce((s, t) => s + t[a] * t[b], 0)), S.reduce((s, t, i) => s + t[a] * lv.yLoadings.reduce((u, q, b) => u + q * lv.xScores[i * A + b], 0), 0)]);
+    for (let c = 0; c < A; c++) for (let o = 0; o < A; o++) if (o !== c) { const f = W[o][c] / W[c][c]; W[o] = W[o].map((v, n) => v - f * W[c][n]); }
+    return yMean + trimmed(held, r).reduce((s, t, a) => s + (t * W[a][A]) / W[a][a], 0);
+  });
+}
+
+// 2) In each fold, fill the training gaps by column means and by EM-PCA, from the training rows only.
+// Look at `converged` before using a fill: a fit that stops at maxIterations still returns, with a warning.
+const A = 3, K = 5;
+const rows = [], sse = [0, 0], squared = [0, 0];
+let gaps = 0;
+for (let k = 0; k < K; k++) {
+  const keep = Array.from({ length: cal.rows }, (_, i) => i).filter((i) => i % K !== k);
+  const a = gappy.take(keep), full = truth.take(keep);
+  const imputer = await pw.fittedImputer({ strategy: "mean" }).fit(a);
+  const byMean = await imputer.transform(a);
+  const em = await pw.pca({ numComponents: A, missingX: "em" }).fit(a);
+  if (!em.converged) throw new Error(`Check fold ${k + 1} before using its imputed values: ${em.warnings[0]}`);
+  const byPca = a.X.slice();
+  em.missingEntries.forEach((e, m) => (byPca[e.row * p + e.column] = em.imputedValues[m]));
+  const held = gappy.take(Array.from({ length: cal.rows }, (_, i) => i).filter((i) => i % K === k));
+  for (const [m, X] of [byMean.X, byPca].entries()) {
+    a.X.forEach((v, c) => { if (Number.isNaN(v)) sse[m] += (X[c] - full.X[c]) ** 2; });
+    (await predictGapped(new pw.Dataset({ ...a, X }), held)).forEach((v, i) => (squared[m] += (v - held.y[i]) ** 2));
+  }
+  gaps += em.numMissing;
+  rows.push({ fold: k + 1, iterations: em.numIterations, "training gaps": em.numMissing, "max |imputed|": +em.maxAbsImputed.toFixed(4), "max |observed|": +em.maxAbsObserved.toFixed(4), "last change": em.lastRelativeChange.toExponential(1) });
+}
+table(rows);
+print(`Hidden absorbances, RMSE: column mean ${Math.sqrt(sse[0] / gaps).toFixed(6)}, PCA imputation ${Math.sqrt(sse[1] / gaps).toFixed(6)}; EM took ${Math.min(...rows.map((r) => r.iterations))}-${Math.max(...rows.map((r) => r.iterations))} iterations, converged in every fold`);
+
+// 3) A fold that is not allowed to converge says so, with the numbers to judge it by
+const cut = await pw.pca({ numComponents: A, missingX: "em", maxIterations: 1 }).fit(gappy);
+print(`maxIterations 1: converged ${cut.converged}, ${cut.terminationReason}; ${/last relative update of \S+/.exec(cut.warnings[0])[0]}`);
+
+// 4) Does the better fill predict better? The complete spectra are the control.
+const control = await pw.crossValidate(pw.pipeline(pw.pls({ components: A })), truth, { method: "venetian", folds: K });
+print(`Extract RMSECV, ${A} LV: training gaps filled by means ${Math.sqrt(squared[0] / cal.rows).toFixed(5)}, by PCA ${Math.sqrt(squared[1] / cal.rows).toFixed(5)}; complete spectra ${control.rmse.toFixed(5)}`);
+
+// 5) Q and T² of gapped beers: with fittedImputerStep() first, latentDiagnostics takes their NaN
+const chain = await pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: A })).fit(gappy);
+const path = await chain.latentDiagnostics(gappy);
+print(`latentDiagnostics of the gapped beers: Q limits ${Array.from(path.qLimit, (v) => v.toExponential(2)).join(", ")} for 1-${A} LVs`);
+```

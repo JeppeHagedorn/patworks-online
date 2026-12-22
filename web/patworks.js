@@ -6046,7 +6046,7 @@ function augmenterOptions(op, options) {
 }
 
 /**
- * The input of an augmenter or FeatureSchema: a dataset, or { X, rows, cols },
+ * The input of an augmenter: a dataset, or { X, rows, cols },
  * or rows (array of arrays); finite and nonempty (patworks.internal.matrix).
  */
 function augmentInput(data, what) {
@@ -6455,6 +6455,32 @@ function inputMetadata(input, metadata, what) {
   return featureMetadata({ ...base, ...(metadata ?? {}) }, what);
 }
 
+/**
+ * The input of FeatureSchema (PATworks' missingMatrix): NaN (a missing
+ * channel) passes unchanged, for a FittedImputer after it; infinite values
+ * and empty spectra are refused as patworks:preprocessing:InvalidMissingData.
+ */
+function schemaInput(data, what) {
+  const id = "patworks:preprocessing:InvalidMissingData";
+  const m = w7Matrix(data, what);
+  if (m.rows === 0 || m.cols === 0) throw new PatworksError("EMPTY", `${what}: the spectra are empty. (${id})`, { id });
+  const bad = [];
+  for (let i = 0; i < m.rows; i++) {
+    for (let j = 0; j < m.cols; j++) {
+      const v = m.X[i * m.cols + j];
+      if (v === Infinity || v === -Infinity) {
+        bad.push(i);
+        break;
+      }
+    }
+  }
+  if (bad.length) {
+    const ids = data instanceof Dataset ? { ids: bad.map((i) => data.ids[i]) } : {};
+    throw new PatworksError("NON_FINITE", `${what}: the spectra must be finite or NaN${ids.ids ? `; infinite in ${ids.ids.join(", ")}` : " (no Inf)"}. (${id})`, { ...ids, id });
+  }
+  return m;
+}
+
 class FeatureSchemaTemplate {
   constructor(options) {
     const o = w7Options("featureSchema()", options, { alignment: "strict", axisTolerance: 0 });
@@ -6469,12 +6495,12 @@ class FeatureSchemaTemplate {
 
   /**
    * Learn the variable identities of calibration spectra: a dataset
-   * (its axis and axisUnit) or { X, rows, cols }, finite and nonempty, with
+   * (its axis and axisUnit) or { X, rows, cols }, nonempty, finite or NaN, with
    * options.metadata ({ featureNames, xAxis, xAxisUnits, featureUnits })
    * over them.
    */
   async fit(input, { metadata } = {}) {
-    const m = augmentInput(input, "featureSchema().fit()");
+    const m = schemaInput(input, "featureSchema().fit()");
     const schema = readFeatureSchema(inputMetadata(input, metadata, "fit()"), m.cols, this.axisTolerance);
     if (!schema.featureNames && !schema.xAxis) throw w7Fail("patworks:io:MissingFeatureMetadata", "Calibration needs Metadata.FeatureNames or Metadata.XAxis.");
     return new FittedFeatureSchema(this, schema, m.cols);
@@ -6518,13 +6544,13 @@ class FittedFeatureSchema {
   }
 
   /**
-   * Check new spectra (finite and nonempty; and put their columns back in
+   * Check new spectra (nonempty, finite or NaN; and put their columns back in
    * calibration order with alignment "reorder"): a dataset gives a dataset
    * on the calibration axis (and axis unit), a matrix a matrix. Values are
-   * never changed.
+   * never changed; NaN stays NaN, for a FittedImputer after it.
    */
   async transform(input, { metadata } = {}) {
-    const m = augmentInput(input, "featureSchema().transform()");
+    const m = schemaInput(input, "featureSchema().transform()");
     if (m.cols !== this.numFeaturesIn) throw w7Fail("patworks:estimator:FeatureMismatch", `Expected ${this.numFeaturesIn} variables, received ${m.cols}.`);
     const order = this.order(inputMetadata(input, metadata, "transform()"));
     const X = new Float64Array(m.X.length);
@@ -12175,8 +12201,9 @@ function idPositions(dataset, ids, name) {
 // `response`, their references too), through the fitted preprocessing.
 // `missing`: the method is PATworks' Pipeline transform, score or
 // diagnostics (validateTransformInput: with FittedImputer first, NaN spectra
-// are missing values the imputer fills; Inf is still refused); the
-// diagnostics functions that take finite matrices leave it off.
+// are missing values the imputer fills; Inf is still refused), or
+// latentDiagnostics (its leadingImputer does the same); the diagnostics
+// functions that take finite matrices leave it off.
 function modelInput(fitted, dataset, what, { response = false, missing = false } = {}) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
@@ -12417,7 +12444,8 @@ Object.assign(FittedPipeline.prototype, {
    * fitted score variances (PLS: N-1 training variances; PCR: its
    * eigenvalues). Counts beyond the stable components, or with a zero
    * score variance, are invalid (NaN, with a reason); by default only valid
-   * counts are returned. pls() and pcr() (also without intercept).
+   * counts are returned. pls() and pcr() (also without intercept). With
+   * FittedImputer first, NaN spectra of every cohort are filled by it.
    *
    * Returns { kind, componentLabel, confidence, components,
    * validComponents, invalidReasons, qLimit, t2Limit, stableComponents,
@@ -12435,10 +12463,10 @@ Object.assign(FittedPipeline.prototype, {
     checkConfidence(confidence);
     const counts = componentCounts("components", components);
     const own = reference === undefined || reference === null;
-    const X = own ? (extraModule ? this.calibration.X : this.calibration.X.slice()) : modelInput(this, reference, "latentDiagnostics()");
+    const X = own ? (extraModule ? this.calibration.X : this.calibration.X.slice()) : modelInput(this, reference, "latentDiagnostics()", { missing: true });
     const rows = own ? this.calibration.rows : reference.rows;
     const ids = own ? this.calibration.ids : reference.ids;
-    const cohort = (dataset) => (dataset === undefined ? [new Float64Array(0), 0] : [modelInput(this, dataset, "latentDiagnostics()"), dataset.rows]);
+    const cohort = (dataset) => (dataset === undefined ? [new Float64Array(0), 0] : [modelInput(this, dataset, "latentDiagnostics()", { missing: true }), dataset.rows]);
     const [testX, testRows] = cohort(test);
     const [validationX, validationRows] = cohort(validation);
     return withExtrasModel(this, (model) =>
@@ -18352,6 +18380,14 @@ class FittedPca {
     this.missingFraction = d.missingFraction;
     this.missingEntries = d.missingEntries.map(([row, column]) => ({ id: dataset.ids[row], row, column, axis: dataset.axis[column] }));
     this.imputedValues = Float64Array.from(d.imputedValues);
+    // The EM imputation's convergence (true, 0, 0, 0 when nothing was
+    // imputed): false when it stopped at maxIterations; the last relative
+    // update; the largest |imputed value| and the largest |observed value| of
+    // the variables with gaps.
+    this.converged = d.converged;
+    this.lastRelativeChange = num(d.lastRelativeChange);
+    this.maxAbsImputed = num(d.maxAbsImputed);
+    this.maxAbsObserved = num(d.maxAbsObserved);
     this.covarianceFactorColumns = d.covarianceFactorColumns;
     this.warnings = d.warnings.slice();
   }
@@ -18469,6 +18505,10 @@ class FittedPca {
  * needed by missingX "tsr"), missingX ("error" or "em": EM imputation of
  * calibration gaps), maxIterations (500), tolerance (1e-8) }. MATLAB
  * capitalisation of the names works too. `fit(dataset)` returns a FittedPca.
+ * An imputation that stops at maxIterations still returns a model, with a
+ * warning: check `converged`, `lastRelativeChange`, and `maxAbsImputed`
+ * against `maxAbsObserved` before using it (it can diverge, so more
+ * iterations are no remedy).
  */
 export function pca(options = {}) {
   return new PcaTemplate(options);

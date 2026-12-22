@@ -194,6 +194,10 @@ impl PcaEstimator {
             ("missingFraction".into(), Value::Number(m.missing_fraction)),
             ("missingEntries".into(), entries),
             ("imputedValues".into(), numbers(&m.imputed_values)),
+            ("converged".into(), Value::Bool(m.converged())),
+            ("lastRelativeChange".into(), Value::Number(m.last_relative_change)),
+            ("maxAbsImputed".into(), Value::Number(m.max_abs_imputed)),
+            ("maxAbsObserved".into(), Value::Number(m.max_abs_observed)),
             ("covarianceFactorColumns".into(), match &m.covariance_factor {
                 Some(f) => Value::Number(f.cols as f64),
                 None => Value::Null,
