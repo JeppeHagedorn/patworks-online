@@ -4658,13 +4658,10 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   (`AmbiguousSplits` next to `splits`).
   `crossValidate(template, dataset, { splits })` takes any design: a
   partition runs as its fold ids (every template kind), with
-  crossValidate's usual result (pooled RMSE; with `scoring: "rmse"` or
-  `scoring: "auto"` given it adds `score`, `pooledScore`, `meanScore` and
-  `foldScores`, with `scoring` reported as "rmse"); a
-  regression pipeline's partition with another metric, a callback,
-  `aggregation: "mean-fold"` or `weights` runs through the split loop, so
-  it is scored as asked, and returns the split-loop result below (no
-  `rmsecv` / `rmsec` curve); any other design (holdout, repeats, time
+  crossValidate's usual result; `scoring`, `aggregation` and `weights`
+  add to it what they add to the folds (wave 9, below), and for a
+  regression pipeline also `splitPredictions`, `pooledPredictions` and
+  `pooledSampleIndices`; any other design (holdout, repeats, time
   windows, partial masks) refits a regression pipeline (`cls()` and
   `pacls()` included: one value per row) on each split's training rows and
   predicts its test rows, as
@@ -4672,8 +4669,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   `aggregation` and `weights`: `score`, `pooledScore` (all held-out
   appearances in split order), `meanScore`, `foldScores`,
   `splitPredictions`, `pooledPredictions`, `testCounts`, `isPartition`,
-  and no `predictions` (PATworks' empty OutOfFoldPredictions) unless a
-  partition. As runCVFolds, a split with no positive weight is
+  no `predictions` (PATworks' empty OutOfFoldPredictions), no `scores`,
+  `bestComponents` or `rmsecv`, and `rmse` for the pooled RMSE only. As
+  runCVFolds, a split with no positive weight is
   `InvalidWeights` under "mean-fold", and a non-finite score
   `InvalidScore`. On every route a pipeline holding a VIPSelector or
   SRSelector step is refused (`FittedTemplate`), and a pipeline with
@@ -4768,6 +4766,75 @@ option with crossValidate of its steps, gridSearch on makeSplits folds with
 crossValidate on them, and summarizeWorkflow's triage with
 sampleDiagnostics. The check runs in about 1 s. The extras module
 grew by 23 kB (8 kB gzipped).
+
+<!-- ---- wave 9: cross-validation options and gaps in searches -->
+## Cross-validation options on every route, and searches on spectra with gaps
+
+`crossValidate` takes PATworks' `Scoring`, `Aggregation` and
+`SampleWeights` for every kind of pipeline and every split design:
+
+```js
+const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5, scoring: "mae", aggregation: "mean-fold", sampleWeights: w });
+cv.score;            // the mean of the five weighted MAEs; also pooledScore, meanScore, foldScores
+cv.scores;           // score at 1, 2, ... components; bestComponents is the best of them
+cv.rmse; cv.rmsecv;  // the pooled RMSE, weighted when weights are given
+
+// Your own score: (truth, predictions[, weights]) => number.
+await pw.crossValidate(template, cal, { folds: 5, scoring: (t, p) => Math.max(...t.map((v, i) => Math.abs(v - p[i]))) });
+
+// Spectra with gaps (NaN): imputer settings as candidates, the imputer refitted in every training fold.
+const factory = (p) => pw.pipeline(pw.fittedImputerStep({ strategy: p.strategy }), pw.pls({ components: p.components }));
+await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], components: [1, 2, 3, 4] }), gappy, { folds: 5 });
+```
+
+- **No option is dropped.** Before, the plain fold routes ignored
+  `scoring`, `aggregation`, `weights` and misspelt names without a word.
+  Now every route honours the three, and an unknown name is
+  `INVALID_OPTION` before anything is fitted; so are PATworks' options with
+  no counterpart here (`Groups`, `Metadata`, `SampleMetadata`,
+  `ReturnModels`, `ReturnIndices`, `NJobs`), with what to use instead.
+  Names ignore case; `sampleWeights` is `weights`, and both together are
+  refused. Without these options every result is what it was, to the bit.
+- `scoring` is "auto", a name of the metric list (`pw.metricDefinition`) or
+  a function; `aggregation` "pooled" (default) or "mean-fold"; `weights`
+  one value >= 0 per row, used in scoring only, never in the fits (as
+  PATworks). Any of the three adds `scoring`, `aggregation`, `score`,
+  `pooledScore`, `meanScore`, `foldScores` and `scores`, for folds and for a
+  partition given as `splits` alike; other designs (holdout, repeats, time)
+  have no `scores` or `bestComponents`, and `rmse` for the pooled RMSE
+  only. An empty `weights` list is none. A metric undefined
+  on a fold (R² of one row) is NaN there under "pooled" and
+  `patworks:modelSelection:InvalidScore` under "mean-fold"; a fold without
+  weight likewise, with `InvalidWeights`. A function or `slope` has no
+  known best, so `bestComponents` is null.
+- For `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()`,
+  `scoring` is a classification metric or a function of the labels.
+  A metric name alone keeps the result these routes had (no `aggregation`
+  or `pooledScore`; `scores` from `plsda()` only, `foldScores` and
+  `meanScore` from the other three only).
+- `gridSearch`, `randomSearch` and `nestedValidate` take NaN spectra, as
+  PATworks 432f9a3: a candidate whose first step is `fittedImputerStep` is
+  scored as `crossValidate` of that pipeline (the same out-of-fold
+  predictions to the bit); any other fails alone (`status: "failed"`,
+  `errorCode: "NON_FINITE"`, and the new `errorId:
+  "MATLAB:validators:mustBeFinite"`), and when all fail the search is
+  `NoSuccessfulCandidates` naming that id. Infinite spectra and missing
+  references are refused before the first fit. `innerSplits` sees the gaps.
+  `plsPathSearch` still takes complete spectra only, as PATworks'.
+- `allowNonconvergedEM` (gridSearch, randomSearch) must be true or false
+  and changes nothing: no model of the port's pipelines imputes by EM yet.
+
+Checked by `tools/check_cv.mjs` (200 checks) against the cases of
+PATworks' tests (`tools/extract_cv_fixtures.py`: IntervalImputedAggregation,
+CrossValidation, ChemometricCV, ModelSelectionCompatibility, PipelineSearch,
+MissingDataFit and RPDStages, at their own tolerances) and a NumPy / ikpls /
+scikit-learn recomputation (`tools/make_cv_reference.py`): seven metrics,
+pooled and mean-fold, plain and weighted, at 1 to 4 components on beer, the
+grid and nested validation with 1 % of the values missing, and three
+classification metrics, to 10⁻⁹ and 10⁻¹² relative. Then 19 kinds of
+regression pipeline and 6 of classifier are each run with every option, by
+folds and through `splits`, and with 15 calls that must be refused.
+<!-- ---- end wave 9 cv -->
 
 <!-- ---- end wave 8 modelsel -->
 
@@ -6261,7 +6328,7 @@ identifiers. Indices and fold numbers are 0-based.
   - Option names and table column names ignore case, so two names that
     differ only in case are refused rather than one silently winning.
 - **Not ported:** single precision, missing-value handling outside
-  `pw.pca()` (`missingX`), the FittedImputer step and `imputedCrossValidate`,
+  `pw.pca()` (`missingX`), the FittedImputer step (in searches too) and `imputedCrossValidate`,
   `ScoreTolerance` outside the path searches (`plsPathSearch`,
   `plsdaPathSearch`), the diagnostic outputs of the ported steps (`despike`
   details), and the PATworks methods docs/PORTING.md lists as not ported.
@@ -6338,7 +6405,7 @@ identifiers. Indices and fold numbers are 0-based.
   port's Cholesky factor (MATLAB's `chol`: the same test on LAPACK's
   factor). `crossValidate` refits the whole pipeline per fold (as
   PATworks) rather than sharing row-wise steps across folds; no
-  `ReturnModels`, `SampleWeights` or callback scoring.
+  `ReturnModels`.
 - **Influence and sample diagnostics** (`influence`, `sample_diagnostics`,
   `latent_diagnostics`). The models are the port's: MLR and PCR with one
   response (PATworks allows several), PLS with one or more; the
@@ -6805,6 +6872,28 @@ identifiers. Indices and fold numbers are 0-based.
   unit; feature names and per-variable units come through `metadata`. NaN
   passes it, as in PATworks, to a pipeline that starts with
   `fittedImputerStep()`; PATworks chains the two in one Pipeline.
+<!-- ---- wave 9: cross-validation options -->
+- **Cross-validation options and searches with gaps** (wave 9):
+  - `scoring: "auto"` of a `plsda()` pipeline is balanced accuracy, as this
+    port has always chosen its component count (PATworks: accuracy, the
+    default of the other classifiers here too); ask for "accuracy" by name.
+    A metric name alone leaves an undefined fold or pooled score NaN for a
+    classifier; with `aggregation`, `weights` or a function it is
+    `InvalidScore`, as PATworks.
+  - `scores` gives the score at every component count and `bestComponents`
+    follows it (PATworks scores the template's own count only). `rmse` and
+    `rmsecv` stay the pooled RMSE whatever the metric; `rmsec` (calibration)
+    is never weighted.
+  - No `Scoring="model"`, `Groups`, `Metadata`, `SampleMetadata`,
+    `ReturnModels`, `ReturnIndices` or `NJobs`: refused with a message.
+    Classifiers take partitions only.
+  - A search row's `errorId` is PATworks' `ErrorIdentifier`, null where the
+    port has only a code. Searches add the RMSE up fold by fold and
+    `crossValidate` row by row, so the two can differ in the last bits
+    (below 10⁻¹⁵ relative on beer).
+  - `allowNonconvergedEM` is checked and has no effect: without EM
+    imputation in `pls()` there are no `EMConverged` fields and no
+    `EMNotConverged` failures.
 <!-- ---- wave 8: preprocessing completions -->
 - **Inverse transforms; GroupCenter, FittedImputer, VIPSelector and SRSelector steps** (wave 8):
   - `inverseTransform`, `scaleFactors`, `dilutionFactors` and `fiberCenters`
@@ -6837,7 +6926,8 @@ identifiers. Indices and fold numbers are 0-based.
     (`UNSUPPORTED_PIPELINE`); GroupCenter in mode "centroid" fits, predicts
     and cross-validates, refitted per fold, before `knn()`, `simca()`,
     `discriminantAnalysis()`, `knnRegression()` and the wave-7 regressors.
-    Other workflows refuse NaN as before. `gridSearch`'s chain route and
+    `gridSearch`, `randomSearch` and `nestedValidate` take NaN spectra too
+    (wave 9); other workflows refuse NaN as before. `gridSearch`'s chain route and
     `screenPLS` pass the groups (sliced per fold; screenPLS passes the
     dataset's groups to every stage option). `bootstrapPLS` and `bootstrapPCA` refuse both steps
     (`UNSUPPORTED_PIPELINE`; PATworks refits the whole pipeline in every
@@ -6845,8 +6935,8 @@ identifiers. Indices and fold numbers are 0-based.
   - `imputedCrossValidate` is crossValidate of the template with the imputer
     as its first step (PATworks fits the imputer and the template per fold:
     the same computation); `pls()`, `pcr()` and `mlr()` templates only, with
-    crossValidate's options (no Groups, ReturnModels or classifiers; Scoring,
-    Aggregation and SampleWeights only with `splits`, which takes any
+    crossValidate's options (no Groups, ReturnModels or classifiers;
+    Scoring, Aggregation and SampleWeights on every design; `splits` takes any
     makeSplits design as `crossValidate({ splits })` does, the imputer
     refitted on each split's training rows); the result adds `imputer`.
   - The VIPSelector and SRSelector steps (`pw.vipSelector(fitted)`,
@@ -6950,8 +7040,7 @@ identifiers. Indices and fold numbers are 0-based.
     pls() pipeline fit IKPLS algorithm 1 in their folds (PATworks refits the
     chosen algorithm, as does crossValidate's split loop, which refits the
     pipeline itself: `crossValidate({ splits })` of a design that is not a
-    partition, and a partition scored otherwise than by the pooled RMSE, as
-    with `scoring` "mae" or a callback, mean-fold scores or weights; for one response the four are the same model, and the
+    partition; for one response the four are the same model, and the
     fitted coefficients agree with algorithm 1 to about 1e-14 relative on
     beer). A selector step's `supportModel` takes algorithm 1 only.
   - `pw.pca()` has no Solver "randomized" (it draws from MATLAB's `randn`

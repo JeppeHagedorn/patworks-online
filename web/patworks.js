@@ -2583,6 +2583,10 @@ function splitFoldIds(dataset, split, names) {
     : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
 }
 
+/** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
+const isPipelineTemplate = (t) =>
+  t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
+
 /**
  * Out-of-fold predictions for every row of `dataset` (see resolveSplit for
  * the options). Centring, the model and every preprocessing step that learns
@@ -2595,12 +2599,33 @@ function splitFoldIds(dataset, split, names) {
  * one value and bestComponents is null. A fitted pipeline (or any object
  * with a list of steps) is cross-validated as the template of its steps,
  * refitted in every fold; the fitted model itself is not used.
+ *
+ * options: the split options (method, folds, blockSize, seed; or foldIds;
+ * or splits, any makeSplits design), and PATworks' scoring options, for
+ * every kind of pipeline:
+ *   scoring      a metric name ("rmse", "mae", "r2", "sep", ...; for a
+ *                classifier "accuracy", "balancedAccuracy", "mcc"), "auto"
+ *                (the default: RMSE, or the classifier's own) or a function
+ *                (truth, predictions[, weights]) => number
+ *   aggregation  "auto" or "pooled" (one score of all held-out
+ *                predictions) or "mean-fold" (the mean of the fold scores)
+ *   weights      one nonnegative weight per row (PATworks' SampleWeights,
+ *                also accepted as sampleWeights), used in scoring only
+ * Names in any case; an unknown one is refused. With any of the three the
+ * result adds scoring, aggregation, score, pooledScore, meanScore,
+ * foldScores and `scores` (the score at 1..components; null for a function
+ * and for models without a curve), and bestComponents is the best of
+ * `scores` in the metric's direction (null when there is none: a function,
+ * the slope). `rmse` and `rmsecv` stay the pooled RMSE, weighted when
+ * weights are given; `rmsec` is of the plain fits, never weighted. Two
+ * exceptions: a classifier given a metric name alone keeps its route's own
+ * fields (no aggregation or pooledScore; `scores` for plsda() only, foldScores
+ * and meanScore for the others only), and `splits` that are not a
+ * partition return the split loop's result (crossValidateSplits: no
+ * `scores`, bestComponents or rmsecv; `rmse` for the pooled RMSE only).
  */
-/** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
-const isPipelineTemplate = (t) =>
-  t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
-
 export function crossValidate(...args) {
+  args = args.slice(0, 3);
   // A fitted pipeline, or { steps }: the template of its steps (as this
   // function has always read template.steps).
   const given = args[0];
@@ -2618,7 +2643,8 @@ export function crossValidate(...args) {
       return Promise.reject(error);
     }
   }
-  const run = async (template, dataset, options = {}) => {
+  // `folds`: the held-out rows of a `splits` partition, in its own order.
+  const run = async (template, dataset, options = {}, folds = null) => {
     if (!isPipelineTemplate(template)) {
       const conformal = template instanceof ConformalTemplate || template instanceof FittedConformal;
       throw new PatworksError(
@@ -2628,15 +2654,25 @@ export function crossValidate(...args) {
           : `crossValidate needs a pipeline template (pw.pipeline(...)), or a fitted pipeline (its template is cross-validated); got ${template === null ? "null" : typeof template === "object" ? (template.constructor?.name ?? "an object") : typeof template}.`,
       );
     }
+    // Unknown names are refused here, for every route; scoring, aggregation
+    // and weights are applied to whatever the route predicts (scoredCV).
+    const o = crossValidateOptions(options);
     // Any makeSplits design (model-selection completions section).
-    if (options?.splits !== undefined) return crossValidateSplits(template, dataset, options, (partition) => run(template, dataset, partition));
+    if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (partition, rows) => run(template, dataset, partition, rows));
+    const scorer = cvScorer(template, dataset, o);
+    if (scorer) scorer.folds = folds;
+    options = Object.fromEntries(SPLIT_KEYS.filter((key) => o[key] !== undefined).map((key) => [key, o[key]]));
     if (template instanceof ClassifierPipeline) {
-      return template.steps[template.steps.length - 1].op === "plsda" ? crossValidateClasses(template, dataset, options) : crossValidateNative(template, dataset, options);
+      const isPlsda = template.steps[template.steps.length - 1].op === "plsda";
+      const classRoute = isPlsda ? crossValidateClasses : crossValidateNative;
+      // Scoring alone is the route's own; the rest is scored from its labels.
+      if (!scorer?.extended) return classRoute(template, dataset, { ...options, scoring: scorer?.metric });
+      return scoredClassCV(await classRoute(template, dataset, { ...options, scoring: "accuracy" }), dataset, scorer);
     }
-    if (template instanceof MixturePipeline) return crossValidateMixture(template, dataset, options);
-    if (template instanceof NeighborRegressionPipeline) return crossValidateNeighbors(template, dataset, options);
+    if (template instanceof MixturePipeline) return scoredCV(await crossValidateMixture(template, dataset, options), dataset, scorer);
+    if (template instanceof NeighborRegressionPipeline) return scoredCV(await crossValidateNeighbors(template, dataset, options), dataset, scorer);
     // Wave-7 regressors and ensembles: refitted on every training fold (see their section).
-    if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate) return refitCrossValidate(template, dataset, options);
+    if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate) return scoredCV(await refitCrossValidate(template, dataset, options), dataset, scorer);
     const last = template.steps[template.steps.length - 1];
     const names = dataset.groupNames();
     const split = resolveSplit(dataset.rows, options, names.length);
@@ -2713,7 +2749,7 @@ export function crossValidate(...args) {
         }
       }
       warnings.push(...groupSpellingWarnings(dataset, names));
-      return {
+      const result = {
         ...split,
         ...(split.method === "groups" ? { foldNames: names } : {}),
         warnings,
@@ -2726,6 +2762,8 @@ export function crossValidate(...args) {
         rmsec: Float64Array.from(out.rmsec),
         bestComponents: last.components === undefined ? null : out.bestNumComponents,
       };
+      if (!scorer) return result;
+      return await scoredCV(result, dataset, scorer, Array.from({ length: components }, (_, a) => all.slice(a * dataset.rows, (a + 1) * dataset.rows)));
     } finally {
       out.free();
     }
@@ -7645,9 +7683,12 @@ function frozenCopy(value) {
   return copy;
 }
 
-/** Row weights (PATworks' SampleWeights), checked as runCVFolds checks them. */
+/** An array or typed array of length 0 (MATLAB's []). */
+const isEmptyList = (v) => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === 0;
+
+/** Row weights (PATworks' SampleWeights; empty is none), checked as runCVFolds checks them. */
 function rowWeights(weights, rows, id = "patworks:modelSelection:InvalidWeights") {
-  if (weights === undefined || weights === null) return null;
+  if (weights === undefined || weights === null || isEmptyList(weights)) return null;
   if (typeof weights !== "object" || weights.length !== rows || !Array.from(weights).every((v) => typeof v === "number")) {
     throw workflowError(id, `weights must hold one number per row (${rows}).`);
   }
@@ -7889,7 +7930,7 @@ export function stepGrid(factory, grid = {}) {
     .map((k) => k.spec);
 }
 
-const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation", "refit", "errorAction", "weights", "onProgress"];
+const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation", "refit", "errorAction", "weights", "sampleWeights", "allowNonconvergedEM", "onProgress"];
 
 /**
  * Port of patworks.modelSelection.gridSearch: cross-validate a pipeline for
@@ -7907,7 +7948,12 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  *                with a scoring function
  *   aggregation  "auto" or "pooled" (one score of all held-out predictions)
  *                or "mean-fold" (the mean of the fold scores)
- *   weights      one nonnegative weight per row, used in scoring
+ *   weights      one nonnegative weight per row, used in scoring (also
+ *                accepted as sampleWeights)
+ *   allowNonconvergedEM  true or false (default): PATworks' option for
+ *                candidates with an EM imputation (missingX "em") that did
+ *                not converge. No step or model a pipeline of this port can
+ *                hold has one yet, so it is checked and changes nothing
  *   refit        refit the best on all rows (default true): bestEstimator
  *   errorAction  "record" (default: a failing candidate is marked failed)
  *                or "error" (the first failing candidate's error is thrown)
@@ -7924,6 +7970,12 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * predictionEnsemble(), is cross-validated by refitting it on every
  * training fold (as crossValidate does), whatever its steps. Ties keep the
  * earlier candidate.
+ * Spectra may contain NaN (missing values): a pls(), pcr() or mlr()
+ * candidate whose first step is fittedImputerStep() is then evaluated as
+ * crossValidate evaluates it (the fill values learned in each training
+ * fold); any other candidate fails with NON_FINITE
+ * (MATLAB:validators:mustBeFinite), recorded or thrown as errorAction says.
+ * Infinite spectra and missing reference values are refused up front.
  * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
  * bestScore is optimistic, since it was used to choose: validate the whole
  * search with nestedValidate.
@@ -7954,9 +8006,32 @@ function chainPredictions(template, dataset, plan, y) {
   }
 }
 
+/** Whether a search's spectra have gaps (NaN); infinite spectra and missing references are refused. */
+function searchInput(dataset) {
+  const gapped = dataset.X.some(Number.isNaN);
+  if (gapped) requireFiniteFor([{ op: "FittedImputer" }], dataset, { response: true });
+  else requireFinite(dataset, { response: true });
+  return gapped;
+}
+
+/** The failure of a candidate that cannot fit spectra with gaps (PATworks' internal.matrix). */
+function missingPredictors(dataset) {
+  const ids = dataset.ids.filter((_, i) => dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols).some(Number.isNaN));
+  return new PatworksError(
+    "NON_FINITE",
+    `This candidate does not fit spectra with missing values: its first step must be fittedImputerStep(), before pls(), pcr() or mlr(). Rows with NaN: ${ids.slice(0, 20).join(", ")}${ids.length > 20 ? `, … ${ids.length} rows` : ""}. (MATLAB:validators:mustBeFinite)`,
+    { ids, id: "MATLAB:validators:mustBeFinite" },
+  );
+}
+
+/** PATworks' AllowNonconvergedEM of the searches: checked, without effect (no EM imputation in a pipeline here). */
+function checkAllowNonconvergedEM(value) {
+  if (value !== undefined && typeof value !== "boolean") throw new PatworksError("INVALID_OPTION", `allowNonconvergedEM must be true or false; got ${shown(value)}.`);
+}
+
 export function gridSearch(...args) {
   const run = async (factory, candidates, dataset, options = {}) => {
-    const o = workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS);
+    const o = oneWeightsOption(workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS));
     if (typeof factory !== "function") throw new PatworksError("INVALID_OPTION", "gridSearch needs a factory: (settings) => pw.pipeline(...).");
     const grid = isPlainObject(candidates) ? parameterGrid(candidates) : candidates;
     if (!Array.isArray(grid) || !grid.length) {
@@ -7969,9 +8044,10 @@ export function gridSearch(...args) {
     const errorAction = oneOf(o.errorAction ?? "record", "errorAction", ["record", "error"]);
     const refit = o.refit ?? true;
     if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
+    checkAllowNonconvergedEM(o.allowNonconvergedEM);
     const onProgress = callback(o.onProgress, "onProgress");
     const scoring = searchScoring("gridSearch", o);
-    requireFinite(dataset, { response: true });
+    const gapped = searchInput(dataset);
     const plan = workflowFolds(dataset, o);
     const weights = rowWeights(o.weights, dataset.rows);
     const total = grid.length;
@@ -7996,6 +8072,8 @@ export function gridSearch(...args) {
         }
         const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
+        // predictorMatrix: gaps only for a candidate that fits with missing values.
+        if (gapped && !(template instanceof Pipeline && isImputerStep(pre[0]))) throw missingPredictors(dataset);
         // pls(), pcr() and mlr() pipelines with orthogonal filters take this
         // route too (the chain route below would take the filters as
         // selectors): as crossValidate, the filters are fitted on every
@@ -8087,6 +8165,7 @@ export function gridSearch(...args) {
         rank: null,
         status: s ? "passed" : "failed",
         errorCode: s ? null : outcome.error.code,
+        errorId: s ? null : (outcome.error.details?.id ?? null),
         errorMessage: s ? null : outcome.error.message,
       });
     }
@@ -8131,7 +8210,7 @@ export function gridSearch(...args) {
   return viaExtras(run, this, args);
 }
 
-const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "onProgress"];
+const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "sampleWeights", "onProgress"];
 
 /**
  * Port of patworks.modelSelection.nestedValidate: run a whole model search
@@ -8162,9 +8241,13 @@ const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", 
  * (NESTED_GROUP_LEAKAGE otherwise). Returns score, pooledScore, meanScore,
  * foldScores, predictions (every row once), outerFolds (per outer fold:
  * ids, inner fold ids, the choice and the search result) and the split.
+ * Spectra may contain NaN (missing values): `train` then holds the gaps, in
+ * search and in innerSplits. gridSearch and randomSearch accept them for
+ * candidates with fittedImputerStep() first; a design made from the spectra
+ * (Kennard-Stone, duplex) must handle or refuse them.
  */
 export async function nestedValidate(search, dataset, options = {}) {
-  const o = workflowOptions("nestedValidate", options, NESTED_OPTIONS);
+  const o = oneWeightsOption(workflowOptions("nestedValidate", options, NESTED_OPTIONS));
   if (typeof search !== "function") {
     throw new PatworksError("INVALID_OPTION", "nestedValidate needs a search: (train, inner, context) => pw.gridSearch(factory, grid, train, inner).");
   }
@@ -8185,7 +8268,8 @@ export async function nestedValidate(search, dataset, options = {}) {
   }
   // InnerSplitsFcn and inner Labels / FoldIDs (model-selection completions section).
   const innerDesign = nestedInnerDesign(o, inner, dataset.rows);
-  requireFinite(dataset, { response: true });
+  // Gaps (NaN) reach the search and innerSplits, which accept or refuse them.
+  searchInput(dataset);
   // nestedValidate checks its weights as the metrics do (metrics.internal.weights).
   const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
   const plan = workflowFolds(dataset, o);
@@ -9048,23 +9132,190 @@ function predefinedSplit(rows, options) {
   return { method: "foldIds", folds: Math.max(...codes) + 1, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
 }
 
-const SPLITS_CV_OPTIONS = ["splits", "scoring", "aggregation", "weights"];
+const CROSS_VALIDATE_OPTIONS = [...SPLIT_KEYS, "splits", "scoring", "aggregation", "weights", "sampleWeights"];
+// PATworks' crossValidate options without a counterpart here.
+const CROSS_VALIDATE_NOT_PORTED = {
+  groups: 'crossValidate warns when a fold splits a group of the dataset; hold out whole groups with { method: "groups" }, or make the folds with pw.makeSplits(dataset, { method: "group", groups: true })',
+  metadata: "the port's steps read the dataset's groups only",
+  samplemetadata: "the port's steps read the dataset's groups only",
+  returnmodels: "fit the template on each fold's rows (makeSplits gives them) to keep the models",
+  returnindices: "foldIds gives the held-out rows of every fold",
+  njobs: "the folds run one after the other",
+};
+
+/** `weights` under either name (PATworks' SampleWeights), once; null or an empty list is none. */
+function oneWeightsOption({ sampleWeights, ...o }) {
+  if (sampleWeights !== undefined && o.weights !== undefined) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
+  const weights = o.weights ?? sampleWeights ?? undefined;
+  delete o.weights;
+  return weights === undefined || isEmptyList(weights) ? o : { ...o, weights };
+}
+
+/** crossValidate's options by their canonical names; unknown ones refused, whatever the route. */
+function crossValidateOptions(options) {
+  for (const key of isPlainObject(options) ? Object.keys(options) : []) {
+    const why = Object.hasOwn(CROSS_VALIDATE_NOT_PORTED, key.toLowerCase()) ? CROSS_VALIDATE_NOT_PORTED[key.toLowerCase()] : null;
+    if (why && options[key] !== undefined) throw new PatworksError("INVALID_OPTION", `"${key}" is an option of PATworks' crossValidate that this port does not take: ${why}.`);
+  }
+  return oneWeightsOption(workflowOptions("crossValidate", options ?? undefined, CROSS_VALIDATE_OPTIONS));
+}
+
+/**
+ * The scoring of a cross-validation (runCVFolds' resolveScoring,
+ * resolveAggregation, validateWeights, scoreFold and finalizeCVScore) for
+ * the kind of `template`, or null when no scoring option is given (the
+ * route's own result is then returned as it is). `score(rows, predicted,
+ * allowNaN)` scores the rows at those positions; `extended` says that more
+ * than a metric name was given.
+ */
+function cvScorer(template, dataset, o, always = false) {
+  if (!always && o.scoring === undefined && o.aggregation === undefined && o.weights === undefined) return null;
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
+  const aggregation = oneOf(o.aggregation ?? "auto", "aggregation of crossValidate", ["auto", "pooled", "mean-fold"]) === "mean-fold" ? "mean-fold" : "pooled";
+  const weights = rowWeights(o.weights, dataset.rows);
+  const classifier = template instanceof ClassifierPipeline;
+  const fn = typeof o.scoring === "function" ? o.scoring : null;
+  const given = o.scoring ?? "auto";
+  if (!fn && typeof given !== "string") throw new PatworksError("INVALID_OPTION", "scoring of crossValidate must be a metric name or a function (truth, predictions[, weights]) => number.");
+  if (/^model$/i.test(given)) throw new PatworksError("INVALID_OPTION", `Scoring "model" (the estimator's own score) is not ported; use ${classifier ? '"accuracy"' : '"r2"'}.`);
+  const auto = !fn && /^auto$/i.test(given);
+  let metric = null;
+  if (classifier) {
+    // "auto": what the route scores by without the option.
+    if (!fn) metric = classScoring(auto ? (template.steps[template.steps.length - 1].op === "plsda" ? "balancedAccuracy" : "accuracy") : given);
+  } else if (!fn) {
+    const definition = metricDefinition(auto ? "rmse" : given);
+    if (definition.task !== "regression") throw new PatworksError("INVALID_OPTION", `Scoring ${definition.name} is a classification metric; this pipeline is scored as a regression.`);
+    metric = definition.name;
+  }
+  const pick = classifier ? (values, rows) => Array.from(rows, (i) => values[i]) : (values, rows) => Float64Array.from(rows, (i) => values[i]);
+  const reference = classifier ? requireClasses(dataset, "crossValidate of a classifier") : dataset.y;
+  // scoreFold of runCVFolds: a split without positive weight is NaN when
+  // pooled and an error under mean-fold; a score must be finite (NaN allowed
+  // for a pooled run's folds).
+  const score = async (rows, predicted, allowNaN, name = metric) => {
+    const truth = pick(reference, rows);
+    const w = weights && Float64Array.from(rows, (i) => weights[i]);
+    if (w && !w.some((v) => v > 0)) {
+      if (!allowNaN) throw workflowError("patworks:modelSelection:InvalidWeights", "Every test split needs positive total weight.");
+      return NaN;
+    }
+    if (name === null) return callScore(fn, truth, predicted, w, allowNaN);
+    const value = classifier ? nativeScore(truth, predicted, name, w) : scoreResponse(truth, predicted, w)[name];
+    if (value === Infinity && /^rpd/i.test(name)) {
+      throw workflowError(
+        "patworks:modelSelection:InvalidScore",
+        'RPD is infinite because its denominator is zero (zero error: the predictions match the references exactly; for rpdsep also a constant offset, zero SEP), so it cannot be ranked. Score this model with "rmse".',
+      );
+    }
+    if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw workflowError("patworks:modelSelection:InvalidScore", "Scoring must return a finite real numeric scalar.");
+    return value;
+  };
+  /** The pooled, mean and chosen score, given the fold scores (finalizeCVScore). */
+  const finish = async (foldScores, rows, predicted) => {
+    const pooled = aggregation === "pooled";
+    const pooledScore = pooled || metric ? await score(rows, predicted, !pooled) : null;
+    if (pooled && !Number.isFinite(pooledScore)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
+    const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
+    return { scoring: metric ?? "custom", aggregation, score: pooled ? pooledScore : meanScore, pooledScore, meanScore, foldScores };
+  };
+  /** Every score of one prediction per row (`predicted`, in row order) over the folds. */
+  const all = async (predicted, folds) => {
+    const foldScores = [];
+    for (const rows of folds) foldScores.push(await score(rows, pick(predicted, rows), aggregation === "pooled"));
+    const order = folds.flat();
+    return finish(foldScores, order, pick(predicted, order));
+  };
+  return { metric, aggregation, weights, extended: Boolean(fn) || o.aggregation !== undefined || Boolean(weights), score, finish, all, pick };
+}
+
+/** The held-out rows of every fold, in fold order. */
+function heldOutRows(foldIds) {
+  const folds = [];
+  foldIds.forEach((f, i) => (folds[f] ??= []).push(i));
+  return folds.filter(Boolean);
+}
+
+/** Scores of every prediction in `curve` (NaN where one is undefined), and the best in the metric's direction (0-based; null for none). */
+async function scoreCurve(curve, folds, scorer) {
+  const scores = new Float64Array(curve.length).fill(NaN);
+  for (const [a, predicted] of curve.entries()) {
+    try {
+      scores[a] = (await scorer.all(predicted, folds)).score;
+    } catch (error) {
+      if (error?.details?.id !== "patworks:modelSelection:InvalidScore") throw error;
+    }
+  }
+  const { direction } = metricDefinition(scorer.metric);
+  let best = null;
+  if (direction !== "none") {
+    scores.forEach((v, a) => {
+      if (Number.isFinite(v) && (best === null || (direction === "maximize" ? v > scores[best] : v < scores[best]))) best = a;
+    });
+  }
+  return { scores, best };
+}
+
+/**
+ * A regression route's result scored as asked (`scorer`; null: as it is),
+ * from its out-of-fold predictions; `curve` holds those of 1..components
+ * components. The pooled unweighted RMSE is the route's own, to the bit.
+ */
+async function scoredCV(result, dataset, scorer, curve = null) {
+  if (!scorer) return result;
+  const folds = scorer.folds ?? heldOutRows(result.foldIds);
+  const plain = scorer.metric === "rmse" && scorer.aggregation === "pooled" && !scorer.weights;
+  const scored = await scorer.all(result.predictions.values, folds);
+  if (plain) scored.score = scored.pooledScore = result.rmse;
+  const out = { ...result, ...scored, scores: null };
+  if (scorer.weights) {
+    const order = folds.flat();
+    const rmse = (predicted) => scorer.score(order, scorer.pick(predicted, order), false, "rmse");
+    out.rmse = await rmse(result.predictions.values);
+    if (curve) for (const [a, predicted] of curve.entries()) out.rmsecv[a] = await rmse(predicted);
+    else if (result.rmsecv) out.rmsecv = Float64Array.of(out.rmse);
+  }
+  if (scorer.metric && result.rmsecv) {
+    const { scores, best } = plain ? { scores: Float64Array.from(result.rmsecv), best: null } : await scoreCurve(curve ?? [result.predictions.values], folds, scorer);
+    out.scores = scores;
+    if (!plain && result.bestComponents !== null) out.bestComponents = best === null ? null : best + 1;
+  } else if (!scorer.metric) out.bestComponents = null;
+  return out;
+}
+
+/** scoredCV for a classifier route: from its out-of-fold labels (plsda(): of every count), every metric weighted. */
+async function scoredClassCV(result, dataset, scorer) {
+  const folds = scorer.folds ?? heldOutRows(result.foldIds);
+  const scored = await scorer.all(result.predictions.labels, folds);
+  const weighted = (labels, metric) => nativeScore(dataset.classes, labels, metric, scorer.weights);
+  if (!result.outOfFold) {
+    return { ...result, ...scored, foldScores: Float64Array.from(scored.foldScores), metrics: Object.fromEntries(SCORINGS.map((m) => [m, weighted(result.predictions.labels, m)])) };
+  }
+  const { scores, best } = scorer.metric ? await scoreCurve(result.outOfFold, folds, scorer) : { scores: null, best: null };
+  return {
+    ...result,
+    ...scored,
+    scores,
+    curve: Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(result.outOfFold, (labels) => weighted(labels, m))])),
+    bestComponents: best === null ? null : best + 1,
+  };
+}
 
 /**
  * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
  * testIndices }): a partition (every row tested once, trained on all others)
- * runs as { foldIds }; any other design (holdout, repeats, time windows,
- * partial) refits the template on each split's training rows and predicts
- * its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
+ * runs as { foldIds }, with the split and pooled predictions added when a
+ * regression is given a scoring option; any other design (holdout, repeats,
+ * time windows, partial) refits the template on each split's training rows
+ * and predicts its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
  * over all held-out appearances in split order, and per split), the split
  * predictions, the pooled predictions with their rows, testCounts and
- * isPartition; `predictions` (one per row) only for a partition.
+ * isPartition.
  */
-async function crossValidateSplits(template, dataset, options, runPartition) {
-  for (const key of ["foldIds", "method", "folds", "blockSize", "seed"]) {
-    if (options?.[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or FoldIDs and the split options (${key}), not both.`);
+async function crossValidateSplits(template, dataset, o, runPartition) {
+  for (const key of SPLIT_KEYS) {
+    if (o[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or FoldIDs and the split options (${key}), not both.`);
   }
-  const o = workflowOptions("crossValidate with splits", options, SPLITS_CV_OPTIONS);
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
   const design = splitDesign(o.splits, dataset.rows);
   // VIPSelector / SRSelector steps hold a model fitted on all the rows (prep
@@ -9072,57 +9323,22 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
   refuseFittedModelSteps(template, "crossValidate()");
   // cls() / pacls() pipelines predict one value per row: regression templates here.
   const classifier = template instanceof ClassifierPipeline;
-  // runCVFolds scores every design with Scoring, Aggregation and SampleWeights:
-  // a regression partition given another metric, a callback, "mean-fold" or
-  // weights runs through the split loop below; pooled RMSE (scoring "rmse" or
-  // "auto") is crossValidate's own rmse, so that partition keeps the plain result.
-  const plainRmse = (o.scoring === undefined || (typeof o.scoring === "string" && /^(rmse|auto)$/i.test(o.scoring))) && (o.aggregation === undefined || o.aggregation === "pooled") && o.weights === undefined;
-  if (design.foldIds && (classifier || plainRmse)) {
-    if (classifier && (o.aggregation !== undefined || o.weights !== undefined)) {
-      throw new PatworksError("INVALID_OPTION", "aggregation and weights with splits are taken for regression pipelines; a classifier's partition is scored as crossValidate scores it (scoring only).");
-    }
-    const dropped = classifier ? ["splits"] : ["splits", ...SPLITS_CV_OPTIONS];
-    const rest = Object.fromEntries(Object.entries(options).filter(([k]) => !dropped.includes(k)));
-    const out = await runPartition({ ...rest, foldIds: design.foldIds });
-    const scores = {};
-    if (!classifier && o.scoring !== undefined) {
-      // scoring "rmse" spelled out: the split loop's score fields on the plain result.
-      const foldScores = design.splits.map((s) => Math.sqrt(s.testIndices.reduce((t, i) => t + (out.predictions.values[i] - dataset.y[i]) ** 2, 0) / s.testIndices.length));
-      Object.assign(scores, { scoring: "rmse", aggregation: "pooled", score: out.rmse, pooledScore: out.rmse, meanScore: foldScores.reduce((t, v) => t + v, 0) / foldScores.length, foldScores });
-    }
-    return { ...out, ...scores, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
+  if (design.foldIds) {
+    const { splits: _, ...rest } = o;
+    const rows = design.splits.map((split) => split.testIndices);
+    const out = await runPartition({ ...rest, foldIds: design.foldIds }, rows);
+    const result = { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
+    if (classifier || out.score === undefined) return result;
+    const held = (list) => new Predictions(list.map((i) => dataset.ids[i]), Float64Array.from(list, (i) => out.predictions.values[i]), dataset.responseName, dataset.responseUnit);
+    const order = rows.flat();
+    return { ...result, numSplits: rows.length, splitPredictions: rows.map(held), pooledPredictions: held(order), pooledSampleIndices: order };
   }
   if (classifier) {
     throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, cls, pacls, ensembles); give a partition, or { foldIds }.");
   }
   // With FittedImputer first (prep completions), NaN spectra are missing values.
   requireFiniteFor(template.steps ?? [], dataset, { response: true });
-  const scoringName = o.scoring ?? "rmse";
-  const aggregation = oneOf(o.aggregation ?? "pooled", "aggregation of crossValidate", ["pooled", "mean-fold"]);
-  let metric = null;
-  if (typeof scoringName === "string") {
-    const def = metricDefinition(/^auto$/i.test(scoringName) ? "rmse" : scoringName);
-    if (def.task !== "regression") throw new PatworksError("INVALID_OPTION", `Scoring ${def.name} is a classification metric; these splits are scored for regression.`);
-    metric = def.name;
-  } else if (typeof scoringName !== "function") throw new PatworksError("INVALID_OPTION", "scoring must be a regression metric name or a function (truth, predictions[, weights]) => number.");
-  const weights = rowWeights(o.weights, dataset.rows);
-  // scoreFold of runCVFolds: a split without positive weight is NaN when
-  // pooled and an error under mean-fold; a score must be finite (NaN allowed
-  // for a pooled run's folds).
-  const score = async (rows, values, allowNaN) => {
-    const truth = Float64Array.from(rows, (i) => dataset.y[i]);
-    const w = weights && Float64Array.from(rows, (i) => weights[i]);
-    if (w && !w.some((v) => v > 0)) {
-      if (!allowNaN) throw workflowError("patworks:modelSelection:InvalidWeights", "Every test split needs positive total weight.");
-      return NaN;
-    }
-    if (metric) {
-      const value = scoreResponse(truth, values, w)[metric];
-      if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw invalidScore(metric, value, "Scoring must return a finite real numeric scalar.");
-      return value;
-    }
-    return callScore(scoringName, truth, values, w, allowNaN);
-  };
+  const { metric, aggregation, score, finish } = cvScorer(template, dataset, o, true);
   const splitPredictions = [];
   const foldScores = [];
   const pooledRows = [];
@@ -9145,10 +9361,7 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
     pooledRows.push(...testIndices);
     pooledValues.push(...values);
   }
-  // finalizeCVScore: the pooled score is needed (and must be finite) only when pooled.
-  const pooledScore = aggregation === "pooled" || metric ? await score(pooledRows, Float64Array.from(pooledValues), aggregation !== "pooled") : null;
-  if (aggregation === "pooled" && !Number.isFinite(pooledScore)) throw invalidScore(metric, pooledScore, "The pooled scoring rule must produce one finite real scalar.");
-  const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
+  const scores = await finish(foldScores, pooledRows, Float64Array.from(pooledValues));
   const warnings = [];
   if (dataset.groups) {
     const leaks = design.splits.filter((s) => {
@@ -9163,15 +9376,10 @@ async function crossValidateSplits(template, dataset, options, runPartition) {
     splits: frozenCopy(design.splits),
     testCounts: design.testCounts,
     isPartition: design.isPartition,
-    foldIds: design.foldIds,
-    scoring: metric ?? "custom",
-    aggregation,
-    score: aggregation === "pooled" ? pooledScore : meanScore,
-    pooledScore,
-    meanScore,
-    foldScores,
-    rmse: metric === "rmse" && aggregation === "pooled" ? pooledScore : undefined,
-    predictions: design.foldIds ? new Predictions(dataset.ids, pooledRows.reduce((out, i, k) => ((out[i] = pooledValues[k]), out), new Float64Array(dataset.rows)), dataset.responseName, dataset.responseUnit) : null,
+    foldIds: null,
+    ...scores,
+    rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
+    predictions: null,
     splitPredictions,
     pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
     pooledSampleIndices: pooledRows,
@@ -9824,6 +10032,8 @@ export function plsPathSearch(...args) {
     const grid = candidates.flatMap((steps, c) => components.map((a) => ({ candidate: c, components: a })));
     const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale: modelOptions.scale ?? false }));
     const splitOptions = Object.fromEntries(SPLIT_KEYS.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+    // plsPathSearch takes complete spectra only, as in PATworks (gridSearch takes gaps).
+    if (dataset instanceof Dataset) requireFinite(dataset, { response: true });
     if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
       const plan = workflowFolds(dataset, splitOptions);
       checkSplitGroups(dataset, o.groups, foldSplits(plan.foldIds), "foldIds");
@@ -12049,10 +12259,15 @@ async function refitFolds(template, dataset, split, foldIds, names, onFold) {
   }
 }
 
+/** One classification metric of labels that may be "not assigned" (NaN where undefined). */
+function nativeScore(truth, labels, metric, weights) {
+  const [t, p] = labels.some(isUnassigned) ? unassignedAsText(truth, labels) : [truth, labels];
+  return classMetric(t, p, metric, weights).value ?? NaN;
+}
+
 /** Accuracy, balanced accuracy and MCC of labels that may be "not assigned". */
 function nativeScores(truth, labels) {
-  const [t, p] = labels.some(isUnassigned) ? unassignedAsText(truth, labels) : [truth, labels];
-  return Object.fromEntries(SCORINGS.map((m) => [m, classMetric(t, p, m).value ?? NaN]));
+  return Object.fromEntries(SCORINGS.map((m) => [m, nativeScore(truth, labels, m)]));
 }
 
 /**
@@ -19212,7 +19427,8 @@ const RANDOM_SEARCH_OPTIONS = [...GRID_SEARCH_OPTIONS.filter((k) => k !== "seed"
  */
 export function randomSearch(...args) {
   const run = async (factory, candidates, dataset, options = {}) => {
-    const o = workflowOptions("randomSearch", options, RANDOM_SEARCH_OPTIONS);
+    const o = oneWeightsOption(workflowOptions("randomSearch", options, RANDOM_SEARCH_OPTIONS));
+    checkAllowNonconvergedEM(o.allowNonconvergedEM);
     const list = isPlainObject(candidates) ? parameterGrid(candidates) : candidates;
     if (!Array.isArray(list) || !list.length) throw workflowError("patworks:modelSelection:InvalidGrid", "candidates must be a nonempty list of settings or a grid object.");
     const k = o.numCandidates ?? Math.min(10, list.length);
@@ -20264,7 +20480,9 @@ export function imputedCrossValidate(template, dataset, options = {}) {
       throw new PatworksError("UNSUPPORTED_PIPELINE", `imputedCrossValidate takes a pls(), pcr() or mlr() pipeline template; got ${describeWorkflow(template)}.`);
     }
     if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "Options of imputedCrossValidate must be an object.");
-    const { imputer = fittedImputer(), ...rest } = options;
+    const names = Object.keys(options).filter((key) => key.toLowerCase() === "imputer");
+    if (names.length > 1) throw new PatworksError("INVALID_OPTION", "Give imputer once.");
+    const { [names[0] ?? "imputer"]: imputer = fittedImputer(), ...rest } = options;
     if (imputer instanceof FittedImputerModel) {
       throw new PatworksError("INVALID_OPTION", "imputedCrossValidate needs an unfitted imputer template (pw.fittedImputer(...)), not a fitted imputer. (patworks:modelSelection:AlreadyFittedImputer)", { id: "patworks:modelSelection:AlreadyFittedImputer" });
     }

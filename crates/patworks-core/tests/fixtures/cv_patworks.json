@@ -1,0 +1,1390 @@
+{
+ "source": "PATworks 432f9a3",
+ "cases": [
+  {
+   "kind": "imputedLoo",
+   "name": "imputed leave-one-out, weighted pooled R2",
+   "X": [
+    [
+     1.0,
+     -0.4161468365471424,
+     0.8414709848078965,
+     1.0
+    ],
+    [
+     2.0,
+     null,
+     0.9092974268256817,
+     2.0
+    ],
+    [
+     3.0,
+     0.960170286650366,
+     0.1411200080598672,
+     0.0
+    ],
+    [
+     4.0,
+     -0.14550003380861354,
+     -0.7568024953079282,
+     1.0
+    ],
+    [
+     5.0,
+     -0.8390715290764524,
+     -0.9589242746631385,
+     2.0
+    ],
+    [
+     6.0,
+     0.8438539587324921,
+     -0.27941549819892586,
+     0.0
+    ],
+    [
+     7.0,
+     0.1367372182078336,
+     0.6569865987187891,
+     1.0
+    ],
+    [
+     8.0,
+     null,
+     0.9893582466233818,
+     2.0
+    ],
+    [
+     9.0,
+     0.6603167082440802,
+     0.4121184852417566,
+     0.0
+    ],
+    [
+     10.0,
+     0.40808206181339196,
+     -0.5440211108893698,
+     1.0
+    ],
+    [
+     11.0,
+     -0.9999608263946371,
+     -0.9999902065507035,
+     2.0
+    ],
+    [
+     12.0,
+     0.424179007336997,
+     -0.5365729180004349,
+     0.0
+    ]
+   ],
+   "y": [
+    2.682941969615793,
+    3.8185948536513634,
+    3.2822400161197343,
+    2.4863950093841436,
+    3.082151450673723,
+    5.441169003602148,
+    8.313973197437578,
+    9.978716493246763,
+    9.824236970483513,
+    8.911957778221261,
+    9.000019586898594,
+    10.92685416399913
+   ],
+   "components": 1,
+   "foldIds": [
+    "sample-1",
+    "sample-2",
+    "sample-3",
+    "sample-4",
+    "sample-5",
+    "sample-6",
+    "sample-7",
+    "sample-8",
+    "sample-9",
+    "sample-10",
+    "sample-11",
+    "sample-12"
+   ],
+   "options": {
+    "scoring": "r2",
+    "aggregation": "pooled",
+    "weights": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11
+    ]
+   },
+   "absTol": 1e-12,
+   "pin": {
+    "file": "tests/IntervalImputedAggregationTest.m",
+    "test": "imputedLooMatchesManualWeightedPredictions",
+    "lines": [
+     17,
+     32,
+     36,
+     126,
+     127
+    ],
+    "matlab": [
+     "weights = (0:n-1).';",
+     "testCase.verifyEqual(result.Score,expected,AbsTol=1e-12);",
+     "testCase.verifyTrue(isnan(result.MeanScore) && all(isnan(result.FoldScores)));",
+     "X = [t,cos(2*t),sin(t),mod(t,3)];",
+     "y = t+2*sin(t);"
+    ]
+   }
+  },
+  {
+   "kind": "repeatedCallback",
+   "name": "a weighted callback counts every appearance",
+   "X": [
+    [
+     1.0,
+     -0.4161468365471424,
+     0.8414709848078965,
+     1.0
+    ],
+    [
+     null,
+     -0.6536436208636119,
+     0.9092974268256817,
+     2.0
+    ],
+    [
+     3.0,
+     0.960170286650366,
+     0.1411200080598672,
+     0.0
+    ],
+    [
+     4.0,
+     -0.14550003380861354,
+     -0.7568024953079282,
+     1.0
+    ],
+    [
+     5.0,
+     -0.8390715290764524,
+     -0.9589242746631385,
+     2.0
+    ],
+    [
+     6.0,
+     0.8438539587324921,
+     -0.27941549819892586,
+     0.0
+    ],
+    [
+     7.0,
+     0.1367372182078336,
+     0.6569865987187891,
+     1.0
+    ],
+    [
+     8.0,
+     -0.9576594803233847,
+     0.9893582466233818,
+     2.0
+    ],
+    [
+     9.0,
+     0.6603167082440802,
+     0.4121184852417566,
+     0.0
+    ],
+    [
+     10.0,
+     0.40808206181339196,
+     -0.5440211108893698,
+     1.0
+    ],
+    [
+     11.0,
+     -0.9999608263946371,
+     -0.9999902065507035,
+     2.0
+    ],
+    [
+     12.0,
+     0.424179007336997,
+     -0.5365729180004349,
+     0.0
+    ]
+   ],
+   "y": [
+    2.682941969615793,
+    3.8185948536513634,
+    3.2822400161197343,
+    2.4863950093841436,
+    3.082151450673723,
+    5.441169003602148,
+    8.313973197437578,
+    9.978716493246763,
+    9.824236970483513,
+    8.911957778221261,
+    9.000019586898594,
+    10.92685416399913
+   ],
+   "components": 1,
+   "callback": "sqrt(sum(w.*(pred-truth).^2)/sum(w))",
+   "splits": [
+    {
+     "trainIndices": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+     ],
+     "testIndices": [
+      0,
+      2,
+      3
+     ]
+    },
+    {
+     "trainIndices": [
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+     ],
+     "testIndices": [
+      2,
+      3,
+      4,
+      5
+     ]
+    }
+   ],
+   "options": {
+    "weights": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12
+    ],
+    "aggregation": "pooled"
+   },
+   "appearances": [
+    0,
+    2,
+    3,
+    2,
+    3,
+    4,
+    5
+   ],
+   "absTol": 1e-12,
+   "pin": {
+    "file": "tests/IntervalImputedAggregationTest.m",
+    "test": "repeatedCoverageCountsEachAppearanceInPooledCallback",
+    "lines": [
+     50,
+     51,
+     54
+    ],
+    "matlab": [
+     "appearances = [1;3;4;3;4;5;6];",
+     "testCase.verifyEqual(result.PooledSampleIndices,appearances);",
+     "testCase.verifyEmpty(result.OutOfFoldPredictions);"
+    ]
+   }
+  },
+  {
+   "kind": "zeroWeightFold",
+   "name": "a fold of zero weight",
+   "X": [
+    [
+     1.0,
+     -0.4161468365471424,
+     0.8414709848078965,
+     1.0
+    ],
+    [
+     2.0,
+     -0.6536436208636119,
+     0.9092974268256817,
+     2.0
+    ],
+    [
+     3.0,
+     0.960170286650366,
+     0.1411200080598672,
+     0.0
+    ],
+    [
+     4.0,
+     -0.14550003380861354,
+     -0.7568024953079282,
+     1.0
+    ],
+    [
+     5.0,
+     -0.8390715290764524,
+     -0.9589242746631385,
+     2.0
+    ],
+    [
+     6.0,
+     0.8438539587324921,
+     -0.27941549819892586,
+     0.0
+    ],
+    [
+     7.0,
+     0.1367372182078336,
+     0.6569865987187891,
+     1.0
+    ],
+    [
+     8.0,
+     -0.9576594803233847,
+     0.9893582466233818,
+     2.0
+    ],
+    [
+     9.0,
+     0.6603167082440802,
+     0.4121184852417566,
+     0.0
+    ],
+    [
+     10.0,
+     0.40808206181339196,
+     -0.5440211108893698,
+     1.0
+    ],
+    [
+     11.0,
+     -0.9999608263946371,
+     -0.9999902065507035,
+     2.0
+    ],
+    [
+     12.0,
+     0.424179007336997,
+     -0.5365729180004349,
+     0.0
+    ]
+   ],
+   "y": [
+    2.682941969615793,
+    3.8185948536513634,
+    3.2822400161197343,
+    2.4863950093841436,
+    3.082151450673723,
+    5.441169003602148,
+    8.313973197437578,
+    9.978716493246763,
+    9.824236970483513,
+    8.911957778221261,
+    9.000019586898594,
+    10.92685416399913
+   ],
+   "components": 1,
+   "foldIds": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2
+   ],
+   "options": {
+    "scoring": "rmse",
+    "weights": [
+     0,
+     0,
+     0,
+     0,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidWeights",
+   "absTol": 1e-12,
+   "pin": {
+    "file": "tests/IntervalImputedAggregationTest.m",
+    "test": "plainAndImputedFoldScorersShareZeroWeightSemantics",
+    "lines": [
+     63,
+     69,
+     70,
+     74
+    ],
+    "matlab": [
+     "weights = double(ids~=1);",
+     "testCase.verifyEqual(result.Score,expected,AbsTol=1e-12);",
+     "testCase.verifyTrue(isnan(result.FoldScores(1)));",
+     "SampleWeights=weights,Aggregation=\"mean-fold\",NJobs=1),'patworks:modelSelection:InvalidWeights');"
+    ]
+   }
+  },
+  {
+   "kind": "defaults",
+   "name": "the default score is the pooled RMSECV",
+   "X": [
+    [
+     1.0,
+     0.479425538604203,
+     0.9449569463147377,
+     0.05
+    ],
+    [
+     2.0,
+     0.8414709848078965,
+     0.785887260776948,
+     0.2
+    ],
+    [
+     3.0,
+     0.9974949866040544,
+     0.5403023058681398,
+     0.45
+    ],
+    [
+     4.0,
+     0.9092974268256817,
+     0.23523757330298942,
+     0.8
+    ],
+    [
+     5.0,
+     0.5984721441039565,
+     -0.09572354801437566,
+     1.25
+    ],
+    [
+     6.0,
+     0.1411200080598672,
+     -0.4161468365471424,
+     1.8
+    ],
+    [
+     7.0,
+     -0.35078322768961984,
+     -0.6907581397498764,
+     2.45
+    ],
+    [
+     8.0,
+     -0.7568024953079282,
+     -0.8893265682130413,
+     3.2
+    ],
+    [
+     9.0,
+     -0.977530117665097,
+     -0.9899924966004454,
+     4.05
+    ],
+    [
+     10.0,
+     -0.9589242746631385,
+     -0.981674004711079,
+     5.0
+    ],
+    [
+     11.0,
+     -0.7055403255703919,
+     -0.8652868429362359,
+     6.05
+    ],
+    [
+     12.0,
+     -0.27941549819892586,
+     -0.6536436208636119,
+     7.2
+    ]
+   ],
+   "y": [
+    0.8750601463844502,
+    1.4704575645193787,
+    1.6652901983100954,
+    1.3989855450254551,
+    0.7054541537718099,
+    -0.2889548752807547,
+    -1.3789493877489405,
+    -2.317969991630115,
+    -2.882394143186734,
+    -2.943020695198571,
+    -2.510947880201142,
+    -1.7335153776358772
+   ],
+   "components": 2,
+   "foldIds": [
+    30,
+    10,
+    20,
+    10,
+    30,
+    20,
+    20,
+    30,
+    10,
+    20,
+    10,
+    20
+   ],
+   "options": {
+    "scoring": "auto",
+    "aggregation": "auto"
+   },
+   "absTol": 1e-12,
+   "pin": {
+    "file": "tests/CrossValidationTest.m",
+    "test": "defaultScoreIsPooledRmsecvForRegressors",
+    "lines": [
+     140,
+     148,
+     319,
+     322
+    ],
+    "matlab": [
+     "testCase.verifyEqual(result.Score,sqrt(mean(residual.^2)),AbsTol=1e-12);",
+     "testCase.verifyEqual(result.MeanScore,mean(perFold),AbsTol=1e-12);",
+     "X = [sample sin(sample/2) cos(sample/3) sample.^2/20];",
+     "ids = [30;10;20;10;30;20;20;30;10;20;10;20];"
+    ]
+   }
+  },
+  {
+   "kind": "meanFold",
+   "name": "mean-fold: the score is the mean of the fold RMSEs",
+   "X": [
+    [
+     1.0,
+     0.479425538604203,
+     0.9449569463147377,
+     0.05
+    ],
+    [
+     2.0,
+     0.8414709848078965,
+     0.785887260776948,
+     0.2
+    ],
+    [
+     3.0,
+     0.9974949866040544,
+     0.5403023058681398,
+     0.45
+    ],
+    [
+     4.0,
+     0.9092974268256817,
+     0.23523757330298942,
+     0.8
+    ],
+    [
+     5.0,
+     0.5984721441039565,
+     -0.09572354801437566,
+     1.25
+    ],
+    [
+     6.0,
+     0.1411200080598672,
+     -0.4161468365471424,
+     1.8
+    ],
+    [
+     7.0,
+     -0.35078322768961984,
+     -0.6907581397498764,
+     2.45
+    ],
+    [
+     8.0,
+     -0.7568024953079282,
+     -0.8893265682130413,
+     3.2
+    ],
+    [
+     9.0,
+     -0.977530117665097,
+     -0.9899924966004454,
+     4.05
+    ],
+    [
+     10.0,
+     -0.9589242746631385,
+     -0.981674004711079,
+     5.0
+    ],
+    [
+     11.0,
+     -0.7055403255703919,
+     -0.8652868429362359,
+     6.05
+    ],
+    [
+     12.0,
+     -0.27941549819892586,
+     -0.6536436208636119,
+     7.2
+    ]
+   ],
+   "y": [
+    0.8750601463844502,
+    1.4704575645193787,
+    1.6652901983100954,
+    1.3989855450254551,
+    0.7054541537718099,
+    -0.2889548752807547,
+    -1.3789493877489405,
+    -2.317969991630115,
+    -2.882394143186734,
+    -2.943020695198571,
+    -2.510947880201142,
+    -1.7335153776358772
+   ],
+   "components": 2,
+   "foldIds": [
+    30,
+    10,
+    20,
+    10,
+    30,
+    20,
+    20,
+    30,
+    10,
+    20,
+    10,
+    20
+   ],
+   "options": {
+    "aggregation": "mean-fold"
+   },
+   "absTol": 1e-12,
+   "pin": {
+    "file": "tests/CrossValidationTest.m",
+    "test": "explicitModelScoringKeepsMeanFoldAggregation",
+    "lines": [
+     163,
+     164
+    ],
+    "matlab": [
+     "testCase.verifyEqual(meanFold.Scoring,\"rmse\");",
+     "testCase.verifyEqual(meanFold.Score,meanFold.MeanScore);"
+    ]
+   }
+  },
+  {
+   "kind": "classDefault",
+   "name": "the default score of a classifier is the pooled accuracy",
+   "X": [
+    [
+     1.0,
+     0.0,
+     0.008414709848078966,
+     0.005403023058681398
+    ],
+    [
+     2.0,
+     1.0,
+     0.009092974268256818,
+     -0.004161468365471424
+    ],
+    [
+     3.0,
+     0.0,
+     0.001411200080598672,
+     -0.009899924966004454
+    ],
+    [
+     1.0,
+     0.0,
+     -0.007568024953079283,
+     -0.006536436208636119
+    ],
+    [
+     2.0,
+     1.0,
+     -0.009589242746631385,
+     0.0028366218546322626
+    ],
+    [
+     3.0,
+     0.0,
+     -0.0027941549819892587,
+     0.00960170286650366
+    ],
+    [
+     1.0,
+     0.0,
+     0.006569865987187891,
+     0.007539022543433046
+    ],
+    [
+     2.0,
+     1.0,
+     0.009893582466233819,
+     -0.0014550003380861354
+    ],
+    [
+     3.0,
+     0.0,
+     0.004121184852417566,
+     -0.009111302618846769
+    ],
+    [
+     1.0,
+     0.0,
+     -0.005440211108893698,
+     -0.008390715290764525
+    ],
+    [
+     2.0,
+     1.0,
+     -0.009999902065507035,
+     4.4256979880507855e-05
+    ],
+    [
+     3.0,
+     0.0,
+     -0.00536572918000435,
+     0.008438539587324921
+    ]
+   ],
+   "classes": [
+    10,
+    20,
+    30,
+    10,
+    20,
+    30,
+    10,
+    20,
+    30,
+    10,
+    20,
+    30
+   ],
+   "components": 2,
+   "foldIds": [
+    30,
+    10,
+    20,
+    10,
+    30,
+    20,
+    20,
+    30,
+    10,
+    20,
+    10,
+    20
+   ],
+   "absTol": 1e-12,
+   "pin": {
+    "file": "tests/CrossValidationTest.m",
+    "test": "defaultScoreIsPooledAccuracyForClassifiers",
+    "lines": [
+     177,
+     179
+    ],
+    "matlab": [
+     "testCase.verifyEqual(result.Scoring,\"accuracy\");",
+     "testCase.verifyEqual(result.Score,mean(result.OutOfFoldPredictions == labels), ..."
+    ]
+   }
+  },
+  {
+   "kind": "looR2",
+   "name": "pooled leave-one-out R2 of an exact line",
+   "X": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ],
+    [
+     5.0
+    ],
+    [
+     6.0
+    ],
+    [
+     7.0
+    ],
+    [
+     8.0
+    ]
+   ],
+   "y": [
+    5,
+    8,
+    11,
+    14,
+    17,
+    20,
+    23,
+    26
+   ],
+   "components": 1,
+   "foldIds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "options": {
+    "scoring": "r2",
+    "aggregation": "pooled"
+   },
+   "score": 1,
+   "absTol": 1e-12,
+   "predictionAbsTol": 1e-10,
+   "pin": {
+    "file": "tests/ChemometricCVTest.m",
+    "test": "pooledLOOR2AndGridSearchUseAllPredictions",
+    "lines": [
+     55,
+     56,
+     57,
+     61
+    ],
+    "matlab": [
+     "tc.verifyTrue(all(isnan(cv.FoldScores)));",
+     "tc.verifyEqual(cv.Score,1,AbsTol=1e-12);",
+     "tc.verifyEqual(cv.PooledPredictions,y,AbsTol=1e-10);",
+     "tc.verifyEqual(grid.BestScore,cv.Score);"
+    ]
+   }
+  },
+  {
+   "kind": "error",
+   "name": "R2 of one-row folds, mean-fold",
+   "X": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ],
+    [
+     5.0
+    ]
+   ],
+   "y": [
+    5,
+    7,
+    9,
+    11,
+    13
+   ],
+   "components": 1,
+   "foldIds": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "options": {
+    "scoring": "r2",
+    "aggregation": "mean-fold"
+   },
+   "id": "patworks:modelSelection:InvalidScore",
+   "pin": {
+    "file": "tests/ModelSelectionCompatibilityTest.m",
+    "test": "undefinedNamedR2RemainsAnExplicitEvaluationError",
+    "lines": [
+     75
+    ],
+    "matlab": [
+     "template,X,2*X+3,FoldIDs=(1:5).',Scoring='r2',Aggregation=\"mean-fold\"), ..."
+    ]
+   }
+  },
+  {
+   "kind": "error",
+   "name": "weights whose sum overflows",
+   "X": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ],
+    [
+     5.0
+    ],
+    [
+     6.0
+    ]
+   ],
+   "y": [
+    2,
+    4,
+    6,
+    8,
+    10,
+    12
+   ],
+   "components": 1,
+   "foldIds": [
+    0,
+    1,
+    0,
+    1,
+    0,
+    1
+   ],
+   "options": {
+    "weights": [
+     1.7976931348623157e+308,
+     1.7976931348623157e+308,
+     1.7976931348623157e+308,
+     1.7976931348623157e+308,
+     1.7976931348623157e+308,
+     1.7976931348623157e+308
+    ]
+   },
+   "id": "patworks:modelSelection:InvalidWeights",
+   "pin": {
+    "file": "tests/ModelSelectionCompatibilityTest.m",
+    "test": "validationRejectsOverflowingTotalWeightsBeforeModelScoring",
+    "lines": [
+     120,
+     121
+    ],
+    "matlab": [
+     "SampleWeights=repmat(realmax,6,1)), ...",
+     "'patworks:modelSelection:InvalidWeights');"
+    ]
+   }
+  },
+  {
+   "kind": "namedAndCallback",
+   "name": "weights by name and through a callback",
+   "X": [
+    [
+     -5.5,
+     0.8414709848078965
+    ],
+    [
+     -4.5,
+     0.9092974268256817
+    ],
+    [
+     -3.5,
+     0.1411200080598672
+    ],
+    [
+     -2.5,
+     -0.7568024953079282
+    ],
+    [
+     -1.5,
+     -0.9589242746631385
+    ],
+    [
+     -0.5,
+     -0.27941549819892586
+    ],
+    [
+     0.5,
+     0.6569865987187891
+    ],
+    [
+     1.5,
+     0.9893582466233818
+    ],
+    [
+     2.5,
+     0.4121184852417566
+    ],
+    [
+     3.5,
+     -0.5440211108893698
+    ],
+    [
+     4.5,
+     -0.9999902065507035
+    ],
+    [
+     5.5,
+     -0.5365729180004349
+    ]
+   ],
+   "y": [
+    -4.634116060768414,
+    -2.362810292697273,
+    -3.4355199677605315,
+    -5.027209981231714,
+    -3.8356970986525543,
+    0.8823380072042966,
+    6.627946394875156,
+    9.957432986493528,
+    9.648473940967026,
+    7.823915556442521,
+    8.000039173797186,
+    11.85370832799826
+   ],
+   "components": 1,
+   "foldIds": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "options": {
+    "weights": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12
+    ]
+   },
+   "callback": "sqrt(sum(w.*(pred-truth).^2)/sum(w))",
+   "absTol": 1e-12,
+   "pin": {
+    "file": "tests/PipelineSearchTest.m",
+    "test": "namedWeightsAndThreeArgumentCallbackMatchExplicitSplits",
+    "lines": [
+     130,
+     131,
+     235,
+     237,
+     238
+    ],
+    "matlab": [
+     "testCase.verifyEqual(named.FoldScores,callback.FoldScores,AbsTol=1e-12);",
+     "testCase.verifyEqual(named.FoldScores(1),manual,AbsTol=1e-12);",
+     "x = (-5.5:5.5).';",
+     "y = 2*X(:,1)+4*X(:,2)+3;",
+     "folds = repmat((1:3).',4,1);"
+    ]
+   }
+  },
+  {
+   "kind": "nanCallback",
+   "name": "a callback returning NaN",
+   "X": [
+    [
+     -5.5,
+     0.8414709848078965
+    ],
+    [
+     -4.5,
+     0.9092974268256817
+    ],
+    [
+     -3.5,
+     0.1411200080598672
+    ],
+    [
+     -2.5,
+     -0.7568024953079282
+    ],
+    [
+     -1.5,
+     -0.9589242746631385
+    ],
+    [
+     -0.5,
+     -0.27941549819892586
+    ],
+    [
+     0.5,
+     0.6569865987187891
+    ],
+    [
+     1.5,
+     0.9893582466233818
+    ],
+    [
+     2.5,
+     0.4121184852417566
+    ],
+    [
+     3.5,
+     -0.5440211108893698
+    ],
+    [
+     4.5,
+     -0.9999902065507035
+    ],
+    [
+     5.5,
+     -0.5365729180004349
+    ]
+   ],
+   "y": [
+    -4.634116060768414,
+    -2.362810292697273,
+    -3.4355199677605315,
+    -5.027209981231714,
+    -3.8356970986525543,
+    0.8823380072042966,
+    6.627946394875156,
+    9.957432986493528,
+    9.648473940967026,
+    7.823915556442521,
+    8.000039173797186,
+    11.85370832799826
+   ],
+   "components": 1,
+   "foldIds": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "id": "patworks:modelSelection:InvalidScore",
+   "pin": {
+    "file": "tests/PipelineSearchTest.m",
+    "test": "scoringRejectsNonfiniteCallbackResults",
+    "lines": [
+     138,
+     139
+    ],
+    "matlab": [
+     "FoldIDs=folds,Scoring=@(~,~) NaN), ...",
+     "'patworks:modelSelection:InvalidScore');"
+    ]
+   }
+  },
+  {
+   "kind": "gappedGrid",
+   "name": "gridSearch on gaps checks every candidate on its own",
+   "imputation": [
+    "plain",
+    "mean"
+   ],
+   "components": 3,
+   "numFolds": 4,
+   "status": [
+    "failed",
+    "passed"
+   ],
+   "failureId": "MATLAB:validators:mustBeFinite",
+   "allFailedId": "patworks:modelSelection:NoSuccessfulCandidates",
+   "seeds": [
+    1,
+    7,
+    2300
+   ],
+   "without": "the test's middle candidate, MissingX=\"em\"",
+   "pin": {
+    "file": "tests/MissingDataFitTest.m",
+    "test": "gappedSearchChecksEveryCandidateOnItsOwn",
+    "lines": [
+     554,
+     560,
+     571,
+     572,
+     577,
+     553
+    ],
+    "matlab": [
+     "candidates = struct('Imputation', {\"plain\", \"em\", \"mean\"});",
+     "[\"MATLAB:validators:mustBeFinite\"; \"patworks:modelSelection:EMNotConverged\"; \"\"]);",
+     "testCase.verifyEqual(problem.identifier, 'patworks:modelSelection:NoSuccessfulCandidates');",
+     "testCase.verifySubstring(string(problem.message), \"MATLAB:validators:mustBeFinite\");",
+     "for seed = [1 7 2300]",
+     "folds = mod((1:size(X, 1)).' - 1, 4) + 1;"
+    ]
+   }
+  },
+  {
+   "kind": "gappedMix",
+   "name": "gridSearch on gaps: no path shared with candidates that fail",
+   "candidates": [
+    [
+     "plain",
+     2
+    ],
+    [
+     "plain",
+     3
+    ],
+    [
+     "mean",
+     2
+    ],
+    [
+     "mean",
+     3
+    ]
+   ],
+   "numFolds": 4,
+   "status": [
+    "failed",
+    "failed",
+    "passed",
+    "passed"
+   ],
+   "failureId": "MATLAB:validators:mustBeFinite",
+   "absTol": 1e-12,
+   "without": "the test's two MissingX=\"em\" candidates",
+   "pin": {
+    "file": "tests/MissingDataFitTest.m",
+    "test": "gappedGridMixingSharedPathAndEmCandidates",
+    "lines": [
+     600,
+     629,
+     644
+    ],
+    "matlab": [
+     "candidates = struct('Imputation', {\"plain\", \"plain\", \"em\", \"mean\", \"mean\", \"em\"}, ...",
+     "testCase.verifyEqual(rows.SelectionScore(k), reference.Score, AbsTol=1e-12);",
+     "testCase.verifyEqual(complete.Results.Status, repmat(\"passed\", 6, 1));"
+    ]
+   }
+  },
+  {
+   "kind": "rpdInfinite",
+   "name": "an exact out-of-fold fit cannot be ranked by RPD",
+   "X": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ],
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "y": [
+    10,
+    20,
+    30,
+    40,
+    10,
+    20,
+    30,
+    40
+   ],
+   "foldIds": [
+    1,
+    1,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3
+   ],
+   "id": "patworks:modelSelection:InvalidScore",
+   "message": "zero error",
+   "rmse": 0,
+   "pin": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "exactOutOfFoldFitCannotBeRankedByRPD",
+    "lines": [
+     144,
+     154,
+     158
+    ],
+    "matlab": [
+     "folds = [1;1;2;2;3;3;3;3];",
+     "testCase.verifySubstring(string(problem.message),\"zero error\");",
+     "testCase.verifyEqual(cv.Score,0);"
+    ]
+   }
+  }
+ ]
+}

@@ -418,8 +418,9 @@ console.log("review round 1: partitions scored as asked, fold numbering, inner l
   check("foldIds with one fold: patworks:modelSelection:InvalidFolds", one?.details?.id === "patworks:modelSelection:InvalidFolds", one?.message);
   const amb = await thrown(() => pw.crossValidate(template, cal, { splits: d, foldIds: d.foldIds }));
   check("splits with foldIds: patworks:modelSelection:AmbiguousSplits", amb?.details?.id === "patworks:modelSelection:AmbiguousSplits", amb?.message);
-  const clsWeights = await thrown(() => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), cls, { splits: design, weights: w }));
-  check("a classifier partition with weights: INVALID_OPTION (not dropped)", clsWeights?.code === "INVALID_OPTION");
+  const clsWeights = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), cls, { splits: design, weights: w });
+  const clsWant = pw.balancedAccuracy(cls.classes, clsWeights.predictions.labels, { weights: w });
+  check(`a classifier partition with weights: the weighted balanced accuracy, ${rel(clsWeights.score, clsWant).toExponential(2)} (limit 1e-12)`, rel(clsWeights.score, clsWant) <= 1e-12);
   // runCVFolds' scoreFold errors in the split loop.
   const hold = await pw.makeSplits(cal.rows, { method: "holdout", numRepeats: 2 });
   const zero = cal.ids.map((_, i) => (hold.splits[0].testIndices.includes(i) ? 0 : 1));
