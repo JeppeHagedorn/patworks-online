@@ -414,8 +414,12 @@ pub struct BootstrapResult {
     pub allow_reflection: bool,
     pub extra_components: usize,
     pub quantities: Vec<Quantity>,
-    /// Columns of the input that reach the model (0-based).
+    /// Columns of the input that reach the model (0-based); empty when the
+    /// model is on computed features.
     pub kept_columns: Vec<usize>,
+    /// The names of the features the model is on, after band features or a
+    /// composite.
+    pub feature_names: Option<Vec<String>>,
     pub jackknife_used: bool,
     pub jackknife_num_fits: usize,
     pub jackknife_num_failed: usize,
@@ -478,10 +482,18 @@ impl FittedRest {
         }
     }
 
-    fn kept(&self) -> &[usize] {
+    /// The columns that reach the model; `None` for computed features.
+    fn kept(&self) -> Option<&[usize]> {
         match self {
-            FittedRest::Plain(f) => &f.kept,
-            FittedRest::Chain(f) => &f.kept,
+            FittedRest::Plain(f) => Some(&f.kept),
+            FittedRest::Chain(f) => f.layout.columns.as_deref(),
+        }
+    }
+
+    fn feature_names(&self) -> Option<Vec<String>> {
+        match self {
+            FittedRest::Plain(_) => None,
+            FittedRest::Chain(f) => f.layout.names.clone(),
         }
     }
 }
@@ -1569,7 +1581,8 @@ pub fn run_latent_bootstrap(
 }
 
 /// [`run_latent_bootstrap`] with the template's preprocessing given as a
-/// [`Chain`] (orthogonal filters, smoothers and plain steps; no selectors),
+/// [`Chain`] (orthogonal filters, smoothers, band features, composites and
+/// plain steps; no selectors and no PCA),
 /// refitted in every replicate as PATworks refits the whole pipeline
 /// (`fitBootstrapModel`): each filter with the replicate's responses (PLS)
 /// and `groups`, one code per row of `x`, drawn with the rows (GLSW
@@ -1591,47 +1604,8 @@ pub fn run_latent_bootstrap_chain(
             "Give the preprocessing either as the template's steps or as a chain.",
         ));
     }
-    let mut steps = Vec::new();
-    let mut plain = true;
-    for item in &chain.items {
-        match item {
-            ChainItem::Steps(p) => steps.extend(p.steps.iter().cloned()),
-            ChainItem::Selector(_) => {
-                return Err(Error::new(
-                    "patworks:modelSelection:FeatureIdentity",
-                    "Preprocessing must expose stable feature identities: a selector chooses other variables in each replicate.",
-                ))
-            }
-            ChainItem::Filter(f) => {
-                plain = false;
-                if template.kind == Kind::Pca && f.uses_response() {
-                    return Err(missing_response());
-                }
-            }
-            ChainItem::Smoother(s) => {
-                plain = false;
-                if template.kind == Kind::Pca && s.needs_responses() {
-                    return Err(missing_response());
-                }
-            }
-            // VIPSelector and SRSelector select variables (from a model fitted
-            // on all the rows); GroupCenter and FittedImputer are not threaded
-            // through the bootstrap's replicate and out-of-bag transforms here.
-            ChainItem::Prep(p) if p.holds_fitted_model() => {
-                return Err(Error::new(
-                    "patworks:modelSelection:FeatureIdentity",
-                    format!("Preprocessing must expose stable feature identities: {} selects variables, from a model fitted on all the rows.", p.name()),
-                ))
-            }
-            ChainItem::Prep(p) => {
-                return Err(Error::new(
-                    "patworks:modelSelection:Template",
-                    format!("{} is not available in the bootstrap: fit it on its own and transform the data first.", p.name()),
-                ))
-            }
-        }
-    }
-    if plain {
+    let steps = plain_steps(chain, template.kind)?;
+    if let Some(steps) = steps {
         let t = Template {
             preprocessing: Preprocessing::new(steps),
             ..template.clone()
@@ -1651,6 +1625,67 @@ pub fn run_latent_bootstrap_chain(
         }
     }
     run_bootstrap(template, Some((chain, groups)), x, y, axis, options)
+}
+
+/// Refuse the steps a bootstrap cannot refit comparably, in branches too;
+/// the steps of a chain that holds plain ones only, else `None`.
+fn plain_steps(chain: &Chain, kind: Kind) -> Result<Option<Vec<crate::preprocess::Step>>> {
+    let mut steps = Vec::new();
+    let mut plain = true;
+    for item in &chain.items {
+        match item {
+            ChainItem::Steps(p) => steps.extend(p.steps.iter().cloned()),
+            ChainItem::Selector(_) => {
+                return Err(Error::new(
+                    "patworks:modelSelection:FeatureIdentity",
+                    "Preprocessing must expose stable feature identities: a selector chooses other variables in each replicate.",
+                ))
+            }
+            ChainItem::Filter(f) => {
+                plain = false;
+                if kind == Kind::Pca && f.uses_response() {
+                    return Err(missing_response());
+                }
+            }
+            ChainItem::Smoother(s) => {
+                plain = false;
+                if kind == Kind::Pca && s.needs_responses() {
+                    return Err(missing_response());
+                }
+            }
+            // VIPSelector and SRSelector select variables (from a model fitted
+            // on all the rows); GroupCenter and FittedImputer are not threaded
+            // through the bootstrap's replicate and out-of-bag transforms here.
+            ChainItem::Prep(p) if p.holds_fitted_model() => {
+                return Err(Error::new(
+                    "patworks:modelSelection:FeatureIdentity",
+                    format!("Preprocessing must expose stable feature identities: {} selects variables, from a model fitted on all the rows.", p.name()),
+                ))
+            }
+            ChainItem::Prep(p) => {
+                return Err(Error::new(
+                    "patworks:modelSelection:Template",
+                    format!("{} is not available in the bootstrap: fit it on its own and transform the data first.", p.name()),
+                ))
+            }
+            // runLatentBootstrap.m validateUnfitted: no decomposition before
+            // the model, in branches neither; its axes turn and swap between
+            // replicates, so coefficients on them cannot be compared.
+            ChainItem::Pca(_) => {
+                return Err(Error::new(
+                    "patworks:modelSelection:Preprocessing",
+                    "Bootstrap preprocessing must keep a comparable set of features: PCA scores before the model are other axes in each replicate.",
+                ))
+            }
+            ChainItem::Composite(c) => {
+                plain = false;
+                for branch in c.chains() {
+                    plain_steps(branch, kind)?;
+                }
+            }
+        }
+    }
+    Ok(plain.then_some(steps))
 }
 
 fn missing_response() -> Error {
@@ -1731,9 +1766,11 @@ fn run_bootstrap(
     let kept_columns: Vec<usize> = full_model
         .preprocessing
         .kept()
+        .unwrap_or_default()
         .iter()
         .map(|&c| prefix_fit.kept[c])
         .collect();
+    let feature_names = full_model.preprocessing.feature_names();
     let nvars = original.loadings.rows;
 
     // planBootstrapDraws
@@ -2136,6 +2173,7 @@ fn run_bootstrap(
         extra_components: extra,
         quantities,
         kept_columns,
+        feature_names,
         jackknife_used: jack_used,
         jackknife_num_fits: jn,
         jackknife_num_failed: jack_failed,
