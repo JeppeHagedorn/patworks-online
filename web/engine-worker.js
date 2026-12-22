@@ -9,7 +9,7 @@ import { analyze } from "./analysis.js";
 
 let study = null;
 const ready = init();
-// The engine's extras module (PLS-DA), loaded the first time a request needs it.
+// The engine's extras module (PLS-DA, the van der Voet rule), loaded the first time a request needs it.
 let extra = null;
 function loadExtra() {
   extra ??= import("./pkg/patworks_extra.js").then(async (glue) => {
@@ -37,7 +37,7 @@ self.onmessage = async ({ data }) => {
     }
     if (data.type === "analyze") {
       if (!study) throw new Error("The study has not been sent to the worker.");
-      const result = analyze(wasm, study, data.settings, data.settings.model === "plsda" ? await loadExtra() : null);
+      const result = analyze(wasm, study, data.settings, data.settings.model === "plsda" || data.settings.numComponents === "vandervoet" ? await loadExtra() : null);
       result.where = "worker";
       self.postMessage({ type: "result", revision: data.revision, result });
     }

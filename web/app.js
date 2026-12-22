@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { oneLine, analyze, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses } from "./analysis.js";
+import { oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
 import { asciiMinus, acceptMinusSign } from "./analysis.js";
@@ -69,6 +69,8 @@ let diagnosticsCard = null; // the Sample diagnostics card (diagnostics-card.js)
 // ---------------------------------------------------------------- helpers
 
 const fixed = (value, digits = 3) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
+/** An RPD for the page: two decimals, ∞ for a zero error. */
+const rpdText = (value) => (value === Infinity ? "∞" : fixed(value, 2));
 const signed = (value, digits = 3) => (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(digits);
 const setName = (set) => (set === "cal" ? "Calibration" : "Test");
 // Stable ids: role letter and one-based source row (the source has no names).
@@ -2570,11 +2572,11 @@ function onEngineMessage({ data }) {
   dispatchLatest();
 }
 
-/** The analysis on this page (no worker): PLS-DA loads the engine's extras module here first. */
+/** The analysis on this page (no worker): PLS-DA and the van der Voet rule load the engine's extras module here first. */
 let pageExtra = null;
 function analyzeHere(settings) {
   const extra =
-    settings.model === "plsda"
+    settings.model === "plsda" || settings.numComponents === "vandervoet"
       ? (pageExtra ??= import("./pkg/patworks_extra.js").then(async (glue) => {
           await glue.default();
           if (glue.sourceId() !== wasm.sourceId()) throw new Error("The engine's extras module comes from another build than its start module; reload the page while online.");
@@ -2605,6 +2607,8 @@ function setBusy(on) {
   else $("app").classList.remove("stale");
   refreshBusy();
 }
+// Why the last fit that failed did (start() says it when it leaves a setting out).
+let fitError = "";
 // Busy while a fit runs or a write to the logs waits for its turn (checks wait for both).
 let computing = false;
 let operations = 0;
@@ -2629,6 +2633,8 @@ async function compute() {
   requestedCuration = curationKey(state.excluded, state.excludedRanges);
   // PLS-DA needs classes the study can give (its class column, or a numeric response to cut).
   if (state.model === "plsda") state.classes = canonicalClasses(state.classes);
+  // PLS-DA has its own rule for the count.
+  if (state.model === "plsda" && state.lv === "vandervoet") state.lv = "auto";
   const classes = state.model === "plsda" ? state.classes : null;
   const settings = {
     first,
@@ -2724,6 +2730,7 @@ async function compute() {
       );
       return false;
     }
+    fitError = error.message;
     showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
     return false;
   }
@@ -2806,7 +2813,9 @@ function analysisCode({ relative = false } = {}) {
   const chosen =
     shown.lv === "auto"
       ? `// ${components(lv, shown.model)}: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
-      : `// ${components(lv, shown.model)}, chosen by hand.`;
+      : shown.lv === "vandervoet"
+        ? `// ${components(lv, shown.model)}: ${voetText()}, now fixed.`
+        : `// ${components(lv, shown.model)}, chosen by hand.`;
   const test = hasTest();
   const { needs, source, calibration } = dataCode(shown, excludedIds);
   const results = [...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
@@ -2927,8 +2936,8 @@ function checkedModel() {
   return {
     studyKey: info().key,
     key: `${info().key}|${modelKey()}`,
-    // What the preprocessing comparison depends on: everything but the preprocessing and the count.
-    gridKey: JSON.stringify([info().key, shown.from, shown.to, cvOptions(), ids, ranges, modelStep]),
+    // What the preprocessing comparison depends on: everything but the preprocessing, the model and the count.
+    gridKey: JSON.stringify([info().key, shown.from, shown.to, cvOptions(), ids, ranges]),
     // A fit of newer settings is under way (not one that failed: the model shown then stays).
     pending: fitting !== 0,
     // The window the page's window controls would set, and the one asked for now.
@@ -2947,6 +2956,8 @@ function checkedModel() {
     comp: (shown.model ?? "pls") === "pcr" ? "PC" : "LV",
     lv,
     lvAuto: shown.lv === "auto",
+    // How the count was chosen: "auto" (lowest RMSECV), "vandervoet" or a number set by hand.
+    lvRule: shown.lv,
     rows: result.nIncluded,
     maxComponents: result.pls.maxComponents,
     rmsecv: result.cv.rmsecv[lv - 1],
@@ -2977,7 +2988,9 @@ function checkedModel() {
 // SNV then Whittaker smoothing with λ chosen by GCV for each spectrum: on
 // beer it has the lowest RMSECV of these (0.41 against 0.88 for the SG
 // derivative), so the comparison shows what smoothing does.
-const CHECK_CANDIDATES = ["none", "snv", "msc", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale", "snv>whittaker(gcv)"];
+// The first five are the recipes PATworks' Compare window offers by default
+// (none, SNV, MSC, SG 1st derivative with window 15 and order 2, SNV with it).
+const CHECK_CANDIDATES = ["none", "snv", "msc", "sg(15,2,1)", "snv>sg(15,2,1)", "snv>sg(15,2,2)", "msc>sg(15,2,1)", "emsc(2)", "snv>autoscale", "snv>whittaker(gcv)"];
 
 /**
  * Each candidate the page can represent, with its public-API steps (and the
@@ -3017,7 +3030,7 @@ function bindModelChecks() {
     $("checks-model").textContent = "Loading the checks…";
     modelChecksLoading = import("./model-checks.js")
       .then(({ attachModelChecks }) => {
-        modelChecks = attachModelChecks({ current: checkedModel, setWindow, usePreprocess, candidates: checkCandidates });
+        modelChecks = attachModelChecks({ current: checkedModel, setWindow, useCandidate, candidates: checkCandidates, models: compareModels, download: (text) => download(exportName("compare"), text, "text/csv"), csvCell });
       })
       .catch((error) => {
         $("checks-model").textContent = `The checks could not load (${error?.message ?? error}). Reload the page while online.`;
@@ -3028,10 +3041,21 @@ function bindModelChecks() {
   });
 }
 
-/** Use a preprocessing chain (the grid's Apply), as the preprocessing controls do. */
-function usePreprocess(token) {
-  if (!isPreprocessToken(token) || token === state.preprocess) return Promise.resolve(false);
-  state.preprocess = token;
+/** The models the comparison offers, each with its largest count here (as analyze() limits it) and its code. */
+function compareModels() {
+  const maxComponents = Math.min(MAX_COMPONENTS, result.componentLimit);
+  return ["pls", "pcr"].map((kind) => ({ kind, name: MODEL_NAMES[kind], comp: kind === "pcr" ? "PC" : "LV", maxComponents, step: apiModel(kind, maxComponents).step(), code: (count) => apiModel(kind, count).code }));
+}
+
+/**
+ * Use a compared candidate: its preprocessing, its model and the rule that
+ * chose its count, in one fit. The page then has the count the rule gives,
+ * which is the candidate's, and records how it was chosen.
+ */
+function useCandidate({ token, model, rule }) {
+  if (!isPreprocessToken(token) || !["pls", "pcr"].includes(model) || !["auto", "vandervoet"].includes(rule)) return Promise.resolve(false);
+  if (token === state.preprocess && model === state.model && rule === state.lv) return Promise.resolve(false);
+  Object.assign(state, { preprocess: token, model, lv: rule });
   return compute();
 }
 
@@ -3054,7 +3078,7 @@ function currentRecipe() {
     study: windowed,
     window: [shown.from, shown.to],
     template: templateFor(lv),
-    validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} ${shown.model === "pcr" ? "PC" : "LV"}` : "fixed by hand" },
+    validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} ${shown.model === "pcr" ? "PC" : "LV"}` : shown.lv === "vandervoet" ? voetText() : "fixed by hand" },
   });
   recipe.study = studyRecord();
   // A split chosen in the page: how, and its test ids (the file's roles otherwise).
@@ -3241,7 +3265,7 @@ const ANALYSIS_SCHEMA = "patworks.analysis";
 // such a file only if it knows every name: an earlier build (an offline copy
 // on an iPad, say) refuses a file from a later one rather than fitting
 // another model.
-const KNOWN_FEATURES = new Set(["later-preprocessing", "split", "classes"]);
+const KNOWN_FEATURES = new Set(["later-preprocessing", "split", "classes", "van-der-voet"]);
 
 /** The study a saved analysis or recipe was made from: its name, SHA-256 and, for a set of files, their names. */
 const studyRecord = () => ({ name: info().name, sha256: info().digest, ...(info().files ? { files: info().files } : {}) });
@@ -3271,7 +3295,7 @@ function analysisFile() {
   // file (`requires` names what it needs; each feature is optional).
   const laterSteps = !isFirstCardToken(shown.preprocess);
   const classifier = shown.model === "plsda";
-  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : []), ...(classifier ? ["classes"] : [])];
+  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : []), ...(classifier ? ["classes"] : []), ...(shown.lv === "vandervoet" ? ["van-der-voet"] : [])];
   return {
     schema: ANALYSIS_SCHEMA,
     version: requires.length ? 4 : beyond ? 3 : curated ? 2 : 1,
@@ -3316,6 +3340,8 @@ function analysisFile() {
       outOfFoldPredictions: includedValues(result.cv.outOfFold[lv - 1]),
       ...(ids.length ? { excludedIds: ids, excludedPredictions: excludedValues(result.pls.excludedPredicted[lv - 1]) } : {}),
       testPredictions: Array.from(result.pls.predicted[lv - 1]),
+      // n, RMSE, bias, SEP, R², reference SD and RPD (SD/RMSE; an infinite one, of a zero error, is null).
+      statistics: shownStatistics(),
       ...(hidden ? {} : { rmsep: result.pls.rmsep[lv - 1], biasTest: result.pls.biasTest[lv - 1], r2Test: result.pls.r2Test[lv - 1] }),
     },
   };
@@ -3483,7 +3509,7 @@ async function openAnalysis(file) {
     cvMethod: (v) => typeof v === "string" && Object.hasOwn(CV_LABELS, v),
     folds: isInteger(2, 20),
     seed: isInteger(0, 4294967295),
-    lv: (v) => v === "auto" || isInteger(1, MAX_COMPONENTS)(v),
+    lv: (v) => v === "auto" || v === "vandervoet" || isInteger(1, MAX_COMPONENTS)(v),
     pcX: isInteger(1, PCA_COMPONENTS),
     pcY: isInteger(1, PCA_COMPONENTS),
     view: (v) => v === "raw" || v === "model",
@@ -3897,6 +3923,23 @@ function pcaLoadingsCsv() {
   return csvText(header, rows);
 }
 
+/** How the van der Voet rule chose the count, for the recipe and the code. */
+function voetText() {
+  const v = result.cv.vanDerVoet;
+  const range = `1-${result.pls.maxComponents} ${result.pls.model === "pcr" ? "PC" : "LV"}`;
+  if (v.rule === "lowest") return `lowest RMSECV, ${range} (the van der Voet rule needs two or more independent groups)`;
+  return `van der Voet rule, ${range}: the fewest whose cross-validation errors are not significantly larger than at the lowest RMSECV (${v.best + 1}), one-sided sign-flip test${v.grouped ? " by group" : ""}, p >= ${VAN_DER_VOET.alpha}`;
+}
+
+/** The same for the tile, with the limit of few groups said. */
+function voetNote() {
+  const v = result.cv.vanDerVoet;
+  if (v.rule === "lowest") return `lowest RMSECV: van der Voet needs two or more groups`;
+  // With m units no p-value lies below 1/2^m, so the test cannot refuse one component.
+  const few = 2 ** -v.units >= VAN_DER_VOET.alpha && v.best > 0 ? `; only ${v.units} groups, so p cannot reach ${VAN_DER_VOET.alpha} and the rule always takes 1` : "";
+  return `van der Voet rule${v.grouped ? " by group" : ""} (p ≥ ${VAN_DER_VOET.alpha}); lowest RMSECV at ${v.best + 1}${few}`;
+}
+
 /** The settings in a file name: "beer-snv-4lv-400-2250nm-venetian5", then curation, blind mode and build. */
 function exportName(kind, extension = "csv") {
   const shown = displayed();
@@ -3908,7 +3951,28 @@ function exportName(kind, extension = "csv") {
   );
 }
 
+/**
+ * n, RMSE, bias, SEP, R², reference SD and RPD of the model on screen, per
+ * set of rows. The test set's are left out while it is blind.
+ */
+function shownStatistics() {
+  const { calibration, crossValidation, test } = result.pls.stats;
+  return { calibration: { ...calibration }, crossValidation: { ...crossValidation }, ...(test && !testHidden() ? { test: { ...test } } : {}) };
+}
+
+/** The statistics as a table, one row per set of rows (no test row while the test set is blind). */
+function statisticsCsv() {
+  const tag = unitTag();
+  const header = ["set", "n", `reference_sd${tag}`, `rmse${tag}`, `bias${tag}`, `sep${tag}`, "r2", "rpd_name", "rpd_sd_over_rmse"];
+  const names = { calibration: ["calibration", "RPDC"], crossValidation: ["cross-validation", "RPDCV"], test: ["test", "RPDP"] };
+  const rows = Object.entries(shownStatistics()).map(([key, s]) => [
+    names[key][0], s.n, num(s.referenceSD), num(s.rmse), num(s.bias), num(s.sep), num(s.r2), names[key][1], s.rpd === Infinity ? "Inf" : num(s.rpd),
+  ]);
+  return csvText(header, rows);
+}
+
 const EXPORTS = {
+  statistics: { name: "statistics", make: () => statisticsCsv(), type: "text/csv" },
   predictions: { name: "", make: () => predictionsCsv(), type: "text/csv" },
   outliers: { name: "outliers", make: () => outliersCsv(), type: "text/csv" },
   coefficients: { name: "coefficients-vip", make: () => coefficientsCsv(), type: "text/csv" },
@@ -3924,8 +3988,8 @@ function exportFile(kind) {
     return;
   }
   const what = EXPORTS[kind];
-  if (classMode() && ["outliers", "coefficients"].includes(kind)) {
-    status.textContent = "Not for PLS-DA: the library has no outlier statistics or regression coefficients of a PLS-DA model (see Not shown for PLS-DA).";
+  if (classMode() && ["statistics", "outliers", "coefficients"].includes(kind)) {
+    status.textContent = "Not for PLS-DA: the library has no regression errors, outlier statistics or regression coefficients of a PLS-DA model (see Not shown for PLS-DA).";
     return;
   }
   const name = exportName(what.name, what.extension);
@@ -3943,7 +4007,7 @@ function settingsFromAddress() {
     const raw = query.get(key);
     return raw !== null && raw.trim() !== "" && Number.isFinite(Number(raw)) ? Number(raw) : undefined;
   };
-  if (query.get("lv") === "auto") out.lv = "auto";
+  if (["auto", "vandervoet"].includes(query.get("lv"))) out.lv = query.get("lv");
   else if (Number.isInteger(number("lv")) && number("lv") >= 1 && number("lv") <= MAX_COMPONENTS) out.lv = number("lv");
   if (number("from") !== undefined) out.from = number("from");
   if (number("to") !== undefined) out.to = number("to");
@@ -4108,11 +4172,13 @@ function update() {
   $("tile-lv").textContent = String(lv);
   $("tile-lv-note").textContent =
     (pls.model === "pcr" ? "PCR; " : "") +
-    (shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : `set by you; lowest RMSECV at ${cv.best}`) +
+    (shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : shown.lv === "vandervoet" ? voetNote() : `set by you; lowest RMSECV at ${cv.best}`) +
     (pls.rankLimit ? ` (the numerical rank of a training fold allows ${pls.rankLimit})` : "");
   showModelLabels();
   $("tile-rmsec").textContent = fixed(cv.rmsec[lv - 1]);
   $("tile-rmsecv").textContent = fixed(cv.rmsecv[lv - 1]);
+  $("tile-rpdc").textContent = `RPDC ${rpdText(pls.stats.calibration.rpd)} (SD/RMSE)`;
+  $("tile-rpdcv").textContent = `RPDCV ${rpdText(pls.stats.crossValidation.rpd)} (SD/RMSE)`;
   const excludedCount = result.n - result.nIncluded;
   $("tile-rmsecv-note").textContent =
     (shown.cvMethod === "loo" ? withUnit("").trim() + (U() ? ", " : "") + "leave-one-out" : `${U() ? `${U()}, ` : ""}${cv.numFolds} ${CV_LABELS[shown.cvMethod]}`) +
@@ -4124,6 +4190,9 @@ function update() {
   $("tile-rmsep").textContent = !test ? "–" : hidden ? "hidden" : fixed(pls.rmsep[lv - 1]);
   $("tile-r2").textContent = !test ? "–" : hidden ? "hidden" : fixed(pls.r2Test[lv - 1]);
   $("tile-bias").textContent = !test ? "no test set" : hidden ? "blind: lock the model to see" : `bias ${withUnit(signed(pls.biasTest[lv - 1]))}`;
+  // SEP and RPDP are computed from the test references: hidden with them.
+  $("tile-sep").textContent = !test || hidden ? "" : `SEP ${withUnit(fixed(pls.stats.test.sep))}`;
+  $("tile-rpdp").textContent = !test ? "" : hidden ? "RPDP hidden" : `RPDP ${rpdText(pls.stats.test.rpd)} (SD/RMSE)`;
   updateBlind();
 
   const corrected = shown.preprocess === "none" ? "raw" : "preprocessed";
@@ -4267,8 +4336,10 @@ function windowContext() {
 }
 
 function syncControls() {
-  const { cv, pls } = result;
   showPreprocessing(state.preprocess, state.model, windowContext());
+  // No fit yet (a study whose first fit failed): the rest describes a result.
+  if (!result) return;
+  const { cv, pls } = result;
   $("model").value = state.model;
   $(`view-${state.view}`).checked = true;
   $(`drag-${state.dragMode}`).checked = true;
@@ -4289,8 +4360,9 @@ function syncControls() {
   const select = $("lv");
   select.setAttribute("aria-label", pls.model === "pcr" ? "Number of principal components" : "Number of latent variables");
   select.replaceChildren(new Option(pls.model === "plsda" ? `Best balanced accuracy (${cv.best})` : `Lowest RMSECV (${cv.best})`, "auto"));
+  if (pls.model !== "plsda") select.add(new Option(`van der Voet rule${cv.vanDerVoet ? ` (${cv.vanDerVoet.components})` : ""}`, "vandervoet"));
   for (let k = 1; k <= pls.maxComponents; k++) select.add(new Option(String(k), String(k)));
-  select.value = state.lv === "auto" ? "auto" : String(pls.numComponents);
+  select.value = state.lv === "auto" || state.lv === "vandervoet" ? state.lv : String(pls.numComponents);
 
   for (const [id, key] of [["pc-x", "pcX"], ["pc-y", "pcY"]]) {
     const pc = $(id);
@@ -5334,7 +5406,7 @@ function bindControls() {
     compute();
   });
   $("lv").addEventListener("change", (event) => {
-    state.lv = event.target.value === "auto" ? "auto" : Number(event.target.value);
+    state.lv = ["auto", "vandervoet"].includes(event.target.value) ? event.target.value : Number(event.target.value);
     compute();
   });
   for (const [id, key] of [["pc-x", "pcX"], ["pc-y", "pcY"]]) {
@@ -5639,7 +5711,7 @@ function logToBeer(how, key = "beer") {
 /** Placeholders while a new study is fitted: nothing of the previous one stays. */
 function clearDisplay() {
   for (const id of ["tile-lv", "tile-rmsec", "tile-rmsecv", "tile-rmsep", "tile-r2"]) $(id).textContent = "–";
-  $("tile-bias").textContent = "";
+  for (const id of ["tile-bias", "tile-sep", "tile-rpdc", "tile-rpdcv", "tile-rpdp"]) $(id).textContent = "";
   $("share-list").replaceChildren();
   $("share-hint").textContent = "";
   $("table-test").replaceChildren();
@@ -7286,6 +7358,7 @@ async function start(saved) {
       if (saved && canonicalClasses(saved.classes)) state.classes = canonicalClasses(saved.classes);
       continue;
     }
+    if (key === "lv" && typeof saved?.lv === "string" && !["auto", "vandervoet"].includes(saved.lv)) continue;
     if (saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
     else if (saved && key === "lv" && (saved.lv === "auto" || Number.isInteger(saved.lv))) state.lv = saved.lv;
   }
@@ -7329,6 +7402,19 @@ async function start(saved) {
     // page shows results without waiting for it.
     startEngine();
     await setWindow(state.from, state.to); // snaps the window to the axis, then fits
+    // The van der Voet rule needs the engine's extras module: when that is all that fails,
+    // the page starts with the lowest RMSECV and keeps the other settings.
+    let ruleLeft = ""; // why the page starts without the rule
+    const withoutRule = async () => {
+      if (result || state.lv !== "vandervoet") return;
+      const why = fitError;
+      state.lv = "auto";
+      await setWindow(state.from, state.to);
+      if (!result) return void (state.lv = "vandervoet");
+      ruleLeft = "The van der Voet rule could not be used; the page starts with the lowest RMSECV.";
+      showError(ruleLeft, ` ${why} Choose the rule again under Latent variables to retry.`);
+    };
+    await withoutRule();
     if (!result) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
       const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
@@ -7336,8 +7422,9 @@ async function start(saved) {
       state.model = "pls";
       state.classes = null;
       await setWindow(state.from, state.to);
+      await withoutRule();
       // A band or peak normalisation outside the window: say why the page starts with SNV.
-      if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}`);
+      if (outside && result) showError("The linked preprocessing was not fitted; the page starts with SNV and PLS.", ` ${outside}${ruleLeft && ` ${ruleLeft}`}`);
     }
     let storedScript = null;
     try {
@@ -7437,6 +7524,8 @@ async function start(saved) {
         lv,
         rmsecv: result.cv.rmsecv[lv - 1],
         rmsep: hasTest() && !testHidden() ? result.pls.rmsep[lv - 1] : null,
+        statistics: shownStatistics(),
+        vanDerVoet: result.cv.vanDerVoet ? structuredClone(result.cv.vanDerVoet) : null,
         // Out-of-fold predictions of the calibration rows in the model;
         // the excluded rows' predictions as new samples, in study order.
         outOfFold: includedValues(result.cv.outOfFold[lv - 1]),

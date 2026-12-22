@@ -2,7 +2,7 @@
 
 Every public capability of PATworks (the MATLAB toolbox, commit 432f9a3), as inventoried from its source, tests and fixtures, and where it stands in this port. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser. Batches are the porting plan's (in priority order): 1 pipeline and preprocessing, 2 outlier diagnostics, 3 PLS family and selection, 4 model-selection workflows, 5 baselines and Raman preprocessing, 6 calibration transfer and monitoring, 7 identification and mixtures. "Upstream 432f9a3 is ahead" marks what PATworks changed since commit 987286c, the reference until wave 9, that this port does not have yet. "Not planned for the browser" gives the reason (no reproducible random stream, research-grade optimisers, imaging, and so on).
 
-Summary: 1 not yet scheduled, 0 planned, 50 not planned for the browser, 0 later, 147 ported, 49 partly ported, 0 in progress (of 247). Status as of this commit; the README says what each ported piece is checked against.
+Summary: 1 not yet scheduled, 0 planned, 50 not planned for the browser, 0 later, 147 ported, 50 partly ported, 0 in progress (of 248). Status as of this commit; the README says what each ported piece is checked against.
 
 ## patworks
 
@@ -11,6 +11,12 @@ Summary: 1 not yet scheduled, 0 planned, 50 not planned for the browser, 0 later
 | `Pipeline` | ported | core | easy |  |
 | `Transformer` | ported | core | easy |  |
 | `doctor` | not planned for the browser | low | hard | new in 432f9a3; it diagnoses the MATLAB path and installation. The page's build identity is in `web/pkg/build.json`. |
+
+## patworks.app
+
+| Capability | Status | Value | Browser | Note |
+|---|---|---|---|---|
+| `app.Compare` | partly ported | high | easy | the page's Model checks, *Compare preprocessing and models*: leaderboard of PATworks' five default recipes and five more by PLS and PCR (rank, count, RMSECV, RMSEC, R2CV, BiasCV, ReferenceSD, RPDCV, status), CV curves, lowest RMSECV or van der Voet rule, Use candidate, Stop keeping finished candidates, code and CSV. Not ported: own recipes and grids, LSSVM and KNN candidates, the fold RMSE range, the predicted-vs-reference and residual views of a candidate, undo |
 
 ## patworks.preprocessing
 
@@ -200,7 +206,7 @@ Summary: 1 not yet scheduled, 0 planned, 50 not planned for the browser, 0 later
 | `matthewsCorrelation` | ported | medium | easy | Gorodkin's R_K, NaN when undefined, ClassMCC; JS `pw.matthewsCorrelation`, `pw.classificationScore` |
 | `pairedClassifierComparison` | ported | low | easy | JS `pw.pairedClassifierComparison`: two tables of predictions, or two `crossValidate` results of `plsda()` with the dataset they ran on (`options.dataset` replaces SampleInfo; nestedValidate results not accepted) |
 | `pairedModelComparison` | partly ported | high | easy | JS `pw.pairedModelComparison(dataset, a, b)` of crossValidate/nestedValidate results or predictions: summaries by specimen and batch, weights, cluster bootstrap on `mt19937ar` (PATworks' draws); one response; references from the dataset (both runs' references agree by construction); its report is `pw.writePairedModelReport`; no repeated or embargoed splits: `crossValidate({ splits })` results of designs that are not partitions (holdout, repeats, time windows) are refused (`PAIR_EVIDENCE` naming the design) |
-| `randomizationTest` | ported | high | easy | exact and random sign patterns on MATLAB's `mt19937ar`, groups, loss, tail; several responses in Rust, one in JS `pw.randomizationTest` |
+| `randomizationTest` | ported | high | easy | exact and random sign patterns on MATLAB's `mt19937ar`, groups, loss, tail; several responses in Rust, one in JS `pw.randomizationTest`; the page's van der Voet rule for the number of components uses it (tail left, whole groups) |
 | `regressionStatistics` | ported | core | easy | all outputs, the RPD and ReferenceSD columns and the RPD interval row included; bootstrap on MATLAB's mt19937ar stream; replicates × responses × 9 at most 2^24 |
 | `rpd` | ported | high | easy | JS `pw.rpd` (denominator "rmse" or "sep", weights, vectorAsSamples) with evaluate's details |
 | `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; matrices in Rust and through `pw.evaluateMetric`, one response in `pw.evaluate`; from PATworks' scale- and offset-stable moments (`agreementMoments`, Rust `agreement`) |

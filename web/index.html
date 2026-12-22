@@ -209,10 +209,10 @@
 
   <section class="tiles" aria-label="Model summary" data-regression>
     <div class="tile"><span class="tile-label" id="tile-lv-label">Latent variables</span><span class="tile-value" id="tile-lv">–</span><span class="tile-note" id="tile-lv-note"></span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="tile-note" id="tile-rmsecv-note">% Plato</span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span></div>
-    <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span><span class="tile-note" id="tile-rpdc"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="tile-note" id="tile-rmsecv-note">% Plato</span><span class="tile-note" id="tile-rpdcv"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span><span class="tile-note" id="tile-rpdp"></span></div>
+    <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span><span class="tile-note" id="tile-sep"></span></div>
   </section>
   <section class="tiles" aria-label="Classification summary" data-classes>
     <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="ctile-lv">–</span><span class="tile-note" id="ctile-lv-note"></span></div>
@@ -419,7 +419,7 @@
 
   <section class="card wide checks-card" id="checks-card" aria-labelledby="checks-title" data-regression>
     <details id="checks-panel">
-      <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing compared</span></summary>
+      <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing and models compared</span></summary>
       <div class="checks-body">
         <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds above: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
         <p class="checks-model" id="checks-model" aria-live="polite"></p>
@@ -476,16 +476,32 @@
         </section>
 
         <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
-          <h3 id="grid-title">Compare preprocessing</h3>
-          <p class="hint">A few preprocessing chains (none, SNV, MSC, SNV with a 1st or 2nd Savitzky–Golay derivative, window 15, SNV with Whittaker smoothing), each cross-validated on the same folds, without the excluded variables, with every number of latent variables (<code>pw.gridSearch</code>).</p>
+          <h3 id="grid-title">Compare preprocessing and models</h3>
+          <p class="hint">Ten preprocessing chains (none, SNV, MSC, EMSC, Savitzky–Golay derivatives with window 15, scaling, Whittaker smoothing), each with PLS and PCR and every number of components, cross-validated on the same folds without the excluded variables. The rule chooses each candidate's count and can be switched afterwards. Nothing changes above until you select a candidate and use it.</p>
           <div class="row check-controls">
-            <button type="button" id="grid-run" class="primary">Compare preprocessing</button>
+            <label class="check check-option" for="grid-pls"><input type="checkbox" id="grid-pls" checked> PLS</label>
+            <label class="check check-option" for="grid-pcr"><input type="checkbox" id="grid-pcr" checked> PCR</label>
+            <label class="inline" for="grid-rule">Components by
+              <select id="grid-rule"><option value="auto" selected>Lowest RMSECV</option><option value="vandervoet">van der Voet rule</option></select>
+            </label>
+            <button type="button" id="grid-run" class="primary">Compare</button>
             <button type="button" id="grid-stop" disabled>Stop</button>
           </div>
           <p class="code-status" id="grid-status" aria-live="polite"></p>
           <p class="code-status" id="grid-progress"></p>
           <p class="check-stale" id="check-grid-stale" role="status" hidden></p>
           <div id="grid-result" hidden>
+            <p class="legend"><span><i class="key line key-1"></i>Selected</span><span><i class="key dash key-1-dash"></i>its RMSEC</span><span><i class="key line key-2"></i>Lowest RMSECV</span><span><i class="key line ink"></i>Other candidates</span><span><i class="key dot ink"></i>Chosen count</span><span>Numbers: rank in the table</span></p>
+            <div class="grid-figures">
+              <figure id="grid-pls-figure"><figcaption>PLS</figcaption><canvas id="chart-grid-pls" class="chart" role="img" aria-label="RMSECV of every candidate with PLS"></canvas></figure>
+              <figure id="grid-pcr-figure"><figcaption>PCR</figcaption><canvas id="chart-grid-pcr" class="chart" role="img" aria-label="RMSECV of every candidate with PCR"></canvas></figure>
+            </div>
+            <p class="check-text" id="grid-detail" aria-live="polite"></p>
+            <div class="row check-actions">
+              <button type="button" id="grid-use" class="primary" disabled>Use candidate</button>
+              <button type="button" id="grid-download">Download leaderboard (CSV)</button>
+            </div>
+            <p class="hint">Use candidate sets the preprocessing, the model and the components rule above together.</p>
             <div class="table-scroll"><table id="grid-table"></table></div>
             <p class="check-text" id="grid-text"></p>
           </div>
@@ -614,6 +630,7 @@
       <p class="hint export-intro">Each file is made on this device and offered as a download; nothing is uploaded. One row per sample or per variable, a header line with fixed column names (listed in the README), numbers at full precision, the settings in the file name. On an iPad, Safari asks before saving (by default to Downloads in Files).</p>
       <ul class="export-list">
         <li><button type="button" data-export="predictions">Predictions</button><span class="hint" data-regression>Every sample: measured, predicted (in cross-validation, as a new sample when excluded, or as a test sample), residual, share of the squared test error, T² and Q with their limits.</span><span class="hint" data-classes>Every sample: its reference value, how it was predicted (in cross-validation, as a new sample when excluded, or as a test sample), its true and predicted class and whether they agree (the regression columns stay empty for PLS-DA).</span></li>
+        <li data-regression><button type="button" data-export="statistics">Model statistics</button><span class="hint">Calibration fit, cross-validation and (unless blind) test: number of rows, SD of the references, RMSE, bias, SEP, R² and RPD (SD/RMSE).</span></li>
         <li data-regression><button type="button" data-export="outliers">Outlier statistics</button><span class="hint">The outlier panel as a table: T², Q and DModX of every sample, each with its 95 % limit and ratio to it.</span></li>
         <li data-regression><button type="button" id="export-sample-diagnostics">Sample diagnostics</button><span class="hint">The Sample diagnostics card as a table: leverage, studentized residual, Cook's distance, T², Q and DModX of every sample with their limits (computed when first asked for: tap again once it is ready).</span></li>
         <li data-regression><button type="button" data-export="coefficients">Coefficients and VIP</button><span class="hint">Per variable of the model: the regression coefficient (on the preprocessed spectra), the intercept, and VIP.</span></li>

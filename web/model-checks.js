@@ -4,8 +4,9 @@
 //   Permutation test   pw.permutationTest of the page's pipeline template
 //   Interval PLS       pw.intervalPLSSearch (or multiIntervalPLSSearch,
 //                      forward) with the page's preprocessing
-//   Preprocessing      pw.gridSearch over a few preprocessing chains and
-//                      every latent-variable count
+//   Compare            a few preprocessing chains with PLS and PCR and every
+//                      count of components: a leaderboard with its curves, and
+//                      "Use candidate" (PATworks' Compare window)
 //
 // app.js gives the model on screen as public-API pieces (checkedModel():
 // its calibration rows only, its template, folds and code); every check runs
@@ -17,7 +18,8 @@
 // to apply is disabled until it is run again (and while a newer fit of the
 // page is pending). Results keep a summary of that model, not its rows.
 
-import { Chart, padded } from "./plot.js";
+import { Chart, marker, padded } from "./plot.js";
+import { VAN_DER_VOET, leaderboard } from "./analysis.js";
 
 export const PERMUTATION_SEED = 2300; // patworks.js's default, shown on the page
 const MAX_INTERVALS = 3; // forward combination: at most this many windows
@@ -28,6 +30,9 @@ const factorial = (k) => (k <= 1 ? 1 : k * factorial(k - 1));
 
 const $ = (id) => document.getElementById(id);
 const fixed = (value, digits = 4) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
+const signedFixed = (value) => (Number.isFinite(value) ? `${value < 0 ? "−" : "+"}${Math.abs(value).toFixed(4)}` : "–");
+/** An RPD: two decimals, ∞ for a zero error. */
+const rpdText = (value) => (value === Infinity ? "∞" : fixed(value, 2));
 const range = (from, to) => (to < from ? [to, from] : [from, to]);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
 
@@ -44,7 +49,7 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 
 /** What a result keeps of the model it was run on (no rows, no template). */
 function summary(model) {
-  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "maxComponents", "rmsecv"];
+  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "maxComponents", "rmsecv"];
   return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), excludedRanges: Boolean(model.keptRanges) };
 }
 
@@ -71,7 +76,7 @@ function lowest(values) {
   return best < 0 ? { index: -1, value: NaN } : { index: best, value: values[best] };
 }
 
-export function attachModelChecks({ current, setWindow, usePreprocess, candidates }) {
+export function attachModelChecks({ current, setWindow, useCandidate, candidates, models, download, csvCell }) {
   let worker = null;
   let running = null; // { kind, id, started, timer, model }
   let jobs = 0;
@@ -82,8 +87,11 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
   const blocks = {
     permutation: { run: $("perm-run"), stop: $("perm-stop"), status: $("perm-status"), progress: $("perm-progress"), box: $("check-perm"), name: "permutation test" },
     intervals: { run: $("ipls-run"), stop: $("ipls-stop"), status: $("ipls-status"), progress: $("ipls-progress"), box: $("check-ipls"), name: "interval PLS" },
-    grid: { run: $("grid-run"), stop: $("grid-stop"), status: $("grid-status"), progress: $("grid-progress"), box: $("check-grid"), name: "preprocessing comparison" },
+    grid: { run: $("grid-run"), stop: $("grid-stop"), status: $("grid-status"), progress: $("grid-progress"), box: $("check-grid"), name: "comparison" },
   };
+  let partial = []; // the comparison's finished candidates, so that Stop keeps them
+  let selected = null; // the selected candidate, "token|model" (nothing is selected until the person does)
+  let hovered = null; // the candidate under the pointer
   let rechooseByHand = false; // the user's choice for a count set by hand
 
   // ------------------------------------------------------------ charts
@@ -109,6 +117,26 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       if (k >= 0) describeInterval(k);
     },
   });
+
+  const gridCharts = Object.fromEntries(
+    ["pls", "pcr"].map((kind) => [
+      kind,
+      new Chart($(`chart-grid-${kind}`), {
+        integerX: true,
+        xLabel: kind === "pls" ? "Latent variables" : "Principal components",
+        yLabel: () => `RMSECV${results.grid?.model.unit ? ` (${results.grid.model.unit})` : ""}`,
+        margin: { left: 52, right: 36, top: 12, bottom: 42 },
+        draw: (ctx, chart) => drawCurves(kind, ctx, chart),
+        overlay: (ctx, chart) => labelCurves(kind, ctx, chart),
+        onMove: (position) => hoverCurve(position.inside ? nearestCurve(kind, position) : null),
+        onLeave: () => hoverCurve(null),
+        onClick: (position) => {
+          const row = nearestCurve(kind, position);
+          if (row) selectCandidate(row.index);
+        },
+      }),
+    ]),
+  );
 
   function drawPermutation(ctx, chart) {
     const r = results.permutation;
@@ -252,6 +280,10 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       running.tick();
       return;
     }
+    if (message.type === "part") {
+      partial[message.index] = message.row;
+      return;
+    }
     if (message.type === "done") finish("done", message);
     else finish("failed", message);
   }
@@ -264,7 +296,13 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     const block = blocks[job.kind];
     block.progress.textContent = "";
     block.status.className = "code-status";
-    if (outcome === "done") {
+    // A stopped comparison keeps the candidates it finished; the others are "not run".
+    const kept = outcome === "stopped" && job.kind === "grid" ? partial.filter(Boolean).length : 0;
+    if (kept) {
+      const ms = performance.now() - job.started;
+      results.grid = { model: job.model, data: { candidates: partial, rows: job.model.rows }, ms, code: job.code, ...job.extra };
+      block.status.textContent = `Stopped after ${seconds(ms)}${message?.reason ? ` (${message.reason})` : ""}; the ${kept} finished of ${partial.length} candidates are shown.`;
+    } else if (outcome === "done") {
       results[job.kind] = { model: job.model, data: message.result, ms: message.ms, code: job.code, ...job.extra };
       block.status.textContent = `Done in ${seconds(message.ms)}.`;
     } else if (outcome === "stopped") {
@@ -286,14 +324,17 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
 
   // ------------------------------------------------------------ runs
 
+  /** Whether the page's rule chose the count (the lowest RMSECV or van der Voet). */
+  const chosenByRule = (model) => Boolean(model?.lvAuto || model?.lvRule === "vandervoet");
   /** Whether the shuffles choose the count again: always when the page chose it, else the user's choice. */
-  const rechoosing = (model) => Boolean(model?.lvAuto || rechooseByHand);
+  const rechoosing = (model) => chosenByRule(model) || Boolean(model && rechooseByHand);
 
   function runPermutation() {
     const model = (shown = current());
     if (!model) return;
     const count = Number($("perm-count").value);
     const rechoose = rechoosing(model);
+    const voet = model.lvRule === "vandervoet";
     const components = Array.from({ length: model.maxComponents }, (_, k) => k + 1);
     // Groups (batches) are shuffled whole when they are of equal size (the API cannot exchange
     // groups of different sizes) and there are at least MIN_GROUPS_EXCHANGED of them: k groups
@@ -308,7 +349,17 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       `// Permutation test of the model on screen: calibration rows only (no test row is read).`,
       ...model.prelude,
       ``,
-      ...(rechoose
+      ...(voet
+        ? [
+            ...VOET_CODE,
+            `// Every shuffle chooses the count again by that rule, from 1-${model.maxComponents} ${model.comp}.`,
+            `const chosenRmsecv = async (d) => {`,
+            `  const cv = await pw.crossValidate(pw.pipeline(${[...model.modelPreCode, modelCode(model.modelStep, model.maxComponents)].join(", ")}), d, ${model.cvCode});`,
+            `  return { score: cv.rmsecv[(await vanDerVoet(cv, d)) - 1], scoring: "rmse" };`,
+            `};`,
+            `const perm = await pw.permutationTest(chosenRmsecv, cal, { ${options} });`,
+          ]
+        : rechoose
         ? [
             `// Every shuffle chooses the count again as the page does: the lowest RMSECV of 1-${model.maxComponents} ${model.comp} (ties: fewer).`,
             `const lowestRmsecv = async (d) => {`,
@@ -322,7 +373,7 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     ].join("\n");
     start(
       "permutation",
-      { steps: model.template.steps, pre: model.modelPre, model: model.modelStep, components, rechoose, groups, cv: model.cv, numPermutations: count, seed: PERMUTATION_SEED },
+      { steps: model.template.steps, pre: model.modelPre, model: model.modelStep, components, rechoose, rule: voet ? "vandervoet" : "auto", groups, cv: model.cv, numPermutations: count, seed: PERMUTATION_SEED },
       model,
       code,
       { unit: "shuffles", groupNames: sizes.size, groupName: data.groupName, equalSizes },
@@ -369,43 +420,102 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     );
   }
 
+  /** The van der Voet rule in the generated code, for `d` (a dataset) and its cross-validation. */
+  const VOET_CODE = [
+    `// The van der Voet rule: the fewest components whose cross-validation errors are not significantly larger than at the`,
+    `// lowest RMSECV (one-sided sign-flip test, 1999 patterns, seed ${VAN_DER_VOET.seed}); rows of one group keep one sign.`,
+    `const vanDerVoet = async (cv, d) => {`,
+    `  const units = d.groups ? new Set(d.groups).size : d.rows;`,
+    `  for (let k = 1; units > 1 && k < cv.bestComponents; k++) {`,
+    `    const test = await pw.randomizationTest(d.y, cv.outOfFold[k - 1], cv.outOfFold[cv.bestComponents - 1], { ...(units < d.rows ? { groups: d.groups } : {}), tail: "left" });`,
+    `    if (test.pValue >= ${VAN_DER_VOET.alpha}) return k;`,
+    `  }`,
+    `  return cv.bestComponents;`,
+    `};`,
+  ];
+
+  /** The rule chosen in the card: "auto" (lowest RMSECV) or "vandervoet". */
+  const rule = () => $("grid-rule").value;
+
   function runGrid() {
     const model = (shown = current());
     if (!model) return;
-    const list = candidates();
-    const components = Array.from({ length: model.maxComponents }, (_, k) => k + 1);
-    const modelStep = model.modelStep;
+    const chains = candidates();
+    const kinds = models().filter((m) => $(`grid-${m.kind}`).checked);
+    if (!kinds.length) {
+      blocks.grid.status.className = "code-status fail";
+      blocks.grid.status.textContent = "Compare at least one model: tick PLS or PCR.";
+      return;
+    }
+    // Each preprocessing with every model, PLS first.
+    const list = kinds.flatMap((m, k) => chains.map((c, j) => ({ token: c.token, label: c.label, model: m.kind, name: m.name, comp: m.comp, job: { recipe: j, model: k } })));
     const code = [
-      `// Preprocessing chains compared on the calibration rows of the model on screen (no test row is read).`,
+      `// Preprocessing and models compared on the calibration rows of the model on screen (no test row is read).`,
       ...model.prelude,
       ``,
       `const recipes = [`,
-      ...list.map((c) => `  [${c.code.join(", ")}], // ${c.label}`),
+      ...chains.map((c) => `  [${JSON.stringify(c.label)}, [${c.code.join(", ")}]],`),
       `];`,
-      `const factory = ({ recipe, components }) => pw.pipeline(...recipes[recipe], ${modelCode(modelStep, "components")});`,
-      `const grid = pw.parameterGrid({ components: [${components.join(", ")}], recipe: [${list.map((_, k) => k).join(", ")}] });`,
-      `const search = await pw.gridSearch(factory, grid, cal, { ...${model.cvCode}, refit: false });`,
-      `console.table(search.results.map((r) => ({ recipe: r.parameters.recipe, components: r.parameters.components, rmsecv: r.score, status: r.status })));`,
+      `const models = [${kinds.map((m) => `[${JSON.stringify(m.name)}, ${m.code(m.maxComponents)}]`).join(", ")}];`,
+      ...VOET_CODE,
+      ...(kinds.some((m) => m.kind === "pcr")
+        ? [
+            `// PCR cannot have more components than the rank of its smallest training fold: it is then compared up to that rank.`,
+            `const crossValidate = async (steps, step) => {`,
+            `  const run = (model) => pw.crossValidate(pw.pipeline(...steps, model), cal, ${model.cvCode});`,
+            `  try {`,
+            `    return await run(step);`,
+            `  } catch (error) {`,
+            `    const rank = step.op === "pcr" ? Number(/numerical rank \\((\\d+)\\)/.exec(error.message)?.[1]) : NaN;`,
+            `    if (!(rank < step.components)) throw error;`,
+            `    return run({ ...step, components: rank });`,
+            `  }`,
+            `};`,
+          ]
+        : [`const crossValidate = (steps, step) => pw.crossValidate(pw.pipeline(...steps, step), cal, ${model.cvCode});`]),
+      `const board = [];`,
+      `for (const [model, step] of models) {`,
+      `  for (const [recipe, steps] of recipes) {`,
+      `    try {`,
+      `      const cv = await crossValidate(steps, step);`,
+      `      for (const [rule, components] of [["lowest RMSECV", cv.bestComponents], ["van der Voet", await vanDerVoet(cv, cal)]]) {`,
+      `        const s = (await pw.regressionStatistics(cal.y, cv.outOfFold[components - 1])).summary[0];`,
+      `        board.push({ rule, recipe, model, components, rmsecv: cv.rmsecv[components - 1], rmsec: cv.rmsec[components - 1], r2cv: s.r2, biasCv: s.bias, referenceSD: s.referenceSD, rpdcv: s.rpd });`,
+      `      }`,
+      `    } catch (error) {`,
+      `      board.push({ recipe, model, status: error.message });`,
+      `    }`,
+      `  }`,
+      `}`,
+      `board.sort((a, b) => (a.rule ?? "~").localeCompare(b.rule ?? "~") || a.rmsecv - b.rmsecv);`,
+      `console.table(board);`,
     ].join("\n");
+    partial = list.map(() => null);
     start(
       "grid",
-      { recipes: list.map((c) => c.steps), model: { ...modelStep }, components, cv: model.cv },
+      { candidates: list.map((c) => c.job), recipes: chains.map((c) => c.steps), models: kinds.map((m) => m.step), cv: model.cv },
       model,
       code,
-      { candidates: list, unit: "cross-validations" },
+      { candidates: list, most: kinds[0].maxComponents, unit: "candidates" },
     );
   }
 
   // ------------------------------------------------------------ results
 
-  // The comparison of preprocessing does not depend on the preprocessing or the count in use.
-  const keyOf = (kind, model) => (kind === "grid" ? model?.gridKey : model?.key);
+  // The comparison of preprocessing does not depend on the preprocessing or the count in use. The permutation
+  // test also depends on how the count was chosen (its shuffles choose it that way), interval PLS does not.
+  const ruleKey = (model) => (model && chosenByRule(model) ? model.lvRule : "fixed");
+  const keyOf = (kind, model) => (kind === "grid" ? model?.gridKey : kind === "permutation" && model ? `${model.key}|${ruleKey(model)}` : model?.key);
+  const ruleText = (model) => ({ auto: "by the lowest RMSECV", vandervoet: "by the van der Voet rule" })[ruleKey(model)] ?? "by hand";
   const stale = (kind) => Boolean(results[kind] && keyOf(kind, results[kind].model) !== keyOf(kind, shown));
   // Nothing may be applied from a stale result, nor while the page refits newer settings.
   const frozen = (kind) => stale(kind) || Boolean(shown?.pending);
 
   function staleNote(kind) {
     const r = results[kind];
+    // The same model and count, chosen another way.
+    if (stale(kind) && r.model.key === shown?.key && kind === "permutation")
+      return `Stale: computed for ${r.model.text} with the count chosen ${ruleText(r.model)}; it is now chosen ${ruleText(shown)}, so the shuffles would differ. Run the check again.`;
     if (stale(kind)) return `Stale: computed for ${r.model.text}. The model on screen has changed since; run the check again.`;
     if (r && shown?.pending) return "The settings above changed and the model is being refitted: applying waits for it.";
     return "";
@@ -427,7 +537,9 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
         : pValue <= 0.05
           ? `${extremeCount} of the ${numPermutations} models fitted to shuffled reference values did at least as well as the real one: chance alone rarely gives an RMSECV this low.`
           : `${extremeCount} of the ${numPermutations} models fitted to shuffled reference values did at least as well as the real one: the model does not clearly beat chance correlation.`;
-    const statistic = r.data.rechoose
+    const statistic = r.data.rule === "vandervoet"
+      ? `the RMSECV at the count the van der Voet rule chooses from 1–${m.maxComponents} ${m.comp}, chosen again in every shuffle (${r.data.observedComponents} ${m.comp} with the real responses)`
+      : r.data.rechoose
       ? `the lowest RMSECV of 1–${m.maxComponents} ${m.comp}, the count chosen again in every shuffle as "Lowest RMSECV" does (${r.data.observedComponents} ${m.comp} with the real responses${m.lvAuto ? "" : `; the model shown uses ${m.lv} ${m.comp}, RMSECV ${fixed(m.rmsecv)}${unit}`})`
       : `the RMSECV of the model with ${m.lv} ${m.comp}, the same count in every shuffle (this tests that one model; if its count was picked from the RMSECV curve, choosing it again in every shuffle is the honest test)`;
     const shuffled = r.data.groups
@@ -544,55 +656,275 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
       (best.index >= 0 ? `lowest RMSECV ${fixed(best.value)}${unit} with ${r.data.components[best.index]} LV.` : "no count could be fitted.");
   }
 
+  const keyOfCandidate = (c) => `${c.token}|${c.model}`;
+  /** The leaderboard rows under the rule in the card, each with its candidate. */
+  function board() {
+    const r = results.grid;
+    return r ? leaderboard(r.data.candidates, rule()).map((row) => ({ ...row, candidate: r.candidates[row.index], result: r.data.candidates[row.index] })) : [];
+  }
+  const chosenRow = (rows = board()) => rows.find((row) => row.choice && keyOfCandidate(row.candidate) === selected) ?? null;
+  /** Whether a row is the model on screen (same preprocessing, model and count). */
+  const isInUse = (row) => Boolean(row?.choice && shown && !stale("grid") && shown.preprocess === row.candidate.token && shown.model === row.candidate.model && shown.lv === row.choice.components);
+  const nameOf = (row) => `${row.candidate.label}, ${row.candidate.name}`;
+
+  /** Select a candidate (its row, its curve) by index. */
+  function selectCandidate(index) {
+    const r = results.grid;
+    if (!r?.data.candidates[index]?.choices) return;
+    selected = keyOfCandidate(r.candidates[index]);
+    renderGrid();
+  }
+
   function renderGrid() {
     const r = results.grid;
     $("grid-result").hidden = !r;
     if (!r) return;
     const m = r.model;
-    const unit = m.unit ? ` (${m.unit})` : "";
-    const rows = r.candidates.map((c, k) => {
-      const mine = r.data.results.filter((row) => row.recipe === k);
-      const scores = mine.map((row) => (row.status === "passed" ? row.score : NaN));
-      const best = lowest(scores);
-      return { candidate: c, lv: best.index >= 0 ? mine[best.index].components : null, rmsecv: best.value, failed: best.index < 0 ? mine.find((row) => row.errorMessage)?.errorMessage : null };
-    });
-    const winner = lowest(rows.map((row) => row.rmsecv)).index;
+    const rows = board();
+    const chosen = chosenRow(rows);
     const table = $("grid-table");
+    const focused = table.contains(document.activeElement) ? document.activeElement.closest("tr")?.dataset.index : null;
     table.replaceChildren();
     const head = table.createTHead().insertRow();
-    for (const text of ["Preprocessing", `${m.comp} (lowest RMSECV)`, `RMSECV${unit}`, ""]) {
+    for (const [text, title, words, below] of [
+      ["#", "Rank by RMSECV; tap a number to select the candidate"], ["Preprocessing", "", true], ["Model", "", true], ["LV/PC", "Number of components the rule chose"], ["RMSECV", "", false, true],
+      ["RMSEC", "Error of the fit to every calibration row", false, true], ["R²CV", "Of the pooled out-of-fold predictions"], ["Bias CV", "Mean of predicted minus reference", false, true],
+      ["Reference SD", "Standard deviation of the calibration references", false, true], ["RPDCV", "Reference SD / RMSECV", false, "SD/RMSE"], ["Status", "", true],
+    ]) {
       const th = document.createElement("th");
+      th.scope = "col";
       th.textContent = text;
+      // The unit (or RPD's definition) on a line of its own, so the columns stay narrow.
+      const second = below === true ? m.unit : below;
+      if (second) {
+        const small = document.createElement("span");
+        small.className = "th-unit";
+        small.textContent = ` (${second})`;
+        th.append(small);
+      }
+      if (title) th.title = title;
+      if (words) th.className = "text";
       head.append(th);
     }
     const body = table.createTBody();
-    rows.forEach((row, k) => {
+    for (const row of rows) {
+      const { candidate, choice } = row;
       const tr = body.insertRow();
-      tr.dataset.token = row.candidate.token;
-      if (k === winner) tr.className = "selected";
-      const inUse = shown?.preprocess === row.candidate.token;
-      tr.insertCell().textContent = `${row.candidate.label}${inUse ? " (in use)" : ""}${k === winner ? " · lowest" : ""}`;
-      tr.insertCell().textContent = row.lv === null ? "–" : String(row.lv);
-      tr.insertCell().textContent = row.failed ? `failed: ${row.failed}` : fixed(row.rmsecv);
-      const cell = tr.insertCell();
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "Apply";
-      button.setAttribute("aria-label", `Apply ${row.candidate.label}`);
-      button.disabled = frozen("grid") || inUse || row.lv === null;
-      button.addEventListener("click", () => usePreprocess(row.candidate.token));
-      cell.append(button);
-    });
-    const now = shown && !stale("grid") ? shown : null;
+      tr.dataset.index = String(row.index);
+      tr.dataset.token = candidate.token;
+      tr.dataset.model = candidate.model;
+      const on = row === chosen;
+      if (on) tr.className = "selected";
+      const first = tr.insertCell();
+      if (choice) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "row-id";
+        button.textContent = String(row.rank);
+        button.setAttribute("aria-pressed", String(on));
+        button.setAttribute("aria-label", `Select ${row.rank}: ${nameOf(row)}`);
+        first.append(button);
+        tr.addEventListener("click", () => selectCandidate(row.index));
+      } else {
+        first.textContent = "–";
+        tr.classList.add("not-done");
+      }
+      const label = tr.insertCell();
+      label.className = "text recipe";
+      label.textContent = `${candidate.label}${isInUse(row) ? " (in use)" : ""}`;
+      const kind = tr.insertCell();
+      kind.className = "text";
+      kind.textContent = candidate.name;
+      for (const text of [
+        choice ? `${choice.components} ${candidate.comp}` : "–", fixed(choice?.rmsecv), fixed(choice?.rmsec), fixed(choice?.r2cv), signedFixed(choice?.biasCv), fixed(choice?.referenceSD), rpdText(choice?.rpdcv),
+      ]) tr.insertCell().textContent = text;
+      const status = tr.insertCell();
+      status.className = "text status";
+      status.textContent = row.status === "failed" ? `failed: ${row.message}` : row.status;
+    }
+    if (focused != null) table.querySelector(`tr[data-index="${focused}"] button`)?.focus({ preventScroll: true });
+
+    const use = $("grid-use");
+    use.disabled = !chosen || frozen("grid") || isInUse(chosen);
+    use.textContent = chosen ? `Use candidate ${chosen.rank}` : "Use candidate";
+    $("grid-download").disabled = stale("grid");
+    describeCandidate(chosen);
+
+    const done = rows.filter((row) => row.choice).length;
+    const failed = rows.filter((row) => row.status === "failed").length;
+    const missing = rows.length - done - failed;
+    const voet = rule() === "vandervoet";
+    const tested = r.data.candidates.find((c) => c?.choices)?.choices.vandervoet.test;
+    const few = tested && tested.rule !== "lowest" && 2 ** -tested.units >= VAN_DER_VOET.alpha;
+    const warnings = [...new Set(r.data.candidates.flatMap((c) => c?.warnings ?? []))];
     $("grid-text").textContent =
-      (now ? `The model on screen: ${describeInUse(now)}. ` : "") +
-      `Calibration cross-validation only, on the same folds for every chain, with 1–${m.maxComponents} ${m.comp} each${m.model === "pcr" ? " (PCR, as on the page)" : ""}${m.excludedRanges ? ", without the excluded variables" : ""}; ` +
-      `the lowest RMSECV of each chain and its count, as the page's "Lowest RMSECV" would choose them. Apply sets the preprocessing above (the ${m.model === "pcr" ? "principal components" : "latent variables"} keep their setting). ` +
-      `Choosing the lowest of several is optimistic. ${seconds(r.ms)} in a worker.` +
-      (r.data.warnings?.length ? ` ${pageWarnings(r.data.warnings).join(" ")}` : "");
+      (shown && !stale("grid") ? `The model on screen: ${describeInUse(shown)}. ` : "") +
+      `Calibration cross-validation only, on the same folds for every candidate, 1–${r.most} components each${m.excludedRanges ? ", without the excluded variables" : ""}. ` +
+      (voet
+        ? tested?.rule === "lowest"
+          ? "The van der Voet rule needs two or more independent groups: the count is the one with the lowest RMSECV. "
+          : `Count: the fewest whose cross-validation errors are not significantly larger than at that candidate's lowest RMSECV (van der Voet: one-sided sign-flip test, p ≥ ${VAN_DER_VOET.alpha}${tested?.grouped ? `, the rows of a group keep one sign, ${tested.units} groups` : ""}). ${few ? `With only ${tested.units} groups p cannot fall below ${VAN_DER_VOET.alpha}, so the rule always takes 1. ` : ""}`
+        : "Count: the one with each candidate's lowest RMSECV. ") +
+      `RMSEC is of the fit to every calibration row; R²CV, bias and RPDCV are of the pooled out-of-fold predictions. Choosing the lowest of ${rows.length} is optimistic. ` +
+      `${missing ? `Stopped: ${done + failed} of ${rows.length} candidates were compared. ` : failed ? `${plural(failed, "candidate")} failed. ` : ""}${seconds(r.ms)} in a worker.` +
+      (warnings.length ? ` ${pageWarnings(warnings).join(" ")}` : "");
+    for (const kind of ["pls", "pcr"]) {
+      const mine = rows.filter((row) => row.candidate.model === kind);
+      $(`grid-${kind}-figure`).hidden = !mine.length;
+      const drawn = mine.filter((row) => row.choice);
+      $(`chart-grid-${kind}`).setAttribute(
+        "aria-label",
+        drawn.length
+          ? `RMSECV against the number of components for ${plural(drawn.length, "preprocessing chain")} with ${kind.toUpperCase()}; the lowest is ${drawn[0].candidate.label}, ${fixed(drawn[0].choice.rmsecv)} with ${drawn[0].choice.components} ${drawn[0].candidate.comp}.`
+          : `No ${kind.toUpperCase()} candidate was compared.`,
+      );
+      if (mine.length) gridCharts[kind].render();
+    }
   }
 
-  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}`;
+  /** What the selected (or hovered) candidate is, with the tests behind its count. */
+  function describeCandidate(row) {
+    const box = $("grid-detail");
+    let text = "Tap a number in the table, or a curve, to select a candidate.";
+    if (row) {
+      const { choice, candidate, result } = row;
+      const u = results.grid.model.unit ? ` ${results.grid.model.unit}` : "";
+      text = `${row.rank}: ${nameOf(row)}, ${choice.components} ${candidate.comp}. RMSECV ${fixed(choice.rmsecv)}${u}, RMSEC ${fixed(choice.rmsec)}${u}, RPDCV ${rpdText(choice.rpdcv)}.`;
+      const test = choice.test;
+      if (test && test.rule !== "lowest") {
+        const p = (v) => (v < 0.001 ? v.toFixed(4) : v.toFixed(3));
+        text +=
+          test.best === 1
+            ? ` Its lowest RMSECV is already at 1 ${candidate.comp}.`
+            : ` Against its lowest RMSECV (${test.best} ${candidate.comp}), p = ${test.pValues.map((v, k) => `${p(v)} for ${k + 1}`).join(", ")} ${candidate.comp}.`;
+      }
+      if (result.maxComponents < results.grid.most) text += ` The curve stops at ${result.maxComponents} ${candidate.comp}, the rank of the smallest training fold.`;
+    }
+    if (box.textContent !== text) box.textContent = text;
+  }
+
+  function downloadGrid() {
+    const r = results.grid;
+    if (!r || stale("grid")) return;
+    const num = (v) => (v === Infinity ? "Inf" : Number.isFinite(v) ? String(v) : "");
+    const header = ["rank", "preprocessing", "preprocessing_token", "model", "components", "rmsecv", "rmsec", "r2cv", "bias_cv", "reference_sd", "rpdcv_sd_over_rmse", "rule", "status", "message", "unit"];
+    const lines = board().map(({ rank, candidate, choice: c, status, message }) =>
+      [rank ?? "", csvCell(candidate.label), csvCell(candidate.token), csvCell(candidate.name), c?.components ?? "", num(c?.rmsecv), num(c?.rmsec), num(c?.r2cv), num(c?.biasCv), num(c?.referenceSD), num(c?.rpdcv), rule() === "vandervoet" ? "van der Voet" : "lowest RMSECV", status, csvCell(message ?? ""), csvCell(r.model.unit ?? "")].join(","),
+    );
+    download(`${[header.join(","), ...lines].join("\n")}\n`);
+  }
+
+  // The curves of one model: every chain in grey, the lowest in orange, the selected in blue and thick.
+  function drawCurves(kind, ctx, chart) {
+    const t = chart.theme;
+    const all = board().filter((row) => row.choice);
+    const mine = all.filter((row) => row.candidate.model === kind);
+    if (!mine.length) return;
+    const chosen = chosenRow(all);
+    // One scale for both models. A curve that shoots up leaves the plot: the axis covers twice the highest minimum.
+    const top = Math.min(Math.max(...all.flatMap((row) => row.result.rmsecv)), 2 * Math.max(...all.map((row) => row.choice.rmsecv)));
+    chart.setDomain([0.7, results.grid.most + 0.3], [0, top * 1.06 || 1]);
+    const line = (values, color, width, dash = []) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineJoin = "round";
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      values.forEach((v, k) => (k ? ctx.lineTo(chart.sx(k + 1), chart.sy(v)) : ctx.moveTo(chart.sx(k + 1), chart.sy(v))));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    const dot = (row, color, radius) => marker(ctx, "circle", chart.sx(row.choice.components), chart.sy(row.choice.rmsecv), radius, color, t.surface);
+    const lowestRow = all[0];
+    const others = mine.filter((row) => row !== lowestRow && row !== chosen);
+    ctx.globalAlpha = 0.5;
+    for (const row of others) line(row.result.rmsecv, t.ink2, 1.25);
+    ctx.globalAlpha = 1;
+    for (const row of others) dot(row, t.ink2, 3);
+    if (mine.includes(lowestRow) && lowestRow !== chosen) {
+      line(lowestRow.result.rmsecv, t.series2, 2);
+      dot(lowestRow, t.series2, 4.5);
+    }
+    if (mine.includes(chosen)) {
+      line(chosen.result.rmsec, t.series1, 1.5, [5, 4]);
+      line(chosen.result.rmsecv, t.series1, 3);
+      dot(chosen, t.series1, 6);
+    }
+  }
+
+  /** The ranks at the right ends of the curves, nudged apart, and the curve under the pointer. */
+  function labelCurves(kind, ctx, chart) {
+    const all = board().filter((row) => row.choice);
+    const mine = all.filter((row) => row.candidate.model === kind);
+    if (!mine.length) return;
+    const t = chart.theme;
+    const p = chart.plot;
+    const chosen = chosenRow(all);
+    const under = mine.find((row) => row.index === hovered);
+    if (under && under !== chosen) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(p.x, p.y, p.w, p.h);
+      ctx.clip();
+      ctx.strokeStyle = t.ink;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      under.result.rmsecv.forEach((v, k) => (k ? ctx.lineTo(chart.sx(k + 1), chart.sy(v)) : ctx.moveTo(chart.sx(k + 1), chart.sy(v))));
+      ctx.stroke();
+      ctx.restore();
+    }
+    const gap = 13;
+    const ends = mine
+      .map((row) => {
+        const last = row.result.rmsecv.length;
+        return { row, x: chart.sx(last), y: Math.min(p.y + p.h, Math.max(p.y + 5, chart.sy(row.result.rmsecv[last - 1]))) };
+      })
+      .sort((a, b) => a.y - b.y);
+    ends.forEach((e, k) => (e.at = k ? Math.max(e.y, ends[k - 1].at + gap) : e.y));
+    // Pushed below the plot: move the stack back up.
+    for (let k = ends.length - 1, limit = p.y + p.h - 2; k >= 0; k--, limit = ends[k + 1].at - gap) ends[k].at = Math.min(ends[k].at, limit);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const right = p.x + p.w + 14;
+    for (const { row, x, y, at } of ends) {
+      const strong = row === chosen || row === all[0] || row === under;
+      ctx.strokeStyle = row === chosen ? t.series1 : row === all[0] ? t.series2 : t.axis;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y);
+      ctx.lineTo(right - 3, at);
+      ctx.stroke();
+      ctx.font = `${strong ? "600 " : ""}12px ${t.font}`;
+      ctx.fillStyle = strong ? t.ink : t.ink2;
+      ctx.fillText(String(row.rank), right, at);
+    }
+  }
+
+  /** The candidate whose curve is nearest to a position, within 24 px. */
+  function nearestCurve(kind, position) {
+    const chart = gridCharts[kind];
+    let best = null;
+    let least = 24;
+    for (const row of board()) {
+      if (!row.choice || row.candidate.model !== kind) continue;
+      const v = row.result.rmsecv;
+      const x = Math.min(v.length, Math.max(1, position.x));
+      const k = Math.min(v.length - 1, Math.floor(x));
+      const y = v.length === 1 ? v[0] : v[k - 1] + (v[k] - v[k - 1]) * (x - k);
+      const away = Math.abs(chart.sy(y) - position.py);
+      if (away < least) (least = away), (best = row);
+    }
+    return best;
+  }
+  function hoverCurve(row) {
+    const next = row?.index ?? null;
+    if (next === hovered) return;
+    hovered = next;
+    for (const chart of Object.values(gridCharts)) chart.paint();
+    describeCandidate(row ?? chosenRow());
+  }
+
+  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}`;
 
   const RENDER = { permutation: renderPermutation, intervals: renderIntervals, grid: renderGrid };
 
@@ -622,17 +954,18 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
     // A check of another study is of no use: end it.
     if (running && model?.studyKey !== running.model.studyKey) stop("another study was opened");
     // Drawn again with the same model (a selection, the theme): repaint the charts only.
-    const key = model ? JSON.stringify([model.key, model.gridKey, model.pending, model.requestedWindow]) : null;
+    const key = model ? JSON.stringify([model.key, model.lvRule, model.gridKey, model.pending, model.requestedWindow]) : null;
     if (key === shownKey) {
       if (results.permutation) permChart.render();
       if (results.intervals) iplsChart.render();
+      if (results.grid) for (const kind of new Set(results.grid.candidates.map((c) => c.model))) gridCharts[kind].render();
       return;
     }
     shownKey = key;
     syncRechoose();
     // Written only when it changes (it is a live region).
     const said = model
-      ? `Checks the model on screen: ${model.text}; ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns}${model.lvAuto ? ` (${model.model === "pcr" ? "principal components" : "latent variables"}: lowest RMSECV)` : ""}.`
+      ? `Checks the model on screen: ${model.text}; ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns}${chosenByRule(model) ? ` (${model.model === "pcr" ? "principal components" : "latent variables"}: ${model.lvAuto ? "lowest RMSECV" : "van der Voet rule"})` : ""}.`
       : "";
     if ($("checks-model").textContent !== said) $("checks-model").textContent = said;
     if (!running) busy(false);
@@ -644,17 +977,17 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
   /** The "choose the count again" box: always on (and fixed) when the page chose the count. */
   function syncRechoose() {
     const box = $("perm-rechoose");
-    const auto = Boolean(shown?.lvAuto);
+    const auto = chosenByRule(shown);
     box.checked = rechoosing(shown);
     box.disabled = auto;
     const max = shown?.maxComponents ?? 10;
     const comp = shown?.comp ?? "LV";
     $("perm-rechoose-note").textContent = auto
-      ? `The page chose the count (lowest RMSECV), so every shuffle chooses it again by the same rule, over 1–${max} ${comp}: otherwise the shuffles would not face the choice the real responses had, and p would be too small. This takes longer than a fixed count (about 2–3 times on beer).`
+      ? `The page chose the count (${shown?.lvAuto ? "lowest RMSECV" : "van der Voet rule"}), so every shuffle chooses it again by the same rule, over 1–${max} ${comp}: otherwise the shuffles would not face the choice the real responses had, and p would be too small. This takes longer than a fixed count (about 2–3 times on beer).`
       : `Off: every shuffle uses your ${shown?.lv ?? ""} ${comp}, which tests that one model. On (recommended if you picked the count from the RMSECV curve): every shuffle chooses the lowest RMSECV of 1–${max} ${comp}, so the test also covers that choice; it takes longer (about 2–3 times on beer).`;
   }
   $("perm-rechoose").addEventListener("change", () => {
-    if (!shown?.lvAuto) rechooseByHand = $("perm-rechoose").checked;
+    if (!chosenByRule(shown)) rechooseByHand = $("perm-rechoose").checked;
   });
 
   // A check that cannot even start (the model's rows cannot be read) says why.
@@ -669,6 +1002,12 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
   blocks.permutation.run.addEventListener("click", guarded("permutation", runPermutation));
   blocks.intervals.run.addEventListener("click", guarded("intervals", runIntervals));
   blocks.grid.run.addEventListener("click", guarded("grid", runGrid));
+  $("grid-rule").addEventListener("change", () => results.grid && renderGrid());
+  $("grid-use").addEventListener("click", () => {
+    const row = chosenRow();
+    if (row && !frozen("grid") && !isInUse(row)) useCandidate({ token: row.candidate.token, model: row.candidate.model, rule: rule() });
+  });
+  $("grid-download").addEventListener("click", downloadGrid);
   for (const block of Object.values(blocks)) block.stop.addEventListener("click", stop);
   for (const [button, code] of [["perm-copy", "perm-code"], ["ipls-copy", "ipls-code"], ["grid-copy", "grid-code"]]) {
     $(button).addEventListener("click", async () => {
@@ -690,6 +1029,8 @@ export function attachModelChecks({ current, setWindow, usePreprocess, candidate
   globalThis.patworksModelChecks = {
     running: () => running?.kind ?? null,
     results: () => structuredClone(Object.fromEntries(Object.entries(results).map(([k, r]) => [k, r && { data: r.data, key: r.model.key, ms: r.ms, stale: stale(k) }]))),
+    // The comparison as listed: rank, candidate, status and the values under the rule in the card.
+    board: () => structuredClone(board().map(({ rank, candidate, choice, status, message }) => ({ rank, token: candidate.token, model: candidate.model, status, message, ...choice }))),
     lastSent: () => structuredClone(lastSent),
   };
   refresh();

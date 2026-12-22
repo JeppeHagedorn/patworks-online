@@ -53,7 +53,7 @@ out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
 warns when it does not. A link can set the analysis:
 https://jeppehagedorn.github.io/patworks-online/?lv=4 opens the 4-LV
-calculation of the handoff (`lv`, `from`, `to`, `pre`, `model=pls|pcr`,
+calculation of the handoff (`lv` (a count, `auto` or `vandervoet`), `from`, `to`, `pre`, `model=pls|pcr`,
 `cv=venetian|contiguous|kfold|loo`, `folds`), on beer's published split
 unless a split of beer chosen in the page is in use in that browser (a banner
 then says so; see [choosing the split](#in-the-page-choosing-the-split)). `pre` is the preprocessing
@@ -3311,7 +3311,9 @@ blind-mode or curation logs.
   window, which opened spectra set to their whole axis and which is never
   narrower than 10 variables, PLS or PCR, a number of components or the
   lowest RMSECV of 1–10, venetian, contiguous, k-fold or leave-one-out
-  cross-validation, or none; calibration rows only), or a file from *Save analysis*:
+  cross-validation, or none; calibration rows only), or a file from *Save
+  analysis* (versions 1 to 3, and version 4 when all it needs is the van der
+  Voet rule):
   its settings (window, preprocessing, model and components, folds,
   excluded samples and variable ranges; excluded ids not in the study are
   named as ignored) are fitted again on its study (beer, or the same spectra
@@ -4607,18 +4609,8 @@ writing code:
   labelled. Interval PLS is PLS by definition: when the page's model is
   PCR, the bars are PLS models and the dashed line is the page's PCR model,
   and the card says so.
-- **Compare preprocessing**: `pw.gridSearch` over none, SNV, MSC, SNV with
-  a 1st or 2nd Savitzky–Golay derivative (window 15), MSC with a 1st
-  derivative, EMSC (order 2), SNV with autoscaling and SNV with Whittaker
-  smoothing (λ chosen by GCV for each spectrum), each without the
-  excluded variables (as the page applies them), with the page's model
-  (PLS, or PCR when that is chosen) and 1 to the largest count of
-  components, on the same folds. Each chain shows its lowest
-  RMSECV and that count (as *Lowest RMSECV* would choose; the chain in use
-  shows the page's model when the count is chosen that way); *Apply* sets
-  the preprocessing controls. The chains are one list in `app.js`
-  (`CHECK_CANDIDATES`, preprocessing tokens of the page). The comparison
-  stays current when only the preprocessing or the count changes.
+- **Compare preprocessing and models**: the leaderboard of PATworks' Compare
+  window; see [the next section](#in-the-page-compare-rpd-and-the-van-der-voet-rule).
 
 Every number is a cross-validation statistic of the **calibration rows
 only** (without the excluded ones) and says so: the page posts those rows,
@@ -4643,8 +4635,7 @@ venetian folds) the permutation test gives RMSECV 1.1864142820 against
 shuffled RMSECVs of 2.27–4.70 % Plato, p = 1/200 = 0.005; 199 shuffles take
 about 0.5 s in the worker in headless Chromium (999 about 2.5 s), and about
 1.2 s when the count is chosen again. Ten intervals put the best at
-1144–1328 nm (6 LV, RMSECV 0.157 % Plato); the comparison puts SNV with a
-1st derivative lowest (4 LV, 0.882). A shuffle costs one cross-validation
+1144–1328 nm (6 LV, RMSECV 0.157 % Plato). A shuffle costs one cross-validation
 (one search over the counts when choosing again): at the glucose study's
 shape (786 × 2729) about 0.25 s under Node with a fixed count, so 199
 shuffles take close to a minute there.
@@ -4658,11 +4649,99 @@ nominal rates.
 
 `tools/check_page.mjs` checks the card against the same API calls made in
 the page (p-values with and without choosing again and with whole groups,
-every shuffled RMSECV, every interval's scores, the forward choice, every
-grid score), with excluded rows and variables, with 8 and 2 groups, in blind
+every shuffled RMSECV, every interval's scores, the forward choice, the
+whole leaderboard), with excluded rows and variables, with 8 and 2 groups, in blind
 mode, Stop, a worker that cannot load, a study opened during a run, the
-stale and pending marking (also after a fit that fails), the window buttons' labels, and that *Use this window* and *Apply*
-give the model and tiles the card promised.
+stale and pending marking (also after a fit that fails), the window buttons' labels, and that *Use this window* and
+*Use candidate* give the model and tiles the card promised.
+
+<!-- ---- wave 9: compare -->
+### In the page: Compare, RPD and the van der Voet rule
+
+What PATworks' *Compare* and *Model* windows (`patworks.app.Compare`,
+`patworks.app.Model`) report, on the page.
+
+**Compare preprocessing and models** (in the *Model checks* card)
+cross-validates ten preprocessing chains with PLS and with PCR (either can be
+left out) and every number of components, on the page's folds, window and
+exclusions. The chains are PATworks' five default recipes (none, SNV, MSC, a
+1st Savitzky–Golay derivative of window 15 and order 2, SNV with it), and SNV
+with a 2nd derivative, MSC with a 1st, EMSC (order 2), SNV with autoscaling
+and SNV with Whittaker smoothing (λ by GCV per spectrum): one list in
+`app.js` (`CHECK_CANDIDATES`, preprocessing tokens of the page).
+
+- *Curves*: RMSECV against the number of components, PLS and PCR side by
+  side on one scale, a dot at each chosen count and each curve's rank at its
+  end. The candidate with the lowest RMSECV is orange, the selected one blue
+  and thick with its RMSEC dashed, the others grey: twenty hues would not be
+  told apart. Tap a curve or a row's number to select a candidate.
+- *Table*: rank by RMSECV, preprocessing, model, count, RMSECV, RMSEC (the
+  fit to every calibration row), R²CV, bias, reference SD and RPDCV of the
+  pooled out-of-fold predictions, and the status: a chain that cannot be
+  fitted is a `failed` row with the reason, not a failed comparison.
+- *Components by* chooses each candidate's count: the lowest RMSECV, or the
+  van der Voet rule (below). Both are computed in one run, so switching is
+  immediate.
+- *Use candidate* sets the preprocessing, the model and the rule together,
+  in one fit; the page then shows the row's count and numbers. Nothing is
+  selected or changed before that. *Stop* keeps the candidates finished so
+  far and lists the others as `not run`. *Download leaderboard* writes the
+  table at full precision, with the rule; its text cells are guarded as in
+  the other exports (a unit such as `=1+1` gets an apostrophe).
+
+On beer the 20 candidates take about 0.7 s in the worker in headless
+Chromium. SNV with Whittaker smoothing is lowest (PLS, 5 LV, RMSECV 0.411,
+RPDCV 5.93); of PATworks' five recipes, the 1st derivative (PLS, 4 LV,
+0.845).
+
+**The van der Voet rule** (*Latent variables: van der Voet rule*,
+`?lv=vandervoet`) takes the fewest components whose cross-validation errors
+are not significantly larger than those at the lowest RMSECV: each smaller
+count is tested against that one by `pw.randomizationTest` with tail "left"
+(1999 sign patterns, seed 2300), and the first with p ≥ 0.05 is taken, as
+PATworks' windows do. In a study with a group column whose groups repeat,
+the rows of a group keep one sign and the tile says *by group*. With m
+groups no p is below 1/2^m, so with four groups or fewer the rule always
+takes one component; the tile says so. With one group there is no test and
+the lowest RMSECV is kept. On beer it takes 3 LV instead of 9 for raw
+spectra (p = 0.0145, 0.0005, 0.412) and keeps the 7 LV of SNV. The recipe and
+the script name the rule with the count fixed; the permutation test chooses
+the count again by it in every shuffle; a saved analysis keeps it and lists
+`"van-der-voet"` in `requires`, and the monitoring view fits such a file with
+the count it holds. A permutation test run under one rule is stale under
+another, also at the same count. The rule needs the engine's extras module:
+if that cannot load, a page opened with the rule starts with the lowest
+RMSECV and says so. It is not offered for PLS-DA.
+
+**RPD and SEP**: the tiles give RPDC, RPDCV and RPDP, the SD of the
+references of those rows (n − 1) over the RMSE, and the test set's
+bias-corrected SEP. RPDP and SEP come from the test references, so blind
+mode hides them in the tiles, the files and saved analyses until the model
+is locked. *Export: Model statistics* and `results.statistics` of a saved
+analysis hold n, RMSE, bias, SEP, R², reference SD and RPD of each set.
+
+In code, `pw.crossValidate` of a pls(), pcr() or mlr() pipeline now also
+returns `outOfFold`, the out-of-fold predictions with 1 to the template's
+count of components, which is what the rule needs:
+
+```js
+const cv = await pw.crossValidate(pw.pipeline(pw.pls({ components: 10, scale: false })), cal, { folds: 5 });
+const best = cv.outOfFold[cv.bestComponents - 1];
+const t = await pw.randomizationTest(cal.y, cv.outOfFold[2], best, { tail: "left" }); // 3 LV against the lowest
+t.pValue;                                                                             // 0.412: 3 LV will do
+```
+
+`tools/check_compare.mjs` (40 checks) runs the page's functions against
+PATworks' own cases and column definitions
+(`tools/extract_compare_fixtures.py`, with the tolerances of
+`AppCompareTest`: 10⁻¹², RPDCV 10⁻¹⁰) and an independent NumPy, SciPy and
+ikpls recomputation (`tools/make_compare_reference.py`): every curve and
+column to 10⁻⁹ relative; every count and p-value equal, also with groups, one-sided, on
+random patterns (20 pairs of beer rows) and on all patterns (PATworks'
+replicate scans of ten specimens). `tools/check_page.mjs` checks the table
+against the public API in the page, that *Use candidate* gives the row it
+promised, the code shown, Stop, blind mode, touch targets, and narrow and
+dark screens.
 
 <!-- ---- wave 8: model-selection completions -->
 ## Model selection, part 2: every split design, path searches, nested designs, workflow summary
@@ -5682,12 +5761,12 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
-| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"classes"` PLS-DA and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count. A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
+| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"classes"` PLS-DA and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
 | `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored` (and, in a split's log, `split applied` and `split left` with `split` and `to`); `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
-| `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind. PLS-DA: `balancedAccuracyCv`, `accuracyCv`, `foldIds`, `outOfFoldClasses`, with exclusions `excludedIds` and `excludedClasses` (null: none), `testClasses` (predicted), and unless blind `testAccuracy`, `testBalancedAccuracy`, `testMcc`; opening compares every class. |
+| `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind; `statistics` (n, RMSE, bias, SEP, R², reference SD and RPD of `calibration`, `crossValidation` and, unless blind, `test`; an infinite RPD, of a zero error, is null). PLS-DA: `balancedAccuracyCv`, `accuracyCv`, `foldIds`, `outOfFoldClasses`, with exclusions `excludedIds` and `excludedClasses` (null: none), `testClasses` (predicted), and unless blind `testAccuracy`, `testBalancedAccuracy`, `testMcc`; opening compares every class. |
 
 A file without `excluded` (every file of version 1, such as those saved
 before curation existed) describes a model without exclusions: opening it
@@ -5731,6 +5810,8 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 | File | Columns |
 | --- | --- |
 | Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. PLS-DA appends `true_class`, `predicted_class`, `correct` (1 or 0), leaves `predicted`, `residual`, `share` and T²/Q empty, and while blind leaves the test rows' `measured`, `true_class` and `correct` empty; the file name says `-plsda-3lv-`. (Outlier statistics, coefficients and Sample diagnostics are not offered for PLS-DA.) |
+| Model statistics | `set` (`calibration`, `cross-validation`, and `test` unless blind), `n`, `reference_sd<unit>`, `rmse<unit>`, `bias<unit>`, `sep<unit>`, `r2`, `rpd_name` (`RPDC`, `RPDCV`, `RPDP`), `rpd_sd_over_rmse` (`Inf` for a zero error). Not for PLS-DA. |
+| Compare leaderboard (from *Model checks*) | `rank`, `preprocessing`, `preprocessing_token`, `model`, `components`, `rmsecv`, `rmsec`, `r2cv`, `bias_cv`, `reference_sd`, `rpdcv_sd_over_rmse`, `rule`, `status`, `message`, `unit`. |
 | Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
 | Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`, `not-assessed`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
 | Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. VIP is a PLS measure: for PCR both VIP columns are empty. |
@@ -6496,6 +6577,24 @@ identifiers. Indices and fold numbers are 0-based.
   `permutationTest` refuses more than 100000 shuffles, and its workflow
   calls have no global random stream to seed. `randomizationTest` in
   JavaScript takes one response.
+- **The page's comparison and van der Voet rule** (PATworks' Compare and
+  Model windows):
+  - *Use candidate* sets the rule that chose the count, not a fixed number
+    (PATworks hands back a model with the number): the page's count is then
+    the same, and the recipe, the script and the permutation test know how
+    it was chosen. Changing the preprocessing afterwards chooses again.
+  - The candidates are the page's ten chains with PLS and PCR, 1–10
+    components; PATworks also takes other recipes, models and grids of
+    values, and lets a single value be recomputed.
+  - PCR is compared up to the numerical rank of the smallest training fold,
+    where PATworks marks a candidate as failed if any count fails.
+  - The groups are the study's group column; PATworks uses repeated
+    `SampleID`s. The page's designs do not keep groups together in the
+    folds (PATworks' default design does), so its curves differ there. With
+    one group the rule falls back to the lowest RMSECV, where PATworks'
+    `randomizationTest` raises an error.
+  - The p-values of the counts tested are shown; the curves are drawn as one
+    figure per model, with ranks for names.
 - **Process monitoring** (`batchMonitor`, `residualControlChart`,
   `kalmanFilter`, `alignMeasurements`):
   - MATLAB's warnings (`patworks:monitoring:LimitFallback`) are returned in
@@ -7412,6 +7511,15 @@ identifiers. Indices and fold numbers are 0-based.
   MATLAB lines; `predict_reference.json` is written by
   `tools/make_predict_reference.py`, the same case from definitions in NumPy
   and SciPy. Read by `tools/check_monitor_page.mjs`.
+- `crates/patworks-core/tests/fixtures/compare_patworks.json` is transcribed
+  by `tools/extract_compare_fixtures.py` from PATworks' Compare window and
+  the tests of its Compare and Model windows and of `randomizationTest`
+  (each piece quotes its MATLAB lines; the tests' example spectra are
+  their formula evaluated in NumPy), and
+  `crates/patworks-core/tests/fixtures/compare_reference.json` is written by
+  `tools/make_compare_reference.py` (NumPy, SciPy, ikpls): the leaderboard
+  and the van der Voet rule on beer, with and without groups. Both read by
+  `tools/check_compare.mjs`.
 - `crates/patworks-core/tests/fixtures/transfer_patworks.json` is copied by
   `tools/extract_transfer_fixtures.py`: every `adaptation_*` case of
   `upstream_reference.json` for DS, PDS, SST, `XAxisInterpolator` and the

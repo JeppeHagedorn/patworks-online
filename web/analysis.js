@@ -106,6 +106,118 @@ export function nearestIndex(axis, value) {
   return best;
 }
 
+/**
+ * The van der Voet rule for the number of components, as PATworks' Model and
+ * Compare windows apply it (patworks.app.Compare, candidateSummary): the
+ * fewest components whose cross-validation errors are not significantly
+ * larger than those at the lowest RMSECV. Each smaller count is tested
+ * against that one by the one-sided sign-flip test (randomizationTest,
+ * Tail "left", 1999 sign patterns, seed 2300); the first with p >= alpha is
+ * taken. Rows of one group (replicates, a batch) keep one sign.
+ */
+export const VAN_DER_VOET = Object.freeze({ alpha: 0.05, tail: "left", numPermutations: 1999, seed: 2300 });
+
+/** One code per row for the groups of `rows` when some repeat (then rows are not independent), else null; `units`: the independent units. */
+export function replicateUnits(groups, rows) {
+  const codes = new Map();
+  const list = groups ? Uint32Array.from(rows, (i) => codes.set(groups[i], codes.get(groups[i]) ?? codes.size).get(groups[i])) : null;
+  return codes.size && codes.size < rows.length ? { codes: list, units: codes.size } : { codes: null, units: rows.length };
+}
+
+/**
+ * The rule on one cross-validation curve. `pValue(k, best)`: the test of
+ * counts k + 1 and best + 1 (0-based positions). Returns the position
+ * chosen, that of the lowest RMSECV and the p-values computed (position 0
+ * on). With fewer than two independent units there is no test, and the
+ * lowest RMSECV is kept (`rule` says which applied).
+ */
+export function vanDerVoetChoice(rmsecv, units, pValue) {
+  let best = 0;
+  for (let k = 1; k < rmsecv.length; k++) if (rmsecv[k] < rmsecv[best]) best = k;
+  const out = { index: best, best, units, pValues: [], rule: units < 2 ? "lowest" : "vanDerVoet" };
+  for (let k = 0; units >= 2 && k < best; k++) {
+    out.pValues.push(pValue(k, best));
+    if (out.pValues[k] >= VAN_DER_VOET.alpha) {
+      out.index = k;
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * One preprocessing chain (`pre`, steps of `pw`, the patworks.js module)
+ * with one model (`model`, pls or pcr with its largest count), cross-
+ * validated with every count on the rows of `data`. A PCR whose training
+ * folds have a lower numerical rank is compared up to that rank, as
+ * analyze() fits it. Returns { cv, maxComponents }.
+ */
+export async function candidateCurve(pw, data, pre, model, cv) {
+  const run = async (components) => ({ cv: await pw.crossValidate(pw.pipeline(...pre, { ...model, components }), data, cv), maxComponents: components });
+  try {
+    return await run(model.components);
+  } catch (error) {
+    const rank = model.op === "pcr" ? rankIn(error) : null;
+    if (!rank || rank >= model.components) throw error;
+    return run(rank);
+  }
+}
+
+/** The van der Voet choice on a pw.crossValidate result of `data` (its groups, when they repeat, keep one sign). */
+export async function curveVanDerVoet(pw, data, cv) {
+  const { codes, units } = replicateUnits(data.groups ?? null, Array.from({ length: data.rows }, (_, i) => i));
+  const v = VAN_DER_VOET;
+  // vanDerVoetChoice() asks for the p-values one by one; pw's test is asynchronous, so they are looked up.
+  const known = [];
+  for (;;) {
+    let missing = null;
+    const choice = vanDerVoetChoice(cv.rmsecv, units, (k, best) => {
+      if (k < known.length) return known[k];
+      missing = [k, best];
+      return 1;
+    });
+    if (!missing) return { ...choice, components: choice.index + 1, grouped: Boolean(codes) };
+    const [k, best] = missing;
+    known.push((await pw.randomizationTest(data.y, cv.outOfFold[k], cv.outOfFold[best], { ...(codes ? { groups: Array.from(codes) } : {}), tail: v.tail, numPermutations: v.numPermutations, seed: v.seed })).pValue);
+  }
+}
+
+/**
+ * One candidate of the comparison (the page's Compare, PATworks' Compare
+ * window): both curves, and what the leaderboard shows for the count each
+ * rule chooses. R2CV, bias, reference SD and RPDCV are of the out-of-fold
+ * predictions pooled over the folds; RMSEC is of the fit to every row.
+ */
+export async function compareCandidate(pw, data, pre, model, cv) {
+  const curve = await candidateCurve(pw, data, pre, model, cv);
+  const voet = await curveVanDerVoet(pw, data, curve.cv);
+  const at = async (count) => {
+    const s = (await pw.regressionStatistics(data.y, curve.cv.outOfFold[count - 1])).summary[0];
+    return { components: count, rmsecv: curve.cv.rmsecv[count - 1], rmsec: curve.cv.rmsec[count - 1], r2cv: s.r2, biasCv: s.bias, sepCv: s.sep, referenceSD: s.referenceSD, rpdcv: s.rpd };
+  };
+  return {
+    status: "done",
+    maxComponents: curve.maxComponents,
+    rmsecv: Array.from(curve.cv.rmsecv),
+    rmsec: Array.from(curve.cv.rmsec),
+    choices: { auto: await at(curve.cv.bestComponents), vandervoet: { ...(await at(voet.components)), test: { best: voet.best + 1, pValues: voet.pValues, units: voet.units, grouped: voet.grouped, rule: voet.rule } } },
+    warnings: curve.cv.warnings ?? [],
+  };
+}
+
+/**
+ * The leaderboard under a rule ("auto" or "vandervoet"): the finished
+ * candidates by RMSECV at the count the rule chose (ties keep their order),
+ * numbered, then the failed ones and those not run. `candidates`: the
+ * results of compareCandidate, { status: "failed", message } or null.
+ */
+export function leaderboard(candidates, rule) {
+  const rows = candidates.map((c, index) => ({ index, status: c?.status ?? "not run", message: c?.message ?? null, choice: c?.choices?.[rule] ?? null }));
+  const order = { done: 0, failed: 1, "not run": 2 };
+  rows.sort((a, b) => order[a.status] - order[b.status] || (a.choice ? a.choice.rmsecv - b.choice.rmsecv : 0) || a.index - b.index);
+  return rows.map((row, k) => ({ rank: row.choice ? k + 1 : null, ...row }));
+}
+
 /** Largest component count the folds allow: smallest training set, or the variable count. */
 export function componentLimit(foldIds, cols) {
   const sizes = new Map();
@@ -776,7 +888,8 @@ export function keptRanges(axis, excluded) {
  *   cv                 { method: "venetian"|"contiguous"|"kfold"|"loo", folds, blockSize, seed }
  *   maxComponents      largest model tried (PLS latent variables or PCR
  *                      principal components)
- *   numComponents      "auto" (lowest RMSECV) or a number
+ *   numComponents      "auto" (lowest RMSECV), "vandervoet" (the van der
+ *                      Voet rule; needs `extra`, the extras module) or a number
  *   pcaComponents      PCA components kept
  *   pcaSolver          PCA's Solver: "auto" (default) or "full" (the exact
  *                      SVD only, for certified results)
@@ -970,10 +1083,17 @@ export function analyze(wasm, study, settings, extra = null) {
     outOfFold: outOfFold.map((row) => spread(row, null)),
   };
   cvOut.free();
+  if (settings.numComponents === "vandervoet") {
+    if (!extra) throw new Error("The van der Voet rule needs the engine's extras module.");
+    const { codes, units } = replicateUnits(study.cal.groups ?? null, Array.from(included));
+    const v = VAN_DER_VOET;
+    const chosen = vanDerVoetChoice(cv.rmsecv, units, (k, best) => extra.randomizationTest(y, outOfFold[k], outOfFold[best], n, 1, codes ?? new Uint32Array(0), "squared", v.tail, v.numPermutations, v.seed)[0]);
+    cv.vanDerVoet = { ...chosen, components: chosen.index + 1, grouped: Boolean(codes) };
+  }
   lap("crossValidation");
 
   const numComponents =
-    settings.numComponents === "auto" ? cv.best : Math.max(1, Math.min(settings.numComponents, maxComponents));
+    settings.numComponents === "auto" ? cv.best : settings.numComponents === "vandervoet" ? cv.vanDerVoet.components : Math.max(1, Math.min(settings.numComponents, maxComponents));
   const fitModel = (count) => (kind === "pcr" ? wasm.PcrModel.fit(X, y, n, p, count, true, false) : wasm.PlsModel.fit(X, y, n, p, count, false));
   const model = fitModel(maxComponents);
   const fitted = rows(model.predictAll(X, n), maxComponents, n);
@@ -987,6 +1107,17 @@ export function analyze(wasm, study, settings, extra = null) {
     if (outPredicted) outOk.forEach((k, j) => (all[excludedRows[k]] = outPredicted[a][j]));
     return all;
   });
+  // The chosen model's errors with their SEP and RPD (the reference SD of the
+  // same rows over their RMSE): calibration fit, cross-validation and test.
+  const statistics = (reference, values) => {
+    const [, rmse, , r2, sep, , , bias, rpd, , referenceSD] = wasm.regressionScores(reference, values, new Float64Array(0), true);
+    return { n: reference.length, rmse, bias, sep, r2, referenceSD, rpd };
+  };
+  const stats = {
+    calibration: statistics(y, fitted[numComponents - 1]),
+    crossValidation: statistics(y, outOfFold[numComponents - 1]),
+    test: nTest ? statistics(yTest, predicted[numComponents - 1]) : null,
+  };
   // PCR: the share of the y variance its calibration fit explains is its
   // calibration R² (as PLS's explainedY), one increment per component.
   const r2Cal = kind === "pcr" ? fitted.map((row) => wasm.regressionMetrics(y, row)[1]) : null;
@@ -1005,6 +1136,7 @@ export function analyze(wasm, study, settings, extra = null) {
     biasTest: Float64Array.from(testMetrics, (m) => m[2]),
     coef: model.coef(numComponents),
     intercept: model.intercept(numComponents),
+    stats,
     explainedX: kind === "pcr" ? Float64Array.from(model.explainedVarianceRatio) : model.explainedX,
     explainedY: kind === "pcr" ? Float64Array.from(r2Cal, (r2, a) => r2 - (a ? r2Cal[a - 1] : 0)) : model.explainedY,
   };

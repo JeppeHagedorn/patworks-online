@@ -715,6 +715,36 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
     [await v.locator("#chart-table tbody tr").count(), await v.getAttribute("#chart-readout", "aria-live"), await v.getAttribute("#blend-readout", "aria-live")],
     [40, null, null],
   );
+  // An analysis saved with the van der Voet rule (version 4) is a calibration too: the file holds the count the rule chose.
+  const ruled = await context.newPage();
+  watch(ruled, "workbench, van der Voet");
+  await ruled.goto(`${origin}/?lv=vandervoet&pre=none`);
+  await ruled.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
+  const [ruledDownload] = await Promise.all([ruled.waitForEvent("download"), ruled.click("#analysis-save")]);
+  const ruledFile = JSON.parse(readFileSync(await ruledDownload.path(), "utf8"));
+  await ruled.close();
+  const openRuled = async (label, change = () => {}) => {
+    const f = structuredClone(ruledFile);
+    change(f);
+    writeFileSync(join(scratch, `${label}.json`), JSON.stringify(f));
+    await act(v, () => v.setInputFiles("#cal-analysis", join(scratch, `${label}.json`)));
+    return v.textContent("#cal-text");
+  };
+  const ruledText = await openRuled("ruled");
+  const ruledCal = await v.evaluate(() => window.patworksMonitor.calibration);
+  check(
+    "analysis: one saved with the van der Voet rule (version 4) is fitted with the count it chose, and reproduced",
+    [ruledFile.version, ruledFile.requires, ruledFile.settings.lv, ruledCal?.settings.preprocess, ruledCal?.settings.lv, ruledCal?.reproduction?.maxDifference <= 1e-9, /Reproduces/.test(ruledText)],
+    [4, ["van-der-voet"], "vandervoet", "none", 3, true, true],
+  );
+  check(
+    "analysis: version 4 with any other requirement, or none named, is still refused",
+    [
+      /not a saved analysis of a version this view reads/.test(await openRuled("ruled-split", (f) => f.requires.push("split"))),
+      /not a saved analysis of a version this view reads/.test(await openRuled("ruled-unnamed", (f) => delete f.requires)),
+    ],
+    [true, true],
+  );
   await v.close();
 }
 

@@ -2597,7 +2597,8 @@ const isPipelineTemplate = (t) =>
  * derivatives, selection) learn nothing from other rows, so applying them
  * once first is identical. Returns the resolved options with the predictions
  * of the template's model and its RMSECV (`rmse`), and the curve over
- * component counts 1..components (`rmsecv`, `rmsec`, `bestComponents`, the
+ * component counts 1..components (`rmsecv`, `rmsec`, `outOfFold`, the
+ * out-of-fold predictions with each count, and `bestComponents`, the
  * count with the lowest RMSECV); mlr() has no components, so its curve is
  * one value and bestComponents is null. A fitted pipeline (or any object
  * with a list of steps) is cross-validated as the template of its steps,
@@ -2760,6 +2761,8 @@ export function crossValidate(...args) {
         numFolds: out.numFolds,
         foldIds: Array.from(foldIds),
         predictions,
+        // The same out-of-fold predictions with 1..components components, one array per count.
+        outOfFold: Array.from({ length: components }, (_, a) => all.slice(a * dataset.rows, (a + 1) * dataset.rows)),
         rmse: out.rmsecv[components - 1],
         components: last.components ?? null,
         rmsecv: Float64Array.from(out.rmsecv),
@@ -2767,7 +2770,7 @@ export function crossValidate(...args) {
         bestComponents: last.components === undefined ? null : out.bestNumComponents,
       };
       if (!scorer) return result;
-      return await scoredCV(result, dataset, scorer, Array.from({ length: components }, (_, a) => all.slice(a * dataset.rows, (a + 1) * dataset.rows)));
+      return await scoredCV(result, dataset, scorer, result.outOfFold);
     } finally {
       out.free();
     }

@@ -4906,54 +4906,204 @@ await broken.close();
   await mc.locator("#ipls-use-best").tap();
   check("checks: Use the best single interval sets that window", await mc.evaluate(() => [globalThis.patworksPage.state().from, globalThis.patworksPage.state().to]), best);
 
-  // 3. Preprocessing compared: pw.gridSearch's scores; Apply sets the preprocessing.
+  // 3. Preprocessing and models compared: a leaderboard with its curves; Use candidate sets the chain, the model and the rule.
   await mc.locator("#preset-full").tap();
   await mc.selectOption("#pre-filter", "none");
   await mc.selectOption("#lv", "auto");
+  const board = (target) => target.evaluate(() => globalThis.patworksModelChecks.board());
+  const boardRow = (target, token, model) => target.locator(`#grid-table tr[data-token="${token}"][data-model="${model}"]`);
+  const cells = (row) => row.locator("td").allTextContents();
+  // For each candidate: its RMSECV curve, and what both rules choose, through the public API only.
+  const compareApi = (target, chains) =>
+    api(
+      target,
+      `const recipes = [${chains}];
+       const out = [];
+       for (const step of [pw.pls({ components: 10, scale: false }), pw.pcr({ components: 10, scale: false, fitIntercept: true })]) for (const steps of recipes) {
+         const cv = await pw.crossValidate(pw.pipeline(...steps, step), cal, { method: "venetian", folds: 5, blockSize: 1 });
+         let voet = cv.bestComponents;
+         for (let k = 1; k < cv.bestComponents; k++) {
+           const t = await pw.randomizationTest(cal.y, cv.outOfFold[k - 1], cv.outOfFold[cv.bestComponents - 1], { tail: "left" });
+           if (t.pValue >= 0.05) { voet = k; break; }
+         }
+         const at = async (k) => { const s = (await pw.regressionStatistics(cal.y, cv.outOfFold[k - 1])).summary[0]; return [k, cv.rmsecv[k - 1], cv.rmsec[k - 1], s.r2, s.bias, s.referenceSD, s.rpd]; };
+         out.push({ rmsecv: Array.from(cv.rmsecv), auto: await at(cv.bestComponents), vandervoet: await at(voet) });
+       }
+       return out;`,
+    );
+  const CHAINS = `[], [pw.snv()], [pw.msc()], [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })], [pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.emsc({ order: 2 })], [pw.snv(), pw.standardScale()], [pw.snv(), pw.whittaker({ lambda: "gcv", lambdaScope: "spectrum" })]`;
+  const beforeRun = await mc.evaluate(() => JSON.stringify(globalThis.patworksPage.state()));
   await runCheck(mc, "#grid-run");
-  const grid = (await checks(mc)).grid.data;
-  const gridApi = await api(
-    mc,
-    `const recipes = [[], [pw.snv()], [pw.msc()], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.snv(), pw.savgol({ window: 15, polyOrder: 2, derivative: 2 })], [pw.msc(), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })], [pw.emsc({ order: 2 })], [pw.snv(), pw.standardScale()], [pw.snv(), pw.whittaker({ lambda: "gcv", lambdaScope: "spectrum" })]];
-     const s = await pw.gridSearch(({ recipe, components }) => pw.pipeline(...recipes[recipe], pw.pls({ components, scale: false })), pw.parameterGrid({ components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], recipe: [0, 1, 2, 3, 4, 5, 6, 7, 8] }), cal, { method: "venetian", folds: 5, blockSize: 1, refit: false });
-     return s.results.map((r) => [r.parameters.recipe, r.parameters.components, r.score]);`,
-  );
-  check("checks: the preprocessing comparison = pw.gridSearch (9 chains x 1-10 LV)", [same(grid.results.map((r) => [r.recipe, r.components, r.score]), gridApi), grid.results.length], [true, 90]);
-  const lowestOf = (recipe) => gridApi.filter((r) => r[0] === recipe).reduce((a, b) => (b[2] < a[2] ? b : a));
-  const d1 = lowestOf(3);
-  const row = mc.locator('#grid-table tr[data-token="snv>sg(15,2,1)"]');
-  check("checks: each chain shows its lowest RMSECV and that count", [await row.locator("td").nth(1).textContent(), await row.locator("td").nth(2).textContent()], [String(d1[1]), d1[2].toFixed(4)]);
-  await row.locator("button").tap();
+  const compared = (await checks(mc)).grid.data;
+  const comparedApi = await compareApi(mc, CHAINS);
+  const valuesOf = (c) => [c.components, c.rmsecv, c.rmsec, c.r2cv, c.biasCv, c.referenceSD, c.rpdcv];
   check(
-    "checks: Apply sets the preprocessing; the page then picks the same count and RMSECV",
-    [(await mc.evaluate(() => globalThis.patworksPage.state())).preprocess, (await mc.inputValue("#pre-filter")) === "sg1", await mc.textContent("#tile-lv"), await mc.textContent("#tile-rmsecv")],
-    ["snv>sg(15,2,1)", true, String(d1[1]), d1[2].toFixed(3)],
+    "compare: 10 chains x PLS and PCR = the public API (every curve; count, RMSECV, RMSEC, R2CV, bias, SD, RPDCV by both rules)",
+    [compared.candidates.length, same(compared.candidates.map((c) => ({ rmsecv: c.rmsecv, auto: valuesOf(c.choices.auto), vandervoet: valuesOf(c.choices.vandervoet) })), comparedApi)],
+    [20, true],
   );
   check(
-    "checks: the comparison stays current after Apply (it does not depend on the preprocessing in use); the in-use row moved",
-    [(await checks(mc)).grid.stale, await row.locator("td").first().textContent(), await row.locator("button").isDisabled(), await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled()],
-    // (The lowest RMSECV is SNV with Whittaker smoothing, the last chain.)
-    [false, "SNV, 1st derivative (SG 15, order 2) (in use)", true, false],
+    "compare: nothing is selected or changed by the comparison; Use candidate waits for a selection",
+    [await mc.isDisabled("#grid-use"), await mc.locator("#grid-table tr.selected").count(), (await mc.evaluate(() => JSON.stringify(globalThis.patworksPage.state()))) === beforeRun],
+    [true, 0, true],
   );
-  const lowestRow = gridApi.reduce((a, b) => (b[2] < a[2] ? b : a));
+  const first = await board(mc);
   check(
-    "checks: the row with the lowest RMSECV of all is marked · lowest, and only it (on beer: SNV with Whittaker smoothing)",
-    [lowestRow[0], await mc.locator("#grid-table td:first-child", { hasText: "· lowest" }).allTextContents()],
-    [8, ["SNV, smoothing (Whittaker, λ by GCV per spectrum) · lowest"]],
+    "compare: ranked by RMSECV; the lowest on beer is SNV with Whittaker smoothing by PLS",
+    [first.map((r) => r.rank).join(), first.every((r, k) => !k || first[k - 1].rmsecv <= r.rmsecv), first[0].token, first[0].model, (await cells(mc.locator("#grid-table tbody tr").first())).slice(0, 5)],
+    [Array.from({ length: 20 }, (_, k) => k + 1).join(), true, "snv>whittaker(gcv)", "pls", ["1", "SNV, smoothing (Whittaker, λ by GCV per spectrum)", "PLS", `${first[0].components} LV`, first[0].rmsecv.toFixed(4)]],
   );
-  // While a newer fit is pending, nothing may be applied; an LV-only change leaves the comparison current.
-  const pendingButtons = await mc.evaluate(() => {
+  check(
+    "compare: the columns",
+    await mc.locator("#grid-table th").allTextContents(),
+    ["#", "Preprocessing", "Model", "LV/PC", "RMSECV (% Plato)", "RMSEC (% Plato)", "R²CV", "Bias CV (% Plato)", "Reference SD (% Plato)", "RPDCV (SD/RMSE)", "Status"],
+  );
+  check(
+    "compare: every control is at least 44 x 44 px, and the page does not scroll sideways (the table does, in its own box)",
+    await mc.evaluate(() => [
+      [...document.querySelectorAll("#check-grid button, #check-grid select, #check-grid label.check, #check-grid summary")].filter((e) => e.offsetParent && (e.getBoundingClientRect().height < 44 || e.getBoundingClientRect().width < 44)).map((e) => e.id || e.textContent),
+      document.documentElement.scrollWidth <= innerWidth,
+    ]),
+    [[], true],
+  );
+  // Tap a curve: the candidate nearest to it is selected. (The lowest PLS curve at 8 components, where it is alone.)
+  await mc.locator("#chart-grid-pls").scrollIntoViewIfNeeded();
+  const spot = await mc.evaluate(() => {
+    const box = document.getElementById("chart-grid-pls").getBoundingClientRect();
+    const all = globalThis.patworksModelChecks.results().grid.data.candidates;
+    const top = Math.min(Math.max(...all.flatMap((c) => c.rmsecv)), 2 * Math.max(...all.map((c) => c.choices.auto.rmsecv))) * 1.06;
+    const w = box.width - 52 - 36;
+    const h = box.height - 12 - 42;
+    return [52 + ((8 - 0.7) / 9.6) * w, 12 + h - (all[9].rmsecv[7] / top) * h];
+  });
+  await mc.locator("#chart-grid-pls").tap({ position: { x: spot[0], y: spot[1] } });
+  check("compare: a tap on a curve selects its candidate", [await mc.locator("#grid-table tr.selected").getAttribute("data-token"), await mc.textContent("#grid-use")], ["snv>whittaker(gcv)", "Use candidate 1"]);
+  // Another candidate by its row, PCR: preprocessing, model and count change in one step.
+  const pcrRow = boardRow(mc, "snv>sg(15,2,1)", "pcr");
+  await pcrRow.locator("button").tap();
+  const promisedPcr = first.find((r) => r.token === "snv>sg(15,2,1)" && r.model === "pcr");
+  check("compare: the selected row is marked for assistive technology too", [await pcrRow.locator("button").getAttribute("aria-pressed"), await mc.locator('#grid-table button[aria-pressed="true"]').count()], ["true", 1]);
+  await mc.locator("#grid-use").tap();
+  const usedPcr = await mc.evaluate(() => ({ state: globalThis.patworksPage.state(), numbers: globalThis.patworksPage.numbers() }));
+  check(
+    "compare: Use candidate sets preprocessing, model and count together; the page's fit is the listed row (count, RMSECV, RMSEC, bias, RPDCV)",
+    [
+      usedPcr.state.preprocess, usedPcr.state.model, usedPcr.state.lv, usedPcr.numbers.lv,
+      ...["rmsecv", "biasCv", "rpdcv"].map((key, k) => Math.abs(usedPcr.numbers.statistics.crossValidation[["rmse", "bias", "rpd"][k]] - promisedPcr[key]) < 1e-10),
+      Math.abs(usedPcr.numbers.statistics.calibration.rmse - promisedPcr.rmsec) < 1e-9,
+    ],
+    ["snv>sg(15,2,1)", "pcr", "auto", promisedPcr.components, true, true, true, true],
+  );
+  check(
+    "compare: the comparison stays current after it (it does not depend on the model in use); the row says in use, and Use candidate is off",
+    [(await checks(mc)).grid.stale, await pcrRow.locator("td").nth(1).textContent(), await mc.isDisabled("#grid-use")],
+    [false, "SNV, 1st derivative (SG 15, order 2) (in use)", true],
+  );
+  // The van der Voet rule: switched at once, without a new run.
+  const runsBefore = (await checks(mc)).grid.ms;
+  await mc.selectOption("#grid-rule", "vandervoet");
+  const voetBoard = await board(mc);
+  check(
+    "compare: the rule switches at once: counts and order by van der Voet (= the public API), the selection kept",
+    [(await checks(mc)).grid.ms === runsBefore, voetBoard.every((r, k) => !k || voetBoard[k - 1].rmsecv <= r.rmsecv), voetBoard.some((r) => r.components < first.find((f) => f.token === r.token && f.model === r.model).components), await mc.locator("#grid-table tr.selected").getAttribute("data-token")],
+    [true, true, true, "snv>sg(15,2,1)"],
+  );
+  check("compare: the p-values behind the selected count are said", /Against its lowest RMSECV \(10 PC\), p = .* for 8 PC\.$/.test(await mc.textContent("#grid-detail")), true);
+  await boardRow(mc, "none", "pls").locator("button").tap();
+  await mc.locator("#grid-use").tap();
+  const voetRow = voetBoard.find((r) => r.token === "none" && r.model === "pls");
+  const usedVoet = await mc.evaluate(() => ({ state: globalThis.patworksPage.state(), numbers: globalThis.patworksPage.numbers() }));
+  check(
+    "compare: Use candidate under van der Voet sets the page's rule; raw PLS: 3 LV, not significantly worse than 9",
+    [usedVoet.state.lv, usedVoet.numbers.lv, voetRow.components, Math.abs(usedVoet.numbers.rmsecv - voetRow.rmsecv) < 1e-10, await mc.inputValue("#lv"), await mc.textContent("#tile-lv"), await mc.textContent("#tile-lv-note")],
+    ["vandervoet", 3, 3, true, "vandervoet", "3", "van der Voet rule (p ≥ 0.05); lowest RMSECV at 9"],
+  );
+  check(
+    "van der Voet: the recipe, the code and the permutation test follow the rule",
+    [/^van der Voet rule, 1-10 LV: the fewest/.test(JSON.parse(await mc.textContent("#recipe")).validation.selection), /3 latent variables: van der Voet rule/.test(await mc.textContent("#code")), await mc.isChecked("#perm-rechoose"), await mc.isDisabled("#perm-rechoose")],
+    [true, true, true, true],
+  );
+  await mc.selectOption("#perm-count", "99");
+  await runCheck(mc, "#perm-run");
+  const voetPerm = (await checks(mc)).permutation.data;
+  check(
+    "van der Voet: every shuffle chooses the count again by the rule; the observed RMSECV is the page's",
+    [voetPerm.rule, voetPerm.observedComponents, Math.abs(voetPerm.observedStatistic - usedVoet.numbers.rmsecv) < 1e-10, voetPerm.nullStatistics.length, /pw\.randomizationTest/.test(await mc.textContent("#perm-code"))],
+    ["vandervoet", 3, true, 99, true],
+  );
+  // The code shown gives the numbers shown.
+  const ranCode = await mc.evaluate(async () => {
+    const lines = document.getElementById("grid-code").textContent;
+    const table = console.table;
+    let shown = null;
+    console.table = (rows) => (shown = rows);
+    try {
+      await new (Object.getPrototypeOf(async function () {}).constructor)(lines)();
+    } finally {
+      console.table = table;
+    }
+    return shown.map((r) => [r.rule, r.model, r.components, r.rmsecv, r.rpdcv]);
+  });
+  const codeRow = (r, rule) => [rule, r.model.toUpperCase(), r.components, r.rmsecv, r.rpdcv];
+  check("compare: the code shown gives the table shown, by both rules", same(ranCode, [...first.map((r) => codeRow(r, "lowest RMSECV")), ...voetBoard.map((r) => codeRow(r, "van der Voet"))]), true);
+  // The leaderboard as a file.
+  const [boardFile] = await Promise.all([mc.waitForEvent("download"), mc.locator("#grid-download").tap()]);
+  const boardLines = readFileSync(await boardFile.path(), "utf8").trim().split("\n");
+  check(
+    "compare: the leaderboard as CSV: 20 rows at full precision, the rule named",
+    [boardLines.length, boardLines[0], boardLines[1].endsWith(",van der Voet,done,,% Plato"), boardLines[1].includes(String(voetBoard[0].rmsecv)), boardFile.suggestedFilename().endsWith("-compare.csv")],
+    [21, "rank,preprocessing,preprocessing_token,model,components,rmsecv,rmsec,r2cv,bias_cv,reference_sd,rpdcv_sd_over_rmse,rule,status,message,unit", true, true, true],
+  );
+  // While a newer fit is pending, nothing may be used; an LV-only change leaves the comparison current.
+  await boardRow(mc, "snv", "pls").locator("button").tap();
+  const pendingUse = await mc.evaluate(() => {
     const lv = document.getElementById("lv");
     lv.value = "5";
     lv.dispatchEvent(new Event("change"));
-    return [...document.querySelectorAll("#grid-table button")].map((b) => b.disabled);
+    return document.getElementById("grid-use").disabled;
   });
   await idle(mc);
   check(
-    "checks: Apply is disabled while the page refits newer settings, and back once the LV-only change is drawn",
-    [pendingButtons, await mc.locator('#grid-table tr[data-token="snv"] button').isDisabled(), (await checks(mc)).grid.stale],
-    [[true, true, true, true, true, true, true, true, true], false, false],
+    "compare: Use candidate is disabled while the page refits newer settings, and back once the LV-only change is drawn",
+    [pendingUse, await mc.isDisabled("#grid-use"), (await checks(mc)).grid.stale],
+    [true, false, false],
   );
+  // One model only, and none.
+  await mc.locator("#grid-pls").uncheck();
+  await mc.locator("#grid-pcr").uncheck();
+  await mc.locator("#grid-run").tap();
+  check("compare: with no model ticked it says so and keeps the result", [await mc.textContent("#grid-status"), (await checks(mc)).grid.data.candidates.length], ["Compare at least one model: tick PLS or PCR.", 20]);
+  await mc.locator("#grid-pcr").check();
+  await runCheck(mc, "#grid-run");
+  check("compare: PCR alone: 10 rows, one figure", [(await board(mc)).map((r) => r.model).join(), await mc.isVisible("#chart-grid-pls"), await mc.isVisible("#chart-grid-pcr")], [Array(10).fill("pcr").join(), false, true]);
+  await mc.locator("#grid-pls").check();
+  await mc.selectOption("#grid-rule", "auto");
+  // Stop keeps the candidates already finished; the others are listed as not run.
+  await mc.evaluate(() => {
+    const wait = new MutationObserver(() => {
+      if (/Running… [1-9]\d* of 20/.test(document.getElementById("grid-progress").textContent)) {
+        wait.disconnect();
+        document.getElementById("grid-stop").click();
+      }
+    });
+    wait.observe(document.getElementById("grid-progress"), { childList: true, characterData: true, subtree: true });
+  });
+  await runCheck(mc, "#grid-run");
+  const stopped = await board(mc);
+  const finished = stopped.filter((r) => r.status === "done").length;
+  check(
+    "compare: Stop keeps the finished candidates, with the numbers of a full run, and lists the others as not run",
+    [
+      new RegExp(`^Stopped after .*; the ${finished} finished of 20 candidates are shown\\.$`).test(await mc.textContent("#grid-status")),
+      finished > 0 && finished < 20,
+      stopped.length,
+      stopped.slice(finished).every((r) => r.status === "not run" && r.rank === null),
+      stopped.slice(0, finished).every((r) => r.rmsecv === first.find((f) => f.token === r.token && f.model === r.model).rmsecv),
+    ],
+    [true, true, 20, true, true],
+  );
+  await mc.selectOption("#pre-scatter", "snv"); // as before the comparison
+
   await mc.selectOption("#lv", "auto");
 
   // Exclusions: the checks use the curated calibration rows and keep excluded variables out.
@@ -5049,17 +5199,18 @@ await broken.close();
   await runCheck(mc, "#grid-run");
   const excludedNow = (await mc.evaluate(() => globalThis.patworksPage.state())).excludedRanges.length;
   const pageNow = await mc.evaluate(() => globalThis.patworksPage.numbers());
-  const inUse = mc.locator('#grid-table tr[data-token="snv"]');
+  const inUse = boardRow(mc, "snv", "pls");
   check(
     "checks: with excluded variables, the comparison's in-use row is the page's LV and RMSECV",
-    [excludedNow > 0, await inUse.locator("td").nth(1).textContent(), await inUse.locator("td").nth(2).textContent(), /pw\.selectRange/.test(await mc.textContent("#grid-code"))],
-    [true, String(pageNow.lv), pageNow.rmsecv.toFixed(4), true],
+    [excludedNow > 0, ...(await cells(inUse)).slice(1, 5), /pw\.selectRange/.test(await mc.textContent("#grid-code"))],
+    [true, "SNV (in use)", "PLS", `${pageNow.lv} LV`, pageNow.rmsecv.toFixed(4), true],
   );
-  const mscRow = mc.locator('#grid-table tr[data-token="msc"]');
-  const promised = [await mscRow.locator("td").nth(1).textContent(), await mscRow.locator("td").nth(2).textContent()];
+  const mscRow = boardRow(mc, "msc", "pls");
+  const promised = (await cells(mscRow)).slice(3, 5);
   await mscRow.locator("button").tap();
+  await mc.locator("#grid-use").tap();
   const applied = await mc.evaluate(() => globalThis.patworksPage.numbers());
-  check("checks: Apply with excluded variables gives the LV and RMSECV the table promised", [String(applied.lv), applied.rmsecv.toFixed(4)], promised);
+  check("checks: Use candidate with excluded variables gives the LV and RMSECV the table promised", [`${applied.lv} LV`, applied.rmsecv.toFixed(4)], promised);
 
   // With PCR on the page (and a scaled chain), the checks use PCR and say so;
   // interval PLS stays PLS and the card says the line is the page's PCR.
@@ -5089,9 +5240,9 @@ await broken.close();
   check("checks PCR: interval PLS says it is PLS by definition, compared with the page's PCR", /interval PLS is PLS by definition/.test(await pc.textContent("#ipls-text")), true);
   await runCheck(pc, "#grid-run");
   check(
-    "checks PCR: the preprocessing comparison fits PCR and names principal components",
-    [/pw\.pcr\(\{ components/.test(await pc.textContent("#grid-code")), await pc.locator("#grid-table th").nth(1).textContent(), /\(PCR, as on the page\)/.test(await pc.textContent("#grid-text"))],
-    [true, "PC (lowest RMSECV)", true],
+    "checks PCR: the comparison has both models; the PCR row with the page's count by hand is not in use unless its count is the page's",
+    [/\["PCR", pw\.pcr\(\{ components: 10/.test(await pc.textContent("#grid-code")), (await board(pc)).filter((r) => r.model === "pcr").length, await pc.locator("#grid-table td", { hasText: "(in use)" }).count()],
+    [true, 10, 0],
   );
   await pcContext.close();
   await mcContext.close();
@@ -5211,12 +5362,13 @@ await broken.close();
     await fp.locator("#exclude-range-button").tap();
     await runCheck(fp, "#ipls-run");
     await runCheck(fp, "#grid-run");
+    await boardRow(fp, "msc", "pls").locator("button").tap();
     const offered = await fp.textContent("#ipls-use");
     await fp.fill("#window-to", "1300");
     await fp.locator("#window-to").press("Tab");
     check(
-      "checks: after a fit that fails, nothing waits for it: no refit note, Use this window and Apply stay available",
-      [await fp.isVisible("#error"), await fp.textContent("#check-ipls-stale"), await fp.isEnabled("#ipls-use"), await fp.locator('#grid-table tr[data-token="msc"] button').isEnabled()],
+      "checks: after a fit that fails, nothing waits for it: no refit note, Use this window and Use candidate stay available",
+      [await fp.isVisible("#error"), await fp.textContent("#check-ipls-stale"), await fp.isEnabled("#ipls-use"), await fp.isEnabled("#grid-use")],
       [true, "", true, true],
     );
     await fp.locator("#ipls-use").tap();
@@ -5256,8 +5408,229 @@ await broken.close();
     [true, 40, true, true, 0, "hidden"],
   );
   check("checks blind: the card shows no test number (A2's RMSEP 0.792 appears nowhere; no RMSEP or test beer)", [/0\.792|RMSEP|T\d+\b/.test(cardText)], [false]);
+  // RPDP and SEP come from the test references: hidden with RMSEP, in the tiles and in every file.
+  check(
+    "checks blind: RPDP and SEP are hidden in the tiles; RPDC and RPDCV (calibration only) are shown",
+    [await bl.textContent("#tile-rpdp"), await bl.textContent("#tile-sep"), /^RPDC [\d.]+ \(SD\/RMSE\)$/.test(await bl.textContent("#tile-rpdc")), /^RPDCV [\d.]+ \(SD\/RMSE\)$/.test(await bl.textContent("#tile-rpdcv"))],
+    ["RPDP hidden", "", true, true],
+  );
+  await bl.locator("#export-panel summary").tap();
+  const [blindStats] = await Promise.all([bl.waitForEvent("download"), bl.locator('button[data-export="statistics"]').tap()]);
+  const blindCsv = readFileSync(await blindStats.path(), "utf8");
+  check("checks blind: the Model statistics file has no test row", [blindCsv.trim().split("\n").map((l) => l.split(",")[0]), /RPDP/.test(blindCsv)], [["set", "calibration", "cross-validation"], false]);
+  await bl.locator("#grid-table tbody tr button").first().tap();
+  await bl.locator("#grid-use").tap();
+  check("checks blind: Use candidate works while blind, and RMSEP and RPDP stay hidden", [await bl.textContent("#tile-rmsep"), await bl.textContent("#tile-rpdp"), (await bl.evaluate(() => globalThis.patworksPage.state())).exposures.length - exposuresBefore], ["hidden", "RPDP hidden", 0]);
   check("checks blind: the permutation result is the same as when not blind", blindResults.permutation.data.pValue, 0.005);
   await blindContext.close();
+
+  // RPD and SEP in the tiles and files; the van der Voet rule on the page, by batches, in a saved analysis and the address.
+  const rpContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"] });
+  const rp = await rpContext.newPage();
+  rp.on("pageerror", (error) => errors.push(`rpd: ${error.message}`));
+  await ready(rp, `${origin}/?lv=4`);
+  const evaluated = await api(
+    rp,
+    `const f = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(cal);
+     const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })), cal, { method: "venetian", folds: 5 });
+     const test = data.role("test");
+     const pick = (e) => [e.rmse, e.bias, e.sep, e.r2, e.referenceSD, e.rpd];
+     const out = [pick(await pw.evaluate(cal, await f.predict(cal))), pick(await pw.evaluate(cal, cv.predictions)), pick(await pw.evaluate(test, await f.predict(test)))];
+     f.dispose();
+     return out;`,
+  );
+  const st = (await rp.evaluate(() => globalThis.patworksPage.numbers())).statistics;
+  check(
+    "rpd: RMSE, bias, SEP, R2, reference SD and RPD of calibration, cross-validation and test = pw.evaluate (1e-12)",
+    ["calibration", "crossValidation", "test"].every((set, k) => ["rmse", "bias", "sep", "r2", "referenceSD", "rpd"].every((key, j) => Math.abs(st[set][key] - evaluated[k][j]) <= 1e-12 * Math.max(1, Math.abs(evaluated[k][j])))),
+    true,
+  );
+  check(
+    "rpd: the tiles show RPDC, RPDCV and RPDP (SD/RMSE) and the test SEP",
+    [await rp.textContent("#tile-rpdc"), await rp.textContent("#tile-rpdcv"), await rp.textContent("#tile-rpdp"), await rp.textContent("#tile-sep")],
+    [`RPDC ${evaluated[0][5].toFixed(2)} (SD/RMSE)`, `RPDCV ${evaluated[1][5].toFixed(2)} (SD/RMSE)`, `RPDP ${evaluated[2][5].toFixed(2)} (SD/RMSE)`, `SEP ${evaluated[2][2].toFixed(3)} % Plato`],
+  );
+  await rp.locator("#export-panel summary").tap();
+  const [statsFile] = await Promise.all([rp.waitForEvent("download"), rp.locator('button[data-export="statistics"]').tap()]);
+  const statsLines = readFileSync(await statsFile.path(), "utf8").trim().split("\n").map((l) => l.split(","));
+  check(
+    "rpd: the Model statistics file: three rows at full precision, RPD named",
+    [statsLines[0].join(), statsLines.slice(1).map((l) => [l[0], l[1], l[7]].join(" ")), Number(statsLines[3][8]) === st.test.rpd, Number(statsLines[3][5]) === st.test.sep],
+    ["set,n,reference_sd_pct_plato,rmse_pct_plato,bias_pct_plato,sep_pct_plato,r2,rpd_name,rpd_sd_over_rmse", ["calibration 40 RPDC", "cross-validation 40 RPDCV", "test 20 RPDP"], true, true],
+  );
+  await rp.selectOption("#lv", "vandervoet");
+  await rp.selectOption("#pre-scatter", "none");
+  const byRule = await rp.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "van der Voet: the page's choice for raw spectra: 3 LV (p 0.0145, 0.0005, 0.412 against 9 LV)",
+    [byRule.lv, byRule.vanDerVoet.best + 1, byRule.vanDerVoet.pValues, await rp.locator('#lv option[value="vandervoet"]').textContent()],
+    [3, 9, [0.0145, 0.0005, 0.412], "van der Voet rule (3)"],
+  );
+  const [voetSaved] = await Promise.all([rp.waitForEvent("download"), rp.locator("#analysis-save").tap()]);
+  const voetFile = JSON.parse(readFileSync(await voetSaved.path(), "utf8"));
+  check("van der Voet: a saved analysis keeps the rule, and says it needs a page that knows it", [voetFile.version, voetFile.requires, voetFile.settings.lv, voetFile.results.statistics.test.rpd === byRule.statistics.test.rpd], [4, ["van-der-voet"], "vandervoet", true]);
+  await ready(rp, `${origin}/?lv=vandervoet&pre=none`);
+  check("van der Voet: a link can name the rule", [await rp.inputValue("#lv"), await rp.textContent("#tile-lv")], ["vandervoet", "3"]);
+  await rp.selectOption("#lv", "4");
+  await rp.setInputFiles("#analysis-open", { name: "voet.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(voetFile)) });
+  await rp.waitForFunction(() => /voet\.json/.test(document.getElementById("file-status").textContent));
+  await idle(rp);
+  check("van der Voet: opening it restores the rule and its count", [await rp.inputValue("#lv"), await rp.textContent("#tile-lv")], ["vandervoet", "3"]);
+  // Beer as a CSV with batches of two rows: the page's rule and the comparison flip whole batches.
+  const batches = await rp.evaluate(async () => {
+    const pw = await import(new URL("patworks.js", location.href).href);
+    await pw.load();
+    const d = await pw.datasets.load("beer");
+    const lines = [["id", "role", "batch", "y", ...d.axis].join(",")];
+    d.ids.forEach((id, i) => lines.push([id, d.roles[i], `b${i >> 1}`, d.y[i], ...d.X.subarray(i * d.cols, (i + 1) * d.cols)].join(",")));
+    return lines.join("\n");
+  });
+  await rp.setInputFiles("#spectra-open", { name: "batches.csv", mimeType: "text/csv", buffer: Buffer.from(batches) });
+  await rp.waitForFunction(() => /^batches/.test(document.getElementById("lede").textContent));
+  await idle(rp);
+  await rp.selectOption("#pre-scatter", "none");
+  await rp.selectOption("#lv", "vandervoet");
+  const batchRule = await rp.evaluate(() => globalThis.patworksPage.numbers());
+  check(
+    "van der Voet by batch: 20 independent units, 1 LV (p 0.061), as the reference; the tile says by group",
+    [batchRule.vanDerVoet?.grouped, batchRule.vanDerVoet?.units, batchRule.vanDerVoet?.pValues, batchRule.lv, /^van der Voet rule by group/.test(await rp.textContent("#tile-lv-note"))],
+    [true, 20, [0.061], 1, true],
+  );
+  await rp.locator("#checks-panel > summary").tap();
+  await rp.waitForFunction(() => globalThis.patworksModelChecks);
+  await rp.selectOption("#grid-rule", "vandervoet");
+  await runCheck(rp, "#grid-run");
+  check(
+    "van der Voet by batch: the comparison's row is the page's model, and its text says so",
+    [await rp.locator("#grid-table td", { hasText: "(in use)" }).allTextContents(), /the rows of a group keep one sign, 20 groups/.test(await rp.textContent("#grid-text"))],
+    [["No preprocessing (in use)"], true],
+  );
+  await rpContext.close();
+
+  // Review fixes (these failed on 70889d0, except that a linked chain keeps the rule).
+  // The rule needs the engine's extras module: when that cannot load, a page that starts with the rule still starts.
+  for (const [query, wanted, said = /^The van der Voet rule could not be used; the page starts with the lowest RMSECV\./] of [
+    ["lv=vandervoet", ["snv", "pls", "auto", 7]],
+    ["lv=vandervoet&pre=none&model=pcr", ["none", "pcr", "auto", 6]],
+    // A chain that cannot be fitted either: both are left out, and both are said.
+    [`lv=vandervoet&pre=${encodeURIComponent("peak(300)")}`, ["snv", "pls", "auto", 7], /^The linked preprocessing was not fitted; .*300 nm, lies outside .*The van der Voet rule could not be used/],
+  ]) {
+    const noExtras = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
+    await noExtras.route("**/patworks_extra*", (route) => route.abort());
+    const nx = await noExtras.newPage();
+    nx.on("pageerror", (error) => errors.push(`no extras: ${error.message}`));
+    await nx.goto(`${origin}/?${query}`);
+    await nx.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 30000 }).catch(() => {});
+    await idle(nx);
+    check(
+      `van der Voet: ?${query} without the extras module starts with the lowest RMSECV, keeps what can be fitted and says so`,
+      await nx.evaluate((words) => {
+        const s = globalThis.patworksPage?.state();
+        return [s?.preprocess, s?.model, s?.lv, Number(document.getElementById("tile-lv").textContent), document.getElementById("lv").value, new RegExp(words).test(document.getElementById("error").textContent)];
+      }, said.source),
+      [...wanted, "auto", true],
+    );
+    await noExtras.close();
+  }
+  {
+    const fixContext = await browser.newContext({ ...devices["iPad (gen 7) landscape"], acceptDownloads: true });
+    const fx = await fixContext.newPage();
+    fx.on("pageerror", (error) => errors.push(`compare fixes: ${error.message}`));
+    // Beer with SNV: both rules choose 7 LV, but the shuffles choose by another rule, so the permutation test is stale.
+    await ready(fx, `${origin}/?lv=vandervoet&pre=${encodeURIComponent("peak(300)")}`);
+    check(
+      "van der Voet: a linked chain that cannot be fitted does not take the rule with it",
+      [await fx.evaluate(() => [globalThis.patworksPage.state().preprocess, globalThis.patworksPage.state().lv]), /^The linked preprocessing was not fitted/.test(await fx.textContent("#error"))],
+      [["snv", "vandervoet"], true],
+    );
+    await ready(fx, `${origin}/?lv=auto`);
+    await fx.locator("#checks-panel > summary").tap();
+    await fx.waitForFunction(() => globalThis.patworksModelChecks);
+    await fx.selectOption("#perm-count", "99");
+    await runCheck(fx, "#perm-run");
+    await fx.selectOption("#ipls-count", "10");
+    await runCheck(fx, "#ipls-run");
+    const permBefore = [await fx.textContent("#tile-lv"), (await checks(fx)).permutation.stale];
+    await fx.selectOption("#lv", "vandervoet");
+    await idle(fx);
+    const byVoet = [await fx.textContent("#tile-lv"), (await checks(fx)).permutation.stale, (await checks(fx)).intervals.stale, /count chosen by the lowest RMSECV; it is now chosen by the van der Voet rule/.test(await fx.textContent("#check-perm-stale"))];
+    await fx.selectOption("#lv", "7");
+    await idle(fx);
+    const byHand = (await checks(fx)).permutation.stale;
+    await fx.selectOption("#lv", "auto");
+    await idle(fx);
+    check(
+      "checks: a permutation test is stale when the rule for the count changes, also at the same count, and current again when it is back; interval PLS stays current",
+      [permBefore, byVoet, byHand, (await checks(fx)).permutation.stale, await fx.isVisible("#check-perm-stale")],
+      [["7", false], ["7", true, false, true], true, false, false],
+    );
+    // Spectra of four sources of variance (PCR stops at the rank of the folds) with a unit that a spreadsheet would run.
+    const source = (i, k) => Math.sin(1.7 * i * k + k) + 0.3 * Math.cos(0.9 * i + 2 * k);
+    const rankCsv = [
+      ["id", "conc (=1+1)", ...Array.from({ length: 30 }, (_, j) => 1000 + 10 * j)].join(","),
+      ...Array.from({ length: 24 }, (_, i) =>
+        [`R${i + 1}`, 10 + source(i, 1) + 0.5 * source(i, 2) + 0.2 * Math.sin(5.3 * i), ...Array.from({ length: 30 }, (_, j) => 1 + [1, 2, 3, 4].reduce((sum, k) => sum + source(i, k) * Math.exp(-(((j - 6 * k) / 4) ** 2)), 0))].join(","),
+      ),
+    ].join("\n");
+    await fx.setInputFiles("#spectra-open", { name: "rank.csv", mimeType: "text/csv", buffer: Buffer.from(rankCsv) });
+    await fx.waitForFunction(() => /^Opened rank\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    await idle(fx);
+    await runCheck(fx, "#grid-run");
+    const rankBoard = await board(fx);
+    const rankCode = await fx.evaluate(async (text) => {
+      const table = console.table;
+      let shown = null;
+      console.table = (rows) => (shown = rows);
+      try {
+        await new (Object.getPrototypeOf(async function () {}).constructor)("files", document.getElementById("grid-code").textContent)({ "rank.csv": text });
+      } finally {
+        console.table = table;
+      }
+      return shown.filter((r) => r.rule !== "van der Voet").map((r) => [r.recipe, r.model, r.components ?? null, r.rmsecv ?? null]);
+    }, rankCsv);
+    const rankLabels = await fx.evaluate(() => [...document.querySelectorAll("#grid-table tbody tr")].map((tr) => tr.cells[1].textContent.replace(" (in use)", "")));
+    const rawPcr = (await checks(fx)).grid.data.candidates[10];
+    const plainRows = (rows) => rows.map((r) => JSON.stringify(r)).sort();
+    check(
+      "compare: PCR at the rank of the folds: the code shown gives the table, not a failed row",
+      [rawPcr.status, rawPcr.maxComponents, same(plainRows(rankCode), plainRows(rankBoard.map((r, k) => [rankLabels[k], r.model.toUpperCase(), r.components ?? null, r.rmsecv ?? null])))],
+      ["done", 4, true],
+    );
+    const [rankFile] = await Promise.all([fx.waitForEvent("download"), fx.locator("#grid-download").tap()]);
+    const rankLines = readFileSync(await rankFile.path(), "utf8").trim().split("\n");
+    check(
+      "compare: a unit that a spreadsheet would take for a formula gets the apostrophe in the leaderboard file; negative numbers stay numbers",
+      [rankLines.length, rankLines.slice(1).every((line) => line.endsWith(",'=1+1")), rankLines.some((line) => /,-\d/.test(line)), rankLines.some((line) => /,'-/.test(line))],
+      [21, true, true, false],
+    );
+    // A study whose first fit fails (a flat spectrum with SNV): the preprocessing controls still work.
+    const flatCsv2 = rankCsv.split("\n").map((line, i) => (i === 3 ? [...line.split(",").slice(0, 2), ...Array(30).fill("0.5")].join(",") : line)).join("\n");
+    await fx.setInputFiles("#spectra-open", { name: "flat2.csv", mimeType: "text/csv", buffer: Buffer.from(flatCsv2) });
+    await fx.waitForFunction(() => /could not be fitted/.test(document.getElementById("error").textContent) && !document.getElementById("error").hidden, null, { timeout: 30000 });
+    await idle(fx);
+    await fx.evaluate(() => document.getElementById("pre-scatter").dispatchEvent(new Event("change", { bubbles: true }))); // the same chain again
+    await fx.waitForTimeout(100);
+    await fx.selectOption("#pre-scatter", "none");
+    await idle(fx);
+    check("a study whose first fit failed: choosing the same chain again changes nothing, and another chain is fitted", [await fx.isVisible("#error"), (await fx.textContent("#tile-rmsecv")) !== "–"], [false, true]);
+    await fixContext.close();
+  }
+
+  // A phone: the figures stack, nothing but the table scrolls sideways.
+  for (const [name, device, colorScheme] of [["a phone, light", "iPhone 13 Mini", "light"], ["an iPad upright, dark", "iPad (gen 7)", "dark"]]) {
+    const narrow = await browser.newContext({ ...devices[device], colorScheme });
+    const np = await narrow.newPage();
+    np.on("pageerror", (error) => errors.push(`compare ${name}: ${error.message}`));
+    await ready(np, `${origin}/?lv=vandervoet`);
+    await np.locator("#checks-panel > summary").tap();
+    await np.waitForFunction(() => globalThis.patworksModelChecks);
+    await runCheck(np, "#grid-run");
+    check(`compare on ${name}: no horizontal page scroll; the curves are drawn`, await np.evaluate(() => {
+      const drawn = (id) => { const c = document.getElementById(id); return c.width > 0 && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v !== 0); };
+      return [document.documentElement.scrollWidth <= innerWidth, drawn("chart-grid-pls"), drawn("chart-grid-pcr")];
+    }), [true, true, true]);
+    await narrow.close();
+  }
 }
 
 // ---------------------------------------------------------------- classification (PLS-DA)
