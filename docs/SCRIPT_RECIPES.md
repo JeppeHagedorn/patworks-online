@@ -727,6 +727,7 @@ print(mb.endPoint ? `blend end point: scan ${mb.endPoint.scan + 1} (block ${mb.e
 ```
 
 <!-- wave 7: adaptation group -->
+
 ## Registration, TOP and CCA transfer, kernel test, variogram and a run replay
 
 - Spectral registration recovers known shifts of the mean beer spectrum (to about 0.04 nm: the shifted spectrum is read by linear interpolation on beer's 2 nm grid).
@@ -1657,4 +1658,34 @@ table(search.results.map((r) => ({ ...r.parameters, RMSECV: r.score === null || 
 print(`Best: ${search.bestParameters.strategy}, ${search.bestParameters.components} LV, RMSECV ${search.bestScore.toFixed(4)}`);
 const last = search.results.at(-1);
 print(`Without an imputer: ${last.status} (${last.errorId})`);
+```
+
+## The model as a Python file
+
+The beer model (SNV + 4 LV) as Python source with its applicability limits, and a bundle whose `verify.py` repeats the 20 test beers. The script prints what is in it; `print(bundle["Calibration.py"])` prints the source itself. Only the probes' spectra are in the bundle, no calibration row.
+
+<!-- expect: Calibration\.py: \d+ kB, 926 values in, 1 out -->
+<!-- expect: limits at 95 % of 40 calibration beers: T2 [\d.]+, Q [\d.e-]+, leverage [\d.]+ -->
+<!-- expect: files: Calibration\.py, verify\.py, reference\.tsv, manifest\.json, README\.md -->
+<!-- expect: def predict\(row\): -->
+<!-- expect: refused: Step 1 \(EMSC\) cannot be exported -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+
+const { files: bundle, report } = await pw.exportBundle(fitted, test, { calibration: cal, modelID: "beer-snv-4lv" });
+const source = bundle["Calibration.py"], d = report.domain;
+print(`Calibration.py: ${Math.round(source.length / 1000)} kB, ${report.numFeaturesIn} values in, ${report.numOutputs} out`);
+print(`limits at ${100 * d.confidence} % of ${d.calibrationRows} calibration beers: T2 ${d.t2Limit.toFixed(2)}, Q ${d.qLimit.toExponential(2)}, leverage ${d.leverageLimit.toFixed(3)}`);
+print(`files: ${Object.keys(bundle).join(", ")}`);
+print("In Python: import Calibration; Calibration.assess(row)   Verify: python3 verify.py");
+print(source.split("\n").filter((line) => line.startsWith("def ")).join("\n"));
+
+// A step without a Python form is refused by name, never skipped
+const emsc = await pw.pipeline(pw.emsc(), pw.pls({ components: 4 })).fit(cal);
+await pw.exportModel(emsc).catch((e) => print(`refused: ${e.message}`));
+fitted.dispose(); emsc.dispose();
 ```

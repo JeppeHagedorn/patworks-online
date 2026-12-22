@@ -1,0 +1,570 @@
+#!/usr/bin/env node
+// pw.exportModel and pw.exportBundle (web/patworks.js) on the built
+// WebAssembly modules, with the generated Python executed by python3:
+//
+// 1. PATworks' own assertions (crates/patworks-core/tests/fixtures/
+//    export_patworks.json, tools/extract_export_fixtures.py, pinned to
+//    PATworks 432f9a3): the T2, Q, leverage and flags of
+//    RawSpectrumExportTest (AbsTol 1e-12), the data and refusals of
+//    ExportBundleTest and ExportMissingDataTest, and the pipelines, data and
+//    controls of PortableExportRuntimeTest as far as the port covers them.
+//    Every bundle's verify.py runs with its own tolerance, 1e-10 absolute
+//    plus 1e-10 relative, as PATworks' CI;
+// 2. the independent NumPy/SciPy reference export_reference.json
+//    (tools/make_export_reference.py), against what the generated Python
+//    itself returns, with the same tolerance;
+// 3. the contract: refusals by name, wrong rows, infinite values, NaN,
+//    the disclosure guard, that no text or row of the data reaches the
+//    source, that probes change neither source nor limits, that a model or
+//    bundle whose arithmetic would differ from the engine's is refused, and
+//    that a damaged bundle fails.
+//
+//   node tools/check_export.mjs
+//
+// Needs python3 (3.8 or later, standard library only). Exits non-zero on
+// any failure, a missing python3 included.
+
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
+const fixtures = root + "crates/patworks-core/tests/fixtures/";
+const patworks = JSON.parse(readFileSync(fixtures + "export_patworks.json", "utf8"));
+const reference = JSON.parse(readFileSync(fixtures + "export_reference.json", "utf8"));
+const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")));
+
+let failures = 0;
+let count = 0;
+const check = (what, ok, detail = "") => {
+  count++;
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+const refused = async (what, run, code, id) => {
+  try {
+    await run();
+    check(what, false, "accepted");
+  } catch (error) {
+    check(what, error instanceof pw.PatworksError && error.code === code && (!id || (error.details?.id === id && error.message.includes(id))), `${error.code} ${error.message}`);
+  }
+};
+const rows = (m) => m.map((r) => r.map((v) => (v === null ? NaN : v)));
+/** Largest |a - e| / (abs + rel |e|); infinite on a length mismatch or NaN. */
+const worst = (actual, expected, abs = 1e-10, rel = 1e-10) => {
+  const [a, e] = [Array.from(actual), Array.from(expected)];
+  if (a.length !== e.length || !a.every(Number.isFinite)) return Infinity;
+  return a.reduce((w, v, i) => Math.max(w, Math.abs(v - e[i]) / (abs + rel * Math.abs(e[i]))), 0);
+};
+const close = (what, actual, expected, abs, rel) => {
+  const w = worst(actual, expected, abs, rel);
+  check(`${what} (${Number.isFinite(w) ? w.toExponential(1) : w} of the tolerance)`, w <= 1);
+};
+function dataset(X, y, axis = X[0].map((_, j) => j + 1), more = {}) {
+  return new pw.Dataset({
+    name: "synthetic", axis: Float64Array.from(axis), axisName: "Wavelength", axisUnit: "nm", responseName: "y", responseUnit: "",
+    X: Float64Array.from(X.flat()), y: Float64Array.from(y ?? X.map(() => 0)), ids: X.map((_, i) => `s${i + 1}`),
+    roles: X.map(() => "calibration"), sourceRows: X.map((_, i) => i), source: {}, ...more,
+  });
+}
+const make = ({ op, ...options }) => ({ pls: pw.pls, pcr: pw.pcr, mlr: pw.mlr }[op] ?? ((o) => pw.step(op, o)))(options);
+
+// ---- running the generated Python
+
+const scratch = mkdtempSync(join(tmpdir(), "patworks-export-"));
+process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+const python = (args, input) => spawnSync("python3", ["-I", "-B", ...args], { encoding: "utf8", input, maxBuffer: 1 << 28 });
+const version = python(["-c", "import sys; print('.'.join(map(str, sys.version_info[:3])), sys.version_info >= (3, 8))"]);
+check(`python3 is available (${(version.stdout ?? "").trim() || "missing"})`, version.status === 0 && /True/.test(version.stdout));
+if (version.status !== 0) process.exit(1);
+let folders = 0;
+function unpack(files) {
+  const folder = join(scratch, `bundle${folders++}`);
+  mkdirSync(folder);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  return folder;
+}
+const verify = (files) => python([join(unpack(files), "verify.py")]);
+// Calls `calls` ([function, argument as Python text]) of a module: value or [exception, message].
+const RUNNER = `
+import importlib.util, json, sys
+from math import inf, nan
+from fractions import Fraction
+spec = importlib.util.spec_from_file_location("m", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+for name, argument in json.load(sys.stdin):
+    try:
+        print(json.dumps({"value": getattr(m, name)(eval(argument))}))
+    except Exception as e:
+        print(json.dumps({"error": type(e).__name__, "message": str(e)}))
+`;
+writeFileSync(join(scratch, "runner.py"), RUNNER);
+function call(source, calls) {
+  const out = python([join(scratch, "runner.py"), join(unpack({ "Calibration.py": source }), "Calibration.py")], JSON.stringify(calls));
+  if (out.status !== 0) return calls.map(() => ({ error: "runner", message: out.stderr }));
+  return out.stdout.trim().split("\n").map((line) => JSON.parse(line));
+}
+const list = (row) => `[${Array.from(row, (v) => (Number.isNaN(v) ? "nan" : v === Infinity ? "inf" : v === -Infinity ? "-inf" : Object.is(v, -0) ? "-0.0" : String(v))).join(",")}]`;
+const passes = (what, files, lines) => {
+  const out = verify(files);
+  check(`verify.py passes: ${what}`, out.status === 0 && lines.every((l) => out.stdout.includes(l)), out.stderr.trim().split("\n").pop() || out.stdout);
+};
+const fails = (what, files, text) => {
+  const out = verify(files);
+  check(`verify.py fails: ${what}`, out.status !== 0 && out.stderr.includes(text), out.stderr.trim().split("\n").pop() || out.stdout);
+};
+/** Predictions and assess() of the generated module against the NumPy reference. */
+function independent(name, source, probes, expected) {
+  const out = call(source, probes.map((r) => [expected.t2 ? "assess" : "predict", list(r)]));
+  if (out.some((o) => o.error)) return check(`${name}: the generated Python runs`, false, JSON.stringify(out.find((o) => o.error)));
+  const values = out.map((o) => o.value);
+  close(`${name}: Python predictions equal NumPy's`, values.map((v) => (expected.t2 ? v.output[0] : v[0])), expected.predictions);
+  if (!expected.t2) return;
+  for (const key of ["t2", "q", "leverage"]) close(`${name}: Python ${key} equals NumPy's`, values.map((v) => v[key]), expected[key]);
+  close(`${name}: the limits equal NumPy's`, [values[0].t2_limit, values[0].q_limit, values[0].leverage_limit], expected.limits);
+  check(
+    `${name}: the flags follow`,
+    values.every((v, i) => ["t2", "q", "leverage"].every((key, k) => v[`${key}_flag`] === expected[key][i] > expected.limits[k]) && v.outside_domain === (v.t2_flag || v.q_flag || v.leverage_flag)),
+  );
+}
+
+// ---------------------------------------------------- 1 and 2: values
+
+console.log("PATworks: RawSpectrumExportTest, the analytical axes");
+{
+  const { X, query, t2, q, leverage, flags, absTol } = patworks.axes;
+  // PATworks fits a PCA; the PCR of the same X has its scores and variances.
+  const cal = dataset(X, X.map((r) => r[0]));
+  const fitted = await pw.pipeline(pw.pcr({ components: 2 })).fit(cal);
+  const bundle = await pw.exportBundle(fitted, query, { calibration: cal });
+  const out = call(bundle.files["Calibration.py"], query.map((r) => ["assess", list(r)])).map((o) => o.value);
+  close("T2 is 0, 35, 0, 35", out.map((o) => o.t2), t2, absTol, 0);
+  close("Q is 0, 0, 25, 25", out.map((o) => o.q), q, absTol, 0);
+  close("leverage is 1/8 + (0, 5, 0, 5)", out.map((o) => o.leverage), leverage, absTol, 0);
+  check("the flags are PATworks'", JSON.stringify(out.map((o) => [o.t2_flag, o.q_flag, o.leverage_flag, o.outside_domain].map(Number))) === JSON.stringify(flags));
+  const tsv = bundle.files["reference.tsv"].trim().split("\n").slice(4).map((l) => l.split("\t").map(Number));
+  close("reference.tsv holds the same", tsv.flatMap((r) => [...r.slice(4, 7), ...r.slice(-4)]), t2.flatMap((v, i) => [v, q[i], leverage[i], ...flags[i]]), absTol, 0);
+  check("8 calibration rows, format 2", bundle.manifest.Domain.CalibrationRows === 8 && bundle.manifest.FormatVersion === 2);
+  passes("axes", bundle.files, ["PASS reference.tsv (4 rows)"]);
+  const [a, b] = [await pw.exportBundle(fitted, [[1, 0, 0]], { calibration: cal, confidence: 0.9 }), await pw.exportBundle(fitted, [[0, 0, 1000]], { calibration: cal, confidence: 0.9 })];
+  check("changing the probes changes neither limits nor source", a.files["Calibration.py"] === b.files["Calibration.py"] && JSON.stringify(a.manifest.Domain) === JSON.stringify(b.manifest.Domain) && a.manifest.Domain.Confidence === 0.9);
+  await refused("a missing training row", () => pw.exportBundle(fitted, query, { calibration: cal.take([1, 2, 3, 4, 5, 6, 7]) }), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  await refused("training rows in another order", () => pw.exportBundle(fitted, query, { calibration: cal.take([7, 6, 5, 4, 3, 2, 1, 0]) }), "NOT_CALIBRATION", "patworks:diagnostics:InfluenceCalibrationOnly");
+  const plain = await pw.exportModel(fitted);
+  check("no limits without calibration", plain.report.domain === null && !plain.source.includes("def assess(") && plain.source.includes("def predict(row):"));
+  const mlr = await pw.pipeline(pw.mlr()).fit(cal);
+  await refused("limits of an MLR", () => pw.exportModel(mlr, { calibration: cal }), "UNSUPPORTED_MODEL", "patworks:io:ExportDomain");
+}
+
+console.log("PATworks: ExportBundleTest");
+{
+  const { X, y, probes, modelID, absTol } = patworks.bundle;
+  const cal = dataset(X, y);
+  const fitted = await pw.pipeline(pw.pls({ components: 2 })).fit(cal);
+  const { files, manifest } = await pw.exportBundle(fitted, probes, { modelID });
+  const entry = JSON.parse(files["manifest.json"]);
+  check("the manifest round-trips ModelID", entry.ModelID === modelID && JSON.stringify(entry) === JSON.stringify(manifest));
+  check("operation, outputs and rows", entry.Operation === "predict" && entry.NumOutputs === 1 && entry.Checks.length === 1 && entry.Checks[0].Rows === 2 && entry.FormatVersion === 1);
+  check("the model id is in no program", !files["Calibration.py"].includes("batch") && !files["verify.py"].includes("batch"));
+  const values = files["reference.tsv"].trim().split("\n").slice(4).map((l) => l.split("\t").map(Number));
+  check("the probes are exact in reference.tsv", JSON.stringify(values.map((r) => r.slice(0, 4))) === JSON.stringify(probes));
+  const native = await fitted.predict(dataset(probes));
+  close("the outputs are the engine's", values.map((r) => r[4]), native.values, absTol, 0);
+  check("verify.py calls predict", files["verify.py"].includes("model.predict(row)"));
+  passes("bundle", files, ["PASS reference.tsv (2 rows)"]);
+  await refused("metadata of a positional model", () => pw.exportBundle(fitted, probes, { metadata: { XAxis: [1, 2, 3, 4] } }), "INVALID_OPTION", "patworks:io:NoExportSchema");
+}
+
+console.log("PATworks: the executed pipelines (exportCases) and the NumPy reference");
+const raw = patworks.raw;
+const bundles = {};
+for (const { name, steps, data, probes, domain } of [...raw.cases, { ...raw.beer, data: null, domain: true }]) {
+  const cal = data ? dataset(rows(raw[data]), raw.y, raw.axis) : beer.role("calibration");
+  const test = data ? rows(raw[probes]) : beer.role("test");
+  const fitted = await pw.pipeline(...steps.map(make)).fit(cal);
+  const bundle = await pw.exportBundle(fitted, test, { modelID: name, absTol: raw.absTol, relTol: raw.relTol, ...(domain ? { calibration: cal } : {}) });
+  bundles[name] = { ...bundle, fitted, cal, test };
+  const list_ = data ? test : Array.from({ length: test.rows }, (_, i) => test.X.subarray(i * test.cols, (i + 1) * test.cols));
+  passes(name, bundle.files, [`PASS reference.tsv (${list_.length} rows)`]);
+  independent(name, bundle.files["Calibration.py"], list_, reference.cases[name]);
+}
+{
+  const { X, y, axis, probes } = patworks.rawWidth;
+  const cal = dataset(X, y, axis);
+  const fitted = await pw.pipeline(pw.msc(), pw.savgol({ window: 7, polyOrder: 2, derivative: 1, paddingMode: "interp" }), pw.selectRange({ ranges: [[900, 909], [920, 930]] }), pw.pls({ components: 2, scale: true })).fit(cal);
+  const { files, manifest } = await pw.exportBundle(fitted, probes, { calibration: cal });
+  check("the raw width survives selection", manifest.NumFeaturesIn === 31 && manifest.Domain.Components === 2 && manifest.Domain.CalibrationRows === 30);
+  check("the manifest names the steps and the axis", manifest.Steps.join() === "patworks.preprocessing.MSC,patworks.preprocessing.SavGol,patworks.preprocessing.RangeSelector,patworks.regression.PLS" && manifest.Axis[0] === 900 && manifest.AxisUnit === "nm");
+  passes("rawWidth", files, ["PASS reference.tsv (3 rows)"]);
+  independent("rawWidth", files["Calibration.py"], probes, reference.cases.rawWidth);
+}
+
+console.log("The remaining steps: every selector and scaler on the beer spectra");
+{
+  const cal = beer.role("calibration");
+  const probes = beer.role("test").take([0, 1, 2]);
+  const base = await pw.pipeline(pw.pls({ components: 3 })).fit(cal);
+  const grouped = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `g${i % 4}`), groupName: "batch" });
+  const pls = pw.pls({ components: 3 });
+  const p = cal.cols;
+  const chains = {
+    IntervalPLSSelector: [pw.intervalPLSSelector({ width: 100, maxIntervals: 2, components: [1, 2, 3, 4] })],
+    CARSSelector: [pw.carsSelector({ numIterations: 20 })],
+    SPASelector: [pw.spaSelector({ numVariables: 8 })],
+    SRSelector: [pw.srSelector(base, { threshold: 2 })],
+    MCUVESelector: [pw.mcuveSelector({ topK: 40, numResamples: 50 })],
+    FoldPLSSelector: [pw.foldPLSSelector({ supportModel: pw.pls({ components: 3 }) })],
+    RecursivePLSSelector: [pw.recursivePLSSelector({ maxIterations: 4 })],
+    CovSelSelector: [pw.covSelSelector({ topK: 10 })],
+    VIPSelector: [pw.vipSelector(base)],
+    MeanCenter: [pw.meanCenter(), pw.snv()],
+    VastScaler: [pw.step("VastScaler")],
+    BlockScaler: [pw.step("BlockScaler", { variableGroups: Array.from({ length: p }, (_, j) => Math.floor(j / 100)) })],
+    GroupCenter: [pw.groupCenterStep({ mode: "centroid", pooledScale: true })],
+    "SNV after a derivative": [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.snv()],
+  };
+  for (const [name, steps] of Object.entries(chains)) {
+    let bundle;
+    try {
+      const data = name === "GroupCenter" ? grouped : cal;
+      const fitted = await pw.pipeline(...steps, pls).fit(data);
+      // CARS may keep as many variables as components: Q is then rounding alone and its flag unverifiable.
+      bundle = await pw.exportBundle(fitted, probes, name === "CARSSelector" ? {} : { calibration: data });
+      fitted.dispose();
+    } catch (error) {
+      check(name, false, `${error.code} ${error.message}`);
+      continue;
+    }
+    passes(name, bundle.files, ["PASS reference.tsv (3 rows)"]);
+  }
+  for (const algorithm of ["ikpls2", "simpls", "dspls"]) {
+    const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 3, algorithm })).fit(cal);
+    passes(`pls ${algorithm}`, (await pw.exportBundle(fitted, probes)).files, ["PASS reference.tsv (3 rows)"]);
+  }
+}
+
+// ---------------------------------------------------- 3: the contract
+
+console.log("Missing and infinite values (ExportMissingDataTest, PortableExportRuntimeTest)");
+{
+  const g = patworks.gapped;
+  const cal = dataset(rows(g.gapped), g.y);
+  const probes = rows(g.probes);
+  const fitted = await pw.pipeline(pw.fittedImputerStep({ strategy: "median" }), pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  const { files, manifest } = await pw.exportBundle(fitted, probes, { calibration: cal });
+  const source = files["Calibration.py"];
+  check("MissingInputs, GAPS and the README say so", manifest.MissingInputs === true && files["verify.py"].includes("GAPS = True") && files["README.md"].includes("NaN for a missing channel") && files["reference.tsv"].includes("NaN"));
+  check("the guard lets NaN pass and stops Inf", source.includes("if any(math.isinf(v) for v in x):") && !source.includes("x = _checked([float(v) for v in values])"));
+  check("nonfinite.tsv holds the three rows", manifest.Checks.map((c) => c.File).join() === "reference.tsv,nonfinite.tsv" && /\nInfinity\t/.test(files["nonfinite.tsv"]) && /\t-Infinity\nInfinity\tNaN\t/.test(files["nonfinite.tsv"]));
+  passes("gapped", files, ["PASS reference.tsv (4 rows)", "PASS nonfinite.tsv (3 rows) rejected with Nonfinite input or intermediate result"]);
+  independent("gapped", source, probes, reference.cases.gapped);
+  const open = source.replace("if any(math.isinf(v) for v in x):", "if False:").replace("if not all(math.isfinite(x) for x in values):", "if False:");
+  fails("an unguarded model", { ...files, "Calibration.py": open }, "nonfinite.tsv row 1");
+  const infinite = probes.map((r) => r.slice());
+  infinite[1][3] = Infinity;
+  await refused("an infinite probe", () => pw.exportBundle(fitted, infinite), "INVALID_PROBES", "patworks:io:ExportProbes");
+  await refused("infinite calibration rows", () => pw.exportModel(fitted, { calibration: dataset(infinite.concat(rows(g.gapped).slice(4)), g.y) }), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  const whole = dataset(rows(g.X), g.y);
+  const plain = await pw.pipeline(pw.pls({ components: 2 })).fit(whole);
+  await refused("a probe with a gap and no imputer", () => pw.exportBundle(plain, probes), "INVALID_PROBES", "patworks:io:ExportProbes");
+  await refused("gapped calibration rows and no imputer", () => pw.exportModel(plain, { calibration: cal }), "NOT_CALIBRATION", "patworks:io:ExportCalibrationMissing");
+  const late = await pw.pipeline(pw.meanCenter(), pw.fittedImputerStep(), pw.pls({ components: 2 })).fit(whole);
+  await refused("an imputer that is not first", () => pw.exportModel(late), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+}
+
+console.log("Rows the generated Python refuses");
+{
+  const source = bundles.RawPLS.files["Calibration.py"];
+  const good = raw.test[0];
+  const NON = "Nonfinite input or intermediate result";
+  const edit = (j, text) => `[${good.map((v, i) => (i === j ? text : v)).join(",")}]`;
+  for (const [what, name, argument, error, message] of [
+    ["one value too few", "predict", list(good.slice(1)), "ValueError", "Expected 71 input columns"],
+    ["one value too many", "predict", list([...good, 1]), "ValueError", "Expected 71 input columns"],
+    ["an empty row", "assess", "[]", "ValueError", "Expected 71 input columns"],
+    ["text", "predict", edit(3, "'1.0'"), "TypeError", "Expected real numeric inputs"],
+    ["None", "predict", edit(3, "None"), "TypeError", "Expected real numeric inputs"],
+    ["a bool", "predict", edit(3, "True"), "TypeError", "Expected real numeric inputs"],
+    ["a complex number", "predict", edit(3, "1j"), "TypeError", "Expected real numeric inputs"],
+    ["NaN", "predict", edit(3, "nan"), "ValueError", NON],
+    ["+Inf", "predict", edit(3, "inf"), "ValueError", NON],
+    ["-Inf in assess", "assess", edit(70, "-inf"), "ValueError", NON],
+    ["Inf in predict_many", "predict_many", `[${edit(3, "inf")}]`, "ValueError", NON],
+    ["an integer beyond a double", "predict", edit(3, "10**400"), "ValueError", NON],
+    ["a flat spectrum", "predict", list(good.map(() => 0.1)), "ValueError", "Scatter correction requires a nonconstant spectrum"],
+  ]) {
+    const [out] = call(source, [[name, argument]]);
+    check(what, out.error === error && out.message === message, JSON.stringify(out));
+  }
+  const [exact, mixed] = call(source, [["predict", list(good)], ["predict", edit(3, `Fraction(${good[3]})`)]]);
+  check("a Fraction is a real number", exact.value && mixed.value && exact.value[0] === mixed.value[0]);
+  // A nearly flat row: the engine's rule, in both programs.
+  const snv = bundles.SNV;
+  const near = good.map((_, j) => 1e6 + (j % 2) * 1e-7);
+  const [out] = call(snv.files["Calibration.py"], [["predict", list(near)]]);
+  let engine = "accepted";
+  await snv.fitted.predict(dataset([near], null, raw.axis)).catch((error) => (engine = error.code));
+  check("a row flat to rounding is refused by both", out.error === "ValueError" && engine === "FLAT_SPECTRUM", `${JSON.stringify(out)} ${engine}`);
+}
+
+console.log("Refusals");
+{
+  const cal = dataset(rows(raw.cal), raw.y, raw.axis);
+  const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
+  for (const [name, step] of [
+    ["EMSC", pw.emsc()], ["RNV", pw.rnv()], ["PolynomialBaseline", pw.detrend({ order: 1 })], ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
+    ["VectorNormalizer", pw.vectorNormalize()], ["MinMaxScaler", pw.step("MinMaxScaler")], ["PQN", pw.step("PQN")], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
+    ["SIMCADerivative", pw.step("SIMCADerivative", { window: 7 })],
+  ]) {
+    let error;
+    try {
+      const fitted = await fit(pw.snv(), step);
+      await pw.exportModel(fitted);
+    } catch (e) {
+      error = e;
+    }
+    check(`${name} is refused by name and position`, error?.code === "UNSUPPORTED_EXPORT" && error.message.startsWith(`Step 2 (${name}) cannot be exported.`) && error.message.includes("No steps have been skipped."), `${error?.code} ${error?.message}`);
+  }
+  await refused("SavGol across samples", async () => pw.exportModel(await fit(pw.savgol({ window: 5, polyOrder: 2, dimension: 1 }))), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  const grouped = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `g${i % 5}`) });
+  await refused("GroupCenter within groups", async () => pw.exportModel(await pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 2 })).fit(grouped)), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  await refused("an unfitted pipeline", () => pw.exportModel(pw.pipeline(pw.snv(), pw.pls({ components: 2 }))), "NOT_FITTED", "patworks:io:UnfittedExport");
+  const rbf = await pw.pipeline(pw.lssvm({ kernel: "rbf" })).fit(cal);
+  await refused("a nonlinear LS-SVM: its training spectra", () => pw.exportModel(rbf), "TRAINING_DATA_EXPORT", "patworks:io:TrainingDataExport");
+  await refused("... also in a bundle", () => pw.exportBundle(rbf, raw.test), "TRAINING_DATA_EXPORT", "patworks:io:TrainingDataExport");
+  await refused("... and not ported when allowed", () => pw.exportModel(rbf, { allowTrainingData: true }), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  for (const value of [null, 3, {}, cal]) await refused(`${value === cal ? "a dataset" : JSON.stringify(value)}`, () => pw.exportModel(value), "UNSUPPORTED_EXPORT");
+  const fitted = await fit(pw.snv());
+  for (const [filename, id] of [["a-b.py", "ExportName"], ["class.py", "ExportName"], ["Math.py", "ExportName"], ["x.py\nimport os.py", "ExportName"], ["../x.py", "ExportName"], ["model.txt", "ExportExtension"], ["Model.java", "UnsupportedExport"]]) {
+    await refused(`filename ${JSON.stringify(filename)}`, () => pw.exportModel(fitted, { filename }), id === "UnsupportedExport" ? "UNSUPPORTED_EXPORT" : "INVALID_OPTION", `patworks:io:${id}`);
+  }
+  await refused("language java", () => pw.exportModel(fitted, { language: "java" }), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  await refused("an unknown option", () => pw.exportModel(fitted, { calibrationX: cal }), "INVALID_OPTION");
+  await refused("confidence without calibration", () => pw.exportModel(fitted, { confidence: 0.9 }), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  await refused("confidence 1", () => pw.exportModel(fitted, { confidence: 1, calibration: cal }), "INVALID_OPTION");
+  await refused("a negative tolerance", () => pw.exportBundle(fitted, raw.test, { absTol: -1 }), "INVALID_OPTION");
+  await refused("an empty model id", () => pw.exportBundle(fitted, raw.test, { modelID: "" }), "INVALID_OPTION");
+  await refused("half a surrogate pair as model id", () => pw.exportBundle(fitted, raw.test, { modelID: "\ud800" }), "INVALID_OPTION");
+  await refused("probes of another width", () => pw.exportBundle(fitted, [[1, 2, 3]]), "SHAPE_MISMATCH");
+  await refused("no probes", () => pw.exportBundle(fitted, []), "SHAPE_MISMATCH");
+  await refused("probes on another axis", () => pw.exportBundle(fitted, dataset(raw.test, null, raw.axis.map((v) => v + 1))), "AXIS_MISMATCH");
+  await refused("a flat probe", () => pw.exportBundle(fitted, [raw.axis.map(() => 1)]), "FLAT_SPECTRUM");
+  // PATworks' unresolvedComponentPathIsRejected, as a PLS with an unstable path.
+  const line = dataset(Array.from({ length: 10 }, (_, i) => [i + 1, 0, 0]), Array.from({ length: 10 }, (_, i) => i));
+  const unstable = await pw.pipeline(pw.pls({ components: 2 })).fit(line);
+  await refused("limits of an unstable component path", () => pw.exportModel(unstable, { calibration: line }), "UNSUPPORTED_MODEL", "patworks:io:ExportDomain");
+  await refused("a probe on a limit to rounding", () => pw.exportBundle(fitted, cal, { calibration: cal, confidence: 1 - 1e-15 }), "INVALID_PROBES", "patworks:io:ExportProbes");
+  fitted.dispose();
+  await refused("a disposed pipeline", () => pw.exportModel(fitted), "STALE_HANDLE");
+}
+
+console.log("Only what computes what the engine computes is exported");
+{
+  // Integer arithmetic (Lehmer's generator) and + - * / only: the same data everywhere.
+  const generator = (seed) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  // Few channels, collinear after SNV or MSC up to rounding: where the rank
+  // test keeps the rounding direction, MLR's coefficients reach 1e14.
+  const chains = { "SNV + MLR": () => [pw.snv()], "MSC + MLR": () => [pw.msc()], "SNV + StandardScaler + MLR": () => [pw.snv(), pw.standardScale()] };
+  for (const [name, steps] of Object.entries(chains)) {
+    let [kept, refusals, other, largest] = [0, 0, "", 0];
+    for (let seed = 1; seed <= 24; seed++) {
+      const r = generator(seed * 7919);
+      const p = seed % 2 ? 5 : 8;
+      const X = Array.from({ length: 28 }, () => {
+        const gain = 0.8 + 0.4 * r();
+        return Array.from({ length: p }, (_, j) => gain * (1 + ((37 * j) % 11) / 22 + 0.3 * r()));
+      });
+      const y = X.map((x) => 1 + x[0] - 0.6 * x[1] + 0.3 * x[2] + 0.02 * r());
+      const fitted = await pw.pipeline(...steps(), pw.mlr()).fit(dataset(X.slice(0, 22), y.slice(0, 22)));
+      const engine = await fitted.predict(dataset(X.slice(22)));
+      try {
+        const { source } = await pw.exportModel(fitted);
+        kept++;
+        largest = Math.max(largest, worst(call(source, X.slice(22).map((x) => ["predict", list(x)])).map((o) => o.value?.[0]), engine.values));
+      } catch (error) {
+        if (error.code === "UNSUPPORTED_EXPORT" && error.message.includes("ill-conditioned") && error.details.id === "patworks:io:UnsupportedExport") refusals++;
+        else other = `${error.code} ${error.message}`;
+        const bundle = await pw.exportBundle(fitted, X.slice(22), { absTol: 10 }).then(() => "accepted", (e) => e.code);
+        if (bundle !== "UNSUPPORTED_EXPORT") other = `bundle: ${bundle}`;
+      }
+      fitted.dispose();
+    }
+    check(`${name}: ill-conditioned fits are refused (${refusals} of 24), in a bundle too`, refusals > 0 && !other, other);
+    check(`${name}: the ${kept} exported predict new rows as the engine (${largest.toExponential(1)} of the tolerance)`, largest <= 1);
+  }
+  // Six beer channels: collinear when SNV comes after the selection,
+  // well-conditioned when it comes before.
+  const cal = beer.role("calibration");
+  const channels = pw.step("IndexSelector", { features: [100, 250, 400, 550, 700, 850] });
+  const after = await pw.pipeline(channels, pw.snv(), pw.mlr()).fit(cal);
+  await refused("six beer channels + SNV + MLR", () => pw.exportModel(after), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  const six = await pw.pipeline(pw.snv(), channels, pw.mlr()).fit(cal);
+  passes("SNV + six beer channels + MLR", (await pw.exportBundle(six, beer.role("test"))).files, ["PASS reference.tsv (20 rows)"]);
+  // A mirrored first derivative is zero at both ends up to rounding, and a
+  // scaler divides that rounding by its own size: refused by the plain call,
+  // with the variable and the step. Another padding leaves a signal there.
+  const beers = beer.role("test");
+  const spectra = Array.from({ length: beers.rows }, (_, i) => beers.X.subarray(i * beers.cols, (i + 1) * beers.cols));
+  for (const paddingMode of ["mirror", "interp"]) {
+    let [refusals, other, largest] = [0, "", 0];
+    for (const window of [7, 11, 15]) {
+      for (const first of [[], [pw.snv()]]) {
+        for (const model of [pw.pls({ components: 4 }), pw.pcr({ components: 4 })]) {
+          const fitted = await pw.pipeline(...first, pw.savgol({ window, polyOrder: 2, derivative: 1, paddingMode }), pw.standardScale(), model).fit(cal);
+          try {
+            const { source } = await pw.exportModel(fitted);
+            const engine = await fitted.predict(beers);
+            largest = Math.max(largest, worst(call(source, spectra.map((x) => ["predict", list(x)])).map((o) => o.value?.[0]), engine.values));
+          } catch (error) {
+            const cause = `The cause is variable (0|925) .* step ${first.length + 2} \\(a scaler\\) divides it by .*paddingMode`;
+            if (error.code === "UNSUPPORTED_EXPORT" && new RegExp(cause).test(error.message) && !error.message.includes("largest coefficient")) refusals++;
+            else other = `${error.code} ${error.message}`;
+          }
+          fitted.dispose();
+        }
+      }
+    }
+    if (paddingMode === "mirror") check(`beer, ${paddingMode} derivative + StandardScaler + PLS or PCR: all refused with the cause (${refusals} of 12)`, refusals === 12, other || `Python differs by ${largest.toExponential(1)} of the tolerance`);
+    else check(`beer, ${paddingMode} derivative + StandardScaler + PLS or PCR: all exported, the test beers as the engine (${largest.toExponential(1)} of the tolerance)`, refusals === 0 && !other && largest <= 1, other);
+  }
+  // The same small signal on baselines of 10 and 1e6: what the first step
+  // rounds, a later one or the coefficients amplify. New rows are compared
+  // within 1e-10 + 1e-10 of the largest reference.
+  const onBaseline = {
+    "SNV + six channels + MLR": () => [pw.snv(), pw.step("IndexSelector", { features: [0, 2, 4, 6, 8, 10] }), pw.mlr()],
+    "MeanFilter + SNV + six channels + MLR": () => [pw.meanFilter({ window: 3 }), pw.snv(), pw.step("IndexSelector", { features: [0, 2, 4, 6, 8, 10] }), pw.mlr()],
+    "MSC + StandardScaler + PLS": () => [pw.msc(), pw.standardScale(), pw.pls({ components: 3 })],
+    "MeanFilter + SNV + PCR": () => [pw.meanFilter({ window: 3 }), pw.snv(), pw.pcr({ components: 3 })],
+    "SavGol + StandardScaler + PLS": () => [pw.savgol({ window: 5, polyOrder: 2, derivative: 1 }), pw.standardScale(), pw.pls({ components: 3 })],
+  };
+  for (const [name, steps] of Object.entries(onBaseline)) {
+    const refusals = { 10: 0, 1e6: 0 };
+    let [kept, other, largest] = [0, "", 0];
+    for (const base of [10, 1e6]) {
+      for (let seed = 1; seed <= 12; seed++) {
+        const r = generator(seed * 7919 + 1);
+        const p = 12;
+        const X = Array.from({ length: 36 }, () => {
+          const [a, b, gain] = [r(), r(), 0.8 + 0.4 * r()];
+          return Array.from({ length: p }, (_, j) => base + gain * (0.3 + a / (1 + (j - 4) ** 2 / 9) + b / (1 + (j - 8) ** 2 / 9)) + 0.03 * r());
+        });
+        const y = X.map((x) => 1 + x[4] - x[8] + 0.01 * r());
+        const fitted = await pw.pipeline(...steps()).fit(dataset(X.slice(0, 28), y.slice(0, 28)));
+        const engine = await fitted.predict(dataset(X.slice(28)));
+        try {
+          const { source } = await pw.exportModel(fitted);
+          kept++;
+          const size = Math.max(...y.map(Math.abs));
+          largest = Math.max(largest, worst(call(source, X.slice(28).map((x) => ["predict", list(x)])).map((o) => o.value?.[0]), engine.values, 1e-10 * (1 + size), 0));
+        } catch (error) {
+          if (error.code === "UNSUPPORTED_EXPORT" && error.message.includes("ill-conditioned") && /baseline|constant to rounding/.test(error.message)) refusals[base]++;
+          else other = `${error.code} ${error.message}`;
+        }
+        fitted.dispose();
+      }
+    }
+    check(`${name} on a baseline: refused at 10 ${refusals[10]} and at 1e6 ${refusals[1e6]} of 12, the ${kept} exported predict new rows as the engine (${largest.toExponential(1)} of the tolerance)`, !other && largest <= 1 && kept > 0 && refusals[1e6] > 0, other);
+  }
+  // The plain call runs the program on the rows of the fit: if they were
+  // edited since, it says so; the rows given as calibration serve instead.
+  const edited = dataset(rows(raw.cal), raw.y, raw.axis);
+  const own = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(edited);
+  const { source: before } = await pw.exportModel(own);
+  edited.X[5] += 1;
+  await refused("spectra edited after the fit", () => pw.exportModel(own), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  await refused("... in a bundle", () => pw.exportBundle(own, raw.test), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  check("... unless the original rows are given", (await pw.exportModel(own, { calibration: dataset(rows(raw.cal), raw.y, raw.axis) })).source.includes("def assess("));
+  edited.X.set(rows(raw.cal).flat());
+  check("... or restored", (await pw.exportModel(own)).source === before);
+
+  // A prediction that agrees and a Q that does not: values near 1e8 of which
+  // the residual is 1e-6. verify.py would reject the bundle.
+  const r = generator(1236 * 7919);
+  const X = Array.from({ length: 36 }, () => {
+    const [a, b, gain] = [r(), r(), 0.7 + 0.6 * r()];
+    return Array.from({ length: 12 }, (_, j) => 1e8 * (gain * (0.3 + a / (1 + (j - 3) ** 2) + b / (1 + (j - 8) ** 2)) + 1e-5 * r()));
+  });
+  const large = dataset(X.slice(0, 30), X.slice(0, 30).map((x) => 1 + x[3] / x[8]));
+  const fitted = await pw.pipeline(pw.msc(), pw.pls({ components: 3 })).fit(large);
+  const probes = X.slice(30);
+  let error;
+  const bundle = await pw.exportBundle(fitted, probes, { calibration: large }).catch((e) => (error = e));
+  check("a bundle whose Q verify.py would reject is not returned", error?.code === "INVALID_PROBES" && /for the Q of probe row 1 /.test(error.message), error ? error.message : verify(bundle.files).stderr.trim().split("\n").pop());
+  passes("the same probes without limits", (await pw.exportBundle(fitted, probes)).files, ["PASS reference.tsv (6 rows)"]);
+  passes("the same probes with a looser relTol", (await pw.exportBundle(fitted, probes, { calibration: large, relTol: 1e-8 })).files, ["PASS reference.tsv (6 rows)"]);
+  // n = 21: 0.95 (n - 1) is whole, so each limit is one calibration row's own value.
+  const some = cal.take(Array.from({ length: 21 }, (_, i) => i));
+  const small = await pw.pipeline(pw.pls({ components: 3 })).fit(some);
+  await refused("21 calibration rows as their own probes: one lies on each limit", () => pw.exportBundle(small, some, { calibration: some }), "INVALID_PROBES", "patworks:io:ExportProbes");
+}
+
+console.log("What leaves: numbers of the fit only");
+{
+  const evil = "\"\"\"'''\n__import__('os').system('false')  # \u2028 \\ ${x} @OP@";
+  const cal = dataset(rows(raw.cal), raw.y, raw.axis, {
+    name: evil, axisName: evil, axisUnit: evil, responseName: evil, responseUnit: evil, groupName: evil,
+    ids: raw.cal.map((_, i) => `${evil}${i}`), groups: raw.cal.map((_, i) => `${evil}${i % 3}`), source: { file: evil },
+  });
+  const steps = [pw.snv(), pw.pls({ components: 2 })];
+  const [hostile, tame] = [await pw.pipeline(...steps).fit(cal), await pw.pipeline(...steps).fit(dataset(rows(raw.cal), raw.y, raw.axis))];
+  const probes = new pw.Dataset({ ...cal, X: Float64Array.from(raw.test.slice(0, 2).flat()), y: new Float64Array(2), ids: ["a", evil], roles: ["test", "test"], sourceRows: [0, 1], groups: null });
+  const a = await pw.exportBundle(hostile, probes, { calibration: cal, modelID: evil });
+  const b = await pw.exportBundle(tame, raw.test.slice(0, 2), { calibration: dataset(rows(raw.cal), raw.y, raw.axis) });
+  for (const file of ["Calibration.py", "verify.py", "README.md", "reference.tsv"]) check(`${file} is the same whatever the names, units and ids`, a.files[file] === b.files[file]);
+  const manifest = JSON.parse(a.files["manifest.json"]);
+  check("the manifest quotes the id and the unit as data", manifest.ModelID === evil && manifest.AxisUnit === evil && Object.keys(manifest).every((k) => !/response|ids|group/i.test(k)));
+  passes("hostile names", a.files, ["PASS reference.tsv (2 rows)"]);
+  // No calibration value, raw or preprocessed, is in any file.
+  const all = Object.values(b.files).join("\n");
+  const numbers = new Set(all.match(/-?\d+\.\d+(?:e[+-]?\d+)?/g));
+  const leaked = [...raw.cal.flat(), ...tame.calibration.X, ...raw.y].filter((v) => !Number.isInteger(v) && numbers.has(String(v)));
+  check("no value of a calibration row or reference is in the bundle", leaked.length === 0, leaked.slice(0, 5).join());
+  check("only the probes given are", raw.test[0].every((v) => b.files["reference.tsv"].includes(String(v))));
+  const code = b.files["Calibration.py"].split("\n").filter((line) => !/^(_[SD]\w+ = )?[[\]0-9., \-e]*$/.test(line) && !/^_S\d_COEF = \[$/.test(line));
+  check("besides numbers the source is fixed ASCII text", /^[\x20-\x7e\n]*$/.test(code.join("\n")) && !/\b(eval|exec|open|__import__|os|sys|subprocess)\b/.test(code.join("\n")));
+  check("no placeholder is left", !/@[A-Z]+@/.test(all.replaceAll(JSON.stringify(evil), "")));
+}
+
+console.log("Damaged bundles");
+{
+  const { files, manifest } = bundles.RawPLS;
+  const damage = (change) => {
+    const lines = files["reference.tsv"].trim().split("\n");
+    const values = lines[4].split("\t");
+    change(values);
+    lines[4] = values.join("\t");
+    return { ...files, "reference.tsv": `${lines.join("\n")}\n` };
+  };
+  const at = manifest.NumFeaturesIn;
+  fails("a changed reference output (PATworks' control)", damage((v) => (v[at] = String(1.001 * Number(v[at]) + 1e-3))), "reference.tsv row 1 output 1");
+  fails("a change just above the tolerance", damage((v) => (v[at] = String(Number(v[at]) + 2.1e-10 * (1 + Math.abs(Number(v[at])))))), "output 1");
+  fails("a changed flag", damage((v) => (v[at + 7] = String(1 - Number(v[at + 7])))), "output 8");
+  fails("a missing row", { ...files, "reference.tsv": files["reference.tsv"].trim().split("\n").slice(0, -1).join("\n") }, "expected 10 check rows");
+  fails("a changed coefficient", { ...files, "Calibration.py": files["Calibration.py"].replace(/(_COEF = \[\n {4}\[)(-?[\d.e-]+)/, "$1$2+1e-3") }, "output 1");
+  fails("editing the manifest relaxes nothing", { ...damage((v) => (v[at] = String(Number(v[at]) + 1))), "manifest.json": files["manifest.json"].replace(/"AbsTol": [^,]+/, '"AbsTol": 10') }, "output 1");
+}
+
+console.log("The calls");
+{
+  const { fitted, cal } = bundles.RawPLS;
+  const { source, report } = await pw.exportModel(fitted, { calibration: cal, filename: "beer_model.py", language: "python", allowNonconvergedEM: true });
+  check("the report", report.file === "beer_model.py" && report.language === "Python" && report.operation === "predict" && report.numFeaturesIn === 71 && report.numOutputs === 1 && report.alignment === "positional" && report.em.length === 0 && report.svm === null && report.domain.calibrationRows === 50 && report.domain.t2Limit > 0);
+  check("exportModel and exportBundle give the same source", source === bundles.RawPLS.files["Calibration.py"]);
+  check("the pipeline still predicts", (await fitted.predict(dataset(raw.test, null, raw.axis))).values.length === raw.test.length);
+  // The beer example's model, on its 20 test beers.
+  const beerFit = await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(beer.role("calibration"));
+  const test = beer.role("test");
+  const bundle = await pw.exportBundle(beerFit, test, { calibration: beer.role("calibration") });
+  passes("SNV + PLS(4) on beer", bundle.files, ["PASS reference.tsv (20 rows)"]);
+  const out = call(bundle.files["Calibration.py"], [["predict_many", `[${Array.from({ length: 20 }, (_, i) => list(test.X.subarray(i * test.cols, (i + 1) * test.cols))).join(",")}]`]]);
+  const rmsep = Math.sqrt(out[0].value.reduce((s, [v], i) => s + (v - test.y[i]) ** 2, 0) / 20);
+  check(`RMSEP in Python is 0.7921665930 (${rmsep.toFixed(10)})`, rmsep.toFixed(10) === "0.7921665930");
+}
+
+console.log(`\n${failures ? `${failures} of ${count} checks FAILED` : `All ${count} export checks passed.`}`);
+process.exit(failures ? 1 : 0);

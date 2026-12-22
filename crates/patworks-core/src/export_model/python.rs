@@ -1,0 +1,202 @@
+//! The fixed Python text of an exported model: PATworks' `emitPython` and
+//! `bundleVerifier` templates, with "WebAssembly" for "MATLAB" and the
+//! engine's stricter flat-spectrum rule. Only numbers and the names of
+//! fixed operations are ever inserted.
+
+pub const HEAD: &str = r#"# PATworks. Use finite numeric rows in the training column order.@NOTE@
+import math
+from numbers import Real
+
+N_FEATURES = @WIDTH@
+
+def _checked(values):
+    if not all(math.isfinite(x) for x in values):
+        raise ValueError('Nonfinite input or intermediate result')
+    return values
+
+def _finite(f):
+    # Float powers raise OverflowError where other languages give
+    # Infinity; report both as the nonfinite-input ValueError.
+    def checked(*args, **kwargs):
+        try:
+            return f(*args, **kwargs)
+        except OverflowError:
+            raise ValueError('Nonfinite input or intermediate result') from None
+    checked.__name__, checked.__doc__ = f.__name__, f.__doc__
+    return checked
+"#;
+
+pub const IMPUTER_NOTE: &str = " NaN marks a missing channel; the fitted imputer fills it.";
+
+/// The engine's rule (snv.rs `flat_rows`), used before SNV and MSC.
+pub const FLAT: &str = r#"
+def _flat(row, dif):
+    # Spread at most 1e-12 of the largest value: no scatter to correct.
+    scale = max(map(abs, dif))
+    if scale == 0 or min(row) == max(row):
+        return True
+    sd = scale * math.sqrt(math.fsum((x/scale)**2 for x in dif) / len(row))
+    return sd <= 1e-12 * max(map(abs, row))
+"#;
+
+pub const SNV: &str = r#"
+def _snv(row):
+    mu = math.fsum(x / len(row) for x in row)
+    dif = [x - mu for x in row]
+    if _flat(row, dif):
+        raise ValueError('SNV requires a nonconstant spectrum')
+    scale = max(map(abs, dif))
+    sd = scale * math.sqrt(math.fsum((x/scale)**2 for x in dif) / len(row))
+    return _checked([x/sd for x in dif])
+"#;
+
+pub const WINDOW: &str = r#"
+def _window(x, idx, kernel, edges):
+    w = len(kernel)
+    padded = [0.0 if i == 0 else x[i-1] for i in idx]
+    n = len(idx) - w + 1
+    half = len(edges) // (2*w)
+    y = [0.0] * n
+    for j in range(half, n-half):
+        y[j] = math.fsum(padded[j+i]*v for i, v in enumerate(kernel))
+    for j in range(half):
+        y[j] = math.fsum(x[i]*edges[j*w+i] for i in range(w))
+        y[n-half+j] = math.fsum(x[n-w+i]*edges[(half+j)*w+i] for i in range(w))
+    return _checked(y)
+"#;
+
+pub const SCATTER: &str = r#"
+def _scatter(x, weights, ref, basis):
+    p = len(x)
+    m = len(basis) // (2*p)
+    mu = math.fsum(v / p for v in x)
+    if _flat(x, [v - mu for v in x]):
+        raise ValueError('Scatter correction requires a nonconstant spectrum')
+    z = _checked([a*b for a, b in zip(x, weights)])
+    coeff = _checked([math.fsum(z[i]*basis[j*p+i] for i in range(p)) for j in range(m)])
+    slope = coeff[ref]
+    scale = math.fsum(abs(z[i]*basis[ref*p+i]) for i in range(p))
+    if abs(slope) <= p * 2.220446049250313e-16 * scale:
+        raise ValueError('Scatter correction has an unresolved slope')
+    return _checked([(x[i]-math.fsum(coeff[j]*basis[(m+j)*p+i] for j in range(m)))/slope
+                     for i in range(p)])
+"#;
+
+pub const ENTRY: &str = r#"
+@_finite
+def @ENTRY@(row):
+    # One spectrum in, one list of output values out.
+    values = list(row)
+    if len(values) != N_FEATURES:
+        raise ValueError(f'Expected {N_FEATURES} input columns')
+    if any(isinstance(v, bool) or not isinstance(v, Real) for v in values):
+        raise TypeError('Expected real numeric inputs')
+"#;
+
+pub const GUARD: &str = "    x = _checked([float(v) for v in values])\n";
+
+/// NaN passes to the imputer; +Inf and -Inf stop here with the error of the
+/// usual guard.
+pub const IMPUTER_GUARD: &str = r#"    x = [float(v) for v in values]
+    if any(math.isinf(v) for v in x):
+        raise ValueError('Nonfinite input or intermediate result')
+"#;
+
+pub const FINISH: &str = r#"
+@_finite
+def predict(row):
+    return _finish(_prepare(row))
+
+@_finite
+def _finish(x):
+"#;
+
+pub const MANY: &str = r#"
+def predict_many(rows):
+    return [predict(row) for row in rows]
+"#;
+
+pub const ASSESS: &str = r#"
+@_finite
+def assess(row):
+    """Return output and calibration-relative diagnostics for one raw spectrum."""
+    x = _prepare(row)
+    z = _checked([(v-c)/s for v,c,s in zip(x, _DMean, _DScale)])
+    p, a = len(z), len(_DScoreScale)
+    scores = _checked([math.fsum(z[i]*_DProjection[j*p+i] for i in range(p)) for j in range(a)])
+    residual = list(z)
+    for j, score in enumerate(scores):
+        for i in range(p):
+            residual[i] -= score*_DLoadings[j*p+i]
+    t2 = math.fsum((t/s)**2 for t,s in zip(scores, _DScoreScale))
+    q = math.fsum((r*s)**2 for r,s in zip(residual, _DScale))
+    centered = [t-c for t,c in zip(scores, _DCenter)]
+    h = 1.0/@N@ + math.fsum(math.fsum(centered[i]*_DLeverageMap[j*a+i]
+                                      for i in range(a))**2 for j in range(a))
+    _checked([t2, q, h])
+    lt, lq, lh = _DLimits
+    return dict(output=_finish(x), t2=t2, q=q, leverage=h,
+                t2_limit=lt, q_limit=lq, leverage_limit=lh,
+                t2_flag=t2>lt, q_flag=q>lq, leverage_flag=h>lh,
+                outside_domain=t2>lt or q>lq or h>lh)
+"#;
+
+pub const VERIFY: &str = r#""""Check this local PATworks export against WebAssembly. No installed packages required."""
+import importlib.util
+import math
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("Calibration", HERE / "Calibration.py")
+model = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(model)
+P, Q = @P@, @Q@
+ABS, REL = @ABS@, @REL@
+GAPS = @GAPS@
+
+
+def verify(file, count, rejection):
+    lines = (HERE / file).read_text(encoding="utf-8").splitlines()
+    if len(lines) != 4 + count:
+        raise ValueError(f"{file} expected {count} check rows")
+    for key, line in zip(("FeatureNames", "XAxis", "XAxisUnits", "FeatureUnits"), lines):
+        if key != line:
+            raise ValueError(f"{file} expected {key}")
+    largest = 0.0
+    for i, line in enumerate(lines[4:], 1):
+        values = [float(v) for v in line.split("\t")]
+        if len(values) != P + (0 if rejection else Q) or not all(map(math.isfinite, values[P:])) \
+                or not all(math.isfinite(v) or (GAPS and (math.isnan(v) or rejection)) for v in values[:P]):
+            raise ValueError(f"{file} invalid check row {i}")
+        row = values[:P]
+        try:
+            actual = model.predict(row)
+@EXTRA@        except ValueError as exc:
+            if rejection and str(exc).split(":")[0] == rejection:
+                for other in (@OTHERS@,):
+                    try:
+                        other()
+                    except ValueError as again:
+                        if str(again).split(":")[0] == rejection:
+                            continue
+                        raise
+                    raise ValueError(f"{file} row {i} was accepted by another operation")
+                continue
+            raise ValueError(f"{file} row {i} unexpectedly rejected: {exc}") from exc
+        if rejection:
+            raise ValueError(f"{file} row {i} should have failed with {rejection}")
+        if len(actual) != Q:
+            raise ValueError(f"{file} row {i} expected {Q} outputs")
+        for j, (got, expected) in enumerate(zip(actual, values[P:]), 1):
+            delta = abs(got - expected)
+            limit = ABS + REL * abs(expected)
+            if not math.isfinite(got) or not math.isfinite(delta) or delta > limit:
+                raise ValueError(f"{file} row {i} output {j}: WebAssembly {expected:.17g}, "
+                                 f"Python {got:.17g}, absolute error {delta:.5g}, limit {limit:.5g}")
+            largest = max(largest, delta)
+    result = f"rejected with {rejection}" if rejection else f"max absolute error {largest:.6g}"
+    print(f"PASS {file} ({count} rows) {result}")
+
+
+if __name__ == "__main__":
+@CHECKS@"#;

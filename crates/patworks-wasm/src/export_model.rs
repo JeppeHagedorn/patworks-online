@@ -1,0 +1,164 @@
+//! Bindings of the model export (extras module): Python source, limits and
+//! verifier of a fitted PLS, PCR or MLR pipeline
+//! (`patworks_core::export_model`). The preprocessing arrives as the numbers
+//! of `Preprocessor.portable()` or `SupervisedPreprocessor.portable()`;
+//! `web/patworks.js` checks the arguments and writes the manifest.
+
+use super::{js_error, matrix_of, MlrModel, PcrModel, PlsModel};
+use patworks_core::export_model::{model_stages, verifier, Domain, Final, Program};
+use patworks_core::json::Value;
+use patworks_core::outliers::Latent;
+use patworks_core::preprocess::portable::decode;
+use wasm_bindgen::prelude::*;
+
+/// An exportable calibration and, once `setDomain` has run, its limits.
+#[wasm_bindgen]
+pub struct ExportProgram {
+    program: Program,
+    domain: Option<Domain>,
+    reference: Vec<f64>,
+}
+
+macro_rules! export_methods {
+    ($model:ident, $variant:ident) => {
+        #[wasm_bindgen]
+        impl $model {
+            /// This model behind the fitted preprocessing `stages` (empty:
+            /// none) on raw rows of `width` values.
+            #[wasm_bindgen(js_name = exportProgram)]
+            pub fn export_program(
+                &self,
+                stages: &[f64],
+                width: usize,
+            ) -> Result<ExportProgram, JsError> {
+                let mut stages = decode(stages).map_err(js_error)?;
+                stages.extend(model_stages(Final::$variant(&self.0)).map_err(js_error)?);
+                Ok(ExportProgram {
+                    program: Program::new(width, stages).map_err(js_error)?,
+                    domain: None,
+                    reference: vec![],
+                })
+            }
+
+            /// Refuse `program` unless it computes what this model does on
+            /// the calibration rows: `raw` unprocessed, `input` as model
+            /// input.
+            #[wasm_bindgen(js_name = exportCheck)]
+            pub fn export_check(
+                &self,
+                program: &ExportProgram,
+                input: &[f64],
+                raw: &[f64],
+                rows: f64,
+                abs_tol: f64,
+                rel_tol: f64,
+            ) -> Result<(), JsError> {
+                let input = matrix_of(input, rows, self.0.x_mean.len() as f64)?;
+                let engine = self.0.predict(&input).map_err(js_error)?;
+                let inner = &program.program;
+                let raw = matrix_of(raw, rows, inner.width as f64)?;
+                let domain = program.domain.as_ref();
+                inner
+                    .check(&raw, &input, &engine, domain, abs_tol, rel_tol)
+                    .map_err(js_error)
+            }
+        }
+    };
+}
+
+export_methods!(PlsModel, Pls);
+export_methods!(PcrModel, Pcr);
+export_methods!(MlrModel, Mlr);
+
+macro_rules! domain_methods {
+    ($model:ident, $variant:ident) => {
+        #[wasm_bindgen]
+        impl $model {
+            /// Give `program` the limits of the calibration rows `x` and
+            /// the verification columns of `probes` (both model input).
+            #[wasm_bindgen(js_name = exportDomain)]
+            pub fn export_domain(
+                &self,
+                program: &mut ExportProgram,
+                x: &[f64],
+                rows: f64,
+                confidence: f64,
+                probes: &[f64],
+                probe_rows: f64,
+            ) -> Result<(), JsError> {
+                let width = self.0.x_mean.len() as f64;
+                let (domain, reference) = Domain::new(
+                    Latent::$variant(&self.0),
+                    &matrix_of(x, rows, width)?,
+                    confidence,
+                    &matrix_of(probes, probe_rows, width)?,
+                )
+                .map_err(js_error)?;
+                program.domain = Some(domain);
+                program.reference = reference.concat();
+                Ok(())
+            }
+        }
+    };
+}
+
+domain_methods!(PlsModel, Pls);
+domain_methods!(PcrModel, Pcr);
+
+#[wasm_bindgen]
+impl ExportProgram {
+    #[wasm_bindgen(getter, js_name = acceptsMissing)]
+    pub fn accepts_missing(&self) -> bool {
+        self.program.accepts_missing()
+    }
+
+    /// The Python module's text.
+    pub fn python(&self) -> String {
+        self.program.python(self.domain.as_ref())
+    }
+
+    /// The exported arithmetic on each row; NaN where it refuses the row.
+    pub fn run(&self, x: &[f64]) -> Vec<f64> {
+        x.chunks(self.program.width)
+            .map(|row| self.program.run(row).unwrap_or(f64::NAN))
+            .collect()
+    }
+
+    /// The exported output, T², Q and leverage of each row; NaN where the
+    /// program refuses the row. Empty without limits.
+    pub fn assess(&self, x: &[f64]) -> Vec<f64> {
+        self.domain.as_ref().map_or(vec![], |d| {
+            x.chunks(self.program.width)
+                .flat_map(|row| self.program.assess(row, d).unwrap_or([f64::NAN; 4]))
+                .collect()
+        })
+    }
+
+    /// The limits as JSON, "null" without them.
+    #[wasm_bindgen(getter)]
+    pub fn domain(&self) -> String {
+        self.domain
+            .as_ref()
+            .map_or(Value::Null, Domain::summary)
+            .to_json()
+    }
+
+    /// Ten verification columns per probe.
+    #[wasm_bindgen(getter)]
+    pub fn reference(&self) -> Vec<f64> {
+        self.reference.clone()
+    }
+
+    /// `verify.py` for `rows` reference rows.
+    pub fn verifier(&self, rows: usize, abs_tol: f64, rel_tol: f64) -> Result<String, JsError> {
+        verifier(
+            self.program.width,
+            self.domain.is_some(),
+            self.program.accepts_missing(),
+            rows,
+            abs_tol,
+            rel_tol,
+        )
+        .map_err(js_error)
+    }
+}

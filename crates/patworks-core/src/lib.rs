@@ -108,6 +108,7 @@ pub mod discriminant;
 pub mod doe;
 pub mod erfc;
 pub mod error;
+pub mod export_model;
 pub mod feature_selection;
 pub mod fitted_scalers;
 pub mod fold_pls_selector;

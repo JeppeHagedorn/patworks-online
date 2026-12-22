@@ -139,6 +139,10 @@ jobs:
       # wave 9: PATworks' own independent references, in six numerical regimes
       - name: The engine against PATworks' independent grid
         run: node tools/check_grid.mjs
+      # ---- wave 9: model export
+      - name: Exported Python source and bundles, executed, against PATworks and NumPy
+        run: node tools/check_export.mjs
+      # ---- end wave 9 export
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API

@@ -29,6 +29,8 @@ mod classifiers;
 #[cfg(feature = "extra")]
 mod diagnostics;
 #[cfg(feature = "extra")]
+mod export_model;
+#[cfg(feature = "extra")]
 mod mixture;
 // Wave 8, models group: PLS algorithms, full PCA, PLS-DA/KernelPLS sampleDiagnostics, SIMCA contributions.
 #[cfg(feature = "extra")]
@@ -689,6 +691,13 @@ impl Preprocessor {
     #[wasm_bindgen(getter)]
     pub fn transformed(&self) -> Vec<f64> {
         self.transformed.clone()
+    }
+
+    /// The steps as the stages of an exported model (see
+    /// `preprocess::portable`); a step that cannot be exported is refused.
+    pub fn portable(&self) -> Result<Vec<f64>, JsError> {
+        let stages = self.fitted.portable_stages(1).map_err(js_error)?;
+        Ok(core::preprocess::portable::encode(&stages))
     }
 
     /// Apply the fitted chain to new rows of the calibration width.

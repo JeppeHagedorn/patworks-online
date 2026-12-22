@@ -139,6 +139,12 @@ impl SupervisedPreprocessor {
         self.transformed.clone()
     }
 
+    /// As `Preprocessor.portable`.
+    pub fn portable(&self) -> Result<Vec<f64>, JsError> {
+        let stages = self.fitted.portable_stages().map_err(js_error)?;
+        Ok(core::preprocess::portable::encode(&stages))
+    }
+
     pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         let x = matrix_of(x, rows, self.fitted.columns_in as f64)?;
         Ok(self.fitted.transform(&x).map_err(js_error)?.data)

@@ -31,26 +31,26 @@ const BEYOND_STABLE: &str = "Component exceeds the fitted stable path.";
 const NON_FINITE: &str = "Calibration statistics exceed the finite numeric range.";
 
 /// The fixed score geometry of a fitted model (`latentPathGeometry`).
-struct Geometry {
-    kind: &'static str,
-    label: &'static str,
-    count: usize,
-    stable: usize,
-    valid: Vec<bool>,
-    reasons: Vec<&'static str>,
-    origin: Vec<f64>,
-    scale: Vec<f64>,
+pub(crate) struct Geometry {
+    pub(crate) kind: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) count: usize,
+    pub(crate) stable: usize,
+    pub(crate) valid: Vec<bool>,
+    pub(crate) reasons: Vec<&'static str>,
+    pub(crate) origin: Vec<f64>,
+    pub(crate) scale: Vec<f64>,
     /// p x A: scores are `((x - origin) ./ scale) * projection`.
-    projection: Mat,
+    pub(crate) projection: Mat,
     /// p x A: the reconstruction `t * loadings'`.
-    loadings: Mat,
+    pub(crate) loadings: Mat,
     /// sqrt of the score variances, and the diagonal Cholesky factor of
     /// their correlation, for the stable components.
-    scales: Vec<f64>,
-    factor: Vec<f64>,
+    pub(crate) scales: Vec<f64>,
+    pub(crate) factor: Vec<f64>,
 }
 
-fn transpose(m: &Mat) -> Mat {
+pub(crate) fn transpose(m: &Mat) -> Mat {
     let mut out = Mat::zeros(m.cols, m.rows);
     for i in 0..m.rows {
         for j in 0..m.cols {
@@ -60,7 +60,7 @@ fn transpose(m: &Mat) -> Mat {
     out
 }
 
-fn geometry(model: Latent) -> Geometry {
+pub(crate) fn geometry(model: Latent) -> Geometry {
     let (kind, label, n, count, maximum, origin, scale, projection, loadings, variances) =
         match model {
             Latent::Pca(m) => {
@@ -219,7 +219,7 @@ impl LatentCohort {
     }
 }
 
-fn cohort(x: &Mat, g: &Geometry) -> Result<LatentCohort> {
+pub(crate) fn cohort(x: &Mat, g: &Geometry) -> Result<LatentCohort> {
     let p = g.origin.len();
     if x.cols != p {
         return Err(Error::new(
