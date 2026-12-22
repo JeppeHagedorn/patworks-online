@@ -8491,25 +8491,26 @@ export function permutationTest(...args) {
       // function: "custom").
       let evaluate;
       let warnings = [];
-      if (workflow instanceof Pipeline && workflow.steps.slice(0, -1).some(isOrthogonalStep)) {
-        // pls(), pcr() and mlr() pipelines with orthogonal filters: every fold refitted per shuffle (the filters learn from the shuffled responses), as for the wave-7 regressors.
-        ({ evaluate, warnings } = refitPermutationEvaluator(workflow, dataset, o, requested));
-      } else if (workflow instanceof Pipeline) {
+      const how = typeof workflow === "function" ? null : resolvePlan(isPipelineTemplate(workflow) ? workflow : null, "permutationTest", { got: describeWorkflow(workflow) });
+      if (how?.loop === "refit") {
+        // Every fold refitted per shuffle: the engine's loops do not take this model, or its filters, which learn from the shuffled responses.
+        ({ evaluate, warnings } = refitPermutationEvaluator(workflow, dataset, o, requested, how));
+      } else if (how) {
         const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
         // A scoring function names no metric: permutationTest's direction
         // must then be given (PATworks: an unnamed Scoring).
         const custom = typeof cv.scoring === "function";
         const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
-        requireFinite(dataset, { response: true });
+        checkInput(how, dataset);
         const plan = workflowFolds(dataset, cv);
         warnings = plan.warnings;
         const weights = rowWeights(cv.weights, n);
         const last = workflow.steps[workflow.steps.length - 1];
         const pre = workflow.steps.slice(0, -1);
         checkFlat(pre, dataset);
-        if (hasSelectorSteps(pre)) {
-          // Selector steps learn from the responses: each shuffle refits them
-          // on every training fold (the chain cross-validation).
+        if (how.loop === "engine-chain") {
+          // Steps may learn from the responses: each shuffle refits them on
+          // every training fold (the chain cross-validation).
           evaluate = async (y) => {
             let predicted;
             try {
@@ -8535,10 +8536,7 @@ export function permutationTest(...args) {
             return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
           };
         }
-      } else if (isRefitTemplate(workflow)) {
-        // Wave-7 regressors and ensembles: every fold refitted per shuffle (their section).
-        ({ evaluate, warnings } = refitPermutationEvaluator(workflow, dataset, o, requested));
-      } else if (typeof workflow === "function") {
+      } else {
         evaluate = async (y) => {
           const result = await workflow(new Dataset({ ...dataset, y }));
           let value = result;
@@ -8556,11 +8554,6 @@ export function permutationTest(...args) {
           }
           return [value, scoring];
         };
-      } else {
-        throw new PatworksError(
-          workflow instanceof ClassifierPipeline ? "UNSUPPORTED_PIPELINE" : "INVALID_OPTION",
-          `permutationTest needs a workflow: a regression pipeline template (ending with ${REGRESSION_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${describeWorkflow(workflow)}${workflow instanceof ClassifierPipeline ? " (it permutes the reference values; classification pipelines are not taken)" : ""}.`,
-        );
       }
 
       const y = Float64Array.from(dataset.y);
@@ -17536,11 +17529,6 @@ class RegressorPipeline {
   }
 }
 
-/** A template these regressors' refitting workflows take: a pipeline ending with one of them, or an ensemble. */
-// knnRegression() and cls()/pacls() pipelines too: their crossValidate refits them on every training fold as well (crossValidateNeighbors, crossValidateMixture).
-const isRefitTemplate = (template) =>
-  template instanceof RegressorPipeline || template instanceof EnsembleTemplate || template instanceof NeighborRegressionPipeline || template instanceof MixturePipeline;
-
 /** A fitted model of this section that predicts a dataset and was not disposed (for correctBias, nestedValidate). */
 const isRefitFitted = (model) =>
   ((model instanceof FittedRegressor || model instanceof FittedStandalone || model instanceof FittedNeighborRegression || model instanceof FittedMixturePipeline) && Boolean(model.model)) ||
@@ -17566,7 +17554,6 @@ function foldFailure(error, stage, k, dataset, plan) {
  * of `plan` (workflowFolds'). A failing fold is named in the error.
  */
 async function refitOutOfFold(template, dataset, plan) {
-  refuseFittedModelSteps(template, "a cross-validation");
   const values = new Float64Array(dataset.rows).fill(NaN);
   for (let k = 0; k < plan.numFolds; k++) {
     const train = [];
@@ -17628,11 +17615,11 @@ async function refitCrossValidate(template, dataset, options, how) {
  * cross-validated score with the options in `o.cv`, every fold refitted on
  * the shuffled responses (no preprocessing is shared between shuffles).
  */
-function refitPermutationEvaluator(workflow, dataset, o, requested) {
+function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
   const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
   const custom = typeof cv.scoring === "function";
   const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
-  requireFinite(dataset, { response: true });
+  checkInput(how, dataset, { response: true });
   const plan = workflowFolds(dataset, cv);
   const weights = rowWeights(cv.weights, dataset.rows);
   const evaluate = async (y) => {
