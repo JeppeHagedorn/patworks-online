@@ -1,7 +1,7 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
  "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
- "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null.",
+ "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null, infinities are text.",
  "regressionStatistics": [
   {
    "name": "knownOffsetAndSlopeForTwoResponses",
@@ -610,11 +610,6 @@
      "testCase.verifyTrue(all(isnan(r.Intervals.Lower)));"
     ]
    },
-   "heldAt": {
-    "commit": "987286c",
-    "matlab": "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(8,1));",
-    "until": "regressionStatistics has the RPD interval row"
-   },
    "observed": [
     [
      1
@@ -672,6 +667,7 @@
       0,
       0,
       0,
+      0,
       0
      ],
      "absTol": 0.0
@@ -680,6 +676,7 @@
      "table": "intervals",
      "column": "lower",
      "expected": [
+      null,
       null,
       null,
       null,
@@ -1847,6 +1844,652 @@
       0.5
      ],
      "absTol": 1e-15
+    }
+   ]
+  },
+  {
+   "name": "missingPairsUseSeparateMasksPerResponse",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "missingPairsUseSeparateMasksPerResponse",
+    "lines": [
+     278,
+     281,
+     282,
+     284,
+     285,
+     287,
+     288,
+     289,
+     290,
+     291,
+     292,
+     294,
+     295,
+     296
+    ],
+    "matlab": [
+     "unit = [1e-170 1e160 1e-12];",
+     "y(2,1) = NaN;",
+     "q(5,2) = NaN;",
+     "testCase.verifyEqual(s.N,[6;6;7]);",
+     "testCase.verifyEqual(s.MissingPairs,[1;1;0]);",
+     "rmse = [sqrt(7/6); sqrt(4/3); full.rmse];",
+     "mae = [5/6; 1; full.mae];",
+     "bias = [1/2; 1/3; full.bias];",
+     "sep = [sqrt(11/10); sqrt(22/15); full.sep];",
+     "syx = [sqrt(179/140); sqrt(295/161); full.syx];",
+     "intercept = [19/35; 54/161; full.intercept];",
+     "[rmse mae bias sep syx intercept],RelTol=1e-13);",
+     "testCase.verifyEqual(s.R2,[7/10; 113/161; full.r2],AbsTol=1e-13);",
+     "testCase.verifyEqual(s.Slope,[61/70; 163/161; full.slope],AbsTol=1e-13);"
+    ]
+   },
+   "observed": [
+    [
+     -2.9999999999999998e-170,
+     -3e+160,
+     -3e-12
+    ],
+    [
+     null,
+     -2e+160,
+     -2e-12
+    ],
+    [
+     -1e-170,
+     -1e+160,
+     -1e-12
+    ],
+    [
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     1e-170,
+     1e+160,
+     1e-12
+    ],
+    [
+     2e-170,
+     2e+160,
+     2e-12
+    ],
+    [
+     2.9999999999999998e-170,
+     3e+160,
+     3e-12
+    ]
+   ],
+   "predicted": [
+    [
+     -2e-170,
+     -2e+160,
+     -2e-12
+    ],
+    [
+     -2.9999999999999998e-170,
+     -3e+160,
+     -3e-12
+    ],
+    [
+     -1e-170,
+     -1e+160,
+     -1e-12
+    ],
+    [
+     2e-170,
+     2e+160,
+     2e-12
+    ],
+    [
+     1e-170,
+     null,
+     1e-12
+    ],
+    [
+     1e-170,
+     1e+160,
+     1e-12
+    ],
+    [
+     4e-170,
+     4e+160,
+     4e-12
+    ]
+   ],
+   "options": {},
+   "checks": [
+    {
+     "table": "summary",
+     "column": "n",
+     "expected": [
+      6,
+      6,
+      7
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "summary",
+     "column": "missingPairs",
+     "expected": [
+      1,
+      1,
+      0
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "summary",
+     "column": "rmse",
+     "expected": [
+      1.0801234497346435e-170,
+      1.1547005383792514e+160,
+      1.0690449676496976e-12
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    },
+    {
+     "table": "summary",
+     "column": "mae",
+     "expected": [
+      8.333333333333333e-171,
+      1e+160,
+      8.571428571428571e-13
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    },
+    {
+     "table": "summary",
+     "column": "bias",
+     "expected": [
+      5e-171,
+      3.3333333333333334e+159,
+      2.857142857142857e-13
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    },
+    {
+     "table": "summary",
+     "column": "sep",
+     "expected": [
+      1.0488088481701516e-170,
+      1.2110601416389966e+160,
+      1.1126972805283737e-12
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    },
+    {
+     "table": "summary",
+     "column": "syx",
+     "expected": [
+      1.1307393283031366e-170,
+      1.3536240750836115e+160,
+      1.218898800440088e-12
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    },
+    {
+     "table": "summary",
+     "column": "intercept",
+     "expected": [
+      5.428571428571428e-171,
+      3.3540372670807457e+159,
+      2.857142857142857e-13
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    },
+    {
+     "table": "summary",
+     "column": "r2",
+     "expected": [
+      0.7,
+      0.7018633540372671,
+      0.7142857142857143
+     ],
+     "absTol": 1e-13
+    },
+    {
+     "table": "summary",
+     "column": "slope",
+     "expected": [
+      0.8714285714285714,
+      1.0124223602484472,
+      1
+     ],
+     "absTol": 1e-13
+    }
+   ]
+  },
+  {
+   "name": "repeatabilityPoolsWithoutOverflow (multiplier 1)",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "repeatabilityPoolsWithoutOverflow",
+    "lines": [
+     302,
+     303,
+     304,
+     305,
+     307,
+     308
+    ],
+    "matlab": [
+     "y = [1;1;2;2];",
+     "p = [1.125;0.875;2.25;1.75];",
+     "id = [1;1;2;2];",
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(r.DegreesOfFreedom,2);",
+     "testCase.verifyEqual(r.PooledSD,s*sqrt(5/64),sprintf('multiplier %g',s),RelTol=1e-13);"
+    ]
+   },
+   "observed": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     2
+    ]
+   ],
+   "predicted": [
+    [
+     1.125
+    ],
+    [
+     0.875
+    ],
+    [
+     2.25
+    ],
+    [
+     1.75
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1",
+     "2",
+     "2"
+    ]
+   },
+   "checks": [
+    {
+     "table": "repeatability",
+     "column": "degreesOfFreedom",
+     "expected": [
+      2
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "pooledSd",
+     "expected": [
+      0.2795084971874737
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    }
+   ]
+  },
+  {
+   "name": "repeatabilityPoolsWithoutOverflow (multiplier 1e-170)",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "repeatabilityPoolsWithoutOverflow",
+    "lines": [
+     302,
+     303,
+     304,
+     305,
+     307,
+     308
+    ],
+    "matlab": [
+     "y = [1;1;2;2];",
+     "p = [1.125;0.875;2.25;1.75];",
+     "id = [1;1;2;2];",
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(r.DegreesOfFreedom,2);",
+     "testCase.verifyEqual(r.PooledSD,s*sqrt(5/64),sprintf('multiplier %g',s),RelTol=1e-13);"
+    ]
+   },
+   "observed": [
+    [
+     1e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     2e-170
+    ]
+   ],
+   "predicted": [
+    [
+     1.125e-170
+    ],
+    [
+     8.75e-171
+    ],
+    [
+     2.25e-170
+    ],
+    [
+     1.75e-170
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1",
+     "2",
+     "2"
+    ]
+   },
+   "checks": [
+    {
+     "table": "repeatability",
+     "column": "degreesOfFreedom",
+     "expected": [
+      2
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "pooledSd",
+     "expected": [
+      2.7950849718747373e-171
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    }
+   ]
+  },
+  {
+   "name": "repeatabilityPoolsWithoutOverflow (multiplier 1e+160)",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "repeatabilityPoolsWithoutOverflow",
+    "lines": [
+     302,
+     303,
+     304,
+     305,
+     307,
+     308
+    ],
+    "matlab": [
+     "y = [1;1;2;2];",
+     "p = [1.125;0.875;2.25;1.75];",
+     "id = [1;1;2;2];",
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(r.DegreesOfFreedom,2);",
+     "testCase.verifyEqual(r.PooledSD,s*sqrt(5/64),sprintf('multiplier %g',s),RelTol=1e-13);"
+    ]
+   },
+   "observed": [
+    [
+     1e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     2e+160
+    ]
+   ],
+   "predicted": [
+    [
+     1.125e+160
+    ],
+    [
+     8.75e+159
+    ],
+    [
+     2.25e+160
+    ],
+    [
+     1.75e+160
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1",
+     "2",
+     "2"
+    ]
+   },
+   "checks": [
+    {
+     "table": "repeatability",
+     "column": "degreesOfFreedom",
+     "expected": [
+      2
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "pooledSd",
+     "expected": [
+      2.7950849718747372e+159
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-13
+    }
+   ]
+  },
+  {
+   "name": "repeatabilityPoolsWithoutOverflow (offset 1e12)",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "repeatabilityPoolsWithoutOverflow",
+    "lines": [
+     314,
+     315,
+     316,
+     317,
+     321,
+     322,
+     323
+    ],
+    "matlab": [
+     "c = 1e12;",
+     "reference = c+[1;1;1;2;2;2];",
+     "scans = c+[1.13;0.91;1.02;2.27;1.71;2.05];",
+     "shifted = scans-c;",
+     "testCase.verifyEqual(r.DegreesOfFreedom,4);",
+     "testCase.verifyEqual(r.WithinSumSquares,ss,RelTol=1e-12);",
+     "testCase.verifyEqual(r.PooledSD,sqrt(ss/4),RelTol=1e-12);"
+    ]
+   },
+   "observed": [
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000002.0
+    ],
+    [
+     1000000000002.0
+    ],
+    [
+     1000000000002.0
+    ]
+   ],
+   "predicted": [
+    [
+     1000000000001.13
+    ],
+    [
+     1000000000000.91
+    ],
+    [
+     1000000000001.02
+    ],
+    [
+     1000000000002.27
+    ],
+    [
+     1000000000001.71
+    ],
+    [
+     1000000000002.05
+    ]
+   ],
+   "options": {
+    "specimenIds": [
+     "1",
+     "1",
+     "1",
+     "2",
+     "2",
+     "2"
+    ]
+   },
+   "checks": [
+    {
+     "table": "repeatability",
+     "column": "degreesOfFreedom",
+     "expected": [
+      4
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "repeatability",
+     "column": "withinSumSquares",
+     "expected": [
+      0.18343105912208557
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-12
+    },
+    {
+     "table": "repeatability",
+     "column": "pooledSd",
+     "expected": [
+      0.21414426161006836
+     ],
+     "absTol": 0.0,
+     "relTol": 1e-12
+    }
+   ]
+  },
+  {
+   "name": "missingPairsAreRemovedPerResponseBeforeComputingBothTerms",
+   "source": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "missingPairsAreRemovedPerResponseBeforeComputingBothTerms",
+    "lines": [
+     95,
+     96,
+     98,
+     99,
+     100
+    ],
+    "matlab": [
+     "y=[1 NaN;2 20;3 30;99 40];",
+     "p=[2 5;3 21;4 31;NaN 41];",
+     "testCase.verifyEqual(r.Summary.N,[3;3]);",
+     "testCase.verifyEqual(r.Summary.RPD,[1;10],AbsTol=1e-12);",
+     "testCase.verifyEqual(r.Summary.ReferenceSD,[1;10],AbsTol=1e-12);"
+    ]
+   },
+   "observed": [
+    [
+     1,
+     null
+    ],
+    [
+     2,
+     20
+    ],
+    [
+     3,
+     30
+    ],
+    [
+     99,
+     40
+    ]
+   ],
+   "predicted": [
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     21
+    ],
+    [
+     4,
+     31
+    ],
+    [
+     null,
+     41
+    ]
+   ],
+   "options": {},
+   "checks": [
+    {
+     "table": "summary",
+     "column": "n",
+     "expected": [
+      3,
+      3
+     ],
+     "absTol": 0.0
+    },
+    {
+     "table": "summary",
+     "column": "rpd",
+     "expected": [
+      1,
+      10
+     ],
+     "absTol": 1e-12
+    },
+    {
+     "table": "summary",
+     "column": "referenceSD",
+     "expected": [
+      1,
+      10
+     ],
+     "absTol": 1e-12
     }
    ]
   }
@@ -3430,6 +4073,6943 @@
    "error": "patworks:metrics:PredictionSize"
   }
  ],
+ "agreement": [
+  {
+   "name": "units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3.0
+    ],
+    [
+     -2.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2.0
+    ],
+    [
+     -3.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     1.0
+    ],
+    [
+     1.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.1428571428571428
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      0.8571428571428571
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      0.2857142857142857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      0.2857142857142857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1, equal weights",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3.0
+    ],
+    [
+     -2.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2.0
+    ],
+    [
+     -3.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     1.0
+    ],
+    [
+     1.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": [
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.1428571428571428
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      0.8571428571428571
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      0.2857142857142857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      0.2857142857142857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1, weighted",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exactWeighted",
+    "lines": [
+     61,
+     62,
+     99
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(9/5),'mse',(s^2)*(9/5),'mae',s*6/5, ...",
+     "'sep',s*sqrt(29/20),'r2',269/449,'slope',441/449,'syx',s*sqrt(867/449));",
+     "w = [2;1;0;3;1;1;2];"
+    ]
+   },
+   "truth": [
+    [
+     -3.0
+    ],
+    [
+     -2.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2.0
+    ],
+    [
+     -3.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     1.0
+    ],
+    [
+     1.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": [
+    2,
+    1,
+    0,
+    3,
+    1,
+    1,
+    2
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.3416407864998738
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.8
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      1.2
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.2041594578792296
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.5991091314031181
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9821826280623608
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      1.3895890341182346
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e-12",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3e-12
+    ],
+    [
+     -2e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     0.0
+    ],
+    [
+     1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     3e-12
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-12
+    ],
+    [
+     -3e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     4e-12
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.1428571428571427e-24
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      8.571428571428572e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      2.857142857142857e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      2.857142857142857e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e-12, equal weights",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3e-12
+    ],
+    [
+     -2e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     0.0
+    ],
+    [
+     1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     3e-12
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-12
+    ],
+    [
+     -3e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     4e-12
+    ]
+   ],
+   "weights": [
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.1428571428571427e-24
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      8.571428571428572e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      2.857142857142857e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      2.857142857142857e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e-12, weighted",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exactWeighted",
+    "lines": [
+     61,
+     62,
+     99
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(9/5),'mse',(s^2)*(9/5),'mae',s*6/5, ...",
+     "'sep',s*sqrt(29/20),'r2',269/449,'slope',441/449,'syx',s*sqrt(867/449));",
+     "w = [2;1;0;3;1;1;2];"
+    ]
+   },
+   "truth": [
+    [
+     -3e-12
+    ],
+    [
+     -2e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     0.0
+    ],
+    [
+     1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     3e-12
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-12
+    ],
+    [
+     -3e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     4e-12
+    ]
+   ],
+   "weights": [
+    2,
+    1,
+    0,
+    3,
+    1,
+    1,
+    2
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.3416407864998738e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.8e-24
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      1.2000000000000001e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.2041594578792296e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.5991091314031181
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9821826280623608
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      1.3895890341182346e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e+12",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3000000000000.0
+    ],
+    [
+     -2000000000000.0
+    ],
+    [
+     -1000000000000.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     2000000000000.0
+    ],
+    [
+     3000000000000.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2000000000000.0
+    ],
+    [
+     -3000000000000.0
+    ],
+    [
+     -1000000000000.0
+    ],
+    [
+     2000000000000.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     4000000000000.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1069044967649.6976
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.1428571428571428e+24
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      857142857142.8572
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      285714285714.2857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1112697280528.3738
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      285714285714.2857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1218898800440.0881
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e+12, equal weights",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3000000000000.0
+    ],
+    [
+     -2000000000000.0
+    ],
+    [
+     -1000000000000.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     2000000000000.0
+    ],
+    [
+     3000000000000.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2000000000000.0
+    ],
+    [
+     -3000000000000.0
+    ],
+    [
+     -1000000000000.0
+    ],
+    [
+     2000000000000.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     4000000000000.0
+    ]
+   ],
+   "weights": [
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1069044967649.6976
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.1428571428571428e+24
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      857142857142.8572
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      285714285714.2857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1112697280528.3738
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      285714285714.2857
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1218898800440.0881
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e+12, weighted",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exactWeighted",
+    "lines": [
+     61,
+     62,
+     99
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(9/5),'mse',(s^2)*(9/5),'mae',s*6/5, ...",
+     "'sep',s*sqrt(29/20),'r2',269/449,'slope',441/449,'syx',s*sqrt(867/449));",
+     "w = [2;1;0;3;1;1;2];"
+    ]
+   },
+   "truth": [
+    [
+     -3000000000000.0
+    ],
+    [
+     -2000000000000.0
+    ],
+    [
+     -1000000000000.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     2000000000000.0
+    ],
+    [
+     3000000000000.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2000000000000.0
+    ],
+    [
+     -3000000000000.0
+    ],
+    [
+     -1000000000000.0
+    ],
+    [
+     2000000000000.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     4000000000000.0
+    ]
+   ],
+   "weights": [
+    2,
+    1,
+    0,
+    3,
+    1,
+    1,
+    2
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1341640786499.8738
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      1.8e+24
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      1200000000000.0
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1204159457879.2297
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.5991091314031181
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9821826280623608
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      1389589034118.2346
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -2e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     0.0
+    ],
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-170
+    ],
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     4e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      0.0
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      8.57142857142857e-171
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      2.8571428571428573e-171
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      2.8571428571428573e-171
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e-170, equal weights",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -2e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     0.0
+    ],
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-170
+    ],
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     4e-170
+    ]
+   ],
+   "weights": [
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      0.0
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      8.57142857142857e-171
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      2.8571428571428573e-171
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      2.8571428571428573e-171
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e-170, weighted",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exactWeighted",
+    "lines": [
+     61,
+     62,
+     99
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(9/5),'mse',(s^2)*(9/5),'mae',s*6/5, ...",
+     "'sep',s*sqrt(29/20),'r2',269/449,'slope',441/449,'syx',s*sqrt(867/449));",
+     "w = [2;1;0;3;1;1;2];"
+    ]
+   },
+   "truth": [
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -2e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     0.0
+    ],
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-170
+    ],
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     4e-170
+    ]
+   ],
+   "weights": [
+    2,
+    1,
+    0,
+    3,
+    1,
+    1,
+    2
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.3416407864998739e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      0.0
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      1.2e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.2041594578792296e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.5991091314031181
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9821826280623608
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      1.3895890341182346e-170
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3e+160
+    ],
+    [
+     -2e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     0.0
+    ],
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     3e+160
+    ]
+   ],
+   "prediction": [
+    [
+     -2e+160
+    ],
+    [
+     -3e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     4e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496977e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      "Infinity"
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      8.571428571428571e+159
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      2.8571428571428573e+159
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      2.8571428571428573e+159
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e+160, equal weights",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exact",
+    "lines": [
+     37,
+     38,
+     72,
+     76,
+     91
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(8/7),'mse',(s^2)*(8/7),'mae',s*6/7,'bias',s*2/7, ...",
+     "'sep',s*sqrt(26/21),'r2',5/7,'slope',1,'intercept',s*2/7,'syx',s*sqrt(52/35));",
+     "testCase.verifyEqual(actual,expected,label,AbsTol=1e-13);",
+     "testCase.verifyEqual(actual,expected,label,RelTol=1e-13);",
+     "SampleWeights=3*ones(7,1)),want,name, ..."
+    ]
+   },
+   "truth": [
+    [
+     -3e+160
+    ],
+    [
+     -2e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     0.0
+    ],
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     3e+160
+    ]
+   ],
+   "prediction": [
+    [
+     -2e+160
+    ],
+    [
+     -3e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     4e+160
+    ]
+   ],
+   "weights": [
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496977e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      "Infinity"
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      8.571428571428571e+159
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "bias": {
+     "expected": [
+      2.8571428571428573e+159
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      2.8571428571428573e+159
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "units 1e+160, weighted",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "exactWeighted",
+    "lines": [
+     61,
+     62,
+     99
+    ],
+    "matlab": [
+     "v = struct('rmse',s*sqrt(9/5),'mse',(s^2)*(9/5),'mae',s*6/5, ...",
+     "'sep',s*sqrt(29/20),'r2',269/449,'slope',441/449,'syx',s*sqrt(867/449));",
+     "w = [2;1;0;3;1;1;2];"
+    ]
+   },
+   "truth": [
+    [
+     -3e+160
+    ],
+    [
+     -2e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     0.0
+    ],
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     3e+160
+    ]
+   ],
+   "prediction": [
+    [
+     -2e+160
+    ],
+    [
+     -3e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     4e+160
+    ]
+   ],
+   "weights": [
+    2,
+    1,
+    0,
+    3,
+    1,
+    1,
+    2
+   ],
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.3416407864998738e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mse": {
+     "expected": [
+      "Infinity"
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      1.1999999999999999e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.2041594578792296e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.5991091314031181
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9821826280623608
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      1.3895890341182347e+160
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "sentinel, common offset 1e+08",
+   "source": {
+    "file": "tests/NumericalSentinelTest.m",
+    "test": "agreementLineIgnoresACommonOffset",
+    "lines": [
+     110,
+     111,
+     115
+    ],
+    "matlab": [
+     "expected = norm(p-design*(design\\p))/sqrt(5);",
+     "for offset = [1e8 1e12 1e15]",
+     "sprintf('syx, offset %g',offset),AbsTol=1e-10);"
+    ]
+   },
+   "truth": [
+    [
+     99999997.0
+    ],
+    [
+     99999998.0
+    ],
+    [
+     99999999.0
+    ],
+    [
+     100000000.0
+    ],
+    [
+     100000001.0
+    ],
+    [
+     100000002.0
+    ],
+    [
+     100000003.0
+    ]
+   ],
+   "prediction": [
+    [
+     99999998.0
+    ],
+    [
+     99999997.0
+    ],
+    [
+     99999999.0
+    ],
+    [
+     100000002.0
+    ],
+    [
+     100000001.0
+    ],
+    [
+     100000001.0
+    ],
+    [
+     100000004.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      1.218898800440088
+     ],
+     "absTol": 1e-10,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "sentinel, common offset 1e+12",
+   "source": {
+    "file": "tests/NumericalSentinelTest.m",
+    "test": "agreementLineIgnoresACommonOffset",
+    "lines": [
+     110,
+     111,
+     115
+    ],
+    "matlab": [
+     "expected = norm(p-design*(design\\p))/sqrt(5);",
+     "for offset = [1e8 1e12 1e15]",
+     "sprintf('syx, offset %g',offset),AbsTol=1e-10);"
+    ]
+   },
+   "truth": [
+    [
+     999999999997.0
+    ],
+    [
+     999999999998.0
+    ],
+    [
+     999999999999.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000002.0
+    ],
+    [
+     1000000000003.0
+    ]
+   ],
+   "prediction": [
+    [
+     999999999998.0
+    ],
+    [
+     999999999997.0
+    ],
+    [
+     999999999999.0
+    ],
+    [
+     1000000000002.0
+    ],
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000004.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      1.218898800440088
+     ],
+     "absTol": 1e-10,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "sentinel, common offset 1e+15",
+   "source": {
+    "file": "tests/NumericalSentinelTest.m",
+    "test": "agreementLineIgnoresACommonOffset",
+    "lines": [
+     110,
+     111,
+     115
+    ],
+    "matlab": [
+     "expected = norm(p-design*(design\\p))/sqrt(5);",
+     "for offset = [1e8 1e12 1e15]",
+     "sprintf('syx, offset %g',offset),AbsTol=1e-10);"
+    ]
+   },
+   "truth": [
+    [
+     999999999999997.0
+    ],
+    [
+     999999999999998.0
+    ],
+    [
+     999999999999999.0
+    ],
+    [
+     1000000000000000.0
+    ],
+    [
+     1000000000000001.0
+    ],
+    [
+     1000000000000002.0
+    ],
+    [
+     1000000000000003.0
+    ]
+   ],
+   "prediction": [
+    [
+     999999999999998.0
+    ],
+    [
+     999999999999997.0
+    ],
+    [
+     999999999999999.0
+    ],
+    [
+     1000000000000002.0
+    ],
+    [
+     1000000000000001.0
+    ],
+    [
+     1000000000000001.0
+    ],
+    [
+     1000000000000004.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      1.218898800440088
+     ],
+     "absTol": 1e-10,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "sentinel, units 1e-170",
+   "source": {
+    "file": "tests/NumericalSentinelTest.m",
+    "test": "agreementStatisticsFollowTheUnits",
+    "lines": [
+     83,
+     84,
+     101,
+     103
+    ],
+    "matlab": [
+     "x = (-3:3)';",
+     "p = x+[1;-1;0;2;0;-1;1];",
+     "testCase.verifyEqual(actual,expected,AbsTol=1e-11);",
+     "testCase.verifyEqual(reported,expected,AbsTol=1e-11);"
+    ]
+   },
+   "truth": [
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -2e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     0.0
+    ],
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-170
+    ],
+    [
+     -2.9999999999999998e-170
+    ],
+    [
+     -1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     1e-170
+    ],
+    [
+     4e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976e-170
+     ],
+     "absTol": 9.999999999999999e-182,
+     "relTol": 0
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857142
+     ],
+     "absTol": 1e-11,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9999999999999998
+     ],
+     "absTol": 1e-11,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-170
+     ],
+     "absTol": 9.999999999999999e-182,
+     "relTol": 0
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e-170
+     ],
+     "absTol": 9.999999999999999e-182,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "sentinel, units 1e+160",
+   "source": {
+    "file": "tests/NumericalSentinelTest.m",
+    "test": "agreementStatisticsFollowTheUnits",
+    "lines": [
+     83,
+     84,
+     101,
+     103
+    ],
+    "matlab": [
+     "x = (-3:3)';",
+     "p = x+[1;-1;0;2;0;-1;1];",
+     "testCase.verifyEqual(actual,expected,AbsTol=1e-11);",
+     "testCase.verifyEqual(reported,expected,AbsTol=1e-11);"
+    ]
+   },
+   "truth": [
+    [
+     -3e+160
+    ],
+    [
+     -2e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     0.0
+    ],
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     3e+160
+    ]
+   ],
+   "prediction": [
+    [
+     -2e+160
+    ],
+    [
+     -3e+160
+    ],
+    [
+     -1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     1e+160
+    ],
+    [
+     4e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496977e+160
+     ],
+     "absTol": 9.999999999999999e+148,
+     "relTol": 0
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857142
+     ],
+     "absTol": 1e-11,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9999999999999998
+     ],
+     "absTol": 1e-11,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e+160
+     ],
+     "absTol": 9.999999999999999e+148,
+     "relTol": 0
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e+160
+     ],
+     "absTol": 9.999999999999999e+148,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "common offset 1e+12",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "commonOffsetDoesNotCancel",
+    "lines": [
+     147,
+     148,
+     149,
+     150,
+     151,
+     154,
+     157
+    ],
+    "matlab": [
+     "x = [-0.31;-0.17;-0.05;0.02;0.13;0.22;0.36];",
+     "e = [0.11;-0.07;0.03;0.19;-0.02;-0.13;0.08];",
+     "y = offset+x;",
+     "q = offset+(x+e);",
+     "want = MetricScaleStabilityTest.textbook(y-offset,q-offset);",
+     "sprintf('%s at offset %g',name,offset),AbsTol=1e-13);",
+     "sprintf('syx at offset %g',offset),RelTol=1e-12);"
+    ]
+   },
+   "truth": [
+    [
+     999999999999.69
+    ],
+    [
+     999999999999.83
+    ],
+    [
+     999999999999.95
+    ],
+    [
+     1000000000000.02
+    ],
+    [
+     1000000000000.13
+    ],
+    [
+     1000000000000.22
+    ],
+    [
+     1000000000000.36
+    ]
+   ],
+   "prediction": [
+    [
+     999999999999.8
+    ],
+    [
+     999999999999.76
+    ],
+    [
+     999999999999.98
+    ],
+    [
+     1000000000000.21
+    ],
+    [
+     1000000000000.11
+    ],
+    [
+     1000000000000.09
+    ],
+    [
+     1000000000000.44
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      0.755019756368949
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      0.9123740442706665
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      0.1184018859407793
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    }
+   }
+  },
+  {
+   "name": "common offset 1e+15",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "commonOffsetDoesNotCancel",
+    "lines": [
+     147,
+     148,
+     149,
+     150,
+     151,
+     154,
+     157
+    ],
+    "matlab": [
+     "x = [-0.31;-0.17;-0.05;0.02;0.13;0.22;0.36];",
+     "e = [0.11;-0.07;0.03;0.19;-0.02;-0.13;0.08];",
+     "y = offset+x;",
+     "q = offset+(x+e);",
+     "want = MetricScaleStabilityTest.textbook(y-offset,q-offset);",
+     "sprintf('%s at offset %g',name,offset),AbsTol=1e-13);",
+     "sprintf('syx at offset %g',offset),RelTol=1e-12);"
+    ]
+   },
+   "truth": [
+    [
+     999999999999999.8
+    ],
+    [
+     999999999999999.9
+    ],
+    [
+     1000000000000000.0
+    ],
+    [
+     1000000000000000.0
+    ],
+    [
+     1000000000000000.1
+    ],
+    [
+     1000000000000000.2
+    ],
+    [
+     1000000000000000.4
+    ]
+   ],
+   "prediction": [
+    [
+     999999999999999.8
+    ],
+    [
+     999999999999999.8
+    ],
+    [
+     1000000000000000.0
+    ],
+    [
+     1000000000000000.2
+    ],
+    [
+     1000000000000000.1
+    ],
+    [
+     1000000000000000.1
+    ],
+    [
+     1000000000000000.5
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      0.6048387096774194
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1.0887096774193548
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      0.14488941834511965
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    }
+   }
+  },
+  {
+   "name": "error offset 1e+12, gain 0.8",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "offsetErrorsKeepTheirSpread",
+    "lines": [
+     180,
+     181,
+     182,
+     183,
+     184,
+     185,
+     189,
+     191,
+     192,
+     194,
+     197
+    ],
+    "matlab": [
+     "x = [-0.31;-0.17;-0.05;0.02;0.13;0.22;0.36];",
+     "e = [0.11;-0.07;0.03;0.19;-0.02;-0.13;0.08];",
+     "q = offset+(gain*x+e);",
+     "errors = q-x;",
+     "want = std(errors-offset);",
+     "testCase.verifyEqual(patworks.metrics.sep(x,q),want,RelTol=1e-12);",
+     "expected = MetricScaleStabilityTest.textbook(x,q-offset);",
+     "interceptTol = 4*eps(offset);",
+     "testCase.verifyEqual(patworks.metrics.slope(x,q),expected.slope,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(x,q),expected.syx,RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,offset+expected.intercept,AbsTol=interceptTol);"
+    ]
+   },
+   "truth": [
+    [
+     -0.31
+    ],
+    [
+     -0.17
+    ],
+    [
+     -0.05
+    ],
+    [
+     0.02
+    ],
+    [
+     0.13
+    ],
+    [
+     0.22
+    ],
+    [
+     0.36
+    ]
+   ],
+   "prediction": [
+    [
+     999999999999.862
+    ],
+    [
+     999999999999.794
+    ],
+    [
+     999999999999.99
+    ],
+    [
+     1000000000000.206
+    ],
+    [
+     1000000000000.084
+    ],
+    [
+     1000000000000.046
+    ],
+    [
+     1000000000000.368
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      0.1267212423339645
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "slope": {
+     "expected": [
+      0.7125736249633944
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      0.11845433418506385
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      1000000000000.0297
+     ],
+     "absTol": 0.00048828125,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "error offset 1e+12, gain 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "offsetErrorsKeepTheirSpread",
+    "lines": [
+     180,
+     181,
+     182,
+     183,
+     184,
+     185,
+     189,
+     191,
+     192,
+     194,
+     197
+    ],
+    "matlab": [
+     "x = [-0.31;-0.17;-0.05;0.02;0.13;0.22;0.36];",
+     "e = [0.11;-0.07;0.03;0.19;-0.02;-0.13;0.08];",
+     "q = offset+(gain*x+e);",
+     "errors = q-x;",
+     "want = std(errors-offset);",
+     "testCase.verifyEqual(patworks.metrics.sep(x,q),want,RelTol=1e-12);",
+     "expected = MetricScaleStabilityTest.textbook(x,q-offset);",
+     "interceptTol = 4*eps(offset);",
+     "testCase.verifyEqual(patworks.metrics.slope(x,q),expected.slope,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(x,q),expected.syx,RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,offset+expected.intercept,AbsTol=interceptTol);"
+    ]
+   },
+   "truth": [
+    [
+     -0.31
+    ],
+    [
+     -0.17
+    ],
+    [
+     -0.05
+    ],
+    [
+     0.02
+    ],
+    [
+     0.13
+    ],
+    [
+     0.22
+    ],
+    [
+     0.36
+    ]
+   ],
+   "prediction": [
+    [
+     999999999999.8
+    ],
+    [
+     999999999999.76
+    ],
+    [
+     999999999999.98
+    ],
+    [
+     1000000000000.21
+    ],
+    [
+     1000000000000.11
+    ],
+    [
+     1000000000000.09
+    ],
+    [
+     1000000000000.44
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      0.10994699992047031
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "slope": {
+     "expected": [
+      0.9124128898858463
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      0.11841421329844581
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      1000000000000.0297
+     ],
+     "absTol": 0.00048828125,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "error offset 1e+15, gain 0.8",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "offsetErrorsKeepTheirSpread",
+    "lines": [
+     180,
+     181,
+     182,
+     183,
+     184,
+     185,
+     189,
+     191,
+     192,
+     194,
+     197
+    ],
+    "matlab": [
+     "x = [-0.31;-0.17;-0.05;0.02;0.13;0.22;0.36];",
+     "e = [0.11;-0.07;0.03;0.19;-0.02;-0.13;0.08];",
+     "q = offset+(gain*x+e);",
+     "errors = q-x;",
+     "want = std(errors-offset);",
+     "testCase.verifyEqual(patworks.metrics.sep(x,q),want,RelTol=1e-12);",
+     "expected = MetricScaleStabilityTest.textbook(x,q-offset);",
+     "interceptTol = 4*eps(offset);",
+     "testCase.verifyEqual(patworks.metrics.slope(x,q),expected.slope,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(x,q),expected.syx,RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,offset+expected.intercept,AbsTol=interceptTol);"
+    ]
+   },
+   "truth": [
+    [
+     -0.31
+    ],
+    [
+     -0.17
+    ],
+    [
+     -0.05
+    ],
+    [
+     0.02
+    ],
+    [
+     0.13
+    ],
+    [
+     0.22
+    ],
+    [
+     0.36
+    ]
+   ],
+   "prediction": [
+    [
+     999999999999999.9
+    ],
+    [
+     999999999999999.8
+    ],
+    [
+     1000000000000000.0
+    ],
+    [
+     1000000000000000.2
+    ],
+    [
+     1000000000000000.1
+    ],
+    [
+     1000000000000000.0
+    ],
+    [
+     1000000000000000.4
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      0.1613743060919757
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "slope": {
+     "expected": [
+      0.7152189583708775
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      0.15138313772735074
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      1000000000000000.0
+     ],
+     "absTol": 0.5,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "error offset 1e+15, gain 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "offsetErrorsKeepTheirSpread",
+    "lines": [
+     180,
+     181,
+     182,
+     183,
+     184,
+     185,
+     189,
+     191,
+     192,
+     194,
+     197
+    ],
+    "matlab": [
+     "x = [-0.31;-0.17;-0.05;0.02;0.13;0.22;0.36];",
+     "e = [0.11;-0.07;0.03;0.19;-0.02;-0.13;0.08];",
+     "q = offset+(gain*x+e);",
+     "errors = q-x;",
+     "want = std(errors-offset);",
+     "testCase.verifyEqual(patworks.metrics.sep(x,q),want,RelTol=1e-12);",
+     "expected = MetricScaleStabilityTest.textbook(x,q-offset);",
+     "interceptTol = 4*eps(offset);",
+     "testCase.verifyEqual(patworks.metrics.slope(x,q),expected.slope,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(x,q),expected.syx,RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,offset+expected.intercept,AbsTol=interceptTol);"
+    ]
+   },
+   "truth": [
+    [
+     -0.31
+    ],
+    [
+     -0.17
+    ],
+    [
+     -0.05
+    ],
+    [
+     0.02
+    ],
+    [
+     0.13
+    ],
+    [
+     0.22
+    ],
+    [
+     0.36
+    ]
+   ],
+   "prediction": [
+    [
+     999999999999999.8
+    ],
+    [
+     999999999999999.8
+    ],
+    [
+     1000000000000000.0
+    ],
+    [
+     1000000000000000.2
+    ],
+    [
+     1000000000000000.1
+    ],
+    [
+     1000000000000000.1
+    ],
+    [
+     1000000000000000.5
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      0.1336306209562122
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "slope": {
+     "expected": [
+      1.054807172463507
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      0.12668100629644688
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      1000000000000000.0
+     ],
+     "absTol": 0.5,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "shrunk 1e-09, shift 0",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "shrunkPredictionsKeepTheirSlope",
+    "lines": [
+     210,
+     211,
+     212,
+     213,
+     216,
+     217
+    ],
+    "matlab": [
+     "y = x+shift;",
+     "q = shrink*p;",
+     "testCase.verifyEqual(patworks.metrics.slope(y,q),shrink,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(y,q),shrink*sqrt(52/35),RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,shrink*2/7-shrink*shift,RelTol=1e-10);",
+     "testCase.verifyEqual(patworks.metrics.r2(y,q),1-(sum((q-y).^2))/28,RelTol=1e-12);"
+    ]
+   },
+   "truth": [
+    [
+     -3.0
+    ],
+    [
+     -2.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-09
+    ],
+    [
+     -3.0000000000000004e-09
+    ],
+    [
+     -1e-09
+    ],
+    [
+     2e-09
+    ],
+    [
+     1e-09
+    ],
+    [
+     1e-09
+    ],
+    [
+     4e-09
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "slope": {
+     "expected": [
+      1e-09
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-09
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      2.857142857142857e-10
+     ],
+     "absTol": 0,
+     "relTol": 1e-10
+    },
+    "r2": {
+     "expected": [
+      2.0000000544584395e-09
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    }
+   }
+  },
+  {
+   "name": "shrunk 1e-09, shift 1e+12",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "shrunkPredictionsKeepTheirSlope",
+    "lines": [
+     210,
+     211,
+     212,
+     213,
+     216,
+     217
+    ],
+    "matlab": [
+     "y = x+shift;",
+     "q = shrink*p;",
+     "testCase.verifyEqual(patworks.metrics.slope(y,q),shrink,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(y,q),shrink*sqrt(52/35),RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,shrink*2/7-shrink*shift,RelTol=1e-10);",
+     "testCase.verifyEqual(patworks.metrics.r2(y,q),1-(sum((q-y).^2))/28,RelTol=1e-12);"
+    ]
+   },
+   "truth": [
+    [
+     999999999997.0
+    ],
+    [
+     999999999998.0
+    ],
+    [
+     999999999999.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000002.0
+    ],
+    [
+     1000000000003.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-09
+    ],
+    [
+     -3.0000000000000004e-09
+    ],
+    [
+     -1e-09
+    ],
+    [
+     2e-09
+    ],
+    [
+     1e-09
+    ],
+    [
+     1e-09
+    ],
+    [
+     4e-09
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "slope": {
+     "expected": [
+      1e-09
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-09
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      -999.9999999997144
+     ],
+     "absTol": 0,
+     "relTol": 1e-10
+    },
+    "r2": {
+     "expected": [
+      -2.5000000000000003e+23
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    }
+   }
+  },
+  {
+   "name": "shrunk 1e-12, shift 0",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "shrunkPredictionsKeepTheirSlope",
+    "lines": [
+     210,
+     211,
+     212,
+     213,
+     216,
+     217
+    ],
+    "matlab": [
+     "y = x+shift;",
+     "q = shrink*p;",
+     "testCase.verifyEqual(patworks.metrics.slope(y,q),shrink,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(y,q),shrink*sqrt(52/35),RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,shrink*2/7-shrink*shift,RelTol=1e-10);",
+     "testCase.verifyEqual(patworks.metrics.r2(y,q),1-(sum((q-y).^2))/28,RelTol=1e-12);"
+    ]
+   },
+   "truth": [
+    [
+     -3.0
+    ],
+    [
+     -2.0
+    ],
+    [
+     -1.0
+    ],
+    [
+     0.0
+    ],
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-12
+    ],
+    [
+     -3e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     4e-12
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "slope": {
+     "expected": [
+      1e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      2.857142857142857e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-10
+    },
+    "r2": {
+     "expected": [
+      2.0000667788622195e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    }
+   }
+  },
+  {
+   "name": "shrunk 1e-12, shift 1e+12",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "shrunkPredictionsKeepTheirSlope",
+    "lines": [
+     210,
+     211,
+     212,
+     213,
+     216,
+     217
+    ],
+    "matlab": [
+     "y = x+shift;",
+     "q = shrink*p;",
+     "testCase.verifyEqual(patworks.metrics.slope(y,q),shrink,RelTol=1e-12);",
+     "testCase.verifyEqual(patworks.metrics.syx(y,q),shrink*sqrt(52/35),RelTol=1e-12);",
+     "testCase.verifyEqual(s.Intercept,shrink*2/7-shrink*shift,RelTol=1e-10);",
+     "testCase.verifyEqual(patworks.metrics.r2(y,q),1-(sum((q-y).^2))/28,RelTol=1e-12);"
+    ]
+   },
+   "truth": [
+    [
+     999999999997.0
+    ],
+    [
+     999999999998.0
+    ],
+    [
+     999999999999.0
+    ],
+    [
+     1000000000000.0
+    ],
+    [
+     1000000000001.0
+    ],
+    [
+     1000000000002.0
+    ],
+    [
+     1000000000003.0
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-12
+    ],
+    [
+     -3e-12
+    ],
+    [
+     -1e-12
+    ],
+    [
+     2e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     1e-12
+    ],
+    [
+     4e-12
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "slope": {
+     "expected": [
+      1e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    },
+    "intercept": {
+     "expected": [
+      -0.9999999999997143
+     ],
+     "absTol": 0,
+     "relTol": 1e-10
+    },
+    "r2": {
+     "expected": [
+      -2.5000000000000003e+23
+     ],
+     "absTol": 0,
+     "relTol": 1e-12
+    }
+   }
+  },
+  {
+   "name": "nEff between 1 and 2",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "standardDeviationsAreNeverComplex",
+    "lines": [
+     226,
+     227,
+     228,
+     240,
+     242,
+     244,
+     245,
+     246
+    ],
+    "matlab": [
+     "y = [1;2;4];",
+     "p = [1.5;1;5];",
+     "w = [10;1;1];",
+     "testCase.verifyTrue(isreal(m.LineSD) && isnan(m.LineSD));",
+     "sd = sqrt(sum(wn.*(err-sum(wn.*err)).^2)*nEff/(nEff-1));",
+     "testCase.verifyEqual(m.ErrorSD,sd,RelTol=1e-13);",
+     "SampleWeights=[100;1;1]);",
+     "testCase.verifyTrue(isreal(value) && isnan(value));"
+    ]
+   },
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "prediction": [
+    [
+     1.5
+    ],
+    [
+     1.0
+    ],
+    [
+     5.0
+    ]
+   ],
+   "weights": [
+    10,
+    1,
+    1
+   ],
+   "checks": {
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      0.8309489698388167
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    }
+   }
+  },
+  {
+   "name": "nEff just above 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "standardDeviationsAreNeverComplex",
+    "lines": [
+     226,
+     227,
+     228,
+     240,
+     242,
+     244,
+     245,
+     246
+    ],
+    "matlab": [
+     "y = [1;2;4];",
+     "p = [1.5;1;5];",
+     "w = [10;1;1];",
+     "testCase.verifyTrue(isreal(m.LineSD) && isnan(m.LineSD));",
+     "sd = sqrt(sum(wn.*(err-sum(wn.*err)).^2)*nEff/(nEff-1));",
+     "testCase.verifyEqual(m.ErrorSD,sd,RelTol=1e-13);",
+     "SampleWeights=[100;1;1]);",
+     "testCase.verifyTrue(isreal(value) && isnan(value));"
+    ]
+   },
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "prediction": [
+    [
+     1.5
+    ],
+    [
+     1.0
+    ],
+    [
+     5.0
+    ]
+   ],
+   "weights": [
+    100,
+    1,
+    1
+   ],
+   "checks": {
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "responses of different scales",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "responsesOfDifferentScalesKeepTheirOwnExponent",
+    "lines": [
+     252,
+     253,
+     254,
+     259,
+     263
+    ],
+    "matlab": [
+     "scales = [1e-170 1e160 1 1e-12];",
+     "y = [x*scales(1), x*scales(2), x+1e15, x*scales(4)];",
+     "q = [p*scales(1), p*scales(2), p+1e15, p*scales(4)];",
+     "testCase.verifyEqual(d.PerOutput./unit,repmat(want.(name),1,4),char(name),RelTol=1e-13);",
+     "testCase.verifyEqual(d.PerOutput,repmat(want.(name),1,4),char(name),AbsTol=1e-13);"
+    ]
+   },
+   "truth": [
+    [
+     -2.9999999999999998e-170,
+     -3e+160,
+     999999999999997.0,
+     -3e-12
+    ],
+    [
+     -2e-170,
+     -2e+160,
+     999999999999998.0,
+     -2e-12
+    ],
+    [
+     -1e-170,
+     -1e+160,
+     999999999999999.0,
+     -1e-12
+    ],
+    [
+     0.0,
+     0.0,
+     1000000000000000.0,
+     0.0
+    ],
+    [
+     1e-170,
+     1e+160,
+     1000000000000001.0,
+     1e-12
+    ],
+    [
+     2e-170,
+     2e+160,
+     1000000000000002.0,
+     2e-12
+    ],
+    [
+     2.9999999999999998e-170,
+     3e+160,
+     1000000000000003.0,
+     3e-12
+    ]
+   ],
+   "prediction": [
+    [
+     -2e-170,
+     -2e+160,
+     999999999999998.0,
+     -2e-12
+    ],
+    [
+     -2.9999999999999998e-170,
+     -3e+160,
+     999999999999997.0,
+     -3e-12
+    ],
+    [
+     -1e-170,
+     -1e+160,
+     999999999999999.0,
+     -1e-12
+    ],
+    [
+     2e-170,
+     2e+160,
+     1000000000000002.0,
+     2e-12
+    ],
+    [
+     1e-170,
+     1e+160,
+     1000000000000001.0,
+     1e-12
+    ],
+    [
+     1e-170,
+     1e+160,
+     1000000000000001.0,
+     1e-12
+    ],
+    [
+     4e-170,
+     4e+160,
+     1000000000000004.0,
+     4e-12
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "rmse": {
+     "expected": [
+      1.0690449676496976e-170,
+      1.0690449676496977e+160,
+      1.0690449676496976,
+      1.0690449676496976e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "mae": {
+     "expected": [
+      8.57142857142857e-171,
+      8.571428571428571e+159,
+      0.8571428571428571,
+      8.571428571428571e-13
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "sep": {
+     "expected": [
+      1.1126972805283737e-170,
+      1.1126972805283737e+160,
+      1.1126972805283737,
+      1.1126972805283737e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "syx": {
+     "expected": [
+      1.218898800440088e-170,
+      1.218898800440088e+160,
+      1.218898800440088,
+      1.218898800440088e-12
+     ],
+     "absTol": 0,
+     "relTol": 1e-13
+    },
+    "r2": {
+     "expected": [
+      0.7142857142857143,
+      0.7142857142857143,
+      0.7142857142857143,
+      0.7142857142857143
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      1,
+      1,
+      1,
+      1
+     ],
+     "absTol": 1e-13,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant exact, units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5.0
+    ],
+    [
+     5.0
+    ],
+    [
+     5.0
+    ]
+   ],
+   "prediction": [
+    [
+     5.0
+    ],
+    [
+     5.0
+    ],
+    [
+     5.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      1
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant, units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5.0
+    ],
+    [
+     5.0
+    ],
+    [
+     5.0
+    ]
+   ],
+   "prediction": [
+    [
+     4.0
+    ],
+    [
+     5.0
+    ],
+    [
+     6.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      0
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant report, units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5.0
+    ],
+    [
+     5.0
+    ],
+    [
+     5.0
+    ]
+   ],
+   "prediction": [
+    [
+     4.0
+    ],
+    [
+     5.0
+    ],
+    [
+     6.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "bias": {
+     "expected": [
+      0
+     ],
+     "absTol": 1e-14,
+     "relTol": 0
+    }
+   },
+   "reportOnly": true
+  },
+  {
+   "name": "n = 2, units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ]
+   ],
+   "prediction": [
+    [
+     1.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "n = 1, units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "pure offset, units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      0
+     ],
+     "absTol": 1e-14,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "exact line, units 1",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     3.0
+    ],
+    [
+     5.0
+    ],
+    [
+     7.0
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      0
+     ],
+     "absTol": 1e-14,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      2
+     ],
+     "absTol": 1e-15,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant exact, units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ]
+   ],
+   "prediction": [
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      1
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant, units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ]
+   ],
+   "prediction": [
+    [
+     4e-170
+    ],
+    [
+     5e-170
+    ],
+    [
+     5.9999999999999995e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      0
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant report, units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ],
+    [
+     5e-170
+    ]
+   ],
+   "prediction": [
+    [
+     4e-170
+    ],
+    [
+     5e-170
+    ],
+    [
+     5.9999999999999995e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "bias": {
+     "expected": [
+      0
+     ],
+     "absTol": 9.999999999999999e-185,
+     "relTol": 0
+    }
+   },
+   "reportOnly": true
+  },
+  {
+   "name": "n = 2, units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ]
+   ],
+   "prediction": [
+    [
+     1e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "n = 1, units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e-170
+    ]
+   ],
+   "prediction": [
+    [
+     2e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "pure offset, units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ]
+   ],
+   "prediction": [
+    [
+     2e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ],
+    [
+     4e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      0
+     ],
+     "absTol": 9.999999999999999e-185,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "exact line, units 1e-170",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e-170
+    ],
+    [
+     2e-170
+    ],
+    [
+     2.9999999999999998e-170
+    ]
+   ],
+   "prediction": [
+    [
+     2.9999999999999998e-170
+    ],
+    [
+     5e-170
+    ],
+    [
+     7e-170
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      0
+     ],
+     "absTol": 9.999999999999999e-185,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      2
+     ],
+     "absTol": 1e-15,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant exact, units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ]
+   ],
+   "prediction": [
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      1
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant, units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ]
+   ],
+   "prediction": [
+    [
+     4e+160
+    ],
+    [
+     5e+160
+    ],
+    [
+     6e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      0
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "constant report, units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ],
+    [
+     5e+160
+    ]
+   ],
+   "prediction": [
+    [
+     4e+160
+    ],
+    [
+     5e+160
+    ],
+    [
+     6e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "r2": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "intercept": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    },
+    "bias": {
+     "expected": [
+      0
+     ],
+     "absTol": 1e+146,
+     "relTol": 0
+    }
+   },
+   "reportOnly": true
+  },
+  {
+   "name": "n = 2, units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ]
+   ],
+   "prediction": [
+    [
+     1e+160
+    ],
+    [
+     3e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "n = 1, units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e+160
+    ]
+   ],
+   "prediction": [
+    [
+     2e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      null
+     ],
+     "absTol": 0,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "pure offset, units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     3e+160
+    ]
+   ],
+   "prediction": [
+    [
+     2e+160
+    ],
+    [
+     3e+160
+    ],
+    [
+     4e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "sep": {
+     "expected": [
+      0
+     ],
+     "absTol": 1e+146,
+     "relTol": 0
+    }
+   }
+  },
+  {
+   "name": "exact line, units 1e+160",
+   "source": {
+    "file": "tests/MetricScaleStabilityTest.m",
+    "test": "conventionsSurviveTheRescale",
+    "lines": [
+     396,
+     397,
+     398,
+     399,
+     400,
+     401,
+     402,
+     403,
+     404,
+     406,
+     407
+    ],
+    "matlab": [
+     "for s = [1 1e-170 1e160]",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[5;5;5]),1);",
+     "testCase.verifyEqual(patworks.metrics.r2(s*[5;5;5],s*[4;5;6]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.slope(s*[5;5;5],s*[4;5;6])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.syx(s*[1;2],s*[1;3])));",
+     "testCase.verifyTrue(isnan(patworks.metrics.sep(s,2*s)));",
+     "testCase.verifyEqual(patworks.metrics.sep(s*[1;2;3],s*[2;3;4]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.syx(s*[1;2;3],s*[3;5;7]),0,AbsTol=1e-14*s);",
+     "testCase.verifyEqual(patworks.metrics.slope(s*[1;2;3],s*[3;5;7]),2,AbsTol=1e-15);",
+     "testCase.verifyTrue(isnan(t.R2) && isnan(t.Slope) && isnan(t.Intercept) && isnan(t.Syx));",
+     "testCase.verifyEqual(t.Bias,0,AbsTol=1e-14*s);"
+    ]
+   },
+   "truth": [
+    [
+     1e+160
+    ],
+    [
+     2e+160
+    ],
+    [
+     3e+160
+    ]
+   ],
+   "prediction": [
+    [
+     3e+160
+    ],
+    [
+     5e+160
+    ],
+    [
+     7e+160
+    ]
+   ],
+   "weights": null,
+   "checks": {
+    "syx": {
+     "expected": [
+      0
+     ],
+     "absTol": 1e+146,
+     "relTol": 0
+    },
+    "slope": {
+     "expected": [
+      2
+     ],
+     "absTol": 1e-15,
+     "relTol": 0
+    }
+   }
+  }
+ ],
+ "rpd": [
+  {
+   "name": "std over rmse",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "ordinaryDataEqualsStdOverRmse",
+    "lines": [
+     17,
+     18,
+     19,
+     21,
+     25
+    ],
+    "matlab": [
+     "i = (1:40)';",
+     "y = 3+sin(i/3)+0.1*i;",
+     "p = y+0.05*cos(7*i)+0.01;",
+     "testCase.verifyEqual(value,std(y)/sqrt(mean((p-y).^2)),RelTol=1e-15);",
+     "std(y)/std(p-y),RelTol=1e-15);"
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     3.4271946967961524
+    ],
+    [
+     3.818369803069737
+    ],
+    [
+     4.1414709848078965
+    ],
+    [
+     4.371937901363313
+    ],
+    [
+     4.495407957751765
+    ],
+    [
+     4.5092974268256825
+    ],
+    [
+     4.4230858817383245
+    ],
+    [
+     4.257272626635812
+    ],
+    [
+     4.041120008059868
+    ],
+    [
+     3.8094320371245147
+    ],
+    [
+     3.598722951411655
+    ],
+    [
+     3.4431975046920718
+    ],
+    [
+     3.3709854987292385
+    ],
+    [
+     3.4010450829020717
+    ],
+    [
+     3.5410757253368614
+    ],
+    [
+     3.78667060843242
+    ],
+    [
+     4.121801758255691
+    ],
+    [
+     4.520584501801074
+    ],
+    [
+     4.950127009882173
+    ],
+    [
+     5.37415123057122
+    ],
+    [
+     5.75698659871879
+    ],
+    [
+     6.067496869618806
+    ],
+    [
+     6.282507786986374
+    ],
+    [
+     6.389358246623383
+    ],
+    [
+     6.387294108094695
+    ],
+    [
+     6.287551215113062
+    ],
+    [
+     6.112118485241757
+    ],
+    [
+     5.89131723555475
+    ],
+    [
+     5.660463226869684
+    ],
+    [
+     5.4559788891106304
+    ],
+    [
+     5.311383717776776
+    ],
+    [
+     5.253604243161892
+    ],
+    [
+     5.300009793449297
+    ],
+    [
+     5.456500372984515
+    ],
+    [
+     5.71685715376341
+    ],
+    [
+     6.063427081999565
+    ],
+    [
+     6.4690662340988325
+    ],
+    [
+     6.900127985546574
+    ],
+    [
+     7.320167036826641
+    ],
+    [
+     7.693951534577057
+    ]
+   ],
+   "prediction": [
+    [
+     3.4748898095133174
+    ],
+    [
+     3.8352066639801285
+    ],
+    [
+     4.124084521796683
+    ],
+    [
+     4.333807608047635
+    ],
+    [
+     4.460223347497189
+    ],
+    [
+     4.499298161076265
+    ],
+    [
+     4.448115508925506
+    ],
+    [
+     4.3099336320219415
+    ],
+    [
+     4.100414837138995
+    ],
+    [
+     3.8510979972788295
+    ],
+    [
+     3.6071741998250944
+    ],
+    [
+     3.4191963299127046
+    ],
+    [
+     3.331267125682828
+    ],
+    [
+     3.3700806706374986
+    ],
+    [
+     3.539027772875051
+    ],
+    [
+     3.819469063654634
+    ],
+    [
+     4.178225324292645
+    ],
+    [
+     4.577783708758689
+    ],
+    [
+     4.984870620902344
+    ],
+    [
+     5.374260551871006
+    ],
+    [
+     5.727329777760465
+    ],
+    [
+     6.02759281487788
+    ],
+    [
+     6.256919049204587
+    ],
+    [
+     6.395601442078465
+    ],
+    [
+     6.4272183190454
+    ],
+    [
+     6.346427879848342
+    ],
+    [
+     6.165890729748471
+    ],
+    [
+     5.918440558442025
+    ],
+    [
+     5.6525096058161015
+    ],
+    [
+     5.421785015451512
+    ],
+    [
+     5.272701616870813
+    ],
+    [
+     5.234395025582663
+    ],
+    [
+     5.31465010439409
+    ],
+    [
+     5.502706272328012
+    ],
+    [
+     5.776808261089793
+    ],
+    [
+     6.112537687496679
+    ],
+    [
+     6.4880862740784595
+    ],
+    [
+     6.884617836999276
+    ],
+    [
+     7.282682679850132
+    ],
+    [
+     7.657864555583091
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 32.63203309656956,
+    "referenceSD": [
+     1.1860994567510983
+    ],
+    "predictionError": [
+     0.036347703290230696
+    ]
+   },
+   "absTol": 0,
+   "relTol": 1e-15
+  },
+  {
+   "name": "std over sep",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "ordinaryDataEqualsStdOverRmse",
+    "lines": [
+     17,
+     18,
+     19,
+     21,
+     25
+    ],
+    "matlab": [
+     "i = (1:40)';",
+     "y = 3+sin(i/3)+0.1*i;",
+     "p = y+0.05*cos(7*i)+0.01;",
+     "testCase.verifyEqual(value,std(y)/sqrt(mean((p-y).^2)),RelTol=1e-15);",
+     "std(y)/std(p-y),RelTol=1e-15);"
+    ]
+   },
+   "metric": "rpdsep",
+   "truth": [
+    [
+     3.4271946967961524
+    ],
+    [
+     3.818369803069737
+    ],
+    [
+     4.1414709848078965
+    ],
+    [
+     4.371937901363313
+    ],
+    [
+     4.495407957751765
+    ],
+    [
+     4.5092974268256825
+    ],
+    [
+     4.4230858817383245
+    ],
+    [
+     4.257272626635812
+    ],
+    [
+     4.041120008059868
+    ],
+    [
+     3.8094320371245147
+    ],
+    [
+     3.598722951411655
+    ],
+    [
+     3.4431975046920718
+    ],
+    [
+     3.3709854987292385
+    ],
+    [
+     3.4010450829020717
+    ],
+    [
+     3.5410757253368614
+    ],
+    [
+     3.78667060843242
+    ],
+    [
+     4.121801758255691
+    ],
+    [
+     4.520584501801074
+    ],
+    [
+     4.950127009882173
+    ],
+    [
+     5.37415123057122
+    ],
+    [
+     5.75698659871879
+    ],
+    [
+     6.067496869618806
+    ],
+    [
+     6.282507786986374
+    ],
+    [
+     6.389358246623383
+    ],
+    [
+     6.387294108094695
+    ],
+    [
+     6.287551215113062
+    ],
+    [
+     6.112118485241757
+    ],
+    [
+     5.89131723555475
+    ],
+    [
+     5.660463226869684
+    ],
+    [
+     5.4559788891106304
+    ],
+    [
+     5.311383717776776
+    ],
+    [
+     5.253604243161892
+    ],
+    [
+     5.300009793449297
+    ],
+    [
+     5.456500372984515
+    ],
+    [
+     5.71685715376341
+    ],
+    [
+     6.063427081999565
+    ],
+    [
+     6.4690662340988325
+    ],
+    [
+     6.900127985546574
+    ],
+    [
+     7.320167036826641
+    ],
+    [
+     7.693951534577057
+    ]
+   ],
+   "prediction": [
+    [
+     3.4748898095133174
+    ],
+    [
+     3.8352066639801285
+    ],
+    [
+     4.124084521796683
+    ],
+    [
+     4.333807608047635
+    ],
+    [
+     4.460223347497189
+    ],
+    [
+     4.499298161076265
+    ],
+    [
+     4.448115508925506
+    ],
+    [
+     4.3099336320219415
+    ],
+    [
+     4.100414837138995
+    ],
+    [
+     3.8510979972788295
+    ],
+    [
+     3.6071741998250944
+    ],
+    [
+     3.4191963299127046
+    ],
+    [
+     3.331267125682828
+    ],
+    [
+     3.3700806706374986
+    ],
+    [
+     3.539027772875051
+    ],
+    [
+     3.819469063654634
+    ],
+    [
+     4.178225324292645
+    ],
+    [
+     4.577783708758689
+    ],
+    [
+     4.984870620902344
+    ],
+    [
+     5.374260551871006
+    ],
+    [
+     5.727329777760465
+    ],
+    [
+     6.02759281487788
+    ],
+    [
+     6.256919049204587
+    ],
+    [
+     6.395601442078465
+    ],
+    [
+     6.4272183190454
+    ],
+    [
+     6.346427879848342
+    ],
+    [
+     6.165890729748471
+    ],
+    [
+     5.918440558442025
+    ],
+    [
+     5.6525096058161015
+    ],
+    [
+     5.421785015451512
+    ],
+    [
+     5.272701616870813
+    ],
+    [
+     5.234395025582663
+    ],
+    [
+     5.31465010439409
+    ],
+    [
+     5.502706272328012
+    ],
+    [
+     5.776808261089793
+    ],
+    [
+     6.112537687496679
+    ],
+    [
+     6.4880862740784595
+    ],
+    [
+     6.884617836999276
+    ],
+    [
+     7.282682679850132
+    ],
+    [
+     7.657864555583091
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 33.063815172603036
+   },
+   "absTol": 0,
+   "relTol": 1e-15
+  },
+  {
+   "name": "offset 2^30",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "largeCommonOffsetDoesNotCancel",
+    "lines": [
+     50,
+     51,
+     53,
+     54
+    ],
+    "matlab": [
+     "y = round(1024*sin(i/5))/1024;",
+     "p = y+round(10*cos(i))/1024;",
+     "testCase.verifyEqual(patworks.metrics.rpd(y+2^30,p+2^30),base,RelTol=1e-14);",
+     "testCase.verifyEqual(patworks.metrics.rpd(y*2^-600,p*2^-600),base,RelTol=1e-14);"
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     1073741824.1982422
+    ],
+    [
+     1073741824.3896484
+    ],
+    [
+     1073741824.5644531
+    ],
+    [
+     1073741824.7177734
+    ],
+    [
+     1073741824.8417969
+    ],
+    [
+     1073741824.9316406
+    ],
+    [
+     1073741824.9853516
+    ],
+    [
+     1073741825.0
+    ],
+    [
+     1073741824.9736328
+    ],
+    [
+     1073741824.9091797
+    ],
+    [
+     1073741824.8085938
+    ],
+    [
+     1073741824.6757812
+    ],
+    [
+     1073741824.515625
+    ],
+    [
+     1073741824.334961
+    ],
+    [
+     1073741824.1416016
+    ],
+    [
+     1073741823.9414062
+    ],
+    [
+     1073741823.7441406
+    ],
+    [
+     1073741823.5576172
+    ],
+    [
+     1073741823.3876953
+    ],
+    [
+     1073741823.2431641
+    ],
+    [
+     1073741823.1289062
+    ],
+    [
+     1073741823.0488281
+    ],
+    [
+     1073741823.0058594
+    ],
+    [
+     1073741823.0039062
+    ],
+    [
+     1073741823.0410156
+    ],
+    [
+     1073741823.1162109
+    ],
+    [
+     1073741823.2275391
+    ],
+    [
+     1073741823.3691406
+    ],
+    [
+     1073741823.5351562
+    ],
+    [
+     1073741823.7207031
+    ]
+   ],
+   "prediction": [
+    [
+     1073741824.203125
+    ],
+    [
+     1073741824.3857422
+    ],
+    [
+     1073741824.5546875
+    ],
+    [
+     1073741824.7109375
+    ],
+    [
+     1073741824.8447266
+    ],
+    [
+     1073741824.9414062
+    ],
+    [
+     1073741824.993164
+    ],
+    [
+     1073741824.9990234
+    ],
+    [
+     1073741824.9648438
+    ],
+    [
+     1073741824.9013672
+    ],
+    [
+     1073741824.8085938
+    ],
+    [
+     1073741824.6835938
+    ],
+    [
+     1073741824.524414
+    ],
+    [
+     1073741824.3359375
+    ],
+    [
+     1073741824.133789
+    ],
+    [
+     1073741823.9316406
+    ],
+    [
+     1073741823.7412109
+    ],
+    [
+     1073741823.5644531
+    ],
+    [
+     1073741823.3974609
+    ],
+    [
+     1073741823.2470703
+    ],
+    [
+     1073741823.1240234
+    ],
+    [
+     1073741823.0390625
+    ],
+    [
+     1073741823.0009766
+    ],
+    [
+     1073741823.0078125
+    ],
+    [
+     1073741823.0507812
+    ],
+    [
+     1073741823.1220703
+    ],
+    [
+     1073741823.2246094
+    ],
+    [
+     1073741823.359375
+    ],
+    [
+     1073741823.5283203
+    ],
+    [
+     1073741823.7226562
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 108.11863307749238
+   },
+   "absTol": 0,
+   "relTol": 1e-14
+  },
+  {
+   "name": "units 2^-600",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "largeCommonOffsetDoesNotCancel",
+    "lines": [
+     50,
+     51,
+     53,
+     54
+    ],
+    "matlab": [
+     "y = round(1024*sin(i/5))/1024;",
+     "p = y+round(10*cos(i))/1024;",
+     "testCase.verifyEqual(patworks.metrics.rpd(y+2^30,p+2^30),base,RelTol=1e-14);",
+     "testCase.verifyEqual(patworks.metrics.rpd(y*2^-600,p*2^-600),base,RelTol=1e-14);"
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     4.7774778575770066e-182
+    ],
+    [
+     9.390215099375496e-182
+    ],
+    [
+     1.3602867988569014e-181
+    ],
+    [
+     1.7297764656744334e-181
+    ],
+    [
+     2.0286630114440294e-181
+    ],
+    [
+     2.2451792493243666e-181
+    ],
+    [
+     2.374618304578916e-181
+    ],
+    [
+     2.409919865102884e-181
+    ],
+    [
+     2.3463770561597417e-181
+    ],
+    [
+     2.1910501898542823e-181
+    ],
+    [
+     1.9486461409230352e-181
+    ],
+    [
+     1.6285786588390584e-181
+    ],
+    [
+     1.2426149304436746e-181
+    ],
+    [
+     8.072290173147356e-182
+    ],
+    [
+     3.412484183983576e-182
+    ],
+    [
+     -1.4120624209587212e-182
+    ],
+    [
+     -6.166005904853082e-182
+    ],
+    [
+     -1.0661071278238345e-181
+    ],
+    [
+     -1.4756052299018636e-181
+    ],
+    [
+     -1.8239139604050148e-181
+    ],
+    [
+     -2.0992661324919655e-181
+    ],
+    [
+     -2.2922479966896574e-181
+    ],
+    [
+     -2.395799240893297e-181
+    ],
+    [
+     -2.400506115629826e-181
+    ],
+    [
+     -2.3110754956357736e-181
+    ],
+    [
+     -2.1298608182794044e-181
+    ],
+    [
+     -1.8615689582972474e-181
+    ],
+    [
+     -1.5203205398988898e-181
+    ],
+    [
+     -1.1202361872939188e-181
+    ],
+    [
+     -6.730830873236571e-182
+    ]
+   ],
+   "prediction": [
+    [
+     4.8951497259902334e-182
+    ],
+    [
+     9.296077604644914e-182
+    ],
+    [
+     1.336752425174256e-181
+    ],
+    [
+     1.7133024040965817e-181
+    ],
+    [
+     2.035723323548823e-181
+    ],
+    [
+     2.268713623007012e-181
+    ],
+    [
+     2.3934458035250324e-181
+    ],
+    [
+     2.4075664277346196e-181
+    ],
+    [
+     2.3251961198453608e-181
+    ],
+    [
+     2.172222690908166e-181
+    ],
+    [
+     1.9486461409230352e-181
+    ],
+    [
+     1.6474061577851747e-181
+    ],
+    [
+     1.2637958667580554e-181
+    ],
+    [
+     8.095824546830001e-182
+    ],
+    [
+     3.224209194522413e-182
+    ],
+    [
+     -1.6474061577851747e-182
+    ],
+    [
+     -6.236609025901018e-182
+    ],
+    [
+     -1.0496330662459827e-181
+    ],
+    [
+     -1.4520708562192183e-181
+    ],
+    [
+     -1.8145002109319567e-181
+    ],
+    [
+     -2.1110333193332881e-181
+    ],
+    [
+     -2.3157823703723027e-181
+    ],
+    [
+     -2.4075664277346196e-181
+    ],
+    [
+     -2.3910923661567678e-181
+    ],
+    [
+     -2.2875411219531283e-181
+    ],
+    [
+     -2.1157401940698172e-181
+    ],
+    [
+     -1.868629270402041e-181
+    ],
+    [
+     -1.5438549135815351e-181
+    ],
+    [
+     -1.1367102488717705e-181
+    ],
+    [
+     -6.68376212587128e-182
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 108.11863307749238
+   },
+   "absTol": 0,
+   "relTol": 1e-14
+  },
+  {
+   "name": "pure bias",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "spreadAndBiasAreDistinguishable",
+    "lines": [
+     58,
+     59,
+     61,
+     62,
+     63,
+     64,
+     65,
+     66
+    ],
+    "matlab": [
+     "y = [1 2 3];",
+     "p = [2 3 4];",
+     "testCase.verifyEqual(r,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.ReferenceSD,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.PredictionError,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.Direction,\"maximize\");",
+     "testCase.verifyEqual(d.Denominator,\"rmse\");",
+     "testCase.verifyEqual(patworks.metrics.rpd(y,p,Denominator=\"sep\"),Inf);"
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 1,
+    "referenceSD": [
+     1
+    ],
+    "predictionError": [
+     1
+    ],
+    "direction": "maximize",
+    "denominator": "rmse"
+   },
+   "absTol": 1e-14,
+   "relTol": 0
+  },
+  {
+   "name": "pure bias, sep",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "spreadAndBiasAreDistinguishable",
+    "lines": [
+     58,
+     59,
+     61,
+     62,
+     63,
+     64,
+     65,
+     66
+    ],
+    "matlab": [
+     "y = [1 2 3];",
+     "p = [2 3 4];",
+     "testCase.verifyEqual(r,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.ReferenceSD,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.PredictionError,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.Direction,\"maximize\");",
+     "testCase.verifyEqual(d.Denominator,\"rmse\");",
+     "testCase.verifyEqual(patworks.metrics.rpd(y,p,Denominator=\"sep\"),Inf);"
+    ]
+   },
+   "metric": "rpdsep",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": "Infinity",
+    "denominator": "sep"
+   },
+   "absTol": 0,
+   "relTol": 0
+  },
+  {
+   "name": "weighted, two responses",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "weightsAndOutputsHaveIndependentUnits",
+    "lines": [
+     70,
+     71,
+     72,
+     73,
+     74,
+     75,
+     76,
+     77,
+     78,
+     79
+    ],
+    "matlab": [
+     "y = [1;2;4;8];",
+     "p = y+[1;0;-1;2];",
+     "w = [1;2;0;3];",
+     "mu = (1+2*2+3*8)/6;",
+     "sd = sqrt(((1-mu)^2+2*(2-mu)^2+3*(8-mu)^2)/(6-14/6));",
+     "goal = sd/sqrt(13/6);",
+     "patworks.metrics.rpd([y,10*y],[p,10*y+20*(p-y)],SampleWeights=w);",
+     "testCase.verifyEqual(d.PerOutput,[goal,goal/2],RelTol=1e-13);",
+     "testCase.verifyEqual(r,0.75*goal,RelTol=1e-13);",
+     "testCase.verifyEqual(d.PositiveWeightCount,3);"
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     1.0,
+     10.0
+    ],
+    [
+     2.0,
+     20.0
+    ],
+    [
+     4.0,
+     40.0
+    ],
+    [
+     8.0,
+     80.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0,
+     30.0
+    ],
+    [
+     2.0,
+     20.0
+    ],
+    [
+     3.0,
+     20.0
+    ],
+    [
+     10.0,
+     120.0
+    ]
+   ],
+   "weights": [
+    1,
+    2,
+    0,
+    3
+   ],
+   "expected": {
+    "value": 2.075392792884095,
+    "perOutput": [
+     2.767190390512127,
+     1.3835951952560634
+    ],
+    "positiveWeightCount": 3
+   },
+   "absTol": 0,
+   "relTol": 1e-13
+  },
+  {
+   "name": "rpdsep",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "weightsAndOutputsHaveIndependentUnits",
+    "lines": [
+     70,
+     71,
+     72,
+     73,
+     74,
+     75,
+     76,
+     77,
+     78,
+     79
+    ],
+    "matlab": [
+     "y = [1;2;4;8];",
+     "p = y+[1;0;-1;2];",
+     "w = [1;2;0;3];",
+     "mu = (1+2*2+3*8)/6;",
+     "sd = sqrt(((1-mu)^2+2*(2-mu)^2+3*(8-mu)^2)/(6-14/6));",
+     "goal = sd/sqrt(13/6);",
+     "patworks.metrics.rpd([y,10*y],[p,10*y+20*(p-y)],SampleWeights=w);",
+     "testCase.verifyEqual(d.PerOutput,[goal,goal/2],RelTol=1e-13);",
+     "testCase.verifyEqual(r,0.75*goal,RelTol=1e-13);",
+     "testCase.verifyEqual(d.PositiveWeightCount,3);"
+    ]
+   },
+   "metric": "rpdsep",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     4.0
+    ],
+    [
+     8.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     10.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 2.39791576165636
+   },
+   "absTol": 0,
+   "relTol": 1e-13
+  },
+  {
+   "name": "units 1e200 and 1e-200",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "rescalingByLargeAndSmallFactorsPreservesRPD",
+    "lines": [
+     85,
+     86,
+     88
+    ],
+    "matlab": [
+     "y = [1;2;3]*[1e200 1e-200];",
+     "p = [2;3;4]*[1e200 1e-200];",
+     "testCase.verifyEqual(d.PerOutput,[1 1],AbsTol=1e-14);"
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     1e+200,
+     1e-200
+    ],
+    [
+     2e+200,
+     2e-200
+    ],
+    [
+     3e+200,
+     3e-200
+    ]
+   ],
+   "prediction": [
+    [
+     2e+200,
+     2e-200
+    ],
+    [
+     3e+200,
+     3e-200
+    ],
+    [
+     4e+200,
+     4e-200
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "perOutput": [
+     1,
+     1
+    ]
+   },
+   "absTol": 1e-14,
+   "relTol": 0
+  },
+  {
+   "name": "one sample",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "zeroAndUndefinedCasesAreExplicit",
+    "lines": [
+     92,
+     93,
+     94,
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd(2,2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([2;2],[2;2])));",
+     "testCase.verifyEqual(patworks.metrics.rpd([1;2],[1;2]),Inf);",
+     "testCase.verifyEqual(patworks.metrics.rpd([2;2],[1;3]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([1;2],[2;3],SampleWeights=[1;0])));",
+     "testCase.verifyError(@() patworks.metrics.rpd([1;NaN],[2;3]), ..."
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     2.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": null
+   },
+   "absTol": 0,
+   "relTol": 0
+  },
+  {
+   "name": "constant, exact",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "zeroAndUndefinedCasesAreExplicit",
+    "lines": [
+     92,
+     93,
+     94,
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd(2,2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([2;2],[2;2])));",
+     "testCase.verifyEqual(patworks.metrics.rpd([1;2],[1;2]),Inf);",
+     "testCase.verifyEqual(patworks.metrics.rpd([2;2],[1;3]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([1;2],[2;3],SampleWeights=[1;0])));",
+     "testCase.verifyError(@() patworks.metrics.rpd([1;NaN],[2;3]), ..."
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     2.0
+    ],
+    [
+     2.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     2.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": null
+   },
+   "absTol": 0,
+   "relTol": 0
+  },
+  {
+   "name": "zero error",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "zeroAndUndefinedCasesAreExplicit",
+    "lines": [
+     92,
+     93,
+     94,
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd(2,2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([2;2],[2;2])));",
+     "testCase.verifyEqual(patworks.metrics.rpd([1;2],[1;2]),Inf);",
+     "testCase.verifyEqual(patworks.metrics.rpd([2;2],[1;3]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([1;2],[2;3],SampleWeights=[1;0])));",
+     "testCase.verifyError(@() patworks.metrics.rpd([1;NaN],[2;3]), ..."
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ]
+   ],
+   "prediction": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": "Infinity"
+   },
+   "absTol": 0,
+   "relTol": 0
+  },
+  {
+   "name": "constant with errors",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "zeroAndUndefinedCasesAreExplicit",
+    "lines": [
+     92,
+     93,
+     94,
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd(2,2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([2;2],[2;2])));",
+     "testCase.verifyEqual(patworks.metrics.rpd([1;2],[1;2]),Inf);",
+     "testCase.verifyEqual(patworks.metrics.rpd([2;2],[1;3]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([1;2],[2;3],SampleWeights=[1;0])));",
+     "testCase.verifyError(@() patworks.metrics.rpd([1;NaN],[2;3]), ..."
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     2.0
+    ],
+    [
+     2.0
+    ]
+   ],
+   "prediction": [
+    [
+     1.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 0
+   },
+   "absTol": 0,
+   "relTol": 0
+  },
+  {
+   "name": "one positive weight",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "zeroAndUndefinedCasesAreExplicit",
+    "lines": [
+     92,
+     93,
+     94,
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd(2,2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([2;2],[2;2])));",
+     "testCase.verifyEqual(patworks.metrics.rpd([1;2],[1;2]),Inf);",
+     "testCase.verifyEqual(patworks.metrics.rpd([2;2],[1;3]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([1;2],[2;3],SampleWeights=[1;0])));",
+     "testCase.verifyError(@() patworks.metrics.rpd([1;NaN],[2;3]), ..."
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "weights": [
+    1,
+    0
+   ],
+   "expected": {
+    "value": null
+   },
+   "absTol": 0,
+   "relTol": 0
+  },
+  {
+   "name": "missing value",
+   "source": {
+    "file": "tests/RPDTest.m",
+    "test": "zeroAndUndefinedCasesAreExplicit",
+    "lines": [
+     92,
+     93,
+     94,
+     95,
+     96,
+     97
+    ],
+    "matlab": [
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd(2,2)));",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([2;2],[2;2])));",
+     "testCase.verifyEqual(patworks.metrics.rpd([1;2],[1;2]),Inf);",
+     "testCase.verifyEqual(patworks.metrics.rpd([2;2],[1;3]),0);",
+     "testCase.verifyTrue(isnan(patworks.metrics.rpd([1;2],[2;3],SampleWeights=[1;0])));",
+     "testCase.verifyError(@() patworks.metrics.rpd([1;NaN],[2;3]), ..."
+    ]
+   },
+   "metric": "rpd",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     null
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "weights": null,
+   "error": "patworks:metrics:InvalidResponses"
+  },
+  {
+   "name": "label RPDP",
+   "source": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "sampleSDUsesNMinusOneWhileRMSEUsesN",
+    "lines": [
+     12,
+     13,
+     16,
+     19,
+     20,
+     21,
+     22
+    ],
+    "matlab": [
+     "y = [1;2;3];",
+     "p = y+1;",
+     "[r,d] = patworks.metrics.evaluate(y,p,Metric=\"RPDP\");",
+     "testCase.verifyEqual(r,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.Label,\"RPDP\");",
+     "testCase.verifyEqual(patworks.metrics.evaluate(y,p,Metric=\"RPDC\"),r);",
+     "testCase.verifyEqual(patworks.metrics.evaluate(y,p,Metric=\"RPDCV\"),r);"
+    ]
+   },
+   "metric": "RPDP",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 1,
+    "referenceSD": [
+     1
+    ],
+    "predictionError": [
+     1
+    ],
+    "label": "RPDP"
+   },
+   "absTol": 1e-14,
+   "relTol": 0
+  },
+  {
+   "name": "label RPDC",
+   "source": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "sampleSDUsesNMinusOneWhileRMSEUsesN",
+    "lines": [
+     12,
+     13,
+     16,
+     19,
+     20,
+     21,
+     22
+    ],
+    "matlab": [
+     "y = [1;2;3];",
+     "p = y+1;",
+     "[r,d] = patworks.metrics.evaluate(y,p,Metric=\"RPDP\");",
+     "testCase.verifyEqual(r,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.Label,\"RPDP\");",
+     "testCase.verifyEqual(patworks.metrics.evaluate(y,p,Metric=\"RPDC\"),r);",
+     "testCase.verifyEqual(patworks.metrics.evaluate(y,p,Metric=\"RPDCV\"),r);"
+    ]
+   },
+   "metric": "RPDC",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 1,
+    "referenceSD": [
+     1
+    ],
+    "predictionError": [
+     1
+    ],
+    "label": "RPDC"
+   },
+   "absTol": 1e-14,
+   "relTol": 0
+  },
+  {
+   "name": "label RPDCV",
+   "source": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "sampleSDUsesNMinusOneWhileRMSEUsesN",
+    "lines": [
+     12,
+     13,
+     16,
+     19,
+     20,
+     21,
+     22
+    ],
+    "matlab": [
+     "y = [1;2;3];",
+     "p = y+1;",
+     "[r,d] = patworks.metrics.evaluate(y,p,Metric=\"RPDP\");",
+     "testCase.verifyEqual(r,1,AbsTol=1e-14);",
+     "testCase.verifyEqual(d.Label,\"RPDP\");",
+     "testCase.verifyEqual(patworks.metrics.evaluate(y,p,Metric=\"RPDC\"),r);",
+     "testCase.verifyEqual(patworks.metrics.evaluate(y,p,Metric=\"RPDCV\"),r);"
+    ]
+   },
+   "metric": "RPDCV",
+   "truth": [
+    [
+     1.0
+    ],
+    [
+     2.0
+    ],
+    [
+     3.0
+    ]
+   ],
+   "prediction": [
+    [
+     2.0
+    ],
+    [
+     3.0
+    ],
+    [
+     4.0
+    ]
+   ],
+   "weights": null,
+   "expected": {
+    "value": 1,
+    "referenceSD": [
+     1
+    ],
+    "predictionError": [
+     1
+    ],
+    "label": "RPDCV"
+   },
+   "absTol": 1e-14,
+   "relTol": 0
+  }
+ ],
  "definition": [
   {
    "source": {
@@ -3579,6 +11159,68 @@
    "name": "slope",
    "expected": {
     "task": "regression"
+   }
+  },
+  {
+   "source": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "sampleSDUsesNMinusOneWhileRMSEUsesN",
+    "lines": [
+     16,
+     21,
+     22
+    ],
+    "matlab": [
+     "[r,d] = patworks.metrics.evaluate(y,p,Metric=\"RPDP\");",
+     "Metric=\"RPDC\"),r);",
+     "Metric=\"RPDCV\"),r);"
+    ]
+   },
+   "name": "RPDP",
+   "expected": {
+    "name": "rpd",
+    "task": "regression",
+    "direction": "maximize"
+   }
+  },
+  {
+   "source": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "sampleSDUsesNMinusOneWhileRMSEUsesN",
+    "lines": [
+     16,
+     21,
+     22
+    ],
+    "matlab": [
+     "[r,d] = patworks.metrics.evaluate(y,p,Metric=\"RPDP\");",
+     "Metric=\"RPDC\"),r);",
+     "Metric=\"RPDCV\"),r);"
+    ]
+   },
+   "name": "RPDCV",
+   "expected": {
+    "name": "rpd"
+   }
+  },
+  {
+   "source": {
+    "file": "tests/RPDStagesTest.m",
+    "test": "sampleSDUsesNMinusOneWhileRMSEUsesN",
+    "lines": [
+     16,
+     21,
+     22
+    ],
+    "matlab": [
+     "[r,d] = patworks.metrics.evaluate(y,p,Metric=\"RPDP\");",
+     "Metric=\"RPDC\"),r);",
+     "Metric=\"RPDCV\"),r);"
+    ]
+   },
+   "name": "RPDC",
+   "expected": {
+    "name": "rpd"
    }
   }
  ]

@@ -225,13 +225,7 @@ impl BiasCorrection {
         }
         let rmse = |a: &Mat| -> Vec<f64> {
             (0..q)
-                .map(|j| {
-                    ((0..n)
-                        .map(|i| (a.get(i, j) - reference.get(i, j)).powi(2))
-                        .sum::<f64>()
-                        / n as f64)
-                        .sqrt()
-                })
+                .map(|j| crate::metrics::rmse(&reference.column(j), &a.column(j)))
                 .collect()
         };
         let statistics = BiasStatistics {

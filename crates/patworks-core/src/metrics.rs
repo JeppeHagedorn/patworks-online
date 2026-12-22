@@ -1,35 +1,35 @@
 //! Regression metrics. Ports of `patworks.metrics.evaluate` (the metrics
-//! `rmse`, `mse`, `mae`, `r2`, `sep`, `slope` and `syx`, with
-//! `SampleWeights`; the classification metrics are in
-//! [`crate::class_metrics`]) and `patworks.metrics.definition`.
+//! `rmse`, `mse`, `mae`, `r2`, `sep`, `slope`, `syx`, `rpd` and `rpdsep`,
+//! with `SampleWeights`; the classification metrics are in
+//! [`crate::class_metrics`]), `patworks.metrics.definition` and
+//! `patworks.metrics.rpd` (`evaluate` of "rpd" or "rpdsep").
 //!
-//! [`rmse`], [`r2`] and [`bias`] are the plain one-response forms that the
-//! cross-validation and the page use. [`evaluate`] and [`regression_scores`]
-//! follow `evaluate.m` line by line, sample weights included.
+//! Every value comes from the moments of [`crate::agreement`] (PATworks'
+//! `agreementMoments`) under the conventions of `regressionMetric.m`, so no
+//! metric depends on the units (no overflow or underflow of squares) or on a
+//! large common offset. [`rmse`], [`r2`] and [`bias`] are the plain
+//! one-response forms that the cross-validation and the page use.
 //!
 //! Conventions (PATworks'): the error is prediction minus reference; SEP is
 //! the sample standard deviation of the errors (divides by n - 1, or with
 //! weights uses the effective sample size `1/sum(w_i^2)` of the normalised
 //! weights); the slope is of the predictions regressed on the reference
 //! (`yp = a + b*y`, not the reverse); Syx is the standard deviation of the
-//! points about that line (divides by n - 2). With several responses the
+//! points about that line (divides by n - 2); RPD is the sample SD of the
+//! references over the RMSE of the same rows (SD/RMSE), and `rpdsep` over the
+//! SEP (SD/SEP, bias removed). With several responses the
 //! value is the plain mean of the per-response values (RMSE is not the root
 //! of a pooled MSE). See [`crate::regression_statistics`] for the table form
 //! with missing values, cohorts and batches, whose R² differs for a constant
 //! reference (NaN there, 1 or 0 here).
 
+use crate::agreement::{moments, Moments, Parts};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 
 /// Root mean squared error, `sqrt(mean((y - prediction)^2))`.
 pub fn rmse(y: &[f64], prediction: &[f64]) -> f64 {
-    let n = y.len() as f64;
-    (y.iter()
-        .zip(prediction)
-        .map(|(a, b)| (a - b) * (a - b))
-        .sum::<f64>()
-        / n)
-        .sqrt()
+    moments(y, prediction, None, Parts::ERRORS).rms
 }
 
 /// Coefficient of determination, `1 - SS_res / SS_tot` about the mean of `y`.
@@ -39,26 +39,12 @@ pub fn rmse(y: &[f64], prediction: &[f64]) -> f64 {
 /// otherwise (instead of 0/0 or -Inf). This is not the squared correlation:
 /// predictions `[2, 3, 4]` of `[1, 2, 3]` correlate perfectly and score -0.5.
 pub fn r2(y: &[f64], prediction: &[f64]) -> f64 {
-    if y.len() < 2 {
-        return f64::NAN;
-    }
-    let n = y.len() as f64;
-    let mean = y.iter().sum::<f64>() / n;
-    let residual: f64 = y
-        .iter()
-        .zip(prediction)
-        .map(|(a, b)| (a - b) * (a - b))
-        .sum();
-    if y.iter().all(|v| *v == y[0]) {
-        return if residual == 0.0 { 1.0 } else { 0.0 };
-    }
-    let total: f64 = y.iter().map(|a| (a - mean) * (a - mean)).sum();
-    1.0 - residual / total
+    value_of(Metric::R2, &moments(y, prediction, None, Parts::REFERENCE))
 }
 
 /// Mean of `prediction - y`.
 pub fn bias(y: &[f64], prediction: &[f64]) -> f64 {
-    y.iter().zip(prediction).map(|(a, b)| b - a).sum::<f64>() / y.len() as f64
+    moments(y, prediction, None, Parts::ERRORS).bias
 }
 
 // ------------------------------------------------------------------ definition
@@ -70,6 +56,10 @@ pub enum Metric {
     Rmse,
     Mae,
     R2,
+    /// Reference SD / RMSE.
+    Rpd,
+    /// Reference SD / SEP.
+    RpdSep,
     Sep,
     Syx,
     Slope,
@@ -89,11 +79,13 @@ pub struct Definition {
     pub direction: &'static str,
 }
 
-const DEFINITIONS: [(Metric, &str, &str, &str); 10] = [
+const DEFINITIONS: [(Metric, &str, &str, &str); 12] = [
     (Metric::Mse, "mse", "regression", "minimize"),
     (Metric::Rmse, "rmse", "regression", "minimize"),
     (Metric::Mae, "mae", "regression", "minimize"),
     (Metric::R2, "r2", "regression", "maximize"),
+    (Metric::Rpd, "rpd", "regression", "maximize"),
+    (Metric::RpdSep, "rpdsep", "regression", "maximize"),
     (Metric::Sep, "sep", "regression", "minimize"),
     (Metric::Syx, "syx", "regression", "minimize"),
     (Metric::Slope, "slope", "regression", "none"),
@@ -109,7 +101,9 @@ const DEFINITIONS: [(Metric, &str, &str, &str); 10] = [
 
 /// Port of `patworks.metrics.definition`: any case, with `-`, `_` and
 /// spaces ignored; `matthewsCorrelation`, `matthewsCorrCoef` and `matthews`
-/// mean `mcc`. Other names are `patworks:metrics:UnknownMetric`.
+/// mean `mcc`; the set-specific labels `rpdc`, `rpdcv` and `rpdp` mean `rpd`
+/// (they name the rows, they do not choose them). Other names are
+/// `patworks:metrics:UnknownMetric`.
 pub fn definition(name: &str) -> Result<Definition> {
     let mut requested: String = name
         .chars()
@@ -121,6 +115,9 @@ pub fn definition(name: &str) -> Result<Definition> {
         "matthewscorrelation" | "matthewscorrcoef" | "matthews"
     ) {
         requested = "mcc".into();
+    }
+    if matches!(requested.as_str(), "rpdc" | "rpdcv" | "rpdp") {
+        requested = "rpd".into();
     }
     DEFINITIONS
         .iter()
@@ -134,7 +131,7 @@ pub fn definition(name: &str) -> Result<Definition> {
         .ok_or_else(|| {
             Error::new(
                 "patworks:metrics:UnknownMetric",
-                "Metric must be mse, rmse, mae, r2, sep, syx, slope, accuracy, balancedAccuracy or mcc.",
+                "Metric must be mse, rmse, mae, r2, rpd, rpdsep, sep, syx, slope, accuracy, balancedAccuracy or mcc.",
             )
         })
 }
@@ -154,6 +151,20 @@ pub struct Evaluation {
     pub positive_weight_count: usize,
     /// Sum of the weights (the sample count without weights).
     pub total_weight: f64,
+    /// The two terms of each ratio, for `rpd` and `rpdsep`.
+    pub ratio: Option<RatioTerms>,
+}
+
+/// The details `evaluate` adds for `rpd` and `rpdsep`: the terms of each
+/// response's ratio, from the same moments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RatioTerms {
+    /// The name as requested, in capitals without separators (`"RPDCV"`).
+    pub label: String,
+    /// `"rmse"` or `"sep"`.
+    pub denominator: &'static str,
+    pub reference_sd: Vec<f64>,
+    pub prediction_error: Vec<f64>,
 }
 
 /// Every regression metric of one response at once, plus the bias.
@@ -166,23 +177,31 @@ pub struct RegressionScores {
     pub sep: f64,
     pub slope: f64,
     pub syx: f64,
+    /// Intercept of the line of `slope` (NaN where the slope is). Not one of
+    /// `evaluate`'s metrics.
+    pub intercept: f64,
     /// Mean error, prediction minus reference (weighted with weights). Not
     /// one of `evaluate`'s metrics; it is the mean that `sep` subtracts.
     pub bias: f64,
+    /// Reference SD / RMSE and reference SD / SEP.
+    pub rpd: f64,
+    pub rpd_sep: f64,
+    /// Sample SD of the references (divisor n - 1, weighted as SEP).
+    pub reference_sd: f64,
     pub sample_count: usize,
     pub positive_weight_count: usize,
     pub total_weight: f64,
 }
 
-/// Validated weights: the active rows and their weights divided by the total.
-struct Weights {
-    active: Vec<usize>,
-    normalized: Vec<f64>,
+/// Validated weights: the rows of positive weight and the total.
+struct Weights<'a> {
+    all: &'a [f64],
+    active: usize,
     total: f64,
 }
 
 /// `+metrics/+internal/weights.m`.
-fn check_weights(weights: &[f64], count: usize) -> Result<Weights> {
+fn check_weights(weights: &[f64], count: usize) -> Result<Weights<'_>> {
     if weights.len() != count || weights.iter().any(|w| !w.is_finite() || *w < 0.0) {
         return Err(Error::new(
             "patworks:metrics:InvalidWeights",
@@ -196,13 +215,25 @@ fn check_weights(weights: &[f64], count: usize) -> Result<Weights> {
             "SampleWeights must have a finite positive sum.",
         ));
     }
-    let active: Vec<usize> = (0..count).filter(|&i| weights[i] > 0.0).collect();
-    let normalized = active.iter().map(|&i| weights[i] / total).collect();
     Ok(Weights {
-        active,
-        normalized,
+        all: weights,
+        active: weights.iter().filter(|w| **w > 0.0).count(),
         total,
     })
+}
+
+fn invalid_responses() -> Error {
+    Error::new(
+        "patworks:metrics:InvalidResponses",
+        "Regression responses and predictions must be finite real numeric matrices.",
+    )
+}
+
+fn prediction_size() -> Error {
+    Error::new(
+        "patworks:metrics:PredictionSize",
+        "Responses and predictions must have identical sample/response sizes.",
+    )
 }
 
 /// `+metrics/+internal/regressionInputs.m` for matrices.
@@ -212,16 +243,10 @@ fn check_inputs(truth: &Mat, prediction: &Mat) -> Result<()> {
         || !truth.is_finite()
         || !prediction.is_finite()
     {
-        return Err(Error::new(
-            "patworks:metrics:InvalidResponses",
-            "Regression responses and predictions must be finite real numeric matrices.",
-        ));
+        return Err(invalid_responses());
     }
     if truth.rows != prediction.rows || truth.cols != prediction.cols {
-        return Err(Error::new(
-            "patworks:metrics:PredictionSize",
-            "Responses and predictions must have identical sample/response sizes.",
-        ));
+        return Err(prediction_size());
     }
     Ok(())
 }
@@ -245,106 +270,44 @@ pub fn norm2(x: impl IntoIterator<Item = f64>) -> f64 {
     scale * ssq.sqrt()
 }
 
-/// Left-to-right sum.
-fn sum(x: impl IntoIterator<Item = f64>) -> f64 {
-    x.into_iter().fold(0.0, |s, v| s + v)
-}
-
-/// MATLAB `std(x, 0)`: about `sum(x)/n`, divided by n - 1.
-fn sample_std(x: &[f64]) -> f64 {
-    let n = x.len() as f64;
-    let mean = sum(x.iter().copied()) / n;
-    (sum(x.iter().map(|v| (v - mean) * (v - mean))) / (n - 1.0)).sqrt()
-}
-
-fn is_constant(t: &[f64]) -> bool {
-    t.iter().all(|v| *v == t[0])
-}
-
-/// One response without weights: `evaluate.m`, the `isempty(SampleWeights)` branch.
-fn unweighted(metric: Metric, t: &[f64], p: &[f64]) -> f64 {
-    let n = t.len();
-    let inv_n = 1.0 / n as f64;
-    let r: Vec<f64> = p.iter().zip(t).map(|(p, t)| p - t).collect();
-    let slope = || {
-        let mu_y = sum(t.iter().copied()) * inv_n;
-        let mu_p = sum(p.iter().copied()) * inv_n;
-        let num = sum(t.iter().zip(p).map(|(t, p)| (t - mu_y) * (p - mu_p)));
-        let den = sum(t.iter().map(|t| (t - mu_y) * (t - mu_y)));
-        let b = if is_constant(t) { f64::NAN } else { num / den };
-        (b, mu_y, mu_p)
-    };
+/// The moments `regressionMetric.m` asks for.
+fn parts_of(metric: Metric) -> Parts {
     match metric {
-        Metric::Mse => sum(r.iter().map(|e| e * e)) * inv_n,
-        Metric::Rmse => norm2(r.iter().copied()) * inv_n.sqrt(),
-        Metric::Mae => sum(r.iter().map(|e| e.abs())) * inv_n,
-        Metric::R2 => {
-            if n < 2 {
-                return f64::NAN;
-            }
-            let numerator = sum(r.iter().map(|e| e * e));
-            let center = sum(t.iter().copied()) * inv_n;
-            let denominator = sum(t.iter().map(|t| (t - center) * (t - center)));
-            constant_r2(t, numerator).unwrap_or(1.0 - numerator / denominator)
-        }
-        Metric::Sep if n >= 2 => sample_std(&r),
-        Metric::Slope if n >= 2 => slope().0,
-        Metric::Syx if n >= 3 => {
-            let (b, mu_y, mu_p) = slope();
-            if !b.is_finite() {
-                return f64::NAN;
-            }
-            norm2(t.iter().zip(p).map(|(t, p)| (p - mu_p) - b * (t - mu_y)))
-                / ((n - 2) as f64).sqrt()
-        }
-        _ => f64::NAN,
+        Metric::R2 | Metric::Rpd => Parts::REFERENCE,
+        Metric::Sep => Parts::SPREAD,
+        Metric::RpdSep => Parts {
+            spread: true,
+            ..Parts::REFERENCE
+        },
+        Metric::Slope | Metric::Syx => Parts {
+            line: true,
+            ..Parts::ERRORS
+        },
+        _ => Parts::ERRORS,
     }
 }
 
-/// R² of a constant reference: 1 for exact predictions, 0 otherwise.
-fn constant_r2(t: &[f64], numerator: f64) -> Option<f64> {
-    is_constant(t).then_some(if numerator == 0.0 { 1.0 } else { 0.0 })
-}
-
-/// One response with weights: `evaluate.m`, the weighted branch, on the
-/// rows with a positive weight (`t`, `p`) and their normalised weights `w`.
-fn weighted(metric: Metric, t: &[f64], p: &[f64], w: &[f64]) -> f64 {
-    let pos = t.len();
-    let r: Vec<f64> = p.iter().zip(t).map(|(p, t)| p - t).collect();
-    let n_eff = 1.0 / sum(w.iter().map(|w| w * w));
-    let wsum = |f: &dyn Fn(usize) -> f64| sum((0..pos).map(|i| w[i] * f(i)));
-    let slope = || {
-        let mu_y = wsum(&|i| t[i]);
-        let mu_p = wsum(&|i| p[i]);
-        let num = wsum(&|i| (t[i] - mu_y) * (p[i] - mu_p));
-        let den = wsum(&|i| (t[i] - mu_y) * (t[i] - mu_y));
-        let b = if is_constant(t) { f64::NAN } else { num / den };
-        (b, mu_y, mu_p)
-    };
+/// `regressionMetric.m`: the metric from the moments, with the conventions
+/// for constant references and small samples.
+fn value_of(metric: Metric, m: &Moments) -> f64 {
+    let (n, n_eff) = (m.count, m.effective_count);
+    let when = |defined: bool, value: f64| if defined { value } else { f64::NAN };
     match metric {
-        Metric::Mse => wsum(&|i| r[i] * r[i]),
-        Metric::Rmse => norm2((0..pos).map(|i| w[i].sqrt() * r[i])),
-        Metric::Mae => wsum(&|i| r[i].abs()),
-        Metric::R2 if pos > 1 => {
-            let numerator = wsum(&|i| r[i] * r[i]);
-            let center = wsum(&|i| t[i]);
-            let denominator = wsum(&|i| (t[i] - center) * (t[i] - center));
-            constant_r2(t, numerator).unwrap_or(1.0 - numerator / denominator)
-        }
-        Metric::Sep if pos >= 2 && n_eff > 1.0 => {
-            let bias = wsum(&|i| r[i]);
-            ((n_eff / (n_eff - 1.0)) * wsum(&|i| (r[i] - bias) * (r[i] - bias))).sqrt()
-        }
-        Metric::Slope if pos >= 2 => slope().0,
-        Metric::Syx if pos >= 3 && n_eff > 2.0 => {
-            let (b, mu_y, mu_p) = slope();
-            if !b.is_finite() {
-                return f64::NAN;
-            }
-            let fit = |i: usize| (p[i] - mu_p) - b * (t[i] - mu_y);
-            ((n_eff / (n_eff - 2.0)) * wsum(&|i| fit(i) * fit(i))).sqrt()
-        }
-        _ => f64::NAN,
+        Metric::Mse => m.mse,
+        Metric::Rmse => m.rms,
+        Metric::Mae => m.mae,
+        // A constant reference: 1 for perfect predictions, else 0.
+        Metric::R2 if m.constant => when(n > 1, f64::from(u8::from(m.all_exact))),
+        Metric::R2 => when(n > 1, m.r2),
+        Metric::Sep => when(n >= 2 && n_eff > 1.0, m.error_sd),
+        Metric::Slope => when(n >= 2 && !m.constant, m.slope),
+        Metric::Syx => when(
+            n >= 3 && n_eff > 2.0 && !m.constant && m.slope.is_finite(),
+            m.line_sd,
+        ),
+        Metric::Rpd => when(n >= 2 && n_eff > 1.0, m.rpd),
+        Metric::RpdSep => when(n >= 2 && n_eff > 1.0, m.rpd_sep),
+        Metric::Accuracy | Metric::BalancedAccuracy | Metric::Mcc => f64::NAN,
     }
 }
 
@@ -384,40 +347,54 @@ pub fn evaluate(
             sample_count: e.sample_count,
             positive_weight_count: e.positive_weight_count,
             total_weight: e.total_weight,
+            ratio: None,
         });
     }
     check_inputs(truth, prediction)?;
     let n = truth.rows;
     let weights = sample_weights.map(|w| check_weights(w, n)).transpose()?;
-    let per_output: Vec<f64> = (0..truth.cols)
-        .map(|j| column(definition.metric, truth, prediction, j, weights.as_ref()))
+    let kind = definition.metric;
+    let measured: Vec<Moments> = (0..truth.cols)
+        .map(|j| {
+            moments(
+                &truth.column(j),
+                &prediction.column(j),
+                weights.as_ref().map(|w| w.all),
+                parts_of(kind),
+            )
+        })
         .collect();
+    let per_output: Vec<f64> = measured.iter().map(|m| value_of(kind, m)).collect();
     let value = per_output.iter().sum::<f64>() / per_output.len() as f64;
+    let ratio = matches!(kind, Metric::Rpd | Metric::RpdSep).then(|| {
+        let sep = kind == Metric::RpdSep;
+        RatioTerms {
+            label: metric
+                .chars()
+                .filter(|c| !matches!(c, '-' | '_' | ' '))
+                .collect::<String>()
+                .to_ascii_uppercase(),
+            denominator: if sep { "sep" } else { "rmse" },
+            reference_sd: measured.iter().map(|m| m.reference_sd).collect(),
+            prediction_error: measured
+                .iter()
+                .map(|m| match (m.count > 1, sep) {
+                    (false, _) => f64::NAN,
+                    (true, true) => m.error_sd,
+                    (true, false) => m.rms,
+                })
+                .collect(),
+        }
+    });
     Ok(Evaluation {
         definition,
         value,
         per_output,
         sample_count: n,
-        positive_weight_count: weights.as_ref().map_or(n, |w| w.active.len()),
+        positive_weight_count: weights.as_ref().map_or(n, |w| w.active),
         total_weight: weights.as_ref().map_or(n as f64, |w| w.total),
+        ratio,
     })
-}
-
-fn column(
-    metric: Metric,
-    truth: &Mat,
-    prediction: &Mat,
-    j: usize,
-    weights: Option<&Weights>,
-) -> f64 {
-    match weights {
-        None => unweighted(metric, &truth.column(j), &prediction.column(j)),
-        Some(w) => {
-            let t: Vec<f64> = w.active.iter().map(|&i| truth.get(i, j)).collect();
-            let p: Vec<f64> = w.active.iter().map(|&i| prediction.get(i, j)).collect();
-            weighted(metric, &t, &p, &w.normalized)
-        }
-    }
 }
 
 /// Every regression metric of `evaluate` for one response, with the same
@@ -427,10 +404,14 @@ pub fn regression_scores(
     prediction: &[f64],
     sample_weights: Option<&[f64]>,
 ) -> Result<RegressionScores> {
-    let t = Mat::new(truth.len(), 1, truth.to_vec())?;
-    let p = Mat::new(prediction.len(), 1, prediction.to_vec())?;
-    check_inputs(&t, &p)?;
-    scores(&t, &p, sample_weights)
+    let finite = |x: &[f64]| !x.is_empty() && x.iter().all(|v| v.is_finite());
+    if !finite(truth) || !finite(prediction) {
+        return Err(invalid_responses());
+    }
+    if truth.len() != prediction.len() {
+        return Err(prediction_size());
+    }
+    scores(truth, prediction, sample_weights)
 }
 
 /// [`regression_scores`] without weights and without the finiteness check:
@@ -444,35 +425,39 @@ pub fn regression_scores_unchecked(truth: &[f64], prediction: &[f64]) -> Result<
             "Responses and predictions must have identical, non-zero sizes.",
         ));
     }
-    let t = Mat::new(truth.len(), 1, truth.to_vec())?;
-    let p = Mat::new(prediction.len(), 1, prediction.to_vec())?;
-    scores(&t, &p, None)
+    scores(truth, prediction, None)
 }
 
-fn scores(t: &Mat, p: &Mat, sample_weights: Option<&[f64]>) -> Result<RegressionScores> {
-    let (truth, prediction) = (&t.data, &p.data);
+fn scores(
+    truth: &[f64],
+    prediction: &[f64],
+    sample_weights: Option<&[f64]>,
+) -> Result<RegressionScores> {
     let n = truth.len();
     let weights = sample_weights.map(|w| check_weights(w, n)).transpose()?;
-    let get = |metric| column(metric, t, p, 0, weights.as_ref());
-    let bias = match &weights {
-        None => sum((0..n).map(|i| prediction[i] - truth[i])) / n as f64,
-        Some(w) => sum(w
-            .active
-            .iter()
-            .zip(&w.normalized)
-            .map(|(&i, w)| w * (prediction[i] - truth[i]))),
-    };
+    let m = moments(
+        truth,
+        prediction,
+        weights.as_ref().map(|w| w.all),
+        Parts::ALL,
+    );
+    let get = |metric| value_of(metric, &m);
+    let slope = get(Metric::Slope);
     Ok(RegressionScores {
         mse: get(Metric::Mse),
         rmse: get(Metric::Rmse),
         mae: get(Metric::Mae),
         r2: get(Metric::R2),
         sep: get(Metric::Sep),
-        slope: get(Metric::Slope),
+        slope,
+        intercept: if slope.is_nan() { slope } else { m.intercept },
         syx: get(Metric::Syx),
-        bias,
+        bias: m.bias,
+        rpd: get(Metric::Rpd),
+        rpd_sep: get(Metric::RpdSep),
+        reference_sd: m.reference_sd,
         sample_count: n,
-        positive_weight_count: weights.as_ref().map_or(n, |w| w.active.len()),
+        positive_weight_count: weights.as_ref().map_or(n, |w| w.active),
         total_weight: weights.as_ref().map_or(n as f64, |w| w.total),
     })
 }
