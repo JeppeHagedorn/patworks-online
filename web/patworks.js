@@ -12519,9 +12519,7 @@ function modelInput(fitted, dataset, what, { response = false, missing = false }
 // The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis].
 function refitArguments(fitted, dataset, method) {
   if (method !== "refit") return [false, "[]", new Float64Array(0), 0, new Float64Array(0)];
-  refuseOrthogonalSteps(fitted.steps.slice(0, -1), "the deletion refit (method: \"refit\")");
-  refuseSelectorSteps(fitted.steps.slice(0, -1), "the deletion refit (method: \"refit\")");
-  refuseSmootherSteps(fitted.steps.slice(0, -1), "the deletion refit (method: \"refit\")");
+  resolvePlan(fitted, "deletionRefit");
   return [true, engineSteps(fitted.steps.slice(0, -1)), dataset.X, dataset.cols, Float64Array.from(dataset.axis)];
 }
 
