@@ -65,6 +65,8 @@ const check = (what, actual, wanted) => {
 
 // ------------------------------------------------------------- test data (beer only)
 
+const LATER_CHAIN = "snv>whittaker(gcv)"; // a chain of version 4 (SNV and a Whittaker smoother)
+
 await pw.load({ module: readFileSync(join(web, "pkg/patworks_wasm_bg.wasm")), extra: readFileSync(join(web, "pkg/patworks_extra_bg.wasm")) });
 const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8")));
 const cal = beer.role("calibration");
@@ -745,6 +747,78 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
     ],
     [true, true],
   );
+  check("analysis: the refusal says what the file needs", /version this view reads: it needs a calibration\/test split chosen in the workbench, PLS-DA, later\.$/.test(await openRuled("ruled-later", (f) => f.requires.push("split", "classes", "later"))), true);
+  // The later preprocessing steps (version 4), as Compare's best candidates on beer use them.
+  const later = await context.newPage();
+  watch(later, "workbench, later steps");
+  await later.goto(`${origin}/?lv=5&pre=${encodeURIComponent(LATER_CHAIN)}`);
+  await later.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
+  const [laterDownload] = await Promise.all([later.waitForEvent("download"), later.click("#analysis-save")]);
+  const laterFile = JSON.parse(readFileSync(await laterDownload.path(), "utf8"));
+  await later.close();
+  const openLater = async (label, change = () => {}) => {
+    const f = structuredClone(laterFile);
+    change(f);
+    writeFileSync(join(scratch, `${label}.json`), JSON.stringify(f));
+    await act(v, () => v.setInputFiles("#cal-analysis", join(scratch, `${label}.json`)));
+    return [await v.textContent("#cal-text"), await v.evaluate(() => window.patworksMonitor.calibration)];
+  };
+  const [laterText, laterCal] = await openLater("later");
+  check(
+    "analysis: one with a later preprocessing step (version 4) is fitted with that step, and reproduced",
+    [laterFile.version, laterFile.requires, laterFile.settings.preprocess, laterCal?.settings.preprocess, laterCal?.settings.lv, laterCal?.reproduction?.maxDifference <= 1e-9, /Reproduces/.test(laterText)],
+    [4, ["later-preprocessing"], LATER_CHAIN, LATER_CHAIN, 5, true, true],
+  );
+  await act(v, () => v.click("#seq-example-drift"));
+  await act(v, () => v.click("#chart-run"));
+  const laterRun = await v.evaluate(() => window.patworksMonitor.chart);
+  const laterCode = await v.evaluate(async () => {
+    const lines = [];
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFunction("files", "print", "plot", "table", document.getElementById("chart-code").textContent)({}, (...a) => lines.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+    return lines;
+  });
+  check("analysis: ... and the code panel fits the same steps", [laterRun.checks.count > 0, laterCode.some((l) => l.startsWith(`flagged ${laterRun.checks.count} of ${laterRun.ids.length}`)), laterCode.some((l) => l.startsWith(`RMSEP ${laterRun.statistics.rmse.toFixed(4)}`))], [true, true, true]);
+  check(
+    "analysis: ... and refused when its chain is unknown or missing, rather than fitted with another",
+    [await openLater("later-unknown", (f) => (f.settings.preprocess = "snv>nosuchstep")), await openLater("later-missing", (f) => delete f.settings.preprocess)].map(([text, fitted]) => [/settings this view cannot fit \((no )?preprocess\)/.test(text), fitted]),
+    [[true, null], [true, null]],
+  );
+  await v.close();
+}
+
+// ---- 2i2. the dashed keys of the legends are dashed: clear gaps, unlike the solid key of the same colour
+{
+  const v = await context.newPage();
+  watch(v, "legend keys");
+  await v.goto(`${origin}/monitor.html`);
+  await ready(v);
+  await v.evaluate(() => {
+    const row = document.createElement("div");
+    row.id = "key-test";
+    row.className = "legend";
+    row.style.cssText = "position:fixed;top:0;left:0;z-index:99;padding:10px;gap:20px;background:#fff";
+    row.innerHTML = '<i class="key dash ink"></i><i class="key dash key-1-dash"></i><i class="key line key-1"></i>';
+    document.body.append(row);
+  });
+  // Along the middle of each key: how many of its pixels are (nearly) the background.
+  const gaps = [];
+  for (const key of await v.locator("#key-test i").all()) {
+    const { x, y, width } = await key.boundingBox();
+    const png = (await v.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: 2 } })).toString("base64");
+    gaps.push(await v.evaluate(async (png) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, image.width, image.height);
+      let clear = 0;
+      for (let i = 0; i < image.width; i++) if ([...Array(image.height).keys()].every((r) => Math.min(...data.slice(4 * (r * image.width + i), 4 * (r * image.width + i) + 3)) > 230)) clear++;
+      return clear / image.width;
+    }, png));
+  }
+  check("legend: a dashed key has clear gaps over at least a fifth of its length, a solid one has none", [gaps[0] >= 0.2, gaps[1] >= 0.2, gaps[2]], [true, true, 0]);
+  if (!(gaps[0] >= 0.2 && gaps[1] >= 0.2)) console.log(`     measured ${gaps}`);
   await v.close();
 }
 
@@ -1099,6 +1173,20 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   check("columns: a date that cannot be read is refused as the order, and the file opens without it", [refusedDate, (await out()).ids[0], (await out()).statistics.n], [[true, "choose…"], ids[0], 20]);
   await openSeq("typo.csv", csvOf([time, { ...refs, cells: refs.cells.map((c, i) => (i === 3 ? "12.5x" : c)) }]));
   check("columns: a reference that is no number is refused, naming its line, without the API's hint", [/Line 5, .*"12\.5x" is not a number\. Choose another Reference column, or none\./.test(await seqText()), /\{/.test(await seqText())], [true, false]);
+  // A cell of the reference column may be a hidden reference: not quoted while anything is hidden, and taken off the page when something is.
+  const typo = (cell) => csvOf([time, { ...refs, cells: refs.cells.map((c, i) => (i === 3 ? cell : c)) }]);
+  const leftOut = `Not opened: INVALID_NUMBER: Line 5, column "${refs.header}": the cell is not a number (not quoted: references are hidden). Choose another Reference column, or none.`;
+  await v.check("#seq-blind");
+  check("blind: ticking the box takes a quoted reference cell off the page", await seqText(), leftOut);
+  await openSeq("typo.csv", typo('12.3456 (rep) " is not a number'));
+  check("blind: with the box ticked a reference that is no number is not quoted, whatever it holds", await seqText(), leftOut);
+  const spectrum = (i) => ({ name: `r${i}.jdx`, mimeType: "text/plain", buffer: Buffer.from(["##TITLE=r" + i, "##JCAMP-DX=4.24", "##DATA TYPE=NEAR INFRARED SPECTRUM", "##XUNITS=NANOMETERS", "##YUNITS=ABSORBANCE", "##NPOINTS=12", "##FIRSTX=400", "##LASTX=422", "##XFACTOR=1", "##YFACTOR=1", "##XYPOINTS=(XY..XY)", ...Array.from({ length: 12 }, (_, k) => `${400 + 2 * k}, ${0.5 + 0.01 * k * i}`), "##END="].join("\n") + "\n") });
+  const instrument = [...[0, 1, 2].map(spectrum), csvFile("refs.csv", "id,extract\nr0,11.1\nr1,12.7x\nr2,9\n")];
+  await act(v, () => v.setInputFiles("#seq-files", instrument));
+  const tableBlind = await seqText();
+  await v.uncheck("#seq-blind");
+  await act(v, () => v.setInputFiles("#seq-files", instrument));
+  check("blind: nor is a cell of an instrument set's reference table (it is without the box)", [/refs\.csv: Line 3, column "extract": the cell is not a number/.test(tableBlind), /12\.7/.test(tableBlind), /Line 3, column "extract": "12\.7x" is not a number/.test(await seqText())], [true, false, true]);
   // Two columns of one name: the reader would take the first, whichever is chosen.
   const shifted = { ...refs, cells: refs.cells.map((c) => (c === "" ? "" : String(Number(c) + 5))) };
   await openSeq("twins.csv", csvOf([time, refs, shifted]));
@@ -1254,6 +1342,23 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await fourth.selectOption("#cal-lv", "2");
   await act(fourth, () => fourth.setInputFiles("#cal-files", csvFile("as-calibration.csv", csvOf([refs], [...test.ids.keys()]))));
   const fittedBefore = await fourth.evaluate(() => window.patworksMonitor.calibration?.rows);
+  // Errors that quote a cell of beer's references, in every card that reads a table.
+  const slips = csvOf([{ ...refs, cells: refs.cells.map((c, i) => (i === test.ids.length - 1 ? "12.3456 (rep)" : c)) }], [...test.ids.keys()]);
+  const slipTab = await both.newPage();
+  watch(slipTab, "blind monitor, cells in errors");
+  await slipTab.goto(`${origin}/monitor.html`);
+  await ready(slipTab);
+  await slipTab.selectOption("#cal-source", "spectra");
+  const slipCards = [["#seq-files", "#seq-source"], ["#blend-files", "#blend-source"], ["#cal-files", "#cal-text"], ["#batch-ref-files", "#batch-source"]];
+  const openSlips = async () => {
+    for (const [input] of slipCards) await act(slipTab, () => slipTab.setInputFiles(input, csvFile("slips.csv", slips)));
+  };
+  const slipTexts = () => Promise.all(slipCards.map(async ([, id]) => {
+    const text = await slipTab.textContent(id);
+    return [/Line 21, column "Original extract \(% Plato\)": /.test(text), /12\.3456/.test(text)];
+  }));
+  await openSlips();
+  const slipsBefore = await slipTexts();
   // A replay in progress, timed by the same column.
   await fourth.setInputFiles("#blend-files", csvFile("copy.csv", testBlend));
   await idle(fourth);
@@ -1270,6 +1375,10 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   check("blind: ... and a chart ordered by, and a blend timed by, a value column that holds them", [before[0].orderX.length, before[1].times, (await thirdOut()).slice(0, 2), await visible(third, ["chart-result", "blend-result"])], [20, [...test.y], [null, null], [false, false]]);
   check("blind: ... and a calibration fitted to beer's test spectra, and a replay timed by them", [fittedBefore, await fourth.evaluate(() => [window.patworksMonitor.calibration, window.patworksMonitor.runners.blend.busy]), await visible(fourth, ["blend-result"]), /may hold references/.test(await fourth.textContent("#blend-status")), /keeps blind now/.test(await fourth.textContent("#cal-text"))], [20, [null, false], [false], true, true]);
   await fourth.close();
+  const slipsAfter = await slipTexts();
+  await openSlips();
+  check("blind: an error in any card quotes a table's cell only while nothing is hidden: it goes at once, and is not written again", [slipsBefore, slipsAfter, await slipTexts()], [Array(4).fill([true, true]), Array(4).fill([true, false]), Array(4).fill([true, false])]);
+  await slipTab.close();
   await chartIt(third);
   await blendBy("copy.csv", testBlend);
   check("blind: neither can be made again", [await third.textContent("#chart-status").then((t) => /could be them/.test(t)), await third.textContent("#blend-status").then((t) => /BLIND: .*some scans of copy\.csv are its spectra/.test(t)), (await thirdOut()).slice(0, 2)], [true, true, [null, null]]);
@@ -1283,6 +1392,8 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await chartIt(mon);
   check("blind: beer's test spectra opened from another file are recognised by their values", [(await monOut()).hiddenBy, (await monOut()).studies.includes("beer"), closed.studies], ["workbench", true, ["beer"]]);
   check("blind: no reference, residual or statistic there either", await leaks(mon), []);
+  const seqSays = () => mon.evaluate(() => [/ Blind: the references are hidden/.test(document.getElementById("seq-source").textContent), /are charted/.test(document.getElementById("seq-source").textContent), document.getElementById("seq-blind-note").textContent !== "", document.getElementById("seq-blind").disabled]);
+  check("blind: ... and the sequence's line and the box's note say so, as the result does", await seqSays(), [true, false, true, true]);
   // Nor may they be the calibration: its range and residuals would be the hidden references.
   await mon.selectOption("#cal-source", "spectra");
   await act(mon, () => mon.setInputFiles("#cal-files", csvFile("as-calibration.csv", csvOf([refs], [...test.ids.keys()]))));
@@ -1317,6 +1428,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await openSeq("elsewhere.csv", moved, mon);
   await chartIt(mon);
   check("blind: other spectra are charted with their references", [(await monOut()).blind, (await monOut()).withReferences], [false, true]);
+  check("blind: ... and their line says they are charted, with the box free", await seqSays(), [false, true, false, false]);
   await wb.locator("#reveal").click();
   await settled();
   await mon.waitForTimeout(200);

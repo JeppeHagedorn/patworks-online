@@ -3315,8 +3315,9 @@ blind-mode or curation logs.
   narrower than 10 variables, PLS or PCR, a number of components or the
   lowest RMSECV of 1–10, venetian, contiguous, k-fold or leave-one-out
   cross-validation, or none; calibration rows only), or a file from *Save
-  analysis* (versions 1 to 3, and version 4 when all it needs is the van der
-  Voet rule):
+  analysis* (versions 1 to 3, and version 4 when it needs no more than the
+  van der Voet rule and the later preprocessing steps; a file that needs a
+  split chosen in the page or PLS-DA is refused, saying so):
   its settings (window, preprocessing, model and components, folds,
   excluded samples and variable ranges; excluded ids not in the study are
   named as ignored) are fitted again on its study (beer, or the same spectra
@@ -3371,7 +3372,10 @@ blind-mode or curation logs.
     go as soon as the study becomes blind, also from another tab, and so do
     charts ordered by a column that could be the references, blends timed by
     one, and calibrations fitted to them; a result that arrives after that is
-    not shown. A file
+    not shown. A table's cell that is not a number is quoted in the error
+    only while nothing is hidden: with the box ticked, or any study blind in
+    the workbench, every card names the line and column alone, and an error
+    already on the page loses the cell then. A file
     whose workbench split is blind is refused as a calibration (its test
     rows are among the file's calibration rows), as is one holding beer's
     hidden test spectra, and while blind only a

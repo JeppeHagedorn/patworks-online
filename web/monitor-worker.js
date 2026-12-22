@@ -647,10 +647,18 @@ function cvOf(method, folds, seed) {
 
 /** A saved analysis (the main page's Save analysis file), checked as the main page checks it. */
 function analysisSettings(saved, fileName) {
-  // Version 4 names the features it needs. The van der Voet rule needs nothing here: the file holds the count it chose.
-  const readable = [1, 2, 3].includes(saved?.version) || (saved?.version === 4 && Array.isArray(saved.requires) && saved.requires.length > 0 && saved.requires.every((name) => name === "van-der-voet"));
-  if (saved?.schema !== "patworks.analysis" || !readable) throw fail(`${fileName} is not a saved analysis of a version this view reads.`);
+  // Version 4 names the features it needs. The van der Voet rule needs nothing here (the file holds the count it
+  // chose), nor do the later preprocessing steps: the fit has them all, and the chain is checked below.
+  const requires = saved?.version === 4 && Array.isArray(saved.requires) ? saved.requires : [];
+  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing"].includes(name));
+  const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
+  if (saved?.schema !== "patworks.analysis" || !readable) {
+    const words = { split: "a calibration/test split chosen in the workbench", classes: "PLS-DA" };
+    const why = lacking.length ? `: it needs ${lacking.slice(0, 5).map((name) => (Object.hasOwn(words, name) ? words[name] : String(name).slice(0, 60))).join(", ")}` : "";
+    throw fail(`${fileName} is not a saved analysis of a version this view reads${why}.`);
+  }
   const s = saved.settings && typeof saved.settings === "object" ? saved.settings : {};
+  if (requires.includes("later-preprocessing") && !Object.hasOwn(s, "preprocess")) throw fail(`${fileName} has settings this view cannot fit (no preprocess); open it in the main page to see why.`);
   const whole = (low, high) => (v) => Number.isInteger(v) && v >= low && v <= high;
   const rules = {
     preprocess: isPreprocessToken,
@@ -1274,6 +1282,21 @@ async function open(job) {
   return { kind: "open", summary: summary(read, job.order) };
 }
 
+/**
+ * The message of an error that quotes a table's cell, without the cell, or
+ * null for any other error. Whose references a table holds is not known when
+ * it cannot be read, so no such cell is quoted while anything is hidden.
+ */
+function withoutCell(error) {
+  const { line, column } = error?.details ?? {};
+  if (error?.code !== "INVALID_NUMBER" || line === undefined || column === undefined) return null;
+  const where = `Line ${line}, column "${column}": `;
+  const at = error.message.indexOf(where);
+  const end = error.message.lastIndexOf('" is not a number');
+  const [before, after] = at < 0 || end < 0 ? [where, "."] : [error.message.slice(0, at) + where, error.message.slice(end + '" is not a number'.length)];
+  return `${before}the cell is not a number (not quoted: references are hidden)${after}`;
+}
+
 const JOBS = { open, blend, replay, calibration: fitCalibration, chart: controlChart, batch: batchMonitor };
 
 self.onmessage = async ({ data }) => {
@@ -1288,7 +1311,10 @@ self.onmessage = async ({ data }) => {
     const out = await run(data.job, post);
     post({ type: "result", out });
   } catch (error) {
-    post({ type: "error", message: error?.message ?? String(error), code: error?.code ?? null, columns: error?.columns ?? null, order: error?.order });
+    // While anything is hidden the cell stays in the worker; otherwise the page also gets the words to use once something is.
+    const unquoted = withoutCell(error);
+    const blind = unquoted !== null && (Boolean(data.job?.blind) || hidden.size > 0);
+    post({ type: "error", message: blind ? unquoted : (error?.message ?? String(error)), unquoted: blind ? null : unquoted, code: error?.code ?? null, columns: error?.columns ?? null, order: error?.order });
   }
 };
 ready.then(

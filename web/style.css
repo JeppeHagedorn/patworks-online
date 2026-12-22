@@ -163,7 +163,8 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .key.dot { border-radius: 50%; width: 9px; height: 9px; }
 .key.diamond { transform: rotate(45deg); width: 8px; height: 8px; border-radius: 1px; }
 .key.hollow { background: var(--surface); border: 1.5px solid var(--ink-2); }
-.key.dash { width: 14px; height: 0; border-top: 2px dashed var(--ink-2); background: none !important; }
+/* Drawn, not a dashed border: at this length browsers fit two dashes with a hairline between them, which looks solid. */
+.key.dash { width: 18px; height: 2px; border-radius: 0; color: var(--ink-2); background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px) !important; }
 
 .tables { display: flex; flex-direction: column; gap: 8px; }
 details { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; }
@@ -337,7 +338,7 @@ footer strong { color: var(--ink); font-weight: 600; }
 .diagnostics-body { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .diagnostics-card details.stale canvas, .diagnostics-card details.stale table { opacity: 0.45; transition: opacity 0.15s; }
 .key.critical { background: var(--critical); }
-.key.dash.vertical { width: 0; height: 12px; border-top: 0; border-left: 2px dashed var(--ink-2); }
+.key.dash.vertical { width: 2px; height: 11px; background: repeating-linear-gradient(180deg, currentColor 0 4px, transparent 4px 7px) !important; }
 .diagnostics-actions { margin: 0; }
 .diagnostics-table { max-height: 440px; overflow: auto; overscroll-behavior: contain; margin-top: 0; }
 .diagnostics-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; padding: 0 6px 0 0; }
@@ -370,7 +371,7 @@ footer strong { color: var(--ink); font-weight: 600; }
 .grid-figures figure[hidden] { display: none; }
 .grid-figures figcaption { font-size: 13px; font-weight: 600; }
 .grid-figures .chart { height: 280px; cursor: pointer; }
-.key.dash.key-1-dash { width: 20px; border-top-color: var(--series-1); }
+.key.dash.key-1-dash { width: 25px; color: var(--series-1); }
 #grid-table th { vertical-align: bottom; }
 #grid-table th.text, #grid-table td.text { text-align: left; }
 #grid-table td { padding-top: 0; padding-bottom: 0; }

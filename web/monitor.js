@@ -210,7 +210,7 @@ class Runner {
         else if (this.current && data.seq === this.current.seq) {
           if (data.type === "progress") this.current.progress?.(data);
           else if (data.type === "result") this.settle(this.current, null, data.out);
-          else if (data.type === "error") this.settle(this.current, Object.assign(new Error(data.message), { code: data.code, columns: data.columns, order: data.order }));
+          else if (data.type === "error") this.settle(this.current, Object.assign(new Error(data.message), { code: data.code, columns: data.columns, order: data.order, unquoted: data.unquoted }));
         }
       });
       worker.addEventListener("error", (event) => {
@@ -653,6 +653,31 @@ function errorText(error) {
   return error.stopped ? "Stopped." : `${error.code && !/^INVALID_FILES$/.test(error.code) ? `${error.code}: ` : ""}${error.message}`;
 }
 
+// The errors on the page that quote a table's cell, which may be a reference: by element, what was said and what to say once anything is hidden.
+const quoting = new Map();
+/** Is anything hidden now: in the workbench, or (the Predict card's sequence) by its box? */
+const anyHidden = (id) => (["seq-source", "chart-status"].includes(id) && $("seq-blind").checked) || blindStudies().hidden.length > 0;
+
+/** Write an error into the element `id`, without the cell it quotes when anything is hidden. */
+function sayError(id, error, before = "") {
+  const said = `${before}${errorText(error)}`;
+  if (error.unquoted) quoting.set(id, { said, instead: `${before}${errorText({ code: error.code, message: error.unquoted })}` });
+  else quoting.delete(id);
+  $(id).textContent = said;
+  unquoteErrors();
+}
+
+/** Take the quoted cells off the page when something became hidden after they were written. */
+function unquoteErrors() {
+  for (const [id, { said, instead }] of quoting) {
+    if ($(id).textContent !== said) quoting.delete(id); // (written over since)
+    else if (anyHidden(id)) {
+      $(id).textContent = instead;
+      quoting.delete(id);
+    }
+  }
+}
+
 // An empty or unreadable field (Safari's value of "−5" without acceptMinusSign) is NaN, not 0.
 const numberOf = (id) => {
   const value = $(id).value.trim();
@@ -765,7 +790,7 @@ async function openBlend(source) {
     if (blend.source !== source) return;
     blend.source = null;
     blend.summary = null;
-    $("blend-source").textContent = `Not opened: ${errorText(error)}`;
+    sayError("blend-source", error, "Not opened: ");
   }
 }
 
@@ -830,7 +855,8 @@ async function runBlend(kind) {
   } catch (error) {
     blend.live = null;
     if (error.code === "BLIND") clearBlend(); // (an earlier result may hold what is hidden now)
-    $("blend-status").textContent = blend.hiddenWhy ?? errorText(error);
+    if (blend.hiddenWhy) $("blend-status").textContent = blend.hiddenWhy;
+    else sayError("blend-status", error);
     if (blend.result) blendChart.update();
   }
 }
@@ -1086,7 +1112,7 @@ async function fitCalibration() {
     if (chartState.pendingSpec !== spec) return null;
     chartState.calibration = null;
     if (error.code === "BLIND") clearChart(); // (an earlier result may hold what is hidden now)
-    $("cal-text").textContent = `Not fitted: ${errorText(error)}`;
+    sayError("cal-text", error, "Not fitted: ");
     return null;
   }
 }
@@ -1103,7 +1129,7 @@ async function openCalibrationSpectra() {
     $("cal-to").value = out.summary.axisMax;
   } catch (error) {
     if (chartState.calFiles !== files) return;
-    $("cal-text").textContent = `Not opened: ${errorText(error)}`;
+    sayError("cal-text", error, "Not opened: ");
     return;
   }
   await fitCalibration();
@@ -1158,13 +1184,25 @@ async function openSequence(source, { orderColumn, referenceColumn } = {}) {
       chartState.sequence = null;
       showColumns(null);
     }
-    $("seq-source").textContent = `Not opened: ${errorText(error)}`;
+    sayError("seq-source", error, "Not opened: ");
     chartCode();
   }
 }
 
-/** Is the sequence's own file one whose test set is blind in the workbench? (Its spectra may still be recognised later, by the worker.) */
-const sequenceHidden = () => Boolean(chartState.seqSummary?.studyKey && blindStudies().hidden.includes(chartState.seqSummary.studyKey));
+/**
+ * Are the sequence's references hidden by the workbench: is its own file one
+ * whose test set is blind, or did the worker recognise its spectra as such a
+ * study's in its last chart? (Until a chart, a copy is not recognised.) A
+ * study blind only in the calibration's saved analysis hides them for as
+ * long as that chart is shown.
+ */
+function sequenceHidden() {
+  const { hidden } = blindStudies();
+  if (chartState.seqSummary?.studyKey && hidden.includes(chartState.seqSummary.studyKey)) return true;
+  const known = chartState.recognised;
+  if (!known || known.sequence !== chartState.sequence) return false;
+  return known.studies.some((key) => hidden.includes(key)) || (known.bySaved && known.result === chartState.result);
+}
 
 /** The sequence's line, the blind box and the code, for the blind states now. */
 function blindShown() {
@@ -1215,6 +1253,7 @@ function applyBlind() {
     $("chart-status").textContent = calibrationOver ? CALIBRATION_HIDDEN : "The references are hidden now (blind), with the charts that hold them. Chart the sequence again to see the predictions.";
   }
   applyBlindToBlend();
+  unquoteErrors();
   blindShown();
 }
 
@@ -1273,15 +1312,18 @@ async function runChart() {
     chartState.result = out;
     chartState.marked = null;
     chartState.calibration = out.calibration;
+    const { hidden } = blindStudies();
+    chartState.recognised = out.hiddenBy === "workbench" ? { sequence: job.sequence, studies: out.studies, bySaved: !out.studies.some((key) => hidden.includes(key)), result: out } : null;
     say($("cal-text"), calibrationParts(out.calibration));
     showChart(out);
+    if (job.sequence === chartState.sequence) blindShown();
     $("chart-status").textContent = `Done in a worker.${out.mode === "none" ? ` ${noChartWhy(job, out)}` : ""}`;
   } catch (error) {
     if (error.code === "BLIND") { // (an earlier result may hold what is hidden now)
       clearChart();
       applyBlind();
     }
-    $("chart-status").textContent = errorText(error);
+    sayError("chart-status", error);
   }
 }
 
@@ -1990,7 +2032,7 @@ async function openBatch(part, source) {
     if (batchState[part] !== source) return;
     batchState[part] = null;
     batchState[summaryKey] = null;
-    $("batch-source").textContent = `Not opened: ${errorText(error)}`;
+    sayError("batch-source", error, "Not opened: ");
     return;
   }
   batchSourceText();
@@ -2041,7 +2083,7 @@ async function runBatch() {
     showBatch(out);
     $("batch-status").textContent = "Done in a worker.";
   } catch (error) {
-    $("batch-status").textContent = errorText(error);
+    sayError("batch-status", error);
   }
 }
 
