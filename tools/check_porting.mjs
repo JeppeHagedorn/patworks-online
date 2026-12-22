@@ -2,7 +2,8 @@
 // Check docs/PORTING.md against PATworks' list of public functions, the
 // public API (web/patworks.js), the page and itself:
 //   - every line of a table is its header, its separator or a row this
-//     script can read, so that no row escapes the checks below;
+//     script can read, so that no row escapes the checks below, and no row
+//     holds a name in parentheses, which the checks would pass over;
 //   - every public function and class of PATworks has exactly one row, and
 //     every row names one that exists (tools/fixtures/upstream_functions.json,
 //     written by tools/list_upstream_functions.py from the source); an old
@@ -56,11 +57,15 @@ const SEPARATOR = "|---|---|---|---|---|";
  * "patworks.". A line belongs to a table when it has a "|" or follows one that
  * does without a blank line between (as Markdown reads it). One that is
  * neither header, separator nor a row of five cells beginning with names in
- * backticks goes to `unreadable`.
+ * backticks goes to `unreadable`. A name in parentheses inside the first cell
+ * would be read by a person as covered by the row and by nothing here, so
+ * anything there but a remark goes to `inParentheses`.
  */
 function readTables(text) {
   const rows = [];
   const unreadable = [];
+  const inParentheses = [];
+  const vias = [];
   let section = "";
   let inTable = false;
   for (const line of text.split("\n")) {
@@ -72,10 +77,21 @@ function readTables(text) {
       unreadable.push(line.slice(0, 80));
       continue;
     }
-    const names = cells[1].replace(/`|\(.*?\)/g, "").split(/[/+]/).map((name) => name.trim());
+    // In parentheses only a remark: "(base)", or "(via f)" for a function of the same section that has a row of its own.
+    const remarks = [...cells[1].matchAll(/\(([^()]*)\)/g)].map((m) => m[1].trim());
+    const rest = cells[1].replace(/`|\([^()]*\)/g, "");
+    if (/[()]/.test(rest)) inParentheses.push(cells[1]);
+    for (const remark of remarks) {
+      const via = remark.match(/^via (\w+)$/)?.[1];
+      if (via) vias.push([section ? `${section}.${via}` : via, cells[1]]);
+      else if (remark !== "base") inParentheses.push(cells[1]);
+    }
+    const names = rest.split(/[/+]/).map((name) => name.trim());
     rows.push({ names: names.map((name) => (section ? `${section}.${name}` : name)), status: cells[2], note: cells[5] });
   }
-  return { rows, unreadable };
+  const rowed = new Set(rows.flatMap((row) => row.names));
+  inParentheses.push(...vias.filter(([name]) => !rowed.has(name)).map(([, cell]) => cell));
+  return { rows, unreadable, inParentheses };
 }
 
 // What a note can point to.
@@ -93,7 +109,7 @@ const findable = (row) => row.names.some((name) => callable.has(name.split(".").
 
 /** What is wrong between the document and PATworks' list: names, old names, counts and commit. */
 function coverage(text) {
-  const { rows, unreadable } = readTables(text);
+  const { rows, unreadable, inParentheses } = readTables(text);
   const current = upstream.functions.filter((f) => !f.movedTo).map((f) => f.name);
   const old = upstream.functions.filter((f) => f.movedTo);
   const known = new Set(current);
@@ -104,6 +120,7 @@ function coverage(text) {
   const sentence = `The ${rows.length} rows name ${current.length} of the ${upstream.functions.length} public functions and classes; the other ${old.length} are old names`;
   return {
     unreadable,
+    inParentheses,
     withoutRow: current.filter((name) => !seen.has(name)),
     notInPatworks: [...seen.keys()].filter((name) => !known.has(name)),
     twice: [...seen].filter(([, at]) => at.length > 1).map(([name]) => name),
@@ -125,6 +142,7 @@ const { rows } = readTables(doc);
 const found = coverage(doc);
 check("the list of PATworks' functions is complete by its own counts", upstream.functions.length + upstream.helpFiles.length, upstream.counts.files);
 check("every line of a table is a header, a separator or a readable row", found.unreadable, []);
+check("no row hides a name in parentheses: only (base), or (via f) with a row for f", found.inParentheses, []);
 check(`every public PATworks function and class has a row (${upstream.functions.length - upstream.counts.oldNames} names)`, found.withoutRow, []);
 check("every row names a public function or class of PATworks", found.notInPatworks, []);
 check("no function has two rows", found.twice, []);
@@ -156,6 +174,10 @@ const unicorns = {
 const faults = {
   ...Object.fromEntries(Object.entries(unicorns).map(([how, row]) => [`a row written ${how}`, [after(row), (f) => f.unreadable, [row]]])),
   "a row with two spaces before its name": [after("|  `UnicornFilter` | ported | – | – | x |"), (f) => f.notInPatworks, ["preprocessing.UnicornFilter"]],
+  "a name in parentheses inside a row's name": [(text) => text.replace(savgol, savgol.replace("`SavGol`", "`SavGol (UnicornFilter)`")), (f) => f.inParentheses, ["`SavGol (UnicornFilter)`"]],
+  "a real function in parentheses": [(text) => text.replace(savgol, savgol.replace("`SavGol`", "`SavGol (SNV)`")), (f) => f.inParentheses, ["`SavGol (SNV)`"]],
+  "a remark that names a function without a row": [(text) => text.replace(savgol, savgol.replace("`SavGol`", "`SavGol (via unicorn)`")), (f) => f.inParentheses, ["`SavGol (via unicorn)`"]],
+  "a parenthesis that does not close": [(text) => text.replace(savgol, savgol.replace("`SavGol`", "`SavGol (UnicornFilter`")), (f) => f.inParentheses, ["`SavGol (UnicornFilter`"]],
   "a table more, of names without backticks": [(text) => `${text}\n## ghosts\n\n${HEADER}\n${SEPARATOR}\n| patworks.ghosts.Unicorn | ported | - | - | x |\n`, (f) => f.unreadable, ["| patworks.ghosts.Unicorn | ported | - | - | x |"]],
   "a table more, of names in backticks": [(text) => `${text}\n## ghosts\n\n${HEADER}\n${SEPARATOR}\n| \`Unicorn\` | ported | - | - | x |\n`, (f) => f.notInPatworks, ["ghosts.Unicorn"]],
   "an exclusion without its reason": [(text) => text.replace(autoencoder, "| `Autoencoder` | excluded | low | hard |  |"), (f) => f.withoutNote, ["decomposition.Autoencoder: excluded"]],
