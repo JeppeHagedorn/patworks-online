@@ -10,7 +10,8 @@
 //   - a file saved blind stays blind: no test result on screen or in the
 //     file saved again; one saved with test results shown shows them.
 // The files are checked against the SHA-256 recorded when they were written,
-// so none can be edited to pass. Every feature the page can write in
+// so none can be edited to pass, and the whole set against SET below, so none
+// can go, or be written again, together with its record. Every feature the page can write in
 // `requires` must be among them, blind and not blind: a new feature needs
 // its files.
 //
@@ -22,9 +23,12 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, root, servePage, web } from "./page_browser.mjs";
-import { applySplitCard, idle, openPage, openSpectra, saveAnalysis } from "./saved_analyses.mjs";
+import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } from "./saved_analyses.mjs";
 
 const dir = join(root, "tools/fixtures/saved");
+// The set as it stands. It only grows: change this only after adding files
+// (make_saved_analyses.mjs prints the new line), never to a smaller number.
+const SET = { files: 39, digest: "76e21a0ab4087db712469ca2632bd9f2ba56433abf4598d2198095895a9b4c18" };
 const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
 const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 
@@ -39,6 +43,7 @@ const check = (what, actual, wanted) => {
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const recorded = [...Object.entries(index.studies), ...index.files.map((f) => [f.file, f.sha256])];
 check(`the ${recorded.length} files are the ones recorded, unchanged since they were written`, recorded.filter(([file, sum]) => sha256(join(dir, file)) !== sum).map(([file]) => file), []);
+check("the set is whole: no file has gone or been written again with its record (after adding files, change SET)", { files: index.files.length, digest: setDigest(index) }, SET);
 check("no file lacks a record", readdirSync(dir).filter((file) => file !== "index.json" && !recorded.some(([name]) => name === file)), []);
 check("every file names the commit whose page wrote it", index.files.filter((f) => !/^[0-9a-f]{40}$/.test(f.writtenBy)).map((f) => f.file), []);
 const features = JSON.parse(readFileSync(join(web, "app.js"), "utf8").match(/const KNOWN_FEATURES = new Set\((\[[^\]]*\])\)/)[1]);

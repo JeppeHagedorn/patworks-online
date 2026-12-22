@@ -2,6 +2,7 @@
 // writes them (make_saved_analyses.mjs) and the check that opens them
 // (check_saved_analyses.mjs).
 
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 /** Wait until nothing is being computed. */
@@ -36,6 +37,9 @@ export async function applySplitCard(page, { blind }) {
   await page.waitForFunction(() => globalThis.patworksPage.split().split, null, { timeout: 30000 });
   await idle(page);
 }
+
+/** One checksum over a set's records (index.json: the files with their commits and SHA-256, and the studies), whatever their order. */
+export const setDigest = ({ files, studies }) => createHash("sha256").update(JSON.stringify([files.map((f) => JSON.stringify(f)).sort(), Object.entries(studies).sort()])).digest("hex");
 
 /** Press Save analysis: the text of the file offered. */
 export async function saveAnalysis(page) {

@@ -23,7 +23,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { splitCsv } from "../web/csv.js";
-import { launchBrowser } from "./page_browser.mjs";
+import { browserName, launchBrowser } from "./page_browser.mjs";
 
 const require = createRequire(import.meta.url);
 const { devices } = require("playwright");
@@ -139,6 +139,23 @@ const scratch = mkdtempSync(join(tmpdir(), "patworks-monitor-"));
 // ------------------------------------------------------------- browser
 
 const browser = await launchBrowser();
+/** How many chart results with residuals a page still holds anywhere, after a garbage collection; null where the browser cannot say (Chromium's debugger can). */
+async function chartResultsHeld(tab) {
+  if (browserName !== "chromium") return null;
+  const cdp = await tab.context().newCDPSession(tab);
+  try {
+    const { result: proto } = await cdp.send("Runtime.evaluate", { expression: "Object.prototype" });
+    const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: proto.objectId });
+    const { result } = await cdp.send("Runtime.callFunctionOn", {
+      objectId: objects.objectId,
+      functionDeclaration: "function () { return this.filter((o) => Object.hasOwn(o, 'studies') && Object.hasOwn(o, 'residuals') && o.residuals?.length > 0).length; }",
+      returnByValue: true,
+    });
+    return result.value;
+  } finally {
+    await cdp.detach();
+  }
+}
 const errors = [];
 const foreign = [];
 const watch = (page, label) => {
@@ -1370,6 +1387,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await chartIt(fifth);
   const seqSays = (tab) => tab.evaluate(() => [/ Blind: the references are hidden/.test(document.getElementById("seq-source").textContent), /are charted/.test(document.getElementById("seq-source").textContent), document.getElementById("seq-blind-note").textContent !== "", document.getElementById("seq-blind").disabled]);
   const copyBefore = [await seqSays(fifth), await fifth.evaluate(() => window.patworksMonitor.chart?.withReferences)];
+  const heldBefore = await chartResultsHeld(fifth);
   // A replay in progress, timed by the same column.
   await fourth.setInputFiles("#blend-files", csvFile("copy.csv", testBlend));
   await idle(fourth);
@@ -1388,6 +1406,8 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await fourth.close();
   await fifth.waitForFunction(() => window.patworksMonitor.chart === null, null, { timeout: 10000 }).catch(() => {});
   check("blind: ... and a charted copy of the test rows: its sequence line and the box's note change with it", [copyBefore, await seqSays(fifth), await fifth.evaluate(() => window.patworksMonitor.chart)], [[[false, true, false, false], true], [true, false, true, true], null]);
+  if (heldBefore === null) console.log(`skip blind: no chart result stays in memory (${browserName} does not let a check look through a page's objects)`);
+  else check("blind: ... and no chart result with their residuals stays in the page's memory", [heldBefore > 0, await chartResultsHeld(fifth)], [true, 0]);
   await fifth.close();
   const slipsAfter = await slipTexts();
   await openSlips();

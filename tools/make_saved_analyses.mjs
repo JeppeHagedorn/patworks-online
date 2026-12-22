@@ -11,7 +11,8 @@
 // for the files people hold, so a page that cannot open it is what has to
 // change. To add one (for a new name in `requires`, say), add it to FILES
 // with the commit whose page writes it, and run this. index.json records
-// each file's commit, SHA-256 and content.
+// each file's commit, SHA-256 and content; the checker holds the size and a
+// checksum of the whole set (SET), which this prints after adding to it.
 //
 // The data are the public beer study in the page and made-up.csv, which is
 // made here by a fixed-seed generator: no measurement is in it.
@@ -21,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, root, servePage } from "./page_browser.mjs";
 import { synthetic } from "./page_fixtures.mjs";
-import { applySplitCard, idle, openPage, openSpectra, saveAnalysis } from "./saved_analyses.mjs";
+import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } from "./saved_analyses.mjs";
 
 const dir = join(root, "tools/fixtures/saved");
 
@@ -167,6 +168,7 @@ for (const [page, commit] of Object.entries(PAGES)) {
   server.close();
 }
 await browser.close();
+console.log(`For tools/check_saved_analyses.mjs: const SET = { files: ${index.files.length}, digest: "${setDigest(index)}" };`);
 if (errors.length) {
   console.error(`The pages logged errors: ${errors.join(" | ")}`);
   process.exit(1);

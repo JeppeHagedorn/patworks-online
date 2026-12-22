@@ -1202,7 +1202,7 @@ function sequenceHidden() {
   if (chartState.seqSummary?.studyKey && hidden.includes(chartState.seqSummary.studyKey)) return true;
   const known = chartState.recognised;
   if (!known || known.sequence !== chartState.sequence) return false;
-  return known.studies.some((key) => hidden.includes(key)) || (known.bySaved && known.result === chartState.result);
+  return known.studies.some((key) => hidden.includes(key)) || known.bySaved;
 }
 
 /** The sequence's line, the blind box and the code, for the blind states now. */
@@ -1262,6 +1262,7 @@ function applyBlind() {
 function clearChart() {
   chartState.result = null;
   chartState.marked = null;
+  if (chartState.recognised) chartState.recognised.bySaved = false; // (which spectra these are stays known, see sequenceHidden)
   for (const id of ["chart-text", "chart-limits", "chart-table", "chart-nochart", "chart-readout", "predict-checks", "predict-accuracy", "predict-mark", "predict-table"]) $(id).replaceChildren();
   for (const chart of chartCharts) {
     chart.selected = null;
@@ -1306,7 +1307,7 @@ async function runChart() {
     // Made blind (here or in the workbench) while it was computed: dropped unseen, with any earlier result.
     const { hidden } = blindStudies();
     // Which studies' spectra these are is known from now on, also when none of them is blind yet (see sequenceHidden).
-    chartState.recognised = { sequence: job.sequence, studies: out.studies, bySaved: out.hiddenBy === "workbench" && !out.studies.some((key) => hidden.includes(key)), result: out };
+    chartState.recognised = { sequence: job.sequence, studies: out.studies, bySaved: out.hiddenBy === "workbench" && !out.studies.some((key) => hidden.includes(key)) };
     if (calibrationHidden(out.calibration) || chartHidden(out)) {
       clearChart();
       applyBlind();

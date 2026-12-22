@@ -51,7 +51,8 @@ publishing. A separate job runs the glucose check on the same build, with the
 data from the public PATworks repository. Another runs the core of the page
 (start, beer numbers, save and open, blind mode, layout at 768 and 1024 px)
 in Playwright's WebKit. It is new and has not been seen to run, so publishing
-does not wait for it; and WebKit on a Linux runner is not Safari on an iPad,
+does not wait for it (a failure marks the run red, and a later push waits up
+to 10 minutes for the job to end); and WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
 out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
@@ -6147,8 +6148,8 @@ node tools/check_glucose.mjs
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
-  them fails by name. Names put together while the page runs cannot be found
-  in the text; such a file is still caught by being in `web/`. No browser.
+  them fails by name. A name is found in any quotes, but one put
+  together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
 - `tools/check_page_core.mjs` checks the core of the page in a few seconds:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number
@@ -6162,8 +6163,8 @@ node tools/check_glucose.mjs
   `tools/fixtures/saved` (39 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
   every saved number again within 1e-9. A page that cannot open one of them
-  is at fault, not the file: the files are never rewritten (their SHA-256 are
-  checked). A new name in `requires` needs its files, blind and not blind,
+  is at fault, not the file: the files are never rewritten or removed (their
+  SHA-256 are checked, and the size and a checksum of the whole set). A new name in `requires` needs its files, blind and not blind,
   added with `tools/make_saved_analyses.mjs`.
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console

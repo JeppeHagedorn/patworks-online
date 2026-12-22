@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-/** The files a file of web/ names, as [name, path in web/]. Only names that are written out whole can be found. */
+/** The files a file of web/ names, as [name, path in web/]. In any quotes, but only names written out whole: one put together at run time cannot be found. */
 function named(path, text) {
   const here = dirname(path) === "." ? "" : `${dirname(path)}/`;
   const found = [];
@@ -28,14 +28,14 @@ function named(path, text) {
     if (!clean || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(name)) return; // another scheme or host (data:, https:)
     found.push(clean === "./" || clean === "." ? "index.html" : normalize(base + clean));
   };
-  const each = (pattern, base) => [...text.matchAll(pattern)].forEach((m) => add(m[1], base));
+  const each = (pattern, base) => [...text.matchAll(pattern)].forEach((m) => add(m[2], base));
   if (path.endsWith(".html")) {
-    each(/<(?:script|img|source|iframe)\b[^>]*?\ssrc="([^"]+)"/g);
-    each(/<(?:link|a)\b[^>]*?\shref="([^"#][^"]*)"/g);
+    each(/<(?:script|img|source|iframe)\b[^>]*?\ssrc=(["'])(.+?)\1/g);
+    each(/<(?:link|a)\b[^>]*?\shref=(["'])([^"'#].*?)\1/g);
   }
   if (path.endsWith(".css")) {
-    each(/url\(\s*["']?([^"')]+)["']?\s*\)/g);
-    each(/@import\s+["']([^"']+)["']/g);
+    each(/url\(\s*(["']?)([^"')]+)\1\s*\)/g);
+    each(/@import\s+(["'])([^"']+)\1/g);
   }
   if (path.endsWith(".webmanifest")) {
     const manifest = JSON.parse(text);
@@ -44,12 +44,12 @@ function named(path, text) {
   if (path.endsWith(".js")) {
     // Comments and printed code name modules too; those lines start with // or *, or stand in a template or a string.
     const code = text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
-    each(/^\s*(?:import|export)\b[^;"'`]*?\bfrom\s*"(\.[^"]+)"/gm);
-    each(/^\s*import\s*"(\.[^"]+)"/gm);
-    for (const m of code.matchAll(/\bimport\(\s*"(\.[^"]+)"\s*\)/g)) add(m[1]);
-    for (const m of code.matchAll(/\bnew URL\(\s*"([^"]+)",\s*import\.meta\.url\s*\)/g)) add(m[1]);
+    each(/^\s*(?:import|export)\b[^;"'`]*?\bfrom\s*(["'])(\.[^"']+)\1/gm);
+    each(/^\s*import\s*(["'])(\.[^"']+)\1/gm);
+    for (const m of code.matchAll(/\bimport\(\s*(["'`])(\.[^"'`$]+)\1\s*[,)]/g)) add(m[2]);
+    for (const m of code.matchAll(/\bnew URL\(\s*(["'`])([^"'`$]+)\1,\s*import\.meta\.url\s*\)/g)) add(m[2]);
     // Without import.meta.url these are looked up from the page, which is in web/ itself.
-    for (const m of code.matchAll(/\b(?:new (?:Shared)?Worker|fetch|serviceWorker\.register)\(\s*"([^"]+)"/g)) add(m[1], "");
+    for (const m of code.matchAll(/\b(?:new (?:Shared)?Worker|fetch|serviceWorker\.register)\(\s*(["'`])([^"'`$]+)\1/g)) add(m[2], "");
   }
   return found;
 }
@@ -112,6 +112,11 @@ const planted = {
   "a module imported that is not there": [() => faults(spoil("app.js", (t) => `import { x } from "./ghost.js";\n${t}`), protocols).dangling, ["app.js names ghost.js"]],
   "a card loaded later that is not there": [() => faults(spoil("app.js", (t) => `${t}\nconst card = import("./ghost-card.js");\n`), protocols).dangling, ["app.js names ghost-card.js"]],
   "a worker that is not there": [() => faults(spoil("monitor.js", (t) => `${t}\nnew Worker(new URL("./ghost-worker.js", import.meta.url));\n`), protocols).dangling, ["monitor.js names ghost-worker.js"]],
+  "names in single quotes and in backquotes": [
+    () => faults(spoil("app.js", (t) => `import { x } from './ghost1.js';\n${t}\nimport('./ghost2.js');\nimport(\`./ghost3.js\`);\nnew Worker('ghost4.js');\nnew URL(\`./ghost5.js\`, import.meta.url);\n`), protocols).dangling,
+    [1, 2, 3, 5, 4].map((n) => `app.js names ghost${n}.js`),
+  ],
+  "a script tag in single quotes": [() => faults(spoil("index.html", (t) => t.replace("</head>", "<script src='ghost.js'></script></head>")), protocols).dangling, ["index.html names ghost.js"]],
   "a script tag for a file not listed": [
     () => faults(new Map(spoil("index.html", (t) => t.replace("</head>", '<script type="module" src="late.js"></script></head>'))).set("late.js", ""), protocols).namedUnlisted,
     ["index.html names late.js"],

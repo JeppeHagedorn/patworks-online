@@ -208,12 +208,16 @@ jobs:
   # keyboard, downloads, memory and the Home Screen differ there, and only an
   # iPad can show them. The job was added without a machine to try it on, so
   # nobody has seen it run: until it has passed a few times, `deploy` does not
-  # wait for it (it needs only `test`), and a failure here holds nothing up.
+  # wait for it (it needs only `test`), and a failure here does not stop this
+  # push from being published. It does mark the run, and a pull request, red:
+  # that is meant, so that it is seen. And the run lasts until this job ends,
+  # so the next push of the same branch (`concurrency` above) waits for it;
+  # hence the short timeout (the two checks take about a minute in Chromium).
   # Once it is known to be steady, add `webkit` to the `needs` of `deploy`.
   webkit:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
