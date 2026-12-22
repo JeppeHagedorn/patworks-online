@@ -378,6 +378,9 @@ export const REFUSALS = {
     opens: "A5",
     by: "engine",
   },
+  /** domainInvariantPls applies its steps to the target spectra without their groups. */
+  groupsInTarget: { code: "INVALID_STEP", id: null, reason: "rows", applies: (s) => s.rows.some((f) => f.at === "fit+predict"), message: () => "Provide one known group ID per row (groups). (patworks:preprocessing:MissingGroupLabels)", upstream: false, opens: "A5", by: "engine" },
+  noResponseInPca: { code: "INVALID_STEP", id: "patworks:preprocessing:MissingResponse", reason: "no-response", applies: (s) => s.response === "numeric", message: () => "This projection requires calibration responses Y. (patworks:preprocessing:MissingResponse)", upstream: true, opens: null, by: "engine" },
   features: {
     code: "INVALID_STEP",
     id: null,
@@ -599,7 +602,7 @@ export const ROUTES = {
     where: "bootstrapPLS",
     loop: bootstrapLoop,
   },
-  bootstrapPCA: { refits: true, model: null, refuse: ["rowsInBootstrap", "selectorInBootstrap", ...FIT], where: "bootstrapPCA", loop: bootstrapLoop },
+  bootstrapPCA: { refits: true, model: null, refuse: ["rowsInBootstrap", "selectorInBootstrap", "noResponseInPca", ...FIT], where: "bootstrapPCA", loop: bootstrapLoop },
   plsdaPathSearch: {
     refits: true,
     model: "plsda",
@@ -611,7 +614,7 @@ export const ROUTES = {
   intervalPLSSearch: { refits: true, model: "pls1", refuse: ["smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "intervalPLSSearch()", loop: plain },
   multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: ["smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "multiIntervalPLSSearch()", loop: plain },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["chainInMccv"], where: "mccvOutlierMap()", loop: plain },
-  deletionRefit: { refits: true, models: ["pls1", "pcr"], refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
+  deletionRefit: { refits: true, refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
   batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },
   selectSamples: { model: null, refuse: ["selectedReferences", "smoothedReferences", "features"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess"], where: "preprocess()" },
@@ -619,7 +622,7 @@ export const ROUTES = {
   sportView: { model: null, refuse: ["chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
   multiBlockRegressor: { model: null, refuse: ["features", "groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
-  domainInvariantPls: { model: null, refuse: ["features"], where: "domainInvariantPls()" },
+  domainInvariantPls: { model: null, refuse: ["features", "groupsInTarget"], where: "domainInvariantPls()" },
 };
 
 const valueOf = (v, ...of) => (typeof v === "function" ? v(...of) : v);

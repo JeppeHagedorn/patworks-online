@@ -10822,48 +10822,23 @@ function bootstrapSettings(kind, o, dataset) {
   return { settings, labels, notes: memory.warning ? [memory.warning] : [] };
 }
 
-/** The template of bootstrapPLS: a component count or a pipeline ending in pls(). */
+/** The template of bootstrapPLS: a component count or a pipeline ending in pls() (null: neither). */
 function plsBootstrapTemplate(template) {
   if (typeof template === "number") {
     if (!Number.isInteger(template) || template < 1) throw uncertaintyError("patworks:modelSelection:Template", "A component-count template must be a positive integer.");
     return pipeline(pls({ components: template, scale: false }));
   }
   if (template instanceof FittedPipeline || isRefitFitted(template)) throw uncertaintyError("patworks:modelSelection:FittedTemplate", "Supply an unfitted template so every bootstrap and reference fit recalibrates.");
-  if (!(template instanceof Pipeline) || template.steps[template.steps.length - 1].op !== "pls1") {
-    throw uncertaintyError("patworks:modelSelection:Template", "The template must end in the corresponding native PCA or PLS class: a pipeline ending with pls(), or a number of components.");
-  }
-  return template;
-}
-
-/** Steps that learn which variables to keep from the responses select others in each replicate. */
-function refuseSelectors(steps, where) {
-  // GroupCenter and FittedImputer (prep completions section) are not threaded
-  // through the engine's replicate and out-of-bag transforms: a port limitation.
-  const prep = steps.find((s) => hasPrepChainSteps([s]) && !isSelectorStep(s));
-  if (prep) {
-    throw new PatworksError(
-      "UNSUPPORTED_PIPELINE",
-      `${String(prep.op).replace(/^patworks\.preprocessing\./, "")} is not available in ${where} here (a port limitation; PATworks refits the whole pipeline in every replicate). Fit ${opName(prep) === "fittedimputer" ? "pw.fittedImputer()" : "pw.groupCenter()"} on its own and transform the data first.`,
-    );
-  }
-  // Orthogonal filters and smoothers select no variables: refitted in every
-  // replicate (bootstrapChainCall, uncertainty and filter completions section).
-  const selector = steps.find((s) => isSelectorStep(s));
-  if (selector) {
-    throw uncertaintyError(
-      "patworks:modelSelection:FeatureIdentity",
-      `${String(selector.op).replace(/^patworks\.featureSelection\./, "")} selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose).`,
-    );
-  }
+  return isPipelineTemplate(template) ? template : null;
 }
 
 /** Run the engine's latent bootstrap and add the axis, ids and timing. */
-function runLatentBootstrap(kind, steps, components, scale, dataset, settings, labels, query, notes = []) {
+function runLatentBootstrap(kind, loop, steps, components, scale, dataset, settings, labels, query, notes = []) {
   const started = performance.now();
   let result;
   try {
     result = unpackResult(
-      bootstrapRefitsChain(steps) ? bootstrapChainCall(kind, steps, components, scale, dataset, settings, query) :
+      loop === "engine-chain" ? bootstrapChainCall(kind, steps, components, scale, dataset, settings, query) :
       xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
     );
   } catch (error) {
@@ -10971,9 +10946,9 @@ export function bootstrapPLS(...args) {
     const resolved = plsBootstrapTemplate(template);
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "bootstrapPLS needs a dataset.");
     const o = workflowOptions("bootstrapPLS", options, BOOTSTRAP_OPTIONS);
+    const plan = resolvePlan(resolved, "bootstrapPLS");
     const steps = resolved.steps.slice(0, -1);
-    refuseSelectors(steps, "bootstrapPLS");
-    requireFinite(dataset, { response: true });
+    checkInput(plan, dataset);
     checkFlat(steps, dataset);
     const { settings, labels, notes } = bootstrapSettings("pls", o, dataset);
     let query = null;
@@ -10988,7 +10963,7 @@ export function bootstrapPLS(...args) {
       query = o.queryX;
     }
     const last = resolved.steps[resolved.steps.length - 1];
-    return runLatentBootstrap("pls", steps, last.components, last.scale, dataset, settings, labels, query, notes);
+    return runLatentBootstrap("pls", plan.loop, steps, last.components, last.scale, dataset, settings, labels, query, notes);
   };
   return viaExtras(run, this, args);
 }
@@ -11020,11 +10995,12 @@ export function bootstrapPCA(...args) {
     if (!Number.isInteger(components) || components < 1) throw uncertaintyError("patworks:modelSelection:Template", "bootstrapPCA needs a number of components (a positive integer), or { components, steps }.");
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "bootstrapPCA needs a dataset.");
     const o = workflowOptions("bootstrapPCA", options, [...BOOTSTRAP_OPTIONS.filter((k) => k !== "queryX"), "extraComponents"]);
-    refuseSelectors(steps, "bootstrapPCA");
-    requireFinite(dataset);
+    const plan = resolvePlan(steps, "bootstrapPCA");
+    // A step that learns references is refused by the engine: a PCA has none.
+    checkInput(plan, dataset, { response: false });
     checkFlat(steps, dataset);
     const { settings, labels, notes } = bootstrapSettings("pca", o, dataset);
-    return runLatentBootstrap("pca", steps, components, false, dataset, settings, labels, null, notes);
+    return runLatentBootstrap("pca", plan.loop, steps, components, false, dataset, settings, labels, null, notes);
   };
   return viaExtras(run, this, args);
 }
@@ -16989,11 +16965,6 @@ Object.defineProperty(FittedPipeline.prototype, "filters", {
 // sections above (kept here so the change to shared code stays small).
 
 // ---- bootstrapPLS and bootstrapPCA: orthogonal filters and smoothers refitted per replicate
-
-/** Whether a bootstrap template's steps hold an orthogonal filter or a smoother (the chain route; plain steps keep the plain route, bit for bit). */
-function bootstrapRefitsChain(steps) {
-  return steps.some((s) => isOrthogonalStep(s) || smootherOp(s) !== null);
-}
 
 /**
  * The engine's latent bootstrap with the steps as a chain: PATworks refits
