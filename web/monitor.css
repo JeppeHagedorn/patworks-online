@@ -27,6 +27,7 @@
 .mon-limits li { margin: 2px 0; }
 .mon-readout { min-height: 1.45em; }
 .mon-files .hint { flex: 1 1 260px; }
+#seq-column, #seq-reference { max-width: min(56vw, 300px); }
 #blend-table td, #blend-table th { padding-right: 18px; }
 .mon-details .table-scroll { max-height: 320px; overflow: auto; }
 .key.wash { background: var(--wash); border: 1px dashed var(--ink-2); }
@@ -40,7 +41,7 @@
 .predict-table table { width: 100%; }
 .predict-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; padding: 8px 12px 8px 0; }
 .predict-table td { padding: 0 12px 0 0; border-bottom: 1px solid var(--grid); cursor: pointer; }
-.predict-table td.reason, .predict-table th.reason { text-align: left; white-space: normal; min-width: 200px; padding-right: 0; }
+.predict-table td.reason, .predict-table th.reason { text-align: left; white-space: normal; min-width: 200px; }
 .predict-table td.id, .predict-table th.id { text-align: left; }
 .predict-table td.id button { height: 44px; min-width: 64px; max-width: 180px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; }
 .predict-table tr.flagged td.reason { color: var(--critical); font-weight: 600; }

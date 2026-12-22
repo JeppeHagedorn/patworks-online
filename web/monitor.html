@@ -28,7 +28,7 @@
 
 <div class="error" id="error" hidden></div>
 
-<p class="mon-note" id="blind-note"><strong>Blind mode.</strong> New spectra are charted with whatever references they carry, except those of a study whose test set is blind in the workbench: their references stay hidden here, with everything computed from them (residuals, alarms, RMSEP), until you lock the model there. <em>Keep the references hidden</em> under the sequence does the same for any file. Nothing here is logged in the workbench's blind-mode log. A saved analysis is read for its settings and calibration rows; its test rows are only compared with the new spectra, to recognise them.</p>
+<p class="mon-note" id="blind-note"><strong>Blind mode.</strong> New spectra are charted with whatever references they carry, except those of a study whose test set is blind in the workbench: their references stay hidden here, with everything computed from them (residuals, alarms, RMSEP), until you lock the model there. <em>Keep the references hidden</em> under the sequence does the same for any file. Nothing here is logged in the workbench's blind-mode log. A saved analysis is read for its settings and calibration rows; its test rows are only compared with the new spectra, to recognise them. A copy of a blind file is recognised by its spectra, cropped or thinned too, only for the bundled beer study and the calibration's own; digits changed by a conversion or a rounding are not recognised. Tick the box for those.</p>
 
 <main id="monitor">
   <!-- 1. Blend end point -->
@@ -139,11 +139,12 @@
         <button type="button" id="seq-example-drift">Example: test beers, then a +1.5 % Plato drift</button>
         <button type="button" id="seq-example-band">Example: a band appears (no references)</button>
       </div>
-      <p class="hint" id="seq-files-hint">One CSV (one spectrum per row in acquisition order; a value column gives references, and a column headed time, date or order the order), or instrument files with an optional reference table, on the calibration's axis.</p>
+      <p class="hint" id="seq-files-hint">One CSV (one spectrum per row in acquisition order; a value column gives references, and a column headed time, date or order the order; choose either yourself when the file has more columns), or instrument files with an optional reference table, on the calibration's axis.</p>
       <p class="code-status" id="seq-source" aria-live="polite">No sequence opened.</p>
       <div class="mon-controls">
         <label class="mon-field" for="seq-order">Order <select id="seq-order"><option value="time">by acquisition time</option><option value="name">by file name</option></select></label>
         <label class="mon-field" for="seq-column" id="seq-column-field" hidden>Order column <select id="seq-column"></select></label>
+        <label class="mon-field" for="seq-reference" id="seq-reference-field" hidden>Reference column <select id="seq-reference"></select></label>
         <label class="check mon-check" for="seq-blind"><input type="checkbox" id="seq-blind"> Keep the references hidden (blind)</label>
         <span class="mon-field" id="seq-blind-note"></span>
       </div>

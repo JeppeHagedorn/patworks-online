@@ -11,7 +11,7 @@
 // and the only requests are for the app's own files.
 
 import * as pw from "./patworks.js";
-import { orderColumns, readOrderColumn } from "./csv.js";
+import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
 import { preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
@@ -127,11 +127,13 @@ const keyOf = (files) => files.map((f) => `${f.name}|${f.size}|${f.lastModified}
  * can be the order or time of the rows: { column } names it, null takes none,
  * undefined takes one headed time, date, order, ... when there is one (as
  * patworks.app.Predict takes a Samples column Time). It is then never read as
- * the references; `out.order` holds it, `out.columns` every candidate.
+ * the references; `out.order` holds it. { reference } likewise names the
+ * column of the references (null: none; undefined: see referenceOf).
+ * `out.columns` holds every column of the file beside the spectra.
  */
 async function readFiles(files, { needTable = false, sequence = null } = {}) {
   if (!files?.length) throw fail("No files were picked.");
-  const key = keyOf(files) + (sequence ? `\norder ${JSON.stringify(sequence.column ?? (sequence.column === null ? 0 : 1))}` : "");
+  const key = keyOf(files) + (sequence ? `\ncolumns ${JSON.stringify([sequence.column, sequence.reference].map((c) => c ?? (c === null ? 0 : 1)))}` : "");
   if (cache.has(key)) return cache.get(key);
   const total = files.reduce((sum, f) => sum + f.size, 0);
   if (total > MAX_BYTES) throw fail(`The files are ${(total / 1e6).toFixed(0)} MB together; this view reads up to ${MAX_BYTES / 1e6} MB.`);
@@ -149,38 +151,52 @@ async function readFiles(files, { needTable = false, sequence = null } = {}) {
     const digest = await sha256Hex(new TextEncoder().encode(text));
     let columns = null;
     let order = null;
-    let dataset;
+    let reference = null;
     let csvOptions = null;
     if (sequence) {
-      columns = orderColumns(text);
-      const picked = sequence.column === undefined ? columns.find((c) => c.ordering) : columns.find((c) => c.header === sequence.column);
+      columns = fileColumns(text);
+      const choosable = columns.filter((c) => c.use === "other");
+      const picked = sequence.column === undefined ? choosable.find((c) => c.ordering && c.header !== sequence.reference) : choosable.find((c) => c.header === sequence.column);
       if (sequence.column && !picked) throw fail(`${e.name} has no column "${sequence.column}" to order the spectra by.`, "INVALID_ORDER");
       if (picked) {
         if (!picked.ordering && (sequence.blind || hidden.has(studyKeyOf({ digest, plan: { csv: e.name } })))) refuseOrderColumn(picked.header);
         try {
           order = { ...readOrderColumn(text, picked.header), ordering: picked.ordering };
-          csvOptions = orderCsvOptions(columns, picked.header);
         } catch (error) {
           // Only a column named as an order is quoted: any other could hold references that are hidden (see studiesOf).
           if (error.line && !picked.ordering) error.message = `Line ${error.line}, column "${picked.header}": an order column holds one finite number, or one date and time, per row.`;
-          throw Object.assign(error, { orderColumns: columns });
+          error.message += " Choose another Order column, or none for the file's order.";
+          throw Object.assign(error, { columns });
         }
       }
+      try {
+        reference = referenceOf(columns, picked?.header, sequence.reference, e.name);
+      } catch (error) {
+        throw Object.assign(error, { columns, order: picked?.header ?? null });
+      }
+      csvOptions = sequenceCsvOptions(columns, reference);
+      const unread = columns.filter((c) => c.header !== reference && c.header !== picked?.header && c.use === "other");
+      if (unread.length) {
+        const could = reference === null && unread.some((c) => c.values !== "text");
+        notes.push(`Not read: ${unread.length > 1 ? "the columns" : "the column"} ${unread.slice(0, 5).map((c) => `"${c.header}"`).join(", ")}${unread.length > 5 ? `, and ${unread.length - 5} more` : ""}${could ? " (choose it under Reference column if it holds the references)" : ""}.`);
+      }
     }
+    let dataset;
     try {
       dataset = pw.datasets.fromCSV(text, { name: e.name, ...csvOptions });
     } catch (error) {
-      if (columns && !order && error.code === "AMBIGUOUS_RESPONSE") {
-        throw Object.assign(new Error(`${error.message} If one of them is the order or time of the spectra, choose it under Order column.`), { code: error.code, orderColumns: columns });
+      if (reference !== null && error.code === "INVALID_NUMBER" && error.details?.column === reference) {
+        error.message = `${error.message.replace(/ If the column holds class labels.*$/, "")} Choose another Reference column, or none.`;
+        Object.assign(error, { columns, order: order?.header ?? null });
       }
       throw error;
     }
-    if (csvOptions?.classes) dataset = new pw.Dataset({ ...dataset, classes: null, className: null }); // (the order column, read as labels: not classes)
     out = {
       dataset,
       columns,
       order,
-      plan: { csv: e.name, ...(csvOptions ? { csvOptions, orderColumn: order.header } : {}) },
+      reference,
+      plan: { csv: e.name, ...(csvOptions ? { csvOptions } : {}), ...(order ? { orderColumn: order.header } : {}) },
       digest,
       notes,
       timed: false,
@@ -238,13 +254,40 @@ async function readFiles(files, { needTable = false, sequence = null } = {}) {
 }
 
 /**
- * The fromCSV options that keep the order column from being taken for the
- * references: the one other column as { response }; without one, the order
- * column as { classes } (labels are any text, so it is read and left unused).
+ * The column of a sequence's CSV read as its references, or null: the one
+ * `asked` for; without a choice, the only column that could be (not the
+ * order used, not named as an order, not text, not counting the rows). A
+ * class column is one only when it holds numbers and is the file's only
+ * column, as in the reader. With several the user has to choose.
  */
-function orderCsvOptions(columns, header) {
-  const others = columns.filter((c) => c.header !== header);
-  return others.length === 1 ? { response: others[0].header } : { classes: header };
+function referenceOf(columns, order, asked, file) {
+  if (asked === null) return null;
+  if (asked !== undefined) {
+    if (asked === order) throw fail(`"${asked}" orders the spectra, so it is not read as the references too: choose another Order column first.`, "INVALID_REFERENCE");
+    if (!columns.some((c) => c.header === asked && c.use !== "group")) throw fail(`${file} has no column "${asked}" to read references from.`, "INVALID_REFERENCE");
+    return asked;
+  }
+  const readable = (c) => ["number", "mixed", "empty"].includes(c.values);
+  const others = columns.filter((c) => c.use === "other" && c.header !== order && !c.ordering && readable(c));
+  if (others.length > 1) {
+    throw fail(`Several columns could hold the references (${others.slice(0, 5).map((c) => `"${c.header}"`).join(", ")}${others.length > 5 ? `, and ${others.length - 5} more` : ""}): choose one under Reference column, or none.`, "AMBIGUOUS_REFERENCE");
+  }
+  if (others.length) return others[0].header;
+  const named = columns.filter((c) => c.use !== "group");
+  return named.length === 1 && named[0].use === "class" && named[0].values === "number" ? named[0].header : null;
+}
+
+/**
+ * The fromCSV options that read `reference` (null: no references) and none
+ * of the other columns: the view uses no classes, and groups only when one
+ * column holds them. Null when the file needs no options.
+ */
+function sequenceCsvOptions(columns, reference) {
+  const groups = columns.filter((c) => c.use === "group").length;
+  const ignore = [...new Set(columns.filter((c) => c.header !== reference && (c.use !== "group" || groups > 1)).map((c) => c.header))];
+  const only = columns.filter((c) => c.use !== "group").length === 1;
+  const options = { ...(reference !== null && !(only && columns.find((c) => c.header === reference).values !== "counter") ? { response: reference } : {}), ...(ignore.length ? { ignore } : {}) };
+  return Object.keys(options).length ? options : null;
 }
 
 /**
@@ -294,7 +337,6 @@ function ordered(read, order, timeSource) {
     times = t.map((v) => (v - t[0]) / 1000);
   } else if (timeSource === "column") {
     if (!read.plan.csv || !data.responseName) throw fail("This file has no value column to read times from.", "NO_TIME");
-    if (hidden.has(studyKeyOf(read))) throw fail(`The test set of ${read.what} is blind in the workbench, so its ${data.responseName} column is not read here.`, "BLIND");
     const unit = (data.responseUnit ?? "").trim().toLowerCase();
     if (!Object.hasOwn(TIME_UNITS, unit)) throw fail(`The ${data.responseName} column is in "${data.responseUnit}", not a unit of time this view knows (s, ms, min, h; none means seconds).`, "NO_TIME");
     timeScale = TIME_UNITS[unit];
@@ -349,7 +391,8 @@ function summary(read, order) {
     studyKey: studyKeyOf(read),
     hidden: hidden.has(studyKeyOf(read)),
     columns: read.columns ?? null,
-    orderColumn: read.order ? { header: read.order.header, kind: read.order.kind } : null,
+    orderColumn: read.order ? { header: read.order.header, kind: read.order.kind, ordering: read.order.ordering } : null,
+    referenceColumn: read.reference ?? null,
   };
 }
 
@@ -449,6 +492,31 @@ function windowed(dataset, from, to) {
   return dataset.window(axis[first], axis[last]);
 }
 
+/**
+ * The studies whose test references the times of a blend may be: those times
+ * are a CSV's value column, so they are the references of the study the file
+ * is (its SHA-256), and of beer when a scan is one of its spectra and the
+ * column is not named as a time. The page hides the blend when one becomes
+ * blind; one that is blind now is refused.
+ */
+async function timeStudies(job, read, raw) {
+  if (job.timeSource !== "column") return [];
+  await loadBeer();
+  const name = read.dataset.responseName;
+  const own = studyKeyOf(read);
+  const studies = [...(own ? [own] : []), ...(!isOrderName(name) && (sharesRow(beer, read.dataset) || sharesRow(beer, raw)) ? ["beer"] : [])];
+  const over = studies.find((key) => hidden.has(key));
+  if (over !== undefined) {
+    throw fail(
+      over === own
+        ? `The test set of ${read.what} is blind in the workbench, so its ${name} column is not read here.`
+        : `The test set of the bundled beer study is blind in the workbench, and some scans of ${read.what} are its spectra: the ${name} column could be their references, so it is not read here.`,
+      "BLIND",
+    );
+  }
+  return studies;
+}
+
 const sameAxis = (a, b) => a.length === b.length && Array.from(a).every((v, j) => v === b[j]);
 
 // ------------------------------------------------------- 1. blend end point
@@ -461,8 +529,9 @@ async function blendScans(job) {
   if (job.relative && token !== "none") throw fail("% RSD needs the scans as measured: after SNV or a derivative the block means are near zero or change sign, so a relative SD means nothing. Choose no preprocessing or plain SD.", "INVALID_OPTION");
   const steps = stepsOf(token);
   const raw = windowed(dataset, job.from, job.to);
+  const studies = await timeStudies(job, read, raw);
   const data = steps.length ? pw.preprocess(raw, steps) : raw;
-  return { read, raw, data, steps, times, token, order, timeScale };
+  return { read, raw, data, steps, times, token, order, timeScale, timeStudies: studies };
 }
 
 function mbsdOptions(job, times) {
@@ -480,7 +549,7 @@ function mbsdOptions(job, times) {
 const blockOut = (b) => ({ first: b.first, last: b.last, time: b.time, value: Number.isFinite(b.value) ? b.value : null, below: b.below, gap: b.gap });
 
 async function blend(job) {
-  const { read, data, times, token, order, timeScale } = await blendScans(job);
+  const { read, data, times, token, order, timeScale, timeStudies } = await blendScans(job);
   const options = mbsdOptions(job, times);
   const out = await pw.movingBlockSD(data, options);
   return {
@@ -496,6 +565,7 @@ async function blend(job) {
     preprocessText: describePreprocess(token),
     options: { ...options, time: undefined },
     timed: Boolean(options.time),
+    timeStudies,
     blocks: out.blocks.map(blockOut),
     endPoint: out.endPoint,
   };
@@ -507,7 +577,7 @@ async function blend(job) {
  * whole run, and how the two compare.
  */
 async function replay(job, post) {
-  const { read, raw, data, steps, times, token, order, timeScale } = await blendScans(job);
+  const { read, raw, data, steps, times, token, order, timeScale, timeStudies } = await blendScans(job);
   const options = mbsdOptions(job, times);
   const { time, ...streamOptions } = options;
   const stream = pw.movingBlockStream(streamOptions);
@@ -518,7 +588,7 @@ async function replay(job, post) {
       const scan = steps.length ? pw.preprocess(raw.take([i]), steps).X : raw.X.subarray(i * raw.cols, (i + 1) * raw.cols);
       const b = stream.push(scan, time ? time[i] : undefined);
       if (b) blocks.push({ first: b.last - job.blockSize + 1, last: b.last, time: b.time, value: Number.isFinite(b.value) ? b.value : null, below: options.threshold ? b.below : null, gap: b.gap, endPoint: b.endPoint });
-      post({ type: "progress", scan: i, id: raw.ids[i], rows: raw.rows, block: b ? blocks[blocks.length - 1] : null });
+      post({ type: "progress", scan: i, id: raw.ids[i], rows: raw.rows, timeStudies, block: b ? blocks[blocks.length - 1] : null });
       if (job.pace > 0) await new Promise((resolve) => setTimeout(resolve, job.pace));
     }
     streamEnd = stream.endPoint;
@@ -548,6 +618,7 @@ async function replay(job, post) {
     preprocessText: describePreprocess(token),
     options: { ...options, time: undefined },
     timed: Boolean(options.time),
+    timeStudies,
     blocks,
     endPoint: streamEnd === null ? null : { scan: streamEnd, id: raw.ids[streamEnd] },
     batch: { blocks: batch.blocks.map(blockOut), endPoint: batch.endPoint },
@@ -619,26 +690,52 @@ async function calibrate(spec) {
     );
   }
   // Beer's hidden test spectra opened from another file (with references) as calibration rows: the same.
-  if (hidden.has("beer") && c.studyKey !== "beer") {
+  // Looked for whatever is blind now, so that the page can hide the calibration when beer becomes blind later.
+  if (!c.beerRows) {
     await loadBeer();
-    if (sharesRow(windowed(blindSplits.has("beer") ? beer : beer.role("test"), c.settings.from, c.settings.to), c.cal)) {
-      throw fail(`The test set of the bundled beer study is blind in the workbench, and some calibration rows of ${c.studyName} are its test spectra: nothing is fitted to their references. Lock the model there first.`, "BLIND");
-    }
+    c.beerRows = c.studyKey === "beer" ? { test: false, any: false } : { test: sharesRow(beer.role("test"), c.cal), any: sharesRow(beer, c.cal) };
+  }
+  if (blindSplits.has("beer") ? c.beerRows.any : hidden.has("beer") && c.beerRows.test) {
+    throw fail(`The test set of the bundled beer study is blind in the workbench, and some calibration rows of ${c.studyName} are its test spectra: nothing is fitted to their references. Lock the model there first.`, "BLIND");
   }
   return c;
 }
 
-/** Is any spectrum of `seq` value for value one of `data`, on the same axis? */
+// Spectra are compared where two axes meet; fewer common points than this say nothing.
+const MIN_SHARED_POINTS = 5;
+
+/** The columns of two axes (each increasing or decreasing) at the same points (to 1e-9 relative): [[column of a, column of b], ...]. */
+function sharedPoints(a, b) {
+  const upward = (axis) => [...axis.keys()].sort((i, j) => axis[i] - axis[j]);
+  const [ia, ib] = [upward(a), upward(b)];
+  const pairs = [];
+  for (let i = 0, k = 0; i < ia.length && k < ib.length; ) {
+    const d = a[ia[i]] - b[ib[k]];
+    if (Math.abs(d) <= 1e-9 * Math.abs(a[ia[i]])) pairs.push([ia[i++], ib[k++]]);
+    else if (d < 0) i++;
+    else k++;
+  }
+  return pairs;
+}
+
+/**
+ * Is any spectrum of `seq` one of `data`, value for value at every axis point
+ * the two have in common (at least MIN_SHARED_POINTS)? A cropped, thinned or
+ * reversed copy is found; one with a changed digit is not.
+ */
 function sharesRow(data, seq) {
-  if (!sameAxis(data.axis, seq.axis)) return false;
-  const p = seq.cols;
-  const first = new Map(); // rows by their first value
-  for (let i = 0; i < data.rows; i++) first.set(data.X[i * p], [...(first.get(data.X[i * p]) ?? []), i]);
+  const points = sharedPoints(data.axis, seq.axis);
+  if (points.length < MIN_SHARED_POINTS) return false;
+  const [d0, s0] = points[0];
+  const first = new Map(); // rows by their first common value
+  for (let i = 0; i < data.rows; i++) {
+    const value = data.X[i * data.cols + d0];
+    if (first.has(value)) first.get(value).push(i);
+    else first.set(value, [i]);
+  }
   for (let i = 0; i < seq.rows; i++) {
-    for (const k of first.get(seq.X[i * p]) ?? []) {
-      let j = 0;
-      while (j < p && data.X[k * p + j] === seq.X[i * p + j]) j++;
-      if (j === p) return true;
+    for (const k of first.get(seq.X[i * seq.cols + s0]) ?? []) {
+      if (points.every(([d, s]) => data.X[k * data.cols + d] === seq.X[i * seq.cols + s])) return true;
     }
   }
   return false;
@@ -759,7 +856,7 @@ async function fitOrCached(spec) {
       residuals,
       residualSource: cv ? "cv" : "fit",
       studyKey,
-      studyName: saved?.study?.name ?? read?.what ?? "beer",
+      studyName: saved?.study?.name ?? read?.what ?? "beer", // (no file read: beer)
       // Every row of the study (its test rows too) on the model's window: new spectra are looked up among them (see studiesOf).
       studyData: data,
       savedBlind: saved ? saved.blind?.blind === true && saved.blind?.revealed !== true : false,
@@ -771,7 +868,6 @@ async function fitOrCached(spec) {
       axis: [cal.axis[0], cal.axis[cal.cols - 1]],
       stepsCode: calls,
       analysisName: spec.analysis?.name ?? null,
-      studyName: saved?.study?.name ?? (spec.source === "beer" ? "beer" : read?.what),
       savedVersion: saved?.version ?? null,
       warnings: [...(cv?.warnings ?? []), ...(fitted.warnings ?? [])],
     };
@@ -791,7 +887,7 @@ function calibrationOut(c) {
     rmsec: c.rmsec,
     residualSource: c.residualSource,
     studyKey: c.studyKey,
-    beerChecked: hidden.has("beer") || c.studyKey === "beer", // (looked for beer's hidden test spectra, see calibrate)
+    beerRows: c.beerRows,
     curve: c.curve,
     numFolds: c.numFolds,
     rows: c.cal.rows,
@@ -889,7 +985,7 @@ function chartOf(chartOptions, reference, values) {
  */
 async function controlChart(job) {
   const c = await calibrate(job.calibration);
-  const read = await sequenceOf(job.sequence, job.orderColumn, job.blind);
+  const read = await sequenceOf(job.sequence, job);
   const { dataset, order: used } = ordered(read, job.order, "none");
   const placed = sequenceOrder(read, dataset, used);
   const seq = windowed(placed.dataset, c.settings.from, c.settings.to);
@@ -904,7 +1000,6 @@ async function controlChart(job) {
     throw fail(`The sequence's axis is in ${units[0]}; the calibration's in ${units[1]}.`, "AXIS_MISMATCH");
   }
   // Blind: the references leave this function only as "there are some"; nothing below is computed from them.
-  if (hidden.has("beer") || recorded.has("beer")) await loadBeer();
   const studies = studiesOf(read, seq, c);
   const hiddenBy = studies.some((key) => hidden.has(key) || (key === c.studyKey && c.savedBlind && !recorded.has(key))) ? "workbench" : job.blind ? "view" : null;
   const given = Array.from(seq.y).some(Number.isFinite);
@@ -974,9 +1069,9 @@ async function controlChart(job) {
 
 // ---- predict new spectra: which predictions to trust (patworks.app.Predict)
 
-/** The new spectra of a chart job: a CSV's order column is looked for (see readFiles). */
-function sequenceOf(spec, column, blind) {
-  return source(spec, { sequence: { column, blind } });
+/** The new spectra of a job: a CSV's order and reference columns are those chosen, or looked for (see readFiles). */
+function sequenceOf(spec, { orderColumn, referenceColumn, blind }) {
+  return source(spec, { sequence: { column: orderColumn, reference: referenceColumn, blind } });
 }
 
 const refuseOrderColumn = (header) => {
@@ -1023,7 +1118,7 @@ function sequenceOrder(read, dataset, used) {
 function studiesOf(read, seq, c) {
   const keys = new Set([studyKeyOf(read)]);
   if (sharesRow(c.studyData, seq)) keys.add(c.studyKey);
-  if (beer && c.studyKey !== "beer" && sharesRow(windowed(beer, c.settings.from, c.settings.to), seq)) keys.add("beer");
+  if (c.studyKey !== "beer" && sharesRow(beer, seq)) keys.add("beer"); // (loaded by calibrate)
   keys.delete(null);
   return [...keys];
 }
@@ -1167,7 +1262,7 @@ async function batchMonitor(job) {
 
 async function open(job) {
   if (!job.sequence) return { kind: "open", summary: summary(await source(job.source, { needTable: false }), job.order) };
-  const read = await sequenceOf(job.source, job.orderColumn, job.blind);
+  const read = await sequenceOf(job.source, job);
   if ((job.blind || hidden.has(studyKeyOf(read))) && read.order && !read.order.ordering) refuseOrderColumn(read.order.header);
   return { kind: "open", summary: summary(read, job.order) };
 }
@@ -1186,7 +1281,7 @@ self.onmessage = async ({ data }) => {
     const out = await run(data.job, post);
     post({ type: "result", out });
   } catch (error) {
-    post({ type: "error", message: error?.message ?? String(error), code: error?.code ?? null, orderColumns: error?.orderColumns ?? null });
+    post({ type: "error", message: error?.message ?? String(error), code: error?.code ?? null, columns: error?.columns ?? null, order: error?.order });
   }
 };
 ready.then(

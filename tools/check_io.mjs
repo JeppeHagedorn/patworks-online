@@ -643,6 +643,19 @@ for (const [reader, names] of [
     [codeOf(() => read("id,moisture,400,402\na,1,1,2\n", { classes: "moisture", response: "moisture" })), codeOf(() => read("x,a,b\n1,2,3\n2,3,4\n", { layout: "columns", classes: "a" }))].join(),
     "INVALID_OPTION,INVALID_OPTION",
   );
+  {
+    const text = "id,Time (min),Class,Temp,moisture (%),400,402\na,3,A,20,1.5,1,2\nb,2,B,21,2.5,2,3\n";
+    const d = read(text, { ignore: ["Time (min)", "Temp"] });
+    const none = read(text, { ignore: ["Time (min)", "Temp", "Class", "moisture (%)"] });
+    check(
+      "CSV: { ignore } leaves columns out whatever they hold; an unknown one, a spectrum's, no list, and one spectrum per column are refused",
+      [
+        Array.from(d.y), d.responseName, d.classes, Array.from(d.X), none.responseName, Array.from(none.y).every(Number.isNaN), none.classes,
+        codeOf(() => read(text, { ignore: ["time"] })), codeOf(() => read(text, { ignore: ["400"] })), codeOf(() => read(text, { ignore: "Temp" })), codeOf(() => read("x,a,b\n1,2,3\n2,3,4\n", { layout: "columns", ignore: ["a"] })),
+      ],
+      [[1.5, 2.5], "moisture", ["A", "B"], [1, 2, 2, 3], "", true, null, "UNKNOWN_COLUMN", "UNKNOWN_COLUMN", "INVALID_OPTION", "INVALID_OPTION"],
+    );
+  }
   const percent = Array.from({ length: 8 }, (_, i) => `s${i},${(10 + i * 0.7).toFixed(1)}%,${i},${i + 1}`).join("\n");
   const spaced = Array.from({ length: 8 }, (_, i) => `s${i};1 23${i},5;${i};${i + 1}`).join("\n");
   check(

@@ -210,7 +210,7 @@ class Runner {
         else if (this.current && data.seq === this.current.seq) {
           if (data.type === "progress") this.current.progress?.(data);
           else if (data.type === "result") this.settle(this.current, null, data.out);
-          else if (data.type === "error") this.settle(this.current, Object.assign(new Error(data.message), { code: data.code, orderColumns: data.orderColumns }));
+          else if (data.type === "error") this.settle(this.current, Object.assign(new Error(data.message), { code: data.code, columns: data.columns, order: data.order }));
         }
       });
       worker.addEventListener("error", (event) => {
@@ -559,15 +559,16 @@ function sourceCode(plan, name, order = "name") {
   if (plan.example === "beer-test") return { needs: [], lines: [`const ${name} = (await pw.datasets.load("beer")).role("test");`] };
   if (plan.csv) {
     const file = `files[${codeString(plan.csv)}]`;
-    if (plan.orderColumn === undefined) return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(${file}, { name: ${codeString(plan.csv)} });`] };
-    const [[option, header]] = Object.entries(plan.csvOptions);
+    const { response, ignore } = plan.csvOptions ?? {};
+    const options = `{ name: ${codeString(plan.csv)}${response === undefined ? "" : `, response: ${codeString(response)}`}${ignore ? `, ignore: ${names(ignore)}` : ""} }`;
+    if (plan.orderColumn === undefined) return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(${file}, ${options});`] };
     return {
       needs: [plan.csv],
       lines: [
         `// In the order of a column of the file (equal values in file order); it is not a reference.`,
         `const { readOrderColumn } = await import("./csv.js");`,
         `const ${name}At = readOrderColumn(${file}, ${codeString(plan.orderColumn)}).values;`,
-        `const ${name}Read = pw.datasets.fromCSV(${file}, { name: ${codeString(plan.csv)}, ${option}: ${codeString(header)} });`,
+        `const ${name}Read = pw.datasets.fromCSV(${file}, ${options});`,
         `const ${name} = ${name}Read.take([...${name}At.keys()].sort((a, b) => ${name}At[a] - ${name}At[b] || a - b));`,
       ],
     };
@@ -792,8 +793,10 @@ async function runBlend(kind) {
     options: { blockSize: job.blockSize, statistic: job.statistic, relative: job.relative, threshold: job.threshold > 0 ? job.threshold : undefined },
   };
   let shownAt = 0;
+  blend.hiddenWhy = null;
   try {
     const out = await runners.blend.run(job, (progress) => {
+      live.timeStudies = progress.timeStudies;
       live.ids[progress.scan] = progress.id;
       if (progress.block) {
         live.blocks.push(progress.block);
@@ -810,14 +813,47 @@ async function runBlend(kind) {
       }
     });
     blend.live = null;
+    if (timesHidden(out)) { // made blind while it was computed: dropped unseen
+      clearBlend();
+      $("blend-status").textContent = BLEND_HIDDEN;
+      return;
+    }
     blend.result = out;
     $("blend-progress").textContent = "";
     showBlend(out);
     $("blend-status").textContent = `Done in a worker${out.kind === "replay" ? " (replay)" : ""}.`;
   } catch (error) {
     blend.live = null;
-    $("blend-status").textContent = errorText(error);
+    if (error.code === "BLIND") clearBlend(); // (an earlier result may hold what is hidden now)
+    $("blend-status").textContent = blend.hiddenWhy ?? errorText(error);
     if (blend.result) blendChart.update();
+  }
+}
+
+const BLEND_HIDDEN = "The times of this blend come from a value column that may hold references the workbench hides now (blind), so its result is not shown.";
+/** Were the times of a blend read from a value column that may hold references hidden now? */
+const timesHidden = (r) => Boolean(r?.timeStudies?.length) && r.timeStudies.some((key) => blindStudies().hidden.includes(key));
+
+/** Nothing of an earlier blend stays, on the page or in memory. */
+function clearBlend() {
+  blend.result = null;
+  blend.live = null;
+  for (const id of ["blend-text", "blend-table", "blend-progress", "blend-readout"]) $(id).replaceChildren();
+  blendChart.selected = null;
+  blendChart.update();
+  blendChart.chart.render();
+  $("blend-result").hidden = true;
+}
+
+/** Hide a blend, shown or being replayed, whose times blind mode now hides. */
+function applyBlindToBlend() {
+  if (!timesHidden(blend.result) && !timesHidden(blend.live)) return;
+  const replaying = Boolean(blend.live);
+  clearBlend();
+  $("blend-status").textContent = BLEND_HIDDEN;
+  if (replaying) {
+    blend.hiddenWhy = BLEND_HIDDEN;
+    runners.blend.stop();
   }
 }
 
@@ -948,7 +984,7 @@ wireCopy("blend-copy", "blend-code");
 
 // ================================================================== 2. prediction control chart
 
-const chartState = { marked: null, columns: [], orderColumn: undefined, sequence: null, seqSummary: null, analysis: null, calFiles: null, calSummary: null, calibration: null, result: null };
+const chartState = { marked: null, columns: [], orderColumn: undefined, referenceColumn: undefined, sequence: null, seqSummary: null, analysis: null, calFiles: null, calSummary: null, calibration: null, result: null };
 
 function calibrationSpec() {
   const sourceKind = $("cal-source").value;
@@ -1031,6 +1067,12 @@ async function fitCalibration() {
   try {
     const out = await runners.chart.run({ kind: "calibration", calibration: spec });
     if (chartState.pendingSpec !== spec) return null;
+    if (calibrationHidden(out.calibration)) { // made blind while it was fitted: dropped unseen
+      chartState.calibration = null;
+      $("cal-text").textContent = CALIBRATION_HIDDEN;
+      chartCode();
+      return null;
+    }
     chartState.calibration = out.calibration;
     say($("cal-text"), calibrationParts(out.calibration));
     chartCode();
@@ -1038,6 +1080,7 @@ async function fitCalibration() {
   } catch (error) {
     if (chartState.pendingSpec !== spec) return null;
     chartState.calibration = null;
+    if (error.code === "BLIND") clearChart(); // (an earlier result may hold what is hidden now)
     $("cal-text").textContent = `Not fitted: ${errorText(error)}`;
     return null;
   }
@@ -1061,43 +1104,54 @@ async function openCalibrationSpectra() {
   await fitCalibration();
 }
 
-/** The order columns of a CSV sequence in the select: file order, then each column; `used` is the one the rows are ordered by. */
-function showOrderColumns(columns, used) {
+/**
+ * The columns of a CSV sequence in the two selects, Order column and
+ * Reference column: `order` and `reference` are the ones used (null: none;
+ * undefined: not settled, the file was not opened, so there is a choice to make).
+ */
+function showColumns(columns, order, reference) {
   chartState.columns = columns ?? [];
-  $("seq-column-field").hidden = !chartState.columns.length;
-  $("seq-column").replaceChildren(
-    new Option("none: file order", ""),
-    ...chartState.columns.map(({ header }, k) => new Option(header, String(k), header === used, header === used)),
-  );
+  const fill = (select, none, used, choosable) => {
+    const options = chartState.columns.flatMap((c, k) => (choosable(c) ? [new Option(c.header, String(k), c.header === used, c.header === used)] : []));
+    $(`${select}-field`).hidden = !options.length;
+    const ask = new Option("choose…", "ask", true, true);
+    ask.disabled = true;
+    $(select).replaceChildren(...(used === undefined ? [ask] : []), new Option(none, ""), ...options);
+    if (used === null) $(select).value = "";
+  };
+  fill("seq-column", "none: file order", order, (c) => c.use === "other");
+  // Text is no reference; a class column only when it holds numbers (as the reader takes it).
+  fill("seq-reference", "none", reference, (c) => (c.use === "other" && c.values !== "text") || (c.use === "class" && c.values === "number"));
 }
-/** The order column asked for: undefined (one headed time, order, ... when there is one), null (none), or a header. */
-const orderColumnAsked = () => chartState.orderColumn;
 
-/** `column`: see orderColumnAsked; a new file starts with undefined. */
-async function openSequence(source, column = undefined) {
+/**
+ * Open a sequence. `orderColumn` and `referenceColumn` are what was asked of
+ * a CSV's columns: a header, null (none), or undefined (a new file: the
+ * worker looks for them).
+ */
+async function openSequence(source, { orderColumn, referenceColumn } = {}) {
+  const asked = { orderColumn, referenceColumn };
   chartState.sequence = source;
-  chartState.orderColumn = column;
+  Object.assign(chartState, asked, { seqAsked: asked });
   $("seq-source").textContent = waitingText(runners.chart, "Reading…");
   try {
-    const out = await runners.chart.run({ kind: "open", sequence: true, source, order: $("seq-order").value, orderColumn: column, blind: $("seq-blind").checked });
-    if (chartState.sequence !== source || chartState.orderColumn !== column) return;
+    const out = await runners.chart.run({ kind: "open", sequence: true, source, order: $("seq-order").value, ...asked, blind: $("seq-blind").checked });
+    if (chartState.seqAsked !== asked) return;
     chartState.seqSummary = out.summary;
     const s = out.summary;
     $("seq-order").disabled = s.csv || Boolean(s.example);
     $("seq-order").querySelector('option[value="time"]').disabled = !s.timed;
     if (s.order === "time" || s.order === "name") $("seq-order").value = s.order;
-    showOrderColumns(s.columns, s.orderColumn?.header);
+    showColumns(s.columns, s.orderColumn?.header ?? null, s.referenceColumn);
     blindShown();
   } catch (error) {
-    if (chartState.sequence !== source || chartState.orderColumn !== column) return;
+    if (chartState.seqAsked !== asked) return;
     chartState.seqSummary = null;
-    // A file refused for its order column can still be opened with another one.
-    if (error.orderColumns || column !== undefined) {
-      if (error.orderColumns) showOrderColumns(error.orderColumns);
-      if (column === undefined) chartState.orderColumn = null;
-    } else {
+    // A file refused for one of its columns can still be opened with another one.
+    if (error.columns) showColumns(error.columns, error.order, undefined);
+    else if (orderColumn === undefined && referenceColumn === undefined) {
       chartState.sequence = null;
-      showOrderColumns(null);
+      showColumns(null);
     }
     $("seq-source").textContent = `Not opened: ${errorText(error)}`;
     chartCode();
@@ -1126,25 +1180,36 @@ function blindShown() {
 }
 
 /**
- * Hide what blind mode now hides: a result with references on screen goes
- * when the box is ticked, or when a study it belongs to has become blind in
- * the workbench (another tab); so does a calibration whose split has.
+ * Does a result hold references that are hidden now (by the box, or in the
+ * workbench)? They are its references, or the column it is ordered by when
+ * that is not named as an order: the values of any other could be them.
  */
-function applyBlind() {
+function chartHidden(r) {
+  if (!r?.withReferences && !(r?.sequence.orderColumn && !r.sequence.orderColumn.ordering)) return false;
+  const { hidden } = blindStudies();
+  return $("seq-blind").checked || r.studies.some((key) => hidden.includes(key));
+}
+
+/** Is a calibration fitted to references that are hidden now: its study's blind split, or beer's blind rows opened from another file? */
+function calibrationHidden(c) {
+  if (!c) return false;
   const { hidden, splits } = blindStudies();
-  const r = chartState.result;
-  const over = r?.withReferences && ($("seq-blind").checked || r.studies.some((key) => hidden.includes(key)));
-  // (An opened calibration fitted before beer became blind was not searched for beer's test spectra: fit it again.)
-  const unsafe = (c) => Boolean(c) && (splits.includes(c.studyKey) || (hidden.includes("beer") && !c.beerChecked));
-  const calibrationOver = unsafe(chartState.calibration);
-  if (calibrationOver) {
+  return splits.includes(c.studyKey) || (splits.includes("beer") ? c.beerRows.any : hidden.includes("beer") && c.beerRows.test);
+}
+const CALIBRATION_HIDDEN = "Some rows of this calibration are in a test set the workbench keeps blind now, so nothing fitted to their references is shown. Lock the model there first.";
+
+/** Hide what blind mode now hides, of what is on the page; what is still being computed is asked again when it arrives. */
+function applyBlind() {
+  if (calibrationHidden(chartState.calibration)) {
     chartState.calibration = null;
-    $("cal-text").textContent = "The workbench keeps a test set blind now that this calibration may hold: fit it again to see whether it can be used.";
+    $("cal-text").textContent = CALIBRATION_HIDDEN;
   }
-  if (over || unsafe(r?.calibration)) {
+  const calibrationOver = calibrationHidden(chartState.result?.calibration);
+  if (calibrationOver || chartHidden(chartState.result)) {
     clearChart();
-    $("chart-status").textContent = "The references are hidden now (blind), with the charts computed from them. Chart the sequence again to see the predictions.";
+    $("chart-status").textContent = calibrationOver ? CALIBRATION_HIDDEN : "The references are hidden now (blind), with the charts that hold them. Chart the sequence again to see the predictions.";
   }
+  applyBlindToBlend();
   blindShown();
 }
 
@@ -1169,7 +1234,8 @@ function chartJob() {
     calibration: calibrationSpec(),
     sequence: chartState.sequence,
     order: $("seq-order").value,
-    orderColumn: orderColumnAsked(),
+    orderColumn: chartState.orderColumn,
+    referenceColumn: chartState.referenceColumn,
     blind: $("seq-blind").checked,
     flagChart: $("chart-flag").value,
     lambda: numberOf("chart-lambda"),
@@ -1192,9 +1258,11 @@ async function runChart() {
   try {
     chartState.lastJob = job;
     const out = await runners.chart.run(job);
-    // Made blind (here or in the workbench) while it was computed: what it holds of the references is dropped unseen.
-    if (out.withReferences && ($("seq-blind").checked || out.studies.some((key) => blindStudies().hidden.includes(key)))) {
-      $("chart-status").textContent = "The references were hidden (blind) while the charts were computed: chart the sequence again.";
+    // Made blind (here or in the workbench) while it was computed: dropped unseen, with any earlier result.
+    if (calibrationHidden(out.calibration) || chartHidden(out)) {
+      clearChart();
+      applyBlind();
+      $("chart-status").textContent = calibrationHidden(out.calibration) ? CALIBRATION_HIDDEN : "The references were hidden (blind) while the charts were computed: chart the sequence again.";
       return;
     }
     chartState.result = out;
@@ -1204,6 +1272,10 @@ async function runChart() {
     showChart(out);
     $("chart-status").textContent = `Done in a worker.${out.mode === "none" ? ` ${noChartWhy(job, out)}` : ""}`;
   } catch (error) {
+    if (error.code === "BLIND") { // (an earlier result may hold what is hidden now)
+      clearChart();
+      applyBlind();
+    }
     $("chart-status").textContent = errorText(error);
   }
 }
@@ -1600,7 +1672,7 @@ function fillPredictions() {
   const ordered = r.orderText !== null;
   const head = document.createElement("thead");
   const top = document.createElement("tr");
-  const headers = [["Check"], ["Id", "id"], ...(ordered ? [[r.orderKind === "time" ? "Time" : r.sequence.orderColumn.header]] : []), ["Predicted"], ...(r.withReferences ? [["Reference"], ["Residual"]] : []), ["T²"], ["Q"], ["Reason", "reason"]];
+  const headers = [["Check"], ["Id", "id"], ["Reason", "reason"], ...(ordered ? [[r.orderKind === "time" ? "Time" : r.sequence.orderColumn.header]] : []), ["Predicted"], ...(r.withReferences ? [["Reference"], ["Residual"]] : []), ["T²"], ["Q"]];
   for (const [text, className] of headers) {
     const th = node("th", text, className);
     th.scope = "col";
@@ -1623,12 +1695,12 @@ function fillPredictions() {
     row.append(
       node("td", String(i + 1)),
       name,
+      node("td", r.checks.reasons[i], "reason"),
       ...(ordered ? [node("td", r.orderKind === "column" && r.sequence.orderColumn.kind === "number" ? sig(Number(r.orderText[i]), 6) : r.orderText[i])] : []),
       node("td", sig(r.predictions[i], 4)),
       ...(r.withReferences ? [node("td", sig(r.references[i], 4)), node("td", sig(r.residuals[i], 3))] : []),
       node("td", sig(r.diagnostics.t2[i], 3)),
       node("td", sig(r.diagnostics.q[i], 3)),
-      node("td", r.checks.reasons[i], "reason"),
     );
     body.append(row);
   });
@@ -1702,9 +1774,17 @@ const chartFileName = (kind) => {
 };
 $("predict-download").addEventListener("click", () => chartState.result && download(chartFileName("predictions"), predictionsCsv()));
 $("predict-stats-download").addEventListener("click", () => chartState.result?.statistics && download(chartFileName("accuracy"), accuracyCsv()));
+// A column is the order or the references, not both: the latest choice takes it.
+const columnChosen = (id) => ($(id).value === "" ? null : chartState.columns[Number($(id).value)].header);
 $("seq-column").addEventListener("change", () => {
-  const value = $("seq-column").value;
-  if (chartState.sequence) openSequence(chartState.sequence, value === "" ? null : chartState.columns[Number(value)].header);
+  const orderColumn = columnChosen("seq-column");
+  const { sequence, referenceColumn } = chartState;
+  if (sequence) openSequence(sequence, { orderColumn, referenceColumn: orderColumn !== null && orderColumn === referenceColumn ? undefined : referenceColumn });
+});
+$("seq-reference").addEventListener("change", () => {
+  const referenceColumn = columnChosen("seq-reference");
+  const { sequence, orderColumn } = chartState;
+  if (sequence) openSequence(sequence, { referenceColumn, orderColumn: referenceColumn !== null && $("seq-column").selectedOptions[0]?.textContent === referenceColumn ? null : orderColumn });
 });
 $("seq-blind").addEventListener("change", applyBlind);
 // The workbench in another tab made a study blind (or unblind); a page kept in memory and shown again has missed that.

@@ -12,6 +12,7 @@
 //
 //   NODE_PATH=$(npm root -g) node tools/check_monitor_page.mjs
 
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -902,7 +903,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   const accuracyLine = await v.textContent("#predict-accuracy");
   check("predict: the line says so", accuracyLine, `RMSEP ${wantedStats.rmse.toPrecision(4)} · bias ${wantedStats.bias.toPrecision(3).replace("-", "−")} · SEP ${wantedStats.sep.toPrecision(4)} % Plato · R² ${wantedStats.r2.toFixed(3)} · N 20 · RPDP (SD/RMSE) ${wantedStats.rpd.toPrecision(4)} · reference SD ${wantedStats.referenceSD.toPrecision(4)} % Plato`);
   const flaggedRows = at95.reasons.flatMap((reason, i) => (reason ? [i] : []));
-  check("predict: the table has every row, the flagged ones with their reasons", await v.$$eval("#predict-table tbody tr", (rows) => rows.map((row) => row.lastElementChild.textContent)), at95.reasons);
+  check("predict: the table has every row, the flagged ones with their reasons", await v.$$eval("#predict-table tbody tr", (rows) => rows.map((row) => row.querySelector("td.reason").textContent)), at95.reasons);
 
   // Next flagged goes round; F and Esc; a tap in the table and in the T²–Q plot.
   const marked = () => v.$$eval("#predict-table tbody tr.selected", (rows) => rows.map((row) => Number(row.dataset.row)));
@@ -1010,7 +1011,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   check("order: the CSV gives each row's time as in the file, and its row there", [timedCsv[0].id, timedCsv[0].order, timedCsv[0].source_row], ["extrapolated", stamp(m - 1), String(m)]);
   check("order: the code orders the same way", (await runHere({ "timed.csv": timed })).find((l) => l.startsWith("flagged")), flaggedLine(inTime));
   await act(v, () => v.selectOption("#seq-column", { label: "none: file order" }));
-  check("order: without it, a file with two value columns says to choose", /choose it under Order column/.test(await v.textContent("#seq-source")), true);
+  check("order: without it, the file order; the times are named as not read, and the references stay", [/22 spectra .* 20 with Original extract references\. In file order .* Not read: the column "Time"\./.test(await v.textContent("#seq-source")), await v.locator("#seq-reference option:checked").textContent()], [true, refs.header]);
   await act(v, () => v.selectOption("#seq-column", { label: "Time" }));
   await chartIt();
   check("order: chosen again, the same result", (await out()).ids[0], "extrapolated");
@@ -1024,6 +1025,63 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   const holed = ids.map((_, i) => (i === 4 ? "" : stamp(i)));
   await openSeq("holed.csv", csvOf([{ header: "Time", cells: holed }, refs]));
   check("order: a missing time is refused, naming its line", /Not opened: .*Line 6, column "Time": the order is missing/.test(await v.textContent("#seq-source")), true);
+
+  // Which column is the order and which the references: files with more side columns, as process files have.
+  const letters = { header: "Class", cells: ids.map((_, i) => (i % 2 ? "A" : "B")) };
+  const time = { header: "Time (min)", cells: ids.map((_, i) => m - i) };
+  const temp = { header: "Temp", cells: ids.map((_, i) => 20 + i / 10) };
+  const seqText = () => v.textContent("#seq-source");
+  const used = () => v.evaluate(() => ["seq-column", "seq-reference"].map((id) => (document.getElementById(`${id}-field`).hidden ? "hidden" : document.getElementById(id).selectedOptions[0].textContent)));
+  await v.selectOption("#chart-flag", "none");
+  const opened = [];
+  for (const columns of [[time, letters], [time, { header: "Operator", cells: ids.map(() => "Bo") }], [{ header: "Order", cells: ids.map((_, i) => i + 1) }, time, refs], [time, letters, refs, { header: "Batch", cells: ids.map(() => 1) }, { header: "Lot", cells: ids.map(() => 2) }]]) {
+    await openSeq("process.csv", csvOf(columns));
+    await chartIt();
+    const o = await out();
+    opened.push([...(await used()), o?.ids[0], o?.withReferences]);
+    await v.evaluate(() => document.getElementById("seq-source").textContent = "");
+  }
+  check("columns: Time + Class, Time + a text column (no references), Order + Time + references, and classes with two group columns all open", opened, [
+    ["Time (min)", "none", "extrapolated", false], ["Time (min)", "none", "extrapolated", false], ["Order", refs.header, ids[0], true], ["Time (min)", refs.header, "extrapolated", true],
+  ]);
+  const processCsv = csvOf([time, refs, temp]);
+  await openSeq("process.csv", processCsv);
+  check("columns: two columns that could be the references: the page says what to choose, in its own words", [await seqText(), await used()], [
+    `Not opened: AMBIGUOUS_REFERENCE: Several columns could hold the references ("${refs.header}", "Temp"): choose one under Reference column, or none.`, ["Time (min)", "choose…"],
+  ]);
+  await act(v, () => v.selectOption("#seq-reference", { label: refs.header }));
+  await chartIt();
+  const chosen = await out();
+  check("columns: chosen, the references are read, the time still orders, and the statistics are the study's", [await used(), chosen.ids[0], near([chosen.statistics.rmse], [wantedStats.rmse], 1e-9), /Not read: the column "Temp"\./.test(await seqText())], [["Time (min)", refs.header], "extrapolated", true, true]);
+  const chosenCode = await runHere({ "process.csv": processCsv });
+  check("columns: the code reads the same columns", [chosenCode.find((l) => l.startsWith("flagged")), chosenCode.find((l) => l.startsWith("RMSEP"))?.slice(0, 12)], [flaggedLine(chosen), `RMSEP ${wantedStats.rmse.toFixed(4)}`]);
+  await act(v, () => v.selectOption("#seq-reference", { label: "none" }));
+  await chartIt();
+  check("columns: none: no references, and the unread columns are named", [(await out()).withReferences, (await out()).ids[0], /Not read: the columns "Original extract \(% Plato\)", "Temp" \(choose it under Reference column/.test(await seqText())], [false, "extrapolated", true]);
+  await act(v, () => v.selectOption("#seq-column", { label: "Temp" }));
+  await act(v, () => v.selectOption("#seq-reference", { label: "Temp" }));
+  check("columns: one column is not both: chosen as the references it stops being the order", await used(), ["none: file order", "Temp"]);
+  const dated = csvOf([{ header: "Date", cells: ids.map((_, i) => `${i + 1}/12/2026`) }, refs]);
+  await openSeq("dated.csv", dated);
+  const refusedDate = [/Line 2, column "Date": "1\/12\/2026" is not .*Choose another Order column, or none/.test(await seqText()), (await used())[0]];
+  await act(v, () => v.selectOption("#seq-column", { label: "none: file order" }));
+  await chartIt();
+  check("columns: a date that cannot be read is refused as the order, and the file opens without it", [refusedDate, (await out()).ids[0], (await out()).statistics.n], [[true, "choose…"], ids[0], 20]);
+  await openSeq("typo.csv", csvOf([time, { ...refs, cells: refs.cells.map((c, i) => (i === 3 ? "12.5x" : c)) }]));
+  check("columns: a reference that is no number is refused, naming its line, without the API's hint", [/Line 5, .*"12\.5x" is not a number\. Choose another Reference column, or none\./.test(await seqText()), /\{/.test(await seqText())], [true, false]);
+  // The reason is read without scrolling sideways, on the narrow iPad with every column there.
+  await v.setViewportSize({ width: 768, height: 1024 });
+  await openSeq("timed.csv", timed);
+  await chartIt();
+  const reasonFits = await v.evaluate(() => {
+    const box = document.querySelector(".predict-table");
+    box.scrollLeft = 0;
+    const edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
+    return [document.querySelectorAll("#predict-table th").length, [...document.querySelectorAll("#predict-table td.reason")].every((td) => td.getBoundingClientRect().right <= edge), document.documentElement.scrollWidth <= innerWidth];
+  });
+  check("predict: at 768 px every reason is inside the table's box, with order, reference and residual columns", reasonFits, [9, true, true]);
+  if (process.env.SHOT) await v.screenshot({ path: process.env.SHOT, fullPage: true });
+  await v.setViewportSize({ width: 1280, height: 900 });
 
   // Edges: a perfect reference (infinite RPD), one reference, another unit, text that a spreadsheet would run.
   await v.selectOption("#chart-flag", "none");
@@ -1067,7 +1125,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   check("blind: with the box ticked the references leave the worker nowhere: no residual, statistic, EWMA or CUSUM; the other checks stand", [
     hiddenRun.blind, hiddenRun.hiddenBy, hiddenRun.references.every((x) => x === null), hiddenRun.residuals.every((x) => x === null), hiddenRun.statistics, hiddenRun.chart, hiddenRun.checks.reasons, await v.textContent("#predict-accuracy"),
   ], [true, "view", true, true, null, null, at95.reasons, "Accuracy: hidden (blind)."]);
-  check("blind: the table has no Reference or Residual column, the CSV leaves them empty and says why", [await v.$$eval("#predict-table th", (h) => h.map((x) => x.textContent)), table((await save("#predict-download")).text).every((l) => l.reference === "" && l.residual === "" && l.references_hidden === "1")], [["Check", "Id", "Predicted", "T²", "Q", "Reason"], true]);
+  check("blind: the table has no Reference or Residual column, the CSV leaves them empty and says why", [await v.$$eval("#predict-table th", (h) => h.map((x) => x.textContent)), table((await save("#predict-download")).text).every((l) => l.reference === "" && l.residual === "" && l.references_hidden === "1")], [["Check", "Id", "Reason", "Predicted", "T²", "Q"], true]);
   check("blind: no reference, residual or statistic in the page's text, its result, code or files", await leaks(v), []);
   check("blind: the leak check finds them when they are shown", await (async () => {
     await act(v, () => v.uncheck("#seq-blind"));
@@ -1091,6 +1149,17 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await openSeq("maybe.csv", csvOf([refs]));
   await act(v, () => v.selectOption("#seq-column", { label: refs.header }));
   check("blind: a value column cannot be shown as the order while hidden", /could be them/.test(await v.textContent("#seq-source")), true);
+  // ... and one chosen before goes from the screen, with its files, when the box is ticked.
+  await act(v, () => v.uncheck("#seq-blind"));
+  await openSeq("maybe.csv", csvOf([refs], [...test.ids.keys()]));
+  await act(v, () => v.selectOption("#seq-column", { label: refs.header }));
+  await chartIt();
+  const ordering = await out();
+  await act(v, () => v.check("#seq-blind"));
+  check("blind: a chart ordered by a value column goes when the box is ticked after it", [ordering.withReferences, ordering.orderX, await out(), await v.isVisible("#chart-result"), await v.isVisible("#predict-download")], [false, [...test.y].sort((a, b) => a - b), null, false, false]);
+  await chartIt();
+  check("blind: ... and is refused after", [/could be them/.test(await v.textContent("#chart-status")), await out()], [true, null]);
+  await act(v, () => v.uncheck("#seq-blind"));
   await v.close();
 
   // The workbench's own blind mode, in one browser with both pages.
@@ -1109,10 +1178,53 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await act(mon, () => mon.click("#seq-example-drift"));
   await chartIt(mon);
   const open = await monOut();
+  // Also shown when Blind comes: a sequence ordered by a value column, a blend timed by one, and a calibration on beer's test rows.
+  const third = await both.newPage();
+  watch(third, "blind monitor, order and times");
+  await third.goto(`${origin}/monitor.html`);
+  await ready(third);
+  await openSeq("maybe.csv", csvOf([refs], [...test.ids.keys()]), third);
+  await act(third, () => third.selectOption("#seq-column", { label: refs.header }));
+  await chartIt(third);
+  const testBlend = csvOf([{ ...refs, header: "Extract" }], [...test.ids.keys()]);
+  const blendBy = async (name, text, column = "column") => {
+    await act(third, () => third.setInputFiles("#blend-files", csvFile(name, text)));
+    await third.selectOption("#blend-time", column);
+    await act(third, () => third.click("#blend-run"));
+  };
+  await blendBy("copy.csv", testBlend);
+  const thirdOut = () => third.evaluate(() => [window.patworksMonitor.chart, window.patworksMonitor.blend, window.patworksMonitor.calibration]);
+  const before = await thirdOut();
+  const fourth = await both.newPage();
+  watch(fourth, "blind monitor, calibration");
+  await fourth.goto(`${origin}/monitor.html`);
+  await ready(fourth);
+  await fourth.selectOption("#cal-source", "spectra");
+  await fourth.selectOption("#cal-lv", "2");
+  await act(fourth, () => fourth.setInputFiles("#cal-files", csvFile("as-calibration.csv", csvOf([refs], [...test.ids.keys()]))));
+  const fittedBefore = await fourth.evaluate(() => window.patworksMonitor.calibration?.rows);
+  // A replay in progress, timed by the same column.
+  await fourth.setInputFiles("#blend-files", csvFile("copy.csv", testBlend));
+  await idle(fourth);
+  await fourth.selectOption("#blend-time", "column");
+  await fourth.selectOption("#blend-pace", "250");
+  await fourth.click("#blend-replay");
+  await fourth.waitForFunction(() => /scan [6-9]/.test(document.getElementById("blend-progress").textContent), null, { timeout: 20000 });
   await wb.locator("#blind").check();
   await settled();
   await mon.waitForFunction(() => window.patworksMonitor.chart === null, null, { timeout: 10000 }).catch(() => {});
   check("blind: Blind in the workbench clears the beer references here, in the other tab, at once", [open.withReferences, await monOut(), await mon.isDisabled("#seq-blind"), /blind in the workbench/.test(await mon.textContent("#seq-blind-note"))], [true, null, true, true]);
+  await third.waitForFunction(() => window.patworksMonitor.chart === null && window.patworksMonitor.blend === null, null, { timeout: 10000 }).catch(() => {});
+  const visible = (tab, ids) => tab.evaluate((ids) => ids.map((id) => !document.getElementById(id).hidden), ids);
+  check("blind: ... and a chart ordered by, and a blend timed by, a value column that holds them", [before[0].orderX.length, before[1].times, (await thirdOut()).slice(0, 2), await visible(third, ["chart-result", "blend-result"])], [20, [...test.y], [null, null], [false, false]]);
+  check("blind: ... and a calibration fitted to beer's test spectra, and a replay timed by them", [fittedBefore, await fourth.evaluate(() => [window.patworksMonitor.calibration, window.patworksMonitor.runners.blend.busy]), await visible(fourth, ["blend-result"]), /may hold references/.test(await fourth.textContent("#blend-status")), /keeps blind now/.test(await fourth.textContent("#cal-text"))], [20, [null, false], [false], true, true]);
+  await fourth.close();
+  await chartIt(third);
+  await blendBy("copy.csv", testBlend);
+  check("blind: neither can be made again", [await third.textContent("#chart-status").then((t) => /could be them/.test(t)), await third.textContent("#blend-status").then((t) => /BLIND: .*some scans of copy\.csv are its spectra/.test(t)), (await thirdOut()).slice(0, 2)], [true, true, [null, null]]);
+  await blendBy("copy-timed.csv", csvOf([{ header: "Time (min)", cells: ids.map((_, i) => 2 * i) }], [...test.ids.keys()]));
+  check("blind: a column named as a time still times the same scans", (await thirdOut())[1]?.times.slice(0, 3), [0, 120, 240]);
+  await third.close();
   await chartIt(mon);
   const closed = await monOut();
   check("blind: the example drawn from beer's test set stays blind, with the box unticked", [closed.blind, closed.hiddenBy, closed.statistics, closed.chart], [true, "workbench", null, null]);
@@ -1125,6 +1237,28 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   await act(mon, () => mon.setInputFiles("#cal-files", csvFile("as-calibration.csv", csvOf([refs], [...test.ids.keys()]))));
   await act(mon, () => mon.click("#cal-fit"));
   check("blind: beer's test spectra are refused as a calibration too, and nothing of them is shown", [/some calibration rows of as-calibration\.csv are its test spectra/.test(await mon.evaluate(() => document.getElementById("cal-text").textContent + document.getElementById("chart-status").textContent)), await mon.evaluate(() => window.patworksMonitor.calibration)], [true, null]);
+  // Cropped, thinned and reversed copies hold the same values where the axes meet.
+  const cut = (keep, columns = [refs], rows = [...test.ids.keys()]) => {
+    const js = [...cal.axis.keys()].filter(keep);
+    return [["id", ...columns.map((c) => c.header), ...js.map((j) => cal.axis[j])].join(","), ...rows.map((i) => [ids[i], ...columns.map((c) => c.cells[i]), ...js.map((j) => X[i * p + j])].join(","))].join("\n") + "\n";
+  };
+  const crop = cut((j) => cal.axis[j] >= 1200 && cal.axis[j] <= 2000);
+  const thin = cut((j) => j % 2 === 0);
+  const refusals = [];
+  for (const [name, text, from, to] of [["cal-crop.csv", crop, "1100", "2250"], ["cal-thin.csv", thin, null, null]]) {
+    await act(mon, () => mon.setInputFiles("#cal-files", csvFile(name, text)));
+    if (from) await mon.fill("#cal-from", from), await mon.fill("#cal-to", to);
+    await act(mon, () => mon.click("#cal-fit"));
+    refusals.push(/are its test spectra/.test(await mon.textContent("#cal-text")));
+  }
+  check("blind: a cropped copy (in a wider window) and a thinned one are refused as calibrations", refusals, [true, true]);
+  // A thinned calibration of beer's own calibration rows is fine, and a thinned sequence of the test rows is recognised on it.
+  const calThin = pw.datasets.toCSV(cal).split("\n").filter(Boolean).map((l) => l.split(","));
+  const lead = calThin[0].length - p;
+  await act(mon, () => mon.setInputFiles("#cal-files", csvFile("lab-thin.csv", calThin.map((c) => c.filter((_, j) => j < lead || (j - lead) % 2 === 0).join(",")).join("\n") + "\n")));
+  await openSeq("seq-thin.csv", thin, mon);
+  await chartIt(mon);
+  check("blind: a thinned sequence is recognised too", [(await monOut())?.calibration.studyName, (await monOut())?.hiddenBy, (await monOut())?.withReferences], ["lab-thin.csv", "workbench", false]);
   await mon.selectOption("#cal-source", "beer");
   await mon.selectOption("#cal-lv", "4");
   // Spectra from elsewhere are not blind.
@@ -1158,6 +1292,41 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   const afterSplit = await monOut();
   await chartIt(mon);
   check("blind: once the workbench keeps a split of it blind, its charts go, and it is refused as a calibration", [afterSplit, /split chosen in the workbench for lab\.csv is blind/.test(await mon.textContent("#chart-status"))], [null, true]);
+  // The same, but the split becomes blind after the job went to the worker: what comes back is not shown.
+  const late = await both.newPage();
+  watch(late, "blind while computing");
+  await late.goto(`${origin}/monitor.html`);
+  await ready(late);
+  const labText = `${calCsv}\n`; // (another file than lab.csv: no record yet)
+  const labKey = `csv-${createHash("sha256").update(labText).digest("hex").slice(0, 16)}~split-0123456789abcdef`;
+  await late.selectOption("#cal-source", "spectra");
+  await late.selectOption("#cal-lv", "3");
+  await openSeq("plain.csv", csvOf([]), late);
+  await act(late, () => late.setInputFiles("#cal-files", csvFile("late.csv", labText)));
+  await chartIt(late);
+  const shown = await late.evaluate(() => [window.patworksMonitor.chart?.calibration.rows, window.patworksMonitor.calibration?.rows]);
+  const lateRun = async (button, status) => {
+    await late.evaluate((key) => {
+      localStorage.removeItem(`patworks-online:${key}:logs:v4`);
+      const { worker } = window.patworksMonitor.runners.chart;
+      worker.postMessage = (message) => {
+        delete worker.postMessage;
+        worker.postMessage(message);
+        localStorage.setItem(`patworks-online:${key}:logs:v4`, JSON.stringify({ blind: true, revealed: false, curation: [] })); // (after the job took its copy)
+      };
+    }, labKey);
+    await act(late, () => late.click(button));
+    return [await late.evaluate(() => [window.patworksMonitor.chart, window.patworksMonitor.calibration, document.getElementById("chart-result").hidden]), /keeps blind now/.test(await late.textContent(status)), /RMSECV/.test(await late.textContent("#cal-text"))];
+  };
+  check("blind: a split made blind while the chart is computed: neither it nor the calibration is shown, nor an earlier one", [shown, await lateRun("#chart-run", "#chart-status")], [[40, 40], [[null, null, true], true, false]]);
+  check("blind: ... and while the calibration is fitted", await lateRun("#cal-fit", "#cal-text"), [[null, null, true], true, false]);
+  // A refusal as BLIND takes an earlier result with it (the record is written in this tab, which hears no storage event).
+  await late.evaluate((key) => localStorage.removeItem(`patworks-online:${key}:logs:v4`), labKey);
+  await chartIt(late);
+  const again = await late.evaluate(() => window.patworksMonitor.chart?.calibration.rows);
+  await late.evaluate((key) => localStorage.setItem(`patworks-online:${key}:logs:v4`, JSON.stringify({ blind: true, revealed: false, curation: [] })), labKey);
+  await chartIt(late);
+  check("blind: a run refused as BLIND clears the earlier result", [again, /^BLIND: /.test(await late.textContent("#chart-status")), await late.evaluate(() => [window.patworksMonitor.chart, window.patworksMonitor.calibration, document.getElementById("chart-result").hidden])], [40, true, [null, null, true]]);
   await both.close();
 }
 

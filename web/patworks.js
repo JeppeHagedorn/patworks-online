@@ -465,7 +465,8 @@ export const datasets = {
    * column per wavelength with the wavelength as its header. Comma, semicolon
    * (with decimal comma) or tab. Missing values (empty, NA) are kept as NaN;
    * fitting refuses them by row id. See csv.js for every rule.
-   * options: { name, response, classes, axisName, axisUnit, delimiter }
+   * options: { name, response, classes, ignore (headers of columns not to
+   *            read), axisName, axisUnit, delimiter }
    */
   fromCSV(text, options = {}) {
     if (typeof text !== "string") {

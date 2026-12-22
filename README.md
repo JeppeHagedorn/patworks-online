@@ -3268,7 +3268,8 @@ blind-mode or curation logs.
   name, numbers compared as numbers, then position in the file) or by file
   name; the summary names the order used. Times come from the files or from
   a CSV's value column, in the unit its header gives (s, ms, min, h; none
-  means seconds), converted to seconds; with a largest gap a block spanning
+  means seconds), converted to seconds (refused, and a result already shown
+  hidden, while that column may hold blind references, see below); with a largest gap a block spanning
   a longer step is invalid. Options: block size, statistic (mean, pooled,
   largest SD), % RSD (only without preprocessing: after SNV or a derivative
   block means are near zero), threshold, consecutive blocks, window, and
@@ -3315,7 +3316,12 @@ blind-mode or curation logs.
     file. *Download accuracy*: the statistics in one row.
   - Order: a CSV column headed time, date, order, sequence, acquired or
     timestamp (a unit may follow) is taken as the order, and any other
-    column can be chosen; it is then not read as the references. Values are
+    column can be chosen; it is then not read as the references. The
+    references are the one other column that can be (not text, not counting
+    the rows, not headed as an order, group or class); with several, choose
+    one under *Reference column*, or none. The columns not read are named.
+    The calibration and blend cards have no such choice: their CSV has one
+    value column. Order values are
     finite numbers, or ISO dates or date-times (no zone means UTC) drawn in
     hours from the first; a missing one is refused, naming its line. Rows
     are listed, charted and exported in that order, ties in file order.
@@ -3325,19 +3331,26 @@ blind-mode or curation logs.
     and its CSV say so. A number of components must then be given.
   - **Blind.** References that the workbench hides stay hidden here: those of
     a study whose test set is blind, recognised by the same file (SHA-256),
-    or because one of the new spectra equals, value for value, a spectrum of
-    the calibration's study or of beer. *Keep the references hidden* does it
+    or because one of the new spectra equals, value for value at every axis
+    point the two have in common (at least 5, so cropped and thinned copies
+    too), a spectrum of the calibration's study or of beer. *Keep the references hidden* does it
     for any file. The references are then dropped inside the worker, for the
     whole sequence, so no residual, statistic, EWMA, CUSUM or code made from
     them exists in the page or its files (`references_hidden` is 1); T², Q,
     the range and charts on your own set point remain. Charts already shown
-    go as soon as the study becomes blind, also from another tab. A file
+    go as soon as the study becomes blind, also from another tab, and so do
+    charts ordered by a column that could be the references, blends timed by
+    one, and calibrations fitted to them; a result that arrives after that is
+    not shown. A file
     whose workbench split is blind is refused as a calibration (its test
     rows are among the file's calibration rows), as is one holding beer's
     hidden test spectra, and while blind only a
     column named as an order can order the rows. The states are read from
-    this browser's workbench records; a copy of the spectra changed in any
-    digit is not recognised, so tick the box for those.
+    this browser's workbench records. Not recognised, so tick the box: a
+    copy with a changed digit in every spectrum (a conversion or a
+    rounding), and a changed copy of another blind file than beer or the
+    calibration's own. The blend card has no box: do not choose a value
+    column of such a copy for its times.
   - With references, the residuals (prediction − reference) are charted:
     EWMA and two-sided CUSUM (`residualControlChart`) referenced on the
     cross-validated residuals of the calibration rows (target 0, their SD as
@@ -3386,8 +3399,9 @@ every number against the API on the same data (moving-block SD with and
 without preprocessing, times, units, ties and gaps, the chart, T² and Q, the
 batch monitor), the predictions of PATworks' own test case against its
 expectations and an independent reference (flags, reasons, limits, accuracy,
-chart alarms in row and time order), blind mode in one browser with the
-workbench (no hidden value in the text, result, code or files), stream against batch, the alarms at the expected checks, a
+chart alarms in row and time order), files with more columns, blind mode in one browser with the
+workbench (no hidden value in the text, result, code or files; made blind
+before, after and during a run; cropped and thinned copies), stream against batch, the alarms at the expected checks, a
 saved analysis written by the workbench in the same run (of beer, and of a
 CSV study, and crafted ones), Stop while the engine loads, files opened in
 quick succession, a failed engine load and recovery, HTML in every kind of
@@ -3631,7 +3645,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   header can carry its unit as `name (unit)` or `name [unit]`. With more than
   one candidate response column, name it: `fromCSV(text, { response: "glucose" })`;
   a candidate that merely counts the rows (1, 2, 3, …) is refused as a
-  likely sample number.
+  likely sample number. `{ ignore: ["Time", "Temp"] }` leaves columns out by
+  their headers, whatever they hold.
 - A class column (for [PLS-DA](#classification-pls-da)) gives
   `dataset.classes` and `dataset.className`, by rules that leave every file
   read before reading exactly as before: `{ classes: "variety" }` names
