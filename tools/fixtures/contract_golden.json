@@ -1745,14 +1745,14 @@
    ],
    "rows": {
     "VIPSelector before plsda, splitConformal": "!65a0e60f",
-    "VIPSelector before pls, gaps, cv": "!291bbbba",
+    "VIPSelector before pls, gaps, cv": "!3c345800",
     "VIPSelector before pls, gaps, splits": "!b5622131",
-    "VIPSelector before kernelPls, gaps, cv": "!291bbbba",
-    "VIPSelector before knnRegression, gaps, cv": "!291bbbba",
-    "VIPSelector before cls, gaps, cv": "!291bbbba",
-    "VIPSelector before pls, 900 folds, cv": "!4471c512",
-    "VIPSelector before knnRegression, 900 folds, cv": "!4471c512",
-    "VIPSelector before cls, 900 folds, cv": "!4471c512",
+    "VIPSelector before kernelPls, gaps, cv": "!32a182d7",
+    "VIPSelector before knnRegression, gaps, cv": "!b5622131",
+    "VIPSelector before cls, gaps, cv": "!b5622131",
+    "VIPSelector before pls, 900 folds, cv": "!3c345800",
+    "VIPSelector before knnRegression, 900 folds, cv": "!b5622131",
+    "VIPSelector before cls, 900 folds, cv": "!b5622131",
     "EISC before plsda, gaps, cv": "!5da134c2",
     "EISC before plsda, 900 folds, cv": "!5da134c2",
     "EISC and OSC before plsda, fit": "!17ec116e",
@@ -2504,11 +2504,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "CARSSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "4471c512": {
-   "code": "INVALID_SPLIT",
-   "id": null,
-   "message": "folds must be a whole number from 2 to 36; got 900."
   },
   "44b9a42f": {
    "code": "UNSUPPORTED_PIPELINE",

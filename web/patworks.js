@@ -183,17 +183,6 @@ function viaExtras(run, self, args) {
   return extras().then(() => run.apply(owner, copies));
 }
 
-/** crossValidate() needs the extras module for PLS-DA and selector steps. */
-function crossValidateUsesExtras(template) {
-  try {
-    // Wave-7 regressors and ensembles refit in the extras module.
-    if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate) return true;
-    return template instanceof ClassifierPipeline || template instanceof MixturePipeline || template instanceof NeighborRegressionPipeline || runsInExtras(template.steps.slice(0, -1));
-  } catch {
-    return false;
-  }
-}
-
 /**
  * A copy of an argument with everything a caller could still change copied:
  * datasets (their arrays), pipelines (their steps), predictions and transfer
@@ -2678,6 +2667,7 @@ export function crossValidate(...args) {
     const o = crossValidateOptions(options);
     // Any makeSplits design (model-selection completions section).
     if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (partition, rows) => run(template, dataset, partition, rows));
+    const plan = resolvePlan(template, "crossValidate");
     const scorer = cvScorer(template, dataset, o);
     if (scorer) scorer.folds = folds;
     options = Object.fromEntries(SPLIT_KEYS.filter((key) => o[key] !== undefined).map((key) => [key, o[key]]));
@@ -2685,17 +2675,17 @@ export function crossValidate(...args) {
       const isPlsda = template.steps[template.steps.length - 1].op === "plsda";
       const classRoute = isPlsda ? crossValidateClasses : crossValidateNative;
       // Scoring alone is the route's own; the rest is scored from its labels.
-      if (!scorer?.extended) return classRoute(template, dataset, { ...options, scoring: scorer?.metric });
-      return scoredClassCV(await classRoute(template, dataset, { ...options, scoring: "accuracy" }), dataset, scorer);
+      if (!scorer?.extended) return classRoute(template, dataset, { ...options, scoring: scorer?.metric }, plan);
+      return scoredClassCV(await classRoute(template, dataset, { ...options, scoring: "accuracy" }, plan), dataset, scorer);
     }
-    if (template instanceof MixturePipeline) return scoredCV(await crossValidateMixture(template, dataset, options), dataset, scorer);
-    if (template instanceof NeighborRegressionPipeline) return scoredCV(await crossValidateNeighbors(template, dataset, options), dataset, scorer);
+    if (template instanceof MixturePipeline) return scoredCV(await crossValidateMixture(template, dataset, options, plan), dataset, scorer);
+    if (template instanceof NeighborRegressionPipeline) return scoredCV(await crossValidateNeighbors(template, dataset, options, plan), dataset, scorer);
     // Wave-7 regressors and ensembles: refitted on every training fold (see their section).
-    if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate) return scoredCV(await refitCrossValidate(template, dataset, options), dataset, scorer);
+    if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate) return scoredCV(await refitCrossValidate(template, dataset, options, plan), dataset, scorer);
     const last = template.steps[template.steps.length - 1];
     const names = dataset.groupNames();
     const split = resolveSplit(dataset.rows, options, names.length);
-    checkInput(resolvePlan(template, "fit"), dataset, { response: true });
+    checkInput(plan, dataset);
     const steps = template.steps.slice(0, -1);
     checkFlat(steps, dataset);
     // Leave one group out: the fold of a row is its group's place in groupNames().
@@ -2706,8 +2696,9 @@ export function crossValidate(...args) {
     const components = last.components ?? 1;
     let out;
     try {
-      out = (runsInExtras(steps) ? chainCrossValidation(dataset, steps) : engine.crossValidateModel)(
-        runsInExtras(steps) ? null : engineSteps(steps),
+      const chained = plan.loop === "engine-chain";
+      out = (chained ? chainCrossValidation(dataset, steps) : engine.crossValidateModel)(
+        chained ? null : engineSteps(steps),
         MODELS[last.op].engine,
         dataset.X,
         dataset.y,
@@ -2787,7 +2778,7 @@ export function crossValidate(...args) {
       out.free();
     }
   };
-  return crossValidateUsesExtras(args[0]) ? viaExtras(run, this, args) : run.apply(this, args);
+  return isPipelineTemplate(args[0]) && planOf(args[0], "crossValidate").module === "extra" ? viaExtras(run, this, args) : run.apply(this, args);
 }
 
 // ------------------------------------------------------------------ metrics
@@ -9358,9 +9349,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
   }
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
   const design = splitDesign(o.splits, dataset.rows);
-  // VIPSelector / SRSelector steps hold a model fitted on all the rows (prep
-  // completions section): refused on every route, the split loop below too.
-  refuseFittedModelSteps(template, "crossValidate()");
+  const plan = resolvePlan(template, "crossValidate(splits)");
   // cls() / pacls() pipelines predict one value per row: regression templates here.
   const classifier = template instanceof ClassifierPipeline;
   if (design.foldIds) {
@@ -9376,8 +9365,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
   if (classifier) {
     throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once with all other rows in training are cross-validated for regression pipelines only (pls, pcr, mlr, the wave-7 regressors, knnRegression, cls, pacls, ensembles); give a partition, or { foldIds }.");
   }
-  // With FittedImputer first (prep completions), NaN spectra are missing values.
-  checkInput(resolvePlan(template, "fit"), dataset, { response: true });
+  checkInput(plan, dataset, { response: true });
   const { metric, aggregation, score, finish } = cvScorer(template, dataset, o, true);
   const splitPredictions = [];
   const foldScores = [];
@@ -11425,7 +11413,7 @@ function classMetric(truth, predicted, metric, weights) {
  * 1..components, `scores` (the scoring metric's curve), `bestComponents`
  * (highest score, the fewest on ties) and `outOfFold` (labels per count).
  */
-async function crossValidateClasses(template, dataset, options) {
+async function crossValidateClasses(template, dataset, options, plan) {
   const last = template.steps[template.steps.length - 1];
   const scoring = classScoring(options.scoring ?? "balancedAccuracy");
   const names = dataset.groupNames();
@@ -11433,10 +11421,8 @@ async function crossValidateClasses(template, dataset, options) {
   requireClasses(dataset, "crossValidate of plsda()");
   const foldIds = classFolds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
-  // The smoothers section's steps and EPO / GLSW (wave 8) run in the extras
-  // module's chain, which the engine's PLS-DA path search does not take:
-  // refitted on every training fold.
-  if (template.steps.slice(0, -1).some((s) => smootherOp(s) !== null || isOrthogonalStep(s))) return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring);
+  // The engine's PLS-DA path search takes plain steps only.
+  if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring);
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
   try {
     const summary = JSON.parse(search.summary);
@@ -12271,7 +12257,6 @@ function foldWhat(dataset, split, foldIds, names, k) {
  * `onFold(predictions, testPositions)` per fold. Errors name the fold.
  */
 async function refitFolds(template, dataset, split, foldIds, names, onFold) {
-  refuseFittedModelSteps(template, "crossValidate()");
   const numFolds = Math.max(...foldIds) + 1;
   for (let k = 0; k < numFolds; k++) {
     const test = [];
@@ -12317,12 +12302,12 @@ function nativeScores(truth, labels) {
  * and `ambiguous` (several do) out of fold, and warns when most rows are
  * not assigned.
  */
-async function crossValidateNative(template, dataset, options) {
+async function crossValidateNative(template, dataset, options, plan) {
   const scoring = classScoring(options.scoring ?? "accuracy");
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
   const truth = requireClasses(dataset, `crossValidate of ${template.steps[template.steps.length - 1].op}()`);
-  requireFinite(dataset);
+  checkInput(plan, dataset);
   const foldIds = classFolds(dataset, split, names);
   const classes = classMetric(truth, truth, "accuracy").classOrder;
   const labels = new Array(dataset.rows).fill(null);
@@ -12476,10 +12461,10 @@ class FittedNeighborRegression {
  * fold (PATworks' crossValidate); returns the resolved split,
  * `predictions` (out of fold) and `rmse` (the pooled RMSECV).
  */
-async function crossValidateNeighbors(template, dataset, options) {
+async function crossValidateNeighbors(template, dataset, options, plan) {
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
-  requireFinite(dataset, { response: true });
+  checkInput(plan, dataset);
   const foldIds = classFolds(dataset, split, names);
   const values = new Float64Array(dataset.rows);
   await refitFolds(template, dataset, split, foldIds, names, (p, test) => test.forEach((row, j) => (values[row] = p.values[j])));
@@ -16527,12 +16512,12 @@ class MixturePipeline {
  * crossValidate's, with components and bestComponents null and one-value
  * rmsecv and rmsec (the RMSE of the model fitted on every row, on its rows).
  */
-async function crossValidateMixture(template, dataset, options) {
+async function crossValidateMixture(template, dataset, options, plan) {
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
-  requireFinite(dataset, { response: true });
+  // The score needs the references, a fixed library or not.
+  checkInput(plan, dataset, { response: true });
   checkFlat(template.steps.slice(0, -1), dataset);
-  refuseFittedModelSteps(template, "crossValidate()");
   const foldIds = classFolds(dataset, split, names);
   const numFolds = Math.max(...foldIds) + 1;
   const values = new Float64Array(dataset.rows).fill(NaN);
@@ -17631,10 +17616,10 @@ async function refitOutOfFold(template, dataset, plan) {
  * crossValidate. These models have no curve over component counts:
  * rmsecv, rmsec and bestComponents are null.
  */
-async function refitCrossValidate(template, dataset, options = {}) {
+async function refitCrossValidate(template, dataset, options, how) {
   checkDataset(dataset, "crossValidate()");
   const plan = workflowFolds(dataset, options);
-  requireFinite(dataset, { response: true });
+  checkInput(how, dataset);
   const values = await refitOutOfFold(template, dataset, plan);
   let sum = 0;
   for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
