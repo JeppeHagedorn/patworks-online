@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "987286cd818391c054dcce38a0b74b59a87ae216",
+ "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
  "note": "Transcribed from the MATLAB tests named in each case's source; indices 0-based.",
  "bias": [
   {
@@ -2599,12 +2599,12 @@
      "file": "tests/IntervalSelectionExpansionTest.m",
      "test": "function [X,y,folds,Xtest,ytest] = data",
      "lines": [
+      87,
+      88,
+      89,
       90,
       91,
-      92,
-      93,
-      94,
-      95
+      92
      ],
      "matlab": [
       "t = (1:36).';",
@@ -3408,12 +3408,12 @@
      "file": "tests/IntervalSelectionExpansionTest.m",
      "test": "function [X,y,folds,Xtest,ytest] = data",
      "lines": [
+      87,
+      88,
+      89,
       90,
       91,
-      92,
-      93,
-      94,
-      95
+      92
      ],
      "matlab": [
       "t = (1:36).';",
@@ -4215,12 +4215,12 @@
      "file": "tests/IntervalSelectionExpansionTest.m",
      "test": "function [X,y,folds,Xtest,ytest] = data",
      "lines": [
+      87,
+      88,
+      89,
       90,
       91,
-      92,
-      93,
-      94,
-      95
+      92
      ],
      "matlab": [
       "t = (1:36).';",
@@ -5026,12 +5026,12 @@
      "file": "tests/IntervalSelectionExpansionTest.m",
      "test": "function [X,y,folds,Xtest,ytest] = data",
      "lines": [
+      87,
+      88,
+      89,
       90,
       91,
-      92,
-      93,
-      94,
-      95
+      92
      ],
      "matlab": [
       "t = (1:36).';",
@@ -5832,12 +5832,12 @@
      "file": "tests/IntervalSelectionExpansionTest.m",
      "test": "function [X,y,folds,Xtest,ytest] = data",
      "lines": [
+      87,
+      88,
+      89,
       90,
       91,
-      92,
-      93,
-      94,
-      95
+      92
      ],
      "matlab": [
       "t = (1:36).';",

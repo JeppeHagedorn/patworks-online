@@ -7,7 +7,7 @@ tolerance, and the cross-validation designs of PATworks' demo.
 
 Writes crates/patworks-core/tests/fixtures/modelsel_reference.json, read by
 crates/patworks-core/tests/modelsel_reference.rs and tools/check_modelsel.mjs.
-Written from PATworks' makeSplits.m (commit 987286c) and MATLAB's
+Written from PATworks' makeSplits.m (commit 432f9a3) and MATLAB's
 documented random streams, sharing no code with the port:
 
   stream      RandStream('mt19937ar', Seed=s): NumPy RandomState(s) (seed 0

@@ -196,8 +196,14 @@ def regression_statistics_cases(root):
                           "regressionStatistics([1;2;3;4],[0;3;NaN;NaN], ...",
                           "Batches=[1;1;2;2],NumBootstraps=5);",
                           "testCase.verifyEqual(r.Summary.NumBatches,1);",
-                          "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(8,1));",
+                          "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(9,1));",
                           "testCase.verifyTrue(all(isnan(r.Intervals.Lower)));"),
+        # 432f9a3 has a ninth interval metric, RPD, which the port does not
+        # have yet: the checks stay at the eight of 987286c until it does
+        # (then [0] * 9 and [NAN] * 9, and this note goes).
+        "heldAt": {"commit": "987286c",
+                   "matlab": "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(8,1));",
+                   "until": "regressionStatistics has the RPD interval row"},
         "observed": column([1, 2, 3, 4]), "predicted": column([0, 3, NAN, NAN]),
         "options": {"batches": labels([1, 1, 2, 2]), "numBootstraps": 5},
         "checks": [

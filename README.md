@@ -2440,7 +2440,7 @@ class PCA's Q and T² (class-centred, or autoscaled with `scale: true`).
 
 Checked by `tools/check_models.mjs` (117 checks) against PATworks' own
 values, `models_patworks.json` (`tools/extract_models_fixtures.py`, pinned to
-987286c): the NumPy NIPALS XWeights and VIP of all four algorithms
+432f9a3): the NumPy NIPALS XWeights and VIP of all four algorithms
 (AbsTol 1e-10, as PLSVIPAlgorithmTest; measured below 1e-14), SIMPLS and
 DSPLS scores orthonormal to 1e-13 and coefficients equal to IKPLS's
 (RelTol 1e-12), scikit-learn's four "full" / "covariance_eigh" PCA cases
@@ -7090,7 +7090,7 @@ identifiers. Indices and fold numbers are 0-based.
   beer spectra; read by `tests/scalers_reference.rs` and
   `tools/check_scalers.mjs`.
 - `crates/patworks-core/tests/fixtures/models_patworks.json` is transcribed
-  by `tools/extract_models_fixtures.py` (pinned to PATworks 987286c) from
+  by `tools/extract_models_fixtures.py` (pinned to PATworks 432f9a3) from
   PATworks' tests of PLS's algorithms, PCA, sampleDiagnostics of PLS-DA and
   KernelPLS, SIMCA class contributions and missing values (each case quotes
   its MATLAB lines), with the NumPy NIPALS of `pls_vip_reference.json`,

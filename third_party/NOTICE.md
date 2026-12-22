@@ -7,7 +7,8 @@ does not relicense the material below, which keeps its original terms.
 
 The Rust code in `crates/patworks-core` is a port of parts of
 [PATworks](https://github.com/JeppeHagedorn/patworks) (MIT licence, same
-author), at commit `987286cd818391c054dcce38a0b74b59a87ae216`. The reference
+author), written against commit `987286cd818391c054dcce38a0b74b59a87ae216` and
+now held to commit `432f9a34e5542141e5700be57288e5a4f66b765f`. The reference
 cases in `crates/patworks-core/tests/fixtures/patworks_reference.json` are
 copied from its `tests/fixtures/` folder by
 `tools/extract_patworks_fixtures.py`.

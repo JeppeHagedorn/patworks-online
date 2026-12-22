@@ -8,7 +8,7 @@ beer.
 Writes crates/patworks-core/tests/fixtures/uncertainty_reference.json, read
 by crates/patworks-core/tests/uncertainty_reference.rs and
 tools/check_uncertainty.mjs. Written from the definitions (the PATworks .m
-files of commit 987286c and the papers they cite), sharing no code with the
+files of commit 432f9a3 and the papers they cite), sharing no code with the
 port:
 
   random numbers  MATLAB's RandStream('mt19937ar', Seed=s): NumPy

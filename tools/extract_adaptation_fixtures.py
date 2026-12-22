@@ -6,7 +6,7 @@
 Writes crates/patworks-core/tests/fixtures/adaptation_patworks.json, read by
 crates/patworks-core/tests/adaptation_reference.rs and tools/check_adaptation.mjs.
 
-Sources in the PATworks repository (commit 987286c), all hand cases written
+Sources in the PATworks repository (commit 432f9a3), all hand cases written
 into its MATLAB tests: AdvancedTransferTest.m, AuditModelFixesTest.m and
 AxisAndBugFixesTest.m (TOP, DOP, CCA, registration edges),
 LoadingSpaceStandardizationTest.m, RegistrationHandoffExpansionTest.m,

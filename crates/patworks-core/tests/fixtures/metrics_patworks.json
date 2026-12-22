@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "987286cd818391c054dcce38a0b74b59a87ae216",
+ "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
  "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null.",
  "regressionStatistics": [
   {
@@ -606,9 +606,14 @@
      "regressionStatistics([1;2;3;4],[0;3;NaN;NaN], ...",
      "Batches=[1;1;2;2],NumBootstraps=5);",
      "testCase.verifyEqual(r.Summary.NumBatches,1);",
-     "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(8,1));",
+     "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(9,1));",
      "testCase.verifyTrue(all(isnan(r.Intervals.Lower)));"
     ]
+   },
+   "heldAt": {
+    "commit": "987286c",
+    "matlab": "testCase.verifyEqual(r.Intervals.ValidReplicates,zeros(8,1));",
+    "until": "regressionStatistics has the RPD interval row"
    },
    "observed": [
     [
@@ -1502,13 +1507,13 @@
     "file": "tests/SpecimenRegressionTest.m",
     "test": "missingResponsesAndReusedIDsAcrossCohorts",
     "lines": [
-     40,
+     167,
+     168,
+     169,
      41,
      42,
      43,
-     44,
-     45,
-     46
+     44
     ],
     "matlab": [
      "y=[1 NaN;1 4;8 6;NaN 6]; p=[2 100;4 NaN;8 7;8 5];",
@@ -1633,8 +1638,8 @@
     "file": "tests/SpecimenRegressionTest.m",
     "test": "rejectsInconsistentReferencesEvenWhenAPredictionIsMissing",
     "lines": [
-     54,
-     55
+     60,
+     61
     ],
     "matlab": [
      "regressionStatistics([1;2],[NaN;2],SpecimenIDs=[1;1])",
@@ -1671,8 +1676,8 @@
     "file": "tests/SpecimenRegressionTest.m",
     "test": "rejectsRepeatedPhysicalScanInOneCohort",
     "lines": [
-     59,
-     60
+     65,
+     66
     ],
     "matlab": [
      "regressionStatistics([1;1],[1;2], ...",
@@ -1713,7 +1718,7 @@
     "file": "tests/SpecimenRegressionTest.m",
     "test": "rejectsRepeatedPhysicalScanInOneCohort",
     "lines": [
-     62
+     68
     ],
     "matlab": [
      "Conditions=[1;2]),'patworks:metrics:ValidationSpecimens');"

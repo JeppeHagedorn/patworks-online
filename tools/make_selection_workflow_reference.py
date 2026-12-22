@@ -9,7 +9,7 @@ stability summaries and screenPLS, on beer.
 Writes crates/patworks-core/tests/fixtures/selection_workflows_reference.json,
 read by crates/patworks-core/tests/selection_workflows_reference.rs and
 tools/check_selection_workflows.mjs. Written from the PATworks .m files
-(commit 987286c) and the papers, sharing no code with the port:
+(commit 432f9a3) and the papers, sharing no code with the port:
 
   CovSel        Roger et al. (2011) with the simultaneous least-squares
                 projector of CovSelSelectorTest's independent check: at step

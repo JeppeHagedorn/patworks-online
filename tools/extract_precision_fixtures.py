@@ -8,7 +8,7 @@ Writes crates/patworks-core/tests/fixtures/precision_patworks.json, read by
 crates/patworks-core/tests/precision_reference.rs and
 tools/check_validation.mjs (validation group, part 2).
 
-Sources (PATworks commit 987286c):
+Sources (PATworks commit 432f9a3):
 
 - tests/fixtures/spectral_precision_reference.json, the independent NumPy
   port PATworks pins assessSpectralPrecision to (SpectralPrecisionTest,

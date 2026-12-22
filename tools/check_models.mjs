@@ -8,7 +8,7 @@
 // modelContributions of PCA and of one SIMCA class:
 //
 // 1. PATworks: crates/patworks-core/tests/fixtures/models_patworks.json
-//    (tools/extract_models_fixtures.py, pinned to PATworks 987286c): the
+//    (tools/extract_models_fixtures.py, pinned to PATworks 432f9a3): the
 //    NumPy NIPALS XWeights and VIP of every algorithm (AbsTol 1e-10, as
 //    PLSVIPAlgorithmTest), scikit-learn's PCA cases (EcosystemCompanionTest's
 //    tolerances), the NumPy PLS-DA sampleDiagnostics (SampleDiagnosticsTest's
