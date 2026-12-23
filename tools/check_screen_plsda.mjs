@@ -174,7 +174,7 @@ const rebuilt = (s, id) => pw.pipeline(...Object.values(s.plan[s.models[id].pipe
   const again = await pw.screenPLSDA({ scatter: [null, pw.snv()] }, [1, 2, 3], d, { refit: false, foldIds: s.foldIds });
   check("... the same folds given give the same scores, bit for bit", same(again.models, s.models));
   const few = await pw.screenPLSDA({ scatter: [null] }, [1], d.take(cut(0, 9)), { refit: false });
-  check("... no more folds than the smallest class has rows (3)", few.numFolds === 3);
+  check("... no more folds than the smallest class has rows (3)", few.numFolds === 3 && few.folds === 3, JSON.stringify([few.numFolds, few.folds]));
   const grouped = new pw.Dataset({ ...d, groups: d.ids.map((_, i) => `g${Math.floor(i / 5)}`), groupName: "batch" });
   const g = await pw.screenPLSDA({ scatter: [null] }, [1], grouped, { refit: false, groups: true });
   check("... with groups whole groups are held out", d.ids.every((_, i) => g.foldIds[i] === g.foldIds[5 * Math.floor(i / 5)]));
@@ -227,13 +227,26 @@ section("modelOptions and folds");
   ]) check(`${JSON.stringify(options)}: stratified folds, those of makeSplits(${JSON.stringify(wanted)})`, same((await run(options)).foldIds, await design(wanted)));
   for (const [options, wanted] of [
     [{}, { folds: 5, seed: 2300 }],
+    [{ seed: 77 }, { folds: 5, seed: 2300 }],
     [{ method: "stratified", splitSeed: 9 }, { folds: 5, seed: 9 }],
     [{ folds: 3, splitSeed: 4 }, { folds: 3, seed: 4 }],
     [{ method: "stratified", folds: 4, groups: true, blockSize: 1 }, { folds: 4, seed: 2300 }],
   ]) {
-    const { method, folds, seed, numFolds, foldIds } = await run(options);
+    const { method, folds, splitSeed: seed, numFolds, foldIds } = await run(options);
     check(`${JSON.stringify(options)} is recorded: method "stratified", ${JSON.stringify(wanted)}`, same({ method, folds, seed, numFolds }, { method: "stratified", ...wanted, numFolds: wanted.folds }) && same(foldIds, await design({ numFolds: folds, seed, ...(options.groups ? { groups: true } : {}) })), JSON.stringify({ method, folds, seed, numFolds }));
   }
+  // `seed` and `splitSeed` of the result are the options of these names: given back they repeat the screen.
+  const wide = { a: [null, pw.snv(), pw.meanCenter()], b: [null, pw.savgol({ window: 5, polyOrder: 2 }), pw.standardScale()] };
+  for (const [name, split] of [["screenPLS", {}], ["screenPLS", { method: "kfold", splitSeed: 4 }], ["screenPLSDA", {}], ["screenPLSDA", { splitSeed: 4 }], ["screenPLSDA", { method: "kfold", splitSeed: 4 }]]) {
+    const screen = (options) => pw[name](wide, [1], beerClasses, { mode: "random", numPipelines: 4, refit: false, ...options });
+    const { seed, splitSeed, method, folds, plan, foldIds, models } = await screen({ seed: 77, ...split });
+    const again = await screen({ seed, splitSeed, method, folds });
+    check(`${name} ${JSON.stringify(split)}, seed: 77: recorded with splitSeed ${splitSeed}, and both given back draw the same plan and folds`, seed === 77 && splitSeed === (split.splitSeed ?? (name === "screenPLS" ? 0 : 2300)) && same([again.plan.map((r) => r.recipe), again.foldIds, again.models], [plan.map((r) => r.recipe), foldIds, models]), JSON.stringify({ seed, splitSeed }));
+    const other = await screen({ ...split, seed: 78 });
+    check("... another seed draws another plan on the same folds", !same(other.plan.map((r) => r.recipe), plan.map((r) => r.recipe)) && same(other.foldIds, foldIds));
+  }
+  const given = await pw.screenPLS({ a: [null] }, [1], beerClasses, { foldIds: beerClasses.ids.map((_, i) => i % 4), seed: 77, refit: false });
+  check("... with the folds given as foldIds too", given.seed === 77 && given.splitSeed === 0 && given.method === "foldIds");
   await refused("blockSize with stratified folds: it belongs to venetian blinds", () => run({ method: "stratified", blockSize: 7 }), "INVALID_SPLIT", "patworks:modelSelection:InvalidSplitSettings", /venetian/);
   await refused("a blockSize that is no number", () => run({ method: "stratified", blockSize: "x" }), "INVALID_SPLIT", null, /blockSize must be a whole number/);
   check("folds and splitSeed change the folds", !same(await design({ numFolds: 5 }), await design({ numFolds: 5, seed: 9 })));
@@ -243,7 +256,7 @@ section("modelOptions and folds");
   const third = (i) => Math.floor(i / 3);
   const grouped = new pw.Dataset({ ...d, classes: d.ids.map((_, i) => (third(i) % 3 ? "a" : "b")), groups: d.ids.map((_, i) => `g${third(i)}`) });
   const g = await run({ method: "stratified", groups: true }, grouped);
-  check('groups with method "stratified": whole groups, no more folds than a class has groups (4)', g.numFolds === 4 && same(g.foldIds, await design({ numFolds: 4, groups: true }, grouped)) && d.ids.every((_, i) => g.foldIds[i] === g.foldIds[3 * third(i)]));
+  check('groups with method "stratified": whole groups, no more folds than a class has groups (4)', g.numFolds === 4 && g.folds === 4 && same(g.foldIds, await design({ numFolds: 4, groups: true }, grouped)) && d.ids.every((_, i) => g.foldIds[i] === g.foldIds[3 * third(i)]));
   await refused("more stratified folds than the smallest class has rows", () => run({ folds: 11 }), "INVALID_SPLIT", "patworks:modelSelection:InsufficientClasses");
   await refused("a number of folds that is none", () => run({ folds: 2.5 }), "INVALID_SPLIT", null, /folds must be a whole number/);
   await refused("foldIds and a method", () => run({ method: "stratified", foldIds: d.ids.map((_, i) => i % 5) }), "INVALID_SPLIT", null, /not both/);

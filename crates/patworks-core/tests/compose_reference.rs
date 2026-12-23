@@ -460,6 +460,86 @@ fn positions_behind_a_lost_axis_are_refused_not_read_as_indices() {
         .all(|v| (1200.0..=1300.0).contains(v)));
 }
 
+/// That the axis is lost is carried from item to item of the chain, until a
+/// selector brings another.
+#[test]
+fn a_lost_axis_stays_lost_until_a_selector_brings_one() {
+    let b = beer();
+    let nm = &b.axis[..];
+    let index: Vec<f64> = (0..b.x.cols).map(|j| j as f64).collect();
+    let fit = |steps: &str, axis: &[f64]| {
+        chain(&format!("[{steps}]")).fit_transform(&b.x, &b.y, Some(axis))
+    };
+    let union = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"a","steps":[{"step":"SNV"}]},
+        {"name":"b","steps":[{"step":"PCA","NumComponents":3}]}]}"#;
+    let columns = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"c","steps":[{"step":"SNV"}]},{"name":"d","steps":[{"step":"MeanCenter"}]}]}"#;
+    let snv = r#"{"step":"SNV"}"#;
+    // An item of its own: the steps before and after it are fitted apart.
+    let smoother = r#"{"step":"GaussianSmoother","Sigma":1}"#;
+    let filter = r#"{"step":"OSC","NumComponents":1}"#;
+    let pca = r#"{"step":"PCA","NumComponents":5}"#;
+    let range = |start: usize, end: usize| {
+        format!(r#"{{"step":"RangeSelector","Start":{start},"End":{end}}}"#)
+    };
+    let refused = |steps: &str, axis: &[f64]| {
+        let error = fit(steps, axis).map(|_| steps).unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:NoAxis", "{steps}");
+        assert!(
+            error.message.contains("RangeSelector: Start is an axis value (on data without wavelengths, the number of a column of the data)"),
+            "{}",
+            error.message
+        );
+    };
+    for between in [
+        columns.to_string(),
+        format!("{columns},{columns}"),
+        format!("{snv},{smoother}"),
+        format!("{snv},{filter}"),
+        format!("{snv},{smoother},{snv},{columns}"),
+    ] {
+        refused(&format!("{union},{between},{}", range(500, 900)), nm);
+        // On an index axis nothing was lost, however far behind.
+        fit(&format!("{union},{between},{}", range(500, 900)), &index).unwrap();
+    }
+
+    // A selector with an axis of its own: the position is a value on that one,
+    // in the same run of steps and behind another item.
+    let own: Vec<f64> = (0..b.x.cols + 3).map(|j| 400.0 + j as f64).collect();
+    let kept = &own[100..=500];
+    for selector in [
+        format!(r#"{{"step":"RangeSelector","Start":500,"End":900,"Axis":{own:?}}}"#),
+        format!(r#"{{"step":"IndexSelector","Features":{kept:?},"Axis":{own:?}}}"#),
+    ] {
+        for between in [String::new(), format!("{smoother},")] {
+            let (fitted, z) = fit(
+                &format!(r#"{union},{selector},{between}{{"step":"PeakNormalizer","Point":600}}"#),
+                nm,
+            )
+            .unwrap();
+            let at = fitted.layout.axis.unwrap().iter().position(|v| *v == 600.0);
+            let at = at.unwrap();
+            assert!((0..z.rows).all(|i| (z.get(i, at) - 1.0).abs() <= 1e-15));
+        }
+    }
+
+    // Data without wavelengths: a position is a place as long as the columns
+    // are numbered 0..p, then the number of a column of the data.
+    fit(&format!("{pca},{}", range(0, 3)), &index).unwrap();
+    fit(&format!("{},{pca},{}", range(0, 300), range(0, 3)), &index).unwrap();
+    let (fitted, _) = fit(&format!("{},{}", range(100, 500), range(100, 200)), &index).unwrap();
+    assert_eq!(
+        fitted.layout.columns.unwrap(),
+        (100..=200).collect::<Vec<_>>()
+    );
+    refused(&format!("{columns},{pca},{}", range(0, 3)), &index);
+    refused(
+        &format!("{},{union},{}", range(100, 500), range(0, 100)),
+        &index,
+    );
+}
+
 #[test]
 fn columns_by_axis_range_follow_range_selector() {
     let b = beer();

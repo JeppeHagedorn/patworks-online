@@ -2170,10 +2170,10 @@
     "GroupCenter(within)": "f0dc6453 !b0dc22fc 7438c915 78f49e82 !818b9b87 4f5e9c25 bac5fdff 2f9be02c !b35c1c4c 2bba8dd2 fdd53cd5 cf2f5b49 777ab427 875bd572 935e7d6d 9f843620 1fba13d6 d8e8f191 !2f43248c ea2cd643 b13c9cb9 d2792160 542d74a6",
     "GroupCenter(centroid)": "2ced1bf5 !b0dc22fc 09bc980d fa85971c !d153a750 8c3adc35 bc7ea455 fd3bece0 !06226291 1294beeb 6c300bd8 9aa99190 bd05255d b33217c9 3478c9e9 9f843620 0d3e1526 46179ef7 !2f43248c b7d37e36 13fa2510 dc9a6648 69674737",
     "FittedImputer": "24563c96 bc29c0f6 7aa9b8f8 da1fd8e7 3b90662f 1c3ab4d4 fc692119 02035f7c 57835349 d5483d66 5429a914 17bf93ac 856cb5fd 259ffdeb 7833b080 d8e8f191 46179ef7 9d179242 7e90c8c0 70bfd0c7 dbe3eff3 ce5bc097 f60a452d",
-    "SpectralBandFeatures": "45fedc93 5c99ca8d 8f51e680 !e8f407fc 52ae4195 011dd302 590e9b11 !b9dd4501 534dfbdd !b168af21 !b168af21 7e90c8c0 fd7dd1f1 !1364c068 211d5664 2802a858 f42291a5 7e90c8c0 !0d6914ee f10c6de6 !b197939f 96bd195f eb8832fd",
-    "PCA": "8a8bccaf !b0dc22fc 027b2c13 !e8f407fc !a12f0aed a08f825c 7df11f6d !b9dd4501 !06226291 !b168af21 !b168af21 !67d60637 d7f2be96 !1364c068 935c24b4 bc4717e3 70bfd0c7 70bfd0c7 !0d6914ee 9200d571 !b197939f 5800c9d4 9dbe8ce0",
+    "SpectralBandFeatures": "45fedc93 5c99ca8d 8f51e680 !930846a6 52ae4195 011dd302 590e9b11 !b9dd4501 534dfbdd !b168af21 !b168af21 7e90c8c0 fd7dd1f1 !1364c068 211d5664 2802a858 f42291a5 7e90c8c0 !0d6914ee f10c6de6 !b197939f 96bd195f eb8832fd",
+    "PCA": "8a8bccaf !b0dc22fc 027b2c13 !930846a6 !a12f0aed a08f825c 7df11f6d !b9dd4501 !06226291 !b168af21 !b168af21 !67d60637 d7f2be96 !1364c068 935c24b4 bc4717e3 70bfd0c7 70bfd0c7 !0d6914ee 9200d571 !b197939f 5800c9d4 9dbe8ce0",
     "ColumnTransformer": "e94f2622 f396ab89 51d34979 dbe3eff3 !b1d0ac2c ebdc1231 6e6bb591 !b9dd4501 !f2cdc74c 54390898 !666b1b4d 56345d56 fc212552 !1364c068 634e0d9e 2a183847 f7a8fbb3 dbe3eff3 38219197 72bb7b51 bdc24855 443819ea d34e0800",
-    "FeatureUnion": "15f6fc03 18c95c83 f8cd559e !e8f407fc d16e3633 a5a66b4d 7e676f92 !b9dd4501 !e38ca5cb 232a6cb3 !b168af21 e157ffbe 2253706a !1364c068 1f208d32 db83b0a3 8028bc5a ce5bc097 !0d6914ee 3d08ea5b !b197939f 88fe81ab 690152eb",
+    "FeatureUnion": "15f6fc03 18c95c83 f8cd559e !930846a6 d16e3633 a5a66b4d 7e676f92 !b9dd4501 !e38ca5cb 232a6cb3 !b168af21 e157ffbe 2253706a !1364c068 1f208d32 db83b0a3 8028bc5a ce5bc097 !0d6914ee 3d08ea5b !b197939f 88fe81ab 690152eb",
     "FeatureUnion(y)": "8eb96621 650e75a8 5ed84ccf 35fc0143 b3cd1cf7 5fba5047 fff66b96 !b9dd4501 97ac3805 6579bb41 f6d18ba2 17bf93ac 6f64fb29 !1364c068 71a93598 790a8dc2 69674737 f60a452d !0d6914ee 24e73b7b ae55c849 d6f0c691 0678ebdf"
    }
   },
@@ -4055,6 +4055,11 @@
    "id": null,
    "message": "Predicting GroupLabels \"g0\" from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
+  "930846a6": {
+   "code": "INVALID_STEP",
+   "id": "patworks:preprocessing:NoAxis",
+   "message": "RangeSelector: Start is an axis value (on data without wavelengths, the number of a column of the data), and the columns that reach the step have no axis. To count these columns from 0 instead, set PositionUnits=\"index\". The features of pca(), spectralBandFeatures(), columnTransformer() or featureUnion() may stand at no wavelength; put the step before them or in a branch. (patworks:preprocessing:NoAxis)"
+  },
   "933c72ec": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -5094,11 +5099,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "Interval searches do not take PSplineSmoother yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep)."
-  },
-  "e8f407fc": {
-   "code": "INVALID_STEP",
-   "id": "patworks:preprocessing:NoAxis",
-   "message": "RangeSelector: Start is an axis value, and the columns that reach the step have no axis. To count these columns from 0 instead, set PositionUnits=\"index\". The features of pca(), spectralBandFeatures(), columnTransformer() or featureUnion() may stand at no wavelength; put the step before them or in a branch. (patworks:preprocessing:NoAxis)"
   },
   "e954ba69": {
    "code": "INVALID_ESTIMATOR",

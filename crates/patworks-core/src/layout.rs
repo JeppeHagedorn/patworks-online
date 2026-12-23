@@ -169,7 +169,9 @@ impl State {
     }
 
     /// After a feature step that leaves `layout`. An index axis `0..p` is no
-    /// axis to lose: positions on it were indices all along.
+    /// axis to lose: positions on it were indices all along. Once columns of
+    /// such data are cut or joined it is one: a position is then the number
+    /// of a column of the data, no longer its place.
     pub fn features(&self, layout: Layout) -> State {
         let real = |a: &Vec<f64>| a.iter().enumerate().any(|(j, v)| *v != j as f64);
         let had_axis = self.axis_lost || self.layout.axis.as_ref().is_some_and(real);
@@ -193,7 +195,7 @@ impl State {
                 return Err(Error::new(
                     "patworks:preprocessing:NoAxis",
                     format!(
-                        "{}: {option} is an axis value, and the columns that reach the step have no axis. To count these columns from 0 instead, set PositionUnits=\"index\".",
+                        "{}: {option} is an axis value (on data without wavelengths, the number of a column of the data), and the columns that reach the step have no axis. To count these columns from 0 instead, set PositionUnits=\"index\".",
                         step.name()
                     ),
                 ));

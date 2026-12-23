@@ -1282,7 +1282,9 @@ export const convertIntensity = named("IntensityConverter");
 /**
  * Keep a wavelength window: { start, end } in axis units, or { ranges: [[lo, hi], ...] }.
  * On spectra without an axis of their own (0, 1, ...), or with positionUnits:
- * "index", start and end count columns: from 0, end exclusive. Behind a step
+ * "index", start and end count columns: from 0, end exclusive. (Columns
+ * already cut or joined keep their numbers in the data: start and end are then
+ * values on that axis, inclusive.) Behind a step
  * whose features stand at no wavelength (pca(), a featureUnion() with scores)
  * they are refused (NoAxis) unless positionUnits is "index".
  */
@@ -20188,8 +20190,9 @@ const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.
  * slopeCV, isPareto, inSweetSpot, rank (null for a model that failed or
  * whose ratio is not finite), status, errorId, errorMessage),
  * bestModelId, minRmsecvModelId, bestEstimator, elitePool, thresholds,
- * plan, stageNames, stageLabels, summary, bestScore, bestNumComponents and
- * the split. Steps that learn from the data (MSC, scaling, selectors) are
+ * plan, stageNames, stageLabels, summary, bestScore, bestNumComponents,
+ * seed (of the random draw) and the split (method, folds, blockSize,
+ * splitSeed, numFolds, foldIds). Steps that learn from the data (MSC, scaling, selectors) are
  * fitted in each training fold; leading row-wise steps once.
  */
 export function screenPLS(...args) {
@@ -20438,6 +20441,8 @@ async function runScreen(task, stages, components, dataset, options = {}) {
     await report(onProgress, { stage: "refit", done: pipes.length, total: pipes.length });
     bestEstimator = await pipeline(...pipes[bestRow.pipelineId].steps, { ...model, components: bestRow.numComponents }).fit(dataset);
   }
+  // `seed` is the draw's, as the option is; the folds' goes by its option too.
+  const { seed: splitSeed, ...split } = splitRecord(folds);
   const passedCount = models.filter((m) => m.status === "passed").length;
   const sweetCount = models.filter((m) => m.inSweetSpot).length;
   const summary = task.summary({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, classes });
@@ -20468,7 +20473,8 @@ async function runScreen(task, stages, components, dataset, options = {}) {
     stageNames,
     stageLabels,
     summary,
-    ...splitRecord(folds),
+    ...split,
+    splitSeed,
     warnings: folds.warnings,
     ...task.more?.(classes),
   };

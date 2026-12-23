@@ -413,6 +413,25 @@ section("What is refused");
     check(`... with positionUnits "index" it runs`, (await asked.transform(cal)).rows === cal.rows);
     asked.dispose();
   }
+  // The same with steps in between that are fitted apart, and until a selector brings an axis of its own.
+  const joined = () => pw.featureUnion([["c", pw.snv()], ["d", pw.meanCenter()]]);
+  const smooth = () => pw.gaussianSmoother({ sigma: 1 });
+  for (const [what, ...between] of [["a second featureUnion()", joined()], ["snv() and gaussianSmoother()", pw.snv(), smooth()], ["snv() and osc()", pw.snv(), pw.osc({ numComponents: 1 })]]) {
+    const step = pw.selectRange(nm);
+    const [, ...expected] = lost(step);
+    await refused(`selectRange in nm after scores and ${what}, in fit`, () => P(mixed(), ...between, step, pls()).fit(cal), ...expected);
+    await refused("... and in crossValidate", () => pw.crossValidate(P(mixed(), ...between, step, pls()), cal, venetian), ...expected);
+  }
+  {
+    const own = Array.from({ length: 929 }, (_, j) => 400 + j);
+    for (const [what, selector] of [["selectRange", pw.selectRange({ ...nm, axis: own })], ["selectFeatures", pw.selectFeatures({ features: own.slice(100, 501), axis: own })]]) {
+      for (const between of [[], [smooth()]]) {
+        const predicted = async (options) => Array.from((await pw.crossValidate(P(mixed(), selector, ...between, pw.peakNormalize(options), pls()), cal, venetian)).outOfFold);
+        const at600 = await predicted({ point: 600 });
+        check(`${what} with an axis of its own${between.length ? " and gaussianSmoother()" : ""}: point 600 behind it is that axis's, column 100`, same(at600, await predicted({ point: 100, ...byColumn })) && !same(at600, await predicted({ point: 101, ...byColumn })));
+      }
+    }
+  }
   {
     const range = (options) => P(mixed(), pw.selectRange({ ...nm, ...options }), pls());
     const screen = await pw.screenPLS({ a: [null, mixed()], b: [pw.selectRange({ start: 1200, end: 1500 }), pw.peakNormalize({ point: 500, ...byColumn }), pw.selectRange(nm)] }, [2], cal, { ...venetian, refit: false }).catch((e) => e);
@@ -425,6 +444,10 @@ section("What is refused");
     // An index axis is no axis: its positions were columns before the step too.
     const plain = new pw.Dataset({ ...cal, axis: Float64Array.from(cal.axis, (_, j) => j) });
     check("... as it does without them on spectra without wavelengths", same(Array.from((await pw.crossValidate(range({}), plain, venetian)).outOfFold), Array.from((await pw.crossValidate(range(byColumn), cal, venetian)).outOfFold)));
+    // Until its columns are cut or joined: from then on a position is the number of a column of the data.
+    for (const [what, ...before] of [["selectRange", pw.selectRange({ start: 100, end: 500 }), mixed()], ["featureUnion", joined(), pw.pca({ numComponents: 5 })]]) {
+      await refused(`... but not once ${what} has renumbered them, and the message says which numbers it means`, () => P(...before, pw.selectRange({ start: 0, end: 3 }), pls(1)).fit(plain), "INVALID_STEP", "patworks:preprocessing:NoAxis", /Start is an axis value \(on data without wavelengths, the number of a column of the data\)/);
+    }
     const kept = await P(pw.featureUnion([["a", pw.snv()]]), pw.selectRange({ start: 1200, end: 1300 }), pls()).fit(cal);
     check("behind a composite of columns start and end stay wavelengths", kept.outputAxis.length > 10 && kept.outputAxis.every((v) => v >= 1200 && v <= 1300));
     kept.dispose();
