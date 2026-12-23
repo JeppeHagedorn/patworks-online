@@ -1503,37 +1503,53 @@ pub fn cross_validate_chain_grouped(
     model.check_components(max_components)?;
     let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
     let prefix_state = State::input(x.cols, axis).after_steps(&prefix_fit);
+    let mut prepare = |train: &[usize], test: &[usize]| {
+        let train_rows = x_prefixed.select_rows(train);
+        let y_train: Vec<f64> = train.iter().map(|&i| y[i]).collect();
+        let groups_train: Option<Vec<usize>> =
+            groups.map(|g| train.iter().map(|&i| g[i]).collect());
+        let (fitted, train_out) = rest
+            .fit_from(
+                &train_rows,
+                Some(&y_train),
+                groups_train.as_deref(),
+                prefix_state.clone(),
+            )
+            .map_err(|e| remap_row(e, train))?;
+        let groups_test: Option<Vec<usize>> = groups.map(|g| test.iter().map(|&i| g[i]).collect());
+        let test_out = fitted
+            .transform_grouped(&x_prefixed.select_rows(test), groups_test.as_deref())
+            .map_err(|e| remap_row(e, test))?;
+        Ok((train_out, test_out))
+    };
     // Selections differ between folds, so the component count is checked in
     // each fold's fit (as PATworks' crossValidate, which fits the folds
     // only); here the widest the chain can give bounds it.
     let widest = rest.widest_output(x_prefixed.cols);
-    let num_folds = check_folds(x.rows, widest, y.len(), fold_ids, max_components)?;
+    let num_folds = match check_folds(x.rows, widest, y.len(), fold_ids, max_components) {
+        // The bound of a composite that is itself wrong (no output, columns
+        // that do not exist) says nothing: the first fold's fit does.
+        Err(e)
+            if e.id == "patworks:regression:TooManyComponents"
+                && rest
+                    .items
+                    .iter()
+                    .any(|i| matches!(i, ChainItem::Composite(_))) =>
+        {
+            let (test, train): (Vec<usize>, Vec<usize>) =
+                (0..x.rows).partition(|&i| fold_ids[i] == 0);
+            prepare(&train, &test)?;
+            return Err(e);
+        }
+        other => other?,
+    };
     let mut result = run_folds(
         y,
         fold_ids,
         num_folds,
         max_components,
         model,
-        &mut |train, test| {
-            let train_rows = x_prefixed.select_rows(train);
-            let y_train: Vec<f64> = train.iter().map(|&i| y[i]).collect();
-            let groups_train: Option<Vec<usize>> =
-                groups.map(|g| train.iter().map(|&i| g[i]).collect());
-            let (fitted, train_out) = rest
-                .fit_from(
-                    &train_rows,
-                    Some(&y_train),
-                    groups_train.as_deref(),
-                    prefix_state.clone(),
-                )
-                .map_err(|e| remap_row(e, train))?;
-            let groups_test: Option<Vec<usize>> =
-                groups.map(|g| test.iter().map(|&i| g[i]).collect());
-            let test_out = fitted
-                .transform_grouped(&x_prefixed.select_rows(test), groups_test.as_deref())
-                .map_err(|e| remap_row(e, test))?;
-            Ok((train_out, test_out))
-        },
+        &mut prepare,
         None,
     )?;
     // RMSEC from the chain and model refitted on all rows: not part of

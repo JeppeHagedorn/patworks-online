@@ -17,7 +17,9 @@ use patworks_core::bootstrap::{
 use patworks_core::cv::CvModel;
 use patworks_core::pca_model::{PcaModel, PcaOptions};
 use patworks_core::pipeline::Preprocessing;
-use patworks_core::supervised_pipeline::{cross_validate_chain, FittedChain};
+use patworks_core::supervised_pipeline::{
+    cross_validate_chain, cross_validate_chain_grouped, FittedChain,
+};
 use patworks_core::Mat;
 
 const COLUMNS: &str = r#"{"step":"ColumnTransformer","Remainder":"passthrough","Branches":[
@@ -286,6 +288,121 @@ fn invalid_options_columns_and_empty_output_fail() {
     ] {
         assert_eq!(error_of(&steps, &x), id, "{steps}");
     }
+}
+
+/// Cross-validation gives a wrong composite's own error, as the fit does,
+/// also when more components are asked for than it could ever give.
+#[test]
+fn cross_validation_names_what_is_wrong_with_a_composite() {
+    let (x, _) = data();
+    let y = difference(&x);
+    let folds: Vec<usize> = (0..x.rows).map(|i| i % 3).collect();
+    let columns = |c: &str| {
+        format!(
+            r#"[{{"step":"ColumnTransformer","Branches":[{{"name":"a","steps":"passthrough","columns":{c}}}]}}]"#
+        )
+    };
+    let empty = "patworks:compose:EmptyOutput";
+    let invalid = "patworks:compose:InvalidColumns";
+    let too_many = "patworks:regression:TooManyComponents";
+    let dropped = r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":"drop"}]}"#;
+    for (steps, id) in [
+        (format!("[{dropped}]"), empty),
+        // Behind a row-wise step, which is moved in front of the folds.
+        (format!(r#"[{{"step":"SNV"}},{dropped}]"#), empty),
+        (columns("[]"), empty),
+        (columns("[99]"), invalid),
+        (columns("[true,false]"), invalid),
+        (columns(r#"["zz"]"#), invalid),
+        // Nothing wrong with it: the count is.
+        (columns("[0,1]"), too_many),
+    ] {
+        for count in [1, 3] {
+            let r = cross_validate_chain(
+                &x,
+                &y,
+                None,
+                &chain(&steps),
+                &folds,
+                &CvModel::Pls { scale: false },
+                count,
+            );
+            if id == too_many && count == 1 {
+                assert!(r.is_ok(), "{steps}");
+                continue;
+            }
+            let e = r.unwrap_err();
+            assert_eq!(e.id, id, "{steps}, {count}: {}", e.message);
+            if id == too_many {
+                assert!(e.message.contains("at most 2 components"), "{}", e.message);
+            }
+        }
+    }
+}
+
+/// Columns a "drop" branch names are used: the remainder leaves them out
+/// (ColumnTransformer.m, fit: `used` before `isDropped`).
+#[test]
+fn dropped_columns_stay_out_of_the_remainder() {
+    let (x, test) = data();
+    let fitted = fit(
+        r#"[{"step":"ColumnTransformer","Remainder":"passthrough","Branches":[
+            {"name":"kept","steps":"passthrough","columns":[4]},
+            {"name":"gone","steps":"drop","columns":[1,3]}]}]"#,
+        &x,
+        None,
+    );
+    assert_eq!(
+        fitted.layout.feature_names(),
+        [
+            "kept__x4",
+            "remainder__x0",
+            "remainder__x2",
+            "remainder__x5"
+        ]
+    );
+    let out = fitted.transform(&test).unwrap();
+    for i in 0..test.rows {
+        let row = test.row(i);
+        assert_eq!(out.row(i), [row[4], row[0], row[2], row[5]]);
+    }
+}
+
+/// A branch gets the groups of its rows, at the fit and at the transform
+/// (GroupCenter, "within", needs them at both).
+#[test]
+fn branches_get_the_groups() {
+    let (x, _) = data();
+    let y = difference(&x);
+    let folds: Vec<usize> = (0..x.rows).map(|i| i % 3).collect();
+    // Two groups, uneven, both in every training fold.
+    let groups: Vec<usize> = (0..x.rows).map(|i| usize::from(i % 5 < 2)).collect();
+    let step = r#"{"step":"GroupCenter"}"#;
+    let cv = |steps: &str, groups: Option<&[usize]>| {
+        cross_validate_chain_grouped(
+            &x,
+            &y,
+            None,
+            groups,
+            &chain(steps),
+            &folds,
+            &CvModel::Pls { scale: false },
+            2,
+        )
+    };
+    let union =
+        format!(r#"[{{"step":"FeatureUnion","Branches":[{{"name":"a","steps":[{step}]}}]}}]"#);
+    let plain = cv(&format!("[{step}]"), Some(&groups)).unwrap();
+    let branch = cv(&union, Some(&groups)).unwrap();
+    assert_eq!(
+        plain.out_of_fold_predictions.data,
+        branch.out_of_fold_predictions.data
+    );
+    assert_eq!(plain.rmsec, branch.rmsec);
+    assert_eq!(
+        cv(&union, None).unwrap_err().id,
+        "patworks:preprocessing:MissingGroupLabels"
+    );
 }
 
 /// Without the features entry a chain refuses them as before.

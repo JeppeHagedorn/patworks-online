@@ -442,6 +442,35 @@ fn values_that_are_not_finite_are_refused() {
     println!("{e:?}");
     assert_eq!(e.id, "patworks:compose:InvalidOutput");
     assert!(e.message.contains("Branch \"a\"") && e.message.contains("row 1"));
+    // At the fit: a step that refuses its own NaN is the branch's output
+    // error too, and so are values a step let through (near the largest
+    // double, h minus the group mean -h/3 overflows).
+    let mut bad = mixtures.clone();
+    bad.row_mut(1).iter_mut().for_each(|v| *v = -*v);
+    let oplec = r#"{"step":"OPLEC","NumComponents":2}"#;
+    let h = 1.7e308;
+    let huge = Mat::new(3, 2, vec![h, h, -h, -h, -h, -h]).unwrap();
+    let centre = r#"{"step":"GroupCenter","Mode":"centroid"}"#;
+    for (inner, x, y, own) in [
+        (oplec, &bad, &share[..], true),
+        (centre, &huge, &[1.0, 2.0, 3.0][..], false),
+    ] {
+        let groups = vec![0; x.rows];
+        let plain = chain(&format!("[{inner}]")).fit_transform_grouped(x, y, None, Some(&groups));
+        match plain {
+            Err(e) => assert!(
+                own && e.id == "patworks:preprocessing:NonFiniteOutput",
+                "{e:?}"
+            ),
+            Ok((_, z)) => assert!(!own && !z.is_finite(), "{inner}"),
+        }
+        let e = union(inner)
+            .fit_transform_grouped(x, y, None, Some(&groups))
+            .unwrap_err();
+        println!("{e:?}");
+        assert_eq!(e.id, "patworks:compose:InvalidOutput");
+        assert!(e.message.contains("Branch \"a\""), "{}", e.message);
+    }
     // No gaps, even with an imputer in the branch.
     let mut gaps = b.x.clone();
     gaps.row_mut(3)[5] = f64::NAN;
