@@ -310,7 +310,7 @@ pub fn plsda_path_search(
                     }
                     Err(e) if options.record_errors => {
                         row.error_id = e.id.to_string();
-                        row.error_message = e.message;
+                        row.error_message = e.message.clone();
                     }
                     Err(e) => return Err(e),
                 }

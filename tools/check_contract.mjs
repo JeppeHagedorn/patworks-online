@@ -19,6 +19,9 @@
 //    that refits runs a step that holds a fitted model (VIPSelector,
 //    SRSelector: its selection saw the held-out rows). No classifier's result
 //    changes when the numeric references are shuffled: it never sees them.
+//    With the table's refusals off, a step that learns from numbers still
+//    fails before a classifier. Every object of the engine that a refit makes
+//    is freed, also in a fold that fails.
 // 3. Declared. web/contract.js says what every step learns and needs, and which
 //    route takes it. Complete: every step of the engine and every model has an
 //    entry, and every exported function that refits is a route. True: the facts
@@ -28,8 +31,9 @@
 // 4. The same as before. tools/fixtures/contract_golden.json holds, per cell,
 //    a hash of the numbers the route returns (of a cross-validation also its
 //    warnings and the names of the held-out groups), or "!" and the key of the
-//    refusal (code, PATworks id, message). A cell that differs fails.
-//
+//    refusal (code, PATworks id, message). A cell that differs fails. What a
+//    route says when one fold cannot be fitted or predicted is recorded too,
+//    with the details of the error.
 //
 // The golden file is a tool for the step-by-step rewrite of the pipeline
 // contract, not a permanent law. A change that means to alter cells re-records
@@ -149,6 +153,8 @@ const flatten = (v, out = []) => {
   else out.push(scalar(v));
   return out;
 };
+/** Whether a value holds a handle of the engine: its address in the memory differs from run to run. */
+const holdsHandle = (v) => v !== null && typeof v === "object" && !ArrayBuffer.isView(v) && (v.__wbg_ptr !== undefined || Object.values(v).some(holdsHandle));
 const digest = (v) => hashText(flatten(v).join(","));
 
 /** The refusals met, by the hash of their text. */
@@ -189,7 +195,7 @@ const scoresOf = (r) => [r.score, r.scores, r.rmse, r.rmsecv, r.rmsec, r.foldSco
 const saidOf = (r) => [r.warnings, r.foldNames];
 const rowsOf = (results) => results.map((r) => [r.status, r.score ?? r.selectionScore, r.pooledScore, r.meanScore, r.foldScores]);
 const failedRows = (results) => results.map((r) => [r.status, r.errorId ?? r.errorCode, r.errorMessage]);
-const grid = (make, d, options) => pw.gridSearch(make, { q: [1] }, d, options);
+const grid = (make, d, options, q = [1]) => pw.gridSearch(make, { q }, d, options);
 
 /** The routes that take a template with any model. `make` builds it. */
 const ROUTES = {
@@ -295,6 +301,11 @@ const DOUBLE = {
   "EISC and VIPSelector before knn, cv": () => ROUTES.cv(() => chain([STEPS.EISC, STEPS.VIPSelector], MODELS.knn), full),
   "OSC and EPO before knnRegression, fit": () => ROUTES.fit(() => chain([STEPS.OSC, STEPS.EPO], MODELS.knnRegression), full),
   "OPLEC, no candidate counts, plsdaPathSearch": () => pw.plsdaPathSearch([[pw.oplec()]], [], full, { foldIds }),
+  "a scoring function that fails on split 1, a fit that fails on split 2": () => {
+    const rows = data.y.map((_, i) => i).filter((i) => i !== 35);
+    const splits = [{ trainIndices: rows.slice(6), testIndices: rows.slice(0, 6) }, { trainIndices: [...rows.slice(12), 35], testIndices: rows.slice(6, 12) }];
+    return pw.crossValidate(failingTemplate("kernelPls", FAILING.fit), FAILING.fit.data, { splits, scoring: () => { throw new Error("no score"); } });
+  },
 };
 
 /**
@@ -315,6 +326,74 @@ const SAYING = {
   plsPathSearch: (o) => pw.plsPathSearch([[pw.snv()]], [1, 2], alike, o),
   plsdaPathSearch: (o) => pw.plsdaPathSearch([[pw.snv()]], [1, 2], alike, o),
   intervalPLSSearch: (o) => pw.intervalPLSSearch(alike, { width: 20, components: [1, 2], ...o }),
+};
+
+/**
+ * What the routes say when one fold fails: the code, the words with the fold's
+ * name, and the details. A spectrum that is flat in the range the pipeline
+ * keeps passes every check made before the folds and stops SNV inside them.
+ * Fold 1 holds it out in "predict", so its prediction fails, and trains on it
+ * in "fit"; in "components" fold 1 trains on too few rows for 8 components.
+ * The ids hold a space, which some messages quote.
+ */
+const spaced = new pw.Dataset({ ...full, ids: data.y.map((_, i) => `r ${i}`) });
+const flatAt = (row) => new pw.Dataset({ ...spaced, X: spaced.X.map((v, k) => (Math.floor(k / p) === row && data.axis[k % p] >= 1050 && data.axis[k % p] <= 1300 ? 1 : v)) });
+const PARTS = { "a group": (i) => Math.floor(i / 6), "one row": (i) => i, "several rows": (i) => i % 4 };
+const FAILING = {
+  fit: { data: flatAt(35), folds: PARTS },
+  predict: { data: flatAt(0), folds: PARTS },
+  components: { data: spaced, folds: { "several rows": (i) => (i < 5 ? 1 : 0) }, components: 8 },
+};
+/** The options of a design: whole groups by name, or fold ids. */
+const foldsAs = (part, of) => (part === "a group" ? { method: "groups" } : { foldIds: data.y.map((_, i) => 1 + of(i)) });
+/** The same folds and one of them again: no partition, so crossValidate takes its loop over splits. */
+const splitsAs = (of) => {
+  const ids = data.y.map((_, i) => of(i));
+  const all = [...new Set(ids)].sort((a, b) => a - b).map((f) => ({ trainIndices: ids.flatMap((v, i) => (v === f ? [] : [i])), testIndices: ids.flatMap((v, i) => (v === f ? [i] : [])) }));
+  return { splits: [...all, all.at(-1)] };
+};
+const inRange = (...more) => [() => pw.selectRange({ start: 1050, end: 1300 }), STEPS.SNV, ...more];
+/** A route's failing fold: every model at 2 components or at the failing count. */
+const FAILS = {
+  ...Object.fromEntries(Object.keys(MODELS).map((m) => [`cv, ${m}`, (f, part, of) => pw.crossValidate(failingTemplate(m, f), f.data, foldsAs(part, of))])),
+  ...Object.fromEntries(Object.keys(MODELS).filter((m) => !CLASSIFIERS.includes(m)).map((m) => [`splits, ${m}`, (f, _, of) => pw.crossValidate(failingTemplate(m, f), f.data, splitsAs(of))])),
+  "cv, SNIPBaseline | plsda": (f, part, of) => pw.crossValidate(failingTemplate("plsda", f, STEPS.SNIPBaseline), f.data, foldsAs(part, of)),
+  "cv, OSC | pls": (f, part, of) => pw.crossValidate(failingTemplate("pls", f, STEPS.OSC), f.data, foldsAs(part, of)),
+  ...Object.fromEntries(["pls", "kernelPls", "cls", "ensemble"].flatMap((m) => [
+    [`gridSearch, ${m}`, async (f, part, of) => failedRows((await grid((s) => (s.q ? failingTemplate(m, f) : chain([], MODELS.pcr)), f.data, { ...foldsAs(part, of), refit: false, errorAction: "record" }, [0, 1])).results)],
+    [`permutationTest, ${m}`, (f, part, of) => pw.permutationTest(failingTemplate(m, f), f.data, { cv: foldsAs(part, of), numPermutations: 2 })],
+  ])),
+  "ensemble(cvWeighting)": async (f) => {
+    const fitted = await pw.predictionEnsemble([failingTemplate("kernelPls", f), chain([], MODELS.pcr)], { cvWeighting: true, seed: 5 }).fit(f.data);
+    const answer = [outputs(await fitted.predict(f.data)), fitted.cvErrors, fitted.memberWeights];
+    fitted.dispose();
+    return answer;
+  },
+  ...Object.fromEntries([["", inRange()], [", SNIPBaseline", inRange(STEPS.SNIPBaseline)]].flatMap(([name, steps]) => ["record", "error"].map((errorAction) => [
+    `plsdaPathSearch${name}, ${errorAction}`,
+    async (f, part, of) => {
+      const r = await pw.plsdaPathSearch([[], steps.map((s) => s())], [1, f.components ?? 2], f.data, { ...foldsAs(part, of), errorAction, refit: false });
+      return classRows(r);
+    },
+  ]))),
+  "plsdaPathSearch, splits": async (f, _, of) => {
+    const r = await pw.plsdaPathSearch([[], inRange().map((s) => s())], [1, f.components ?? 2], f.data, { ...splitsAs(of), refit: false });
+    return [rowsOf(r.results), failedRows(r.results), r.bestIndex, r.bestSplitPredictions];
+  },
+};
+function failingTemplate(m, f, ...more) {
+  if (m === "ensemble") return pw.predictionEnsemble([failingTemplate("pls", f, ...more), chain([], MODELS.pcr)]);
+  const step = MODELS[m]();
+  const counted = f.components && step.components !== undefined && m !== "sport";
+  return pw.pipeline(...inRange(...more).map((s) => s()), counted ? { ...step, components: f.components } : step);
+}
+/** An answer with the details of its error in its words, so that the record holds them. */
+const withDetails = async (run) => {
+  try {
+    return await run();
+  } catch (error) {
+    throw Object.assign(new Error(`${error.message} ${JSON.stringify(error.details ?? null)}`), { code: error.code, name: error.name, details: error.details });
+  }
 };
 
 /** One step for every kind of contract (what it learns, from what, how it runs), for the pairs CI runs. */
@@ -432,6 +511,7 @@ if (flags.includes("--pairs")) {
 /** The record: { section: { row: { column: token } } }. */
 const record = {};
 const put = (section, row, column, c) => {
+  if (c.ok && holdsHandle(c.value)) throw new Error(`${section}: ${row}, ${column} returns a fitted object; record what it predicts.`);
   ((record[section] ??= {})[row] ??= {})[column] = c.token;
   return c;
 };
@@ -526,6 +606,9 @@ for (const s of SPELLINGS) {
 for (const [name, run] of Object.entries(SAYING)) {
   for (const [folds, options] of Object.entries({ ...FOLDS, "overlapping splits": { splits: overlapping } })) put("what is said about groups", name, folds, await cell(async () => saidOf(await run(options))));
 }
+for (const [kind, f] of Object.entries(FAILING)) {
+  for (const [part, of] of Object.entries(f.folds)) for (const [name, run] of Object.entries(FAILS)) put("a fold that fails", name, `${kind}: ${part}`, await cell(() => withDetails(() => run(f, part, of))));
+}
 for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answer", await cell(run));
 
 const pairs = { bits: 0, refused: 0 };
@@ -567,10 +650,86 @@ check(`no classifier sees the numeric references: shuffled, they change none of 
 check("no route scores a pipeline that fit() refuses", !unfit.length, `${unfit.length}: ${unfit.slice(0, 20).join("\n         ")}`);
 check("no route that refits runs VIPSelector or SRSelector, which hold a fitted model", !leaking.length, `${leaking.length}: ${leaking.slice(0, 20).join("\n         ")}`);
 
+const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n         ")}`;
+
+{
+  // The guard behind the table: with every refusal of a step switched off, a
+  // step that learns from numbers still fails before a classifier, where the
+  // references would reach it (fitPreprocessing in patworks.js).
+  const tables = Object.values(contract.ROUTES);
+  const refusals = tables.map((r) => r.refuse);
+  const learners = Object.keys(STEPS).filter((name) => STEPS[name] && contract.declared(STEPS[name]()).response === "numeric");
+  const answers = {};
+  tables.forEach((r) => (r.refuse = r.refuse && []));
+  try {
+    for (const name of learners) {
+      const missing = [];
+      // SNIPBaseline too, so that plsda() is refitted here and not in the engine's own loop, which does not know these steps.
+      for (const model of CLASSIFIERS) for (const route of ["fit", "cv"]) missing.push([`${name} before ${model}, ${route}`, await cell(() => ROUTES[route](() => chain([STEPS[name], STEPS.SNIPBaseline], MODELS[model]), full))]);
+      missing.push([`${name}, plsdaPathSearch`, await cell(() => pw.plsdaPathSearch([[STEPS[name](), pw.snipBaseline()]], [1, 2], full, { foldIds, errorAction: "error" }))]);
+      for (const [where, c] of missing) answers[where] = c.ok ? "runs" : c.refusal.code === "INVALID_STEP" && c.refusal.id === "patworks:preprocessing:MissingResponse" ? null : `${c.refusal.code}: ${c.refusal.message.slice(0, 120)}`;
+    }
+  } finally {
+    tables.forEach((r, k) => (r.refuse = refusals[k]));
+  }
+  const through = Object.entries(answers).filter(([, answer]) => answer !== null);
+  check(`with the table's refusals off, the ${learners.length} steps that learn from numbers still fail before a classifier with MissingResponse (${Object.keys(answers).length} cases)`, learners.length > 0 && !through.length, `${through.length}: ${through.slice(0, 20).map(([where, answer]) => `${where}: ${answer}`).join("\n         ")}`);
+}
+{
+  // Every object of the engine that a refit makes is freed by it: the memory
+  // of the engine is not the browser's to collect in time. Counted per class,
+  // as wasm-bindgen makes (__wrap) and frees them.
+  const classes = {};
+  const undo = [];
+  for (const file of ["patworks_wasm.js", "patworks_extra.js"]) {
+    for (const [name, c] of Object.entries(await import(`../web/pkg/${file}`))) {
+      if (typeof c !== "function" || !c.prototype?.free || !c.__wrap) continue;
+      const count = (classes[name] ??= { made: 0, freed: 0 });
+      const { __wrap: wrap } = c;
+      const { free } = c.prototype;
+      c.__wrap = (ptr) => (count.made++, wrap(ptr));
+      c.prototype.free = function () {
+        count.freed++;
+        return free.call(this);
+      };
+      undo.push(() => ((c.__wrap = wrap), (c.prototype.free = free)));
+    }
+  }
+  const wrong = [];
+  /** One run: every object it makes is freed; at least `least` of one class besides the steps' own. */
+  const balanced = async (where, run, least = 0) => {
+    const before = structuredClone(classes);
+    await cell(run);
+    const made = Object.entries(classes).map(([name, { made, freed }]) => [name, made - before[name].made, freed - before[name].freed]);
+    for (const [name, m, f] of made) if (m !== f) wrong.push(`${where}: ${m} ${name} made, ${f} freed`);
+    if (!made.some(([name, m]) => !/Preprocessor/.test(name) && m >= least)) wrong.push(`${where}: no class of the engine is made ${least} times, so its models are not counted`);
+  };
+  try {
+    for (const model of Object.keys(MODELS)) {
+      const make = () => template("SNIPBaseline", model);
+      // Splits that are no partition: every regression model is refitted here, none in the engine's own loop.
+      if (CLASSIFIERS.includes(model)) await balanced(`crossValidate of ${model}, 3 folds`, () => ROUTES.cv(make, full), 3);
+      else await balanced(`crossValidate of ${model}, 6 splits`, () => pw.crossValidate(make(), full, { splits: overlapping }), 6);
+    }
+    await balanced("plsdaPathSearch", () => FIXED["plsdaPathSearch(second candidate)"]("SNIPBaseline"), 3);
+    await balanced("permutationTest", () => ROUTES.perm(() => template("SNIPBaseline", "kernelPls"), full), 3);
+    await balanced("gridSearch", () => ROUTES.grid(() => template("OSC", "pls"), full), 3);
+    await balanced("ensemble(cvWeighting)", () => FAILS["ensemble(cvWeighting)"](FAILING.fit));
+    // A fold that fails after its model or its steps were fitted.
+    for (const [kind, f] of Object.entries(FAILING)) {
+      const of = f.folds["several rows"];
+      for (const [name, run] of Object.entries(FAILS)) await balanced(`${name}, a fold that fails (${kind})`, () => run(f, "several rows", of));
+    }
+  } finally {
+    undo.forEach((restore) => restore());
+  }
+  const counted = Object.entries(classes).filter(([, { made }]) => made);
+  check(`every object of the engine that a refit makes is freed: ${counted.map(([name, { freed }]) => `${name} ${freed}`).join(", ")}`, counted.length > 0 && !wrong.length, wrongOnes(wrong));
+}
+
 // ------------------------------------------------------------ 3. as declared (web/contract.js)
 
 const facts = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/step_facts.json", "utf8"));
-const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n         ")}`;
 const say = (token, table) => (token === undefined ? "no such cell" : token.startsWith("!") ? `refused, ${table[token.slice(1)]?.code}: ${table[token.slice(1)]?.message.slice(0, 150)}` : `ran, ${token}`);
 const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 

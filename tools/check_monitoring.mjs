@@ -504,5 +504,15 @@ console.log("\nedge cases: sizes, streams, disposal, tables");
   await throws("an infinite option is an option error", () => pw.residualControlChart({ limitMultiplier: Infinity }), "INVALID_OPTION");
 }
 
+{
+  // Without row 0, centring leaves row 5 flat (it is the mean of the others) and
+  // SNV stops in that held-out fit: the error names row 5 of the calibration data.
+  const X = Array.from({ length: 9 }, (_, i) => Array.from({ length: 6 }, (_, j) => ((3 * i + 5 * j + i * j) % 7) + 0.5 * ((i * i * (j + 1)) % 4)));
+  X[5] = X[5].map((_, j) => X.reduce((t, row, i) => (i === 0 || i === 5 ? t : t + row[j]), 0) / 7 + 1);
+  let error;
+  await pw.batchMonitor({ numComponents: 1, preprocessing: [pw.meanCenter(), pw.snv()] }).fit(matrix(X)).catch((e) => (error = e));
+  ok("a held-out fit that fails names the calibration row", /\brow 5 \(0-based\)/.test(error?.message), `${error?.code}: ${error?.message} ${JSON.stringify(error?.details)}`);
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll monitoring checks passed.");
 process.exit(failures ? 1 : 0);

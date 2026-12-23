@@ -36,6 +36,9 @@
 //! | [`interpolate`]| `patworks.adaptation.XAxisInterpolator`                |
 //! | [`search`]| `gridSearch`'s cross-validations, `crossValidate` scoring    |
 //! | [`permutation`]| `permutationTest` row orders, `metrics.randomizationTest` |
+//! | [`missing`] | `+internal/{missingStart,missingScores,covarianceFactor}.m` |
+//! | [`em`]    | the `MissingX="em"` loop of PCA, PLS and PLSDA, `emNotConvergedMessage.m` |
+//! | [`pls_missing`] | `MissingX` and `StoreCovariance` of PLS and PLSDA    |
 //! | [`plsda`] | `+patworks/+classification/PLSDA.m`                         |
 //! | [`plsda_search`] | `+patworks/+modelSelection/plsdaPathSearch.m`        |
 //! | [`class_metrics`] | `+patworks/+metrics` classification metrics and report |
@@ -115,6 +118,7 @@ pub mod design_space;
 pub mod detection;
 pub mod discriminant;
 pub mod doe;
+pub mod em;
 pub mod erfc;
 pub mod error;
 pub mod export_model;
@@ -158,6 +162,7 @@ pub mod pipeline;
 pub mod pls;
 pub mod pls2;
 pub mod pls_algorithms;
+pub mod pls_missing;
 pub mod plsda;
 pub mod plsda_search;
 pub mod prep_completions;

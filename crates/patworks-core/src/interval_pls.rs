@@ -508,9 +508,13 @@ fn prepare_sources(
         for s in splits {
             let fold = rest
                 .fit_transform(&prefixed.select_rows(&s.train), prefix_fit.axis.as_deref())
+                .map_err(|e| e.remap_rows(&s.train))
                 .and_then(|(fitted, train)| {
                     check_recipe(train.cols, p)?;
-                    Ok((train, fitted.transform(&prefixed.select_rows(&s.test))?))
+                    let test = fitted
+                        .transform(&prefixed.select_rows(&s.test))
+                        .map_err(|e| e.remap_rows(&s.test))?;
+                    Ok((train, test))
                 });
             if raise_errors {
                 if let Err(e) = fold {
@@ -794,7 +798,7 @@ fn path_search(
                         return Err(e);
                     }
                     row.error_id = e.id.to_string();
-                    row.error_message = e.message;
+                    row.error_message = e.message.clone();
                 }
             }
             rows.push(row);

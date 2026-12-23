@@ -197,23 +197,8 @@ impl FittedPreprocessing {
 }
 
 /// An error from rows `rows` of the data, naming the row of the whole data.
-pub(crate) fn remap_row(mut error: Error, rows: &[usize]) -> Error {
-    const MARK: &str = " (0-based)";
-    if let Some(end) = error.message.find(MARK) {
-        let start = error.message[..end].rfind("row ").map(|k| k + 4);
-        if let Some(start) = start {
-            if let Ok(local) = error.message[start..end].parse::<usize>() {
-                if let Some(global) = rows.get(local) {
-                    error.message = format!(
-                        "{}{global}{}",
-                        &error.message[..start],
-                        &error.message[end..]
-                    );
-                }
-            }
-        }
-    }
-    error
+pub(crate) fn remap_row(error: Error, rows: &[usize]) -> Error {
+    error.remap_rows(rows)
 }
 
 /// Cross-validate `preprocessing` followed by PLS with 1..`max_components`

@@ -421,10 +421,10 @@ fn held_out_distances(
             let message = "Preprocessing refitted in a held-out fit must retain finite rows.";
             let (fitted, t) = template
                 .fit_transform(&train, axis)
-                .map_err(|e| map_prefix(e, message))?;
+                .map_err(|e| map_prefix(e.remap_rows(&keep), message))?;
             let s = fitted
                 .transform(&test)
-                .map_err(|e| map_prefix(e, message))?;
+                .map_err(|e| map_prefix(e.remap_rows(&out), message))?;
             if !t.is_finite() || !s.is_finite() || s.cols != t.cols {
                 return Err(prefix_error(message));
             }

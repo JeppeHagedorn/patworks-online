@@ -396,7 +396,7 @@ fn rounding_that_a_later_step_amplifies_is_refused() {
             .err()
             .map(|e| {
                 assert_eq!(e.id, "patworks:io:UnsupportedExport");
-                e.message
+                e.message.clone()
             })
     };
     let mirror =

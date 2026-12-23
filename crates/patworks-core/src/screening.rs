@@ -416,7 +416,7 @@ impl Screen {
                 }
             };
             metrics::regression_scores(values, values, Some(w))
-                .map_err(|e| Error::new("patworks:modelSelection:InvalidWeights", e.message))?;
+                .map_err(|e| Error::new("patworks:modelSelection:InvalidWeights", e.message.clone()))?;
         }
         let folds = Folds::new(fold_ids)?;
         Ok(Self {

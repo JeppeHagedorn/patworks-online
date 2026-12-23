@@ -1568,7 +1568,7 @@
     "SIMCADerivative": "53043163 9a0f40f7 b059eb30 7b7220a7 7b7220a7 1920e763 15364459 !7e88d4b8 !0a1903b2 !4269c41b !4bff7915 473c5ada !391eb51b !1d1ff787 10ae77a4",
     "EISC": "03be6cef a25d2f62 ed3c096b !5da134c2 !5da134c2 !5da134c2 6901caca !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 !0e608fe3 !391eb51b !cb57db01 50e2a3d3",
     "EISC(constituents)": "78557b61 eeab1d84 a721a769 d24eb865 d24eb865 0a745699 eff0e9cd !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 89070915 !391eb51b !cb57db01 e59cecb9",
-    "OPLEC": "!d5e60c72 c3e9663f !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !4338c297 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
+    "OPLEC": "!d5e60c72 e354ebda !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !4338c297 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
     "SpectralBandFeatures": "!5450df01 !5450df01 !5450df01 !5450df01 !f55f1044 9444a301 !5450df01 !f2153c50 !244f32a0 !5450df01 !4c96ab1b !5450df01 !391eb51b !268debe9 !5450df01",
     "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fe215e6e !fe215e6e !fe215e6e b34a3293 !65d15034 !34e53f35 !5dad6ee4 !796c7cde !dc403d2d !96b93ddd !7d91b604 f48731d1",
     "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !2d3e4728 !2d3e4728 !2d3e4728 73954b80 !65d15034 !0143f213 !9220227a !be4a86e4 !1ee719bb !96b93ddd !362a61de cccd588e",
@@ -1739,6 +1739,71 @@
     "intervalPLSSearch": "5887a0e2 9b61ad43 !c8564ebb"
    }
   },
+  "a fold that fails": {
+   "columns": [
+    "fit: a group",
+    "fit: one row",
+    "fit: several rows",
+    "predict: a group",
+    "predict: one row",
+    "predict: several rows",
+    "components: several rows"
+   ],
+   "rows": {
+    "cv, pls": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !8ae9236f",
+    "cv, pls(simpls)": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !8ae9236f",
+    "cv, pls(dspls)": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !8ae9236f",
+    "cv, pcr": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !8ae9236f",
+    "cv, mlr": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d 7c3713c2",
+    "cv, plsda": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !f7215ce8",
+    "cv, simca": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 !13ed1146",
+    "cv, knn": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 e3d0391d",
+    "cv, discriminantAnalysis": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 cc9054a8",
+    "cv, knnRegression": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 917c0614",
+    "cv, cls": "!bb28c18d !4f06536a !b1c1495d !92d5af51 !e7f1f0fa !aec323e6 5afd0d4b",
+    "cv, pacls": "!bb28c18d !4f06536a !b1c1495d !92d5af51 !e7f1f0fa !aec323e6 5afd0d4b",
+    "cv, cls(library)": "!bb28c18d !4f06536a !b1c1495d !d39c11fc !4f9bc201 !daa18090 !da6c070d",
+    "cv, pacls(library)": "!bb28c18d !4f06536a !b1c1495d !d39c11fc !4f9bc201 !daa18090 !da6c070d",
+    "cv, huberPls": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !3d5327c8",
+    "cv, kernelPls": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !cfbc5d43",
+    "cv, lwpls": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !b5283c8f",
+    "cv, lssvm": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d 31c75c7e",
+    "cv, sport": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d f62d1d0b",
+    "cv, ensemble": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !3ede50ba",
+    "splits, pls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !e371416e",
+    "splits, pls(simpls)": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !e371416e",
+    "splits, pls(dspls)": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !e371416e",
+    "splits, pcr": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !c14b8fb8",
+    "splits, mlr": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc a7cea6e2",
+    "splits, knnRegression": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc 78ff3640",
+    "splits, cls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc dec0cd67",
+    "splits, pacls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc dec0cd67",
+    "splits, cls(library)": "!4d08f41e !ff22d849 !34771cb8 !2f19556b !e4bacb7a !fe166445 !da641ebf",
+    "splits, pacls(library)": "!4d08f41e !ff22d849 !34771cb8 !2f19556b !e4bacb7a !fe166445 !da641ebf",
+    "splits, huberPls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !f9f09920",
+    "splits, kernelPls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !53ac6e81",
+    "splits, lwpls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !6e497a4d",
+    "splits, lssvm": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc 222a5b12",
+    "splits, sport": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc b1d8899c",
+    "splits, ensemble": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !e371416e",
+    "cv, SNIPBaseline | plsda": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !34c81be3",
+    "cv, OSC | pls": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !8ae9236f",
+    "gridSearch, pls": "bd32a328 bd32a328 bd32a328 ca772b6c ca772b6c ca772b6c c1ba801d",
+    "permutationTest, pls": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !32f01e0c",
+    "gridSearch, kernelPls": "bee23710 9b90f847 9ecd36df dc17a738 0bc87d95 9ed2fdf9 2fce07d1",
+    "permutationTest, kernelPls": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !cfbc5d43",
+    "gridSearch, cls": "bee23710 9b90f847 9ecd36df dc17a738 0bc87d95 9ed2fdf9 9c3edb7b",
+    "permutationTest, cls": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d 9962b104",
+    "gridSearch, ensemble": "bee23710 9b90f847 9ecd36df dc17a738 0bc87d95 9ed2fdf9 51253e70",
+    "permutationTest, ensemble": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !3ede50ba",
+    "ensemble(cvWeighting)": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d b6f82812",
+    "plsdaPathSearch, record": "06f2baa0 ae43075e 4b0880d5 16517bcf 7ea3f2bf f10c9d13 a2327a63",
+    "plsdaPathSearch, error": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !415339c8",
+    "plsdaPathSearch, SNIPBaseline, record": "b5101f9c e4f0ac82 71e5c169 a0ded159 65eabea9 3b4ad4ed c22ba83c",
+    "plsdaPathSearch, SNIPBaseline, error": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !dd872966",
+    "plsdaPathSearch, splits": "d15bab8d be76addf dbbe827d 7e6786b1 9ac30cd5 774687af 0640f0f5"
+   }
+  },
   "two reasons": {
    "columns": [
     "answer"
@@ -1758,7 +1823,8 @@
     "EISC and OSC before plsda, fit": "!17ec116e",
     "EISC and VIPSelector before knn, cv": "!36a20071",
     "OSC and EPO before knnRegression, fit": "!996bd97f",
-    "OPLEC, no candidate counts, plsdaPathSearch": "!84ed1787"
+    "OPLEC, no candidate counts, plsdaPathSearch": "!84ed1787",
+    "a scoring function that fails on split 1, a fit that fails on split 2": "!2d668c3e"
    }
   },
   "pairs before pls": {
@@ -1794,7 +1860,7 @@
     "OPLEC": "3d9bd8f2 b76ab46d b4bfc763 2ee7c8cb 03a0a661 5e4df9a1 40fa5a14 12bb2fa0 07efef0f 411186b9 fe7cb11e 9ace48e7 26e2b29a f58cd1ae 5b1ad0a8 04d97752 6470156e 57835349",
     "CARSSelector": "18c4de7d 4aa18803 50b91f45 !e4c0b70d a53ab6b5 858af60b 321f32a8 !b9dd4501 !117664aa !b168af21 !42ddf5bf !67d60637 !fb9093e0 !7df896ee d3c2b8f1 b368b4aa 1294beeb d5483d66",
     "CARSSelector(groups)": "b229fb67 71c117a5 daaaf07a !6c70a548 eedf8358 115a2f5e 866bf136 !b9dd4501 !117664aa !b168af21 66f0c894 !67d60637 !fb9093e0 !9982eb45 bf21fc0a 02f825b9 6c300bd8 5429a914",
-    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 1c413776 !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac",
+    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 !e38ca5cb !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac",
     "OSC": "2e0e6ff5 31aaff01 1f4d64b9 56324b4d 49ed59dd 39becdb4 df410432 ba491858 3eb6a736 f8f25663 c637caa7 1641e9d0 !fb9093e0 b73498ed b0fbc193 c50027dd acbb5e3e 856cb5fd",
     "EPO": "77fb0813 127949ee 3ef9bb5a b7261e83 75472cce ea466ad7 52729b50 e3d3fb14 81c15d6e 05cb505c 2a873a7a 4ad50e4a cd4eed38 5d436ba2 d4f95b4f 6678fba7 d52618c0 259ffdeb",
     "GLSW(grouped)": "3a5e45e2 ed1c0362 5df7ad93 6aa234e4 a7ae5ac9 a1da4ea6 b3bb060a 0c1668be 7443ca63 3692a664 f5e56c77 b3b9f174 65d86f6f e66f2525 9695c18e 11e6403c 1be60e89 7833b080",
@@ -1885,6 +1951,11 @@
    "id": null,
    "message": "GaussianSmoother is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
   },
+  "05d19e21": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Training rows of fold 1 of 4 (without \"r 0\", \"r 4\", \"r 8\", … 9 rows): SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
+  },
   "06226291": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -1939,6 +2010,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "SPASelector is not available in batchMonitor(), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
+  },
+  "0b49ef41": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting r 0 from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"fold\":0}"
   },
   "0bc5fab1": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2010,6 +2086,11 @@
    "id": "patworks:preprocessing:TooManyComponents",
    "message": "NumComponents must be smaller than the number of samples and variables (2). (patworks:preprocessing:TooManyComponents)"
   },
+  "11e2f33d": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
+  },
   "130cc372": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2024,6 +2105,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of selectSamples(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
+  },
+  "13ed1146": {
+   "code": "TOO_FEW_SAMPLES",
+   "id": "patworks:classification:ClassSamples",
+   "message": "Training rows of fold 1 of 2 (without \"r 5\", \"r 6\", \"r 7\", … 31 rows): Every modeled class requires at least three training rows. (patworks:classification:ClassSamples) {\"id\":\"patworks:classification:ClassSamples\"}"
   },
   "147d0d52": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2265,6 +2351,11 @@
    "id": null,
    "message": "IntervalPLSSelector is not available in plsdaPathSearch, where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
   },
+  "2d668c3e": {
+   "code": "Error",
+   "id": null,
+   "message": "no score"
+  },
   "2da67f30": {
    "code": "NON_FINITE",
    "id": "MATLAB:validators:mustBeFinite",
@@ -2285,6 +2376,11 @@
    "id": null,
    "message": "Fitting without fold 1 of 3 (r0, r1, r2, … 12 rows): OPLEC gave NaN or infinite values in row r8: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
+  "2f19556b": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Split 1 of 7: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\",\"split\":0}"
+  },
   "2f81d914": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -2294,6 +2390,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: SRSelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "30a87121": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Split 1 of 37: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"split\":0}"
   },
   "30db46c6": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2325,6 +2426,16 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in a cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "32ec651c": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Fitting without GroupLabels \"g0\": SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"],\"fold\":0}"
+  },
+  "32f01e0c": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "With these folds the smallest training set has 5 samples; choose at most 5 components. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\"}"
+  },
   "338ee0cd": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2335,10 +2446,20 @@
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit ModifiedSincFilter with await pw.fitStep(step, dataset), or use it in a pipeline."
   },
+  "34771cb8": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Split 1 of 5: SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"],\"split\":0}"
+  },
   "34b7a78f": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "LOWESSSmoother is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
+  },
+  "34c81be3": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": null,
+   "message": "plsda() with 8 components needs at least that many rows and variables in every training fold; fold 1 of 2 gives min(5, 26) = 5. null"
   },
   "34e53f35": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2415,6 +2536,11 @@
    "id": null,
    "message": "FittedImputer is not available before the SPORT model here: only pls(), pcr() and mlr() pipelines pass the rows' missing values through their steps (a port limitation; PATworks' Pipeline takes it before any model). Otherwise fit pw.fittedImputer() on its own and transform the data first."
   },
+  "3d5327c8": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): NumComponents may not exceed the feature count or the training sample count minus one. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"fold\":0}"
+  },
   "3d6948bc": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2440,6 +2566,11 @@
    "id": null,
    "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): OPLEC gave NaN or infinite values in row r8: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
+  "3ede50ba": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": null,
+   "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): pls() with 8 components needs at least that many calibration rows and variables; these give min(5, 26) = 5. {\"fold\":0}"
+  },
   "3f1589d7": {
    "code": "INVALID_STEP",
    "id": null,
@@ -2454,6 +2585,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "DirectOrthogonalization is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
+  },
+  "415339c8": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "NumComponents must not exceed min(samples,features) in every training split: with these folds the smallest training set has 5 samples and the data reaching PLS-DA 40 variables; choose at most 5 components. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\"}"
   },
   "41dc99a2": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2590,10 +2726,20 @@
    "id": null,
    "message": "Fitting without fold 1 of 3 (r0, r1, r2, … 12 rows): SpectralBandFeatures turns spectra into band measures, so it cannot be a step of this pipeline; fit it on its own with pw.fitStep(pw.spectralBandFeatures(...), dataset). (patworks:preprocessing:InvalidOption)"
   },
+  "4d08f41e": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Split 1 of 7: SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"],\"split\":0}"
+  },
   "4d452a78": {
    "code": "INVALID_STEP",
    "id": null,
    "message": "GroupCenter: Mode must be one of \"within\", \"centroid\"; got \"Within\". (patworks:preprocessing:InvalidOption)"
+  },
+  "4da035bc": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Split 1 of 5: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"split\":0}"
   },
   "4dac929c": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2610,10 +2756,25 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: DirectOrthogonalization is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "4f06536a": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Training rows without r 0: SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
+  },
   "4f208271": {
    "code": "UNSUPPORTED_MODEL",
    "id": "patworks:regression:ConformalEstimator",
    "message": "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier. (patworks:regression:ConformalEstimator)"
+  },
+  "4f44051e": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting \"r 0\" from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
+  },
+  "4f9bc201": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Training rows without r 0: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\"}"
   },
   "505b37e2": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2649,6 +2810,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "SNIPBaseline is not available in batchMonitor(), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
+  },
+  "53ac6e81": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "Split 1 of 3: NumComponents must not exceed samples-1 = 4. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"split\":0}"
   },
   "54326fb3": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2720,6 +2886,11 @@
    "id": null,
    "message": "LOWESSSmoother is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
+  "5c86cb5e": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Training rows without \"r 0\": SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
+  },
   "5d3e2973": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2734,6 +2905,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "FoldPLSSelector is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
+  },
+  "5df4f2d9": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Fitting without fold 1 of 4 (r 0, r 4, r 8, … 9 rows): SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"],\"fold\":0}"
   },
   "5e00239e": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2869,6 +3045,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: GroupCenter in mode \"within\" is not available before the KernelPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' groups through their steps (a port limitation; PATworks' Pipeline takes it before any model). GroupCenter in mode \"centroid\" runs in this pipeline. Otherwise fit pw.groupCenter() on its own and transform the data first. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "6e497a4d": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "Split 1 of 3: NumComponents must not exceed min(samples-1, variables) = 4. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"split\":0}"
   },
   "6f02c221": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3210,6 +3391,11 @@
    "id": null,
    "message": "A sample belongs to a group absent from calibration: row r0. (patworks:preprocessing:UnseenGroup)"
   },
+  "8ae9236f": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": null,
+   "message": "With these folds the smallest training set has 5 samples; choose at most 5 components. (patworks:regression:TooManyComponents) null"
+  },
   "8b4d377a": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3225,6 +3411,11 @@
    "id": null,
    "message": "patworks.featureSelection.SRSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
+  "900bae46": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting fold 1 of 4 (\"r 0\", \"r 4\", \"r 8\", … 9 rows) from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
+  },
   "907aaed6": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3239,6 +3430,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "IntervalPLSSelector is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
+  },
+  "92d5af51": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting GroupLabels \"g0\" from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
   "9405dc85": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3450,6 +3646,11 @@
    "id": null,
    "message": "fitSteps takes steps that do not need reference values; FittedImputer does (or needs the extras module's chain): use a pipeline."
   },
+  "ac68e975": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
+  },
   "ae628225": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3464,6 +3665,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "glsw is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
+  },
+  "aec323e6": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting fold 1 of 4 (r 0, r 4, r 8, … 9 rows) from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
   "af89fbe3": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3495,6 +3701,11 @@
    "id": null,
    "message": "Training rows of fold 1 of 3 (without r0, r3, r6, … 12 rows): NumComponents must be between 1 and min(samples, features) = 1. (patworks:regression:TooManyComponents)"
   },
+  "b1c1495d": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Training rows of fold 1 of 4 (without r 0, r 4, r 8, … 9 rows): SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
+  },
   "b1cc7419": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3524,6 +3735,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "GroupCenter is not available in batchMonitor(), which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there). Fit pw.groupCenter() on its own and transform the data first."
+  },
+  "b5283c8f": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): NumComponents must not exceed min(samples-1, variables) = 4. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"fold\":0}"
   },
   "b5622131": {
    "code": "CV_FAILED",
@@ -3590,6 +3806,11 @@
    "id": null,
    "message": "fitSteps takes steps that do not need reference values; CARSSelector does (or needs the extras module's chain): use a pipeline."
   },
+  "bb28c18d": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Training rows without GroupLabels \"g0\": SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
+  },
   "bba38642": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3649,6 +3870,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "GroupCenter in mode \"within\" is not available before the knnRegression model here: only pls(), pcr() and mlr() pipelines pass the rows' groups through their steps (a port limitation; PATworks' Pipeline takes it before any model). GroupCenter in mode \"centroid\" runs in this pipeline. Otherwise fit pw.groupCenter() on its own and transform the data first."
+  },
+  "c14b8fb8": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": null,
+   "message": "Split 1 of 3: NumComponents (8) exceeds min(samples, features) = 5. (patworks:regression:TooManyComponents) {\"split\":0}"
   },
   "c21b1f72": {
    "code": "INVALID_OPTION",
@@ -3785,10 +4011,20 @@
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r17: 3 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
+  "cfbc5d43": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): NumComponents must not exceed samples-1 = 4. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"fold\":0}"
+  },
   "cfc852b6": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "EPO is not available in the deletion refit (method: \"refit\"): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
+  },
+  "d11fc451": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Fitting without r 0: SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"],\"fold\":0}"
   },
   "d153a750": {
    "code": "INVALID_STEP",
@@ -3814,6 +4050,11 @@
    "code": "NON_FINITE_OUTPUT",
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r5: 9 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
+  },
+  "d39c11fc": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Training rows without GroupLabels \"g0\": Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\"}"
   },
   "d3da60ea": {
    "code": "INVALID_OPTION",
@@ -3895,6 +4136,21 @@
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit OPLEC with await pw.fitStep(step, dataset), or use it in a pipeline."
   },
+  "da641ebf": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Split 1 of 3: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\",\"split\":0}"
+  },
+  "da6c070d": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Training rows of fold 1 of 2 (without r 5, r 6, r 7, … 31 rows): Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\"}"
+  },
+  "daa18090": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Training rows of fold 1 of 4 (without r 0, r 4, r 8, … 9 rows): Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\"}"
+  },
   "daaec849": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -3914,6 +4170,11 @@
    "code": "FITTED_TEMPLATE",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in splitConformal(): SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "dd872966": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "NumComponents (8) exceeds the 5 supported by split 1 (min(training rows, variables)). (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\"}"
   },
   "dd8c67b8": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3995,6 +4256,16 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [CV_FAILED]: Every model and pipeline step must be unfitted in a cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "e371416e": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": null,
+   "message": "Split 1 of 3: pls() with 8 components needs at least that many calibration rows and variables; these give min(5, 26) = 5. {\"split\":0}"
+  },
+  "e38ca5cb": {
+   "code": "NON_FINITE_OUTPUT",
+   "id": null,
+   "message": "OPLEC cannot correct row r16: its estimated path-length factor is not positive. (patworks:preprocessing:NonPositivePathLength)"
+  },
   "e391b282": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4014,6 +4285,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: RecursivePLSSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "e4bacb7a": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Split 1 of 37: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\",\"split\":0}"
   },
   "e4c0b70d": {
    "code": "INVALID_STEP",
@@ -4049,6 +4325,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FittedImputer is not available before the HuberPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' missing values through their steps (a port limitation; PATworks' Pipeline takes it before any model). Otherwise fit pw.fittedImputer() on its own and transform the data first. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "e7f1f0fa": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting r 0 from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
   "e82f6ba1": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4190,6 +4471,11 @@
    "id": null,
    "message": "fitSteps takes steps that do not need reference values; MCUVESelector does (or needs the extras module's chain): use a pipeline."
   },
+  "f43a1f3d": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting fold 1 of 4 (r 0, r 4, r 8, … 9 rows) from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"fold\":0}"
+  },
   "f4617059": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -4215,6 +4501,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FittedImputer is not available before the knnRegression model here: only pls(), pcr() and mlr() pipelines pass the rows' missing values through their steps (a port limitation; PATworks' Pipeline takes it before any model). Otherwise fit pw.fittedImputer() on its own and transform the data first. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "f7215ce8": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "NumComponents must not exceed min(samples,features) in every training split: with these folds the smallest training set has 5 samples and the data reaching PLS-DA 26 variables; choose at most 5 components. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\"}"
+  },
   "f7aff41c": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4224,6 +4515,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [CV_FAILED]: Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate) (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "f8904ca0": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting GroupLabels \"g0\" from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"fold\":0}"
   },
   "f8983e70": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4240,10 +4536,25 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in screenPLS: SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "f9f09920": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": "patworks:regression:TooManyComponents",
+   "message": "Split 1 of 3: NumComponents may not exceed the feature count or the training sample count minus one. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"split\":0}"
+  },
   "fb9093e0": {
    "code": "INVALID_STEP",
    "id": "patworks:preprocessing:ZeroNorm",
    "message": "Wold orthogonal score has zero or near-zero norm. (patworks:preprocessing:ZeroNorm)"
+  },
+  "fc03e8e2": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Split 1 of 7: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"split\":0}"
+  },
+  "fe166445": {
+   "code": "AXIS_MISMATCH",
+   "id": "patworks:estimator:FeatureMismatch",
+   "message": "Split 1 of 5: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\",\"split\":0}"
   },
   "fe215e6e": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4254,6 +4565,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "WaveletDenoiser is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
+  },
+  "ff22d849": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Split 1 of 37: SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"],\"split\":0}"
   },
   "ff367b3f": {
    "code": "NO_SUCCESSFUL_CANDIDATES",

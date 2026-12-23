@@ -1742,7 +1742,7 @@ class FittedSteps {
     }
     requireFinite(dataset);
     try {
-      return new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(this.#handle.transform(dataset.X, dataset.rows)) });
+      return new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(chainRows(this.#handle, dataset.X, dataset)) });
     } catch (error) {
       throw preprocessError(error, dataset);
     }
@@ -1800,7 +1800,7 @@ export function fitSteps(...args) {
     const plan = resolvePlan(steps, "fitSteps");
     checkDataset(dataset, "fitSteps");
     checkInput(plan, dataset);
-    const prepared = fitPreprocessing(steps, dataset);
+    const prepared = fitPreprocessing(steps, dataset, plan.response);
     return new FittedSteps(steps, prepared.handle, dataset, prepared);
   };
   return Array.isArray(args[0]) && runsInExtras(args[0]) ? viaExtras(run, null, args) : run(...args);
@@ -2034,18 +2034,22 @@ export function resolveSteps(steps) {
 }
 
 /** A preprocessing error from the engine, with the offending rows' ids. */
-function preprocessError(error, dataset) {
+function preprocessError(error, dataset, query) {
   const message = error?.message ?? String(error);
-  const row = /row (\d+) \(0-based\)/.exec(message);
-  const ids = row ? [dataset.ids[Number(row[1])]] : undefined;
-  const text = row ? message.replace(/row \d+ \(0-based\)/, `row ${ids[0]}`) : message;
+  // A row of the query spectra (a bootstrap's queryX) has a form of its own, so
+  // that it is not taken for a calibration row (Error::in_query in the engine).
+  const asked = query && /query row (\d+) \(counted from 0\)/.exec(message);
+  const row = asked || /row (\d+) \(0-based\)/.exec(message);
+  const ids = row ? [(asked ? query : dataset).ids[Number(row[1])]] : undefined;
+  // A function, as an id may hold "$&", which a replacement string expands.
+  const text = row ? message.replace(row[0], () => `${asked ? "query " : ""}row ${ids[0]}`) : message;
   if (/patworks:preprocessing:FlatSpectrum/.test(message)) {
-    const step = /^(\w+) is undefined/.exec(message)?.[1] ?? "SNV";
-    return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat spectra: ${ids?.join(", ")}.`, { ids });
+    const step = /(\w+) is undefined for a flat/.exec(message)?.[1] ?? "SNV";
+    return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat ${asked ? "query " : ""}spectra: ${ids?.join(", ")}.`, { ids });
   }
-  if (/patworks:preprocessing:NonFiniteOutput/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
+  if (/patworks:preprocessing:(NonFiniteOutput|NonPositivePathLength)/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
   // An orthogonal filter's error: its typed code, the PATworks id in details.id.
-  return filterError(text) ?? new PatworksError("INVALID_STEP", text);
+  return filterError(text) ?? new PatworksError("INVALID_STEP", text, ids && { ids });
 }
 
 /** A feature-selection threshold: a number of at least 0. */
@@ -2070,10 +2074,17 @@ function checkFlat(steps, dataset) {
 /**
  * Fit the preprocessing `steps` on `dataset` and return its transformed
  * spectra; with no steps, the spectra themselves. SNV first keeps its
- * check that lists every flat spectrum at once.
+ * check that lists every flat spectrum at once. `response` is the plan's:
+ * only "numeric" gives the steps the references. Before a classifier they get
+ * none (NaN, as a row without a reference has), and a step that learns from
+ * numbers fails: it must not find numbers the model does not see.
  */
-function fitPreprocessing(steps, dataset) {
+function fitPreprocessing(steps, dataset, response) {
   if (!steps.length) return { X: dataset.X, cols: dataset.cols, handle: null, kept: null, axis: dataset.axis.slice() };
+  const blind = response !== "numeric" ? steps.map(declared).find((s) => s.response === "numeric") : null;
+  if (blind) {
+    throw new PatworksError("INVALID_STEP", `${blind.as} learns from reference values, which do not reach it here. (patworks:preprocessing:MissingResponse)`, { id: "patworks:preprocessing:MissingResponse" });
+  }
   checkFlat(steps, dataset);
   // Groups of selector steps first (the same typed error as crossValidate's),
   // then the chain's request (nuisance matrices checked here: their typed errors stand).
@@ -2082,7 +2093,7 @@ function fitPreprocessing(steps, dataset) {
   let handle;
   try {
     handle = payload
-      ? fitChain(payload, dataset)
+      ? fitChain(payload, dataset, response === "numeric" ? dataset.y : new Float64Array(dataset.rows).fill(NaN))
       : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
     throw preprocessError(error, dataset);
@@ -2091,6 +2102,33 @@ function fitPreprocessing(steps, dataset) {
   return { X: handle.transformed, cols: handle.outputColumns, handle, kept, axis: kept.map((j) => dataset.axis[j]) };
 }
 
+/**
+ * Rows `X` of `dataset` through a fitted preprocessing: the one place that
+ * applies one. A step that reads groups gets the rows' groups, coded as at
+ * fit; a group unseen at fit gets a code of its own.
+ */
+function chainRows(preprocessor, X, dataset) {
+  const names = preprocessor?.prepGroupNames;
+  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
+  if (!dataset.groups) return preprocessor.transformGrouped(X, dataset.rows, new Uint32Array(0));
+  const codes = new Map(names.map((g, k) => [g, k]));
+  return preprocessor.transformGrouped(X, dataset.rows, Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1))));
+}
+
+/**
+ * The spectra of `dataset` through the fitted preprocessing `handle` (null for
+ * none) of `steps` (a model may follow them): every flat spectrum named at
+ * once, and an engine error typed with the row's id.
+ */
+function applySteps(handle, steps, dataset) {
+  if (!handle) return dataset.X;
+  checkFlat(steps, dataset);
+  try {
+    return chainRows(handle, dataset.X, dataset);
+  } catch (error) {
+    throw preprocessError(error, dataset);
+  }
+}
 
 /** Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in the spectra stands for a missing value (PATworks' missingMatrix). */
 function requireFinite(dataset, { response = false, missing = false } = {}) {
@@ -2262,15 +2300,7 @@ class FittedPipeline {
     if (dataset !== undefined && dataset !== null) {
       if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
       checkInput(planOf(this, "fit"), dataset, { response: false });
-      X = dataset.X;
-      if (this.preprocessor) {
-        checkFlat(this.steps.slice(0, -1), dataset);
-        try {
-          X = chainRows(this.preprocessor, X, dataset);
-        } catch (error) {
-          throw preprocessError(error, dataset);
-        }
-      }
+      X = applySteps(this.preprocessor, this.steps, dataset);
       rows = dataset.rows;
       ids = dataset.ids;
       if (own) {
@@ -2317,15 +2347,7 @@ class FittedPipeline {
       );
     }
     checkInput(planOf(this, "fit"), dataset, { response: false });
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps.slice(0, -1), dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
+    const X = applySteps(this.preprocessor, this.steps, dataset);
     const values = engineCall("PREDICT_FAILED", () =>
       this.modelType === "mlr" ? this.model.predict(X, dataset.rows) : this.model.predict(X, dataset.rows, this.components),
     );
@@ -2480,7 +2502,7 @@ class Pipeline {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         const limit = Math.min(dataset.rows, prepared.cols);
@@ -2577,6 +2599,184 @@ function splitFoldIds(dataset, split, names) {
   return split.method === "groups"
     ? Uint32Array.from(dataset.groups, (group) => names.indexOf(group))
     : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
+}
+
+/**
+ * How a message names fold `k` of a cross-validation: by the group, the one row
+ * or the number and the first rows it holds out; with `training`, its training
+ * rows ("without ..."); with `quote`, ids that are not plain words in quotes.
+ */
+function foldName(dataset, { split, foldIds, names }, k, { training = false, quote = false } = {}) {
+  const without = training ? "without " : "";
+  if (split.method === "groups") return `${without}${dataset.groupName ?? "group"} "${names[k]}"`;
+  let held = dataset.ids.filter((_, i) => foldIds[i] === k);
+  if (quote) held = held.map((id) => (/^[\w.-]+$/.test(id) ? id : JSON.stringify(id)));
+  if (held.length === 1) return `${without}${held[0]}`;
+  const rows = `${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""}`;
+  return `${training ? "of " : ""}fold ${k + 1} of ${Math.max(...foldIds) + 1} (${without}${rows})`;
+}
+
+/** What failed in a fold, for the front of a message: its training rows, or predicting the rows it holds out. */
+const foldStage = (dataset, folds, k, stage, quote = false) =>
+  stage === "fit" ? `Training rows ${foldName(dataset, folds, k, { training: true, quote })}` : `Predicting ${foldName(dataset, folds, k, { quote })} from the other rows`;
+
+/** An engine message that numbers a fold (0-based), naming it. */
+const nameFolds = (message, dataset, folds) =>
+  message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, k) => `${t}raining rows ${foldName(dataset, folds, Number(k), { training: true })}`);
+
+/** How many groups have rows in more than one fold. */
+function groupsAcrossFolds(groups, foldIds) {
+  const foldsOf = new Map();
+  groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
+  return [...foldsOf.values()].filter((folds) => folds.size > 1).length;
+}
+
+/**
+ * The warning that rows of one group are in training and test, or none: for
+ * the folds of a cross-validation ({ split, foldIds, names }; whole groups
+ * held out never do), or for { splits } that are no partition. `what` is
+ * optimistic then.
+ */
+function leakWarnings(dataset, { split, foldIds, names, splits }, what = "this estimate") {
+  const group = dataset.groupName ?? "group";
+  if (splits) {
+    if (!dataset.groups) return [];
+    const leaks = splits.filter(({ trainIndices, testIndices }) => {
+      const test = new Set(testIndices.map((i) => dataset.groups[i]));
+      return trainIndices.some((i) => test.has(dataset.groups[i]));
+    }).length;
+    return leaks ? [`${leaks} of ${splits.length} splits put rows of one ${group} in training and test, so ${what} is optimistic for new groups.`] : [];
+  }
+  if (!names.length || split.method === "groups") return [];
+  const spread = groupsAcrossFolds(dataset.groups, foldIds);
+  return spread ? [`${spread} of ${names.length} groups (${group}) have rows in more than one fold, so ${what} is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`] : [];
+}
+
+/** The folds of fold ids as { trainIndices, testIndices }, one at a time (leave-one-out of many rows would fill the memory). */
+function* foldDesign(foldIds) {
+  const count = Math.max(...foldIds) + 1;
+  for (let k = 0; k < count; k++) {
+    const trainIndices = [];
+    const testIndices = [];
+    foldIds.forEach((f, i) => (f === k ? testIndices : trainIndices).push(i));
+    yield { trainIndices, testIndices };
+  }
+}
+
+/**
+ * One fold of refitFolds, prepared once: fit(count) gives a model whose
+ * predict() takes the held-out rows. A template is fitted whole. For
+ * `labelPath` (the labels of a plsda() pipeline with several component counts)
+ * the steps are fitted here and serve every count, as they do not depend on it.
+ */
+function prepareFold(template, trainSet, testSet, labelPath) {
+  if (!labelPath) {
+    return {
+      fit: async () => {
+        const fitted = await template.fit(trainSet);
+        return { predict: () => fitted.predict(testSet), dispose: () => fitted.dispose() };
+      },
+      dispose() {},
+    };
+  }
+  const { scale, algorithm } = template.steps[template.steps.length - 1];
+  const steps = template.steps.slice(0, -1);
+  const prepared = fitPreprocessing(steps, trainSet, labelPath.plan.response);
+  const dispose = () => prepared.handle?.free();
+  try {
+    const X = applySteps(prepared.handle, steps, testSet);
+    const typed = (action) => {
+      try {
+        return action();
+      } catch (error) {
+        throw error instanceof PatworksError ? error : classError(error, "CV_FAILED");
+      }
+    };
+    return {
+      rows: trainSet.rows,
+      cols: prepared.cols,
+      fit(count) {
+        const model = typed(() => xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), count, scale, algorithm));
+        return {
+          predict: () =>
+            typed(() => {
+              const classes = JSON.parse(model.classes);
+              return Array.from(model.predict(X, testSet.rows), (code) => classes[code]);
+            }),
+          dispose: () => model.free(),
+        };
+      },
+      dispose,
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+/**
+ * The one loop that refits in JavaScript: `template` fitted on the training
+ * rows of every fold of `design` ({ trainIndices, testIndices } each), its
+ * held-out rows predicted, and onFold(predictions, testIndices, k) called.
+ * dataset.take alone cuts rows, so what a row carries stays with it.
+ *
+ * onError(error, stage, k) gets what fails in the "fit" or the "predict"
+ * stage: it throws what the route says of it (the default: the error as it
+ * is), or returns to leave the fold out. An error of onFold is the route's own
+ * and passes as it is.
+ *
+ * `labelPath` fits a plsda() pipeline with several component counts:
+ *   plan         the pipeline's plan
+ *   counts(k)    the counts to fit in fold k
+ *   tooMany({ rows, cols }, k, count)
+ *                throws when these training rows and variables are too few
+ * onFold and onError then get the count as their last argument (none when the
+ * steps fail, which leaves out every count), and the predictions are labels.
+ */
+async function refitFolds(template, dataset, design, onFold, onError = rethrow, labelPath = null) {
+  let k = -1;
+  for (const { trainIndices, testIndices } of design) {
+    k++;
+    let fold;
+    try {
+      fold = prepareFold(template, dataset.take(trainIndices), dataset.take(testIndices), labelPath);
+    } catch (error) {
+      onError(error, "fit", k);
+      continue;
+    }
+    try {
+      for (const count of labelPath ? labelPath.counts(k) : [undefined]) {
+        let fitted = null;
+        let predictions;
+        try {
+          labelPath?.tooMany(fold, k, count);
+          fitted = await fold.fit(count);
+          predictions = await fitted.predict();
+        } catch (error) {
+          onError(error, fitted ? "predict" : "fit", k, count);
+          continue;
+        } finally {
+          fitted?.dispose();
+        }
+        await onFold(predictions, testIndices, k, count);
+      }
+    } finally {
+      fold.dispose();
+    }
+  }
+}
+const rethrow = (error) => {
+  throw error;
+};
+
+/** The code of a failing fold: that a fit or a prediction failed says no more than that the cross-validation did. */
+const cvCode = (code) => (code === "FIT_FAILED" || code === "PREDICT_FAILED" ? "CV_FAILED" : code);
+
+/** The out-of-fold predictions of a regression `template` for every row, refitted on every fold of `foldIds` (refitFolds). */
+async function outOfFold(template, dataset, foldIds, onError) {
+  const values = new Float64Array(dataset.rows).fill(NaN);
+  await refitFolds(template, dataset, foldDesign(foldIds), (p, rows) => rows.forEach((row, j) => (values[row] = p.values[j])), onError);
+  return values;
 }
 
 /** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
@@ -2703,20 +2903,7 @@ export function crossValidate(...args) {
     } catch (error) {
       const message = error?.message ?? String(error);
       if (/patworks:preprocessing:/.test(message)) throw preprocessError(error, dataset);
-      // The engine names a fold by its 0-based index; name what it holds out:
-      // the group, the one row (leave-one-out), or fold k of K with its rows.
-      const numFolds = Math.max(...foldIds) + 1;
-      const named = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
-        const k = Number(index);
-        const held = dataset.ids.filter((_, i) => foldIds[i] === k);
-        const what =
-          split.method === "groups"
-            ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
-            : held.length === 1
-              ? `without ${held[0]}`
-              : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-        return `${t}raining rows ${what}`;
-      });
+      const named = nameFolds(message, dataset, { split, foldIds, names });
       throw modelError(named === message ? error : new Error(named), "CV_FAILED");
     }
     try {
@@ -2729,17 +2916,7 @@ export function crossValidate(...args) {
       // Warnings: a row-wise split of grouped data puts rows of one group in
       // several folds (optimistic for new groups); groups whose names differ
       // only in case or leading zeros may be one batch written two ways.
-      const warnings = [];
-      if (names.length && split.method !== "groups") {
-        const foldsOf = new Map();
-        dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-        const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
-        if (spread) {
-          warnings.push(
-            `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
-          );
-        }
-      }
+      const warnings = leakWarnings(dataset, { split, foldIds, names });
       // MLR with as many variables as rows interpolates: RMSEC is zero.
       if (last.op === "mlr") {
         const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
@@ -3431,7 +3608,7 @@ export function selectSamples(...args) {
       throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
     }
     if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
-    resolvePlan(steps, "selectSamples");
+    const plan = resolvePlan(steps, "selectSamples");
     if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `selectSamples can select by "group" only, not "${by}".`);
     if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Selecting by group needs a dataset with groups.");
 
@@ -3481,7 +3658,7 @@ export function selectSamples(...args) {
       Xc = fitRows.X;
       cols = fitRows.cols;
       if (steps.length) {
-        const prepared = fitPreprocessing(steps, fitRows);
+        const prepared = fitPreprocessing(steps, fitRows, plan.response);
         prepared.handle?.free();
         Xc = prepared.X;
         cols = prepared.cols;
@@ -3654,7 +3831,7 @@ export function preprocess(dataset, steps) {
   const plan = resolvePlan(steps, "preprocess");
   const run = (data, chain) => {
     checkInput(plan, data);
-    const prepared = fitPreprocessing(chain, data);
+    const prepared = fitPreprocessing(chain, data, plan.response);
     try {
       return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
     } finally {
@@ -7550,28 +7727,9 @@ function workflowFolds(dataset, options) {
   const { method, folds, blockSize, seed, foldIds: given } = options;
   const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed, foldIds: given }, names.length);
   const foldIds = splitFoldIds(dataset, split, names);
-  const warnings = [];
-  if (names.length && split.method !== "groups") {
-    const foldsOf = new Map();
-    dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-    const spread = [...foldsOf.values()].filter((set) => set.size > 1).length;
-    if (spread) {
-      warnings.push(
-        `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
-      );
-    }
-  }
   const numFolds = Math.max(...foldIds) + 1;
-  return { split, foldIds, names, warnings, numFolds };
+  return { split, foldIds, names, warnings: leakWarnings(dataset, { split, foldIds, names }), numFolds };
 }
-
-/** Whether a fold puts rows of one group in training and test. */
-const splitsGroups = (dataset, foldIds) => {
-  if (!dataset.groups) return false;
-  const folds = new Map();
-  dataset.groups.forEach((group, i) => folds.set(group, (folds.get(group) ?? new Set()).add(foldIds[i])));
-  return [...folds.values()].some((set) => set.size > 1);
-};
 
 /** The split record of a result: resolved options, fold ids, group names. */
 const splitRecord = (plan) => ({
@@ -7586,19 +7744,7 @@ function engineFailure(error, fallback, dataset, plan) {
   if (error instanceof PatworksError) return error;
   let message = error?.message ?? String(error);
   if (/patworks:preprocessing:/.test(message)) return preprocessError(error, dataset);
-  if (plan) {
-    message = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
-      const k = Number(index);
-      const held = dataset.ids.filter((_, i) => plan.foldIds[i] === k);
-      const what =
-        plan.split.method === "groups"
-          ? `without ${dataset.groupName ?? "group"} "${plan.names[k]}"`
-          : held.length === 1
-            ? `without ${held[0]}`
-            : `of fold ${k + 1} of ${plan.numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-      return `${t}raining rows ${what}`;
-    });
-  }
+  if (plan) message = nameFolds(message, dataset, plan);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
   if (id && WORKFLOW_CODES[id]) return new PatworksError(WORKFLOW_CODES[id], message, { id });
   return metricsError(new Error(message), fallback);
@@ -8066,7 +8212,7 @@ export function gridSearch(...args) {
     }
     for (const [j, k] of refitted.entries()) {
       try {
-        outcomes[k].predictions = await refitOutOfFold(templates[k], dataset, plan);
+        outcomes[k].predictions = await outOfFold(templates[k], dataset, plan.foldIds, refitFailure(dataset, plan));
       } catch (error) {
         outcomes[k].error = asPatworksError(error, "CV_FAILED");
       }
@@ -8208,7 +8354,7 @@ export async function nestedValidate(search, dataset, options = {}) {
   const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
   const plan = workflowFolds(dataset, o);
   const leak = () => workflowError("patworks:modelSelection:NestedGroupLeakage", 'Training and validation rows must not share a group at either level. Hold out whole groups with { method: "groups" }.');
-  if (splitsGroups(dataset, plan.foldIds)) throw leak();
+  if (dataset.groups && groupsAcrossFolds(dataset.groups, plan.foldIds)) throw leak();
 
   // A metric's value for one set of rows (allowNaN: an undefined fold
   // score is accepted when pooled, as PATworks' scoreOuter does).
@@ -8238,7 +8384,7 @@ export async function nestedValidate(search, dataset, options = {}) {
     const innerPlan = innerDesign
       ? workflowFolds(train, { foldIds: await innerDesign(train, trainRows, context, Math.min(numInnerFolds, units)) })
       : workflowFolds(train, { method, folds: innerFolds, blockSize: inner.blockSize, seed });
-    if (splitsGroups(train, innerPlan.foldIds)) throw leak();
+    if (train.groups && groupsAcrossFolds(train.groups, innerPlan.foldIds)) throw leak();
     const innerOptions =
       innerPlan.split.method === "foldIds"
         ? { foldIds: Array.from(innerPlan.foldIds) }
@@ -8676,10 +8822,10 @@ const UNCERTAINTY_CODES = {
 const uncertaintyError = (id, message) => new PatworksError(UNCERTAINTY_CODES[id] ?? "INVALID_OPTION", `${message} (${id})`, { id });
 
 /** An engine error of these tools, typed by its identifier. */
-function uncertaintyFailure(error, fallback, dataset) {
+function uncertaintyFailure(error, fallback, dataset, query) {
   if (error instanceof PatworksError) return error;
   const message = error?.message ?? String(error);
-  if (dataset && /patworks:preprocessing:/.test(message)) return preprocessError(error, dataset);
+  if (dataset && /patworks:preprocessing:/.test(message)) return preprocessError(error, dataset, query);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
   if (id && UNCERTAINTY_CODES[id]) return new PatworksError(UNCERTAINTY_CODES[id], message, { id });
   return metricsError(error, fallback);
@@ -9263,24 +9409,17 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
   const foldScores = [];
   const pooledRows = [];
   const pooledValues = [];
-  for (let k = 0; k < design.splits.length; k++) {
-    const { trainIndices, testIndices } = design.splits[k];
-    let fitted;
-    let values;
-    try {
-      fitted = await template.fit(dataset.take(trainIndices));
-      values = Float64Array.from((await fitted.predict(dataset.take(testIndices))).values);
-    } catch (error) {
-      const e = error instanceof PatworksError ? error : new PatworksError("CV_FAILED", error?.message ?? String(error));
-      throw new PatworksError(e.code === "FIT_FAILED" || e.code === "PREDICT_FAILED" ? "CV_FAILED" : e.code, `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
-    } finally {
-      fitted?.dispose?.();
-    }
+  const onSplit = async (p, testIndices) => {
+    const values = Float64Array.from(p.values);
     splitPredictions.push(new Predictions(testIndices.map((i) => dataset.ids[i]), values, dataset.responseName, dataset.responseUnit));
     foldScores.push(await score(testIndices, values, aggregation === "pooled"));
     pooledRows.push(...testIndices);
     pooledValues.push(...values);
-  }
+  };
+  await refitFolds(template, dataset, design.splits, onSplit, (error, _, k) => {
+    const e = error instanceof PatworksError ? error : new PatworksError("CV_FAILED", error?.message ?? String(error));
+    throw new PatworksError(cvCode(e.code), `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
+  });
   const scores = await finish(foldScores, pooledRows, Float64Array.from(pooledValues));
   // assembleCVResult: out-of-fold predictions whenever every row is tested once.
   let predictions = null;
@@ -9288,14 +9427,6 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     const inOrder = new Float64Array(dataset.rows);
     pooledRows.forEach((i, j) => (inOrder[i] = pooledValues[j]));
     predictions = new Predictions(dataset.ids.slice(), inOrder, dataset.responseName, dataset.responseUnit);
-  }
-  const warnings = [];
-  if (dataset.groups) {
-    const leaks = design.splits.filter((s) => {
-      const test = new Set(s.testIndices.map((i) => dataset.groups[i]));
-      return s.trainIndices.some((i) => test.has(dataset.groups[i]));
-    }).length;
-    if (leaks) warnings.push(`${leaks} of ${design.splits.length} splits put rows of one ${dataset.groupName ?? "group"} in training and test, so this estimate is optimistic for new groups.`);
   }
   return {
     method: "splits",
@@ -9310,7 +9441,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     splitPredictions,
     pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
     pooledSampleIndices: pooledRows,
-    warnings,
+    warnings: leakWarnings(dataset, design),
   };
 }
 
@@ -9387,21 +9518,13 @@ function nestedInnerDesign(o, inner, n) {
 const PLSDA_PATH_KEYS = ["foldIds", "splits", "groups"];
 
 /** The folds of a fold-id partition as splits. */
-function foldSplits(foldIds) {
-  const k = Math.max(...foldIds) + 1;
-  return Array.from({ length: k }, (_, f) => {
-    const trainIndices = [];
-    const testIndices = [];
-    foldIds.forEach((id, i) => (id === f ? testIndices : trainIndices).push(i));
-    return { trainIndices, testIndices };
-  });
-}
+const foldSplits = (foldIds) => [...foldDesign(foldIds)];
 
 /** The design of plsdaPathSearch: split options, foldIds, or `splits` (any makeSplits design). */
 function plsdaPathSplits(dataset, options, names) {
   if (options.splits === undefined) {
     const split = resolveSplit(dataset.rows, options, names.length);
-    return { split, foldIds: classFolds(dataset, split, names), design: null };
+    return { split, foldIds: splitFoldIds(dataset, split, names), design: null };
   }
   for (const key of ["method", "folds", "blockSize", "seed", "foldIds"]) {
     if (options[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or the split options (${key}), not both.`);
@@ -9444,7 +9567,7 @@ function checkSplitGroups(dataset, groups, splits, takes = "foldIds or splits") 
  * order; ranked as the engine's path search ranks (the first best on ties;
  * with a tolerance the fewest components within it).
  */
-async function plsdaPathByRefit(dataset, candidates, components, splits, model, settings) {
+async function plsdaPathByRefit(dataset, candidates, plans, components, splits, model, settings) {
   const truthAll = requireClasses(dataset, "PLS-DA cross-validation");
   const classes = classMetric(truthAll, truthAll, "accuracy").classOrder;
   requireFinite(dataset);
@@ -9461,66 +9584,32 @@ async function plsdaPathByRefit(dataset, candidates, components, splits, model, 
     return classMetric(truth, labels, settings.scoring, wr).value ?? NaN;
   };
   const record = settings.errorAction !== "error";
+  // As the engine's search records it: a flat spectrum by its PATworks id, which preprocessError leaves out.
   const failure = (error) => ({
-    errorId: error?.details?.id ?? (/\((patworks:[\w:]+)\)$/.exec(error?.message ?? "")?.[1] ?? error?.code ?? "patworks:modelSelection:CandidateFailed"),
+    errorId: error?.code === "FLAT_SPECTRUM" ? "patworks:preprocessing:FlatSpectrum" : error?.details?.id ?? (/\((patworks:[\w:]+)\)$/.exec(error?.message ?? "")?.[1] ?? error?.code ?? "patworks:modelSelection:CandidateFailed"),
     errorMessage: error?.message ?? String(error),
   });
   const rows = [];
   const labelsOf = [];
   for (let g = 0; g < candidates.length; g++) {
     const steps = candidates[g];
-    // Per count: the labels of each split, or the failure.
-    const perCount = components.map(() => ({ labels: [], failed: null }));
-    for (let k = 0; k < splits.length; k++) {
-      const { trainIndices, testIndices } = splits[k];
-      const trainSet = dataset.take(trainIndices);
-      const testSet = dataset.take(testIndices);
-      let prepared;
-      try {
-        prepared = fitPreprocessing(steps, trainSet);
-      } catch (error) {
-        if (!record) throw error;
-        perCount.forEach((p) => (p.failed ??= failure(error)));
-        continue;
-      }
-      try {
-        let X;
-        try {
-          X = prepared.handle ? engineCall("PREDICT_FAILED", () => prepared.handle.transform(testSet.X, testSet.rows)) : testSet.X;
-        } catch (error) {
-          if (!record) throw error;
-          perCount.forEach((p) => (p.failed ??= failure(error)));
-          continue;
-        }
-        const limit = Math.min(trainSet.rows, prepared.cols);
-        components.forEach((a, c) => {
-          if (perCount[c].failed) return;
-          if (a > limit) {
-            const error = workflowError("patworks:regression:TooManyComponents", `NumComponents (${a}) exceeds the ${limit} supported by split ${k + 1} (min(training rows, variables)).`);
-            if (!record) throw error;
-            perCount[c].failed = failure(error);
-            return;
-          }
-          let fitted;
-          try {
-            fitted = xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), a, model.scale, model.algorithm);
-            const fold = JSON.parse(fitted.classes);
-            perCount[c].labels[k] = Array.from(fitted.predict(X, testSet.rows), (code) => fold[code]);
-          } catch (error) {
-            const typed = error instanceof PatworksError ? error : classError(error, "CV_FAILED");
-            if (!record) throw typed;
-            perCount[c].failed = failure(typed);
-          } finally {
-            fitted?.free();
-          }
-        });
-      } finally {
-        prepared.handle?.free();
-      }
-    }
+    // Per count: the labels of each split, or its first failure.
+    const perCount = new Map(components.map((a) => [a, { labels: [], failed: null }]));
+    const onError = (error, _stage, _k, count) => {
+      if (!record) throw error;
+      for (const p of count === undefined ? perCount.values() : [perCount.get(count)]) p.failed ??= failure(error);
+    };
+    await refitFolds({ steps: [...steps, model] }, dataset, splits, (labels, _, k, count) => (perCount.get(count).labels[k] = labels), onError, {
+      plan: plans[g],
+      counts: () => components.filter((a) => !perCount.get(a).failed),
+      tooMany({ rows, cols }, k, count) {
+        const limit = Math.min(rows, cols);
+        if (count > limit) throw workflowError("patworks:regression:TooManyComponents", `NumComponents (${count}) exceeds the ${limit} supported by split ${k + 1} (min(training rows, variables)).`);
+      },
+    });
     for (let c = 0; c < components.length; c++) {
       const row = { candidate: g, numComponents: components[c], passed: false, meanScore: NaN, pooledScore: NaN, selectionScore: NaN, rank: null, errorId: "", errorMessage: "", foldScores: [] };
-      const p = perCount[c];
+      const p = perCount.get(components[c]);
       if (p.failed) {
         Object.assign(row, p.failed);
       } else {
@@ -10273,13 +10362,7 @@ function estimatorInput(model, dataset, what) {
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} must be a dataset.`);
   if (!sameAxis(dataset.axis, model.axis)) throw new PatworksError("AXIS_MISMATCH", `${what} is not on the model's axis.`);
   requireFinite(dataset);
-  if (!model.preprocessor) return dataset.X;
-  checkFlat(model.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(model.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(model.preprocessor, model.steps, dataset);
 }
 
 /**
@@ -10760,7 +10843,7 @@ function runLatentBootstrap(kind, loop, steps, components, scale, dataset, setti
       xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
     );
   } catch (error) {
-    const failure = uncertaintyFailure(error, "BOOTSTRAP_FAILED", dataset);
+    const failure = uncertaintyFailure(error, "BOOTSTRAP_FAILED", dataset, query);
     if (failure.details?.id === "patworks:modelSelection:MemoryLimit") {
       const id = ` (${failure.details.id})`;
       const text = failure.message.endsWith(id) ? failure.message.slice(0, -id.length) : failure.message;
@@ -11093,15 +11176,7 @@ class FittedClassifier {
       throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
     }
     requireFinite(dataset);
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps.slice(0, -1), dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
+    const X = applySteps(this.preprocessor, this.steps, dataset);
     const run = (f) => engineCall("PREDICT_FAILED", () => f(X, dataset.rows));
     const indices = run((x, n) => this.model.predict(x, n));
     return new ClassPredictions({
@@ -11153,7 +11228,7 @@ class ClassifierPipeline {
       if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset, plan);
       const classes = requireClasses(dataset, "plsda()");
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         const limit = Math.min(dataset.rows, prepared.cols);
@@ -11198,22 +11273,6 @@ function classScoring(name) {
     throw new PatworksError("INVALID_OPTION", `scoring must be a classification metric (accuracy, balancedAccuracy or mcc); got "${name}". (patworks:modelSelection:PathScoring)`);
   }
   return definition.name;
-}
-
-/** Fold ids of `dataset` for resolved split options (as crossValidate). */
-function classFolds(dataset, split, names) {
-  return splitFoldIds(dataset, split, names);
-}
-
-/** The groups-across-folds warning of crossValidate, for these fold ids. */
-function groupWarnings(dataset, split, foldIds, names) {
-  if (!names.length || split.method === "groups") return [];
-  const foldsOf = new Map();
-  dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-  const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
-  return spread
-    ? [`${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`]
-    : [];
 }
 
 /** Run the engine's path search; `search.free()` is the caller's. */
@@ -11274,10 +11333,10 @@ async function crossValidateClasses(template, dataset, options, plan) {
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
   requireClasses(dataset, "crossValidate of plsda()");
-  const foldIds = classFolds(dataset, split, names);
+  const foldIds = splitFoldIds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
   // The engine's PLS-DA path search takes plain steps only.
-  if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring);
+  if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan);
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
   try {
     const summary = JSON.parse(search.summary);
@@ -11287,7 +11346,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: groupWarnings(dataset, split, foldIds, names),
+      warnings: leakWarnings(dataset, { split, foldIds, names }),
       numFolds: summary.numFolds,
       foldIds: Array.from(foldIds),
       scoring,
@@ -11312,7 +11371,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
  * depend on how many follow) classifies the held-out rows. Same result
  * object, scored on all held-out rows together, as the engine's route.
  */
-function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring) {
+async function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan) {
   const last = template.steps[template.steps.length - 1];
   const pre = template.steps.slice(0, -1);
   const classes = classMetric(requireClasses(dataset, "PLS-DA cross-validation"), dataset.classes, "accuracy").classOrder;
@@ -11320,40 +11379,19 @@ function crossValidateClassesByRefit(template, dataset, split, foldIds, names, s
   checkFlat(pre, dataset);
   const numFolds = Math.max(...foldIds) + 1;
   const outOfFold = Array.from({ length: last.components }, () => new Array(dataset.rows).fill(null));
-  for (let k = 0; k < numFolds; k++) {
-    const train = [];
-    const test = [];
-    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
-    if (!test.length) continue;
-    const trainSet = dataset.take(train);
-    const testSet = dataset.take(test);
-    const prepared = fitPreprocessing(pre, trainSet);
-    try {
-      const X = prepared.handle ? engineCall("PREDICT_FAILED", () => prepared.handle.transform(testSet.X, testSet.rows)) : testSet.X;
-      const limit = Math.min(trainSet.rows, prepared.cols);
-      if (last.components > limit) {
-        throw new PatworksError(
-          "COMPONENTS_UNAVAILABLE",
-          `plsda() with ${last.components} components needs at least that many rows and variables in every training fold; fold ${k + 1} of ${numFolds} gives min(${trainSet.rows}, ${prepared.cols}) = ${limit}.`,
-        );
-      }
-      for (let a = 1; a <= last.components; a++) {
-        let model;
-        try {
-          model = xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), a, last.scale, last.algorithm);
-          const fold = JSON.parse(model.classes);
-          const codes = model.predict(X, testSet.rows);
-          test.forEach((row, j) => (outOfFold[a - 1][row] = fold[codes[j]]));
-        } catch (error) {
-          throw error instanceof PatworksError ? error : classError(error, "CV_FAILED");
-        } finally {
-          model?.free();
-        }
-      }
-    } finally {
-      prepared.handle?.free();
-    }
-  }
+  await refitFolds(template, dataset, foldDesign(foldIds), (labels, test, _, a) => test.forEach((row, j) => (outOfFold[a - 1][row] = labels[j])), rethrow, {
+    plan,
+    counts: () => outOfFold.map((_, a) => a + 1),
+    // All counts are reported, so the largest decides before any is fitted.
+    tooMany({ rows, cols }, k) {
+      const limit = Math.min(rows, cols);
+      if (last.components <= limit) return;
+      throw new PatworksError(
+        "COMPONENTS_UNAVAILABLE",
+        `plsda() with ${last.components} components needs at least that many rows and variables in every training fold; fold ${k + 1} of ${numFolds} gives min(${rows}, ${cols}) = ${limit}.`,
+      );
+    },
+  });
   const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
   const scores = curve[scoring];
   // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
@@ -11363,7 +11401,7 @@ function crossValidateClassesByRefit(template, dataset, split, foldIds, names, s
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: groupWarnings(dataset, split, foldIds, names),
+    warnings: leakWarnings(dataset, { split, foldIds, names }),
     numFolds,
     foldIds: Array.from(foldIds),
     scoring,
@@ -11462,7 +11500,7 @@ export function plsdaPathSearch(...args) {
         search.free();
       }
     } else {
-      ({ summary, bestLabels, splitPredictions } = await plsdaPathByRefit(dataset, candidates, components, design ? design.splits : foldSplits(foldIds), model, {
+      ({ summary, bestLabels, splitPredictions } = await plsdaPathByRefit(dataset, candidates, plans, components, design ? design.splits : foldSplits(foldIds), model, {
         scoring: resolved ?? scoring,
         direction: direction === "auto" ? "maximize" : direction,
         aggregation: aggregation === "auto" ? "pooled" : aggregation,
@@ -11489,7 +11527,7 @@ export function plsdaPathSearch(...args) {
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: foldIds ? groupWarnings(dataset, split, foldIds, names) : [],
+      warnings: foldIds ? leakWarnings(dataset, { split, foldIds, names }) : [],
       numFolds: summary.numFolds,
       foldIds: foldIds ? Array.from(foldIds) : null,
       scoring: summary.scoring,
@@ -11858,13 +11896,7 @@ function preparedRows(fitted, dataset) {
     throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${fitted.axis.length} variables; these data have ${dataset.cols}.`);
   }
   requireFinite(dataset);
-  if (!fitted.preprocessor) return dataset.X;
-  checkFlat(fitted.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(fitted.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
 /** Rows x columns of a flat row-major array, as lists. */
@@ -11875,7 +11907,7 @@ function fitNativeClassifier(steps, dataset, plan) {
   const last = steps[steps.length - 1];
   const classes = requireClasses(dataset, `${last.op}()`);
   checkInput(plan, dataset);
-  const prepared = fitPreprocessing(steps.slice(0, -1), dataset);
+  const prepared = fitPreprocessing(steps.slice(0, -1), dataset, plan.response);
   let model;
   try {
     const [X, n, p, labels] = [prepared.X, dataset.rows, prepared.cols, labelJSON(classes)];
@@ -12092,40 +12124,11 @@ function neighborsOf(fitted, dataset) {
   }
 }
 
-/** How an error message names the training rows of fold `k` (ids quoted when not plain words). */
-function foldWhat(dataset, split, foldIds, names, k) {
-  const held = dataset.ids.filter((_, i) => foldIds[i] === k).map((id) => (/^[\w.-]+$/.test(id) ? id : JSON.stringify(id)));
-  const numFolds = Math.max(...foldIds) + 1;
-  return split.method === "groups"
-    ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
-    : held.length === 1
-      ? `without ${held[0]}`
-      : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-}
-
-/**
- * Fit `template` on every training fold and predict the held-out rows:
- * `onFold(predictions, testPositions)` per fold. Errors name the fold.
- */
-async function refitFolds(template, dataset, split, foldIds, names, onFold) {
-  const numFolds = Math.max(...foldIds) + 1;
-  for (let k = 0; k < numFolds; k++) {
-    const test = [];
-    const train = [];
-    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
-    if (!test.length) continue;
-    let fitted;
-    try {
-      fitted = await template.fit(dataset.take(train));
-      onFold(await fitted.predict(dataset.take(test)), test);
-    } catch (error) {
-      if (!(error instanceof PatworksError)) throw error;
-      throw new PatworksError(error.code, `Training rows ${foldWhat(dataset, split, foldIds, names, k)}: ${error.message}`, error.details);
-    } finally {
-      fitted?.dispose();
-    }
-  }
-}
+/** What crossValidate of a native classifier and of knnRegression() says of a failing fold: the rows that failed, then the error. */
+const foldFailure = (dataset, folds) => (error, stage, k) => {
+  if (!(error instanceof PatworksError)) throw error;
+  throw new PatworksError(error.code, `${foldStage(dataset, folds, k, stage, true)}: ${error.message}`, error.details);
+};
 
 /** One classification metric of labels that may be "not assigned" (NaN where undefined). */
 function nativeScore(truth, labels, metric, weights) {
@@ -12159,13 +12162,13 @@ async function crossValidateNative(template, dataset, options, plan) {
   const split = resolveSplit(dataset.rows, options, names.length);
   const truth = requireClasses(dataset, `crossValidate of ${template.steps[template.steps.length - 1].op}()`);
   checkInput(plan, dataset);
-  const foldIds = classFolds(dataset, split, names);
+  const foldIds = splitFoldIds(dataset, split, names);
   const classes = classMetric(truth, truth, "accuracy").classOrder;
   const labels = new Array(dataset.rows).fill(null);
   const simcaParts = template.steps[template.steps.length - 1].op === "simca" ? { strict: [], nearest: [], membership: [], rejected: [], ambiguous: [] } : null;
   for (const key of Object.keys(simcaParts ?? {})) simcaParts[key] = new Array(dataset.rows).fill(null);
   const foldScores = [];
-  await refitFolds(template, dataset, split, foldIds, names, (p, test) => {
+  const onFold = (p, test) => {
     test.forEach((row, j) => {
       labels[row] = p.labels[j];
       if (simcaParts) {
@@ -12181,9 +12184,10 @@ async function crossValidateNative(template, dataset, options, plan) {
       }
     });
     foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
-  });
+  };
+  await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }));
   const metrics = nativeScores(truth, labels);
-  const warnings = groupWarnings(dataset, split, foldIds, names);
+  const warnings = leakWarnings(dataset, { split, foldIds, names });
   let simcaCounts = {};
   if (simcaParts) {
     const notAssigned = labels.filter((l) => l === null).length;
@@ -12229,7 +12233,7 @@ class NeighborRegressionPipeline {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         model = xengine().KnnRegressorModel.fit(prepared.X, dataset.y, dataset.rows, prepared.cols, 1, last.neighbors, last.distance, last.distanceWeight, last.scale, last.regularization);
@@ -12316,14 +12320,13 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
   checkInput(plan, dataset);
-  const foldIds = classFolds(dataset, split, names);
-  const values = new Float64Array(dataset.rows);
-  await refitFolds(template, dataset, split, foldIds, names, (p, test) => test.forEach((row, j) => (values[row] = p.values[j])));
+  const foldIds = splitFoldIds(dataset, split, names);
+  const values = await outOfFold(template, dataset, foldIds, foldFailure(dataset, { split, foldIds, names }));
   const rmse = Math.sqrt(values.reduce((s, v, i) => s + (dataset.y[i] - v) ** 2, 0) / dataset.rows);
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: [...groupWarnings(dataset, split, foldIds, names), ...groupSpellingWarnings(dataset, names)],
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }), ...groupSpellingWarnings(dataset, names)],
     numFolds: Math.max(...foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
@@ -12425,13 +12428,7 @@ function modelInput(fitted, dataset, what, { response = false, missing = false }
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
   if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
   requireFinite(dataset, { response, missing: missing && planOf(fitted, "fit").missing });
-  if (!fitted.preprocessor) return dataset.X;
-  checkFlat(fitted.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(fitted.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
 // The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis].
@@ -14913,17 +14910,6 @@ function searchRequest(kind, options, extra) {
   return { request: strictJSON(kind, request), recipes, counts };
 }
 
-/** Rows of a group in several folds: the estimate is optimistic for new groups. */
-function searchGroupWarnings(dataset, split, foldIds, names) {
-  if (!names.length || split.method === "groups") return [];
-  const foldsOf = new Map();
-  dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-  const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
-  return spread
-    ? [`${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so the search is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`]
-    : [];
-}
-
 /** Run one engine search and the parts of the result both searches share. */
 async function runIntervalSearch(kind, dataset, options, allowed, extra) {
   requireEngine();
@@ -14956,7 +14942,7 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
     ...split,
     foldIds: Array.from(foldIds),
     numFolds: new Set(foldIds).size,
-    warnings: searchGroupWarnings(dataset, split, foldIds, names),
+    warnings: leakWarnings(dataset, { split, foldIds, names }, "the search"),
     width: out.width,
     step: out.step,
     physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
@@ -16194,16 +16180,7 @@ class FittedMixturePipeline {
       );
     }
     requireFinite(dataset);
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps.slice(0, -1), dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
-    return X;
+    return applySteps(this.preprocessor, this.steps, dataset);
   }
 
   #run(dataset) {
@@ -16279,7 +16256,7 @@ class MixturePipeline {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let handle;
       try {
         const C = this.usesResponses ? { X: Float64Array.from(dataset.y), cols: 1 } : null;
@@ -16313,33 +16290,11 @@ async function crossValidateMixture(template, dataset, options, plan) {
   // The score needs the references, a fixed library or not.
   checkInput(plan, dataset, { response: true });
   checkFlat(template.steps.slice(0, -1), dataset);
-  const foldIds = classFolds(dataset, split, names);
-  const numFolds = Math.max(...foldIds) + 1;
-  const values = new Float64Array(dataset.rows).fill(NaN);
-  for (let k = 0; k < numFolds; k++) {
-    const train = [];
-    const test = [];
-    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
-    if (!test.length) continue;
-    let fitted;
-    try {
-      fitted = await template.fit(dataset.take(train));
-      const out = await fitted.predict(dataset.take(test));
-      test.forEach((i, r) => (values[i] = out.values[r]));
-    } catch (error) {
-      const held = test.map((i) => dataset.ids[i]);
-      const what =
-        split.method === "groups"
-          ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
-          : held.length === 1
-            ? `without ${held[0]}`
-            : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-      const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
-      throw new PatworksError(typed.code === "FIT_FAILED" || typed.code === "PREDICT_FAILED" ? "CV_FAILED" : typed.code, `Training rows ${what}: ${typed.message}`, typed.details);
-    } finally {
-      fitted?.dispose();
-    }
-  }
+  const foldIds = splitFoldIds(dataset, split, names);
+  const values = await outOfFold(template, dataset, foldIds, (error, stage, k) => {
+    const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
+    throw new PatworksError(cvCode(typed.code), `${foldStage(dataset, { split, foldIds, names }, k, stage)}: ${typed.message}`, typed.details);
+  });
   const rmseOf = (truth, predicted) => Math.sqrt(truth.reduce((t, v, i) => t + (v - predicted[i]) ** 2, 0) / truth.length);
   const full = await template.fit(dataset);
   let rmsec;
@@ -16352,8 +16307,8 @@ async function crossValidateMixture(template, dataset, options, plan) {
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: groupWarnings(dataset, split, foldIds, names),
-    numFolds,
+    warnings: leakWarnings(dataset, { split, foldIds, names }),
+    numFolds: Math.max(...foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
     rmse,
@@ -16614,9 +16569,9 @@ function chainPayloadWithGroups(steps, dataset) {
   return { ...chainPayload(steps, dataset), codes: groupCodes(dataset) };
 }
 
-/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset`: the extras module's SupervisedPreprocessor. */
-function fitChain({ json, data, shapes, codes }, dataset) {
-  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes), dataset);
+/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset` with the responses `y`: the extras module's SupervisedPreprocessor. */
+function fitChain({ json, data, shapes, codes }, dataset, y) {
+  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes), dataset);
 }
 
 /** crossValidateChain with the rows' groups (GLSW mode "grouped" fits each fold on its training rows' groups) and the nuisance matrices. */
@@ -16948,11 +16903,15 @@ const REGRESSOR_CODES = {
   "patworks:regression:EnsemblePrediction": "PREDICT_FAILED",
 };
 
-/** An engine (or API) error of these regressors, typed by its PATworks id (kept in details.id). */
-function regressorError(error, fallback) {
+/**
+ * An engine (or API) error of these regressors, typed by its PATworks id (kept
+ * in details.id). `dataset` holds the ids of the rows the engine was given: a
+ * step in a view or a block numbers them, and preprocessError names them.
+ */
+function regressorError(error, fallback, dataset) {
   if (error instanceof PatworksError) return error;
   const message = error?.message ?? String(error);
-  if (/patworks:preprocessing:/.test(message)) return new PatworksError("INVALID_STEP", message);
+  if (/patworks:preprocessing:/.test(message)) return dataset ? preprocessError(error, dataset) : new PatworksError("INVALID_STEP", message);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
   if (!id) {
     const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
@@ -17157,13 +17116,7 @@ function regressorRows(fitted, dataset) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
   checkModelAxis(fitted, dataset);
   requireFinite(dataset);
-  if (!fitted.preprocessor) return dataset.X;
-  checkFlat(fitted.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(fitted.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
 class FittedRegressor {
@@ -17196,16 +17149,19 @@ class FittedRegressor {
     this.preprocessor = prepared.handle;
   }
 
+  /** What `run` gives of the rows of `dataset`; the steps of sport()'s views run in the engine's model and fail there. */
+  #viewed(dataset, run) {
+    try {
+      return run();
+    } catch (error) {
+      throw regressorError(error, "PREDICT_FAILED", dataset);
+    }
+  }
+
   /** Predict every row of `dataset` (on the training axis). */
   async predict(dataset) {
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(engineCall("PREDICT_FAILED", () => {
-      try {
-        return this.model.predict(X, dataset.rows);
-      } catch (error) {
-        throw regressorError(error, "PREDICT_FAILED");
-      }
-    }));
+    const values = Float64Array.from(this.#viewed(dataset, () => this.model.predict(X, dataset.rows)));
     return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
   }
 
@@ -17242,7 +17198,7 @@ class FittedRegressor {
   async contributions(dataset) {
     if (this.modelType !== "SPORT") throw new PatworksError("UNSUPPORTED_MODEL", "contributions() is for a pipeline ending with sport().");
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.contributions(X, dataset.rows)));
+    const values = Float64Array.from(this.#viewed(dataset, () => this.model.contributions(X, dataset.rows)));
     return { ids: dataset.ids.slice(), values, views: this.steps[this.steps.length - 1].views.length, intercept: this.details.yMean };
   }
 
@@ -17273,13 +17229,13 @@ class RegressorPipeline {
       checkDataset(dataset, "fit()");
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         model = fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis);
       } catch (error) {
         prepared.handle?.free();
-        throw regressorError(error, "FIT_FAILED");
+        throw regressorError(error, "FIT_FAILED", dataset);
       }
       return new FittedRegressor(this.steps, model, dataset, prepared);
     };
@@ -17298,49 +17254,11 @@ const isRefitFitted = (model) =>
   ((model instanceof FittedRegressor || model instanceof FittedStandalone || model instanceof FittedNeighborRegression || model instanceof FittedMixturePipeline) && Boolean(model.model)) ||
   (model instanceof FittedEnsemble && !model.disposed);
 
-/** `error` of fold k (fit or predict), naming what the fold holds out as crossValidate does. */
-function foldFailure(error, stage, k, dataset, plan) {
+/** What the routes of this section say of a failing fold: what was done, for which rows; `details.fold` is its number (0-based). */
+const refitFailure = (dataset, folds) => (error, stage, k) => {
   const e = error instanceof PatworksError ? error : regressorError(error, stage === "fit" ? "CV_FAILED" : "PREDICT_FAILED");
-  const held = dataset.ids.filter((_, i) => plan.foldIds[i] === k);
-  const what =
-    plan.split.method === "groups"
-      ? `${dataset.groupName ?? "group"} "${plan.names[k]}"`
-      : held.length === 1
-        ? held[0]
-        : `fold ${k + 1} of ${plan.numFolds} (${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-  const message = stage === "fit" ? `Fitting without ${what}: ${e.message}` : `Predicting ${what} from the other rows: ${e.message}`;
-  return new PatworksError(e.code, message, { ...(e.details ?? {}), fold: k });
-}
-
-/**
- * Out-of-fold predictions of `template` (anything with fit(dataset) whose
- * result has predict(dataset)), refitted on the training rows of every fold
- * of `plan` (workflowFolds'). A failing fold is named in the error.
- */
-async function refitOutOfFold(template, dataset, plan) {
-  const values = new Float64Array(dataset.rows).fill(NaN);
-  for (let k = 0; k < plan.numFolds; k++) {
-    const train = [];
-    const held = [];
-    plan.foldIds.forEach((f, i) => (f === k ? held : train).push(i));
-    if (!held.length) continue;
-    let fitted;
-    try {
-      fitted = await template.fit(dataset.take(train));
-    } catch (error) {
-      throw foldFailure(error, "fit", k, dataset, plan);
-    }
-    try {
-      const p = await fitted.predict(dataset.take(held));
-      held.forEach((row, j) => (values[row] = p.values[j]));
-    } catch (error) {
-      throw foldFailure(error, "predict", k, dataset, plan);
-    } finally {
-      fitted.dispose();
-    }
-  }
-  return values;
-}
+  throw new PatworksError(e.code, stage === "fit" ? `Fitting without ${foldName(dataset, folds, k)}: ${e.message}` : `${foldStage(dataset, folds, k, stage)}: ${e.message}`, { ...(e.details ?? {}), fold: k });
+};
 
 /**
  * Cross-validation by refitting `template` on every training fold: the
@@ -17353,7 +17271,7 @@ async function refitCrossValidate(template, dataset, options, how) {
   checkDataset(dataset, "crossValidate()");
   const plan = workflowFolds(dataset, options);
   checkInput(how, dataset);
-  const values = await refitOutOfFold(template, dataset, plan);
+  const values = await outOfFold(template, dataset, plan.foldIds, refitFailure(dataset, plan));
   let sum = 0;
   for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
   const last = template.steps?.[template.steps.length - 1];
@@ -17387,7 +17305,7 @@ function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
   const plan = workflowFolds(dataset, cv);
   const weights = rowWeights(cv.weights, dataset.rows);
   const evaluate = async (y) => {
-    const predicted = await refitOutOfFold(workflow, new Dataset({ ...dataset, y }), plan);
+    const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan));
     return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
   };
   return { evaluate, warnings: plan.warnings };
@@ -17480,15 +17398,7 @@ class FittedStandalone {
     checkDataset(dataset, "predict()");
     checkModelAxis(this, dataset);
     requireFinite(dataset);
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps, dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
+    const X = applySteps(this.preprocessor, this.steps, dataset);
     let values;
     try {
       values = this.model.predictDomain(X, dataset.rows, domain === "target");
@@ -17538,18 +17448,11 @@ export function domainInvariantPls(options = {}) {
         if (!sameAxis(source.axis, target.axis)) throw new PatworksError("AXIS_MISMATCH", "The source and target spectra must share one axis (resample with pw.interpolateAxis first).");
         requireFinite(source, { response: true });
         requireFiniteSpectra(target, "target spectra");
-        const prepared = fitPreprocessing(steps, source);
+        const prepared = fitPreprocessing(steps, source, planOf(steps, "domainInvariantPls").response);
         let model;
         try {
-          let tX = target.X;
-          if (prepared.handle) {
-            checkFlat(steps, target);
-            try {
-              tX = prepared.handle.transform(target.X, target.rows);
-            } catch (error) {
-              throw preprocessError(error, target);
-            }
-          }
+          // Without the target's groups, which no step here reads yet (contract.js: groupsInTarget).
+          const tX = applySteps(prepared.handle, steps, new Dataset({ ...target, groups: null }));
           model = xengine().RegressorModel.fitDiPls(prepared.X, source.y, source.rows, prepared.cols, tX, target.rows, resolved.components, resolved.regularization);
         } catch (error) {
           prepared.handle?.free();
@@ -17692,7 +17595,7 @@ async function fitMultiBlock(o, blocks, { y, sampleIds } = {}) {
       const part = parts[b];
       const steps = o.preprocessing[name] ?? [step("StandardScaler", { WithStd: false })];
       const ds = new Dataset({ ...matrixDataset(part.X, retained.length, part.cols, retained, yAligned, name), ...(part.axis ? { axis: part.axis } : {}) });
-      const prepared = fitPreprocessing(steps, ds);
+      const prepared = fitPreprocessing(steps, ds, planOf(steps, "multiBlockRegressor").response);
       let scale = 1;
       if (o.blockScaling === "unit-variance") {
         // sqrt(sum(var(processed, 0, 1))): the block's total standard deviation.
@@ -17768,9 +17671,10 @@ class FittedMultiBlock {
       let X = parts[k].X;
       if (b.handle) {
         try {
-          X = Float64Array.from(b.handle.transform(X, retained.length));
+          X = Float64Array.from(chainRows(b.handle, X, { rows: retained.length, groups: null }));
         } catch (error) {
-          throw regressorError(error, "PREDICT_FAILED");
+          // The engine numbers the aligned rows, which are the retained ids.
+          throw regressorError(error, "PREDICT_FAILED", { ids: retained });
         }
       }
       return Float64Array.from(X, (v) => v / b.scale);
@@ -17884,26 +17788,6 @@ class EnsembleTemplate {
     }
     return new FittedEnsemble(this, fitted, memberWeights, cvErrors, weightFoldIds, dataset);
   }
-}
-
-/** Out-of-fold predictions of `template` for fold ids `folds` (one per row). */
-async function outOfFold(template, dataset, folds) {
-  const values = new Float64Array(dataset.rows).fill(NaN);
-  const numFolds = Math.max(...folds) + 1;
-  for (let k = 0; k < numFolds; k++) {
-    const train = [];
-    const held = [];
-    folds.forEach((f, i) => (f === k ? held : train).push(i));
-    if (!held.length) continue;
-    const fitted = await template.fit(dataset.take(train));
-    try {
-      const p = await fitted.predict(dataset.take(held));
-      held.forEach((row, j) => (values[row] = p.values[j]));
-    } finally {
-      fitted.dispose();
-    }
-  }
-  return values;
 }
 
 class FittedEnsemble {
@@ -18872,7 +18756,7 @@ export function plsSelectionWorkflow(options = {}) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "A plsSelectionWorkflow selector needs a dataset.");
     let handle;
     try {
-      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset);
+      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset, dataset.y);
       const [s] = JSON.parse(handle.selectors);
       const selectedIndices = [];
       s.support.forEach((v, j) => v && selectedIndices.push(j));
@@ -19902,15 +19786,6 @@ export function screenPLS(...args) {
 function withGroupOrder(handle, dataset) {
   if (dataset.groups && handle && typeof handle === "object") handle.prepGroupNames = [...new Set(dataset.groups)];
   return handle;
-}
-
-/** A chain's transform of `X` (rows of `dataset`) with the rows' groups coded as at fit: a group unseen at fit gets a code of its own. */
-function chainRows(preprocessor, X, dataset) {
-  const names = preprocessor?.prepGroupNames;
-  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
-  if (!dataset.groups) return preprocessor.transformGrouped(X, dataset.rows, new Uint32Array(0));
-  const codes = new Map(names.map((g, k) => [g, k]));
-  return preprocessor.transformGrouped(X, dataset.rows, Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1))));
 }
 
 const PREP_CODES = {

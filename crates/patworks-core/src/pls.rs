@@ -26,8 +26,9 @@
 //! extracted is [`Pls::max_stable_components`]; later scores, weights and
 //! loadings are zero and later coefficients repeat the last stable fit.
 //!
-//! Not ported: several responses, algorithm 2, SIMPLS, single precision and
-//! missing-value handling.
+//! Elsewhere: several responses and algorithm 2 ([`crate::pls2`]), SIMPLS
+//! ([`crate::pls_algorithms`]), missing values ([`crate::pls_missing`]). Not
+//! ported: single precision.
 
 use crate::agreement;
 use crate::error::{Error, Result};
