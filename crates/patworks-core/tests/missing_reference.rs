@@ -917,6 +917,25 @@ fn an_em_template_on_complete_spectra_cross_validates_as_the_plain_model() {
     }
 }
 
+#[test]
+fn only_rows_with_gaps_are_told_to_name_another_method() {
+    let b = beer();
+    let pls = fit_one(&b.x, &b.y, 2, &stored());
+    let pca = PcaModel::fit(&b.x, &PcaOptions::default()).unwrap();
+    let mut infinite = b.test.clone();
+    infinite.row_mut(2)[4] = f64::INFINITY;
+    for (x, advice) in [(&with_gaps(&b.test, &[(2, 4)]), true), (&infinite, false)] {
+        for e in [pls.predict(x, None).unwrap_err(), pca.transform(x, None).unwrap_err()] {
+            assert_eq!((e.id, e.row), ("MATLAB:validators:mustBeFinite", Some(2)));
+            assert_eq!(e.message.contains("tsr"), advice, "{}", e.message);
+        }
+        // The advice holds: with a method only the gap is accepted.
+        for method in [TSR, PMP] {
+            assert_eq!(pls.predict(x, method).is_ok(), advice);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ OPLEC
 
 #[test]

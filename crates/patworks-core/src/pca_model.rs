@@ -487,20 +487,10 @@ impl PcaModel {
         self.check_width(x)?;
         let method = self.missing_method(missing, x);
         if method == MissingMethod::Error {
-            if !x.is_finite() {
-                return Err(Error::new(
-                    "MATLAB:validators:mustBeFinite",
-                    "Spectra must be finite (no NaN or Inf); give missingX \"tsr\" or \"pmp\" for rows with gaps.",
-                ));
-            }
+            crate::em::refuse_gaps(x)?;
             return Ok((self.pca.transform(x)?, false));
         }
-        if x.data.iter().any(|v| v.is_infinite()) {
-            return Err(Error::new(
-                "MATLAB:validators:mustBeFinite",
-                "Spectra must not contain Inf.",
-            ));
-        }
+        crate::em::refuse_infinite(x)?;
         let (m, p) = (x.rows, x.cols);
         let mut filled = x.clone();
         filled.data.iter_mut().for_each(|v| {

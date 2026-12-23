@@ -21,6 +21,10 @@
 //! of `F(O,:)'`. The reciprocal
 //! condition is the exact 1-norm one of the small triangular factor; MATLAB's
 //! `rcond` estimates it (LAPACK), which can differ near the 1e-12 threshold.
+//!
+//! When few variables are missing, `Z` is `F'R` less the terms of the missing
+//! variables ([`TrimmedMap`]); PATworks sums over the observed variables for
+//! every pattern, which gives the same matrix up to rounding.
 
 use crate::error::{Error, Result};
 use crate::lstsq::Qr;
@@ -164,32 +168,6 @@ pub fn pinv(a: &Mat) -> Mat {
     out
 }
 
-fn matmul(a: &Mat, b: &Mat) -> Mat {
-    let mut out = Mat::zeros(a.rows, b.cols);
-    for i in 0..a.rows {
-        for k in 0..a.cols {
-            let v = a.get(i, k);
-            if v == 0.0 {
-                continue;
-            }
-            for j in 0..b.cols {
-                out.data[i * b.cols + j] += v * b.get(k, j);
-            }
-        }
-    }
-    out
-}
-
-fn transpose(a: &Mat) -> Mat {
-    let mut out = Mat::zeros(a.cols, a.rows);
-    for i in 0..a.rows {
-        for j in 0..a.cols {
-            out.data[j * a.rows + i] = a.get(i, j);
-        }
-    }
-    out
-}
-
 /// The 1-norm reciprocal condition of the k x k upper triangular R (by
 /// rows); 0 when R is singular.
 fn rcond_upper(r: &[f64], k: usize) -> f64 {
@@ -245,6 +223,70 @@ impl MissingMethod {
                 format!("MissingX must be \"error\", \"tsr\" or \"pmp\"; got \"{name}\"."),
             )),
         }
+    }
+}
+
+/// `Z = F(O,:)'R(O,:)` for one missing pattern after another.
+///
+/// Summing over the observed variables O costs |O| r A for every pattern,
+/// which is most of the work when each row has its own few gaps. The full sum
+/// `F'R` less the terms of the missing variables M is the same matrix at a
+/// cost of |M| r A. Rounding: a sum of the terms `F(j,:)' R(j,c)` over any
+/// set of variables errs by a multiple of eps times the sum of their norms,
+/// `|F(j,:)| |R(j,c)|`. Column c is taken by subtraction only when the
+/// missing variables hold at most half of that sum over all variables, so
+/// its error bound is at most a few times that of the sum over O; else (a
+/// missing variable that dominates) it is summed over O. The choice is made
+/// per column, so the columns do not depend on how many are asked for.
+struct TrimmedMap<'a> {
+    factor: &'a Mat,
+    rotations: &'a Mat,
+    /// The columns of `F'R`, A of length r.
+    full: Vec<Vec<f64>>,
+    /// `|F(j,:)|` of every variable.
+    norms: Vec<f64>,
+}
+
+impl<'a> TrimmedMap<'a> {
+    fn new(factor: &'a Mat, rotations: &'a Mat) -> Self {
+        let mut map = TrimmedMap {
+            factor,
+            rotations,
+            full: Vec::new(),
+            norms: (0..factor.rows).map(|j| crate::matrix::norm(factor.row(j))).collect(),
+        };
+        let every: Vec<usize> = (0..factor.rows).collect();
+        map.full = (0..rotations.cols)
+            .map(|c| map.add(vec![0.0; factor.cols], &every, c, 1.0))
+            .collect();
+        map
+    }
+
+    /// `sum + sign F(rows,:)' R(rows, c)`.
+    fn add(&self, mut sum: Vec<f64>, rows: &[usize], c: usize, sign: f64) -> Vec<f64> {
+        for &j in rows {
+            let weight = sign * self.rotations.get(j, c);
+            for (s, f) in sum.iter_mut().zip(self.factor.row(j)) {
+                *s += f * weight;
+            }
+        }
+        sum
+    }
+
+    /// The columns of `Z`, A of length r.
+    fn columns(&self, observed: &[usize], missing: &[usize]) -> Vec<Vec<f64>> {
+        (0..self.rotations.cols)
+            .map(|c| {
+                let size = |rows: &[usize]| -> f64 {
+                    rows.iter().map(|&j| self.norms[j] * self.rotations.get(j, c).abs()).sum()
+                };
+                if missing.len() < observed.len() && size(missing) <= size(observed) {
+                    self.add(self.full[c].clone(), missing, c, -1.0)
+                } else {
+                    self.add(vec![0.0; self.factor.cols], observed, c, 1.0)
+                }
+            })
+            .collect()
     }
 }
 
@@ -317,7 +359,7 @@ pub fn missing_scores_rows(
                     "MissingX=\"tsr\" needs the calibration covariance: refit the model with StoreCovariance=true, or use MissingX=\"pmp\".",
                 )
             })?;
-            Some(matmul(&transpose(f), rotations)) // r x A
+            Some(TrimmedMap::new(f, rotations))
         }
         MissingMethod::Pmp => None,
         MissingMethod::Error => {
@@ -378,19 +420,12 @@ pub fn missing_scores_rows(
                 let f = factor.filter(|f| f.cols > 0).expect("checked above");
                 let map = score_map.as_ref().expect("tsr");
                 let r = f.cols;
-                // key = R(O, :); trimmed = F(O, :)' key (r x A).
-                let mut trimmed = Mat::zeros(r, count);
-                for &j in &observed {
-                    for a in 0..r {
-                        let fa = f.get(j, a);
-                        if fa == 0.0 {
-                            continue;
-                        }
-                        for c in 0..count {
-                            trimmed.data[a * count + c] += fa * rotations.get(j, c);
-                        }
-                    }
-                }
+                let gaps: Vec<usize> = (0..p).filter(|&j| pattern[j]).collect();
+                let trimmed = map.columns(&observed, &gaps);
+                // scoreMap' z, A values.
+                let estimate = |z: &Vec<f64>| -> Vec<f64> {
+                    map.full.iter().map(|m| m.iter().zip(z).map(|(m, z)| m * z).sum()).collect()
+                };
                 // trimmed scores key' * values: A per row.
                 let trimmed_scores: Vec<Vec<f64>> = values
                     .iter()
@@ -408,19 +443,13 @@ pub fn missing_scores_rows(
                     .collect();
                 let mut solved = None;
                 if r >= count {
-                    let columns: Vec<Vec<f64>> = (0..count).map(|c| trimmed.column(c)).collect();
-                    let qr = Qr::new(&columns);
+                    let qr = Qr::new(&trimmed);
                     if rcond_upper(&qr.r_by_rows(), count) > 1e-12 {
                         // scoreMap' * (Q R'^-1 ts)
                         solved = Some(
                             trimmed_scores
                                 .iter()
-                                .map(|ts| {
-                                    let z = qr.min_norm_transposed(ts); // length r
-                                    (0..count)
-                                        .map(|c| (0..r).map(|a| map.get(a, c) * z[a]).sum())
-                                        .collect()
-                                })
+                                .map(|ts| estimate(&qr.min_norm_transposed(ts)))
                                 .collect(),
                         );
                     }
@@ -432,20 +461,17 @@ pub fn missing_scores_rows(
                     let minimum: Vec<Vec<f64>> = observed_space(f, rotations, &observed)
                         .map(|qr| values.iter().map(|v| qr.min_norm_transposed(v)).collect())
                         .unwrap_or_else(|| {
-                            let inverse = pinv(&transpose(&trimmed)); // r x A
+                            let inverse = pinv(&Mat {
+                                rows: count,
+                                cols: r,
+                                data: trimmed.concat(),
+                            }); // r x A
                             trimmed_scores
                                 .iter()
                                 .map(|ts| (0..r).map(|a| dot(inverse.row(a), ts)).collect())
                                 .collect()
                         });
-                    minimum
-                        .iter()
-                        .map(|z| {
-                            (0..count)
-                                .map(|c| (0..r).map(|a| map.get(a, c) * z[a]).sum())
-                                .collect()
-                        })
-                        .collect()
+                    minimum.iter().map(estimate).collect()
                 })
             }
         };
@@ -549,6 +575,51 @@ mod tests {
         let x = Mat::new(1, row.len(), row).unwrap();
         let (t, ill) = missing_scores(&x, MissingMethod::Tsr, rotations, rotations, Some(factor)).unwrap();
         (t.data, ill)
+    }
+
+    /// Rows of pseudo-random values in (-0.5, 0.5).
+    fn scattered(rows: usize, cols: usize, mut state: u64) -> Mat {
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        Mat::new(rows, cols, (0..rows * cols).map(|_| next()).collect()).unwrap()
+    }
+
+    /// Both ways to form Z agree to the rounding of the sum over the observed
+    /// variables, also when a missing variable is 1e10 times the others (by
+    /// subtraction alone Z would be off by about 1e-6), and a column does not
+    /// depend on how many follow it.
+    #[test]
+    fn the_trimmed_map_is_the_sum_over_the_observed_variables() {
+        let (p, r, count) = (60, 15, 4);
+        let rotations = scattered(p, count, 11);
+        for large in [1.0, 1e10] {
+            let mut factor = scattered(p, r, 7);
+            factor.row_mut(5).iter_mut().for_each(|v| *v *= large);
+            let map = TrimmedMap::new(&factor, &rotations);
+            for missing in [vec![5], vec![0, 5, 59], (0..20).collect(), (3..40).collect(), vec![8, 9]] {
+                let observed: Vec<usize> = (0..p).filter(|j| !missing.contains(j)).collect();
+                let z = map.columns(&observed, &missing);
+                for (c, column) in z.iter().enumerate() {
+                    let bound: f64 = observed
+                        .iter()
+                        .map(|&j| map.norms[j] * rotations.get(j, c).abs())
+                        .sum();
+                    for (a, value) in column.iter().enumerate() {
+                        let sum: f64 = observed.iter().map(|&j| factor.get(j, a) * rotations.get(j, c)).sum();
+                        assert!(
+                            (value - sum).abs() <= p as f64 * f64::EPSILON * bound,
+                            "{large} {missing:?} {c}: {value} {sum}"
+                        );
+                    }
+                }
+                let fewer = rotations.select_columns(0, 2);
+                assert_eq!(TrimmedMap::new(&factor, &fewer).columns(&observed, &missing), z[..2]);
+            }
+        }
     }
 
     fn diagonal(values: &[f64]) -> Mat {

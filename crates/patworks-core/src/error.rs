@@ -65,6 +65,29 @@ impl Error {
         self.row = Some(global);
         self
     }
+
+    /// An error raised on the query spectra of a method that also has
+    /// calibration spectra. "row 3 (0-based)" means a calibration row to a
+    /// caller, so the message says "query row 3 (counted from 0)", or that it
+    /// is about the query spectra, and `row` is empty.
+    pub fn in_query(mut self) -> Self {
+        const MARK: &str = " (0-based)";
+        let start = self.message.find(MARK).and_then(|end| {
+            let digits = self.message[..end].trim_end_matches(|c: char| c.is_ascii_digit());
+            let start = digits.len().checked_sub("row ".len())?;
+            let named = digits.get(start..)?.eq_ignore_ascii_case("row ") && digits.len() < end;
+            named.then_some((start, digits.len(), end))
+        });
+        match start {
+            Some((start, number, end)) => {
+                let text = format!("query row {} (counted from 0)", &self.message[number..end]);
+                self.message.replace_range(start..end + MARK.len(), &text);
+            }
+            None => self.message.insert_str(0, "In the query spectra: "),
+        }
+        self.row = None;
+        self
+    }
 }
 
 impl fmt::Display for Error {
@@ -97,5 +120,18 @@ mod tests {
         assert_eq!(plain.clone().remap_rows(&rows), plain);
         let outside = Error::new("a", "x: row 5 (0-based)").at_row(5);
         assert_eq!(outside.clone().remap_rows(&rows), outside);
+    }
+
+    #[test]
+    fn a_query_row_is_not_a_calibration_row() {
+        for (text, marked) in [
+            ("SNV is undefined: row 12 (0-based).", "SNV is undefined: query row 12 (counted from 0)."),
+            ("Row 3 (0-based) has no value.", "query row 3 (counted from 0) has no value."),
+            ("Row 4 has no value.", "In the query spectra: Row 4 has no value."),
+            ("fold 2 (0-based)", "In the query spectra: fold 2 (0-based)"),
+        ] {
+            let error = Error::new("a", text).at_row(3).in_query();
+            assert_eq!((error.message.as_str(), error.row), (marked, None));
+        }
     }
 }

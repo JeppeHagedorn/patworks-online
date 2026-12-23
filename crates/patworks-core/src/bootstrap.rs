@@ -1714,7 +1714,7 @@ fn run_bootstrap(
                     ),
                 ));
             }
-            Some(prefix_fit.transform(q)?)
+            Some(prefix_fit.transform(q).map_err(Error::in_query)?)
         }
         None => None,
     };
@@ -1925,7 +1925,9 @@ fn run_bootstrap(
                 (Kind::Pls, None) => Some(rows.iter().map(|&r| y.unwrap()[r]).collect()),
                 _ => None,
             };
-            let (model, mut values) = context.fit(rows, y_rep.as_deref(), count, k)?;
+            let (model, mut values) = context
+                .fit(rows, y_rep.as_deref(), count, k)
+                .map_err(|e| e.remap_rows(rows))?;
             if values.loadings.rows != nvars {
                 return Err(Error::new(
                     "patworks:modelSelection:FeatureIdentity",
@@ -1940,11 +1942,13 @@ fn run_bootstrap(
                 }
                 let oob_rows: Vec<usize> = (0..n).filter(|&r| !in_bag[r]).collect();
                 if !oob_rows.is_empty() {
-                    out.oob_pred = model.predict(&context.x.select_rows(&oob_rows))?;
+                    out.oob_pred = model
+                        .predict(&context.x.select_rows(&oob_rows))
+                        .map_err(|e| e.remap_rows(&oob_rows))?;
                     out.oob_rows = oob_rows;
                 }
                 if let Some(q) = &query_prefixed {
-                    out.query_pred = model.predict(q)?;
+                    out.query_pred = model.predict(q).map_err(Error::in_query)?;
                 }
             }
             // First appearance of each row: the scores Procrustes target.
@@ -2331,7 +2335,7 @@ fn oob_and_jackknife_plus(
     let query_out = match query {
         None => None,
         Some(qx) => {
-            let nominal = full.predict(qx)?;
+            let nominal = full.predict(qx).map_err(Error::in_query)?;
             let bootstrap_mean: Vec<f64> = qt
                 .iter()
                 .map(|row| {

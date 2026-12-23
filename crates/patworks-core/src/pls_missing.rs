@@ -286,13 +286,7 @@ impl<M: LatentModel> Gapped<M> {
         }
         let method = self.missing_method(given, x);
         if method == MissingMethod::Error {
-            if let Some(k) = x.data.iter().position(|v| !v.is_finite()) {
-                return Err(Error::new(
-                    "MATLAB:validators:mustBeFinite",
-                    "Spectra must be finite (no NaN or Inf); give missingX \"tsr\" or \"pmp\" for rows with gaps.",
-                )
-                .at_row(k / p));
-            }
+            em::refuse_gaps(x)?;
             return Ok((method, Vec::new(), x.clone()));
         }
         em::refuse_infinite(x)?;

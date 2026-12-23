@@ -177,6 +177,22 @@ pub(crate) fn refuse_infinite(x: &Mat) -> Result<()> {
     }
 }
 
+/// Rows for a method that takes no gaps ("error"). Only a row with a gap gets
+/// the advice to name another method: every method refuses Inf.
+pub(crate) fn refuse_gaps(x: &Mat) -> Result<()> {
+    let Some(k) = x.data.iter().position(|v| !v.is_finite()) else {
+        return Ok(());
+    };
+    if x.data[k].is_infinite() {
+        return refuse_infinite(x);
+    }
+    Err(Error::new(
+        "MATLAB:validators:mustBeFinite",
+        "Spectra must be finite (no NaN or Inf); give missingX \"tsr\" or \"pmp\" for rows with gaps.",
+    )
+    .at_row(k / x.cols))
+}
+
 /// `patworks:missing:TooManyComponents`: with `components` the model
 /// reproduces the mean-filled data of n x p and cannot impute.
 pub(crate) fn check_components(components: usize, n: usize, p: usize) -> Result<()> {
