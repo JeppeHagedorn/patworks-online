@@ -178,7 +178,7 @@ check("the document names the commit of the list", found.commit, "right");
 const line = (name) => doc.split("\n").find((text) => text.startsWith(`| \`${name}\` |`));
 const savgol = line("SavGol");
 const autoencoder = line("Autoencoder");
-const designSpace = line("designSpaceMC");
+const tsne = line("TSNE");
 const after = (row) => (text) => text.replace(savgol, () => `${savgol}\n${row}`);
 const unicorns = {
   "without backticks": "| UnicornFilter | ported | – | – | x |",
@@ -200,7 +200,7 @@ const faults = {
   "a function's row among the refused steps": [(text) => text.replace(`\n${REFUSALS.end}`, () => `| \`UnicornFilter\` | ported | – | – | x |\n\n${REFUSALS.end}`), (f) => f.notInPatworks, ["Steps a route refuses, and why.UnicornFilter"]],
   "a refusal outside its markers": [(text) => `${text}\n${REFUSALS.header}\n`, (f) => f.unreadable, [REFUSALS.header.slice(0, 80)]],
   "an exclusion without its reason": [(text) => text.replace(autoencoder, "| `Autoencoder` | excluded | low | hard |  |"), (f) => f.withoutNote, ["decomposition.Autoencoder: excluded"]],
-  "a planned row that lost its wave": [(text) => text.replace(designSpace, designSpace.replace("| planned, wave 11 |", "| planned |")), (f) => f.withoutWave, ["doe.designSpaceMC"]],
+  "a planned row that lost its wave": [(text) => text.replace(tsne, tsne.replace("| planned, wave 14 |", "| planned |")), (f) => f.withoutWave, ["decomposition.TSNE"]],
   "a function called ported that is nowhere": [(text) => text.replace(autoencoder, autoencoder.replace("| excluded |", "| ported |")), (f) => f.notFindable, ["decomposition.Autoencoder"]],
   "a pw name that does not exist, after await": [(text) => text.replace(autoencoder, autoencoder.replace(/ \|$/, "; `await pw.nope()` |")), (f) => f.noSuchExport, ["nope"]],
   "a member that does not exist": [(text) => text.replace(autoencoder, autoencoder.replace(/ \|$/, "; `pw.datasets.fromUnicorns` |")), (f) => f.noSuchExport, ["datasets.fromUnicorns"]],
